@@ -17,6 +17,7 @@ import {
   type ServerConfig,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import {
   guessThreadLinkRef,
   hasThreadLinks,
@@ -206,6 +207,32 @@ export function useVisibleThreadShells(): ReadonlyArray<EnvironmentThreadShell> 
   return useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
 }
 
+// Only the scheduled task destination screen reads this, so it reseeds from live rows on each open.
+const destinationThreadShellsAtom = quietThreadShellList(
+  environmentThreadShells.visibleThreadShellsAtom,
+);
+
+/** Visible thread shells held through streaming ticks and recorded opens. */
+export function useDestinationThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(destinationThreadShellsAtom);
+}
+
+// Only the command palette reads this, and it mounts only while open, so it reseeds from live
+// rows on each open. It ranks Recent Threads by recorded opens, so it follows them.
+const paletteThreadShellsAtom = quietThreadShellList(
+  environmentThreadShells.visibleThreadShellsAtom,
+  { followOpens: true },
+);
+
+/** Visible thread shells held through streaming ticks while mounted. */
+export function usePaletteThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(paletteThreadShellsAtom);
+}
+
+export function readThreadShell(ref: ScopedThreadRef): EnvironmentThreadShell | null {
+  return appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+}
+
 /** Tasks linked environments run for a listed thread, by thread key; lists show them under it. */
 export function useDelegatedUnderParent(): ReadonlySet<string> {
   return useAtomValue(environmentThreadShells.delegatedUnderParentAtom);
@@ -229,6 +256,17 @@ export function useThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadSh
 export function useQuietThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadShell | null {
   return useAtomValue(
     ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadShells.quietThreadShellAtom(ref),
+  );
+}
+
+/** One field of the quiet shell; re-renders only when the selected value changes. */
+export function useQuietThreadShellSelector<A>(
+  ref: ScopedThreadRef | null,
+  select: (shell: EnvironmentThreadShell | null) => A,
+): A {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadShells.quietThreadShellAtom(ref),
+    select,
   );
 }
 
@@ -281,7 +319,7 @@ export function resolveThreadLink(
   messageEnvironmentId: EnvironmentId,
 ): ScopedThreadRef | null {
   const known = threadLinkCandidates(link, messageEnvironmentId).find((ref) => {
-    if (read(environmentThreadShells.threadShellAtom(ref)) !== null) return true;
+    if (read(environmentThreadShells.quietThreadShellAtom(ref)) !== null) return true;
     const metadata = read(
       orchestrationEnvironment.threadLinkMetadata({
         environmentId: ref.environmentId,

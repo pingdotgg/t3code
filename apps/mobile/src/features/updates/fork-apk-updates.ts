@@ -1,8 +1,6 @@
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react-native";
-
-import { m } from "../../i18n/messages";
+import { type M, getMessages, mSource, msg } from "gt-react-native";
 
 const FORK_RELEASES_URL = "https://api.github.com/repos/kargnas/t3code/releases?per_page=100";
 const FORK_APK_TAG_PREFIX = "android-dev-";
@@ -23,6 +21,7 @@ export interface ForkApk {
 export function newestForkApk(
   releases: ReadonlyArray<typeof GitHubRelease.Type>,
   runningVersion: string,
+  m: M = mSource,
 ): ForkApk | null {
   if (!FORK_BUILD_VERSION.test(runningVersion)) {
     throw new Error(
@@ -51,11 +50,12 @@ export function newestForkApk(
 }
 
 export async function findNewerForkApk(runningVersion: string): Promise<ForkApk | null> {
+  const m = await getMessages();
   const response = await fetch(FORK_RELEASES_URL, {
     headers: { Accept: "application/vnd.github+json" },
   });
   if (!response.ok) {
     throw new Error(m(msg`Could not check releases (${{ status: response.status }}). Try again.`));
   }
-  return newestForkApk(decodeGitHubReleases(await response.json()), runningVersion);
+  return newestForkApk(decodeGitHubReleases(await response.json()), runningVersion, m);
 }

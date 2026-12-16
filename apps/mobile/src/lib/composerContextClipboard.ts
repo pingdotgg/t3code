@@ -1,6 +1,6 @@
 import { requireNativeModule } from "expo";
-import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { type M, getMessages, mSource, msg } from "gt-react-native";
+import { translatableError } from "@t3tools/client-runtime/errors";
 import {
   ComposerContextId,
   type ChatAttachment,
@@ -82,7 +82,7 @@ export function writeComposerContextClipboard(
   const encoded = encodeComposerContextFragment(fragment);
   if (!encoded)
     return Promise.reject(
-      new Error(m(msg("This context selection is too large to copy. Select fewer items."))),
+      translatableError(msg("This context selection is too large to copy. Select fewer items.")),
     );
   return nativeClipboard().writeContextClipboard(text, encoded);
 }
@@ -97,7 +97,7 @@ export function attachComposerContextClipboard(
   const encoded = encodeComposerContextFragment(fragment);
   if (!encoded)
     return Promise.reject(
-      new Error(m(msg("This context selection is too large to copy. Select fewer items."))),
+      translatableError(msg("This context selection is too large to copy. Select fewer items.")),
     );
   const clipboard = nativeClipboard();
   if (clipboard.attachContextClipboard) {
@@ -117,6 +117,7 @@ export async function importComposerContextClipboard(
   /** Server attachments the destination already sends, such as a queued edit's own files. */
   sentAttachmentIds: ReadonlySet<string> = new Set(),
 ) {
+  const m = await getMessages();
   const copied =
     decodeComposerContextFragment(input.fragment) ?? decodeComposerContextClipboardHtml(input.html);
   // A thread link becomes a chip only where this agent can read its machine; others stay links.
@@ -213,6 +214,7 @@ async function importAttachment(
   environmentId: EnvironmentId,
   signal: AbortSignal,
 ): Promise<DraftComposerAttachment> {
+  const m = await getMessages();
   await waitForComposerDraftsLoaded();
   checkAborted(signal);
   const local = findLocalComposerClipboardAttachment(
@@ -321,6 +323,7 @@ export function assertRewindContentFits(
     readonly attachments: ReadonlyArray<unknown>;
     readonly context?: OrchestrationMessageContext;
   },
+  m: M = mSource,
 ): void {
   const existingText = existing.text ?? "";
   const incomingText = incoming.text ?? "";
@@ -371,6 +374,7 @@ export async function prepareRewindComposerContent(
   /** The machines this environment links to, whose thread chips its agent can read too. */
   linkedEnvironments: ReadonlyMap<EnvironmentId, string> = new Map(),
 ): Promise<ComposerDraftContent> {
+  const m = await getMessages();
   const selected = referencedComposerContext(message.text, message.context);
   const references = collectComposerContextReferences(message.text);
   if (
@@ -430,11 +434,15 @@ export async function prepareRewindComposerContent(
   const fileIds = new Set(
     records.flatMap((record) => ("attachmentId" in record ? [record.attachmentId] : [])),
   );
-  assertRewindContentFits(existing, {
-    text: imported.text,
-    attachments: [...fileIds],
-    context: imported.context,
-  });
+  assertRewindContentFits(
+    existing,
+    {
+      text: imported.text,
+      attachments: [...fileIds],
+      context: imported.context,
+    },
+    m,
+  );
   const attachments: DraftComposerAttachment[] = [];
   const filesBySourceId = new Map<string, DraftComposerAttachment>();
   try {

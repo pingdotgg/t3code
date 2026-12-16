@@ -53,8 +53,8 @@ import {
   useTimelineVisibleTurnItems,
 } from "../../state/use-thread-detail";
 import { useThreadQueuedCount } from "../threads/ThreadQueueControl";
-import { threadRowStatusLabel } from "../threads/thread-list-v2-items";
-import { threadHasUnseenCompletion } from "../threads/threadListV2";
+import { threadRowStatusLabel } from "../threads/thread-list-items";
+import { threadHasUnseenCompletion } from "../threads/threadList";
 import { useVisibleSecondClock } from "../threads/use-visible-second-clock";
 import { openBotSheet } from "./bot-navigation";
 

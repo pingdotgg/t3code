@@ -1,7 +1,7 @@
 import type { MenuAction } from "@react-native-menu/menu";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 const OVERLOADED_PERCENTAGE = 90;
 
@@ -49,7 +49,7 @@ export function resolveComposerContextWindowPresentation(
     /** Null when the provider has no /compact command. */
     readonly compact: { readonly disabledReason: string | null } | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const used = formatContextWindowTokens(input.usage.usedTokens);
   // Null whenever the provider did not report a window size to measure against.

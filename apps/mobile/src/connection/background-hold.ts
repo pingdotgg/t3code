@@ -5,10 +5,8 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { requireOptionalNativeModule } from "expo";
-import { msg } from "gt-react-native";
+import { type M, getMessages, mSource, msg } from "gt-react-native";
 import { Platform } from "react-native";
-
-import { m } from "../i18n/messages";
 
 interface ConnectionHoldModule {
   holdConnection?(title: string, text: string, holdMs: number): boolean;
@@ -26,19 +24,23 @@ const HOLD_MS = 10 * 60_000;
 
 let connectedLabel: string | null = null;
 let heldUntilMs: number | null = null;
+let currentMessages: M = mSource;
 
 /** Android only: keeps the sockets alive after the app leaves the foreground. */
 export function holdConnection(nowMs: number): void {
   const held =
     connectedLabel !== null &&
     native?.holdConnection?.(
-      m(msg`Connected to ${{ environment: connectedLabel }}`),
-      m(
+      currentMessages(msg`Connected to ${{ environment: connectedLabel }}`),
+      currentMessages(
         msg`Stays connected for ${{ minutes: HOLD_MS / 60_000 }} minutes so ${{ product: "T3 Code" }} opens ready.`,
       ),
       HOLD_MS,
     ) === true;
   heldUntilMs = held ? nowMs + HOLD_MS : null;
+  void getMessages().then((next) => {
+    currentMessages = next;
+  });
 }
 
 /**
@@ -53,6 +55,9 @@ export function releaseConnection(): number | null {
 
 export const layerConnectedObserver = Layer.effectDiscard(
   Effect.gen(function* () {
+    void getMessages().then((next) => {
+      currentMessages = next;
+    });
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     yield* SubscriptionRef.changes(registry.entries).pipe(
       Stream.switchMap((entries) => {

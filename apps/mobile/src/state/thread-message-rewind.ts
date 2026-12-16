@@ -18,12 +18,11 @@ import {
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as Option from "effect/Option";
-import { msg } from "gt-react-native";
+import { type M, getMessages, mSource, msg } from "gt-react-native";
 import {
   assertRewindContentFits,
   prepareRewindComposerContent,
 } from "../lib/composerContextClipboard";
-import { m } from "../i18n/messages";
 import { uuidv4 } from "../lib/uuid";
 import { appAtomRegistry } from "./atom-registry";
 import { environmentPresentations } from "./presentation";
@@ -96,9 +95,11 @@ export async function rewindUserMessage(
   );
   let prepared: Awaited<ReturnType<typeof prepareRewindComposerContent>> | undefined;
   let recoverySaved = false;
+  let m: M = mSource;
   try {
     const restoreFiles = await confirm();
     if (restoreFiles === null) return false;
+    m = await getMessages();
     const target = readRewindTarget(threadRef, messageId);
     if (!target)
       throw new Error(m(msg("The thread has changed. Select a message to rewind again.")));
@@ -117,7 +118,7 @@ export async function rewindUserMessage(
       JSON.stringify(currentTarget.message) !== JSON.stringify(target.message)
     )
       throw new Error(m(msg("The thread has changed. Select a message to rewind again.")));
-    assertRewindContentFits(getComposerDraftSnapshot(key), prepared);
+    assertRewindContentFits(getComposerDraftSnapshot(key), prepared, m);
     // A lost acknowledgement cannot tell us whether history was removed. Persist the
     // recovery copy first, so a timeout or process exit still leaves the user their prompt.
     await mergeComposerDraftContent(key, prepared, { allowAttachmentOverflow: true });

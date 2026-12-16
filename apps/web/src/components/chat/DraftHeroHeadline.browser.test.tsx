@@ -69,11 +69,14 @@ it("starting without a project moves focus to the composer", async () => {
   await expect
     .element(page.getByRole("heading", { name: "What should we work on?" }))
     .toBeVisible();
+  await expect.element(page.getByRole("combobox", { name: "No project" })).toBeVisible();
   await vi.waitFor(() => {
-    const trigger = document.querySelector<HTMLElement>("[data-draft-project-trigger]");
-    expect(trigger?.textContent).toBe("No project");
+    const visibleEditors = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-testid="composer-editor"]'),
+    ).filter((element) => element.getClientRects().length > 0);
+    expect(visibleEditors).toHaveLength(1);
+    expect(document.activeElement).toBe(visibleEditors[0]);
   });
-  await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
 });
 
 it("lays a right-to-left project name out right to left in the project tooltip", async () => {

@@ -6,10 +6,9 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { getMessages, msg } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
-import { m } from "../../i18n/messages";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -30,6 +29,7 @@ export async function openNoProjectDraft(input: {
   readonly selectThreadRoute: (params: ReactNavigation.RootParamList["Thread"]) => void;
 }): Promise<void> {
   if (creatingFolder) return;
+  const m = await getMessages();
   const open = (project: EnvironmentProject) =>
     input.selectThreadRoute({
       draft: {

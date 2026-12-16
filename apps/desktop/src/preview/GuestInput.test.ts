@@ -2,20 +2,19 @@ import * as NodeVM from "node:vm";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { routeMouseToFrame, sendPageCommand, toKeyboardInputEvents } from "./GuestInput.ts";
+import {
+  routeKeysToFrame,
+  routeMouseToFrame,
+  sendPageCommand,
+  toKeyboardInputEvents,
+  trackHostComposition,
+} from "./GuestInput.ts";
 
-const makeGuest = ({
-  focused,
-  focusedDocument = true,
-}: {
-  readonly focused: boolean;
-  readonly focusedDocument?: boolean;
-}) => {
-  const sendCommand = vi.fn(async (method: string, params?: { expression?: string }) =>
-    method === "Runtime.evaluate" && params?.expression?.endsWith("!== null")
-      ? { result: { value: focusedDocument } }
-      : { result: {} },
-  );
+const makeGuest = ({ focused }: { readonly focused: boolean }) => {
+  // No frame holds the page's focus.
+  const sendCommand = vi.fn(async (_method: string, _params?: Record<string, unknown>) => ({
+    result: { type: "object", subtype: "null", value: null },
+  }));
   const webContents = {
     focusedFrame: focused ? {} : null,
     insertText: vi.fn(async () => {}),
@@ -108,19 +107,21 @@ describe("preview guest input", () => {
       failPress: false,
     },
   ])(
-    "keeps $method releases behind presses waiting for host focus, failed press: $failPress",
+    "keeps $method presses and releases in order behind host IME composition",
     async ({ method, press, release, failPress }) => {
       const captureStarted = Promise.withResolvers<void>();
-      const finishCapture = Promise.withResolvers<void>();
+      const document = Object.assign(new EventTarget(), { activeElement: {} });
+      const context = NodeVM.createContext({ document, setTimeout, clearTimeout });
       const events: Array<unknown> = [];
       const guest = {
         id: 7,
         focusedFrame: null,
         hostWebContents: {
           isDestroyed: () => false,
-          executeJavaScript: async () => {
+          executeJavaScript: async (script: string) => {
+            const result: unknown = NodeVM.runInContext(script, context);
             captureStarted.resolve();
-            await finishCapture.promise;
+            return result;
           },
         },
       };
@@ -138,10 +139,15 @@ describe("preview guest input", () => {
           method,
           { type },
         );
+      await trackHostComposition({
+        executeJavaScript: async (script: string) => NodeVM.runInContext(script, context),
+      } as unknown as Electron.WebContents);
+      document.dispatchEvent(new Event("compositionstart"));
       const pressed = send(press);
       await captureStarted.promise;
       const released = send(release);
-      finishCapture.resolve();
+      expect(context).not.toHaveProperty("__t3PreviewFocus");
+      document.dispatchEvent(new Event("compositionend"));
       const results = await Promise.allSettled([pressed, released]);
       expect(results.map((result) => result.status)).toEqual([
         failPress ? "rejected" : "fulfilled",
@@ -281,6 +287,110 @@ describe("preview guest input", () => {
       await guest.click(750, 50);
       await guest.click(5, 95);
       expect(guest.input.map(({ sessionId }) => sessionId)).toEqual(Array(9).fill(undefined));
+    });
+  });
+
+  describe("typing into a frame of a guest the window does not show", () => {
+    // Script reads only a same-origin frame's document. A same-site frame shares its parent's
+    // process, where DevTools still reaches its document; a cross-site frame has its own.
+    type Remote = (value: unknown) => { result: Record<string, unknown> };
+
+    /** Focus runs through a frame of each site to a field; `answer` may take over a command. */
+    const makeFocusChain = (
+      sites: ReadonlyArray<"same-site" | "cross-site">,
+      { missing = false, answer = (_method: string, _remote: Remote): unknown => undefined } = {},
+    ) => {
+      const commands: Array<string> = [];
+      const docs = [...sites, null].map((_, index) => ({
+        activeElement: undefined as unknown,
+        defaultView: new EventTarget(),
+        execCommand: (name: string) => commands.push(`doc${index}:${name}`),
+      }));
+      // A cross-site frame's session is named after its frame, as its target is.
+      const frames = sites.map((site, i) => ({ tagName: "IFRAME", site, frameId: `doc${i + 1}` }));
+      frames.forEach((frame, index) => (docs[index]!.activeElement = frame));
+      const docOf = (id = "doc0") => docs[Number(id.slice(3))]!;
+      const context = NodeVM.createContext({});
+      const run = (code: string, document: object) =>
+        NodeVM.runInContext(code, Object.assign(context, { document }));
+      const handles = new Map<string, unknown>();
+      let handleCount = 0;
+      const remote: Remote = (value) => {
+        if (value === null) return { result: { type: "object", subtype: "null", value } };
+        if (typeof value !== "object") return { result: { type: typeof value, value } };
+        handles.set(`object-${++handleCount}`, value);
+        return { result: { type: "object", objectId: `object-${handleCount}` } };
+      };
+      const sessionInput: Array<string | undefined> = [];
+      const sendCommand = vi.fn(async (m: string, p: Record<string, string>, s?: string) => {
+        const answered = answer(m, remote);
+        if (answered !== undefined) return answered;
+        const self = handles.get(p["objectId"]!) as (typeof frames)[number];
+        if (m === "Runtime.evaluate") return remote(run(p["expression"]!, docOf(s)));
+        if (m === "Runtime.callFunctionOn")
+          return remote(run(`(${p["functionDeclaration"]})`, self).call(self));
+        if (m === "Runtime.releaseObject") return handles.delete(p["objectId"]!);
+        if (m === "DOM.resolveNode")
+          return { object: remote(docOf(`doc${p["backendNodeId"]}`)).result };
+        if (m !== "DOM.describeNode") return void sessionInput.push(s);
+        const backendNodeId = Number(self.frameId.slice(3));
+        const contentDocument = self.site === "same-site" ? { backendNodeId } : undefined;
+        return { node: { frameId: self.frameId, contentDocument } };
+      });
+      // Chromium delivers direct keys to the focused frame, whichever origin; F3's page prevents them.
+      const sendInputEvent = vi.fn(({ keyCode }: Electron.KeyboardInputEvent) => {
+        const keydown = new Event("keydown", { cancelable: true });
+        if (keyCode === "F3") keydown.preventDefault();
+        docs.at(-1)!.defaultView.dispatchEvent(keydown);
+      });
+      const webContents = { focusedFrame: null, insertText: vi.fn(async () => {}), sendInputEvent };
+      const contents = webContents as unknown as Electron.WebContents;
+      const debuggee = { sendCommand } as unknown as Electron.Debugger;
+      const crossSite = frames.filter((frame) => frame.site === "cross-site" && !missing);
+      const sessions = new Map(crossSite.map(({ frameId }) => [frameId, frameId]));
+      const routeKeys = routeKeysToFrame(debuggee, sessions, () => () => {});
+      const rest = [undefined, undefined, undefined, routeKeys] as const;
+      const send = (method: string, params: Record<string, unknown>) =>
+        sendPageCommand(contents, debuggee, method, params, ...rest);
+      return { send, commands, webContents, sessionInput, handles };
+    };
+
+    // regression: #18556 direct insertText with a cross-site frame focused crashes the app
+    it.each([
+      { sites: ["same-site", "same-site"], missing: false, outcome: "direct" },
+      { sites: ["same-site", "cross-site"], missing: false, outcome: "doc2" },
+      { sites: ["cross-site", "same-site"], missing: false, outcome: "doc1" },
+      { sites: ["same-site", "cross-site"], missing: true, outcome: "refused" },
+    ] as const)("routes typing through $sites as $outcome", async ({ sites, missing, outcome }) => {
+      const guest = makeFocusChain(sites, { missing });
+      const sent = guest.send("Input.insertText", { text: "pairing-code" });
+      if (outcome === "refused") await expect(sent).rejects.toThrow("cross-site frame");
+      else await sent;
+      expect(guest.webContents.insertText).toHaveBeenCalledTimes(outcome === "direct" ? 1 : 0);
+      expect(guest.sessionInput).toEqual(outcome.startsWith("doc") ? [outcome] : []);
+      expect(guest.handles.size).toBe(0);
+    });
+
+    it.each([
+      ["a thrown", (remote: Remote) => ({ ...remote({}), exceptionDetails: { text: "Uncaught" } })],
+      ["a failed", () => Promise.reject(new Error("Target closed"))],
+    ])("refuses direct input on %s focus probe", async (_, reply) => {
+      const guest = makeFocusChain([], {
+        answer: (method, remote) => (method === "Runtime.evaluate" ? reply(remote) : undefined),
+      });
+      const sent = guest.send("Input.insertText", { text: "x" });
+      await expect(sent).rejects.toThrow("cross-site frame");
+      expect(guest.webContents.insertText).not.toHaveBeenCalled();
+      expect(guest.handles.size).toBe(0);
+    });
+
+    it("runs a key's editing commands in the same-site frame that took it, unless prevented", async () => {
+      const key = (key: string) => ({ type: "rawKeyDown", key, commands: ["selectAll"] });
+      const guest = makeFocusChain(["same-site"]);
+      await guest.send("Input.dispatchKeyEvent", key("F2"));
+      await guest.send("Input.dispatchKeyEvent", key("F3"));
+      expect(guest.commands).toEqual(["doc1:selectAll"]);
+      expect(guest.handles.size).toBe(0);
     });
   });
 });

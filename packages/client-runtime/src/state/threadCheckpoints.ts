@@ -12,7 +12,7 @@ import type {
   RunId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 import type { ThreadStructure } from "./models.ts";
 import {
@@ -210,7 +210,7 @@ export async function waitForThreadRollback({
   requestId,
   revert,
   timeoutMs = 120_000,
-  resolve: resolveMessage = mFallback,
+  resolve: resolveMessage = mSource,
 }: {
   readonly readProjection: () => OrchestrationV2ThreadProjection | null;
   readonly subscribe: (inspect: () => void) => () => void;
