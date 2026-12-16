@@ -61,3 +61,40 @@ it.effect("a relative chat link opens the file in the folder the agent cd-ed int
     );
   }),
 );
+
+it.effect("a link the agent's folders miss opens in a delegate's worktree, ./ paths too", () =>
+  Effect.gen(function* () {
+    const delegateFiles = {
+      ...files,
+      pathKinds: (paths: ReadonlyArray<string>) =>
+        Effect.succeed(
+          paths.map((path) => (path === "/worktrees/child/docs/plan.md" ? "file" : null)),
+        ),
+    };
+    let readDelegates = 0;
+    const delegateWorktrees = Effect.sync(() => {
+      readDelegates += 1;
+      return ["/worktrees/child"];
+    });
+    const input = { cwd: "/repo", projectRoots: [], agentDirectories: [], delegateWorktrees };
+    assert.strictEqual(
+      yield* findChatFileLink(delegateFiles, { ...input, lookupPath: "docs/plan.md" }),
+      "/worktrees/child/docs/plan.md",
+    );
+    assert.strictEqual(
+      yield* findChatFileLink(delegateFiles, { ...input, lookupPath: "./docs/plan.md" }),
+      "/worktrees/child/docs/plan.md",
+    );
+    // A file where the agent worked wins, and the delegates are never read for it.
+    readDelegates = 0;
+    assert.strictEqual(
+      yield* findChatFileLink(files, {
+        ...input,
+        agentDirectories: ["/work/web"],
+        lookupPath: "cloud/http.ts",
+      }),
+      "/work/web/cloud/http.ts",
+    );
+    assert.strictEqual(readDelegates, 0);
+  }),
+);

@@ -53,14 +53,20 @@ export const findChatFileLink = Effect.fn("findChatFileLink")(
       readonly cwd: string;
       readonly projectRoots: ReadonlyArray<string>;
       readonly agentDirectories: ReadonlyArray<string>;
+      /**
+       * The worktrees of the reply's delegates, read only once the agent's own folders miss, so a
+       * delegate's file never wins over one where the agent worked.
+       */
+      readonly delegateWorktrees?: Effect.Effect<ReadonlyArray<string>> | undefined;
     },
   ) {
     const { lookupPath, cwd } = input;
-    const query = workspaceLinkLookupQuery(lookupPath, cwd);
-    if (query === null) return null;
+    // A `./` path names its file exactly: never searched for, but an agent's folder can have it.
+    const exactPath = lookupPath.replace(/^(?:\.[\\/]+)+/, "");
+    if (workspaceLinkLookupQuery(exactPath, cwd) === null) return null;
     const basenameLookup = needsWorkspaceBasenameLookup(lookupPath);
     const literalExists = files
-      .pathKinds([resolveWorkspaceFilePath(lookupPath, cwd)])
+      .pathKinds([resolveWorkspaceFilePath(exactPath, cwd)])
       .pipe(Effect.map(([kind]) => kind !== null && kind !== undefined));
     // Search can be truncated or still scanning, so it cannot rule out the literal path. A path
     // with a folder opens as written whenever it exists.
@@ -87,24 +93,37 @@ export const findChatFileLink = Effect.fn("findChatFileLink")(
     const ownMatch = pickWorkspaceLinkMatch(lookupPath, cwd, own.entries);
     if (ownMatch !== null) return ownMatch;
     const otherRoots = input.projectRoots.filter((root) => root !== cwd);
-    const agentRoots = input.agentDirectories.filter((root) => root !== cwd);
-    if (otherRoots.length === 0 && agentRoots.length === 0) return null;
+    const groups = [
+      Effect.succeed(input.agentDirectories),
+      ...(input.delegateWorktrees === undefined ? [] : [input.delegateWorktrees]),
+    ];
+    if (otherRoots.length === 0 && input.agentDirectories.length === 0 && groups.length === 1) {
+      return null;
+    }
     // Another project's file never replaces a thread-local file the search missed.
     if (basenameLookup && (yield* literalExists)) return null;
-    const projectSearches = yield* Effect.forEach(otherRoots, searchRoot, {
-      concurrency: "unbounded",
-    });
-    const projectMatch = pickProjectLinkMatch(lookupPath, [own, ...projectSearches]);
-    if (projectMatch !== null || agentRoots.length === 0) return projectMatch;
-    // An unresolved project lookup falls back to the agent's working directories.
-    const agentPaths = agentRoots.map((root) => resolveWorkspaceFilePath(lookupPath, root));
-    const kinds = yield* files.pathKinds(agentPaths);
-    const literal = agentPaths.find((_, index) => kinds[index] === "file");
-    if (literal !== undefined || !basenameLookup) return literal ?? null;
-    for (const directory of agentRoots.slice(0, AGENT_DIRECTORY_SEARCH_LIMIT)) {
-      const { root, entries } = yield* searchRoot(directory);
-      const match = pickWorkspaceLinkMatch(lookupPath, root, entries);
-      if (match !== null) return resolveWorkspaceFilePath(match, root);
+    if (otherRoots.length > 0) {
+      const projectSearches = yield* Effect.forEach(otherRoots, searchRoot, {
+        concurrency: "unbounded",
+      });
+      const projectMatch = pickProjectLinkMatch(lookupPath, [own, ...projectSearches]);
+      if (projectMatch !== null) return projectMatch;
+    }
+    // An unresolved project lookup falls back to the agent's working directories, then its
+    // delegates' worktrees, each group only once the ones before it missed.
+    for (const group of groups) {
+      const roots = (yield* group).filter((root) => root !== cwd);
+      if (roots.length === 0) continue;
+      const paths = roots.map((root) => resolveWorkspaceFilePath(exactPath, root));
+      const kinds = yield* files.pathKinds(paths);
+      const literal = paths.find((_, index) => kinds[index] === "file");
+      if (literal !== undefined) return literal;
+      if (!basenameLookup) continue;
+      for (const directory of roots.slice(0, AGENT_DIRECTORY_SEARCH_LIMIT)) {
+        const { root, entries } = yield* searchRoot(directory);
+        const match = pickWorkspaceLinkMatch(lookupPath, root, entries);
+        if (match !== null) return resolveWorkspaceFilePath(match, root);
+      }
     }
     return null;
   },
