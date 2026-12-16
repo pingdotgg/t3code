@@ -1126,6 +1126,17 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export const McpAuthCallbackResultSchema = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literal("received"),
+    callbackUrl: Schema.String,
+  }),
+  Schema.Struct({
+    status: Schema.Literals(["unavailable", "cancelled", "expired"]),
+  }),
+]);
+export type McpAuthCallbackResult = typeof McpAuthCallbackResultSchema.Type;
+
 export interface DesktopBridge {
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
@@ -1239,6 +1250,8 @@ export interface DesktopBridge {
   ) => Promise<T | null>;
   receiveProviderAuthCallback: (authorizationUrl: string) => Promise<string>;
   cancelProviderAuthCallback: (authorizationUrl: string) => Promise<void>;
+  receiveMcpAuthCallback?: (authorizationUrl: string) => Promise<McpAuthCallbackResult>;
+  cancelMcpAuthCallback?: (authorizationUrl: string) => Promise<void>;
   startFileDrag: (input: { environmentId: EnvironmentId; path: string }) => Promise<boolean>;
   openExternal: (url: string) => Promise<boolean>;
   /** Reads http(s) media in the main process, outside renderer CORS and CSP; null on network failure. */
