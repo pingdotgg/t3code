@@ -15,6 +15,8 @@ export interface ChatCanvasMeasurements {
   readonly width: number;
   readonly narrowestWidth?: number;
   readonly widestWidth?: number;
+  /** The wider of the canvas widths before and after the running panel transitions. */
+  readonly widestEndpointWidth?: number;
   readonly height: number;
   readonly padding: number;
   readonly maxChatWidth: number;
@@ -64,6 +66,7 @@ const sameMeasurements = (a: ChatCanvasMeasurements, b: ChatCanvasMeasurements) 
   a.width === b.width &&
   a.narrowestWidth === b.narrowestWidth &&
   a.widestWidth === b.widestWidth &&
+  a.widestEndpointWidth === b.widestEndpointWidth &&
   a.height === b.height &&
   a.padding === b.padding &&
   a.maxChatWidth === b.maxChatWidth &&
@@ -238,40 +241,50 @@ function clampToSettledLane(
     cardWaitsForTransition: boolean;
   },
 ) {
-  const widestWidth = measurements.widestWidth ?? measurements.width;
   const unchanged = { layout, chatLaneInsetEnd: `${layout.chat.insetEnd}px` };
   if (!cardWaitsForTransition || preview !== null) return unchanged;
-  const container = { width: widestWidth, height: measurements.height };
-  const card = resolveThreadDetailsCardLayout({
-    container,
-    width: measurements.detailsCardWidth,
-    lane,
-    frame: null,
-    topInset,
-  });
-  if (!card) return unchanged;
-  const settled = resolveChatCanvasLayout({
-    container,
-    preview: null,
-    padding: measurements.padding,
-    maxChatWidth: measurements.maxChatWidth,
-    maxHtmlPreviewWidth: measurements.maxHtmlPreviewWidth,
-    minChatWidth: measurements.minChatWidth,
-    detailsCard: { left: card.x, right: card.x + card.width, bottom: card.y + card.height },
-  });
+  const resolveSettled = (width: number) => {
+    const container = { width, height: measurements.height };
+    const card = resolveThreadDetailsCardLayout({
+      container,
+      width: measurements.detailsCardWidth,
+      lane,
+      frame: null,
+      topInset,
+    });
+    return card
+      ? resolveChatCanvasLayout({
+          container,
+          preview: null,
+          padding: measurements.padding,
+          maxChatWidth: measurements.maxChatWidth,
+          maxHtmlPreviewWidth: measurements.maxHtmlPreviewWidth,
+          minChatWidth: measurements.minChatWidth,
+          detailsCard: { left: card.x, right: card.x + card.width, bottom: card.y + card.height },
+        })
+      : null;
+  };
+  const pinned = resolveSettled(measurements.widestWidth ?? measurements.width);
+  if (!pinned) return unchanged;
+  // Sizes come only from a width the transition really ends at; a card that never shows there
+  // reserves no room.
+  const settled = resolveSettled(
+    measurements.widestEndpointWidth ?? measurements.widestWidth ?? measurements.width,
+  );
   const { chat, htmlPreview } = layout;
-  const left = Math.min(chat.left, settled.chat.left);
-  const laneEnd = settled.chat.left * 2 + settled.chat.width;
+  const left = Math.min(chat.left, pinned.chat.left);
+  const width = settled ? Math.min(chat.width, settled.chat.width) : chat.width;
+  const laneEnd = pinned.chat.left * 2 + width;
   return {
     layout: {
       ...layout,
       htmlPreview: {
         left: Math.max(measurements.padding, htmlPreview.left - (chat.left - left)),
-        width: Math.min(htmlPreview.width, settled.htmlPreview.width),
+        width: settled ? Math.min(htmlPreview.width, settled.htmlPreview.width) : htmlPreview.width,
       },
       chat: {
         left,
-        width: Math.min(chat.width, settled.chat.width),
+        width,
         insetStart: 0,
         insetEnd: Math.max(0, measurements.width - laneEnd),
       },

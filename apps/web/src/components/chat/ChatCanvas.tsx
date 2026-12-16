@@ -31,6 +31,18 @@ function panelWidthTransitions(element: HTMLElement) {
 function measureTransitionWidths(element: HTMLElement, transitions: CSSTransition[]) {
   if (transitions.length === 0) return null;
   const times = transitions.map((animation) => animation.currentTime);
+  const endTimes = transitions.map((animation) =>
+    Number(animation.effect?.getComputedTiming().endTime ?? 0),
+  );
+  const seekAll = (at: (index: number) => number) =>
+    transitions.forEach((animation, index) => {
+      animation.currentTime = at(index);
+    });
+  seekAll(() => 0);
+  const startWidth = element.clientWidth;
+  seekAll((index) => endTimes[index] ?? 0);
+  // The widest per-panel mix can be a state the canvas never reaches, so sizing uses only real ends.
+  const widestEndpointWidth = Math.max(startWidth, element.clientWidth);
   // Opposite panel transitions can reach their widest points at different times.
   for (const animation of transitions) {
     const end = Number(animation.effect?.getComputedTiming().endTime ?? 0);
@@ -48,7 +60,7 @@ function measureTransitionWidths(element: HTMLElement, transitions: CSSTransitio
   transitions.forEach((animation, index) => {
     animation.currentTime = times[index] ?? null;
   });
-  return { transitions, narrowestWidth, widestWidth };
+  return { transitions, narrowestWidth, widestWidth, widestEndpointWidth };
 }
 
 export function ChatCanvas({
@@ -131,6 +143,7 @@ export function ChatCanvas({
           width,
           narrowestWidth: transitionWidths?.narrowestWidth ?? width,
           widestWidth: transitionWidths?.widestWidth ?? width,
+          widestEndpointWidth: transitionWidths?.widestEndpointWidth ?? width,
           height: element.clientHeight,
           padding: Number.parseFloat(styles.paddingLeft),
           maxChatWidth: Number.parseFloat(styles.width),

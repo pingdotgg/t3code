@@ -63,9 +63,20 @@ describe("chat canvas model", () => {
   });
 
   it("keeps the chat at its settled width while a panel transition hides the open card", () => {
-    const resolve = (width: number, narrowestWidth: number, widestWidth: number) =>
+    const resolve = (
+      width: number,
+      narrowestWidth: number,
+      widestWidth: number,
+      widestEndpointWidth = widestWidth,
+    ) =>
       resolveChatCanvasModel({
-        measurements: { ...measurements(width), narrowestWidth, widestWidth },
+        measurements: {
+          ...measurements(width),
+          maxChatWidth: 736,
+          narrowestWidth,
+          widestWidth,
+          widestEndpointWidth,
+        },
         detailsCardMeasurement: null,
         threadRef,
         preview: null,
@@ -74,6 +85,9 @@ describe("chat canvas model", () => {
     const settled = resolve(1100, 1100, 1100);
     const midTransition = resolve(1040, 800, 1100);
     expect(midTransition.width).toBe(settled.width);
+    // Panels moving in opposite directions never reach their combined widest width; the card
+    // stays a popover at both real ends, so it reserves no room on the way.
+    expect(resolve(804, 444, 1060, 804).width).toBe(resolve(804, 804, 804).width);
   });
 
   it("keeps state identity when a measurement repeats", () => {
