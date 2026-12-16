@@ -3764,6 +3764,42 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #57111 a steer Stop reported cancelled is read by the live Claude on Resume
+  it.effect("does not leave a steer cancelled once the resumed turn reads it", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const turn = yield* h.startTurn("Write a long story.");
+      yield* h.claude.emitAndWait(
+        F.assistantText("Once upon a time", { userMessageUuids: [h.claude.promptUuid(0)] }),
+      );
+      yield* h.steerTurn(turn, "Codeword: PELICAN.", {
+        messageId: MessageId.make("message-steer-stopped"),
+      });
+      const steerUuid = h.claude.promptUuid(1);
+      const steerStatus = () =>
+        h.harness
+          .eventsOf("steer.updated")
+          .filter((e) => e.messageId === "message-steer-stopped")
+          .at(-1)?.status;
+
+      yield* h.runtime.interruptTurn({
+        providerThread: h.providerThread,
+        providerTurnId: h.lastProviderTurn().id,
+      });
+      assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+      assert.equal(steerStatus(), "cancelled");
+
+      yield* h.startTurn("");
+      yield* h.claude.emitAndWait(F.commandLifecycle(steerUuid, "started"));
+      yield* h.claude.emitAndWait(
+        F.assistantText("The end. PELICAN", { userMessageUuids: [steerUuid] }),
+      );
+      yield* h.finishTurn("The end. PELICAN");
+
+      assert.notEqual(steerStatus(), "cancelled");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #23948 steers stay pending until command_lifecycle: started and keep the turn open
   it.effect("keeps a steer pending until Claude starts it", () =>
     Effect.gen(function* () {
