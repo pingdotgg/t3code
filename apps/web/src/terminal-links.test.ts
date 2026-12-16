@@ -200,6 +200,20 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["Died at app.pl line 3.", "app.pl", "app.pl:3"],
+    [
+      "Can't call method on undefined value at Helper.pm line 12, <STDIN> line 1.",
+      "Helper.pm",
+      "Helper.pm:12",
+    ],
+  ])("opens the file of the Perl diagnostic %j at its line", (line, path, text) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
     ["test_app.py:12: AssertionError", "test_app.py:12"],
     ['app.py:12: error: Name "x" is not defined  [name-defined]', "app.py:12"],
     ["app.py:12: DeprecationWarning: datetime.utcnow() is deprecated", "app.py:12"],
