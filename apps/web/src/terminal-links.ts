@@ -315,8 +315,7 @@ function collectMatches(
     let raw =
       quotedPath === undefined ? rawMatch[0] : quotedPath + (rawMatch.groups?.position ?? "");
     if (kind === "path" && quotedPath === undefined && raw.includes(".py::")) {
-      const nodeId = raw.search(/(?<=\.py)::[\p{L}_]/u);
-      if (nodeId !== -1) raw = raw.slice(0, nodeId);
+      raw = raw.replace(/(?<=\.py)::[\p{L}_].*/u, "");
     }
     const start = rawMatch.index + (quotedPath === undefined ? 0 : 1);
     if (start < 0 || raw.length === 0) continue;
@@ -460,30 +459,32 @@ function* spacedFolderCandidates(line: string, separatedLine: string, folder: st
   }
 }
 
-// Pytest result IDs can contain spaces and unmatched brackets, so use the result separator.
+// Pytest IDs can contain spaces and unmatched brackets. Keep result and argument scans linear.
 function maskPytestParameters(line: string): string {
-  if (!line.includes(".py::")) return line;
-  const result =
-    /^(\s*(?:(?:FAILED|ERROR)\s+)?\S+?\.py::[\p{L}\p{M}\p{N}_:]+)(\[.*?\])(?=\s+(?:-|PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS|RERUN)(?:\s|$))/u;
-  const standalone = /^(\S+?\.py::[\p{L}\p{M}\p{N}_:]+)(\[(?:[^[\]]|\[[^\]]*\])*\])$/u;
-  const argument = /(\.py::[\p{L}\p{M}\p{N}_:]+)(\[\S*\])/gu;
-  const urls = line.includes("://") ? [...line.matchAll(SCHEME_URL_PATTERN)] : [];
-  const mask = (raw: string, node: string, params: string, offset: number) => {
-    const start = offset + node.length;
-    if (urls.some((url) => url.index <= start && start < url.index + url[0].length)) return raw;
-    return node + " ".repeat(params.length);
+  if (!line.includes(".py::") || !line.includes("]")) return line;
+  const mask = (field: string) => {
+    const start = field.search(/(?<=\.py::[\p{L}\p{M}\p{N}_:]+)\[/u);
+    const end = field.lastIndexOf("]") + 1;
+    if (start < 0 || end <= start || field.slice(0, start).includes("://")) return field;
+    return field.slice(0, start) + " ".repeat(end - start) + field.slice(end);
   };
-  return line.replace(result, mask).replace(standalone, mask).replace(argument, mask);
+  const resultEnd = /\](?=\s+(?:-|PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS|RERUN)(?:\s|$))/u;
+  const separator = line.search(resultEnd);
+  if (separator >= 0) line = mask(line.slice(0, separator + 1)) + line.slice(separator + 1);
+  else if (/^\S+?\.py::/u.test(line) && line.endsWith("]") && !/\]\s+\S*\[/u.test(line)) {
+    line = mask(line);
+  }
+  return line.replace(/\S+/gu, mask);
 }
 
 // `continues` says the line goes on past the text given, as a wrapped row cut off by the viewport
 // does, so nothing may be read from where the text ends.
 export function extractTerminalLinks(
-  rawLine: string,
+  line: string,
   folder?: string,
   continues = false,
 ): TerminalLinkMatch[] {
-  const line = maskPytestParameters(rawLine);
+  line = maskPytestParameters(line);
   const promptPath = POWERSHELL_PROMPT_PATH_PATTERN.exec(line)?.[1];
   const promptMatches: TerminalLinkMatch[] = promptPath
     ? [{ kind: "path", text: promptPath, start: 3, end: 3 + promptPath.length }]
