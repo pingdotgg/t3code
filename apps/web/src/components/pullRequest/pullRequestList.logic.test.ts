@@ -15,6 +15,7 @@ import {
   matchesPullRequestFilters,
   matchesPullRequestQuery,
   mergePullRequestLists,
+  pullRequestListPause,
   samePullRequestListCursors,
   pullRequestEntryKey,
   groupPullRequestsByInvolvement,
@@ -274,6 +275,39 @@ describe("merging the environments' own listings", () => {
       nextCursors: {},
       ...overrides,
     }) as Parameters<typeof mergePullRequestLists>[0][number][1];
+
+  const pause = {
+    projectId: "project-1" as ProjectId,
+    projectTitle: "t3code",
+    reason: "rate-limited",
+    message:
+      "Reads of pingdotgg/t3code are paused due to a rate limit. Retry at 2026-07-02T12:00:00.000Z.",
+  } as const;
+
+  it("distinguishes a paused read from an empty answer and preserves the host's retry hint", () => {
+    const paused = mergePullRequestLists([[ENV_1, answer({ errors: [pause] })]]);
+    expect(pullRequestListPause(paused, [])).toEqual({
+      error: { ...pause, environmentId: ENV_1 },
+      entries: [],
+    });
+    expect(pullRequestListPause(mergePullRequestLists([[ENV_1, answer()]]), [])).toBeNull();
+  });
+
+  it("keeps only rows from paused projects and prefers a fresh copy from another environment", () => {
+    const held = entry({ number: 1 });
+    const fresh = entry({ number: 2, environmentId: ENV_2 });
+    const merged = mergePullRequestLists([
+      [ENV_1, answer({ errors: [pause] })],
+      [ENV_2, answer({ entries: [fresh] })],
+    ]);
+    const previous = [
+      held,
+      entry({ number: 2 }),
+      entry({ number: 3, environmentId: ENV_2 }),
+      entry({ number: 4, projectId: "other" as ProjectId }),
+    ];
+    expect(pullRequestListPause(merged, previous)?.entries).toEqual([fresh, held]);
+  });
 
   it("tags every row with the environment that read it, newest first", () => {
     const merged = mergePullRequestLists([

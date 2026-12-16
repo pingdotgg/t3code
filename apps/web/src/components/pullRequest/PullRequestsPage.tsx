@@ -42,6 +42,7 @@ import {
   pullRequestDiffStatKey,
   pullRequestEntryKey,
   pullRequestListAnsweredEmpty,
+  pullRequestListPause,
   rankPullRequestMatches,
   pullRequestStatsRefreshBatches,
   pullRequestStatsRequestBatches,
@@ -640,6 +641,10 @@ export function PullRequestsPage() {
     sentQuery.length === 0 && sentCursors === null && pageSize === PAGE_SIZE
       ? baselineQuery
       : listQuery;
+  const pause = pullRequestListPause(
+    activeQuery.data,
+    ordered?.key === filterKey ? ordered.entries : [],
+  );
   const answered =
     activeQuery.data ??
     (loaded?.scope === scopeKey && loaded.query === sentQuery ? loaded.data : null);
@@ -678,7 +683,7 @@ export function PullRequestsPage() {
         source: answered,
         entries: reusePullRequestEntries(
           ordered.entries,
-          rankPullRequestMatches(answered.entries, sentParsed.text),
+          rankPullRequestMatches(pause?.entries ?? answered.entries, sentParsed.text),
           pullRequestEntryKey,
         ),
       });
@@ -1354,9 +1359,12 @@ export function PullRequestsPage() {
       {panelToggleControls}
     </div>
   );
-  const listError = listQuery.error
-    ? `${environmentLabels.get(listQuery.error.environmentId) || gt`Environment`}: ${listQuery.error.message}`
+  const listFailure = listQuery.error ?? (querySettled ? pause?.error : undefined);
+  const listError = listFailure
+    ? `${environmentLabels.get(listFailure.environmentId) || gt`Environment`}: ${listFailure.message}`
     : null;
+  // A project pause is a successful RPC, so retrying only failed RPCs would do nothing.
+  const retryList = listQuery.error ? listQuery.retry : () => void refreshFromHost();
   const settingsEnvironmentId = pullRequestAuthenticationSettingsProvider(listQuery.error?.failure)
     ? listQuery.error?.environmentId
     : undefined;
@@ -1379,8 +1387,8 @@ export function PullRequestsPage() {
         <PullRequestsUnavailableState
           error={listError}
           {...(settingsEnvironmentId === undefined ? {} : { settingsEnvironmentId })}
-          refreshing={listQuery.isPending}
-          onRetry={listQuery.retry}
+          refreshing={refreshing}
+          onRetry={retryList}
         />
       ) : carriedToNothing ? (
         <PullRequestListGhost rows={7} />
@@ -1436,7 +1444,7 @@ export function PullRequestsPage() {
                 {gt`Open settings`}
               </Button>
             ) : null}
-            <Button size="xs" variant="outline" onClick={listQuery.retry}>
+            <Button size="xs" variant="outline" onClick={retryList}>
               <T>Retry</T>
             </Button>
           </div>

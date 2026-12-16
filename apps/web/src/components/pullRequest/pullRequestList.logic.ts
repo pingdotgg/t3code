@@ -635,6 +635,31 @@ export interface MergedPullRequestList {
   readonly truncatedEnvironments: ReadonlyArray<string>;
 }
 
+/** A paused repository contributes a project error to a successful list, not an empty answer. */
+export function pullRequestListPause(
+  list: MergedPullRequestList | null,
+  previous: ReadonlyArray<EnvironmentPullRequestEntry>,
+) {
+  if (!list) return null;
+  const paused = list.errors.filter((error) => error.reason === "rate-limited");
+  const error = paused[0];
+  if (!error) return null;
+
+  const projects = new Set(
+    paused.map(({ environmentId, projectId }) =>
+      pullRequestProjectRefKey(environmentId, projectId),
+    ),
+  );
+  // Another environment may already have supplied a newer copy of the same pull request.
+  const fresh = new Set(list.entries.map((entry) => entry.url));
+  const held = previous.filter(
+    (entry) =>
+      projects.has(pullRequestProjectRefKey(entry.environmentId, entry.projectId)) &&
+      !fresh.has(entry.url),
+  );
+  return { error, entries: [...list.entries, ...held] };
+}
+
 export function mergePullRequestLists(
   answers: ReadonlyArray<readonly [EnvironmentId, PullRequestListResult]>,
 ): MergedPullRequestList | null {
