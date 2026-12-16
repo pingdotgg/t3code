@@ -7137,13 +7137,17 @@ describe("CodexAdapter file-change approval paths", () => {
                 ];
                 yield* emitFileChange(controller, "started", threadId, turnId, "single", single);
                 yield* emitFileChange(controller, "completed", threadId, turnId, "single", single);
+                yield* emitFileChange(controller, "started", threadId, turnId, "moved", [renameC]);
+                yield* emitFileChange(controller, "completed", threadId, turnId, "moved", [
+                  renameC,
+                ]);
                 yield* controller.completeTurn({ threadId, turnId, status: "completed" });
               }),
           },
         });
         yield* thread.turn("Edit.");
         const fileChanges = harness.turnItems().filter((item) => item.type === "file_change");
-        assert.lengthOf(fileChanges, 2);
+        assert.lengthOf(fileChanges, 3);
         assert.equal(
           fileChanges[0]?.type === "file_change" ? fileChanges[0].fileName : undefined,
           "/w/c.ts",
@@ -7167,6 +7171,19 @@ describe("CodexAdapter file-change approval paths", () => {
             "++++ b//w/note.patch",
             "+@@ -0,0 +1 @@",
             "++payload",
+            "",
+          ].join("\n"),
+        );
+        assert.equal(
+          fileChanges[2]?.type === "file_change" ? fileChanges[2].diffStr : undefined,
+          [
+            'diff --git "a//w/c.ts" "b//w/d.ts"',
+            "similarity index 0%",
+            "rename from /w/c.ts",
+            "rename to /w/d.ts",
+            '--- "a//w/c.ts"',
+            '+++ "b//w/d.ts"',
+            "@@",
             "",
           ].join("\n"),
         );
