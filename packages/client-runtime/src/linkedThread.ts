@@ -8,13 +8,17 @@ import type {
   PeerLinkClientPairingResult,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import { subscriptionRetryDelay } from "./rpc/client.ts";
 import {
   deriveRunlessWorkStartedAt,
   deriveThreadStructureRuntime,
@@ -28,7 +32,9 @@ import {
   applyThreadHistoryPage,
   applyThreadStreamItem,
   initialThreadStreamState,
+  MAX_TEXT_DELTA_RESYNCS,
   prependThreadHistory,
+  THREAD_SUBSCRIPTION_RETRY_DELAY,
   type ThreadStreamState,
 } from "./state/threadStream.ts";
 
@@ -303,7 +309,9 @@ export const keepLinkedThreadView = (
  * after a wait, with what was read kept; any other failure ends the stream.
  */
 export const followLinkedThread = <E, R, E2, R2>(source: {
-  readonly items: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>;
+  readonly items: (options: {
+    readonly acceptTextDeltas: boolean;
+  }) => Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>;
   readonly historyPage: (cursor: string) => Effect.Effect<OrchestrationV2ThreadHistoryPage, E2, R2>;
   readonly previous?: LinkedThreadView | null;
 }): Stream.Stream<LinkedThreadView, E, R | R2> =>
@@ -313,6 +321,8 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
       let requested = false;
       let previous = source.previous ?? null;
       let snapshotWindow: LinkedHistoryWindow | null = null;
+      let deltaResyncs = 0;
+      let activeAttempt: Deferred.Deferred<Duration.Input | null> | null = null;
       const requestPage = (
         window: LinkedHistoryWindow,
         cursor: string,
@@ -338,8 +348,15 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
         return view;
       };
 
-      const onItem = (item: OrchestrationV2ThreadStreamItem) => {
+      const onItem = (item: OrchestrationV2ThreadStreamItem): LinkedThreadView | null => {
         let thread = applyThreadStreamItem(view.thread, item);
+        if (
+          item.kind === "text-delta" &&
+          item.sequence > view.thread.sequence &&
+          thread === view.thread
+        ) {
+          return null;
+        }
         if (item.kind !== "snapshot") return show({ thread, error: null });
 
         const kept = view.thread.projection === null ? previous : view;
@@ -394,23 +411,47 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
         });
       };
 
-      const attempt = (): Stream.Stream<
-        | { readonly kind: "item"; readonly item: OrchestrationV2ThreadStreamItem }
-        | { readonly kind: "unreachable"; readonly error: E },
-        E,
-        R
-      > =>
-        source.items.pipe(
-          Stream.map((item) => ({ kind: "item" as const, item })),
-          Stream.catch((error) =>
-            isLinkedThreadUnreachable(error)
-              ? Stream.make({ kind: "unreachable" as const, error }).pipe(
-                  Stream.concat(
-                    Stream.unwrap(Effect.sleep(LINKED_THREAD_RETRY_MS).pipe(Effect.map(attempt))),
+      type Attempt = Deferred.Deferred<Duration.Input | null>;
+      type StreamUpdate =
+        | {
+            readonly kind: "item";
+            readonly attempt: Attempt;
+            readonly item: OrchestrationV2ThreadStreamItem;
+          }
+        | { readonly kind: "eof"; readonly attempt: Attempt }
+        | { readonly kind: "unreachable"; readonly error: E };
+
+      const attempt = (): Stream.Stream<StreamUpdate, E, R> =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const resync = yield* Deferred.make<Duration.Input | null>();
+            activeAttempt = resync;
+            return source.items({ acceptTextDeltas: deltaResyncs < MAX_TEXT_DELTA_RESYNCS }).pipe(
+              Stream.interruptWhen(Deferred.await(resync)),
+              Stream.map((item): StreamUpdate => ({ kind: "item", attempt: resync, item })),
+              Stream.concat(Stream.succeed<StreamUpdate>({ kind: "eof", attempt: resync })),
+              Stream.catch((error) =>
+                isLinkedThreadUnreachable(error)
+                  ? Stream.succeed<StreamUpdate>({ kind: "unreachable", error }).pipe(
+                      Stream.ensuring(Deferred.succeed(resync, LINKED_THREAD_RETRY_MS)),
+                    )
+                  : Stream.fail(error),
+              ),
+              Stream.concat(
+                Stream.unwrap(
+                  Deferred.await(resync).pipe(
+                    Effect.flatMap((delay) =>
+                      delay === null
+                        ? Effect.succeed(Stream.empty)
+                        : (delay === 0 ? Effect.void : Effect.sleep(delay)).pipe(
+                            Effect.as(attempt()),
+                          ),
+                    ),
                   ),
-                )
-              : Stream.fail(error),
-          ),
+                ),
+              ),
+            );
+          }),
         );
 
       const earlier = Stream.fromQueue(requests).pipe(
@@ -433,7 +474,29 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
       // Reduce snapshots, live items and history results in publication order.
       return Stream.merge(attempt(), earlier, { haltStrategy: "left" }).pipe(
         Stream.filterMap((update) => {
-          if (update.kind === "item") return Result.succeed(onItem(update.item));
+          if (update.kind === "eof") {
+            Deferred.doneUnsafe(update.attempt, Exit.succeed(null));
+            return Result.failVoid;
+          }
+          if (update.kind === "item") {
+            if (update.attempt !== activeAttempt) return Result.failVoid;
+            const next = onItem(update.item);
+            if (next !== null) return Result.succeed(next);
+            deltaResyncs += 1;
+            activeAttempt = null;
+            Deferred.doneUnsafe(
+              update.attempt,
+              Exit.succeed(
+                deltaResyncs > MAX_TEXT_DELTA_RESYNCS
+                  ? subscriptionRetryDelay(
+                      THREAD_SUBSCRIPTION_RETRY_DELAY,
+                      deltaResyncs - MAX_TEXT_DELTA_RESYNCS - 1,
+                    )
+                  : 0,
+              ),
+            );
+            return Result.failVoid;
+          }
           if (update.kind === "unreachable") return Result.succeed(show({ error: update.error }));
           const { window, cursor } = update.request;
           if (snapshotWindow !== window || view.thread.historyCursor !== cursor) {

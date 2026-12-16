@@ -10,6 +10,7 @@ import { useRef, useState } from "react";
 
 import { useUiTranslation } from "../../hooks/useUiTranslation";
 import { observeResize } from "~/lib/observeResize";
+import { textDirection } from "~/textDirection";
 
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
@@ -60,7 +61,8 @@ export function HtmlRenderDialog(props: {
           >
             <XIcon />
           </Button>
-          <div className="max-h-[min(86vh,calc(100vh-160px))] overflow-y-auto overscroll-contain rounded-lg bg-background p-4 shadow-2xl ring-1 ring-border/70">
+          {/* Keep the measured width fixed when a page reflows just enough to toggle the scrollbar. */}
+          <div className="max-h-[min(86vh,calc(100vh-160px))] scrollbar-gutter-stable overflow-y-auto overscroll-contain rounded-lg bg-background p-4 shadow-2xl ring-1 ring-border/70">
             <div ref={measureBox}>
               <div style={{ zoom, height }}>
                 <HtmlRenderDocument
@@ -76,7 +78,9 @@ export function HtmlRenderDialog(props: {
             </div>
           </div>
           <div className="mt-2 flex min-w-0 items-center justify-center gap-3 text-xs text-white/80">
-            <span className="truncate">{title}</span>
+            <span className="truncate" dir={textDirection(title)}>
+              {title}
+            </span>
             <div className="flex shrink-0 items-center gap-1">
               <Button
                 aria-label={t("Zoom out")}

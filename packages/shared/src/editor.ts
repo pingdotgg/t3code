@@ -12,6 +12,16 @@ import { isCommandAvailable, resolveCommandPath, resolveCommandPaths } from "./s
 
 type Editor = (typeof EDITORS)[number];
 
+// The nearest Zed folder identifies the channel, even below a user named zedpreview.
+const isPrereleaseZedPath = (filePath: string) => {
+  const install = filePath
+    .split(/[\\/]/)
+    .slice(0, -1)
+    .findLast((folder) => folder.toLowerCase().includes("zed"))
+    ?.toLowerCase();
+  return install !== undefined && (install.includes("nightly") || install.includes("preview"));
+};
+
 const installNames: Partial<Record<Editor["id"], ReadonlyArray<string>>> = {
   vscode: ["Visual Studio Code"],
   "vscode-insiders": ["Visual Studio Code - Insiders"],
@@ -56,7 +66,7 @@ const isEditorCommand = Effect.fn("editor.isEditorCommand", {
 );
 
 // The IDE launcher's `bin` sits beside or in `resources/app`; only Kiro's router needs `ide`.
-const isKiroIdeLauncher = Effect.fn("editor.isKiroIdeLauncher", {
+const isIdeLauncher = Effect.fn("editor.isIdeLauncher", {
   attributes: routineSpan,
 })(function* (command: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -79,14 +89,32 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand", {
   const preferBundle = platform === "darwin" && editor.id === "zed";
   const preferZeditor = platform === "linux" && editor.id === "zed";
   const probeCursor = editor.id === "cursor";
-  if (!preferBundle && !preferZeditor && !probeCursor) {
+  // Under WSL the Windows launcher downloads Cursor Server before it answers `--version`, and a
+  // killed probe leaves the archive behind. A launcher in the IDE's install layout is not run.
+  const isWsl =
+    platform === "linux" && (env.WSL_DISTRO_NAME !== undefined || env.WSL_INTEROP !== undefined);
+  if (platform === "win32" && editor.id === "zed") {
+    const isStable = (resolved: string) => !isPrereleaseZedPath(resolved);
+    let firstCommand: string | undefined;
+    for (const command of editor.commands) {
+      const matches = yield* resolveCommandPaths(command, { env, until: isStable });
+      const stable = matches.find(isStable);
+      // Bypass PATH only when stable is behind a prerelease install.
+      if (stable !== undefined) {
+        const isFirst = firstCommand === undefined && stable === matches[0];
+        return Option.some({ command: isFirst ? command : stable, baseArgs });
+      }
+      if (firstCommand === undefined && matches.length > 0) firstCommand = command;
+    }
+    if (firstCommand !== undefined) return Option.some({ command: firstCommand, baseArgs });
+  } else if (!preferBundle && !preferZeditor && !probeCursor) {
     for (const command of editor.commands) {
       // Launch the uncached match that was classified, so a newer PATH entry cannot swap it.
       if (editor.id === "kiro") {
         const [match] = yield* resolveCommandPaths(command, { env, until: () => true });
         if (match === undefined) continue;
         const resolved = (yield* Path.Path).resolve(match);
-        const ide = yield* isKiroIdeLauncher(resolved);
+        const ide = yield* isIdeLauncher(resolved);
         return Option.some({ command: resolved, baseArgs: ide ? [] : baseArgs });
       }
       if (yield* isCommandAvailable(command, { env })) return Option.some({ command, baseArgs });
@@ -174,6 +202,8 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand", {
         .map((entry) => path.join(dir, entry)),
     );
   }
+  // Older Linux distributions and some setups expose only the `bin/idea.sh`-style shell launcher.
+  if (platform === "linux" && jetbrains) candidates.push(`${command}.sh`);
   const probeZed = editor.id === "zed";
   const rejected = new Set<string>();
   for (const candidate of candidates) {
@@ -185,14 +215,18 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand", {
     for (const resolved of matches) {
       if (resolved === null || rejected.has(resolved)) continue;
       const probed = probeCursor || (probeZed && path.basename(candidate) === "zed");
-      if (probed && !(yield* isEditorCommand(resolved, probeZed))) {
+      const accepted =
+        !probed ||
+        (probeCursor && isWsl && (yield* isIdeLauncher(resolved))) ||
+        (yield* isEditorCommand(resolved, probeZed));
+      if (!accepted) {
         rejected.add(resolved);
         continue;
       }
       return Option.some({
         command: resolved === matches[0] ? candidate : resolved,
         baseArgs:
-          editor.id === "kiro" && (platform !== "linux" || (yield* isKiroIdeLauncher(resolved)))
+          editor.id === "kiro" && (platform !== "linux" || (yield* isIdeLauncher(resolved)))
             ? []
             : baseArgs,
       });

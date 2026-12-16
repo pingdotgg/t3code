@@ -6449,6 +6449,7 @@ const zhCN: Readonly<Record<string, string>> = {
   "Running · {label}": "运行中 · {label}",
   "Waiting on a {kind}": "正在等待一个{kind}",
   "Running a {kind}": "正在运行一个{kind}",
+  "Waiting on you · {tasks}": "等待你的操作 · {tasks}",
   "Waiting on {tasks}": "正在等待{tasks}",
   "Running {tasks}": "正在运行{tasks}",
   subagent: "子代理",

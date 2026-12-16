@@ -137,7 +137,6 @@ export const VoiceWaveform = memo(function VoiceWaveform(props: {
 const LEVEL_PILL_WIDTH = 160;
 const LEVEL_PILL_BAR_HEIGHT = 20;
 
-/** The level for a draft that already had text when dictation began, floated above the composer. */
 export function ComposerDictationLevelPill(props: {
   readonly audioLevels: SharedValue<ReadonlyArray<number>>;
 }) {
@@ -287,6 +286,7 @@ export function ComposerDictationButton(props: {
   readonly size?: "regular" | "large";
   readonly state: VoiceInputState;
   readonly statusLabel: string | null;
+  readonly rawAudio?: boolean;
   readonly isAvailable: boolean;
   readonly disabled?: boolean;
   readonly onStart: () => void;
@@ -324,7 +324,9 @@ export function ComposerDictationButton(props: {
             ? gt`Stop voice input`
             : openSettings
               ? gt`Open microphone settings`
-              : gt`Start dictation`
+              : props.rawAudio
+                ? gt`Raw audio`
+                : gt`Start dictation`
       }
       disabled={busy || (!recording && props.disabled)}
       icon={recording ? "stop.fill" : "mic"}

@@ -11,7 +11,9 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -25,26 +27,6 @@ import {
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
 } from "./threadCacheEncoding.ts";
-
-it("consumes write tickets once and invalidates removed, cleared, and superseded saves", () => {
-  const order = makeThreadCacheWriteOrder();
-  const old = order.beginSave("one", "thread");
-  const latest = order.beginSave("one", "thread");
-  expect(old()).toBe(false);
-  expect(latest()).toBe(true);
-  expect(latest()).toBe(false);
-  const removed = order.beginSave("one", "thread");
-  order.removeThread("one", "thread");
-  const replacement = order.beginSave("one", "thread");
-  expect(removed()).toBe(false);
-  expect(replacement()).toBe(true);
-  const cleared = order.beginSave("one", "thread");
-  const other = order.beginSave("two", "thread");
-  order.clearEnvironment("one");
-  expect(cleared()).toBe(false);
-  expect(other()).toBe(true);
-  expect(order.beginSave("one", "thread")()).toBe(true);
-});
 
 const environmentId = EnvironmentId.make("environment-thread-cache");
 const otherThreadId = ThreadId.make("thread-parent");
@@ -114,6 +96,38 @@ const stored = (projection: OrchestrationV2ThreadProjection) => ({
 });
 
 describe("cooperative thread cache encoding", () => {
+  it.effect("a cleared save no longer writes and does not drop the save that replaced it", () =>
+    Effect.gen(function* () {
+      const order = makeThreadCacheWriteOrder();
+      const startSave = Effect.fn(function* (environment: string) {
+        const started = yield* Deferred.make<() => boolean>();
+        const finish = yield* Deferred.make<void>();
+        const fiber = yield* order
+          .save(environment, v2ThreadId, (isLatest) =>
+            Deferred.succeed(started, isLatest).pipe(Effect.andThen(Deferred.await(finish))),
+          )
+          .pipe(Effect.forkChild);
+        const isLatest = yield* Deferred.await(started);
+        return {
+          isLatest,
+          end: Deferred.succeed(finish, undefined).pipe(Effect.andThen(Fiber.join(fiber))),
+        };
+      });
+      const other = yield* startSave("other");
+      const old = yield* startSave(environmentId);
+      order.clearEnvironment(environmentId);
+      expect(old.isLatest()).toBe(false);
+      const current = yield* startSave(environmentId);
+      yield* old.end;
+      expect(current.isLatest()).toBe(true);
+      order.removeThread(environmentId, v2ThreadId);
+      expect(current.isLatest()).toBe(false);
+      expect(other.isLatest()).toBe(true);
+      yield* current.end;
+      yield* other.end;
+    }),
+  );
+
   it.effect("matches the plain encoding across chunks, cold and after rows change", () =>
     Effect.gen(function* () {
       const encode = makeStoredThreadSnapshotEncoder({ format: "full" });

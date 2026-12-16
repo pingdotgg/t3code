@@ -990,9 +990,12 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     }),
   );
 
+  let stopped = false;
   const stop: DeviceHost.DeviceHost["Service"]["stop"] = startLock.withPermits(1)(
     Effect.gen(function* () {
       const running = yield* Ref.getAndSet(runningRef, null);
+      // The scope finalizer follows early shutdown. The first stop still reaps an inherited daemon.
+      if (!running && stopped) return;
       // Hub cleanup waits for its exit unbounded; it must not strand the detached agent daemon.
       yield* Effect.all(
         [
@@ -1003,6 +1006,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
         ],
         { concurrency: "unbounded", discard: true },
       );
+      stopped = true;
     }),
   );
 

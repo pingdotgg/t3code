@@ -1,5 +1,6 @@
 import type { RunId, ScopedThreadRef, ThreadLinkedPullRequest } from "@t3tools/contracts";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useEffect, useRef } from "react";
 import { resolveThreadWorkspaceRepository, useDiffPanelStore } from "../diffPanelStore";
 import { useQuietThreadShell } from "../state/entities";
@@ -9,6 +10,8 @@ import {
   useRightPanelStore,
   withPullRequestUrlHost,
 } from "../rightPanelStore";
+import { readThreadShell } from "../state/entities";
+import { isThreadPoppedOut } from "../threadPopoutStore";
 import type { TurnDiffSummary } from "../types";
 import {
   observeProactivePanelUserChoice,
@@ -33,6 +36,8 @@ export function useProactivePanels(input: {
   // Null for drafts and while the thread is unavailable.
   readonly threadRef: ScopedThreadRef | null;
   readonly enabled: boolean;
+  /** The thread is in its own window, which shows no side chat or subagent tabs. */
+  readonly poppedOut: boolean;
   readonly settingsHydrated: boolean;
   readonly threadDetailLoading: boolean;
   readonly runningTurnId: RunId | null;
@@ -55,6 +60,7 @@ export function useProactivePanels(input: {
   const {
     threadRef,
     enabled: proactivePanelsEnabledSetting,
+    poppedOut,
     settingsHydrated: clientSettingsHydrated,
     threadDetailLoading,
     runningTurnId: activeRunningTurnId,
@@ -164,9 +170,25 @@ export function useProactivePanels(input: {
         observedUserActionRevision: userActionRevision,
         currentUserActionRevision: panels.getUserActionRevision(threadRef),
       });
+      const activeChildRef =
+        openSurface?.kind === "thread"
+          ? scopeThreadRef(threadRef.environmentId, openSurface.threadId)
+          : null;
+      const activeThreadKind =
+        activeChildRef === null
+          ? null
+          : sideThreadKindOf(readThreadShell(activeChildRef)?.source ?? null);
       openedProactive = panels.openProactive(
         threadRef,
-        { kind: "subagents", key: proactiveSubagentsKey },
+        {
+          kind: "subagents",
+          key: proactiveSubagentsKey,
+          // A pop-out shows no conversation tabs, and a child in its own window leaves a placeholder here.
+          activeThreadYields:
+            poppedOut ||
+            (activeChildRef !== null && isThreadPoppedOut(activeChildRef)) ||
+            (activeThreadKind !== null && sideThreadComposer(activeThreadKind) === "read-only"),
+        },
         subagentsOfferRevision,
       );
     }
@@ -264,6 +286,7 @@ export function useProactivePanels(input: {
     latestRunSettled,
     linkedThreadPullRequest,
     onDiffPanelOpen,
+    poppedOut,
     proactivePanelsEnabledSetting,
     proactivePullRequestsKey,
     proactiveActiveSubagentsKey,

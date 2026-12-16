@@ -126,11 +126,12 @@ const LONG_TURN_PAGE_BUDGET = {
   rows: 845,
 };
 
-// About 11% above the observed 103 KB. The window holds 75 rows and prunes off-window completed
-// assistant prose from running turns; without pruning it is 290 KB (357 KB without dedupe/IDs).
+// About 11% above the observed 103 KB. The window holds the turn's prompt and its latest 75 rows,
+// and prunes off-window completed assistant prose from running turns; without pruning it is
+// 290 KB (357 KB without dedupe/IDs).
 const LONG_TURN_RUNNING_BUDGET = {
   decodedBytes: 115_000,
-  rows: 75,
+  rows: 76,
 };
 
 // About 18% above the observed 84 KB. A finished turn defers its work rows, intermediate
@@ -179,7 +180,7 @@ const FLEET_SHELL_RESUME_BUDGET = {
 // The working run's ready handoff ships without its 256 KB history; with it the open is 339 KB.
 const STALE_TODO_BUDGET = {
   decodedBytes: 85_000,
-  rows: 75,
+  rows: 76,
   records: {
     nodes: 4,
     subagents: 4,

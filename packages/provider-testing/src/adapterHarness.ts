@@ -504,6 +504,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
     Effect.sync(() => {
       recorded.push(event);
       syncDerivedMaps();
+      if (event.type === "turn_item.updated") session.onTurnItemDelivered?.(event.turnItem);
     }).pipe(Effect.andThen(notifyWaiters(event))),
   ).pipe(
     Effect.exit,

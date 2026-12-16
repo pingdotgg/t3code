@@ -9,6 +9,7 @@ import {
   RunId,
   ThreadId,
   TrimmedNonEmptyString,
+  WorkItemId,
 } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { OrchestrationV2ThreadLaunchWorkspaceStrategy } from "./orchestrationV2.ts";
@@ -22,8 +23,7 @@ import {
   IssueMetadata,
 } from "./issues.ts";
 
-export const WorkItemId = TrimmedNonEmptyString.pipe(Schema.brand("WorkItemId"));
-export type WorkItemId = typeof WorkItemId.Type;
+export { WorkItemId };
 export const WorkItemExecutionId = TrimmedNonEmptyString.pipe(Schema.brand("WorkItemExecutionId"));
 export type WorkItemExecutionId = typeof WorkItemExecutionId.Type;
 export const WorkItemStatus = Schema.Literals(["todo", "in_progress", "in_review", "done"]);
