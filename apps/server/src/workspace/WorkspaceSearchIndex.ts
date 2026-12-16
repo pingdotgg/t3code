@@ -805,10 +805,23 @@ function parseGlobQuery(query: string) {
   }
   return {
     fuzzy: fuzzy.join(" "),
-    matches: (path: string) =>
-      (extensions.length === 0 ||
-        extensions.some((extension) => path.toLowerCase().endsWith(extension))) &&
-      filters.every((filter) => filter(path)),
+    matches: (path: string) => {
+      if (extensions.length > 0) {
+        const lower = path.toLowerCase();
+        let matchedExtension = false;
+        for (let i = 0; i < extensions.length; i += 1) {
+          if (lower.endsWith(extensions[i]!)) {
+            matchedExtension = true;
+            break;
+          }
+        }
+        if (!matchedExtension) return false;
+      }
+      for (let i = 0; i < filters.length; i += 1) {
+        if (!filters[i]!(path)) return false;
+      }
+      return true;
+    },
   };
 }
 
@@ -845,38 +858,150 @@ function maxAlternativeDepth(tokens: ReadonlyArray<GlobToken>): number {
   return max;
 }
 
+function minTokenLength(tokens: ReadonlyArray<GlobToken>): number {
+  let total = 0;
+  for (const token of tokens) {
+    if (token.kind === "literal") total += token.value.length;
+    else if (token.kind === "any") total += token.count;
+    else if (token.kind === "alternatives" && token.options.length > 0) {
+      let shortest = Number.POSITIVE_INFINITY;
+      for (const option of token.options) {
+        const len = minTokenLength(option);
+        if (len < shortest) shortest = len;
+      }
+      total += shortest;
+    }
+  }
+  return total;
+}
+
 // fff's `*` and `?` cross folders. Matching tracks every reachable path offset at once, so a
 // typed glob costs its length times the path length, however many wildcards or braces it has.
 function globMatcher(glob: string): (path: string) => boolean {
   const tokens = parseGlob(glob, 0, glob.length, 0);
   if (tokens.length === 0) return (path) => path.length === 0;
-  if (tokens.length === 1 && tokens[0]!.kind === "literal") {
-    const literal = tokens[0]!.value;
-    return (path) => path === literal;
-  }
   const firstToken = tokens[0]!;
+  if (tokens.length === 1) {
+    if (firstToken.kind === "literal") {
+      const literal = firstToken.value;
+      return (path) => path === literal;
+    }
+    if (firstToken.kind === "star") return () => true;
+  }
+  if (tokens.length === 2 && firstToken.kind === "folders" && tokens[1]!.kind === "literal") {
+    const literal = tokens[1]!.value;
+    const slashLiteral = `/${literal}`;
+    return (path) => path === literal || path.endsWith(slashLiteral);
+  }
   const lastToken = tokens[tokens.length - 1]!;
-  const requiredPrefix = firstToken.kind === "literal" ? firstToken.value : null;
-  const requiredSuffix = lastToken.kind === "literal" ? lastToken.value : null;
-  const requiredSuffixOptions =
+  const lastIsLiteralAlternatives =
     lastToken.kind === "alternatives" &&
     lastToken.options.length > 0 &&
     lastToken.options.every(
-      (option) =>
-        option.length === 1 && option[0]!.kind === "literal" && option[0]!.value.length > 0,
-    )
-      ? lastToken.options.map((option) => (option[0]! as { readonly value: string }).value)
+      (option) => option.length === 0 || (option.length === 1 && option[0]!.kind === "literal"),
+    );
+  const foldedSuffixLiteral =
+    lastIsLiteralAlternatives && tokens.length >= 2 && tokens[tokens.length - 2]!.kind === "literal"
+      ? (tokens[tokens.length - 2]! as { readonly value: string }).value
       : null;
-  const requiredSubstrings: string[] = [];
-  for (
-    let i = requiredPrefix !== null ? 1 : 0;
-    i < tokens.length - (requiredSuffix !== null ? 1 : 0);
-    i += 1
+  const rawSuffixOptions = lastIsLiteralAlternatives
+    ? lastToken.options
+        .map(
+          (option) =>
+            (foldedSuffixLiteral ?? "") +
+            (option.length === 1 ? (option[0]! as { readonly value: string }).value : ""),
+        )
+        .toSorted((left, right) => left.length - right.length)
+    : null;
+  if (
+    rawSuffixOptions !== null &&
+    (tokens.length === 1 || (tokens.length === 2 && foldedSuffixLiteral !== null))
   ) {
+    return (path) => rawSuffixOptions.includes(path);
+  }
+
+  const minLength = minTokenLength(tokens);
+  const suffixTokenCount =
+    rawSuffixOptions !== null
+      ? foldedSuffixLiteral !== null
+        ? 2
+        : 1
+      : lastToken.kind === "literal"
+        ? 1
+        : 0;
+  const requiredPrefix = firstToken.kind === "literal" ? firstToken.value : null;
+  const requiredSuffix = lastToken.kind === "literal" ? lastToken.value : null;
+  const requiredSuffixOptions =
+    rawSuffixOptions !== null && rawSuffixOptions.every((option) => option.length > 0)
+      ? rawSuffixOptions
+      : null;
+  const bodyEnd = tokens.length - suffixTokenCount;
+  const requiredSubstrings: string[] = [];
+  let onlyStarAndLiteral = true;
+  for (let i = requiredPrefix !== null ? 1 : 0; i < bodyEnd; i += 1) {
     const token = tokens[i]!;
-    if (token.kind === "literal" && token.value.length > 0) {
-      requiredSubstrings.push(token.value);
+    if (token.kind === "literal") {
+      if (token.value.length > 0) requiredSubstrings.push(token.value);
+    } else if (token.kind !== "star") {
+      onlyStarAndLiteral = false;
     }
+  }
+  const canMatchDirectly =
+    onlyStarAndLiteral &&
+    (rawSuffixOptions === null || (bodyEnd > 0 && tokens[bodyEnd - 1]!.kind === "star"));
+  if (canMatchDirectly) {
+    const suffixChoices = rawSuffixOptions;
+    if (
+      requiredPrefix === null &&
+      requiredSubstrings.length === 0 &&
+      requiredSuffix !== null &&
+      tokens.length === 2 &&
+      firstToken.kind === "star"
+    ) {
+      return (path) => path.endsWith(requiredSuffix);
+    }
+    if (
+      requiredSuffix === null &&
+      suffixChoices === null &&
+      requiredSubstrings.length === 0 &&
+      requiredPrefix !== null &&
+      tokens.length === 2 &&
+      lastToken.kind === "star"
+    ) {
+      return (path) => path.startsWith(requiredPrefix);
+    }
+    return (path) => {
+      if (path.length < minLength) return false;
+      let pos = 0;
+      if (requiredPrefix !== null) {
+        if (!path.startsWith(requiredPrefix)) return false;
+        pos = requiredPrefix.length;
+      }
+      let maxEnd = path.length;
+      if (requiredSuffix !== null) {
+        if (!path.endsWith(requiredSuffix)) return false;
+        maxEnd = path.length - requiredSuffix.length;
+      } else if (suffixChoices !== null) {
+        let matchedLength = -1;
+        for (let i = 0; i < suffixChoices.length; i += 1) {
+          const suffix = suffixChoices[i]!;
+          if (path.endsWith(suffix)) {
+            matchedLength = suffix.length;
+            break;
+          }
+        }
+        if (matchedLength === -1) return false;
+        maxEnd = path.length - matchedLength;
+      }
+      if (pos > maxEnd) return false;
+      for (let i = 0; i < requiredSubstrings.length; i += 1) {
+        const sub = requiredSubstrings[i]!;
+        const found = path.indexOf(sub, pos);
+        if (found === -1 || found + sub.length > maxEnd) return false;
+        pos = found + sub.length;
+      }
+      return true;
+    };
   }
 
   const slotCount = (maxAlternativeDepth(tokens) + 1) * 2;
@@ -904,6 +1029,15 @@ function globMatcher(glob: string): (path: string) => boolean {
     let rMax = max;
 
     for (const token of stepTokens) {
+      if (token.kind === "star") {
+        if (rMin > 0) slab.fill(0, otherBase, otherBase + rMin);
+        slab.fill(1, otherBase + rMin, otherBase + len);
+        const prev = reachBase;
+        reachBase = otherBase;
+        otherBase = prev;
+        rMax = pathLen;
+        continue;
+      }
       slab.fill(0, otherBase, otherBase + len);
       let nMin = -1;
       let nMax = -1;
@@ -935,10 +1069,6 @@ function globMatcher(glob: string): (path: string) => boolean {
             }
           }
         }
-      } else if (token.kind === "star") {
-        slab.fill(1, otherBase + rMin, otherBase + len);
-        nMin = rMin;
-        nMax = pathLen;
       } else if (token.kind === "folders") {
         // `**/` matches either zero folders (keep current offsets) or any prefix ending in `/`.
         for (let offset = rMin; offset <= rMax; offset += 1) {
@@ -1015,20 +1145,34 @@ function globMatcher(glob: string): (path: string) => boolean {
   };
 
   return (path) => {
-    if (requiredPrefix !== null && !path.startsWith(requiredPrefix)) return false;
-    if (requiredSuffix !== null && !path.endsWith(requiredSuffix)) return false;
-    if (requiredSuffixOptions !== null) {
-      let matchedSuffix = false;
-      for (const suffix of requiredSuffixOptions) {
+    if (path.length < minLength) return false;
+    let pos = 0;
+    if (requiredPrefix !== null) {
+      if (!path.startsWith(requiredPrefix)) return false;
+      pos = requiredPrefix.length;
+    }
+    let maxEnd = path.length;
+    if (requiredSuffix !== null) {
+      if (!path.endsWith(requiredSuffix)) return false;
+      maxEnd = path.length - requiredSuffix.length;
+    } else if (requiredSuffixOptions !== null) {
+      let matchedLength = -1;
+      for (let i = 0; i < requiredSuffixOptions.length; i += 1) {
+        const suffix = requiredSuffixOptions[i]!;
         if (path.endsWith(suffix)) {
-          matchedSuffix = true;
+          matchedLength = suffix.length;
           break;
         }
       }
-      if (!matchedSuffix) return false;
+      if (matchedLength === -1) return false;
+      maxEnd = path.length - matchedLength;
     }
-    for (const sub of requiredSubstrings) {
-      if (!path.includes(sub)) return false;
+    if (pos > maxEnd) return false;
+    for (let i = 0; i < requiredSubstrings.length; i += 1) {
+      const sub = requiredSubstrings[i]!;
+      const found = path.indexOf(sub, pos);
+      if (found === -1 || found + sub.length > maxEnd) return false;
+      pos = found + sub.length;
     }
     const len = path.length + 1;
     if (len > stride) {
@@ -1056,17 +1200,25 @@ function parseGlob(glob: string, start: number, end: number, braceDepth: number)
   };
   const pushStar = () => {
     flushLiteral();
+    if (tokens.at(-1)?.kind === "folders") tokens.pop();
     if (tokens.at(-1)?.kind !== "star") {
       tokens.push({ kind: "star" });
     }
   };
-  const pushAny = () => {
+  const pushFolders = () => {
+    flushLiteral();
+    const lastKind = tokens.at(-1)?.kind;
+    if (lastKind !== "star" && lastKind !== "folders") {
+      tokens.push({ kind: "folders" });
+    }
+  };
+  const pushAny = (count = 1) => {
     flushLiteral();
     const last = tokens.at(-1);
     if (last?.kind === "any") {
-      tokens[tokens.length - 1] = { kind: "any", count: last.count + 1 };
+      tokens[tokens.length - 1] = { kind: "any", count: last.count + count };
     } else {
-      tokens.push({ kind: "any", count: 1 });
+      tokens.push({ kind: "any", count });
     }
   };
   let index = start;
@@ -1074,8 +1226,7 @@ function parseGlob(glob: string, start: number, end: number, braceDepth: number)
     const char = glob[index]!;
     // `**/` is zero or more folders.
     if (glob.startsWith("**/", index) && (index === start || glob[index - 1] === "/")) {
-      flushLiteral();
-      tokens.push({ kind: "folders" });
+      pushFolders();
       index += 3;
     } else if (char === "*") {
       pushStar();
@@ -1106,15 +1257,9 @@ function parseGlob(glob: string, start: number, end: number, braceDepth: number)
         for (const token of options[0]!) {
           if (token.kind === "literal") literal += token.value;
           else if (token.kind === "star") pushStar();
-          else if (token.kind === "any") {
-            flushLiteral();
-            const last = tokens.at(-1);
-            if (last?.kind === "any") {
-              tokens[tokens.length - 1] = { kind: "any", count: last.count + token.count };
-            } else {
-              tokens.push(token);
-            }
-          } else {
+          else if (token.kind === "folders") pushFolders();
+          else if (token.kind === "any") pushAny(token.count);
+          else {
             flushLiteral();
             tokens.push(token);
           }
@@ -1177,13 +1322,18 @@ function mergeSymlinkMatches(
       ? symlinkByPath.get(indexedEntry.path)
       : indexedEntry;
     if (!entry) continue;
-    const entryScore = score(entry);
-    while (nextPending < pending.length && pending[nextPending]!.score < entryScore) {
-      entries.push(pending[nextPending++]!.entry);
+    if (nextPending < pending.length) {
+      const entryScore = score(entry);
+      while (nextPending < pending.length && pending[nextPending]!.score < entryScore) {
+        entries.push(pending[nextPending++]!.entry);
+      }
     }
     entries.push(entry);
+    if (entries.length > limit) break;
   }
-  for (; nextPending < pending.length; nextPending += 1) entries.push(pending[nextPending]!.entry);
+  for (; nextPending < pending.length && entries.length <= limit; nextPending += 1) {
+    entries.push(pending[nextPending]!.entry);
+  }
   return {
     entries: entries.slice(0, limit),
     truncated: indexed.truncated || entries.length > limit,

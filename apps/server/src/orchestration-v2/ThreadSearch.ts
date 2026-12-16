@@ -727,12 +727,6 @@ export const make = Effect.gen(function* () {
       readonly quality: number;
       readonly offset: number;
     };
-    const newer = (left: Hit, right: Hit) =>
-      (right.row.messageCreatedAt ?? "").localeCompare(left.row.messageCreatedAt ?? "");
-    const compareHits = (left: Hit, right: Hit) =>
-      right.quality - left.quality ||
-      Number(left.row.source !== "user") - Number(right.row.source !== "user") ||
-      newer(left, right);
     const limit = input.limit ?? 50;
     const rows = yield* read(
       Effect.gen(function* () {
@@ -763,14 +757,22 @@ export const make = Effect.gen(function* () {
       const text = readable.includes("/hooks/") ? withoutWebhookUrlToken(readable) : readable;
       const match = matchMessage(text);
       if (match === null) continue;
-      const hit = { row, text, quality: match.quality, offset: match.offset };
       const current = best.get(row.threadId);
-      if (current === undefined || hit.quality > current.quality) {
+      if (current === undefined || match.quality > current.quality) {
         hitCounts.set(row.threadId, 1);
-      } else if (hit.quality === current.quality) {
+        best.set(row.threadId, { row, text, quality: match.quality, offset: match.offset });
+      } else if (match.quality === current.quality) {
         hitCounts.set(row.threadId, hitCount(row.threadId) + 1);
+        const hitIsUser = row.source === "user";
+        const currentIsUser = current.row.source === "user";
+        if (
+          (hitIsUser && !currentIsUser) ||
+          (hitIsUser === currentIsUser &&
+            (current.row.messageCreatedAt ?? "").localeCompare(row.messageCreatedAt ?? "") < 0)
+        ) {
+          best.set(row.threadId, { row, text, quality: match.quality, offset: match.offset });
+        }
       }
-      if (current === undefined || compareHits(hit, current) < 0) best.set(row.threadId, hit);
     }
     // Ranked as clients rank them, with picks and use, before the limit cuts:
     // a thread picked for this query must come back even when it only
@@ -852,26 +854,42 @@ export const make = Effect.gen(function* () {
       }
       return subject;
     };
+    const noTypoOptions = { typos: false, picks: input.picks } as const;
+    const typoOptions = { typos: true, picks: input.picks } as const;
     const matched = rankSearchItems(input.candidates, (row, options) =>
-      scoreThreadSearch(input.normalizedQuery, baseSubjectOf(row), input.now, {
-        ...options,
-        picks: input.picks,
-      }),
+      scoreThreadSearch(
+        input.normalizedQuery,
+        baseSubjectOf(row),
+        input.now,
+        options.typos ? typoOptions : noTypoOptions,
+      ),
     );
     if (matched.length <= 1) return matched;
     const latestRows = yield* read(
       latestUserMessagesByThread({ threadIds: matched.map(({ item }) => input.idOf(item)) }),
     );
+    if (
+      latestRows.every((row) => row.latestUserMessageAt === null && row.hasAnyUserRoleMessage === 0)
+    ) {
+      return matched;
+    }
     const latestById = new Map(latestRows.map((row) => [row.threadId, row] as const));
     return rankSearchItems(
       matched.map(({ item }) => item),
-      (row, options) =>
-        scoreThreadSearch(
+      (row, options) => {
+        const latest = latestById.get(input.idOf(row));
+        const subject =
+          latest === undefined ||
+          (latest.latestUserMessageAt === null && latest.hasAnyUserRoleMessage === 0)
+            ? baseSubjectOf(row)
+            : input.subjectOf(row, latest);
+        return scoreThreadSearch(
           input.normalizedQuery,
-          input.subjectOf(row, latestById.get(input.idOf(row)) ?? emptyLatest),
+          subject,
           input.now,
-          { ...options, picks: input.picks },
-        ),
+          options.typos ? typoOptions : noTypoOptions,
+        );
+      },
     );
   });
 

@@ -371,15 +371,11 @@ const make = Effect.gen(function* () {
     const resolved = path.resolve(target);
     return isWindows ? resolved.toLowerCase() : resolved;
   };
-  const inside = (root: string, target: string) => {
-    const relative = path.relative(pathKey(root), pathKey(target));
-    return (
-      relative !== "" &&
-      relative !== ".." &&
-      !relative.startsWith(`..${path.sep}`) &&
-      !path.isAbsolute(relative)
-    );
-  };
+  const insideKey = (rootKey: string, targetKey: string) =>
+    targetKey.length > rootKey.length &&
+    targetKey.startsWith(rootKey) &&
+    (rootKey.endsWith(path.sep) || targetKey[rootKey.length] === path.sep);
+  const inside = (root: string, target: string) => insideKey(pathKey(root), pathKey(target));
   // pnpm imports packages by clone or reflink when its store shares a device
   // with the worktree. Those files have one link but share blocks with the
   // store, so removing them frees almost nothing. A store on another device
@@ -580,20 +576,25 @@ const make = Effect.gen(function* () {
   const containsProjectRoot = Effect.fn("StorageCleanup.containsProjectRoot")(function* (
     worktreePaths: ReadonlyArray<string>,
     projects: ReadonlyArray<{ readonly workspaceRoot: string }>,
+    cachedRealPaths?: Map<string, string>,
   ) {
-    const contains = (projectPath: string) =>
-      worktreePaths.some(
-        (worktreePath) =>
-          pathKey(projectPath) === pathKey(worktreePath) || inside(worktreePath, projectPath),
+    const worktreeKeys = worktreePaths.map(pathKey);
+    const contains = (projectPath: string) => {
+      const projectKey = pathKey(projectPath);
+      return worktreeKeys.some(
+        (worktreeKey) => projectKey === worktreeKey || insideKey(worktreeKey, projectKey),
       );
+    };
     for (const project of projects) {
       const projectPath = path.resolve(project.workspaceRoot);
       if (contains(projectPath)) return true;
       // Touching a WSL share from Windows goes through WSL, and opens its install prompt once WSL is removed.
       if (isWslSharePath(project.workspaceRoot)) continue;
-      const realPath = yield* fs
-        .realPath(projectPath)
-        .pipe(Effect.orElseSucceed(() => projectPath));
+      let realPath = cachedRealPaths?.get(projectPath);
+      if (realPath === undefined) {
+        realPath = yield* fs.realPath(projectPath).pipe(Effect.orElseSucceed(() => projectPath));
+        cachedRealPaths?.set(projectPath, realPath);
+      }
       if (contains(realPath)) return true;
     }
     return false;
@@ -1405,7 +1406,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => null));
     // Nothing can bring a scratch folder's files back, so these hold whatever the retention says.
     let cachedScheduledThreadIds: ReadonlySet<string> | undefined;
-    const readScheduledThreadIds = Effect.fnUntraced(function* () {
+    const readScheduledThreadIds = Effect.fn("StorageCleanup.readScheduledThreadIds")(function* () {
       const scheduled = yield* sql<{ threadId: string }>`
         SELECT thread_id AS "threadId" FROM scheduled_tasks
         WHERE enabled = 1 AND thread_id IS NOT NULL
@@ -1580,15 +1581,26 @@ const make = Effect.gen(function* () {
     // Failures are cached too, so one broken repository costs one fetch per sweep.
     const refreshedDefaultRefs = new Map<string, Map<string, Exit.Exit<void, GitCommandError>>>();
     const defaultBranches = new Map<string, string | null>();
+    // Pre-lease screening caches project realPaths per sweep; under-lease checks always resolve afresh.
+    const projectRealPaths = new Map<string, string>();
     // A cwd in a deleted folder cannot be resolved, so stored spellings are compared too.
     const occupies = Effect.fnUntraced(function* (
       worktreePaths: ReadonlyArray<string>,
       target: string,
     ) {
-      const targets = [path.resolve(target), yield* canonical(target)];
-      return worktreePaths.some((worktree) =>
-        targets.some((cwd) => pathKey(cwd) === pathKey(worktree) || inside(worktree, cwd)),
-      );
+      const targetKey = pathKey(target);
+      const canonicalKey = yield* canonical(target);
+      for (const worktree of worktreePaths) {
+        const worktreeKey = pathKey(worktree);
+        if (
+          targetKey === worktreeKey ||
+          canonicalKey === worktreeKey ||
+          insideKey(worktreeKey, targetKey) ||
+          insideKey(worktreeKey, canonicalKey)
+        )
+          return true;
+      }
+      return false;
     });
     const hasTerminal = Effect.fnUntraced(function* (worktreePaths: ReadonlyArray<string>) {
       for (const terminal of yield* terminals.listMetadata) {
@@ -1602,7 +1614,7 @@ const make = Effect.gen(function* () {
       }
       return false;
     });
-    const readActiveSessions = Effect.fnUntraced(function* () {
+    const readActiveSessions = Effect.fn("StorageCleanup.readActiveSessions")(function* () {
       const sessionRows = yield* sql<{ payload_json: string }>`
         SELECT payload_json FROM orchestration_v2_projection_provider_sessions
         WHERE status != 'stopped'
@@ -1771,7 +1783,13 @@ const make = Effect.gen(function* () {
         // the lease reuses the sweep's snapshot; the check under the lease reads everything again.
         const blockedSinceCheck = Effect.fnUntraced(function* (fresh: boolean) {
           const latestProjects = fresh ? yield* projectStore.listShells() : snapshot.projects;
-          if (yield* containsProjectRoot(guardedPaths, [project, ...latestProjects]))
+          if (
+            yield* containsProjectRoot(
+              guardedPaths,
+              [project, ...latestProjects],
+              fresh ? undefined : projectRealPaths,
+            )
+          )
             return "contains a project checkout";
           const bindings = fresh
             ? yield* projections.getThreadWorktreePaths({ includeArchived: true })
@@ -2012,7 +2030,13 @@ const make = Effect.gen(function* () {
         if (taskFolder !== null && !(yield* fs.exists(worktreePath))) return;
         const pathReason = yield* worktreePathReason(worktreePath);
         if (pathReason !== null) return keep(pathReason);
-        if (yield* containsProjectRoot(worktreePaths, [project, ...snapshot.projects]))
+        if (
+          yield* containsProjectRoot(
+            worktreePaths,
+            [project, ...snapshot.projects],
+            projectRealPaths,
+          )
+        )
           return keep("contains a project checkout");
         const changed = yield* branchChanged(worktreePath, thread.branch);
         // Only the merge rule can show that a detached commit on no branch survives removal.
