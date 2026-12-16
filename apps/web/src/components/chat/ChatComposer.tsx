@@ -4656,16 +4656,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       </Tooltip>
     ) : null;
   const composerFooterLeftActions =
-    composerAttachButton || modeSwapButton ? (
+    composerAttachButton || speechControls || modeSwapButton ? (
       <>
         <div
           data-chat-composer-left-actions="true"
           className="me-2 flex shrink-0 items-center gap-0.5 in-data-[pinned-models-wrapped=true]:mb-1.5"
         >
           {composerAttachButton}
+          {speechControls}
           {modeSwapButton ? (
             <>
-              {composerAttachButton ? (
+              {composerAttachButton || speechControls ? (
                 <div aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-border/80" />
               ) : null}
               {modeSwapButton}
@@ -5194,7 +5195,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     keepFullHistory={props.keepFullHistory}
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
-                    {speechControls}
                     <VoiceInputSetup
                       environmentId={speechInput.transcriptionEnvironmentId}
                       open={speechInput.setup.open}
