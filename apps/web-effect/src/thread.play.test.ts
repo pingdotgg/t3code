@@ -308,7 +308,7 @@ it.effect("details card shows git's branch", () =>
       theme: "dark",
     });
     // Test hosts run no mounts; the canvas reports that the inline card fits, as in a browser.
-    yield* play.mounted(TrackChatCanvas, { fits: true, tall: true });
+    yield* play.mounted(TrackChatCanvas, { fits: true, tall: true, fitsSettled: false });
 
     yield* play.expect(HtmlLocator.role("button", { name: "Branch: t3/feature" })).toExist();
     yield* play.expect(Locator.text("Detached HEAD")).toBeAbsent();
@@ -413,7 +413,7 @@ it.effect("details card hides and restores items from its right-click menu", () 
       theme: "dark",
     });
     // Test hosts run no mounts; the canvas reports that the inline card fits, as in a browser.
-    yield* play.mounted(TrackChatCanvas, { fits: true, tall: true });
+    yield* play.mounted(TrackChatCanvas, { fits: true, tall: true, fitsSettled: false });
     const branch = HtmlLocator.role("button", { name: "Branch: t3/feature" });
     const pointer = { button: 2, x: 40, y: 40, shift: false, ctrl: false, alt: false, meta: false };
 
@@ -967,4 +967,37 @@ it.effect("keeps a cited plan the reader collapsed collapsed when its row remoun
     yield* play.expect(expand).toExist();
     yield* play.expect(collapse).toBeAbsent();
   }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "the chat stays where the details card will put it while the right panel closes, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedThreadView, {
+        threadId,
+        environmentId: memoryEnvironmentId,
+        projectTitle: "codething-mvp",
+        cwd: "/repo",
+        modelOptions: [],
+        diffPanelOpen: false,
+        terminalOpen: false,
+        theme: "dark",
+      });
+      const canvas = Locator.attr("data-chat-canvas");
+      // Mid-transition the card does not fit yet, but will once the panel is shut.
+      yield* play.mounted(TrackChatCanvas, { fits: false, tall: true, fitsSettled: true });
+      yield* play.expect(canvas).toHaveAttribute("data-details-settling", "");
+      yield* play.expect(canvas).toHaveAttribute("data-details-inline", false);
+      yield* play.mounted(TrackChatCanvas, { fits: true, tall: true, fitsSettled: false });
+      yield* play.expect(canvas).toHaveAttribute("data-details-inline", "");
+      yield* play.expect(canvas).toHaveAttribute("data-details-settling", false);
+    }).pipe(
+      Effect.provide(
+        threadTestLayer(
+          ThreadApiFixtures.makeMemory({
+            snapshots: { [threadId]: projectThreadSnapshot(projection) },
+          }),
+        ),
+      ),
+    ),
 );

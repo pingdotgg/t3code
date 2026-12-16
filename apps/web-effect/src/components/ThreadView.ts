@@ -500,6 +500,8 @@ export const ThreadViewModel = Schema.Struct({
   detailsPopoverOpen: Schema.Boolean,
   detailsFits: Schema.Boolean,
   detailsTall: Schema.Boolean,
+  /** The inline card fits once the right panel's width transition ends. */
+  detailsFitsSettled: Schema.optional(Schema.Boolean),
   titleMenuOpen: Schema.Boolean,
   titleSubmenu: Schema.NullOr(Schema.String),
   /** The title menu's Custom… snooze dialog is open. */
@@ -2704,12 +2706,15 @@ const ThreadViewBase = Html.component({
         $.model.detailsFits && $.model.detailsTall
           ? $.evolve({ detailsCardOpen: (v) => !v })
           : $.evolve({ detailsPopoverOpen: (v) => !v }),
-      ChangedCanvasFit: ($, { fits, tall }) =>
-        $.model.detailsFits === fits && $.model.detailsTall === tall
+      ChangedCanvasFit: ($, { fits, tall, fitsSettled }) =>
+        $.model.detailsFits === fits &&
+        $.model.detailsTall === tall &&
+        ($.model.detailsFitsSettled ?? false) === (fitsSettled ?? false)
           ? $.model
           : $.evolve({
               detailsFits: fits,
               detailsTall: tall,
+              detailsFitsSettled: fitsSettled ?? false,
               // As apps/web, the popover flag closes whenever the card's mode changes; an open
               // popover that turns out to fit beside a preview moves inline.
               detailsPopoverOpen:
@@ -4351,6 +4356,18 @@ const ThreadViewBase = Html.component({
           .attr("data-thread-view", "")
           .attr("data-chat-canvas", "")
           .attr("data-details-inline", detailsPreferred ? "" : undefined)
+          // apps/web's clampToSettledLane: a card that fits only once the panel's width
+          // transition ends appears then; until then the chat stays left of where it will sit.
+          .attr(
+            "data-details-settling",
+            !detailsPreferred &&
+              model.detailsCardOpen &&
+              !h.props.diffPanelOpen &&
+              model.detailsFitsSettled === true &&
+              model.detailsTall
+              ? ""
+              : undefined,
+          )
           .class("relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background")
           .onMount(
             TrackChatCanvas({}).pipe(Mount.map((fit) => ThreadViewMessage.ChangedCanvasFit(fit))),

@@ -1041,7 +1041,11 @@ export const TrackChatCanvas = Mount.makeStream(
   "TrackChatCanvas",
   { args: {} },
   (node: HTMLElement) =>
-    Stream.callback<{ readonly fits: boolean; readonly tall: boolean }>((queue) =>
+    Stream.callback<{
+      readonly fits: boolean;
+      readonly tall: boolean;
+      readonly fitsSettled: boolean;
+    }>((queue) =>
       Effect.acquireRelease(
         Effect.sync(() => {
           const view = node.ownerDocument.defaultView ?? window;
@@ -1058,7 +1062,36 @@ export const TrackChatCanvas = Mount.makeStream(
               view,
               view.matchMedia("(min-width: 640px)").matches ? "3rem" : "0.75rem",
             );
-            const fits = width - card - 12 - 32 - pad >= remPx(view, "40rem");
+            const fitsAt = (canvas: number) =>
+              canvas - card - 12 - 32 - pad >= remPx(view, "40rem");
+            const fits = fitsAt(width);
+            // apps/web's measureTransitionWidths: while a panel's width eases, the canvas is
+            // measured at the transition's ends, and the wider one is where it settles.
+            const transitions = node.ownerDocument
+              .getAnimations()
+              .filter(
+                (animation): animation is CSSTransition =>
+                  animation instanceof CSSTransition &&
+                  animation.transitionProperty === "width" &&
+                  animation.playState === "running",
+              );
+            let widest = width;
+            if (transitions.length > 0) {
+              const times = transitions.map((animation) => animation.currentTime);
+              for (const end of ["start", "end"] as const) {
+                for (const animation of transitions) {
+                  animation.currentTime =
+                    end === "start"
+                      ? 0
+                      : Number(animation.effect?.getComputedTiming().endTime ?? 0);
+                }
+                widest = Math.max(widest, node.clientWidth);
+              }
+              transitions.forEach((animation, index) => {
+                animation.currentTime = times[index] ?? null;
+              });
+            }
+            const fitsSettled = !fits && widest > width && fitsAt(widest);
             // apps/web resolveThreadDetailsCardLayout: below 160px of height, above a floating
             // preview that overlaps it (--details-card-pip-top) or in a short window, the card
             // opens as a popover instead.
@@ -1075,11 +1108,12 @@ export const TrackChatCanvas = Mount.makeStream(
               if (node.style.getPropertyValue(name) !== value) node.style.setProperty(name, value);
             };
             write("--chat-canvas-width", `${width}px`);
+            if (fitsSettled) write("--chat-canvas-settled-width", `${widest}px`);
             write("--chat-timeline-gutter", `${gutter}px`);
-            const key = `${fits}:${tall}`;
+            const key = `${fits}:${tall}:${fitsSettled}`;
             if (key !== reported) {
               reported = key;
-              Queue.offerUnsafe(queue, { fits, tall });
+              Queue.offerUnsafe(queue, { fits, tall, fitsSettled });
             }
           };
           // The observer's first report comes after layout, before paint, so the mount doesn't force
