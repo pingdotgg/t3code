@@ -88,13 +88,16 @@ function newlyTerminalRows(
 ): ReadonlyArray<RelayAgentActivityAggregateRow> {
   if (previousAggregate === null) return [];
   const previousPhases = new Map(
-    [...previousAggregate.activities, ...(previousAggregate.unlistedFinished ?? [])].map((row) => [
-      rowKey(row),
-      row.phase,
-    ]),
+    previousAggregate.activities.map((row) => [rowKey(row), row.phase]),
   );
+  // An off-card row records one finished run. Matching its time as well lets a later run of the
+  // same thread alert, while the same run moving onto the card stays quiet.
+  const finishedRunKey = (row: RelayAgentActivityAggregateRow) =>
+    JSON.stringify([row.environmentId, row.threadId, row.phase, row.updatedAt]);
+  const seenOffCard = new Set((previousAggregate.unlistedFinished ?? []).map(finishedRunKey));
   return [...nextAggregate.activities, ...(nextAggregate.unlistedFinished ?? [])].filter((row) => {
     if (row.phase !== "completed" && row.phase !== "failed") return false;
+    if (seenOffCard.has(finishedRunKey(row))) return false;
     const previousPhase = previousPhases.get(rowKey(row));
     return (
       (includeUnobserved || previousPhase !== undefined) &&

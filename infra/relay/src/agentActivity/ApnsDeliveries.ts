@@ -598,11 +598,12 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const aggregateRowsAreCurrent = Effect.fnUntraced(function* (input: {
-    readonly userId: string;
-    readonly aggregate: RelayAgentActivityAggregateState;
-  }) {
-    return yield* activityRows.listForUser({ userId: input.userId }).pipe(
+  const currentRows = Effect.fnUntraced(function* (
+    userId: string,
+    rows: RelayAgentActivityAggregateState["activities"],
+  ) {
+    if (rows.length === 0) return rows;
+    return yield* activityRows.listForUser({ userId }).pipe(
       Effect.map((currentStates) => {
         const currentByThread = new Map(
           currentStates.map((current) => [
@@ -610,24 +611,32 @@ const make = Effect.gen(function* () {
             current,
           ]),
         );
-        return [...input.aggregate.activities, ...(input.aggregate.unlistedFinished ?? [])].every(
-          (row) => {
-            const current = currentByThread.get(`${row.environmentId}\u0000${row.threadId}`);
-            return (
-              current !== undefined &&
-              current.phase === row.phase &&
-              current.updatedAt === row.updatedAt
-            );
-          },
-        );
+        return rows.filter((row) => {
+          const current = currentByThread.get(`${row.environmentId}\u0000${row.threadId}`);
+          return (
+            current !== undefined &&
+            current.phase === row.phase &&
+            current.updatedAt === row.updatedAt
+          );
+        });
       }),
       Effect.catchCause((cause) =>
         Effect.logWarning("agent-activity aggregate recheck failed; skipping queued delivery", {
           cause,
-          userId: input.userId,
-        }).pipe(Effect.as(false)),
+          userId,
+        }).pipe(Effect.as([])),
       ),
     );
+  });
+
+  // Only the card's own rows can make a queued job stale. A stale off-card row is dropped as an
+  // alert candidate instead, so it cannot cost another thread its update.
+  const aggregateRowsAreCurrent = Effect.fnUntraced(function* (input: {
+    readonly userId: string;
+    readonly aggregate: RelayAgentActivityAggregateState;
+  }) {
+    const current = yield* currentRows(input.userId, input.aggregate.activities);
+    return current.length === input.aggregate.activities.length;
   });
 
   const notificationStateIsCurrent = Effect.fnUntraced(function* (input: {
@@ -735,7 +744,13 @@ const make = Effect.gen(function* () {
             }) ??
             alertForNewlyTerminal({
               previousAggregate,
-              nextAggregate: yield* withoutMutedUnlistedFinished(input.target.user_id, aggregate),
+              nextAggregate: yield* withoutMutedUnlistedFinished(input.target.user_id, {
+                ...aggregate,
+                unlistedFinished: yield* currentRows(
+                  input.target.user_id,
+                  aggregate.unlistedFinished ?? [],
+                ),
+              }),
               preferences,
               nowMs: now.epochMilliseconds,
               includeUnobserved: true,

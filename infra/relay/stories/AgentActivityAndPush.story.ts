@@ -372,6 +372,51 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
   );
 
   it.effect(
+    "still rings for the last thread when an off-card finished thread goes stale in the queue",
+    () => {
+      const alice = Story.User.ref("user_apns_stale_hidden");
+      const boxA = Story.Host.ref("env-apns-stale-a");
+      const boxB = Story.Host.ref("env-apns-stale-b");
+      const phone = Story.Device.ios("ios-stale-hidden");
+
+      return story(
+        Story.User.link(alice, boxA, { managedTunnelsEnabled: false }),
+        Story.User.link(alice, boxB, { managedTunnelsEnabled: false }),
+        Story.User.registerDevice(alice, phone),
+        Story.ok(),
+        Story.Host.publishActivity(boxA, "a"),
+        Story.ok(),
+        Story.Host.publishActivity(boxB, "b", { threadTitle: "Thread b" }),
+        Story.ok(),
+        Story.drainApns(),
+        Story.User.registerLiveActivity(alice, phone, "la-stale-hidden"),
+        Story.ok(),
+        Story.drainApns(),
+        Story.advance("8 seconds"),
+        Story.Host.publishActivity(boxA, "a", { phase: "completed" }),
+        Story.ok(),
+        Story.drainApns(),
+        Story.External.clearRecorded("apns"),
+        Story.advance("8 seconds"),
+        Story.Host.publishActivity(boxB, "b", { phase: "failed", threadTitle: "Thread b" }),
+        Story.ok(),
+        Story.do("Live Activities are turned off for the first environment", ({ ctx }) =>
+          Effect.promise(() =>
+            ctx.db
+              .update(RelaySchema.relayEnvironmentLinks)
+              .set({ liveActivitiesEnabled: false })
+              .where(eq(RelaySchema.relayEnvironmentLinks.environmentId, boxA.id)),
+          ),
+        ),
+        Story.drainApns(),
+        Story.expect("the last thread's card and failure alert were sent", ({ ctx }) => {
+          expect(liveActivityAlerts(ctx.http.apnsRequests)).toEqual(["Thread b"]);
+        }),
+      );
+    },
+  );
+
+  it.effect(
     "routes Android activity through FCM with user_hash, silent registration replays, batch coalescing, and rotated-token drops",
     () => {
       const alice = Story.User.ref("user_fcm");

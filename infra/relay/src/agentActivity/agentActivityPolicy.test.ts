@@ -110,6 +110,40 @@ describe("shared agent activity policy", () => {
     ).toEqual([]);
   });
 
+  it("alerts when a thread that finished off the card runs again and fails", () => {
+    const at = (seconds: number) => `1970-01-01T00:00:${String(seconds).padStart(2, "0")}.000Z`;
+    const make = (states: RelayAgentActivityState[], nowMs: number) =>
+      makeAggregateState({ activeStates: states, terminalState: null, nowMs })!;
+    const peers = Array.from({ length: 5 }, (_, i) => ({
+      ...state,
+      threadId: ThreadId.make(`running-${i}`),
+    }));
+    const rerun = { ...state, threadId: ThreadId.make("rerun") };
+    const previousAggregate = make(
+      [...peers, { ...rerun, phase: "completed", updatedAt: at(10) }],
+      10_000,
+    );
+    expect(previousAggregate.unlistedFinished).toMatchObject([{ threadId: "rerun" }]);
+    // The restart and the failure were coalesced into one delivery; a peer finished meanwhile.
+    const nextAggregate = make(
+      [
+        ...peers.slice(1),
+        { ...peers[0]!, phase: "completed", updatedAt: at(20) },
+        { ...rerun, phase: "failed", updatedAt: at(30) },
+      ],
+      30_000,
+    );
+    expect(nextAggregate.activities.at(-1)).toMatchObject({ threadId: "rerun", phase: "failed" });
+    expect(
+      androidAlertForAggregate({
+        previousAggregate,
+        nextAggregate,
+        preferences: { ...preferences, notifyOnCompletion: false },
+        nowMs: 30_000,
+      }),
+    ).toMatchObject({ alert_title: "Thread", alert_body: "Failed: Project" });
+  });
+
   it("allows fresh unobserved completions for events, but not reconciliation or repeats", () => {
     const previousAggregate = aggregate([
       { ...state, threadId: ThreadId.make("old"), phase: "completed" },
