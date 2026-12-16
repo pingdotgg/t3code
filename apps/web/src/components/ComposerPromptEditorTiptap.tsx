@@ -217,6 +217,7 @@ export interface ComposerPromptEditorProps {
   draftKey?: string;
   /** The value is a question answer that temporarily replaces the draft. */
   answeringQuestion?: boolean;
+  expanded?: boolean;
   value: string;
   cursor: number;
   richTextEnabled?: boolean;
@@ -1359,6 +1360,7 @@ function ComposerPromptEditorTiptapInner(
     activeSuggestionId,
     isPathQueryActive,
     containerClassName,
+    expanded = false,
     className,
     placeholderClassName,
     placeholderSuffix,
@@ -1553,7 +1555,8 @@ function ComposerPromptEditorTiptapInner(
     // Two relaxed lines are a fractional height; rounded up so the composer, and the banners
     // stacked above it, sit on whole pixels where icons and text render crisp and aligned.
     class: cn(
-      "composer-tiptap -m-1 block max-h-52 min-h-[round(up,calc(2lh+--spacing(2)),1px)] overflow-y-auto p-1 whitespace-pre-wrap wrap-break-word bg-transparent leading-relaxed text-foreground focus:outline-none data-idle-caret:[caret-animation:manual]",
+      "composer-tiptap -m-1 block min-h-[round(up,calc(2lh+--spacing(2)),1px)] overflow-y-auto p-1 whitespace-pre-wrap wrap-break-word bg-transparent leading-relaxed text-foreground focus:outline-none data-idle-caret:[caret-animation:manual]",
+      expanded ? "h-[max(13rem,50dvh)]" : "max-h-52",
       className,
     ),
     "data-testid": "composer-editor",
@@ -2179,6 +2182,11 @@ function ComposerPromptEditorTiptapInner(
     if (!editor?.isInitialized) return;
     editor.view.setProps({ attributes: editorAttributes });
   }, [editor, editorAttributes]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- shrinking the editor can clip the caret without changing the selection
+  useLayoutEffect(() => {
+    if (!expanded && editor?.isFocused) revealCaretInEditor(editor);
+  }, [editor, expanded]);
 
   const readSnapshot = () => {
     const snapshot = snapshotRef.current;

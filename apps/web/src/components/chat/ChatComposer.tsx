@@ -292,11 +292,19 @@ import { observeResize } from "~/lib/observeResize";
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 
-import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
+import {
+  ArrowRightIcon,
+  BuildingIcon,
+  Maximize2Icon,
+  Minimize2Icon,
+  PlayIcon,
+  ReplyIcon,
+} from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { openAssistantCitation } from "../../lib/assistantCitationNavigation";
 import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { closeOpenPopups } from "../ui/open-popups";
 import { Spinner } from "../ui/spinner";
 import { useManagedPolicy } from "../../state/managedPolicy";
@@ -1328,6 +1336,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [isComposerModelPickerOpen, setIsComposerModelPickerOpen] = useState(false);
   const isMobileViewport = useMediaQuery("max-sm");
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
+  const [expandedDraftKey, setExpandedDraftKey] = useState<string | null>(null);
+  const isEditorExpanded = expandedDraftKey === composerDraftTargetKey && !activePendingProgress;
   const [isComposerFocused, setIsComposerFocused] = useState(false);
   const [vimMode, setVimMode] = useState<VimMode | null>(null);
   const [composerSubmissionError, setComposerSubmissionError] = useState<string | null>(null);
@@ -1339,6 +1349,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isComposerCollapsedMobile =
     isMobileViewport &&
     !forceExpandedOnMobile &&
+    !isEditorExpanded &&
     !isComposerFocused &&
     !hasMultilinePrompt &&
     pendingUserInputs.length === 0;
@@ -2872,6 +2883,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     setComposerSubmissionError(submission.validationMessage);
     if (!submission.didDispatch) return false;
+    setExpandedDraftKey(null);
     onTypingGuardSend();
     if (shouldBlurMobileComposerOnSubmit()) {
       blurMobileComposerAfterSend();
@@ -4474,6 +4486,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onRemoveFile={removeComposerFileFromDraft}
       />
     ) : null;
+  const editorSizeLabel = isEditorExpanded ? gt`Collapse composer` : gt`Expand composer`;
   const composerAttachButton =
     showComposerAttachAction && !speechInput.freezesEditor ? (
       <ComposerAttachButton
@@ -4835,6 +4848,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     buildContextClipboardFragment={buildContextClipboardFragmentStable}
                     importContextFragment={importContextFragmentStable}
                     skills={selectedProviderSkills}
+                    expanded={isEditorExpanded}
                     className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}
                     onChange={onPromptChangeStable}
                     onCommandKeyDown={onComposerCommandKeyStable}
@@ -4947,6 +4961,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 )}
               >
                 {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
+                {!isComposerCollapsedMobile &&
+                  !activePendingProgress &&
+                  !speechInput.freezesEditor && (
+                    <div className="me-2">
+                      <SharedTooltipTrigger
+                        label={editorSizeLabel}
+                        render={
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={editorSizeLabel}
+                            aria-expanded={isEditorExpanded}
+                            onPointerDown={(event) => event.preventDefault()}
+                            onClick={() =>
+                              setExpandedDraftKey(isEditorExpanded ? null : composerDraftTargetKey)
+                            }
+                          />
+                        }
+                      >
+                        {isEditorExpanded ? <Minimize2Icon /> : <Maximize2Icon />}
+                      </SharedTooltipTrigger>
+                    </div>
+                  )}
                 {vimMode && !speechInput.freezesEditor ? (
                   <Badge className="me-2" variant="secondary" size="sm" role="status">
                     {vimMode === "normal" ? "NORMAL" : "INSERT"}
