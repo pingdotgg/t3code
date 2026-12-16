@@ -1126,7 +1126,7 @@ export const make = Effect.gen(function* () {
           now,
           autoResume: false,
           snooze: false,
-          includeActiveLimits: true,
+          activeLimitsOnly: true,
         })
         .pipe(
           Effect.mapError(

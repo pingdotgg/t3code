@@ -279,7 +279,7 @@ const isEffectOutboxError = Schema.is(EffectOutboxError);
 
 export interface ClaimOptions {
   readonly lane?: EffectLane;
-  readonly delegateFilter?: "foreground" | "independent" | undefined;
+  readonly delegateFilter?: "foreground" | { readonly quotaBlocked: readonly string[] } | undefined;
 }
 
 export interface EffectOutboxV2Shape {
@@ -460,13 +460,14 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                   AND ${
                     delegateFilter === "foreground"
                       ? sql`1 = 1`
-                      : sql`(r.provider_instance_id, json_extract(r.payload_json, '$.modelSelection.model')) IN (
+                      : sql`(r.provider_instance_id IN ${sql.in(delegateFilter.quotaBlocked)}
+                        OR (r.provider_instance_id, json_extract(r.payload_json, '$.modelSelection.model')) IN (
                         SELECT busy.provider_instance_id, json_extract(busy.payload_json, '$.modelSelection.model')
                         FROM orchestration_v2_effect_outbox running
                         JOIN orchestration_v2_projection_runs busy ON busy.run_id = json_extract(running.payload_json, '$.runId')
                         WHERE running.status = 'running' AND running.effect_type IN ('provider-turn.start', 'provider-turn.restart')
                           AND busy.status = 'starting'
-                      )`
+                      ))`
                   }
                   AND json_extract(m.payload_json, '$.createdBy') = 'agent'
                   AND (json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'

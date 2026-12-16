@@ -255,7 +255,8 @@ export const ProviderAdapterEvent = Schema.Union([
     rateLimited: Schema.optional(Schema.Boolean),
     modelCooldown: Schema.optional(
       Schema.Struct({
-        resetAt: Schema.String,
+        resetAt: Schema.NullOr(Schema.String),
+        windowId: Schema.optional(Schema.String),
         // Absent for a model-only limit, null for an account rejection with no reset time.
         accountResetAt: Schema.optional(Schema.NullOr(Schema.String)),
       }),

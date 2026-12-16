@@ -11095,7 +11095,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly threadDisposition?: "reusable" | "broken";
           readonly result?: SDKResultMessage;
           readonly modelCooldown?: {
-            readonly resetAt: string;
+            readonly resetAt: string | null;
+            readonly windowId?: string | undefined;
             readonly accountResetAt?: string | null | undefined;
           };
           readonly promptDropped?: boolean;
@@ -14089,10 +14090,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             // Keep the turn's latest reset for resumption, but don't park other
             // models behind a gateway or model-specific weekly cooldown.
             let modelResetAt: string | null = null;
+            let windowId: string | undefined;
             let accountResetAt: string | null | undefined;
             for (const [type, time] of limits) {
               if (type === "model" || type.startsWith("seven_day_")) {
-                if (time && (!modelResetAt || time > modelResetAt)) modelResetAt = time;
+                if (time && (!modelResetAt || time > modelResetAt)) {
+                  modelResetAt = time;
+                  windowId =
+                    type === "seven_day_opus" || type === "seven_day_sonnet" ? type : undefined;
+                }
               } else if (!accountResetAt || (time && time > accountResetAt)) accountResetAt = time;
             }
             const resetAt = limits.some(([, time]) => time === null)
@@ -14147,7 +14153,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               completedAt,
               result: message,
               ...(terminalFailure === null ? {} : { failure: terminalFailure }),
-              ...(modelResetAt && { modelCooldown: { resetAt: modelResetAt, accountResetAt } }),
+              ...((modelResetAt || (accountResetAt && !resetAt)) && {
+                modelCooldown: { resetAt: modelResetAt, windowId, accountResetAt },
+              }),
               ...(preInitFailure ? { promptDropped: true as const } : {}),
             });
           }

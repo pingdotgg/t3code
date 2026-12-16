@@ -154,7 +154,7 @@ interface Job {
   ready: Deferred.Deferred<void>;
 }
 interface QuotaHold {
-  readonly model?: string | ServerProviderUsageWindow;
+  readonly model?: string | Pick<ServerProviderUsageWindow, "id" | "modelIds">;
   readonly probeUntil?: number;
   readonly candidateUntil?: number;
   readonly auth: ServerProvider["auth"] | undefined;
@@ -333,6 +333,7 @@ function nextJob(account: Account, waiting: ReadonlySet<string>) {
 export class DelegateLaunches extends Context.Service<
   DelegateLaunches,
   {
+    readonly quotaBlockedInstances: Effect.Effect<readonly ProviderInstanceId[]>;
     readonly acquire: (
       instanceId: ProviderInstanceId,
       parent: ThreadId,
@@ -359,7 +360,8 @@ export class DelegateLaunches extends Context.Service<
         readonly modelCooldown?:
           | {
               model: string;
-              resetAt: string;
+              resetAt: string | null;
+              windowId?: string | undefined;
               accountResetAt?: string | null | undefined;
             }
           | undefined;
@@ -716,6 +718,17 @@ const make = Effect.gen(function* () {
   yield* dispatch.pipe(Effect.forever, Effect.forkScoped);
 
   return DelegateLaunches.of({
+    quotaBlockedInstances: Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const blocked: ProviderInstanceId[] = [];
+      for (const { instanceId, driverKind } of yield* instances.listInstances) {
+        // OpenCode credentials are scoped to individual upstreams.
+        if (driverKind === "opencode") continue;
+        const { key } = yield* accountKey(instanceId);
+        if ((accounts.get(key)?.quota?.reset ?? 0) > now) blocked.push(instanceId);
+      }
+      return blocked;
+    }),
     acquire: Effect.fn("DelegateLaunches.acquire")(
       function* (instanceId, parent, attemptId, slot, model, checkout) {
         const ready = yield* Deferred.make<void>();
@@ -875,11 +888,12 @@ const make = Effect.gen(function* () {
         at,
         reset: restoring ? 0 : reset,
       };
-      if (modelCooldown) {
-        const { model, resetAt } = modelCooldown;
+      if (modelCooldown?.resetAt) {
+        const { model, resetAt, windowId } = modelCooldown;
         const end = Date.parse(resetAt);
-        if (end > Math.max(now, account.modelResets.get(model)?.reset ?? 0))
-          account.modelResets.set(model, { model, reset: end, at, auth });
+        const id = windowId ?? model;
+        if (end > Math.max(now, account.modelResets.get(id)?.reset ?? 0))
+          account.modelResets.set(id, { model: windowId ? { id } : model, reset: end, at, auth });
       }
       if (current) reconcileModels(account, current, now, at);
       if (!checkQuota) return yield* signal;

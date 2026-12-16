@@ -2040,10 +2040,10 @@ export const layer: Layer.Layer<
                   !event.failure.resetAt
                     ? stored.payload.failure.resetAt
                     : undefined;
-                const resetAt =
-                  hubReset && (!cooldown || hubReset > cooldown.resetAt)
-                    ? hubReset
-                    : cooldown?.resetAt;
+                const modelCooldown =
+                  hubReset && (!cooldown?.resetAt || hubReset > cooldown.resetAt)
+                    ? { resetAt: hubReset, accountResetAt: cooldown?.accountResetAt }
+                    : cooldown;
                 yield* launches.observe(input.run.providerInstanceId, stored.payload, {
                   timedRetries,
                   isUsageLoginCurrent: input.session.isUsageLoginCurrent,
@@ -2051,8 +2051,8 @@ export const layer: Layer.Layer<
                     (event.type === "turn_item.updated" && event.retryModel) ||
                     input.run.modelSelection.model,
                   rateLimited: "rateLimited" in event && event.rateLimited === true,
-                  modelCooldown: resetAt
-                    ? { ...cooldown, resetAt, model: input.run.modelSelection.model }
+                  modelCooldown: modelCooldown
+                    ? { ...modelCooldown, model: input.run.modelSelection.model }
                     : undefined,
                 });
               }
