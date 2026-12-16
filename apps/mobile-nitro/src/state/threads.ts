@@ -345,7 +345,7 @@ export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, seque
   reconcile();
 }
 
-/** The permissions the next message runs with; the server records them on the turn. */
+/** The permissions the next message saves on the thread before it runs. */
 export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode) {
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
 }
@@ -450,6 +450,14 @@ export function sendMessage(
     if (runtimeMode !== thread.projection.thread.runtimeMode) {
       const saved = await saveRuntimeMode();
       if (saved._tag !== "Success") return saved;
+    }
+    // The thread holds the pick now; drop it so later changes from other clients show.
+    if (settings.runtimeMode !== undefined) {
+      updateComposerSettings(input, ({ runtimeMode: current, ...rest }) =>
+        current === settings.runtimeMode || current === undefined
+          ? rest
+          : { ...rest, runtimeMode: current },
+      );
     }
     if (input.compactFirst) {
       const compacted = await compact();
