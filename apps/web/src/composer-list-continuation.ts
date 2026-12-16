@@ -339,6 +339,7 @@ function editSelectedLines(
   const children: Array<{ index: number; width: number; parent: number; root: number }> = [];
   const open: Array<{ index: number; width: number; root: number }> = [];
   let flatBullets = true;
+  const bulletLines: Array<{ index: number; startsRun: boolean }> = [];
   let endLine = 0;
   let endFromLineEnd = 0;
   let endAtLineStart = false;
@@ -353,7 +354,10 @@ function editSelectedLines(
     // A selection ending at the start of a line does not select that line.
     if (lineEnd >= start && lineStart < end) {
       const parsed = parseListMarker(value.slice(lineStart, lineEnd));
-      if (!parsed || parsed.marker.indent || parsed.marker.kind === "ordered") flatBullets = false;
+      if (parsed) {
+        if (parsed.marker.indent || parsed.marker.kind === "ordered") flatBullets = false;
+        bulletLines.push({ index, startsRun: bulletLines.at(-1)?.index !== index - 1 });
+      }
       if (!parsed || isInsideInlineToken(tokens, lineStart)) {
         open.length = 0;
       } else {
@@ -409,15 +413,17 @@ function editSelectedLines(
   // Children follow a root moved deeper at once, so a later sibling does not take one for
   // its previous sibling; after a root moves shallower they wait, so none looks like a parent.
   const movedDeeper = (root: number) => (shifts.get(root) ?? 0) > 0;
-  // Without a preceding sibling, every top-level bullet takes the same two-space indent.
-  if (
-    editLine === indentListLine &&
-    start === 0 &&
-    end === value.length &&
-    tokens.length === 0 &&
-    flatBullets
-  ) {
-    next = "  " + value.replace(/\n(?!$)/g, "\n  ");
+  // In a run of top-level bullets, each later item finds the one above it already moved and
+  // takes its indent, so only the first item of a run needs the full scan above it.
+  if (editLine === indentListLine && tokens.length === 0 && flatBullets) {
+    for (const line of bulletLines) if (line.startsRun) editAt(line.index);
+    const lines = next.split("\n");
+    let indent = "";
+    for (const line of bulletLines) {
+      if (line.startsRun) indent = lines[line.index]!.match(/^[ \t]*/)![0];
+      else lines[line.index] = indent + lines[line.index];
+    }
+    next = lines.join("\n");
   } else {
     roots.sort((left, right) => left.width - right.width || left.index - right.index);
     for (const root of roots) {
