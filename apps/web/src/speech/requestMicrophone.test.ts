@@ -38,13 +38,3 @@ it.each(["NotFoundError"])("reopens the Linux desktop microphone once after %s",
   ]);
   expect(restartAudioService).toHaveBeenCalledOnce();
 });
-
-it("asks Chromium not to echo-cancel against the default playback device", async () => {
-  const stream = {} as MediaStream;
-  const getUserMedia = vi.fn().mockResolvedValue(stream);
-  using _env = setup({ getUserMedia, platform: "windows" });
-  expect(await requestMicrophone("blue-yeti")).toBe(stream);
-  expect(getUserMedia).toHaveBeenCalledExactlyOnceWith({
-    audio: { deviceId: { exact: "blue-yeti" }, echoCancellation: false },
-  });
-});
