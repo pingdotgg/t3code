@@ -1596,6 +1596,29 @@ const make = Effect.gen(function* () {
       defaultBranches.set(key, branch);
       return branch;
     });
+    const refreshDefaultRef = Effect.fnUntraced(function* (
+      repositoryCwd: string,
+      remote: string,
+      branch: string,
+    ) {
+      const refreshed =
+        refreshedDefaultRefs.get(repositoryCwd) ??
+        new Map<string, Exit.Exit<void, GitCommandError>>();
+      const defaultRef = `refs/remotes/${remote}/${branch}`;
+      let refresh = refreshed.get(defaultRef);
+      if (refresh === undefined) {
+        refresh = yield* Effect.exit(
+          git.fetchRemoteTrackingBranch({
+            cwd: repositoryCwd,
+            remoteName: remote,
+            remoteBranch: branch,
+          }),
+        );
+        refreshed.set(defaultRef, refresh);
+        refreshedDefaultRefs.set(repositoryCwd, refreshed);
+      }
+      return refresh;
+    });
     // A cwd in a deleted folder cannot be resolved, so stored spellings are compared too.
     const occupies = Effect.fnUntraced(function* (
       worktreePaths: ReadonlyArray<string>,
@@ -2059,22 +2082,7 @@ const make = Effect.gen(function* () {
             branch = yield* defaultBranchName(repositoryCwd, remote);
             if (branch === null) return yield* keepNotDue("default branch is unavailable");
             defaultRef = `refs/remotes/${remote}/${branch}`;
-            const refreshed =
-              refreshedDefaultRefs.get(repositoryCwd) ??
-              new Map<string, Exit.Exit<void, GitCommandError>>();
-            let refresh = refreshed.get(defaultRef);
-            if (refresh === undefined) {
-              refresh = yield* Effect.exit(
-                git.fetchRemoteTrackingBranch({
-                  cwd: repositoryCwd,
-                  remoteName: remote,
-                  remoteBranch: branch,
-                }),
-              );
-              refreshed.set(defaultRef, refresh);
-              refreshedDefaultRefs.set(repositoryCwd, refreshed);
-            }
-            yield* refresh;
+            yield* yield* refreshDefaultRef(repositoryCwd, remote, branch);
           }
           const base = yield* git.resolveCommit({
             cwd: worktreePath,
@@ -2217,6 +2225,14 @@ const make = Effect.gen(function* () {
                 shipped = true;
                 continue;
               }
+              // A stale ref could still hold commits the remote's default branch has dropped.
+              const repositoryCwd = path.resolve(checkout.repositoryPath);
+              if (
+                Exit.isFailure(
+                  yield* refreshDefaultRef(repositoryCwd, checkoutRemote, checkoutDefault),
+                )
+              )
+                break;
               const onDefault = yield* git.execute({
                 operation: "StorageCleanup.trackedIntegrated",
                 cwd: checkout.worktreePath,

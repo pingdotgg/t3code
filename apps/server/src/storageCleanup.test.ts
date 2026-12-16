@@ -1286,8 +1286,12 @@ it.live.each([
 );
 
 it.live.each([
-  ["removes a task folder whose thread's pull request was merged in a tracked repository", false],
-  ["keeps a task folder when another tracked repository's pull request closed unmerged", true],
+  ["removes a task folder whose thread's pull request was merged in a tracked repository", null],
+  ["keeps a task folder when another tracked repository's pull request closed unmerged", "closed"],
+  [
+    "keeps a task folder when another tracked repository's default branch dropped its commit",
+    "open",
+  ],
 ] as const)("%s", ([, unmergedSibling]) =>
   runCleanupTest(
     Effect.gen(function* () {
@@ -1354,11 +1358,20 @@ it.live.each([
       const siblingCheckout = taskFolder.repositories.find(
         (checkout) => checkout.name === "web",
       )!.worktreePath;
-      if (unmergedSibling) {
-        // Pushed, but its pull request was closed without merging.
+      if (unmergedSibling !== null) {
+        // Pushed, but its pull request is not merged.
         yield* fs.writeFileString(`${siblingCheckout}/web.txt`, "abandoned\n");
         yield* command(siblingCheckout, ["commit", "-am", "abandon"]);
         yield* command(siblingCheckout, ["push", "origin", "task"]);
+      }
+      if (unmergedSibling === "open") {
+        // The commit reached the default branch, which was then reset elsewhere; this
+        // repository's remote-tracking ref still holds it.
+        const initial = (yield* command(sibling, ["rev-parse", "main"])).stdout.trim();
+        yield* command(sibling, ["merge", "--ff-only", "task"]);
+        yield* command(sibling, ["push", "origin", "main"]);
+        // Pushing by URL leaves the remote-tracking ref where it was.
+        yield* command(sibling, ["push", "--force", siblingRemote, `${initial}:refs/heads/main`]);
       }
       const siblingHeadSha = (yield* command(siblingCheckout, ["rev-parse", "HEAD"])).stdout.trim();
       const siblingRealPath = yield* fs.realPath(siblingCheckout);
@@ -1375,7 +1388,7 @@ it.live.each([
           // Like the real lookup, the repository comes from the checkout's remotes.
           const cwd = yield* fs.realPath(input.cwd);
           if (input.branch !== "task") return null;
-          if (cwd === siblingRealPath && unmergedSibling)
+          if (cwd === siblingRealPath && unmergedSibling !== null)
             return {
               number: 8,
               title: "Abandoned",
@@ -1383,7 +1396,7 @@ it.live.each([
               baseRef: "main",
               headRef: "task",
               headSha: siblingHeadSha,
-              state: "closed",
+              state: unmergedSibling,
               repositoryKey: null,
               updatedAt: "2026-06-08T12:00:00.000Z",
             } as GitManager.GitBranchPullRequest;
@@ -1415,7 +1428,7 @@ it.live.each([
 
       const report = yield* service.runNow;
 
-      if (unmergedSibling) {
+      if (unmergedSibling !== null) {
         expect(report.entries.filter((entry) => entry.outcome === "removed")).toEqual([]);
         expect(yield* fs.exists(siblingCheckout)).toBe(true);
       } else {
