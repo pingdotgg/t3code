@@ -7,6 +7,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
+import * as ServerSettings from "../serverSettings.ts";
 import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
 import * as TeamRelayChat from "./TeamRelayChat.ts";
 import * as TeamRelayPeople from "./TeamRelayPeople.ts";
@@ -72,10 +73,23 @@ const newWorld = (respond: World["respond"]): World => ({
   respond,
 });
 
-const harness = (world: World) =>
+type Settings = ServerSettings.ServerSettingsService["Service"];
+
+const newSettings = (
+  overrides: Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0] = {},
+) =>
+  Effect.provide(
+    Effect.service(ServerSettings.ServerSettingsService),
+    ServerSettings.ServerSettingsService.layerTest(overrides),
+  );
+
+const harness = (world: World, settings?: Settings) =>
   TeamRelayPeople.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        settings
+          ? Layer.succeed(ServerSettings.ServerSettingsService, settings)
+          : ServerSettings.ServerSettingsService.layerTest(),
         SignedHttpClient.layer.pipe(
           Layer.provide(
             Layer.mergeAll(
@@ -133,7 +147,11 @@ const harness = (world: World) =>
 const run = <A, E>(
   world: World,
   use: (people: TeamRelayPeople.TeamRelayPeople["Service"]) => Effect.Effect<A, E>,
-) => Effect.flatMap(TeamRelayPeople.TeamRelayPeople, use).pipe(Effect.provide(harness(world)));
+  settings?: Settings,
+) =>
+  Effect.flatMap(TeamRelayPeople.TeamRelayPeople, use).pipe(
+    Effect.provide(harness(world, settings)),
+  );
 
 const cardsReply = (body: unknown) =>
   Response.json({
@@ -274,5 +292,147 @@ it.effect("reports TruSphere's validation refusal in words", () =>
     assert.strictEqual(failure.reason, "refused");
     assert.match(failure.detail, /https/);
     assert.deepStrictEqual(world.published, []);
+  }),
+);
+
+/** TruSphere saving whatever it is sent. */
+const echoWorld = () => {
+  let stored = { ...myProfile };
+  return newWorld((method, _path, body) => {
+    if (method === "PATCH") stored = { ...stored, ...(body as object) };
+    return Response.json({ success: true, data: { settings: stored } });
+  });
+};
+
+const dndOf = (settings: Settings) =>
+  settings.getSettings.pipe(
+    Effect.map((current) => ({
+      on: current.messagingDoNotDisturb,
+      fromStatus: current.messagingDoNotDisturbFromStatus,
+    })),
+  );
+
+const NOW = Date.parse("2026-12-15T12:00:00Z");
+const busy = (expiresAt: string | null): TeamRelayPersonStatus => ({
+  emoji: "📅",
+  text: "Focus time",
+  expiresAt,
+  dnd: true,
+});
+const lunch: TeamRelayPersonStatus = { emoji: "🥪", text: "Lunch", expiresAt: null, dnd: false };
+
+it.effect("a Do Not Disturb status turns Do Not Disturb on until the status clears", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    const settings = yield* newSettings();
+    const seen = yield* run(
+      echoWorld(),
+      (people) =>
+        Effect.gen(function* () {
+          yield* people.updateMyProfile({ status: lunch });
+          const plain = yield* dndOf(settings);
+          yield* people.updateMyProfile({ status: busy(null) });
+          const on = yield* dndOf(settings);
+          yield* people.updateMyProfile({ status: null });
+          const cleared = yield* dndOf(settings);
+          yield* people.updateMyProfile({ status: busy(null) });
+          // Replacing it with a status without Do Not Disturb also ends it.
+          yield* people.updateMyProfile({ status: lunch });
+          const replaced = yield* dndOf(settings);
+          return { plain, on, cleared, replaced };
+        }),
+      settings,
+    );
+    assert.deepStrictEqual(seen, {
+      plain: { on: false, fromStatus: null },
+      on: { on: true, fromStatus: { until: null } },
+      cleared: { on: false, fromStatus: null },
+      replaced: { on: false, fromStatus: null },
+    });
+  }),
+);
+
+it.effect("status Do Not Disturb ends when the status lapses, even across a restart", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    const until = "2026-12-15T12:30:00.000Z";
+
+    const settings = yield* newSettings();
+    yield* run(
+      echoWorld(),
+      (people) =>
+        Effect.gen(function* () {
+          yield* people.updateMyProfile({ status: busy(until) });
+          assert.deepStrictEqual(yield* dndOf(settings), { on: true, fromStatus: { until } });
+          yield* TestClock.adjust("30 minutes");
+          assert.deepStrictEqual(yield* dndOf(settings), { on: false, fromStatus: null });
+        }),
+      settings,
+    );
+
+    const later = "2026-12-15T13:30:00.000Z";
+    const restarted = yield* newSettings();
+    // The first server stops while the status is still up.
+    yield* run(echoWorld(), (people) => people.updateMyProfile({ status: busy(later) }), restarted);
+    yield* run(
+      echoWorld(),
+      () =>
+        Effect.gen(function* () {
+          yield* Effect.yieldNow;
+          yield* TestClock.adjust("59 minutes");
+          assert.deepStrictEqual(yield* dndOf(restarted), {
+            on: true,
+            fromStatus: { until: later },
+          });
+          yield* TestClock.adjust("2 minutes");
+          assert.deepStrictEqual(yield* dndOf(restarted), { on: false, fromStatus: null });
+        }),
+      restarted,
+    );
+  }),
+);
+
+it.effect("leaves a Do Not Disturb the person turned on through the whole status", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    const settings = yield* newSettings({ messagingDoNotDisturb: true });
+    const until = "2026-12-15T12:10:00.000Z";
+    const seen = yield* run(
+      echoWorld(),
+      (people) =>
+        Effect.gen(function* () {
+          yield* people.updateMyProfile({ status: busy(until) });
+          const during = yield* dndOf(settings);
+          yield* TestClock.adjust("10 minutes");
+          const lapsed = yield* dndOf(settings);
+          yield* people.updateMyProfile({ status: busy(null) });
+          yield* people.updateMyProfile({ status: null });
+          const cleared = yield* dndOf(settings);
+          return { during, lapsed, cleared };
+        }),
+      settings,
+    );
+    const own = { on: true, fromStatus: null };
+    assert.deepStrictEqual(seen, { during: own, lapsed: own, cleared: own });
+  }),
+);
+
+it.effect("a person switching Do Not Disturb by hand takes it over from the status", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    const settings = yield* newSettings();
+    const seen = yield* run(
+      echoWorld(),
+      (people) =>
+        Effect.gen(function* () {
+          yield* people.updateMyProfile({ status: busy(null) });
+          yield* settings.updateSettings({ messagingDoNotDisturb: false });
+          yield* settings.updateSettings({ messagingDoNotDisturb: true });
+          yield* people.updateMyProfile({ status: null });
+          return yield* dndOf(settings);
+        }),
+      settings,
+    );
+    assert.deepStrictEqual(seen, { on: true, fromStatus: null });
   }),
 );

@@ -989,7 +989,10 @@ export function StatusDialog({
               <span className="grid">
                 <T>Show as Do Not Disturb</T>
                 <span className="text-2xs text-muted-foreground">
-                  <T>Coworkers see you'd rather not be interrupted while this status lasts.</T>
+                  <T>
+                    Coworkers see you'd rather not be interrupted, and Messaging doesn't notify you,
+                    while this status lasts.
+                  </T>
                 </span>
               </span>
               <Switch checked={dnd} onCheckedChange={setDnd} />

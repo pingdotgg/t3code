@@ -16,15 +16,18 @@ import {
   type TeamRelayPersonCards,
   type TeamRelayPersonProfile,
   type TeamRelayPersonProfileResult,
+  type TeamRelayPersonStatus,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as KevBinding from "../bots/KevBinding.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
 import * as TeamRelayChat from "./TeamRelayChat.ts";
 
@@ -218,6 +221,7 @@ interface Cached {
 const make = Effect.gen(function* () {
   const client = yield* SignedHttpClient.SignedHttpClient;
   const chat = yield* TeamRelayChat.TeamRelayChat;
+  const settings = yield* ServerSettings.ServerSettingsService;
   const layerScope = yield* Effect.scope;
   const cache = new Map<string, Cached>();
   const refreshing = new Set<string>();
@@ -331,6 +335,77 @@ const make = Effect.gen(function* () {
       : { source: "trusphere" as const, profile: toMyProfile(mySettings(reply.success.data), now) };
   }).pipe(Effect.withSpan("TeamRelayPeople.myProfile"));
 
+  const dndLock = yield* Semaphore.make(1);
+  let dndExpiry: Fiber.Fiber<void> | null = null;
+
+  const releaseStatusDnd = settings
+    .updateSettings({ messagingDoNotDisturb: false, messagingDoNotDisturbFromStatus: null })
+    .pipe(Effect.asVoid);
+
+  /** Turns status Do Not Disturb off when `until` passes, if that status still holds it. */
+  const armDndExpiry = Effect.fn("TeamRelayPeople.armDndExpiry")(function* (until: string | null) {
+    if (dndExpiry !== null) yield* Fiber.interrupt(dndExpiry);
+    dndExpiry = null;
+    const at = until === null ? Number.NaN : Date.parse(until);
+    if (!Number.isFinite(at)) return;
+    const now = yield* Clock.currentTimeMillis;
+    dndExpiry = yield* Effect.sleep(Math.max(0, at - now)).pipe(
+      Effect.andThen(
+        dndLock.withPermits(1)(
+          Effect.gen(function* () {
+            const current = yield* settings.getSettings;
+            if (current.messagingDoNotDisturbFromStatus?.until === until) yield* releaseStatusDnd;
+          }),
+        ),
+      ),
+      Effect.catch((error) =>
+        Effect.logWarning("Couldn't end Do Not Disturb when the status lapsed", { error }),
+      ),
+      Effect.forkIn(layerScope),
+    );
+  });
+
+  /**
+   * A status with Do Not Disturb turns it on, and clearing the status turns it back off; a Do Not
+   * Disturb the person turned on themselves is never touched.
+   */
+  const followStatus = Effect.fn("TeamRelayPeople.followStatus")(
+    function* (status: TeamRelayPersonStatus | null) {
+      const live = liveTeamRelayStatus(status, yield* Clock.currentTimeMillis);
+      const current = yield* settings.getSettings;
+      const fromStatus = current.messagingDoNotDisturbFromStatus;
+      if (live?.dnd) {
+        if (current.messagingDoNotDisturb && fromStatus === null) return;
+        yield* settings.updateSettings({
+          messagingDoNotDisturb: true,
+          messagingDoNotDisturbFromStatus: { until: live.expiresAt },
+        });
+        yield* armDndExpiry(live.expiresAt);
+      } else if (fromStatus !== null) {
+        yield* releaseStatusDnd;
+        yield* armDndExpiry(null);
+      }
+    },
+    dndLock.withPermits(1),
+    Effect.catch((error) =>
+      Effect.logWarning("Couldn't match Do Not Disturb to the status", { error }),
+    ),
+  );
+
+  // A status Do Not Disturb set before a restart still ends on time.
+  yield* settings.ready.pipe(
+    Effect.andThen(settings.getSettings),
+    Effect.flatMap((current) =>
+      current.messagingDoNotDisturbFromStatus === null
+        ? Effect.void
+        : dndLock.withPermits(1)(armDndExpiry(current.messagingDoNotDisturbFromStatus.until)),
+    ),
+    Effect.catch((error) =>
+      Effect.logWarning("Couldn't schedule the end of status Do Not Disturb", { error }),
+    ),
+    Effect.forkIn(layerScope),
+  );
+
   const updateMyProfile: TeamRelayPeople["Service"]["updateMyProfile"] = Effect.fn(
     "TeamRelayPeople.updateMyProfile",
   )(function* (patch) {
@@ -362,7 +437,10 @@ const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     // Someone's own card changed; which key is theirs is the relay's to say, so start over.
     cache.clear();
-    if ("status" in patch) yield* chat.publishStatus(patch.status ?? null);
+    if ("status" in patch) {
+      yield* chat.publishStatus(patch.status ?? null);
+      yield* followStatus(patch.status ?? null);
+    }
     return toMyProfile(mySettings(reply.data), now);
   });
 

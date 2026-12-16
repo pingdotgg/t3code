@@ -602,6 +602,11 @@ export function applyServerSettingsPatch(
           ),
         }
       : {}),
+    // Switching Do Not Disturb by hand makes it the person's own; a status no longer undoes it.
+    ...(patch.messagingDoNotDisturb !== undefined &&
+    patch.messagingDoNotDisturbFromStatus === undefined
+      ? { messagingDoNotDisturbFromStatus: null }
+      : {}),
     ...(patch.defaultModelSelection !== undefined
       ? { defaultModelSelection: patch.defaultModelSelection }
       : {}),

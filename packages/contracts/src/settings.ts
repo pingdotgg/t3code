@@ -434,6 +434,12 @@ export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination
 
 /** Which Messaging messages notify on this device. Per-conversation choices override it. */
 export const MessagingNotifications = Schema.Literals(["off", "dms-and-mentions", "all"]);
+
+/** `until` is the status's `expiresAt`; `null` lasts until the status is cleared. */
+export const MessagingDoNotDisturbFromStatus = Schema.Struct({
+  until: Schema.NullOr(Schema.String),
+});
+export type MessagingDoNotDisturbFromStatus = typeof MessagingDoNotDisturbFromStatus.Type;
 export type MessagingNotifications = typeof MessagingNotifications.Type;
 
 /** One conversation's notifications: every new message, only mentions and replies, or none. */
@@ -1661,6 +1667,13 @@ export const ServerSettings = Schema.Struct({
   messagingReadReceipts: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Do Not Disturb: others see it as this person's presence, and Messaging stops notifying. */
   messagingDoNotDisturb: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /**
+   * Set when a custom status turned Do Not Disturb on, with that status's expiry; the status
+   * clearing or lapsing turns it back off. `null` when Do Not Disturb is the person's own.
+   */
+  messagingDoNotDisturbFromStatus: Schema.NullOr(MessagingDoNotDisturbFromStatus).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   /** Skipped top-level runs kept per workflow; older ones are deleted. */
   workflowSkippedRunsKept: WorkflowSkippedRunsKept.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT)),
@@ -2388,6 +2401,9 @@ export const ServerSettingsPatch = Schema.Struct({
   teamRelayTruSphereUrl: Schema.optionalKey(Schema.String),
   messagingReadReceipts: Schema.optionalKey(Schema.Boolean),
   messagingDoNotDisturb: Schema.optionalKey(Schema.Boolean),
+  messagingDoNotDisturbFromStatus: Schema.optionalKey(
+    Schema.NullOr(MessagingDoNotDisturbFromStatus),
+  ),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   mcpGatewayEnabled: Schema.optionalKey(Schema.Boolean),

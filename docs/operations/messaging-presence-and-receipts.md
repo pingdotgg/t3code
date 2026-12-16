@@ -88,7 +88,9 @@ receipts and forwards none, so you can't see others' receipts either.
 - Presence goes to the people allowed to see the person's profile, the same audience as kind 0.
   Typing and receipts go only to readers of that channel.
 - Do Not Disturb is visible to others by design; it also silences notifications on that server's
-  clients (existing notification code reads the same setting).
+  clients (existing notification code reads the same setting). A custom status with Do Not
+  Disturb turns it on through the server that saved the status, which turns it off again when the
+  status clears or lapses. It never turns off a Do Not Disturb the person switched on themselves.
 - Turning receipts off is reciprocal. There is no per-conversation override.
 
 ## Relay work (not in this repo)
