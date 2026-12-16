@@ -73,12 +73,19 @@ function settingsWithProviderInstances(): UnifiedSettings {
 }
 
 describe("instance-scoped model selection", () => {
+  const workAccount = {
+    status: "authenticated",
+    type: "chatgpt",
+    email: "work@example.com",
+    workspaceId: "team",
+  } satisfies ServerProvider["auth"];
+
   it("ignores machine-local IDs for the same account but still compares model options", () => {
     const target = (instanceId: string, effort: string) => {
       const local = provider({ instanceId, models: ["gpt-5.5"] });
       return {
         projectId: null,
-        providers: [{ ...local, auth: { ...local.auth, email: "work@example.com" } }],
+        providers: [{ ...local, auth: workAccount }],
         settings: {
           ...DEFAULT_UNIFIED_SETTINGS,
           defaultModelSelection: {
@@ -102,7 +109,7 @@ describe("instance-scoped model selection", () => {
   it("compares from the shown target when another account holds its instance id elsewhere", () => {
     const account = (instanceId: string, email: string) => {
       const local = provider({ instanceId, models: ["gpt-5.5"] });
-      return { ...local, auth: { ...local.auth, email } };
+      return { ...local, auth: { ...workAccount, email } };
     };
     const target = (providers: ServerProvider[], instanceId: string) => ({
       projectId: null,

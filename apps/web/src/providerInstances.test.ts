@@ -5,6 +5,7 @@ import {
   deriveProviderInstanceEntries,
   getDefaultProviderInstanceModel,
   isProviderInstancePickerReady,
+  matchingProviderInstance,
   resolveDefaultProviderModelSelection,
   resolveProviderInstanceInitials,
   resolveSelectableProviderInstance,
@@ -48,6 +49,26 @@ const model = (slug: string, isCustom = false, isDefault = false) => ({
   isCustom,
   ...(isDefault ? { isDefault: true } : {}),
   capabilities: {},
+});
+
+describe("matchingProviderInstance", () => {
+  it.each([
+    ["codex", "chatgpt", undefined],
+    ["cursor", "api-key", undefined],
+    ["claudeAgent", "apiKey", "org"],
+  ] as const)(
+    "requires exact IDs for %s / %s without a verified subscription",
+    (driver, type, workspaceId) => {
+      const account = (instanceId: string): ServerProvider => ({
+        ...provider({ provider: ProviderDriverKind.make(driver), instanceId }),
+        auth: { status: "authenticated", type, email: "work@example.com", workspaceId },
+      });
+      const source = account("laptop");
+      const exact = account("laptop");
+      expect(matchingProviderInstance(source, [account("server")])).toBeUndefined();
+      expect(matchingProviderInstance(source, [exact])).toBe(exact);
+    },
+  );
 });
 
 describe("isProviderInstancePickerReady", () => {

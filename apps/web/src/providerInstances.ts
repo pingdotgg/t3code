@@ -53,7 +53,19 @@ export function matchingProviderInstance(
   if (exact) return exact.driver === source.driver ? exact : undefined;
   const { auth } = source;
   const email = auth.email?.trim().toLowerCase();
-  if (auth.status !== "authenticated" || !email) return undefined;
+  // An API key can report its owner's email, and a failed usage probe can omit the workspace.
+  if (
+    auth.status !== "authenticated" ||
+    !email ||
+    !auth.workspaceId ||
+    !auth.type ||
+    auth.type === "apiKey" ||
+    auth.type === "api-key" ||
+    auth.type === "customEndpoint" ||
+    auth.type === "bedrock"
+  ) {
+    return undefined;
+  }
   const matches = providers.filter(
     (provider) =>
       provider.driver === source.driver &&
