@@ -5,6 +5,7 @@ import {
   providerAccentForegroundColor,
   providerInstanceGlyphs,
   providerInstanceInitials,
+  providerInstanceTabMetrics,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 
 import { ProviderDriverKind } from "@t3tools/contracts";
@@ -95,6 +96,12 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   acpRegistryIconUrl?: string | undefined;
   showBadge?: boolean;
   badgeContent?: "initials" | "none";
+  /**
+   * "overlap" sets the tab on the logo's corner and keeps the logo's slot; "corner" hangs it
+   * outside, for round avatar slots; "inline" puts it beside the logo and takes its own room.
+   * Compact logos default to "inline": a 12px tab on a 14-16px logo would cover most of it.
+   */
+  badgePlacement?: "overlap" | "corner" | "inline";
   size?: "default" | "compact";
   className?: string;
   iconClassName?: string;
@@ -124,6 +131,45 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
     agentId: props.acpRegistryAgentId,
     iconUrl: props.acpRegistryIconUrl,
   });
+
+  const compact = props.size === "compact";
+  const tab = providerInstanceTabMetrics(compact ? 14 : 20);
+  const rem = (px: number) => `${px / 16}rem`;
+  const placement = props.badgePlacement ?? (compact ? "inline" : "overlap");
+  const corner = placement === "corner";
+  const inline = placement === "inline";
+  const initialsTab =
+    !isCustomEndpoint && props.showBadge && badgeContent === "initials" ? (
+      <span
+        className={cn(
+          "pointer-events-none z-30 flex shrink-0 items-center justify-center font-bold leading-none tracking-wide whitespace-nowrap",
+          inline ? "relative self-end" : "absolute",
+          accentColor
+            ? "bg-(--provider-accent) text-(--provider-accent-foreground)"
+            : "text-foreground",
+        )}
+        style={{
+          height: rem(tab.height),
+          ...(corner
+            ? { width: rem(tab.cornerWidth) }
+            : { padding: `0 ${rem(compact ? 2.5 : tab.paddingHorizontal)}` }),
+          borderRadius: rem(tab.borderRadius),
+          fontSize: rem(tab.fontSize),
+          boxShadow: `0 0 0 ${rem(tab.ring)} ${indicatorBackground}`,
+          ...(accentColor
+            ? {}
+            : { background: "color-mix(in srgb, var(--foreground) 24%, var(--background))" }),
+          ...(inline
+            ? { marginLeft: rem(-tab.overlap), marginBottom: rem(-tab.drop) }
+            : corner
+              ? { left: `calc(100% - ${rem(tab.overlap)})`, bottom: rem(-tab.drop) }
+              : { right: rem(-2), bottom: rem(-4) }),
+        }}
+        aria-hidden
+      >
+        {providerInstanceInitials(props.displayName)}
+      </span>
+    ) : null;
 
   return (
     <span
@@ -179,22 +225,18 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           {providerInstanceInitials(props.displayName)}
         </span>
       )}
-      {isCustomEndpoint ? null : props.showBadge ? (
+      {initialsTab}
+      {!isCustomEndpoint && props.showBadge && badgeContent === "none" ? (
         <span
           className={cn(
-            "pointer-events-none absolute right-0 bottom-0 z-10 flex h-3.5 min-w-3.5 items-center justify-center rounded-full border px-0.5 text-4xs font-semibold leading-none shadow-sm",
-            accentColor
-              ? "bg-(--provider-accent) text-(--provider-accent-foreground)"
-              : "bg-card text-muted-foreground",
-            props.size === "compact" &&
-              "right-[-0.1875rem] bottom-[-0.1875rem] h-3 min-w-3 px-0.5 text-5xs",
+            "pointer-events-none absolute right-0 bottom-0 z-10 flex h-3.5 min-w-3.5 rounded-full border shadow-sm",
+            accentColor ? "bg-(--provider-accent)" : "bg-card",
+            props.size === "compact" && "right-[-0.1875rem] bottom-[-0.1875rem] h-3 min-w-3",
             props.badgeClassName,
           )}
           style={{ borderColor: indicatorBackground }}
           aria-hidden
-        >
-          {badgeContent === "initials" ? providerInstanceInitials(props.displayName) : null}
-        </span>
+        />
       ) : null}
     </span>
   );

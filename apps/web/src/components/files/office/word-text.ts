@@ -82,6 +82,7 @@ type Piece = {
   readonly title: string | undefined;
   readonly rotation: number;
   readonly line: string;
+  readonly paragraph: string | undefined;
   /** A list item's number or bullet, which Word follows with a tab. */
   readonly marker: boolean;
   readonly start: number | undefined;
@@ -202,6 +203,7 @@ function common(primitive: GlyphRunPrimitive | TextRunPrimitive) {
       (link?.kind === "external" ? link.url : undefined),
     rotation: primitive.rotationDeg ?? 0,
     line: `${primitive.blockKey ?? ""}|${primitive.lineIndex ?? ""}|${primitive.cell?.cellId ?? `${primitive.cell?.row ?? ""},${primitive.cell?.col ?? ""}`}`,
+    paragraph: primitive.blockKey,
     marker: primitive.listMarker ?? false,
     start: primitive.docStart,
     end: primitive.docEnd,
@@ -274,12 +276,23 @@ function joins(previous: Piece, piece: Piece) {
   return Math.abs(gap) < piece.size * 0.35;
 }
 
+/**
+ * The engine numbers a text box paragraph's runs this far apart and counts code points within each. It gives a break
+ * or tab a run of its own, even inside one `w:r`. This is undocumented, so check it when `@betteroffice/docx` moves.
+ */
+const runOrders = 1_000_000;
+
 /** Next in reading order: by document position, or, for runs with none such as a text box's, by logical order. */
 function follows(previous: Piece, next: Piece) {
   if (previous.end !== undefined) return next.start === previous.end;
+  if (previous.orderEnd === undefined || next.order === undefined || next.start !== undefined)
+    return false;
 
+  // Later in the same run, or the start of the next one; a break or tab between them skips a run.
   return (
-    previous.orderEnd !== undefined && next.start === undefined && next.order === previous.orderEnd
+    next.paragraph === previous.paragraph &&
+    next.order >= previous.orderEnd &&
+    next.order <= (Math.floor(previous.orderEnd / runOrders) + 1) * runOrders
   );
 }
 
