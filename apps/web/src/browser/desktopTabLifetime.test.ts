@@ -15,6 +15,7 @@ vi.mock("./browserRecording", () => ({
   stopBrowserRecording,
 }));
 
+import { acquireBrowserSurface, useBrowserSurfaceStore } from "./browserSurfaceStore";
 import { acquireDesktopTab } from "./desktopTabLifetime";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 
@@ -45,9 +46,15 @@ describe("desktopTabLifetime", () => {
 
     const initial = acquireDesktopTab("tab_close_reacquire");
     await initial.ready;
+    const slot = acquireBrowserSurface("tab_close_reacquire");
+    const rect = { x: 0, y: 0, width: 800, height: 600 };
+    slot.present(rect, true);
+    slot.release();
+    expect(useBrowserSurfaceStore.getState().byTabId.tab_close_reacquire?.rect).toBe(rect);
     initial.release();
     await vi.advanceTimersByTimeAsync(0);
 
+    expect(useBrowserSurfaceStore.getState().byTabId.tab_close_reacquire).toBeUndefined();
     expect(closeTab).toHaveBeenCalledWith("tab_close_reacquire");
 
     const reacquired = acquireDesktopTab("tab_close_reacquire");

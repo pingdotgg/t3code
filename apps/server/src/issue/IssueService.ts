@@ -57,6 +57,7 @@ import {
 import { asIssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
 import { parseUrl } from "@t3tools/shared/url";
 
+import * as DetachedCache from "../DetachedCache.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -670,7 +671,7 @@ const make = Effect.gen(function* () {
         input.refresh === true ? invalidateDetail(project, input.key) : Effect.void,
       ),
       Effect.flatMap((project) =>
-        Cache.get(
+        DetachedCache.get(
           details,
           new DetailRead(
             detailCacheKey(project, input.key),

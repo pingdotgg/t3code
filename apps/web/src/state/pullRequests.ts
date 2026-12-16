@@ -12,6 +12,7 @@ import {
   createPullRequestEnvironmentAtoms,
   createPullRequestStackAtomFamily,
   pullRequestPendingEditsFor,
+  pullRequestPendingEditsAtom,
   pullRequestHostAnswer,
   type PullRequestPendingEdit,
 } from "@t3tools/client-runtime/state/pull-requests";
@@ -36,6 +37,7 @@ import {
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import {
+  type ThreadPullRequestBadge,
   resolveThreadPullRequestBadge,
   threadPullRequestKeyOf,
   visibleThreadPullRequests,
@@ -298,15 +300,21 @@ export function observedPullRequestSummary(
   return summary;
 }
 
+// Subscribe a linked group to a PR's atom only after that PR has a live answer.
+const awaitingObservations = new WeakMap<AtomRegistry.AtomRegistry, Set<(key: string) => void>>();
+
 function recordObservation(
   registry: AtomRegistry.AtomRegistry,
   key: string,
   observe: (current: PullRequestObservations) => PullRequestObservations,
 ): void {
-  registry.modify(pullRequestObservationsAtom(key), (previous) => {
+  const first = registry.modify(pullRequestObservationsAtom(key), (previous) => {
     const next = observe(previous);
-    return next === previous ? [false, previous] : [true, next];
+    return [previous.metadata === null && next.metadata !== null, next];
   });
+  if (first) {
+    for (const notify of awaitingObservations.get(registry) ?? []) notify(key);
+  }
 }
 
 function observePullRequestSummary(
@@ -527,14 +535,16 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
   list: ({ environmentId, input }, answer, registry) =>
     Effect.map(Clock.currentTimeMillis, (observedAt) => {
       rememberPullRequestListAnswer(snapshotStorage(), { environmentId, input }, answer);
-      for (const entry of answer.entries) {
-        observePullRequestSummary(
-          registry,
-          checkoutObservationKey(registry, environmentId, entry),
-          pullRequestListEntryToSummary(entry),
-          observedAt,
-        );
-      }
+      Atom.batch(() => {
+        for (const entry of answer.entries) {
+          observePullRequestSummary(
+            registry,
+            checkoutObservationKey(registry, environmentId, entry),
+            pullRequestListEntryToSummary(entry),
+            observedAt,
+          );
+        }
+      });
     }),
   detail: ({ environmentId, input }, detail, registry) =>
     Effect.map(Clock.currentTimeMillis, (at) => {
@@ -881,32 +891,102 @@ export function useLinkedThreadPullRequestSummary(
   return useAtomValue(linkedThreadPullRequestSummaryAtom(environmentId, projectId, link));
 }
 
-const emptyThreadPullRequestBadge = Atom.make(null);
-const threadPullRequestBadges = Atom.family((key: string) => {
-  const [environmentId, projectId, links] = JSON.parse(key) as [
-    EnvironmentId,
-    ProjectId,
-    ReadonlyArray<ThreadPullRequestLink>,
-  ];
-  return Atom.make((get) =>
-    resolveThreadPullRequestBadge(
-      links,
-      (link) =>
-        get(linkedThreadPullRequestSummaryAtom(environmentId, projectId, link)) ?? link.snapshot,
+interface ThreadPullRequestStatus {
+  readonly badge: ThreadPullRequestBadge | null;
+  readonly openCount: number;
+}
+
+const emptyThreadStatus = Atom.make<ThreadPullRequestStatus>({ badge: null, openCount: 0 });
+const threadStatuses = new WeakMap<
+  ReadonlyArray<ThreadPullRequestLink>,
+  { environmentId: EnvironmentId; projectId: ProjectId; atom: Atom.Atom<ThreadPullRequestStatus> }
+>();
+
+function threadPullRequestStatusAtom(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  links: ReadonlyArray<ThreadPullRequestLink>,
+) {
+  const cached = threadStatuses.get(links);
+  if (cached?.environmentId === environmentId && cached.projectId === projectId) return cached.atom;
+  const atom = Atom.make((get): ThreadPullRequestStatus => {
+    const missing = new Set<string>();
+    let openCount = 0;
+    const badge = resolveThreadPullRequestBadge(links, (link) => {
+      if (link.snapshot?.state === "merged") return link.snapshot;
+      const projects = get(environmentProjects.projectsAtom);
+      const reference = linkedThreadPullRequestReference(projects, environmentId, projectId, link)!;
+      const observation = pullRequestObservationReference(
+        reference,
+        projectRepositoryIdentity(get, environmentId, reference),
+      );
+      const key = pullRequestSummaryKey(environmentId, observation);
+      const reader = pullRequestObservationsAtom(key);
+      const observed = get.registry.getNodes().has(reader) ? get(reader).metadata?.summary : null;
+      if (!observed) missing.add(key);
+      const saved =
+        get(savedPullRequestSummariesAtom).summaries.get(
+          savedPullRequestKey(environmentId, observation),
+        ) ?? null;
+      const summary = applyPullRequestSummaryEdits(
+        reference,
+        newestPullRequestSummary(saved, observed ?? null),
+        get(pullRequestPendingEditsAtom(environmentId)),
+      );
+      const state = summary?.state ?? link.snapshot?.state ?? "open";
+      if (state === "open") openCount++;
+      return { state, isDraft: summary?.isDraft ?? saved?.isDraft ?? link.snapshot?.isDraft };
+    });
+    if (missing.size > 0) {
+      let listeners = awaitingObservations.get(get.registry);
+      if (!listeners) {
+        listeners = new Set();
+        awaitingObservations.set(get.registry, listeners);
+      }
+      const notify = (key: string) => {
+        if (missing.has(key)) get.refreshSelf();
+      };
+      listeners.add(notify);
+      get.addFinalizer(() => listeners.delete(notify));
+    }
+    return { badge, openCount };
+  }).pipe(
+    Atom.withEquality<ThreadPullRequestStatus>(
+      (a, b) => a.openCount === b.openCount && a.badge?.state === b.badge?.state,
     ),
-  ).pipe(Atom.withEquality((previous, next) => JSON.stringify(previous) === JSON.stringify(next)));
-});
+  );
+  threadStatuses.set(links, { environmentId, projectId, atom });
+  return atom;
+}
 
 export function useSharedThreadPullRequestBadge(
   environmentId: EnvironmentId,
   projectId: ProjectId | undefined,
   links: ReadonlyArray<ThreadPullRequestLink> | undefined,
+  enabled = true,
 ) {
-  return useAtomValue(
-    projectId === undefined || !links?.length
-      ? emptyThreadPullRequestBadge
-      : threadPullRequestBadges(JSON.stringify([environmentId, projectId, links])),
+  const live = useAtomValue(
+    enabled && projectId !== undefined && links?.length
+      ? threadPullRequestStatusAtom(environmentId, projectId, links)
+      : emptyThreadStatus,
   );
+  return enabled ? live.badge : resolveThreadPullRequestBadge(links);
+}
+
+export function useLinkedOpenCount(
+  environmentId: EnvironmentId,
+  projectId: ProjectId | undefined,
+  links: ReadonlyArray<ThreadPullRequestLink>,
+) {
+  const live = useAtomValue(
+    projectId !== undefined && links.length
+      ? threadPullRequestStatusAtom(environmentId, projectId, links)
+      : emptyThreadStatus,
+  );
+  return projectId === undefined
+    ? visibleThreadPullRequests(links).filter((link) => (link.snapshot?.state ?? "open") === "open")
+        .length
+    : live.openCount;
 }
 
 export const pullRequestStackAtom = createPullRequestStackAtomFamily(

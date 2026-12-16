@@ -52,6 +52,7 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
+import * as DetachedCache from "./DetachedCache.ts";
 import * as ServerConfig from "./config.ts";
 import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
@@ -1215,11 +1216,11 @@ const make = Effect.gen(function* () {
     timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
   });
 
-  const getSettingsFromCache = Cache.get(settingsCache, cacheKey).pipe(
+  const getSettingsFromCache = DetachedCache.get(settingsCache, cacheKey).pipe(
     Effect.map((loaded) => loaded.settings),
   );
   const reloadSettings = Cache.invalidate(settingsCache, cacheKey).pipe(
-    Effect.andThen(Cache.get(settingsCache, cacheKey)),
+    Effect.andThen(DetachedCache.get(settingsCache, cacheKey)),
   );
 
   const materializeSettingsSecrets = Effect.fn("serverSettings.materializeSettingsSecrets")(

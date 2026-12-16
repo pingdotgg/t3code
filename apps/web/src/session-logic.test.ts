@@ -945,8 +945,15 @@ describe("V2 session presentation", () => {
       startedAt: now,
       completedAt: null,
     });
+    let nodeReads = 0;
     const nodes = [
-      node(supersededRootNodeId, supersededRootNodeId, null),
+      {
+        ...node(supersededRootNodeId, supersededRootNodeId, null),
+        get id() {
+          nodeReads++;
+          return supersededRootNodeId;
+        },
+      },
       node(supersededChildNodeId, supersededRootNodeId, supersededRootNodeId),
       node(activeRootNodeId, activeRootNodeId, null),
     ];
@@ -1008,7 +1015,24 @@ describe("V2 session presentation", () => {
       [activeAttemptId, "running"],
     ]);
     const input = { visibleTurnItems, optimisticMessages: [], attempts, nodes };
-    const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(input);
+    const prefix = deriveTimelineEntriesFromVisibleTurnItemsWithState({
+      ...input,
+      visibleTurnItems: visibleTurnItems.slice(0, 1),
+    });
+    const readsBeforeAppend = nodeReads;
+    const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(input, prefix);
+    expect(previous.entries).toEqual(entries);
+    expect(nodeReads).toBe(readsBeforeAppend);
+    const extended = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+      { ...input, nodes: [...nodes, node(NodeId.make("unrelated"), activeRootNodeId, null)] },
+      previous,
+    );
+    expect(extended.entries).toBe(previous.entries);
+    const moved = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+      { ...input, nodes: [node(supersededChildNodeId, activeRootNodeId, null)] },
+      extended,
+    );
+    expect(moved.entries[0]?.attempt?.id).toBe(activeAttemptId);
     const nextInput = {
       ...input,
       attempts: attempts.map((attempt) =>

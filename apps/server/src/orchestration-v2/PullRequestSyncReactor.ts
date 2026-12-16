@@ -1,7 +1,7 @@
 import {
   CommandId,
   isOrchestrationV2WorkActive,
-  type OrchestrationV2TurnItem,
+  type TurnItemId,
   type PullRequestSummary,
   type ThreadId,
   type ThreadPullRequestKey,
@@ -276,8 +276,6 @@ function shellSegments(script: string): ReadonlyArray<string> {
 }
 
 const isPushCommand = (input: string) => PUSH_COMMAND.test(shellCode(shellScript(input)));
-
-type CommandExecution = Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }>;
 
 /**
  * The change requests a shell command opened: URLs on lines of their own in the output of a
@@ -901,38 +899,53 @@ export const make = Effect.gen(function* () {
 
   // A thread's sibling syncs and relinks must not re-read a pull request its project's host
   // could not find; the slow cadence and explicit refreshes still do.
-  const requestUnsyncedLinks = Effect.fnUntraced(
-    function* (threadId: ThreadId, links: ReadonlyArray<ThreadPullRequestLink>) {
-      const unsynced = links.filter((link) => link.snapshot === null);
-      if (unsynced.length === 0) return;
-      const [thread] =
-        missing.size === 0 ? [] : yield* projections.getThreadsWithPullRequests(threadId);
-      for (const link of unsynced) {
-        if (
-          thread !== undefined &&
-          missing.has(`${thread.projectId}\0${threadPullRequestKeyOf(link)}`)
-        ) {
-          continue;
+  const unsynced = new Map<ThreadId, Set<string>>();
+  const linkReads = yield* makeDrainableWorker(
+    Effect.fnUntraced(
+      function* (threadId: ThreadId) {
+        const keys = unsynced.get(threadId);
+        if (keys === undefined) return;
+        unsynced.delete(threadId);
+        const [thread] =
+          missing.size === 0 ? [] : yield* projections.getThreadsWithPullRequests(threadId);
+        for (const key of keys) {
+          if (thread !== undefined && missing.has(`${thread.projectId}\0${key}`)) continue;
+          yield* requestKey(key);
         }
-        yield* requestSync(link);
-      }
-    },
-    Effect.catchCause(logSkipped("pull request refresh after link update skipped", {})),
+      },
+      Effect.catchCause(logSkipped("pull request refresh after link update skipped", {})),
+    ),
   );
+
+  // Only the worker reads projections. The stream hands off keys without keeping a thread payload.
+  const requestUnsyncedLinks = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    links: ReadonlyArray<ThreadPullRequestLink>,
+  ) {
+    const queued = unsynced.get(threadId);
+    const keys = queued ?? new Set<string>();
+    for (const link of links) if (link.snapshot === null) keys.add(threadPullRequestKeyOf(link));
+    if (queued !== undefined || keys.size === 0) return;
+    unsynced.set(threadId, keys);
+    yield* linkReads.enqueue(threadId);
+  });
 
   // An agent that opens a pull request from a shell gets it linked as link_pull_request would.
   const linkCreatedChangeRequests = Effect.fn("PullRequestSyncReactor.linkCreatedChangeRequests")(
-    function* (threadId: ThreadId, item: CommandExecution) {
-      if (isOrchestrationV2WorkActive(item.status)) return;
+    function* (
+      threadId: ThreadId,
+      itemId: TurnItemId,
+      links: ReturnType<typeof changeRequestsCreatedBy>,
+    ) {
       yield* Effect.forEach(
-        changeRequestsCreatedBy(item.input, item.output ?? ""),
+        links,
         (created) =>
           engine
             .dispatch({
               type: "thread.pull-request.link",
               // Stable per command, so a repeated settlement cannot relink one the user unlinked.
               commandId: CommandId.make(
-                `server:pr-created-link:${threadId}:${item.id}:${threadPullRequestKeyOf(created)}`,
+                `server:pr-created-link:${threadId}:${itemId}:${threadPullRequestKeyOf(created)}`,
               ),
               threadId,
               ...created,
@@ -952,8 +965,7 @@ export const make = Effect.gen(function* () {
   // hold the thread until they read the pull request again. The run is still going, so the
   // thread never shows as done in between.
   const reopenWatchedChecks = Effect.fn("PullRequestSyncReactor.reopenWatchedChecks")(
-    function* (threadId: ThreadId, item: CommandExecution) {
-      if (isOrchestrationV2WorkActive(item.status) || !isPushCommand(item.input)) return;
+    function* (threadId: ThreadId, itemId: TurnItemId) {
       const threads = yield* projections.getThreadsWithPullRequests(threadId);
       const watching = threads.some((thread) =>
         thread.pullRequests?.some((link) => link.watch !== undefined),
@@ -962,7 +974,7 @@ export const make = Effect.gen(function* () {
       yield* engine.dispatch({
         type: "thread.pull-request-watch.checks-reopen",
         // Stable per command, so a repeated settlement clears an answer read since only once.
-        commandId: CommandId.make(`server:pr-push-checks:${threadId}:${item.id}`),
+        commandId: CommandId.make(`server:pr-push-checks:${threadId}:${itemId}`),
         threadId,
         afterPush: true,
       });
@@ -1018,24 +1030,45 @@ export const make = Effect.gen(function* () {
           case "turn-item.updated": {
             const item = event.payload;
             if (item.type !== "command_execution") return Effect.void;
-            let reaction = Effect.andThen(
-              linkCreatedChangeRequests(event.threadId, item),
-              reopenWatchedChecks(event.threadId, item),
-            );
             const active = isOrchestrationV2WorkActive(item.status);
+            let refresh = false;
             if (isChangeRequestCloseCommand(item.input)) {
               const ended = closeCommands.get(event.threadId) ?? new Set<string>();
+              closeCommands.delete(event.threadId);
               closeCommands.set(event.threadId, ended);
+              if (closeCommands.size > 2_048)
+                closeCommands.delete(closeCommands.keys().next().value!);
               if (!active && !ended.has(item.id)) {
                 ended.add(item.id);
-                reaction = Effect.andThen(reaction, refreshUnmergedLinks(event.threadId));
+                refresh = true;
               }
             }
-            // Every reaction skips a running command, so only an ended one forks.
-            return active ? Effect.void : inThreadOrder(event.threadId, reaction);
+            if (active) return Effect.void;
+            // Parse before queuing: a busy thread must not retain the command or its output.
+            const created = changeRequestsCreatedBy(item.input, item.output ?? "");
+            const pushed = isPushCommand(item.input);
+            if (created.length === 0 && !pushed && !refresh) return Effect.void;
+            return inThreadOrder(
+              event.threadId,
+              Effect.all(
+                [
+                  created.length > 0
+                    ? linkCreatedChangeRequests(event.threadId, item.id, created)
+                    : Effect.void,
+                  pushed ? reopenWatchedChecks(event.threadId, item.id) : Effect.void,
+                  refresh ? refreshUnmergedLinks(event.threadId) : Effect.void,
+                ],
+                { discard: true },
+              ),
+            );
           }
+          case "thread.archived":
+          case "thread.deleted":
+            closeCommands.delete(event.threadId);
+            return Effect.void;
           // Settled threads are swept slowly; read their links once to settle with fresh status.
           case "thread.settled":
+            closeCommands.delete(event.threadId);
             return inThreadOrder(event.threadId, refreshUnmergedLinks(event.threadId));
           case "run.updated":
             return isTerminalRunStatus(event.payload.status) && closeCommands.delete(event.threadId)
@@ -1054,15 +1087,20 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const requestSync: PullRequestSyncReactor["Service"]["requestSync"] = (key) =>
+  const requestKey = (key: string) =>
     Effect.suspend(() => {
-      pendingRequests.add(threadPullRequestKeyOf(key));
+      pendingRequests.add(key);
       if (requestedSweepQueued) return Effect.void;
       requestedSweepQueued = true;
       return worker.enqueue("requested");
     });
 
-  return { start, drain: worker.drain, requestSync } satisfies PullRequestSyncReactor["Service"];
+  const requestSync = (key: ThreadPullRequestKey) => requestKey(threadPullRequestKeyOf(key));
+  return {
+    start,
+    drain: Effect.andThen(linkReads.drain, worker.drain),
+    requestSync,
+  } satisfies PullRequestSyncReactor["Service"];
 });
 
 export const layer = Layer.effect(PullRequestSyncReactor, make);

@@ -561,6 +561,7 @@ const make = Effect.gen(function* () {
     const { thread, share } = yield* authorize(session, "session");
     const snapshot = yield* orchestrator
       .getThreadSnapshotWindow(thread.id, {
+        forWire: true,
         rowLimit: SNAPSHOT_ROW_LIMIT,
         userTurnLimit: SNAPSHOT_USER_TURN_LIMIT,
       })

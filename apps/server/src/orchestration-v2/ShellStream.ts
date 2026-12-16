@@ -18,6 +18,7 @@ import {
   isOlderSettledThreadShell,
   OrchestrationProjectShell as ProjectShellSchema,
 } from "@t3tools/contracts";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { turnItemCanChangeUserWait } from "@t3tools/shared/agentAwareness";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- a synchronous digest of a few project rows.
@@ -628,45 +629,93 @@ export function isSubagentTranscriptEvent(event: OrchestrationV2StoredEvent["eve
   }
 }
 
-/** Focused subagents receive these updates through their thread subscription. */
+export interface ShellActivity {
+  readonly at: number;
+  readonly running?: string | undefined;
+  readonly item?: string | undefined;
+}
+
+// A new item changes the count. Only suppress repeats whose body cannot affect waits or background work.
+function streamingItemKey(event: OrchestrationV2StoredEvent["event"], running?: string) {
+  if (event.type !== "turn-item.updated") return undefined;
+  const item = event.payload;
+  if (item.status !== "running") return undefined;
+  switch (item.type) {
+    case "assistant_message":
+    case "reasoning":
+      break;
+    case "command_execution":
+      if (item.runId !== running) return undefined;
+      break;
+    case "dynamic_tool":
+      if (item.runId !== running || resolveT3McpToolId(item.toolName) === "delegate_task")
+        return undefined;
+      break;
+    default:
+      return undefined;
+  }
+  return JSON.stringify([
+    item.id,
+    item.type,
+    item.runId,
+    item.type === "dynamic_tool" ? item.toolName : null,
+  ]);
+}
+
 export function shouldPublishShellApplicationEvent(
   stored: ApplicationStoredEvent,
   subagentThreadIds: Set<string>,
-  subagentHeartbeatAt?: Map<string, number>,
+  activity?: Map<string, ShellActivity>,
   heartbeatIntervalMs = SUBAGENT_ACTIVITY_HEARTBEAT_MS,
 ): boolean {
   if ("aggregateKind" in stored) return true;
   const { event } = stored;
-  const occurredMs = shellEventOccurredAtMs(event);
-  if (event.type === "thread.created") {
-    if (event.payload.lineage.relationshipToParent === "subagent") {
-      subagentThreadIds.add(event.threadId);
-      if (subagentHeartbeatAt !== undefined && occurredMs !== null) {
-        subagentHeartbeatAt.set(event.threadId, occurredMs);
-      }
-    }
-    return true;
+  const { threadId } = event;
+  if (
+    event.type === "thread.created" &&
+    event.payload.lineage.relationshipToParent === "subagent"
+  ) {
+    subagentThreadIds.add(threadId);
   }
   if (event.type === "thread.deleted") {
     // Replay and the live tail overlap; keep known IDs so late events stay filtered.
-    subagentHeartbeatAt?.delete(event.threadId);
+    activity?.delete(threadId);
     return true;
   }
-  if (!subagentThreadIds.has(event.threadId)) return true;
-  if (!isSubagentTranscriptEvent(event)) {
-    if (subagentHeartbeatAt !== undefined && occurredMs !== null) {
-      subagentHeartbeatAt.set(event.threadId, occurredMs);
-    }
-    return true;
+  const subagent = subagentThreadIds.has(threadId);
+  const at = shellEventOccurredAtMs(event);
+  if (activity === undefined || at === null) return !subagent || !isSubagentTranscriptEvent(event);
+  const previous = activity.get(threadId);
+  const running =
+    event.type === "run.updated"
+      ? event.payload.status === "running"
+        ? event.payload.id
+        : undefined
+      : previous?.running;
+  const item = subagent ? undefined : streamingItemKey(event, running);
+  const transcript = subagent && isSubagentTranscriptEvent(event);
+  if (previous !== undefined) {
+    if (transcript && at - previous.at < heartbeatIntervalMs) return false;
+    if (
+      !subagent &&
+      at >= previous.at &&
+      at - previous.at < UNCHANGED_THREAD_SHELL_RESEND_MS &&
+      ((item !== undefined && item === previous.item) ||
+        event.type === "provider-turn.updated" ||
+        (event.type === "message.updated" &&
+          event.payload.role === "assistant" &&
+          event.payload.streaming) ||
+        (event.type === "node.updated" &&
+          event.payload.kind !== "root_turn" &&
+          event.payload.kind !== "todo_list"))
+    )
+      return false;
   }
-  if (subagentHeartbeatAt !== undefined && occurredMs !== null) {
-    const previous = subagentHeartbeatAt.get(event.threadId);
-    if (previous === undefined || occurredMs - previous >= heartbeatIntervalMs) {
-      subagentHeartbeatAt.set(event.threadId, occurredMs);
-      return true;
-    }
-  }
-  return false;
+  activity.delete(threadId);
+  activity.set(threadId, { at, running, item });
+  if (activity.size > MAX_TRACKED_SHELL_THREADS) activity.delete(activity.keys().next().value!);
+  // A transcript-only replay starts the heartbeat interval without resurrecting an idle child.
+  return !transcript || previous !== undefined;
 }
 
 /** Shell updates refetch an aggregate; drop transcript bodies before retaining an event. */
@@ -890,7 +939,7 @@ export function shellStreamItemsFromResumeSnapshot(input: {
 
 const UNCHANGED_THREAD_SHELL_RESEND_MS = 5_000;
 const MAX_SHELL_PATCH_FIELDS = 12;
-const MAX_TRACKED_SHELL_THREADS = 2_048;
+export const MAX_TRACKED_SHELL_THREADS = 2_048;
 
 function shellValuesEqual(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;
@@ -1111,10 +1160,7 @@ export function skipUnchangedThreadShells<E, R>(
   stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>,
 ): Stream.Stream<OrchestrationV2ShellStreamItem, E, R> {
   return Stream.suspend(() => {
-    const lastSent = new Map<
-      OrchestrationV2ThreadShell["id"],
-      { readonly thread: OrchestrationV2ThreadShell; readonly sentAt: number }
-    >();
+    const lastSent = new Map<OrchestrationV2ThreadShell["id"], TrackedShellEntry>();
     return stream.pipe(
       Stream.filterEffect((item) =>
         Effect.map(Clock.currentTimeMillis, (now) => {
@@ -1137,7 +1183,7 @@ export function skipUnchangedThreadShells<E, R>(
           ) {
             return false;
           }
-          lastSent.set(item.thread.id, { thread: item.thread, sentAt: now });
+          rememberSentThread(lastSent, item.thread, now);
           return true;
         }),
       ),

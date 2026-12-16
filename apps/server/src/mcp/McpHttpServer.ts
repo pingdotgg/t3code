@@ -34,6 +34,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 
+import * as DetachedCache from "../DetachedCache.ts";
 import packageJson from "../../package.json" with { type: "json" };
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
@@ -451,7 +452,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const forge =
       limited.thread === undefined
         ? undefined
-        : yield* Cache.get(forgeOfThread, limited.thread.threadId).pipe(
+        : yield* DetachedCache.get(forgeOfThread, limited.thread.threadId).pipe(
             Effect.forkIn(lookupScope),
             Effect.flatMap(Fiber.join),
             Effect.timeoutOption(FORGE_LOOKUP_WAIT),

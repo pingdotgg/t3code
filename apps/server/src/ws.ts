@@ -179,6 +179,7 @@ import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import {
   SHELL_EVENT_BATCH_SIZE,
+  MAX_TRACKED_SHELL_THREADS,
   applyShellStreamWireOptions,
   bufferShellLiveStream,
   coalesceShellApplicationEvents,
@@ -197,6 +198,7 @@ import {
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
   toShellApplicationEvent,
+  type ShellActivity,
   type ShellApplicationEvent,
 } from "./orchestration-v2/ShellStream.ts";
 import { shellReplayFromChanges } from "./orchestration-v2/ShellChangeLog.ts";
@@ -1630,6 +1632,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       const snapshot = yield* (
         useBoundedSnapshot
           ? threadManagement.getThreadSnapshotWindow(input.threadId, {
+              forWire: true,
               rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
               deferWork:
                 input.acceptDeferredWork === true
@@ -1820,9 +1823,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const projectService = yield* ProjectService.ProjectService;
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
     let subagentThreadIds = new Set<string>();
-    let subagentHeartbeatAt = new Map<string, number>();
-    const filterSubagentTranscript = (stored: ApplicationStoredEvent) =>
-      shouldPublishShellApplicationEvent(stored, subagentThreadIds, subagentHeartbeatAt);
+    let shellActivity = new Map<string, ShellActivity>();
+    const filterShellEvent = (stored: ApplicationStoredEvent) =>
+      shouldPublishShellApplicationEvent(stored, subagentThreadIds, shellActivity);
 
     const enrichmentChanges = yield* projectEnrichment.subscribeChanges;
     const loadProjectMetadataSnapshot = Effect.fn("ws.orchestrationV2.loadProjectMetadataSnapshot")(
@@ -1857,10 +1860,11 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         },
       });
       subagentThreadIds = forSubscriber.subagentThreadIds;
-      subagentHeartbeatAt = new Map(
+      shellActivity = new Map(
         forSubscriber.snapshot.threads
           .filter((thread) => subagentThreadIds.has(thread.id))
-          .map((thread) => [thread.id, DateTime.toEpochMillis(thread.updatedAt)] as const),
+          .slice(-MAX_TRACKED_SHELL_THREADS)
+          .map((thread) => [thread.id, { at: DateTime.toEpochMillis(thread.updatedAt) }] as const),
       );
       const enriched = yield* enrichProjectShells(forSubscriber.snapshot.projects);
       return {
@@ -1963,7 +1967,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           applicationEvents.streamProjectedApplicationEvents({
             afterSequence,
             project: projectLiveShellEvent,
-            filter: filterSubagentTranscript,
+            filter: filterShellEvent,
           }),
         ),
       );
@@ -2092,7 +2096,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         startImmediately: true,
       });
       subagentThreadIds = new Set(yield* threadManagement.listActiveSubagentThreadIds());
-      subagentHeartbeatAt = new Map();
+      shellActivity = new Map();
       let replayed: ReadonlyArray<ShellApplicationEvent> | undefined;
       if (input.afterSequence < highWater) {
         if (resume.kind === "changes") {
@@ -2108,7 +2112,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
               // resubscribe. The live tail resumes from highWater regardless.
               skipUnknownEventTypes: true,
             })
-            .pipe(Stream.filter(filterSubagentTranscript), Stream.runCollect);
+            .pipe(Stream.filter(filterShellEvent), Stream.runCollect);
           if (input.afterSequence < (yield* applicationEvents.prunedThroughSequence)) {
             yield* Fiber.interrupt(projectMetadata);
             return yield* fromSnapshot;
@@ -3140,6 +3144,7 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
               : // Bound compatibility snapshots so pre-pagination clients cannot materialize unlimited transcripts.
                 threadManagement
                   .getThreadSnapshotWindow(input.threadId, {
+                    forWire: true,
                     rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
                     pruneOffWindowMessages,
                   })

@@ -35,6 +35,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import * as DetachedCache from "../DetachedCache.ts";
 import * as Config from "../config.ts";
 import { macAgentUsage } from "./Model.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
@@ -963,7 +964,9 @@ const make = Effect.fn("makeHostResources")(function* () {
     }
     // Await from a scope-owned fiber: the sample deadline would otherwise interrupt the lookup, so a
     // slow PowerShell start would never be cached and Windows would never list its other drives.
-    const lookup = yield* Cache.get(subprocessMountCache, "mounts").pipe(Effect.forkIn(scope));
+    const lookup = yield* DetachedCache.get(subprocessMountCache, "mounts").pipe(
+      Effect.forkIn(scope),
+    );
     return yield* Fiber.join(lookup);
   });
 
@@ -1355,7 +1358,7 @@ const make = Effect.fn("makeHostResources")(function* () {
   const readPressure = Stream.runHead(pressure).pipe(
     Effect.map((latest) => (latest._tag === "Some" ? latest.value : CALM_HOST_PRESSURE)),
   );
-  return HostResources.of({ read: Cache.get(cache, "host"), pressure, readPressure });
+  return HostResources.of({ read: DetachedCache.get(cache, "host"), pressure, readPressure });
 });
 
 export const layer = Layer.effect(HostResources, make());

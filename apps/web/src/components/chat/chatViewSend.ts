@@ -63,25 +63,29 @@ import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 
-// Kept per route so a send in flight, and the multiple-model selections, survive
-// ChatView remounting while the user navigates.
-export const draftFanoutSelectionsAtom = Atom.family((_routeKey: string) =>
-  Atom.make<ReadonlyArray<ModelSelection> | null>(null).pipe(Atom.keepAlive),
+// A draft's choices survive navigation, but merely visiting a thread stores nothing.
+const fanoutSelections = Atom.make<ReadonlyMap<string, ReadonlyArray<ModelSelection>>>(
+  new Map(),
+).pipe(Atom.keepAlive);
+export const draftFanoutSelectionsAtom = Atom.family((routeKey: string) =>
+  Atom.writable(
+    (get) => get(fanoutSelections).get(routeKey) ?? null,
+    (ctx, selections: ReadonlyArray<ModelSelection> | null) => {
+      const next = new Map(ctx.get(fanoutSelections));
+      if (selections === null) next.delete(routeKey);
+      else next.set(routeKey, selections);
+      ctx.set(fanoutSelections, next);
+    },
+  ),
 );
-const draftSendStateByRouteKey = new Map<
-  string,
-  {
-    readonly sendInFlight: { current: boolean };
-    readonly uncertainSubmissions: { current: Map<string, ThreadId> };
-  }
->();
+
+// Components and in-flight sends hold this ref. Atom.family only keeps a weak reference.
+const sendInFlight = Atom.family((_routeKey: string) => ({ current: false }));
+// Every retry key already includes the route key.
+const uncertainSubmissions = { current: new Map<string, ThreadId>() };
+
 export function draftSendState(routeKey: string) {
-  let state = draftSendStateByRouteKey.get(routeKey);
-  if (!state) {
-    state = { sendInFlight: { current: false }, uncertainSubmissions: { current: new Map() } };
-    draftSendStateByRouteKey.set(routeKey, state);
-  }
-  return state;
+  return { sendInFlight: sendInFlight(routeKey), uncertainSubmissions };
 }
 
 /**

@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
+import * as DetachedCache from "../DetachedCache.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { gitVersionAtLeast } from "../vcs/GitVcsDriverCore.ts";
@@ -528,7 +529,7 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
   const resolve: RepositoryIdentityResolver["Service"]["resolve"] = Effect.fnUntraced(
     function* (cwd, options) {
       if (options?.refresh) yield* Cache.invalidate(repositoryRootCache, cwd);
-      const cacheKey = yield* Cache.get(repositoryRootCache, cwd);
+      const cacheKey = yield* DetachedCache.get(repositoryRootCache, cwd);
       if (cacheKey === null) return null;
       if (options?.refresh) yield* Cache.invalidate(repositoryIdentityCache, cacheKey);
       const cached = Option.getOrUndefined(
@@ -539,7 +540,7 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
         // Drops only the entry read above; a concurrent caller may have replaced it already.
         yield* Cache.invalidateWhen(repositoryIdentityCache, cacheKey, (entry) => entry === cached);
       }
-      const identity = yield* Cache.get(repositoryIdentityCache, cacheKey);
+      const identity = yield* DetachedCache.get(repositoryIdentityCache, cacheKey);
       return identity instanceof Unresolved ? null : identity;
     },
   );

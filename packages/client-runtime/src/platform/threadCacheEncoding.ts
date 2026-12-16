@@ -8,6 +8,7 @@ import {
   restoreLocalVisibleTurnItems,
 } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -112,6 +113,33 @@ interface EncodedRow {
   readonly length: number;
 }
 
+// The envelope codec copies these rows before stringifying them. Charge repeated references
+// each time they occur in JSON, unlike the in-memory retention budget.
+function estimateEnvelopeLength(value: unknown, remaining: number): number {
+  if (typeof value === "string") return value.length + 2;
+  if (value === null || typeof value !== "object") return String(value).length;
+  if (DateTime.isDateTime(value)) return 26;
+  let length = 2;
+  if (Array.isArray(value)) {
+    for (const row of value) {
+      if (length > remaining) break;
+      if (length > 2) length++;
+      length += estimateEnvelopeLength(row, remaining - length);
+    }
+  } else {
+    const record = value as Record<string, unknown>;
+    for (const key in record) {
+      if (length > remaining) break;
+      const field = record[key];
+      if (field === undefined) continue;
+      if (length > 2) length++;
+      length += key.length + 3;
+      length += estimateEnvelopeLength(field, remaining - length);
+    }
+  }
+  return length;
+}
+
 const MAX_THREAD_WRITE_TICKETS = 4_096;
 
 /**
@@ -178,7 +206,17 @@ export function makeStoredThreadSnapshotEncoder(options: {
   return Effect.fnUntraced(function* (stored: StoredThread) {
     let hasWorked = false;
     let sliceStartedMs = yield* Clock.currentTimeMillis;
-    let length = 0;
+    let length = estimateEnvelopeLength(
+      {
+        ...stored.snapshot.projection,
+        messages: [],
+        runs: [],
+        turnItems: [],
+        visibleTurnItems: [],
+      },
+      maxJsonLength,
+    );
+    if (length > maxJsonLength) return Option.none<string>();
     const encodeRows =
       /* Runs once per thread save inside the traced store call; avoid a span per row list. */
       Effect.fnUntraced(function* <Row extends object>(
@@ -304,7 +342,7 @@ export function makeStoredThreadSnapshotEncoder(options: {
         },
       });
     }
-    // The rest of the projection is not budgeted row by row; a huge one still stays out.
+    // The estimate excludes escapes and envelope headers.
     return payload.length > maxJsonLength ? Option.none<string>() : Option.some(payload);
   });
 }

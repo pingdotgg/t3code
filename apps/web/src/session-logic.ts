@@ -622,26 +622,37 @@ export interface TimelineEntriesProjection {
   readonly entries: TimelineEntry[];
 }
 
-export function deriveTimelineEntriesFromVisibleTurnItems(
-  input: TimelineEntriesInput,
-): TimelineEntry[] {
-  const committedMessageIds = new Set<string>();
-  const entries: TimelineEntry[] = [];
-  const attemptByRootNodeId = new Map(
-    (input.attempts ?? []).map((attempt) => [attempt.rootNodeId, attempt] as const),
-  );
-  const nodeById = new Map((input.nodes ?? []).map((node) => [node.id, node] as const));
-  const planById = new Map((input.plans ?? []).map((plan) => [plan.id, plan] as const));
+function timelineIndex<Row, Key>(key: (row: Row) => Key) {
+  const indexes = new WeakMap<ReadonlyArray<Row>, ReadonlyMap<Key, Row>>();
+  const empty = new Map<Key, Row>();
+  return (rows: ReadonlyArray<Row> | undefined) => {
+    if (!rows?.length) return empty;
+    const cached = indexes.get(rows);
+    if (cached) return cached;
+    const index = new Map<Key, Row>();
+    for (const row of rows) index.set(key(row), row);
+    indexes.set(rows, index);
+    return index;
+  };
+}
 
-  const resolveAttempt = (item: OrchestrationV2TurnItem): TimelineAttempt | undefined => {
-    if (item.nodeId === null || item.runId === null) return undefined;
+const attemptsByRoot = timelineIndex((attempt: OrchestrationV2RunAttempt) => attempt.rootNodeId);
+const nodesById = timelineIndex((node: OrchestrationV2ExecutionNode) => node.id);
+const plansById = timelineIndex((plan: OrchestrationV2PlanArtifact) => plan.id);
+
+function attemptResolver(input: TimelineEntriesInput) {
+  const attemptByRootNodeId = attemptsByRoot(input.attempts);
+  const nodes = nodesById(attemptByRootNodeId.size === 0 ? undefined : input.nodes);
+  return (item: OrchestrationV2TurnItem): TimelineAttempt | undefined => {
+    if (attemptByRootNodeId.size === 0 || item.nodeId === null || item.runId === null)
+      return undefined;
     let nodeId: OrchestrationV2ExecutionNode["id"] | null = item.nodeId;
     const visited = new Set<OrchestrationV2ExecutionNode["id"]>();
     while (nodeId !== null && !visited.has(nodeId)) {
       visited.add(nodeId);
       const directAttempt = attemptByRootNodeId.get(nodeId);
       if (directAttempt?.runId === item.runId) return directAttempt;
-      const node = nodeById.get(nodeId);
+      const node = nodes.get(nodeId);
       if (node === undefined) return undefined;
       const rootAttempt = attemptByRootNodeId.get(node.rootNodeId);
       if (rootAttempt?.runId === item.runId) return rootAttempt;
@@ -649,6 +660,15 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     }
     return undefined;
   };
+}
+
+export function deriveTimelineEntriesFromVisibleTurnItems(
+  input: TimelineEntriesInput,
+): TimelineEntry[] {
+  const committedMessageIds = new Set<string>();
+  const entries: TimelineEntry[] = [];
+  const resolveAttempt = attemptResolver(input);
+  const planById = plansById(input.plans);
 
   // An answer that started a later run stays a normal message at that run's position.
   const foldedAnswerRunIdByMessageId = new Map<string, OrchestrationV2TurnItem["runId"]>(
@@ -1065,11 +1085,17 @@ function reuseTimelineEntries(
     !shallow(input.anchoredMessages, before.anchoredMessages) ||
     !shallow(input.attachmentUrlById, before.attachmentUrlById) ||
     !shallow(input.attempts, before.attempts) ||
-    !shallow(input.nodes, before.nodes) ||
     !samePlanStatuses(input.plans, before.plans) ||
     input.resolve !== before.resolve
   ) {
     return null;
+  }
+  if (input.nodes !== before.nodes && input.attempts?.length) {
+    const oldAttempt = attemptResolver(before);
+    const newAttempt = attemptResolver(input);
+    for (const { item } of before.visibleTurnItems) {
+      if (oldAttempt(item) !== newAttempt(item)) return null;
+    }
   }
   const appended = input.visibleTurnItems.length > before.visibleTurnItems.length;
   // Keep full projection until committed items interleave and deduplicate anchored/optimistic messages.

@@ -53,6 +53,7 @@ import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { resolveSpawnCommand, runsGitWithoutConsole } from "@t3tools/shared/shell";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import { resolveProjectFileBackedSetting } from "@t3tools/shared/projectSettings";
+import * as DetachedCache from "../DetachedCache.ts";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import { collapseBinaryFormatPatches, isBinaryFormat } from "./binaryFormatDiff.ts";
 import { isPartialCloneConfig, partialCloneConfig } from "./gitPartialClone.ts";
@@ -3034,7 +3035,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const repositoryPathsRefreshCache = yield* Cache.makeWith(
     (cwd: string) =>
       Cache.invalidate(repositoryPathsCache, cwd).pipe(
-        Effect.andThen(Cache.get(repositoryPathsCache, cwd)),
+        Effect.andThen(DetachedCache.get(repositoryPathsCache, cwd)),
       ),
     {
       capacity: REPOSITORY_PATHS_CACHE_CAPACITY,
@@ -3050,7 +3051,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const normalizeRepositoryPathsCacheKey = (cwd: string) => path.normalize(path.resolve(cwd));
   const resolveRepositoryPaths = (cwd: string, refresh = false) => {
     const cacheKey = normalizeRepositoryPathsCacheKey(cwd);
-    return Cache.get(refresh ? repositoryPathsRefreshCache : repositoryPathsCache, cacheKey);
+    return DetachedCache.get(
+      refresh ? repositoryPathsRefreshCache : repositoryPathsCache,
+      cacheKey,
+    );
   };
 
   const resolveReviewRepository = Effect.fn("resolveReviewRepository")(function* (
@@ -3254,7 +3258,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const worktrees =
         localRefs === null
           ? null
-          : yield* Cache.get(worktreeBranchPathsCache, gitCommonDir).pipe(
+          : yield* DetachedCache.get(worktreeBranchPathsCache, gitCommonDir).pipe(
               Effect.timeoutOption(5_000),
               Effect.map(Option.getOrNull),
             );
@@ -3303,7 +3307,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Empty means no upstream; `.` means the upstream is a local branch.
     if (remoteName.length === 0 || remoteName === ".") return remoteName;
     const gitCommonDir = yield* resolveGitCommonDir(cwd);
-    yield* Cache.get(
+    yield* DetachedCache.get(
       statusRemoteRefreshCache,
       new StatusRemoteRefreshCacheKey({ gitCommonDir, remoteName }),
     ).pipe(Effect.ignore);
@@ -3382,7 +3386,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       Effect.flatMap((paths) =>
         paths === null
           ? listRemoteNames(cwd).pipe(Effect.map((remoteNames) => remoteNames.length > 0))
-          : Cache.get(primaryRemoteExistsCache, paths.gitCommonDir),
+          : DetachedCache.get(primaryRemoteExistsCache, paths.gitCommonDir),
       ),
     );
 
@@ -3932,7 +3936,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
         yield* Cache.invalidate(baseBranchCache, cacheKey);
       }
-      const entry = yield* Cache.get(baseBranchCache, cacheKey);
+      const entry = yield* DetachedCache.get(baseBranchCache, cacheKey);
       // A fallback forced by a failed remote lookup must not outlive the failure.
       if (entry.degraded || entry.inputsStamp === null) {
         yield* Cache.invalidate(baseBranchCache, cacheKey);
@@ -4766,14 +4770,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ),
             ),
             (statusCacheKey
-              ? Cache.get(primaryRemoteExistsCache, statusCacheKey)
+              ? DetachedCache.get(primaryRemoteExistsCache, statusCacheKey)
               : listRemoteNames(cwd).pipe(Effect.map((remoteNames) => remoteNames.length > 0))
             ).pipe(
               Effect.orElseSucceed(() => false),
               Effect.flatMap((hasRemote) =>
                 (hasRemote
                   ? statusCacheKey
-                    ? Cache.get(defaultBranchCache, statusCacheKey)
+                    ? DetachedCache.get(defaultBranchCache, statusCacheKey)
                     : resolvePrimaryDefaultBranchName(cwd)
                   : Effect.succeed(null)
                 ).pipe(
@@ -8739,7 +8743,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       path.basename(gitCommonDir) === ".git" ? path.dirname(gitCommonDir) : gitCommonDir;
     const gitDirArgs = ["--git-dir", gitCommonDir] as const;
     // Read occupancy first so a concurrent worktree addition changes the cached stamp.
-    const worktrees = yield* Cache.get(worktreeBranchPathsCache, gitCommonDir);
+    const worktrees = yield* DetachedCache.get(worktreeBranchPathsCache, gitCommonDir);
     const [refsResult, remoteNamesResult] = yield* Effect.all(
       [
         executeGitWithStableDiagnostics(
@@ -8914,7 +8918,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     (cacheKey: GitRefsRefreshCacheKey) =>
       advanceListRefsEpoch(cacheKey.gitCommonDir).pipe(
         Effect.flatMap((epoch) =>
-          Cache.get(
+          DetachedCache.get(
             listRefsSnapshotCache,
             new GitRefsSnapshotCacheKey({ gitCommonDir: cacheKey.gitCommonDir, epoch }),
           ),
@@ -8947,12 +8951,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const key = new GitRefsRefreshCacheKey({ gitCommonDir, generation });
         const cached = yield* Cache.getOption(listRefsRefreshSnapshotCache, key);
         if (Option.isNone(cached)) {
-          const snapshot = yield* Cache.get(listRefsRefreshSnapshotCache, key);
+          const snapshot = yield* DetachedCache.get(listRefsRefreshSnapshotCache, key);
           if (currentListRefsGeneration(gitCommonDir) === generation) return snapshot;
           continue;
         }
         // A joined load may have read occupancy before this refresh was requested.
-        const worktrees = yield* Cache.get(worktreeBranchPathsCache, gitCommonDir).pipe(
+        const worktrees = yield* DetachedCache.get(worktreeBranchPathsCache, gitCommonDir).pipe(
           Effect.orElseSucceed(() => null),
         );
         if (currentListRefsGeneration(gitCommonDir) !== generation) continue;
@@ -8961,7 +8965,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         yield* invalidateListRefsSnapshots(gitCommonDir, generation);
         continue;
       }
-      const snapshot = yield* Cache.get(
+      const snapshot = yield* DetachedCache.get(
         listRefsSnapshotCache,
         new GitRefsSnapshotCacheKey({ gitCommonDir, epoch: currentEpoch }),
       );
@@ -8977,7 +8981,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const repositoryPathsCacheKey = normalizeRepositoryPathsCacheKey(cwd);
     const commonDir =
       gitCommonDir === undefined
-        ? (yield* Cache.get(repositoryPathsCache, repositoryPathsCacheKey))?.gitCommonDir
+        ? (yield* DetachedCache.get(repositoryPathsCache, repositoryPathsCacheKey))?.gitCommonDir
         : gitCommonDir;
     if (commonDir == null) return;
     yield* invalidateListRefsSnapshots(commonDir, currentListRefsGeneration(commonDir));
@@ -9014,9 +9018,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const [snapshot, currentBranch] = yield* Effect.all(
         [
           resolveListRefsSnapshot(repositoryPaths.gitCommonDir, input.refresh === true),
-          Cache.get(listRefsCurrentBranchCache, normalizeRepositoryPathsCacheKey(input.cwd)).pipe(
-            Effect.orElseSucceed(() => null),
-          ),
+          DetachedCache.get(
+            listRefsCurrentBranchCache,
+            normalizeRepositoryPathsCacheKey(input.cwd),
+          ).pipe(Effect.orElseSucceed(() => null)),
         ],
         { concurrency: 2 },
       );

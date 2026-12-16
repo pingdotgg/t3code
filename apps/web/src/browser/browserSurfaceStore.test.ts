@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
-import { acquireBrowserSurface, useBrowserSurfaceStore } from "./browserSurfaceStore";
+import {
+  acquireBrowserSurfaceActivity,
+  acquireBrowserSurface,
+  useBrowserSurfaceStore,
+} from "./browserSurfaceStore";
 
 describe("browserSurfaceStore", () => {
   beforeEach(() => {
@@ -23,5 +27,13 @@ describe("browserSurfaceStore", () => {
       rect: liveRect,
       visible: true,
     });
+    const stopRecording = acquireBrowserSurfaceActivity(tabId);
+    liveLease.release();
+    expect(useBrowserSurfaceStore.getState().byTabId[tabId]?.rect).toEqual(liveRect);
+    const reattached = acquireBrowserSurface(tabId);
+    stopRecording();
+    expect(reattached.present(liveRect, true)).toBe(true);
+    reattached.release();
+    expect(useBrowserSurfaceStore.getState().byTabId[tabId]).toBeUndefined();
   });
 });

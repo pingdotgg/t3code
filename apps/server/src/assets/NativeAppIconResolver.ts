@@ -19,6 +19,7 @@ import * as Hex from "effect/encoding/Hex";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+import * as DetachedCache from "../DetachedCache.ts";
 import * as ServerConfig from "../config.ts";
 
 const ICON_SIZE = 128;
@@ -255,12 +256,12 @@ export const make = Effect.gen(function* () {
     }
 
     const key = appCacheKey(app);
-    const cached = yield* Cache.get(resolutionCache, key);
+    const cached = yield* DetachedCache.get(resolutionCache, key);
     if (cached === null) return null;
     if (yield* cachedFileExists(cached)) return cached;
 
     yield* Cache.invalidate(resolutionCache, key);
-    return yield* Cache.get(resolutionCache, key);
+    return yield* DetachedCache.get(resolutionCache, key);
   });
 
   const resolve: NativeAppIconResolver["Service"]["resolve"] = (app) =>

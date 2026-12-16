@@ -66,6 +66,7 @@ import {
   type RunId,
   type WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
+import { estimateRetainedBytes } from "@t3tools/client-runtime/retained-bytes";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import * as DateTime from "effect/DateTime";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
@@ -412,16 +413,41 @@ export type HeldThreadTimeline<T extends readonly unknown[]> = {
 };
 
 const MAX_REMEMBERED_THREAD_TIMELINES = 6;
+const MAX_REMEMBERED_TIMELINE_BYTES = 8 * 1024 * 1024;
 // Matches client-runtime's THREAD_SNAPSHOT_IDLE_TTL_MS so stale timelines do not pin old threads in heap.
 const REMEMBERED_THREAD_TIMELINE_TTL_MS = 5 * 60_000;
 
 interface RememberedThreadTimeline {
   readonly held: HeldThreadTimeline<readonly unknown[]>;
   readonly rememberedAt: number;
+  readonly bytes: number;
 }
 
-let rememberedThreadTimelines = new Map<string, RememberedThreadTimeline>();
+let rememberedTimelineBytes = 0;
+const rememberedThreadTimelines = new Map<string, RememberedThreadTimeline>();
+const timelineEntryBytes = new WeakMap<object, number>();
 let rememberedTimelineSweepTimer: ReturnType<typeof setTimeout> | undefined;
+
+function estimateTimelineEntriesBytes(entries: readonly unknown[]): number {
+  const seen = new Set<object>([entries]);
+  let bytes = 32 + 8 * entries.length;
+  for (const entry of entries) {
+    if (bytes > MAX_REMEMBERED_TIMELINE_BYTES) return bytes;
+    if (typeof entry === "string") {
+      bytes += 2 * entry.length;
+    } else if (typeof entry === "object" && entry !== null) {
+      if (seen.has(entry)) continue;
+      seen.add(entry);
+      let entryBytes = timelineEntryBytes.get(entry);
+      if (entryBytes === undefined) {
+        entryBytes = estimateRetainedBytes(entry, MAX_REMEMBERED_TIMELINE_BYTES);
+        timelineEntryBytes.set(entry, entryBytes);
+      }
+      bytes += entryBytes;
+    }
+  }
+  return bytes;
+}
 
 function scheduleRememberedTimelineSweep(now: number): void {
   if (rememberedTimelineSweepTimer !== undefined) {
@@ -439,11 +465,18 @@ function scheduleRememberedTimelineSweep(now: number): void {
   }, delayMs);
 }
 
+function forgetThreadTimeline(key: string): void {
+  const entry = rememberedThreadTimelines.get(key);
+  if (!entry) return;
+  rememberedTimelineBytes -= entry.bytes;
+  rememberedThreadTimelines.delete(key);
+}
+
 function pruneExpiredRememberedTimelines(now: number): void {
   const cutoff = now - REMEMBERED_THREAD_TIMELINE_TTL_MS;
   for (const [key, entry] of rememberedThreadTimelines) {
     if (entry.rememberedAt <= cutoff) {
-      rememberedThreadTimelines.delete(key);
+      forgetThreadTimeline(key);
     } else {
       break;
     }
@@ -451,28 +484,27 @@ function pruneExpiredRememberedTimelines(now: number): void {
   scheduleRememberedTimelineSweep(now);
 }
 
-function rememberThreadTimelineEntries(held: HeldThreadTimeline<readonly unknown[]>): void {
-  if (held.threadKey === null) {
-    return;
-  }
-  const now = Date.now();
-  rememberedThreadTimelines.delete(held.threadKey);
-  rememberedThreadTimelines.set(held.threadKey, { held, rememberedAt: now });
-  while (rememberedThreadTimelines.size > MAX_REMEMBERED_THREAD_TIMELINES) {
-    const evicted = rememberedThreadTimelines.keys().next().value;
-    if (evicted === undefined) break;
-    rememberedThreadTimelines.delete(evicted);
-  }
-  pruneExpiredRememberedTimelines(now);
-}
-
 export function rememberReadyThreadTimeline<T extends readonly unknown[]>(
   held: HeldThreadTimeline<T>,
 ): void {
-  if (held.threadKey === null || held.entries.length === 0) {
-    return;
+  const { threadKey, entries } = held;
+  if (threadKey === null || entries.length === 0) return;
+  const now = Date.now();
+  const previous = rememberedThreadTimelines.get(threadKey);
+  const bytes =
+    previous?.held.entries === entries ? previous.bytes : estimateTimelineEntriesBytes(entries);
+  forgetThreadTimeline(threadKey);
+  if (bytes <= MAX_REMEMBERED_TIMELINE_BYTES) {
+    rememberedThreadTimelines.set(threadKey, { held, rememberedAt: now, bytes });
+    rememberedTimelineBytes += bytes;
   }
-  rememberThreadTimelineEntries(held);
+  while (
+    rememberedThreadTimelines.size > MAX_REMEMBERED_THREAD_TIMELINES ||
+    rememberedTimelineBytes > MAX_REMEMBERED_TIMELINE_BYTES
+  ) {
+    forgetThreadTimeline(rememberedThreadTimelines.keys().next().value!);
+  }
+  pruneExpiredRememberedTimelines(now);
 }
 
 export function peekRememberedThreadTimeline<T extends readonly unknown[]>(
@@ -498,7 +530,8 @@ export function resetHeldThreadTimeline(): void {
     clearTimeout(rememberedTimelineSweepTimer);
     rememberedTimelineSweepTimer = undefined;
   }
-  rememberedThreadTimelines = new Map();
+  rememberedThreadTimelines.clear();
+  rememberedTimelineBytes = 0;
 }
 
 export function resolveThreadSwitchTimeline<T extends readonly unknown[]>(input: {

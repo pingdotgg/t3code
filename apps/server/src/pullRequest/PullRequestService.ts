@@ -83,6 +83,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
+import * as DetachedCache from "../DetachedCache.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
 import * as ProjectService from "../project/ProjectService.ts";
@@ -1621,10 +1622,10 @@ const make = Effect.gen(function* () {
             viewerRoots.get(host) ?? forHost.map(({ project }) => project.workspaceRoot);
           const allowPaused = options?.allowPaused === true;
           const key = JSON.stringify([host, api.kind, [...new Set(roots)].sort(), allowPaused]);
-          if (allowPaused) return Cache.get(viewerFlights, key);
+          if (allowPaused) return DetachedCache.get(viewerFlights, key);
           // Check pauses outside the shared lookup so background reads cannot spawn repeated failing CLIs and extend the pause.
           return rateLimits.check({ provider: api.kind, host }).pipe(
-            Effect.flatMap(() => Cache.get(viewerFlights, key)),
+            Effect.flatMap(() => DetachedCache.get(viewerFlights, key)),
             Effect.catch((error) =>
               Effect.succeed<ResolvedViewer>({
                 host,
@@ -3817,10 +3818,10 @@ const make = Effect.gen(function* () {
         : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),
     ]);
     // A replacement reader can join a lookup still finishing its previous reader's cancellation.
-    return Cache.get(listCache, key).pipe(
+    return DetachedCache.get(listCache, key).pipe(
       Effect.catchCauseIf(
         (cause) => Cause.hasInterruptsOnly(cause),
-        (_cause) => Cache.get(listCache, key),
+        (_cause) => DetachedCache.get(listCache, key),
       ),
     );
   };
@@ -4045,7 +4046,7 @@ const make = Effect.gen(function* () {
   const detail: PullRequestService["Service"]["detail"] = (input) => {
     const key = refCacheKey(input);
     // Skip reads older than strict summaries; caching them would preserve regressions without asking the host again.
-    const read = Cache.get(detailCache, key).pipe(
+    const read = DetachedCache.get(detailCache, key).pipe(
       Effect.tap((value) => {
         if (value.state === "merged") noteMerged(input);
         const summary = summaryFromDetail(value, lastGoodSummary.peek(key));
@@ -4114,7 +4115,7 @@ const make = Effect.gen(function* () {
     return Cache.getSuccess(detailCache, key).pipe(
       Effect.flatMap(
         Option.match({
-          onNone: () => Cache.get(previewCache, key),
+          onNone: () => DetachedCache.get(previewCache, key),
           onSome: (detail) => Effect.succeed(previewFields(detail)),
         }),
       ),
@@ -4123,7 +4124,7 @@ const make = Effect.gen(function* () {
   const activity: PullRequestService["Service"]["activity"] = (input, mode) => {
     if (typeof mode === "object") return activityUncached(input, mode);
     const key = refCacheKey(input);
-    return Cache.get(mode === "conversation" ? conversationCache : activityCache, key);
+    return DetachedCache.get(mode === "conversation" ? conversationCache : activityCache, key);
   };
 
   const diffCache = yield* Cache.makeWith(
@@ -4203,7 +4204,7 @@ const make = Effect.gen(function* () {
       ),
       Effect.uninterruptible,
     );
-    const read = Cache.get(diffCache, key).pipe(
+    const read = DetachedCache.get(diffCache, key).pipe(
       Effect.ensuring(evictDiffs),
       Effect.ensuring(Effect.sync(armDiffSweep)),
     );
@@ -4258,7 +4259,10 @@ const make = Effect.gen(function* () {
   const filesViewed: PullRequestService["Service"]["filesViewed"] = (input) =>
     canonicalRef(input).pipe(
       Effect.flatMap((ref) =>
-        Cache.get(filesViewedCache, JSON.stringify([refCacheKey(ref), filesViewedEpoch(ref)])),
+        DetachedCache.get(
+          filesViewedCache,
+          JSON.stringify([refCacheKey(ref), filesViewedEpoch(ref)]),
+        ),
       ),
     );
 
@@ -4322,10 +4326,10 @@ const make = Effect.gen(function* () {
     }
     if (missing.size === 0) return { stats: held };
     const key = statsBatchKey(missing.values());
-    const { result, at } = yield* Cache.get(listStatsCache, key).pipe(
+    const { result, at } = yield* DetachedCache.get(listStatsCache, key).pipe(
       Effect.catchCauseIf(
         (cause) => Cause.hasInterruptsOnly(cause),
-        (_cause) => Cache.get(listStatsCache, key),
+        (_cause) => DetachedCache.get(listStatsCache, key),
       ),
     );
     for (const [key, ref] of missing) {
@@ -5045,9 +5049,9 @@ const make = Effect.gen(function* () {
     notifyLinkedThreadsChanged,
     refreshAfterTurn,
     detail: credentialCached(detail),
-    checks: credentialCached((input) => Cache.get(checksCache, refCacheKey(input))),
+    checks: credentialCached((input) => DetachedCache.get(checksCache, refCacheKey(input))),
     watchFingerprint: credentialCached((input) =>
-      Cache.get(watchFingerprintCache, refCacheKey(input)),
+      DetachedCache.get(watchFingerprintCache, refCacheKey(input)),
     ),
     activity: credentialCached(activity),
     changes,
@@ -5060,7 +5064,7 @@ const make = Effect.gen(function* () {
     filesViewed: credentialCached(filesViewed),
     setFilesViewed,
     changeBreakdown: credentialCached((input) =>
-      Cache.get(changeBreakdownCache, refCacheKey(input)),
+      DetachedCache.get(changeBreakdownCache, refCacheKey(input)),
     ),
     runAction: runActionAndInvalidate,
     checkLogs,

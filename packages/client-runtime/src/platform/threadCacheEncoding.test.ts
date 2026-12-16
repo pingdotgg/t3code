@@ -17,7 +17,12 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
+import {
+  v2ExecutionNode,
+  v2Now,
+  v2Projection,
+  v2ThreadId,
+} from "../state/orchestrationV2TestFixtures.ts";
 import {
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
   StoredOrchestrationThreadSnapshot,
@@ -237,6 +242,26 @@ describe("cooperative thread cache encoding", () => {
           schemaVersion: format === "full" ? 5 : 6,
         });
         expect((yield* decodeStoredThreadSnapshot(legacy)).snapshot.projection).toEqual(projection);
+      }
+    }),
+  );
+
+  it.effect("stops before reading the tail of over-budget execution history", () =>
+    Effect.gen(function* () {
+      for (const format of ["full", "compact"] as const) {
+        const encode = makeStoredThreadSnapshotEncoder({ format, maxJsonLength: 4096 });
+        const nodes = Array.from({ length: 128 }, (_, i) => v2ExecutionNode(i, "x".repeat(512)));
+        let readTail = false;
+        const last = nodes.at(-1)!;
+        nodes[nodes.length - 1] = {
+          ...last,
+          get id() {
+            readTail = true;
+            return last.id;
+          },
+        };
+        expect(Option.isNone(yield* encode(stored({ ...v2Projection, nodes })))).toBe(true);
+        expect(readTail).toBe(false);
       }
     }),
   );

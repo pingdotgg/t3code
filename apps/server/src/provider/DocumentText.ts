@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import type { ChatAttachment } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as DetachedCache from "../DetachedCache.ts";
 import { extractedTextPath, hasVersionedText } from "../attachmentPaths.ts";
 import { attachmentFileExtension, resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -149,7 +150,7 @@ const make = Effect.gen(function* () {
       if (!extension || !extensions.has(extension)) return;
       const sidecar = extractedTextPath(path);
       if (yield* fs.exists(sidecar)) return sidecar;
-      return yield* Cache.get(extracting, path);
+      return yield* DetachedCache.get(extracting, path);
     },
     Effect.orElseSucceed(() => undefined),
   );

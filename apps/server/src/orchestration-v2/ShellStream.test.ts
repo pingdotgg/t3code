@@ -36,6 +36,7 @@ import {
   omitIdleSubagentShells,
   omitOlderSettledShells,
   type ShellDelta,
+  type ShellActivity,
   shellStreamItemFromEnrichmentRefresh,
   shellStreamItemFromThreadShell,
   shellStreamItemsFromInitialSnapshot,
@@ -92,6 +93,44 @@ describe("subagent shell events", () => {
     );
   });
 
+  it("limits regular transcript reads to new items, state changes and activity heartbeats", () => {
+    const subagents = new Set<string>();
+    const activity = new Map<string, ShellActivity>();
+    const publish = (type: string, payload: object, ms = 0) =>
+      shouldPublishShellApplicationEvent(
+        {
+          event: { threadId: "parent", type, payload, occurredAt: DateTime.makeUnsafe(ms) },
+        } as ApplicationStoredEvent,
+        subagents,
+        activity,
+      );
+    const item = { id: "answer", type: "assistant_message", status: "running", runId: "run" };
+    expect(publish("turn-item.updated", item)).toBe(true);
+    let repeats = 0;
+    for (let i = 1; i <= 100; i++) {
+      if (publish("turn-item.updated", item, i)) repeats++;
+      if (publish("message.updated", { role: "assistant", streaming: true }, i)) repeats++;
+      if (publish("provider-turn.updated", {}, i)) repeats++;
+      if (publish("node.updated", { kind: "tool_call" }, i)) repeats++;
+    }
+    expect(repeats).toBe(0);
+    expect(publish("turn-item.updated", item, 5_000)).toBe(true);
+    expect(publish("turn-item.updated", { ...item, id: "new" }, 5_001)).toBe(true);
+    expect(publish("message.updated", { role: "user" }, 5_002)).toBe(true);
+    expect(publish("node.updated", { kind: "root_turn", runId: null }, 5_003)).toBe(true);
+    expect(publish("turn-item.updated", { ...item, status: "completed" }, 5_004)).toBe(true);
+    expect(publish("run.updated", { id: "run", status: "running" }, 5_005)).toBe(true);
+    for (const type of ["command_execution", "dynamic_tool"]) {
+      const tool = { ...item, type, toolName: "search" };
+      expect(publish("turn-item.updated", tool, 5_006)).toBe(true);
+      expect(publish("turn-item.updated", tool, 5_007)).toBe(false);
+      expect(publish("turn-item.updated", { ...tool, status: "completed" }, 5_008)).toBe(true);
+    }
+    for (const type of ["secret_request", "link_request", "run_interrupt_request", "error"]) {
+      expect(publish("turn-item.updated", { ...item, type }, 5_005)).toBe(true);
+    }
+  });
+
   it("tracks subagents created after the subscription starts", () => {
     const subagents = new Set<string>();
     const created = {
@@ -114,7 +153,7 @@ describe("subagent shell events", () => {
   it("forwards a throttled liveness heartbeat for healthy long-running subagents", () => {
     const baseMs = Date.parse("2026-12-02T12:00:00.000Z");
     const subagents = new Set(["child"]);
-    const heartbeats = new Map<string, number>([["child", baseMs]]);
+    const heartbeats = new Map<string, ShellActivity>([["child", { at: baseMs }]]);
     let published = 0;
     for (let minute = 1; minute <= 21; minute++) {
       const event = {
@@ -138,7 +177,7 @@ describe("subagent shell events", () => {
     }
     // At 2-minute intervals across minutes 1..21: minutes 2,4,6,8,10,12,14,16,18,20 (10 updates, not 0 or 21).
     expect(published).toBe(10);
-    expect(heartbeats.get("child")).toBe(baseMs + 20 * 60_000);
+    expect(heartbeats.get("child")?.at).toBe(baseMs + 20 * 60_000);
   });
 });
 
@@ -849,6 +888,16 @@ describe("skipUnchangedThreadShells", () => {
       Stream.runCollect,
       Effect.map((items) => Array.from(items, (item) => ("sequence" in item ? item.sequence : -1))),
     );
+
+  it.effect("resends a shell after a large subscription evicts its old row", () =>
+    Effect.gen(function* () {
+      const rows = Array.from({ length: 2_049 }, (_, index) =>
+        updated(index, shell(String(index))),
+      );
+      const sent = yield* run([...rows, updated(2_049, shell("0"))]);
+      expect(sent.at(-1)).toBe(2_049);
+    }),
+  );
 
   it.effect("sends the next update after a removal or an authoritative snapshot", () =>
     Effect.gen(function* () {

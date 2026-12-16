@@ -6,7 +6,8 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { AtomRegistry } from "effect/reactivity";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import { draftFanoutSelectionsAtom } from "../components/chat/chatViewSend";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
@@ -68,6 +69,25 @@ describe("moveDraftToProject", () => {
     expect(store.getDraftSessionByProjectRef(addedRef)?.draftId).toBe(draftId);
     expect(store.getDraftSessionByProjectRef(currentRef)).toBeNull();
     expect(store.getComposerDraft(draftId)?.prompt).toBe("Plan the next project");
+  });
+
+  it("releases idle fanout readers while keeping selections for a returning draft", () => {
+    const tasks: Array<() => void> = [];
+    const registry = AtomRegistry.make({
+      scheduleTask: (task) => {
+        tasks.push(task);
+        return () => {};
+      },
+    });
+    onTestFinished(() => registry.dispose());
+    const draft = draftFanoutSelectionsAtom("returning");
+    const selected = [createModelSelection(ProviderInstanceId.make("codex"), "model-a")];
+    registry.set(draft, selected);
+    const empty = draftFanoutSelectionsAtom("visited");
+    registry.mount(empty)();
+    for (let task = tasks.shift(); task !== undefined; task = tasks.shift()) task();
+    expect(registry.getNodes().has(empty)).toBe(false);
+    expect(registry.get(draft)).toEqual(selected);
   });
 
   it("keeps the draft's multiple-model selections when the project is on another machine", () => {

@@ -38,6 +38,7 @@ import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
 
 import type * as ServerConfig from "../../config.ts";
+import * as DetachedCache from "../../DetachedCache.ts";
 import type * as PortScanner from "../../preview/PortScanner.ts";
 import { claudeLaunchArgParseOptions } from "../../provider/Drivers/ClaudeSkills.ts";
 import type * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
@@ -365,7 +366,7 @@ export const layerQueryRunner: Layer.Layer<
       },
     );
 
-    const getRunner = Cache.get(cache, "runner");
+    const getRunner = DetachedCache.get(cache, "runner");
 
     return ClaudeAgentSdkQueryRunner.of({
       // The loaded runner owns the `ClaudeAgentSdkQueryRunner.*` spans.

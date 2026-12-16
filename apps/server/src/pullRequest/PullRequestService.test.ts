@@ -10,6 +10,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -2110,6 +2111,31 @@ it.effect("deduplicates routed PR reports without dropping draft changes", () =>
       events.map((event) => event.number),
       [1, 1, 1, 1],
     );
+  }),
+);
+
+it.effect("a cached checks lookup keeps the trace without retaining the request frame", () =>
+  Effect.gen(function* () {
+    const request = { name: "request", stack: () => "request stack", parent: undefined };
+    let observed: References.StackFrame | undefined;
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequestChecks: () =>
+            Effect.map(References.CurrentStackFrame, (frame) => {
+              while (frame !== undefined && frame.name !== request.name) frame = frame.parent;
+              observed = frame;
+              return { state: "open" as const, checks: [] };
+            }),
+        }),
+      ],
+    });
+    yield* service
+      .checks({ projectId: ProjectId.make("p1"), repository: "acme/web", number: 1 })
+      .pipe(Effect.provideService(References.CurrentStackFrame, request));
+    expect(observed?.stack()).toBe("request stack");
+    expect(observed).not.toBe(request);
   }),
 );
 

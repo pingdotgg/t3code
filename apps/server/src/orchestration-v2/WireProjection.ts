@@ -388,6 +388,10 @@ function summarizeDynamicValue(value: unknown): unknown {
     serialized = "Unserializable tool output";
   }
 
+  return summarizeLargeDynamicValue(serialized);
+}
+
+function summarizeLargeDynamicValue(serialized: string) {
   // Splitting and normalizing every line can allocate far more than the input.
   const start = /\S/u.exec(serialized)?.index;
   let firstLine = start === undefined ? "Large tool output" : "";
@@ -527,6 +531,30 @@ function hasDynamicValue(value: unknown): boolean {
   if (typeof value === "string") return value.trim().length > 0;
   if (Array.isArray(value)) return value.length > 0;
   return typeof value !== "object" || Object.keys(value).length > 0;
+}
+
+// A preview alone cannot tell whether a command ended in failure or a tool returned a card.
+export function wireBlobHints(
+  item: OrchestrationV2TurnItem,
+  field: string,
+  content: string,
+  byteSize: number,
+) {
+  if (item.type === "command_execution") {
+    return {
+      outputOmitted: Boolean(content.trim()),
+      outputIndicatesFailure: commandIndicatesFailure(item),
+    };
+  }
+  if (item.type === "dynamic_tool") {
+    if (field === "input" && byteSize > MAX_DYNAMIC_VALUE_BYTES) {
+      return { inputSummary: summarizeLargeDynamicValue(content).summary };
+    }
+    if (field === "output" && compactDynamicToolOutput(item.output, item.toolName) === undefined) {
+      return { outputOmitted: hasDynamicValue(item.output) };
+    }
+  }
+  return {};
 }
 
 function boundDynamicValue(value: unknown): unknown {

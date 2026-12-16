@@ -9,6 +9,7 @@ import * as Path from "effect/Path";
 
 import type { VcsDriverKind, VcsError, VcsRepositoryIdentity } from "@t3tools/contracts";
 import { VcsUnsupportedOperationError } from "@t3tools/contracts";
+import * as DetachedCache from "../DetachedCache.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import * as VcsProjectConfig from "./VcsProjectConfig.ts";
 import * as VcsDriver from "./VcsDriver.ts";
@@ -158,7 +159,7 @@ const make = Effect.gen(function* () {
       const requestedKind = yield* projectConfig.resolveKind(input);
       // Share cached Git probes across explicit checkpoint checks ("git") and project auto-detection.
       const key = detectionCacheKey(input.cwd, normalizeDetectionKind(requestedKind));
-      const cached = yield* Cache.get(detectionCache, key);
+      const cached = yield* DetachedCache.get(detectionCache, key);
       if (cached === null) return null;
       const disk = yield* readDiskState(input.cwd, cached.handle.repository);
       if (
@@ -169,7 +170,7 @@ const make = Effect.gen(function* () {
         return cached.handle;
       }
       yield* Cache.invalidate(detectionCache, key);
-      return (yield* Cache.get(detectionCache, key))?.handle ?? null;
+      return (yield* DetachedCache.get(detectionCache, key))?.handle ?? null;
     },
   );
 

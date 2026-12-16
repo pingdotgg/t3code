@@ -33,6 +33,7 @@ import * as Context from "effect/Context";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
+import * as DetachedCache from "./DetachedCache.ts";
 import * as ServerConfig from "./config.ts";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -469,7 +470,10 @@ const make = Effect.gen(function* () {
     timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
   });
 
-  const loadConfigStateFromCacheOrDisk = Cache.get(resolvedConfigCache, resolvedConfigCacheKey);
+  const loadConfigStateFromCacheOrDisk = DetachedCache.get(
+    resolvedConfigCache,
+    resolvedConfigCacheKey,
+  );
 
   const reloadConfigState = Effect.gen(function* () {
     yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);

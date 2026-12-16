@@ -65,6 +65,7 @@ import {
   type ChangeRequestTerminology,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
 } from "@t3tools/source-control-core/shared/definition";
+import * as DetachedCache from "../DetachedCache.ts";
 import {
   normalizeThreadPullRequestKey,
   threadPullRequestKeyOf,
@@ -96,7 +97,6 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { createdPullRequestKey } from "./linkCreatedPullRequest.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { extractBranchNameFromRemoteRef } from "./remoteRefs.ts";
-import { detachStackFrame } from "./detachStackFrame.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { type GitManagerFailureReason, GitManagerServiceError } from "@t3tools/contracts";
 import { graphemePrefix } from "../utils/graphemePrefix.ts";
@@ -1850,7 +1850,7 @@ export const make = Effect.gen(function* () {
       },
     },
   );
-  const getPrLookup = (key: string) => detachStackFrame(Cache.get(prLookupCache, key));
+  const getPrLookup = (key: string) => DetachedCache.get(prLookupCache, key);
   interface LastKnownPr {
     readonly pr: ReturnType<typeof toStatusPr> | null;
     readonly headSha: string | null;
@@ -3825,7 +3825,7 @@ export const make = Effect.gen(function* () {
   const localStatus: GitManager["Service"]["localStatus"] = Effect.fn("localStatus")(
     function* (input, options) {
       const cacheKey = yield* normalizeStatusCacheKey(input.cwd);
-      return yield* Cache.get(
+      return yield* DetachedCache.get(
         options?.includeBranchChanges === false
           ? localStatusWithoutBranchChangesCache
           : localStatusResultCache,
@@ -3839,7 +3839,7 @@ export const make = Effect.gen(function* () {
       if (options?.refreshUpstream === false || options?.refreshMissingPullRequest) {
         return yield* readRemoteStatus(cacheKey, options);
       }
-      return yield* Cache.get(remoteStatusResultCache, cacheKey);
+      return yield* DetachedCache.get(remoteStatusResultCache, cacheKey);
     },
   );
   const status: GitManager["Service"]["status"] = Effect.fn("status")(function* (input) {

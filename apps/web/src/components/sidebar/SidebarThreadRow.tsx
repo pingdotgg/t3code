@@ -1549,6 +1549,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     thread.environmentId,
     thread.projectId,
     supportsMultiplePullRequests ? thread.pullRequests : undefined,
+    leaseLiveStatus,
   );
   const openLinkedItems = () => {
     useRightPanelStore.getState().open(threadRef, "pull-requests");

@@ -1,10 +1,12 @@
 import { previewBridge } from "~/components/preview/previewBridge";
 
 import { browserDefaultTabState, resolveBrowserDefaults } from "./browserDefaults";
+import { retainHostedSurface } from "./browserSurfaceStore";
 import { stopBrowserRecording } from "./browserRecording";
 
 interface DesktopTabLease {
   references: number;
+  readonly releaseSurface: () => void;
   closeTimer: number | null;
   ready: Promise<void>;
 }
@@ -49,6 +51,7 @@ export function acquireDesktopTab(
     leases.get(tabId) ??
     ({
       references: 0,
+      releaseSurface: retainHostedSurface(tabId),
       closeTimer: null,
       // Include defaults at creation to avoid painting a frame at 100%/system.
       ready: enqueueDesktopTabOperation(tabId, async () =>
@@ -74,6 +77,7 @@ export function acquireDesktopTab(
         const latest = leases.get(tabId);
         if (!latest || latest.references > 0) return;
         leases.delete(tabId);
+        latest.releaseSurface();
         void enqueueDesktopTabOperation(tabId, async () => {
           await stopBrowserRecording(tabId).catch(() => null);
           await previewBridge?.closeTab(tabId);

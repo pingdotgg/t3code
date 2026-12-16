@@ -25,6 +25,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as TurnBlobStore from "./TurnBlobStore.ts";
+import { projectTurnItemForWire } from "./WireProjection.ts";
 
 const policy: TurnBlobStore.TurnBlobPolicy = {
   ...TurnBlobStore.defaultTurnBlobPolicy,
@@ -145,7 +146,14 @@ it.effect("keeps bodies at or under the threshold in the item", () =>
 it.effect("moves every heavy body out and reads each item type back whole", () =>
   withStore((store) =>
     Effect.gen(function* () {
-      for (const item of heavyItems) {
+      const tool = {
+        ...base("card"),
+        type: "dynamic_tool" as const,
+        toolName: "search",
+        input: { query: "query".repeat(4_000) },
+        output: { isError: true, text: heavy("failure") },
+      };
+      for (const item of [...heavyItems, tool]) {
         const offloaded = store.offload(item, false);
         assert.isNotNull(offloaded.refsJson);
         const stored = encode(offloaded.item);
@@ -156,6 +164,8 @@ it.effect("moves every heavy body out and reads each item type back whole", () =
         assert.strictEqual(compact.status, item.status);
         yield* store.write(offloaded.blobs);
         assert.deepEqual(yield* store.hydrate(compact, offloaded.refsJson!), item);
+        const wire = yield* store.hydrate(compact, offloaded.refsJson!, true);
+        assert.deepEqual(projectTurnItemForWire(wire), projectTurnItemForWire(item));
       }
     }),
   ),

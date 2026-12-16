@@ -14,6 +14,7 @@ import {
   type SourceControlProviderDiscoveryItem,
 } from "@t3tools/contracts";
 
+import * as DetachedCache from "../DetachedCache.ts";
 import * as BuiltInDrivers from "./builtInDrivers.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
@@ -300,7 +301,7 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
   ): Effect.Effect<SourceControlProvider.SourceControlProviderContext | null> =>
     context === null || context.provider.kind !== "unknown"
       ? Effect.succeed(context)
-      : Cache.get(
+      : DetachedCache.get(
           unknownRemoteCache,
           new UnknownRemoteLookup(
             context,
@@ -355,7 +356,7 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
 
   const resolveHandle: SourceControlProviderRegistry["Service"]["resolveHandle"] = (input) =>
     (input.context === undefined
-      ? Cache.get(providerContextCache, input.cwd)
+      ? DetachedCache.get(providerContextCache, input.cwd)
       : refineContext(input.cwd, input.context)
     ).pipe(
       Effect.flatMap((context) => {

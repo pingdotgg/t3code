@@ -12,6 +12,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 
+import * as DetachedCache from "../DetachedCache.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
@@ -197,7 +198,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
 
   const resolveRepositoryIdentity = Effect.fn("ProjectEnrichmentService.resolveRepositoryIdentity")(
     function* (workspaceRoot: string) {
-      const repositoryIdentity = yield* Cache.get(repositoryIdentityCache, workspaceRoot);
+      const repositoryIdentity = yield* DetachedCache.get(repositoryIdentityCache, workspaceRoot);
       yield* logFailure(workspaceRoot, "repositoryIdentity", repositoryIdentity);
       const faviconPath = yield* Cache.getSuccess(faviconCache, workspaceRoot);
       const repositoryIdentityResolved = Exit.isSuccess(repositoryIdentity);
@@ -216,7 +217,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
   const resolveFavicon = Effect.fn("ProjectEnrichmentService.resolveFavicon")(function* (
     workspaceRoot: string,
   ) {
-    const faviconPath = yield* Cache.get(faviconCache, workspaceRoot);
+    const faviconPath = yield* DetachedCache.get(faviconCache, workspaceRoot);
     const isMissingWorkspaceRoot = Option.exists(
       Exit.findErrorOption(faviconPath),
       ProjectFaviconResolver.isMissingWorkspaceRoot,
@@ -317,7 +318,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
 
   const readRepositoryIdentity: ProjectEnrichmentService["Service"]["readRepositoryIdentity"] =
     Effect.fn("ProjectEnrichmentService.readRepositoryIdentity")(function* (workspaceRoot) {
-      const resolved = yield* Cache.get(repositoryIdentityCache, workspaceRoot);
+      const resolved = yield* DetachedCache.get(repositoryIdentityCache, workspaceRoot);
       return Exit.isSuccess(resolved) ? resolved.value : null;
     });
 

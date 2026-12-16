@@ -11,6 +11,7 @@ import {
   type ThreadId,
   type ThreadPullRequestWatch,
 } from "@t3tools/contracts";
+import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { commandIndicatesFailure, compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import {
@@ -1010,6 +1011,13 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       Effect.withSpan("PullRequestWatchReactor.readOnChange"),
     );
 
+  // Keep one key per unread PR. A change during its read must schedule one more pass.
+  const unread = new Set<string>();
+  const changes = yield* makeDrainableWorker((key: string) => {
+    unread.delete(key);
+    return readOnChange(key);
+  });
+
   // A full read, since an unchanged fingerprint or snapshot would otherwise skip the detail.
   const readThreadWatches = (threadId: ThreadId) =>
     projections.getThreadsWithPullRequests(threadId).pipe(
@@ -1073,10 +1081,13 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         commands.set(item.id, closes);
         if (isOrchestrationV2WorkActive(item.status)) return Effect.void;
         finished.add(item.id);
+        if (finished.size > 2_048) finished.delete(finished.values().next().value!);
+        const { threadId } = event;
+        const { id } = item;
         const done = Effect.sync(() => {
-          commands.delete(item.id);
-          if (commands.size === 0 && agentEnds.get(event.threadId) === commands) {
-            agentEnds.delete(event.threadId);
+          commands.delete(id);
+          if (commands.size === 0 && agentEnds.get(threadId) === commands) {
+            agentEnds.delete(threadId);
           }
         });
         // Some providers report a command that failed as completed.
@@ -1122,14 +1133,20 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     yield* forkParked(
       Stream.runForEach(engine.streamDomainEvents, (event) => {
         if (event.type !== "thread.pull-request-synced") return Effect.void;
-        const unread = visibleThreadPullRequests(event.payload.pullRequests ?? []).flatMap((link) =>
-          link.watch === undefined ||
-          (lives.has(lifeKeyOf(event.threadId, link, link.watch)) &&
-            link.watch.checksPending !== undefined)
-            ? []
-            : [threadPullRequestKeyOf(link)],
-        );
-        return Effect.forEach(new Set(unread), readOnChange, { discard: true });
+        const pending: string[] = [];
+        for (const link of visibleThreadPullRequests(event.payload.pullRequests ?? [])) {
+          if (
+            link.watch === undefined ||
+            (lives.has(lifeKeyOf(event.threadId, link, link.watch)) &&
+              link.watch.checksPending !== undefined)
+          )
+            continue;
+          const key = threadPullRequestKeyOf(link);
+          if (unread.has(key)) continue;
+          unread.add(key);
+          pending.push(key);
+        }
+        return Effect.forEach(pending, changes.enqueue, { discard: true });
       }).pipe(Effect.catchCause(logFailure("pull request watch event stream failed", {}))),
     );
     yield* forkParked(
@@ -1141,7 +1158,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     );
   });
 
-  return { start, sweep } satisfies PullRequestWatchReactor["Service"];
+  return {
+    start,
+    sweep: Effect.andThen(changes.drain, sweep),
+  } satisfies PullRequestWatchReactor["Service"];
 });
 
 /** @public */

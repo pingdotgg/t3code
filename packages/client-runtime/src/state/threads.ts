@@ -32,6 +32,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient } from "effect/http";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
+import { estimateRetainedBytes } from "../retainedBytes.ts";
 import { observeServerTime } from "../clock.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
@@ -223,6 +224,7 @@ interface ThreadResumeCache {
   snapshot: ThreadResumeSnapshot | undefined;
   owner: object | undefined;
   readonly onClear?: () => void;
+  readonly onUpdate?: () => void;
 }
 
 function clearResumeSnapshot(cache: ThreadResumeCache) {
@@ -230,29 +232,23 @@ function clearResumeSnapshot(cache: ThreadResumeCache) {
   cache.onClear?.();
 }
 
+function setResumeSnapshot(
+  cache: ThreadResumeCache | undefined,
+  owner: object,
+  snapshot: ThreadResumeSnapshot | undefined,
+) {
+  if (cache?.owner !== owner) return;
+  cache.snapshot = snapshot;
+  if (snapshot === undefined) cache.onClear?.();
+  else cache.onUpdate?.();
+}
+
 const MAX_RETAINED_IDLE_THREAD_SNAPSHOTS = 12;
 const MAX_RETAINED_IDLE_THREAD_SNAPSHOT_BYTES = 16 * 1024 * 1024;
 
 function estimateThreadResumeSnapshotBytes(snapshot: ThreadResumeSnapshot): number {
   if (Option.isNone(snapshot.state.data)) return 0;
-  const { messages, turnItems, visibleTurnItems, plans, runs, subagents } =
-    snapshot.state.data.value;
-  // Visible rows can share a turn item or carry a separate inherited one.
-  const pending: object[] = [messages, turnItems, visibleTurnItems, plans, runs, subagents];
-  const seen = new Set<object>();
-  let bytes = 0;
-  while (pending.length > 0 && bytes <= MAX_RETAINED_IDLE_THREAD_SNAPSHOT_BYTES) {
-    const row = pending.pop()!;
-    if (seen.has(row)) continue;
-    seen.add(row);
-    const fields: readonly unknown[] = Array.isArray(row) ? row : Object.values(row);
-    bytes += 32 + 8 * fields.length;
-    for (const field of fields) {
-      if (typeof field === "string") bytes += 2 * field.length;
-      else if (typeof field === "object" && field !== null) pending.push(field);
-    }
-  }
-  return bytes;
+  return estimateRetainedBytes(snapshot.state.data.value, MAX_RETAINED_IDLE_THREAD_SNAPSHOT_BYTES);
 }
 
 class IdleThreadSnapshots {
@@ -438,7 +434,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     persisted: retained?.persisted ?? Option.isSome(cached),
     acceptsBoundedSnapshots: canLoadHistory,
   };
-  if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
+  setResumeSnapshot(resumeCache, owner, committed);
   const awaitingCompletion = yield* Ref.make(false);
   const applyLock = yield* Semaphore.make(1);
   // Save only completed data/cursor updates. A canceled scope must not cache
@@ -467,9 +463,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         (matchesThreadSnapshot(committed, projection, sequence, current.history) ||
           (resumedFromMemory && onlyOpenStatsChanged(committed.state, items))),
     };
-    if (resumeCache?.owner === owner) {
-      resumeCache.snapshot = (yield* isEnvironmentRegistered) ? committed : undefined;
-    }
+    setResumeSnapshot(resumeCache, owner, (yield* isEnvironmentRegistered) ? committed : undefined);
   });
   const persistence = yield* Queue.sliding<OrchestrationV2ThreadDetailSnapshot>(1);
   let queuedSnapshot = Option.getOrUndefined(cached);
@@ -1703,7 +1697,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               if (recheckDeletion) return yield* Effect.never;
               if (current.status !== "deleted") yield* setDeleted();
               // A 404 also means "not created yet". Only a delete event may outlive this mount.
-              if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
+              setResumeSnapshot(resumeCache, owner, undefined);
               yield* Effect.sleep(
                 subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, httpMisses++),
               );
@@ -1866,16 +1860,23 @@ export function createEnvironmentThreadStateAtoms<R, E>(
         idle = new IdleThreadSnapshots();
         idleByRegistry.set(get.registry, idle);
       }
-      const resume: ThreadResumeCache = {
-        snapshot: undefined,
-        owner: undefined,
-        onClear: () => idle.remove(resume),
+      const entry = {
+        resume: {
+          snapshot: undefined,
+          owner: undefined,
+          onClear: () => idle.remove(entry.resume),
+          onUpdate: () => {
+            if (entry.mounts === 0) idle.retain(entry.resume);
+          },
+        } as ThreadResumeCache,
+        idle,
+        mounts: 0,
       };
       get.addFinalizer(() => {
-        idle.remove(resume);
-        resume.snapshot = undefined;
+        idle.remove(entry.resume);
+        entry.resume.snapshot = undefined;
       });
-      return { resume, idle, mounts: 0 };
+      return entry;
     }).pipe(
       Atom.setIdleTTL(THREAD_SNAPSHOT_IDLE_TTL_MS),
       Atom.withLabel(`environment-thread-resume:${key}`),

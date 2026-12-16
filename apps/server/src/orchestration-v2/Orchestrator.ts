@@ -1347,6 +1347,7 @@ function queuedRunRiders(
       message.createdBy !== "user" &&
       isPlainQueuedPrompt(run, message) &&
       !isStalePullRequestWatchWake(projection, run) &&
+      !pullRequestWatchWakeAwaitsRead(projection, run) &&
       (followsCurrentConversation(message) ||
         (run.providerThreadId === starting.providerThreadId &&
           modelSelectionsEqual(

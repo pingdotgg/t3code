@@ -16,6 +16,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
+import * as DetachedCache from "../DetachedCache.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
 
@@ -650,7 +651,7 @@ const make = Effect.gen(function* () {
     "ProjectFaviconResolver.resolvePath",
   )(function* (cwd, faviconPath) {
     const key = faviconCacheKey(cwd, faviconPath);
-    const cached = yield* Cache.get(faviconCache, key);
+    const cached = yield* DetachedCache.get(faviconCache, key);
     if (cached === null) {
       return null;
     }
@@ -671,7 +672,7 @@ const make = Effect.gen(function* () {
     }
 
     yield* Cache.invalidate(faviconCache, key);
-    return yield* Cache.get(faviconCache, key);
+    return yield* DetachedCache.get(faviconCache, key);
   });
 
   const invalidate: ProjectFaviconResolver["Service"]["invalidate"] = (cwd) =>

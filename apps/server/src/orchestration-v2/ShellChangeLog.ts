@@ -59,8 +59,8 @@ export function makeShellChangeLog(maxChanges = MAX_CHANGED_AGGREGATES) {
     const heartbeatDue =
       isTranscript &&
       occurredMs !== null &&
-      (previousHeartbeat === null ||
-        occurredMs - previousHeartbeat >= SUBAGENT_ACTIVITY_HEARTBEAT_MS);
+      previousHeartbeat !== null &&
+      occurredMs - previousHeartbeat >= SUBAGENT_ACTIVITY_HEARTBEAT_MS;
     const keepForSubagent = !isTranscript || heartbeatDue;
     return {
       threadId: event.threadId,
@@ -69,7 +69,7 @@ export function makeShellChangeLog(maxChanges = MAX_CHANGED_AGGREGATES) {
       subagentHeartbeatAt:
         event.type === "thread.deleted"
           ? null
-          : keepForSubagent && occurredMs !== null
+          : (keepForSubagent || previousHeartbeat === null) && occurredMs !== null
             ? occurredMs
             : previousHeartbeat,
       acknowledgedSequence:

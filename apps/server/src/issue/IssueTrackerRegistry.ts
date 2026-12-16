@@ -11,6 +11,7 @@ import {
   type StandaloneIssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
 
+import * as DetachedCache from "../DetachedCache.ts";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as IssueTrackerHostLive from "./IssueTrackerHostLive.ts";
 
@@ -58,12 +59,12 @@ const make = Effect.gen(function* () {
   return IssueTrackerRegistry.of({
     get: Effect.fn("IssueTrackerRegistry.get")((kind) =>
       STANDALONE_TRACKERS.has(kind)
-        ? Cache.get(trackers, kind)
+        ? DetachedCache.get(trackers, kind)
         : drivers
             .get(SourceControlProviderKind.make(kind))
             .pipe(Effect.map((instance) => instance?.issues ?? null)),
     ),
-    standalone: Effect.forEach(standaloneKinds, (kind) => Cache.get(trackers, kind)),
+    standalone: Effect.forEach(standaloneKinds, (kind) => DetachedCache.get(trackers, kind)),
     standaloneKinds,
   });
 });

@@ -1,5 +1,7 @@
 import {
   MessageId,
+  NodeId,
+  ProviderDriverKind,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -103,6 +105,30 @@ export const v2Projection: OrchestrationV2ThreadProjection = {
   visibleTurnItems: [],
   updatedAt: v2Now,
 };
+
+export function v2ExecutionNode(
+  index: number,
+  nativeId: string,
+): OrchestrationV2ThreadProjection["nodes"][number] {
+  const id = NodeId.make(`node-${index}`);
+  return {
+    id,
+    threadId: v2ThreadId,
+    runId: null,
+    parentNodeId: null,
+    rootNodeId: id,
+    kind: "tool_call",
+    status: "completed",
+    countsForRun: true,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: { driver: ProviderDriverKind.make("codex"), strength: "strong", nativeId },
+    runtimeRequestId: null,
+    checkpointScopeId: null,
+    startedAt: v2Now,
+    completedAt: v2Now,
+  };
+}
 
 /** A completed user message row of `v2ThreadId`, identified by its text. */
 export function v2MessageRow(text: string, ordinal: number): OrchestrationV2ProjectedTurnItem {

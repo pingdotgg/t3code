@@ -172,6 +172,7 @@ function makeSummary(
 }
 
 interface HarnessOptions {
+  readonly beforeThreadRead?: Effect.Effect<void>;
   readonly invalidate?: PullRequestService.PullRequestService["Service"]["invalidate"];
   readonly batchesReads?: (input: PullRequestRef) => boolean;
   readonly threads: ReadonlyArray<PullRequestTestThread>;
@@ -265,6 +266,9 @@ const makeHarness = Effect.fn("makePullRequestSyncHarness")(function* (options: 
         ...projections,
         getThreadsWithPullRequests: (threadId) =>
           Queue.offer(snapshotReads, undefined).pipe(
+            Effect.andThen(
+              threadId === undefined ? Effect.void : (options.beforeThreadRead ?? Effect.void),
+            ),
             Effect.andThen(projections.getThreadsWithPullRequests(threadId)),
           ),
       });
@@ -475,6 +479,47 @@ const mergingThreads = () => [
 ];
 
 describe("PullRequestSyncReactor", () => {
+  it.effect("drains domain events while a missing link lookup is blocked", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("missing");
+      const link = makeLink(7);
+      const release = yield* Deferred.make<void>();
+      const fixture = yield* makeHarness({
+        threads: [makeThread(threadId, { pullRequests: [link] })],
+        summary: () =>
+          Effect.fail(
+            new PullRequestOperationError({
+              operation: "summary",
+              reason: "not-found",
+              detail: "missing",
+            }),
+          ),
+        beforeThreadRead: Deferred.await(release),
+      });
+      yield* Effect.gen(function* () {
+        const reactor = yield* startAndSweep(fixture);
+        yield* Queue.offer(fixture.domainEvents, {
+          type: "thread.pull-request-link-updated",
+          threadId,
+          id: EventId.make("missing-link"),
+          occurredAt: DateTime.makeUnsafe(NOW),
+          payload: link,
+        });
+        yield* Queue.take(fixture.snapshotReads);
+        yield* Queue.offerAll(
+          fixture.domainEvents,
+          Array.from({ length: 64 }, () => runUpdated(threadId, "running")),
+        );
+        yield* TestClock.adjust(0);
+        const queued = yield* Queue.size(fixture.domainEvents);
+        yield* Deferred.succeed(release, undefined);
+        yield* reactor.drain;
+        assert.equal(queued, 0);
+        assert.lengthOf(yield* Ref.get(fixture.summaryCalls), 1);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
   it.effect("snapshots an unsynced link once and writes it to the thread", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(NOW));

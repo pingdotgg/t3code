@@ -455,6 +455,9 @@ it.effect("sql: pull request sweeps decode only threads written since the last r
     // The other variant reuses rows it shares with the active read.
     assert.strictEqual(withArchived.get(unchanged), first.get(unchanged));
     assert.isDefined(withArchived.get(archived));
+    const [reread] = yield* store.getThreadsWithPullRequests(archived, { includeArchived: true });
+    assert.deepEqual(reread, withArchived.get(archived));
+    assert.notStrictEqual(reread, withArchived.get(archived));
 
     yield* createThread("sweep-changed", {
       pullRequests: [pullRequestLink(2), pullRequestLink(4)],

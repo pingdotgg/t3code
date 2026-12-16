@@ -22,6 +22,7 @@ import * as Persistable from "effect/persistence/Persistable";
 import * as PersistedCache from "effect/persistence/PersistedCache";
 import * as Persistence from "effect/persistence/Persistence";
 import * as ServerConfig from "../config.ts";
+import * as DetachedCache from "../DetachedCache.ts";
 import { detachStackFrame } from "../git/detachStackFrame.ts";
 import { forkParked } from "../serverActivation.ts";
 
@@ -150,7 +151,7 @@ export const make = Effect.gen(function* () {
       if (!enabled) return yield* lookup;
       const read = yield* Effect.cached(lookup);
       return yield* Effect.gen(function* () {
-        const current = yield* Cache.get(revisions, undefined);
+        const current = yield* DetachedCache.get(revisions, undefined);
         const now = clock.currentTimeMillisUnsafe();
         const revision = scopes
           .map((scope) => {
@@ -181,7 +182,7 @@ export const make = Effect.gen(function* () {
     invalidate: Effect.fn("PullRequestReadCache.invalidate")(
       function* (scope) {
         const now = clock.currentTimeMillisUnsafe();
-        const current = yield* Cache.get(revisions, undefined);
+        const current = yield* DetachedCache.get(revisions, undefined);
         const next = Object.fromEntries(
           Object.entries(current).filter(([, value]) => value.expiresAt > now),
         );

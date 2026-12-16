@@ -7,6 +7,7 @@ import {
   IssueTrackerKind,
   MessageId,
   type ModelSelection,
+  type OrchestrationV2DomainEvent,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -21,6 +22,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -36,6 +38,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
+import { makeThread } from "../../testkit/PersistenceFixtures.ts";
 import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
@@ -189,6 +192,77 @@ const seedProject = (input: {
   );
 
 it.layer(layerTest)("PullRequestWatchReactor", (it) => {
+  it.effect("drains domain events and coalesces unread watches during a blocked pass", () =>
+    Effect.gen(function* () {
+      const engine = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const live = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
+      const release = yield* Deferred.make<void>();
+      const reads = yield* Queue.unbounded<void>();
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(Layer.merge(layerWatchSource(), NodeCrypto.layer)),
+        Effect.provideService(Orchestrator.OrchestratorV2, {
+          ...engine,
+          streamDomainEvents: Stream.fromPubSub(live),
+        }),
+        Effect.provideService(ProjectionStore.ProjectionStoreV2, {
+          ...projections,
+          getThreadsWithPullRequests: () =>
+            Queue.offer(reads, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as([]),
+            ),
+        }),
+      );
+      const now = yield* DateTime.now;
+      const at = DateTime.formatIso(now);
+      const threadId = ThreadId.make("blocked-watch");
+      const payload = makeThread(threadId, now, {
+        pullRequests: [
+          {
+            host: "github.com",
+            repository: "owner/repo",
+            number: 7,
+            url: "https://github.com/owner/repo/pull/7",
+            source: "manual",
+            linkedAt: at,
+            snapshot: null,
+            stack: null,
+            watch: {
+              startedAt: at,
+              headSha: "aaaaaaaaaa",
+              failedChecks: [],
+              passed: false,
+              passedChecks: [],
+              remarksThrough: at,
+              remarkIds: [],
+              conflicting: false,
+              wakes: 0,
+            },
+          },
+        ],
+      });
+      yield* reactor.start();
+      yield* Queue.take(reads);
+      for (let i = 0; i < 64; i++) {
+        yield* PubSub.publish(live, {
+          id: EventId.make(`sync:${i}`),
+          type: "thread.pull-request-synced",
+          threadId,
+          occurredAt: now,
+          payload,
+        });
+      }
+      yield* TestClock.adjust(0);
+      const buffered = yield* PubSub.size(live);
+      yield* Deferred.succeed(release, undefined);
+      yield* Queue.take(reads);
+      yield* reactor.sweep;
+      assert.equal(buffered, 0);
+      assert.isAtMost(yield* Queue.size(reads), 2);
+    }),
+  );
+
   it.effect("links an issue, syncs its snapshot, and unlinks it", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

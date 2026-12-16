@@ -1,9 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
 import type {
-  PullRequestRef,
   EnvironmentId,
-  PullRequestSummary,
+  PullRequestRef,
   ScopedThreadRef,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
@@ -22,6 +20,7 @@ import {
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { canStartThreadPullRequestWatch } from "@t3tools/client-runtime/thread-pull-request-compatibility";
+import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import {
   ArrowDownUpIcon,
@@ -51,6 +50,7 @@ import { usePrimaryEnvironmentId } from "~/state/environments";
 import {
   linkedThreadPullRequestReference,
   sharedPullRequestSummaryAtom,
+  useLinkedOpenCount,
   useSharedPullRequestSummary,
 } from "~/state/pullRequests";
 import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
@@ -493,21 +493,6 @@ export function ThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   return <EnabledThreadPullRequestsPanel threadRef={threadRef} />;
 }
 
-const linkedOpenCountAtom = Atom.family((key: string) => {
-  const [environmentId, entries] = JSON.parse(key) as [
-    EnvironmentId,
-    ReadonlyArray<readonly [PullRequestRef | null, PullRequestSummary["state"]]>,
-  ];
-  return Atom.make(
-    (get) =>
-      entries.filter(
-        ([reference, fallback]) =>
-          (get(sharedPullRequestSummaryAtom(environmentId, reference, true))?.state ?? fallback) ===
-          "open",
-      ).length,
-  );
-});
-
 const linkedLiveStatusesAtom = Atom.family((key: string) => {
   const [environmentId, references] = JSON.parse(key) as [
     EnvironmentId,
@@ -598,13 +583,10 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     const live = liveStatuses[linkKey(link)];
     return live ? { ...link.snapshot, ...live } : link.snapshot;
   });
-  const openCount = useAtomValue(
-    linkedOpenCountAtom(
-      JSON.stringify([
-        threadRef.environmentId,
-        links.map((link) => [references.get(link) ?? null, link.snapshot?.state ?? "open"]),
-      ]),
-    ),
+  const openCount = useLinkedOpenCount(
+    threadRef.environmentId,
+    capabilities === undefined ? undefined : thread?.projectId,
+    rawLinks,
   );
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const opensInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);

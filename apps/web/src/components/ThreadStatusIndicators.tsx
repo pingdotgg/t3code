@@ -126,7 +126,11 @@ export function useLinkedThreadPullRequestWithSupport(
   supportsLinks: boolean,
 ): LinkedThreadPullRequestStatus | null {
   const current = supportsLinks ? resolveThreadCurrentPullRequestLink(pullRequests ?? []) : null;
-  const currentStatus = useLinkedPullRequestStatus(environmentId, projectId ?? null, current);
+  const currentStatus = useLinkedPullRequestStatus(
+    enabled ? environmentId : null,
+    projectId ?? null,
+    current,
+  );
   const fallback =
     current === null ? ((!supportsLinks ? linkedPullRequest : null) ?? branchPullRequest) : null;
   // Preserve reference identity so sidebar renders do not touch the summary cache.
@@ -1462,6 +1466,7 @@ export function ThreadSearchPullRequestNumber({
     thread.environmentId,
     thread.projectId,
     matched && supportsMultiplePullRequests ? thread.pullRequests : undefined,
+    enabled,
   );
   if (!matched) return null;
   const current = supportsMultiplePullRequests

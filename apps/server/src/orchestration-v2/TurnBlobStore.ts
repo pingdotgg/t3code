@@ -14,6 +14,7 @@ import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerConfig } from "../config.ts";
+import { wireBlobHints } from "./WireProjection.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -63,6 +64,9 @@ export const TurnBlobRef = Schema.Struct({
   kind: Schema.Literals(["string", "json"]),
   /** UTF-8 bytes of a json body's string leaves, which export size checks count. */
   textBytes: Schema.optionalKey(NonNegativeInt),
+  outputOmitted: Schema.optionalKey(Schema.Boolean),
+  outputIndicatesFailure: Schema.optionalKey(Schema.Boolean),
+  inputSummary: Schema.optionalKey(Schema.String),
 });
 export type TurnBlobRef = typeof TurnBlobRef.Type;
 export const TurnBlobRefs = Schema.Record(Schema.String, TurnBlobRef);
@@ -121,10 +125,14 @@ function offloadTurnItem(
     if (bytes.byteLength <= policy.thresholdBytes) continue;
     const blobKey = digestOf(bytes);
     compact[field] = previewOf(content, policy.previewChars);
-    refs[field] =
-      typeof value === "string"
-        ? { blobKey, byteSize: bytes.byteLength, kind: "string" }
-        : { blobKey, byteSize: bytes.byteLength, kind: "json", textBytes: stringLeafBytes(value) };
+    refs[field] = {
+      blobKey,
+      byteSize: bytes.byteLength,
+      ...(typeof value === "string"
+        ? { kind: "string" as const }
+        : { kind: "json" as const, textBytes: stringLeafBytes(value) }),
+      ...wireBlobHints(item, field, content, bytes.byteLength),
+    };
     blobs.push({ blobKey, content });
   }
   return blobs.length === 0
@@ -213,6 +221,7 @@ export interface TurnBlobStoreShape {
   readonly hydrate: (
     item: OrchestrationV2TurnItem,
     refsJson: string,
+    forWire?: boolean,
   ) => Effect.Effect<OrchestrationV2TurnItem, TurnBlobStoreError>;
   /** Replaces `fields` with their expiry notice and drops their refs. */
   readonly expire: (
@@ -446,9 +455,33 @@ const make = Effect.fn("TurnBlobStore.make")(function* (
     write: Effect.fn("TurnBlobStore.write")(function* (blobs) {
       for (const blob of blobs) yield* writeOne(blob);
     }),
-    hydrate: Effect.fn("TurnBlobStore.hydrate")(function* (item, refsJson) {
-      const refs = yield* decodeRefs(refsJson);
+    hydrate: Effect.fn("TurnBlobStore.hydrate")(function* (item, refsJson, forWire) {
+      const refs = { ...(yield* decodeRefs(refsJson)) };
+      if (forWire) {
+        if (item.type === "file_change") {
+          delete refs.oldStr;
+          delete refs.newStr;
+        }
+        if (item.type === "dynamic_tool" && refs.input?.inputSummary !== undefined) {
+          item = { ...item, input: { summary: refs.input.inputSummary, truncated: true } };
+          delete refs.input;
+        }
+        const output = refs.output;
+        if (
+          (item.type === "command_execution" || item.type === "dynamic_tool") &&
+          output?.outputOmitted !== undefined
+        ) {
+          const { output: _preview, ...rest } = item;
+          item = {
+            ...rest,
+            ...(output.outputOmitted ? { outputOmitted: true } : {}),
+            ...(output.outputIndicatesFailure ? { outputIndicatesFailure: true } : {}),
+          };
+          delete refs.output;
+        }
+      }
       const keys = new Set(Object.values(refs).map((ref) => ref.blobKey));
+      if (keys.size === 0) return item;
       const contents = yield* Effect.forEach(keys, read, { concurrency: 8 });
       return hydrateTurnItem(
         item,

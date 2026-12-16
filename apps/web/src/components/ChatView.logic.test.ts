@@ -284,6 +284,21 @@ describe("resolveThreadSwitchTimeline", () => {
     ).toEqual(["a1", "a2"]);
   });
 
+  it("budgets shared timeline rows once and drops oversized replacements without evicting neighbors", () => {
+    const row = { text: "x".repeat(2_500_000) };
+    const entries: unknown[] = [row, row];
+    entries.push(entries);
+    rememberReadyThreadTimeline({ threadKey: "older", entries });
+    expect(peekRememberedThreadTimeline("older")).toBe(entries);
+    const newer = { threadKey: "newer", entries: [{ ...row }] };
+    rememberReadyThreadTimeline(newer);
+    expect(peekRememberedThreadTimeline("older") === null).toBe(true);
+    rememberReadyThreadTimeline(held);
+    rememberReadyThreadTimeline({ ...held, entries: [row.text + row.text] });
+    expect(peekRememberedThreadTimeline(held.threadKey) === null).toBe(true);
+    expect(peekRememberedThreadTimeline("newer")).toBe(newer.entries);
+  });
+
   it("evicts remembered timelines past the capacity limit or idle TTL", () => {
     vi.useFakeTimers();
     try {

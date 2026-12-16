@@ -182,6 +182,7 @@ export const layer = HttpApiBuilder.group(
       ) {
         return yield* threadManagement
           .getThreadSnapshotWindow(threadId, {
+            forWire: true,
             rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
             deferWork,
             pruneOffWindowMessages,

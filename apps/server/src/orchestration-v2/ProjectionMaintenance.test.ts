@@ -45,6 +45,7 @@ import {
   encodeThreadHistoryCursor,
   OLDER_THREAD_HISTORY_PAGE_POLICY,
 } from "./threadHistoryPaging.ts";
+import { projectThreadProjectionForWire } from "./WireProjection.ts";
 import * as TurnBlobStore from "./TurnBlobStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import {
@@ -957,6 +958,60 @@ it.effect("an export's size floor counts what offloaded outputs read back as", (
       assert.isAtMost(lostFloor, Buffer.byteLength(lostOutput ?? "", "utf8"));
     }).pipe(Effect.provide(layerWithBlobs(directory))),
   ),
+);
+
+it.effect("a wire snapshot skips stripped command blobs and preserves failure hints", () =>
+  withBlobDirectory((directory) => {
+    let reads = 0;
+    const counted = Layer.effect(
+      FileSystem.FileSystem,
+      Effect.map(FileSystem.FileSystem, (fs) => ({
+        ...fs,
+        readFile: (path: string) => {
+          if (path.endsWith(".blob")) reads++;
+          return fs.readFile(path);
+        },
+      })),
+    ).pipe(Layer.provide(NodeServices.layer));
+    return Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("thread:wire-blobs"), now);
+      const output = "x".repeat(65_536);
+      yield* sink.write({
+        events: [
+          threadCreated(thread, now),
+          ...Array.from({ length: 8 }, (_, i) =>
+            bodyEvent(thread.id, now, `command-${i}`, {
+              output: `${output}
+exit code: ${i}`,
+            }),
+          ),
+        ],
+      });
+      const options = { rowLimit: 16, forWire: true };
+      reads = 0;
+      const wire = yield* projections.getThreadSnapshotWindow(thread.id, options);
+      const wireReads = reads;
+      const full = yield* projections.getThreadSnapshotWindow(thread.id, { rowLimit: 16 });
+      assert.lengthOf(full.projection.turnItems, 8);
+      assert.equal(reads - wireReads, 8);
+      assert.deepEqual(
+        projectThreadProjectionForWire(wire.projection),
+        projectThreadProjectionForWire(full.projection),
+      );
+      assert.equal(wireReads, 0);
+    }).pipe(
+      Effect.provide(
+        layerTest.pipe(
+          Layer.provide(TurnBlobStore.layerAt(directory, {})),
+          Layer.provide(counted),
+          Layer.provide(NodeServices.layer),
+        ),
+      ),
+    );
+  }),
 );
 
 it.effect("a history page reads offloaded bodies back within its byte budget", () =>

@@ -75,6 +75,27 @@ const rectEquals = (left: BrowserSurfaceRect | null, right: BrowserSurfaceRect):
   left.width === right.width &&
   left.height === right.height;
 
+// A desktop webview can outlive its slot, including while it moves to the mini player.
+const hostedTabs = new Set<string>();
+
+function withoutSurface(state: BrowserSurfaceStoreState, tabId: string) {
+  const byTabId = { ...state.byTabId };
+  delete byTabId[tabId];
+  return { byTabId };
+}
+
+export function retainHostedSurface(tabId: string) {
+  hostedTabs.add(tabId);
+  return () => {
+    hostedTabs.delete(tabId);
+    useBrowserSurfaceStore.setState((state) =>
+      state.byTabId[tabId]?.owner === null && !state.activityByTabId[tabId]
+        ? withoutSurface(state, tabId)
+        : state,
+    );
+  };
+}
+
 export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) => ({
   activityByTabId: {},
   byTabId: {},
@@ -94,6 +115,9 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
         const activityByTabId = { ...state.activityByTabId };
         if (count <= 1) delete activityByTabId[tabId];
         else activityByTabId[tabId] = count - 1;
+        if (count <= 1 && state.byTabId[tabId]?.owner === null && !hostedTabs.has(tabId)) {
+          return { activityByTabId, ...withoutSurface(state, tabId) };
+        }
         return { activityByTabId };
       });
     };
@@ -143,6 +167,7 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
     set((state) => {
       const current = state.byTabId[tabId];
       if (!current) {
+        if (!hostedTabs.has(tabId) && !state.activityByTabId[tabId]) return state;
         return {
           byTabId: {
             ...state.byTabId,
@@ -192,6 +217,9 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
     set((state) => {
       const current = state.byTabId[tabId];
       if (current?.owner !== owner) return state;
+      if (!hostedTabs.has(tabId) && !state.activityByTabId[tabId]) {
+        return withoutSurface(state, tabId);
+      }
       return {
         byTabId: {
           ...state.byTabId,

@@ -12,6 +12,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 
+import * as DetachedCache from "../DetachedCache.ts";
 import * as ServerSourceControlHost from "./ServerSourceControlHost.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 
@@ -104,7 +105,7 @@ export const make = Effect.gen(function* () {
     kinds,
     get: Effect.fn("SourceControlDrivers.get")(function* (kind) {
       const driver = drivers.get(kind);
-      return driver === undefined ? null : yield* Cache.get(builds, driver);
+      return driver === undefined ? null : yield* DetachedCache.get(builds, driver);
     }),
     loaded: () => kinds.flatMap((kind) => loaded.get(kind) ?? []),
   });
