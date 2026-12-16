@@ -45,6 +45,7 @@ export const WorkspaceColumnMetricsContext = createContext<{
 } | null>(null);
 export const NativePrimaryColumnContext = createContext<{
   readonly presented: boolean;
+  readonly sidebarCompose?: boolean;
   readonly selectedThreadKey: string | null;
   readonly selectedPullRequestKey: string | null;
   readonly selectedIssueKey: string | null;

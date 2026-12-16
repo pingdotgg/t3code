@@ -36,8 +36,7 @@ function ChatsEmptyDetail() {
   const environments = useAtomValue(workspaceConnections.environmentsAtom);
   const posture = useIOSChromePosture();
   const duoDetailCompose = Platform.OS === "ios" && isDuoUnfoldedPosture(posture);
-  // Matches apps/mobile's WorkspaceEmptyDetail: the unfolded Duo keeps compose in its sidebar;
-  // iPad keeps the empty-state New thread action.
+  // The unfolded Duo has compose in the rail or the portrait tab dock.
   const showAction = Platform.OS !== "android" && !duoDetailCompose && environments.length > 0;
   return (
     <EmptyDetailFrame
@@ -116,6 +115,7 @@ function EmptyDetailFrame(props: {
 }) {
   const theme = useTheme();
   const split = useOptionalSplitView();
+  const posture = useIOSChromePosture();
   const insets = useSafeArea("left", "right");
   // An iOS overlay sidebar (350 pt on Duo portrait) leaves safeAreaInsets.left at 0; clear it so
   // the empty placeholder centers in the visible detail strip instead of clipping behind the edge.
@@ -133,7 +133,11 @@ function EmptyDetailFrame(props: {
       }}
       style={{ background: theme.screen }}
     >
-      {Platform.OS === "android" ? <NavigationBar title={{ text: props.headerTitle }} /> : null}
+      {Platform.OS === "android" ? (
+        <NavigationBar title={{ text: props.headerTitle }} />
+      ) : posture === "duo-unfolded-landscape" ? (
+        <NavigationBar railCompose />
+      ) : null}
       <View layout={{ maxWidth: 360, alignItems: "center", gap: 12 }}>
         <Icon name={props.icon} size={34} color={theme.iconMuted} />
         <Text

@@ -74,6 +74,7 @@ export interface InspectorPaneHandle {
 }
 
 export const SplitRoleContext = createContext<SplitRole | null>(null);
+export const DuoComposeContext = createContext<boolean | undefined>(undefined);
 export const SplitInspectorRegistryContext = createContext<SplitInspectorRegistry | null>(null);
 export const InspectorPaneContext = createContext<InspectorPaneHandle | null>(null);
 export const InspectorColumnSupportedContext = createContext<boolean>(false);

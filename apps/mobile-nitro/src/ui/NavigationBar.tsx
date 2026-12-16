@@ -5,12 +5,12 @@ import {
   type NavigationMenuItem,
 } from "app-t3uikit";
 import { msg } from "gt-i18n";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
 import { useMessages } from "../i18n/messages.ts";
-import { useInspectorPane } from "../navigation/splitView.ts";
+import { DuoComposeContext, useInspectorPane } from "../navigation/splitView.ts";
 import { useTheme } from "./theme.ts";
 
 interface NativeProps extends SharedViewProps {
@@ -248,6 +248,7 @@ export function NavigationBar(props: {
 }) {
   const { search, filters, actions, title, menu, menus } = props;
   const inspectorPane = useInspectorPane();
+  const duoCompose = useContext(DuoComposeContext);
   const m = useMessages();
   const theme = useTheme();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -396,7 +397,7 @@ export function NavigationBar(props: {
       {...(title?.subtitle === undefined ? {} : { leadingSubtitle: title.subtitle })}
       leadingTitleBrand={title?.brand ?? false}
       titleMenu={title?.menu === undefined ? [] : [...title.menu.items]}
-      railCompose={props.railCompose ?? false}
+      railCompose={duoCompose ?? props.railCompose ?? false}
       materialBackground={props.materialBackground ?? false}
       minimization={nativeMinimization}
       statusTitle={

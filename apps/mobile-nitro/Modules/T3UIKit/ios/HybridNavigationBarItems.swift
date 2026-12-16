@@ -745,10 +745,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     syncToolbarVisibility(for: controller)
   }
 
-  /// Places compose in this screen's bar where no sidebar or floating tab bar carries it:
-  /// - Duo folded: workspace tab roots' trailing bar (UIKit lifts it into the vertical rail); never on pushed screens.
-  /// - Duo unfolded landscape: full-width tab roots' trailing bar (Usage), which have no sidebar.
-  /// Split layouts keep compose in the sidebar (its tab bar or bottom toolbar), never in the detail column.
+  /// UIKit lifts trailing navigation items into the vertical rail on the Duo.
   private func applyCompose(
     _ item: UINavigationItem, controller: UIViewController,
     columnInfo: (split: UISplitViewController, column: SplitColumnKind)?,
@@ -761,7 +758,10 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
       && !inInspector
       && !isPresentedModal
       && isRootOfColumn
-      && (posture == "duo-folded" || (posture == "duo-unfolded-landscape" && columnInfo == nil))
+      && (posture == "duo-folded"
+        || (posture == "duo-unfolded-landscape"
+          && (columnInfo == nil
+            || (columnInfo?.column == .secondary && columnInfo?.split.isCollapsed == false))))
     let withoutRight = (item.rightBarButtonItems ?? []).filter { $0 !== composeButton }
     if wantsTrailingCompose, let action = WorkspaceComposeAction.action {
       let button =

@@ -156,6 +156,7 @@ export function V5StackHeader(props: {
   readonly canGoBack: boolean;
   /** Workspace split columns share the vertical bar with the workspace tab bar. */
   readonly column?: "primary" | "detail";
+  readonly compose?: { readonly label: string; readonly onPress: () => void } | null;
   /** UIKit morphs search items that share an identifier between bars as columns change. */
   readonly searchIdentifier?: string;
 }) {
@@ -242,6 +243,17 @@ export function V5StackHeader(props: {
       trailing.push({ type: "spacer", id: "toolbar-group", sizing: "fixed", width: 8 });
     trailing.push(...bottom);
     bottom.length = 0;
+  }
+  if (props.compose) {
+    if (trailing.length)
+      trailing.push({ type: "spacer", id: "compose-group", sizing: "fixed", width: 8 });
+    trailing.push({
+      type: "item",
+      id: "workspace-compose",
+      title: props.compose.label,
+      icon: { type: "sfSymbol", name: "square.and.pencil" },
+      onPress: props.compose.onPress,
+    });
   }
   // The vertical bar has no keyboard accessory row, so it carries its own dismiss. A regular-width
   // primary column draws a horizontal bar beside the detail column's vertical one. The first
