@@ -250,6 +250,14 @@ it.effect("Jev selects the transition, and only local Qwen writes the card", () 
     };
     const requests = ["Plan the menu"];
     const upstream = vi.fn<typeof fetch>();
+    for (const existing of [card, { ...card, paused: card.focus }]) {
+      const withoutJev = yield* evaluateThreadPurpose(target, existing, requests).pipe(
+        Effect.provide(config),
+        Effect.provideService(FetchHttpClient.Fetch, upstream),
+      );
+      expect(withoutJev).toBeNull();
+    }
+    expect(upstream).not.toHaveBeenCalled();
     const run = evaluateThreadPurpose(target, card, requests, jev).pipe(
       Effect.provide(config),
       Effect.provideService(FetchHttpClient.Fetch, upstream),
