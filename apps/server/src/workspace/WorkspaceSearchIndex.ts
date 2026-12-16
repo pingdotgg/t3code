@@ -25,6 +25,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import { ChildProcessSpawner } from "effect/process";
 
 import type {
   ProjectEntry,
@@ -1771,8 +1772,32 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     },
     passes: GitGrepPasses,
   ) {
-    const grep = ({ extraArgs, pathspecs }: GitGrepPass) =>
-      vcsProcess.run({
+    const grep = Effect.fnUntraced(function* ({ extraArgs, pathspecs }: GitGrepPass) {
+      // The process runner normally drains after truncation. A broad literal grep can
+      // produce many more MiB, none of which can change the retained prefix. Interrupt
+      // only this read-only search. On Windows terminating a child can invoke taskkill.
+      const capped = yield* Deferred.make<VcsProcess.VcsProcessOutput>();
+      const chunks: Uint8Array[] = [];
+      let bytes = 0;
+      const stopAtCap = !hostIsWindows && !options.regexMode;
+      const onStdoutChunk = (chunk: Uint8Array) => {
+        if (bytes > GIT_GREP_MAX_OUTPUT_BYTES) return;
+        chunks.push(chunk.subarray(0, GIT_GREP_MAX_OUTPUT_BYTES - bytes));
+        bytes += chunk.length;
+        if (bytes <= GIT_GREP_MAX_OUTPUT_BYTES) return;
+        Deferred.doneUnsafe(
+          capped,
+          Effect.succeed({
+            exitCode: ChildProcessSpawner.ExitCode(0),
+            stdout: Buffer.concat(chunks).toString("utf8"),
+            stdoutTruncated: true,
+            stderr: "",
+            stderrTruncated: false,
+          }),
+        );
+      };
+      const search = vcsProcess.run({
+        ...(stopAtCap ? { onStdoutChunk } : {}),
         operation: "WorkspaceSearchIndex.gitGrep",
         command: "git",
         args: [
@@ -1816,6 +1841,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         // Each git grep holds up to four files in memory, so the server runs four at a time.
         concurrency: { key: "WorkspaceSearchIndex.gitGrep", limit: 4 },
       });
+      return yield* stopAtCap ? Effect.raceFirst(search, Deferred.await(capped)) : search;
+    });
     return yield* Effect.gen(function* () {
       const main = yield* grep(passes.main);
       // A truncated first pass ends mid-record, so nothing can follow it.
