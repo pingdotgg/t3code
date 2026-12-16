@@ -187,7 +187,7 @@ function updateLogin(account: Account, report: UsageReport) {
     // observation samples for the previous login.
     for (const [id, launch] of account.launches) {
       if (launch.acceptedAt !== undefined) account.launches.delete(id);
-      else launch.previousLogin = true;
+      else launch.phase = "stale";
     }
     delete account.quota;
     account.modelResets.clear();
@@ -252,7 +252,7 @@ interface Account {
   readonly pending: Map<ThreadId, Set<Job>>;
   readonly launches: Map<
     RunAttemptId,
-    { launchedAt: number; acceptedAt?: number; previousLogin?: boolean }
+    { launchedAt: number; acceptedAt?: number; phase: "granted" | "starting" | "stale" }
   >;
 }
 
@@ -278,10 +278,15 @@ function enqueue(parent: ThreadId, job: Job) {
 }
 
 function recentLaunches(account: Account) {
-  return account.launches.values().reduce((n, launch) => (launch.previousLogin ? n : n + 1), 0);
+  return account.launches.values().reduce((n, launch) => (launch.phase === "stale" ? n : n + 1), 0);
 }
 
 function limit(account: Account, now: number, until = now) {
+  // A grant still waiting for its workspace must requeue. It occupies a
+  // worker but cannot consume the account's recovery allowance.
+  for (const launch of account.launches.values()) {
+    if (launch.phase === "granted") launch.phase = "stale";
+  }
   account.pressure = transition(account.pressure, now, {
     type: "limited",
     until,
@@ -596,12 +601,12 @@ const make = Effect.gen(function* () {
     let occupied = 0;
     const starting = new Map<Account, number>();
     for (const account of accounts.values()) {
-      for (const [id, { launchedAt, acceptedAt, previousLogin }] of account.launches) {
+      for (const [id, { launchedAt, acceptedAt, phase }] of account.launches) {
         const until = (acceptedAt ?? launchedAt) + OBSERVATION_MS;
         if (until > now) deadline = Math.min(deadline, until);
         if (acceptedAt === undefined) {
           if (until > now) occupied++;
-          if (previousLogin) continue;
+          if (phase === "stale") continue;
           starting.set(account, (starting.get(account) ?? 0) + 1);
         } else if (until <= now) {
           account.launches.delete(id);
@@ -661,7 +666,7 @@ const make = Effect.gen(function* () {
       accounts.set(key, account);
       occupied++;
       starting.set(account, local + 1);
-      launches.set(job.attemptId, { launchedAt: now });
+      launches.set(job.attemptId, { launchedAt: now, phase: "granted" });
       deadline = Math.min(deadline, now + OBSERVATION_MS);
       account.pressure = transition(pressure, now, { type: "launch" });
       yield* Deferred.succeed(job.ready, undefined);
@@ -708,17 +713,16 @@ const make = Effect.gen(function* () {
           const { account } = job;
           if (accounts.get(launchKey(current.key, model)) !== account) return false;
           if (current.provider) updateLogin(account, current.provider);
-          // A grant issued before a cooldown must rejoin the recovery queue
-          // even if the workspace lease outlasted the deadline.
           const launch = account.launches.get(attemptId);
-          return (
-            launch !== undefined &&
-            !launch.previousLogin &&
-            (account.pressure.phase === "healthy" ||
-              launch.launchedAt >= account.pressure.blockedUntil) &&
-            !account.quota?.reset &&
-            !modelBlocked(account, model)
-          );
+          if (
+            !launch ||
+            launch.phase === "stale" ||
+            account.quota?.reset ||
+            modelBlocked(account, model)
+          )
+            return false;
+          launch.phase = "starting";
+          return true;
         });
       },
     ),
@@ -726,7 +730,7 @@ const make = Effect.gen(function* () {
       for (const account of accounts.values()) {
         const launch = account.launches.get(attemptId);
         if (!launch || launch.acceptedAt !== undefined) continue;
-        if (launch.previousLogin) account.launches.delete(attemptId);
+        if (launch.phase === "stale") account.launches.delete(attemptId);
         else launch.acceptedAt = yield* Clock.currentTimeMillis;
         return yield* signal;
       }
@@ -813,7 +817,7 @@ const make = Effect.gen(function* () {
         const launch = account.launches.get(attemptId);
         if (!launch) continue;
         account.launches.delete(attemptId);
-        if (succeeded && !launch.previousLogin)
+        if (succeeded && launch.phase !== "stale")
           account.pressure = transition(account.pressure, yield* Clock.currentTimeMillis, {
             type: "success",
             launchedAt: launch.launchedAt,
