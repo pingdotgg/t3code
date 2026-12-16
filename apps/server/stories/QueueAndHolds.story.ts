@@ -212,6 +212,25 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
+  it.effect(
+    "Send now steers the active provider even when the message names another provider",
+    () => {
+      const story = Story.make({
+        name: "queue-steer-provider",
+        defaultModel: codexModel,
+        providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
+      });
+      const t1 = Thread.ref("queued-steer");
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(Thread.queue(t1, "follow up", { modelSelection: claudeModel })),
+        Story.when(Thread.promoteQueued(t1)),
+        Story.call(story.providers.codex.steerTurn, { threadId: t1, text: "follow up" }),
+        Story.succeed(story.providers.codex.steerTurn),
+      );
+    },
+  );
+
   it.effect("places held queued messages after a continuation that started first", () => {
     const story = Story.make({ name: "queue-continuation-order" });
     const t1 = Thread.ref("continuation-order");
