@@ -22,6 +22,7 @@ import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSour
 import * as GitHubClient from "../shared/definition.ts";
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
+import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 
 type Reply = { readonly status?: number; readonly body: unknown };
@@ -124,8 +125,8 @@ function harness(options: {
         ),
       }),
     ),
-    Layer.provide(FileSystem.layerNoop({})),
-    Layer.provide(Layer.succeed(HttpClient.HttpClient, http)),
+    Layer.provideMerge(FileSystem.layerNoop({})),
+    Layer.provideMerge(Layer.succeed(HttpClient.HttpClient, http)),
   );
   return { layer, requests };
 }
@@ -498,4 +499,85 @@ describe("GitHubAppAccess", () => {
       expect(yield* tokenFor("someone/else")).toBe("gh-token");
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect(
+    "uses the personal credential for revalidated stack and workflow reads on uncovered repos",
+    () => {
+      const { layer, requests } = harness({
+        signIns: { "github.com": session() },
+        handle: (sent) => {
+          if (sent.path.startsWith("/user/installations")) return installedOn(sent);
+          if (sent.path === "/repos/someone/private/stacks") {
+            return sent.token === "gh-token"
+              ? {
+                  body: [
+                    {
+                      number: 4,
+                      url: "https://api.github.com/repos/someone/private/stacks/4",
+                      base: { ref: "main" },
+                      pull_requests: [
+                        { number: 9, head: { ref: "feat/nine" }, state: "open", merged_at: null },
+                      ],
+                    },
+                  ],
+                }
+              : { status: 404, body: { message: "Not Found" } };
+          }
+          if (sent.path === "/repos/someone/private/actions/runs") {
+            return sent.token === "gh-token"
+              ? {
+                  body: {
+                    workflow_runs: [
+                      {
+                        id: 1,
+                        name: "CI",
+                        status: "in_progress",
+                        conclusion: null,
+                        html_url: "https://github.com/someone/private/actions/runs/1",
+                      },
+                    ],
+                  },
+                }
+              : { status: 404, body: { message: "Not Found" } };
+          }
+          if (sent.path === "/repos/pingdotgg/t3code/actions/runs") {
+            return { body: { workflow_runs: [] } };
+          }
+          return { status: 404, body: {} };
+        },
+      });
+      return Effect.gen(function* () {
+        const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const stack = yield* api.getPullRequestStack({
+          cwd: "/w",
+          host: "github.com",
+          repository: "someone/private",
+          number: 9,
+        });
+        const runs = yield* api.listUnfinishedWorkflowRuns({
+          cwd: "/w",
+          host: "github.com",
+          repository: "someone/private",
+          headSha: "abc1234",
+        });
+        yield* api.listUnfinishedWorkflowRuns({
+          cwd: "/w",
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          headSha: "def5678",
+        });
+        expect(stack?.number).toBe(4);
+        expect(runs).toHaveLength(1);
+        expect(
+          requests
+            .filter((sent) => sent.path.startsWith("/repos/"))
+            .map((sent) => [sent.path, sent.token]),
+        ).toEqual([
+          ["/repos/someone/private/stacks", "gh-token"],
+          ["/repos/someone/private/actions/runs", "gh-token"],
+          ["/repos/pingdotgg/t3code/actions/runs", "ghu_current"],
+        ]);
+      }).pipe(Effect.provide(GitHubPullRequestApi.layer.pipe(Layer.provide(layer))));
+    },
+  );
 });
