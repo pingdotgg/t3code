@@ -36,6 +36,7 @@ export function TeamRelayThreadDrawer({
   onPost,
   onShowSource,
   onClose,
+  onInvite,
 }: {
   readonly drafts: RelayDrafts;
   readonly environmentId: EnvironmentId;
@@ -54,6 +55,8 @@ export function TeamRelayThreadDrawer({
   /** Scrolls the channel to the thread's first message; undefined when it isn't loaded there. */
   readonly onShowSource: (() => void) | undefined;
   readonly onClose: () => void;
+  /** Opens the thread invite form for a reply here. */
+  readonly onInvite?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const [alsoToChannel, setAlsoToChannel] = useState(false);
@@ -173,6 +176,7 @@ export function TeamRelayThreadDrawer({
                 return ok;
               }}
               onEscape={onClose}
+              invite={onInvite ? { onInvite } : undefined}
               footer={
                 <label className="flex min-w-0 cursor-pointer items-center gap-1.5 hover:text-foreground">
                   <Checkbox

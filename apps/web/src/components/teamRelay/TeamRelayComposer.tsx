@@ -30,6 +30,7 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Toggle } from "../ui/toggle";
 import {
   applyMention,
@@ -100,6 +101,7 @@ export function TeamRelayComposer({
   onEditLast,
   onEscape,
   onTyping,
+  invite,
 }: {
   readonly environmentId: EnvironmentId;
   readonly overview: TeamRelayChatOverview;
@@ -128,6 +130,8 @@ export function TeamRelayComposer({
   readonly onEscape?: (() => void) | undefined;
   /** Called on each edit that leaves text; the caller throttles what it sends. */
   readonly onTyping?: (() => void) | undefined;
+  /** "Invite to TruHub thread…" in the + menu; `disabled` says why it can't be used here. */
+  readonly invite?: { readonly onInvite: () => void; readonly disabled?: string } | undefined;
 }) {
   const gt = useGT();
   const listId = useId();
@@ -530,7 +534,7 @@ export function TeamRelayComposer({
                 }}
               />
               <div className="flex items-center gap-0.5 px-1.5 pb-1.5">
-                {allowAttachments && groupId !== null ? (
+                {(allowAttachments && groupId !== null) || invite ? (
                   <>
                     <input
                       ref={fileInput}
@@ -543,21 +547,61 @@ export function TeamRelayComposer({
                         void upload(files);
                       }}
                     />
-                    <ComposerTool
-                      label={gt`Attach files (up to ${{ size: MAX_UPLOAD_MB }} MB each)`}
-                      render={
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="ghost-muted"
-                          aria-label={gt`Attach files (up to ${{ size: MAX_UPLOAD_MB }} MB each)`}
-                          disabled={uploading}
-                          onClick={() => fileInput.current?.click()}
-                        />
-                      }
-                    >
-                      <PlusIcon className={COMPOSER_ICON} />
-                    </ComposerTool>
+                    {invite ? (
+                      <Menu>
+                        <MenuTrigger
+                          render={
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost-muted"
+                              aria-label={gt`Add files or a TruHub thread`}
+                            />
+                          }
+                        >
+                          <PlusIcon className={COMPOSER_ICON} />
+                        </MenuTrigger>
+                        <MenuPopup align="start" side="top">
+                          {allowAttachments && groupId !== null ? (
+                            <MenuItem
+                              disabled={uploading}
+                              onClick={() => fileInput.current?.click()}
+                            >
+                              {gt`Attach files (up to ${{ size: MAX_UPLOAD_MB }} MB each)`}
+                            </MenuItem>
+                          ) : null}
+                          <MenuItem
+                            disabled={invite.disabled !== undefined}
+                            onClick={invite.onInvite}
+                          >
+                            <span className="grid">
+                              <T>Invite to TruHub thread…</T>
+                              {invite.disabled ? (
+                                <span className="text-muted-foreground text-xs">
+                                  {invite.disabled}
+                                </span>
+                              ) : null}
+                            </span>
+                          </MenuItem>
+                        </MenuPopup>
+                      </Menu>
+                    ) : (
+                      <ComposerTool
+                        label={gt`Attach files (up to ${{ size: MAX_UPLOAD_MB }} MB each)`}
+                        render={
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost-muted"
+                            aria-label={gt`Attach files (up to ${{ size: MAX_UPLOAD_MB }} MB each)`}
+                            disabled={uploading}
+                            onClick={() => fileInput.current?.click()}
+                          />
+                        }
+                      >
+                        <PlusIcon className={COMPOSER_ICON} />
+                      </ComposerTool>
+                    )}
                     <ComposerToolDivider />
                   </>
                 ) : null}
