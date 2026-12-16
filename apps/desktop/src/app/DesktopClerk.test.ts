@@ -68,6 +68,7 @@ const layerDesktopClerk = (
     openSystemSettings: () => Effect.succeed(false),
     copyText: () => Effect.void,
     showItemInFolder: () => Effect.void,
+    openPath: () => Effect.void,
   },
   listeners = new Map<string, (...args: unknown[]) => void>(),
   stateDir = clerkStateDir,
@@ -497,6 +498,7 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
         openSystemSettings: () => Effect.succeed(false),
         copyText: () => Effect.void,
         showItemInFolder: () => Effect.void,
+        openPath: () => Effect.void,
       });
       const listeners = new Map<string, (...args: unknown[]) => void>();
       const electronApp = {

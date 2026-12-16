@@ -80,6 +80,7 @@ export class ElectronShell extends Context.Service<
     readonly openSystemSettings: (pane: SystemSettingsPane) => Effect.Effect<boolean>;
     readonly copyText: (text: string) => Effect.Effect<void>;
     readonly showItemInFolder: (path: string) => Effect.Effect<void>;
+    readonly openPath: (path: string) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/electron/ElectronShell") {}
 
@@ -110,6 +111,9 @@ export const make = ElectronShell.of({
   }),
   showItemInFolder: Effect.fn("ElectronShell.showItemInFolder")(function (path) {
     return Effect.sync(() => Electron.shell.showItemInFolder(path));
+  }),
+  openPath: Effect.fn("ElectronShell.openPath")(function (path) {
+    return Effect.promise(() => Electron.shell.openPath(path).catch(() => undefined));
   }),
 });
 

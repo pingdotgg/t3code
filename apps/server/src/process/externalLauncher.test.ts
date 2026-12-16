@@ -71,6 +71,7 @@ const layerTest = (input: {
   readonly spawnResult?: (command: ChildProcess.StandardCommand) => MockSpawnResult | undefined;
   readonly existingPaths?: ReadonlyArray<string>;
   readonly revealInDesktopApp?: (path: string) => boolean;
+  readonly openInDesktopApp?: (path: string) => boolean;
   readonly openFolder?: (path: string) => WindowsShellOpen.WindowsFolderOpenResult;
 }) => {
   const layerSpawner = Layer.succeed(
@@ -99,9 +100,11 @@ const layerTest = (input: {
           NodeServices.layer,
           layerSpawner,
           input.path ? Layer.succeed(Path.Path, input.path) : Layer.empty,
-          input.revealInDesktopApp
+          input.revealInDesktopApp || input.openInDesktopApp
             ? DesktopTelemetryReceiver.layerTest({
-                revealItemInFolder: (path) => Effect.sync(() => input.revealInDesktopApp!(path)),
+                revealItemInFolder: (path) =>
+                  Effect.sync(() => input.revealInDesktopApp?.(path) ?? false),
+                openPath: (path) => Effect.sync(() => input.openInDesktopApp?.(path) ?? false),
               })
             : Layer.empty,
           input.openFolder
@@ -655,6 +658,36 @@ it.live.skipIf(!windowsHost)("opens Windows folders through the default shell ha
       output.trim(),
       "C:\\workspace [draft]\\author's ‘left’ ‚low‛ $media\\’; Write-Output injected; #",
     );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("opens Windows folders through the desktop app that hosts the server", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-editors-" });
+    yield* fileSystem.writeFileString(path.join(binDir, "explorer.EXE"), "");
+    const spawned: ChildProcess.StandardCommand[] = [];
+    const desktopOpens: string[] = [];
+    yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      yield* launcher.launchEditor({ editor: "file-manager", cwd: "C:/Users/t3/my project" });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "win32",
+          env: { PATH: binDir, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+          existingPaths: ["C:/Users/t3/my project"],
+          onSpawn: (command) => spawned.push(command),
+          openInDesktopApp: (path) => {
+            desktopOpens.push(path);
+            return true;
+          },
+        }),
+      ),
+    );
+    assert.deepEqual(desktopOpens, ["C:\\Users\\t3\\my project"]);
+    assert.deepEqual(spawned, []);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

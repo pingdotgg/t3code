@@ -563,9 +563,17 @@ export const DesktopTelemetryRevealItemInFolder = Schema.Struct({
   path: Schema.NonEmptyString,
 });
 
+/** Opens the path from the desktop app: Windows lets only the foreground app raise Explorer. */
+export const DesktopTelemetryOpenPath = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("openPath"),
+  path: Schema.NonEmptyString,
+});
+
 export const DesktopTelemetryControlMessage = Schema.Union([
   DesktopTelemetryServerReady,
   DesktopTelemetryRevealItemInFolder,
+  DesktopTelemetryOpenPath,
   DesktopTelemetrySetDiagnosticsDemand,
   DesktopTelemetrySetHostPowerIntervals,
   DesktopTelemetryRequestDesktopUpdate,
