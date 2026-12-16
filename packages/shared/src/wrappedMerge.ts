@@ -242,6 +242,7 @@ export function mergeWrappedSummaries(
   let peakConcurrentAt: string | null = null;
   let medianPromptMinute: number | null = null;
   let medianSourceRuns = -1;
+  let medianSources = 0;
   let firstThreadAt: string | null = null;
   let lastActivityAt: string | null = null;
   let deepestThread: WrappedSummary["orchestration"]["deepestThread"] = null;
@@ -349,6 +350,7 @@ export function mergeWrappedSummaries(
       peakConcurrentSubagents = o.peakConcurrentSubagents ?? 0;
       peakConcurrentAt = o.peakConcurrentAt ?? null;
     }
+    if (o.medianPromptMinute != null) medianSources += 1;
     if (o.medianPromptMinute != null && o.totalRuns > medianSourceRuns) {
       medianPromptMinute = o.medianPromptMinute;
       medianSourceRuns = o.totalRuns;
@@ -420,6 +422,22 @@ export function mergeWrappedSummaries(
     maxSqliteMs = Math.max(maxSqliteMs, summary.timingsMs.sqliteMs);
     maxUsageMs = Math.max(maxUsageMs, summary.timingsMs.usageMs);
     maxTotalMs = Math.max(maxTotalMs, summary.timingsMs.totalMs);
+  }
+
+  // One machine's median is exact. Machines only share an hourly histogram, so across several the
+  // median is read from that, placed inside its hour by how far into the hour's runs it falls.
+  if (medianSources > 1) {
+    const hourlyTotal = hourlyRuns.reduce((sum, count) => sum + count, 0);
+    const target = Math.floor(hourlyTotal / 2);
+    let seen = 0;
+    for (let hour = 0; hour < 24 && hourlyTotal > 0; hour += 1) {
+      const count = hourlyRuns[hour] ?? 0;
+      if (seen + count > target) {
+        medianPromptMinute = hour * 60 + Math.min(59, Math.floor(((target - seen) / count) * 60));
+        break;
+      }
+      seen += count;
+    }
   }
 
   // Merge usage sorted by scan completeness so a complete scan claims shared sources before a partial one.
