@@ -941,8 +941,6 @@ describe("AntigravityAdapter profile MCP wait", () => {
       const log: Array<string> = [];
       const firstArrived = yield* Deferred.make<void>();
       const finishFirst = yield* Deferred.make<void>();
-      const secondSent = yield* Deferred.make<void>();
-      const answerSecond = yield* Deferred.make<void>();
       let emit: Parameters<
         AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]
       >[0] = () => Effect.void;
@@ -961,10 +959,6 @@ describe("AntigravityAdapter profile MCP wait", () => {
             log.push(text);
             if (options?.dispatched) yield* Deferred.succeed(options.dispatched, undefined);
             if (text === "A") yield* Deferred.await(finishFirst);
-            if (text === "B") {
-              yield* Deferred.succeed(secondSent, undefined);
-              yield* Deferred.await(answerSecond);
-            }
             return END_TURN;
           }),
         cancel: Effect.void,
@@ -998,36 +992,16 @@ describe("AntigravityAdapter profile MCP wait", () => {
         { startImmediately: true },
       );
       yield* TestClock.adjust("1 second");
-      const activity = (entry: string) =>
-        Effect.sync(() => log.push(entry)).pipe(
-          Effect.andThen(
-            emit({
-              sessionId: SESSION_ID,
-              update: {
-                sessionUpdate: "agent_thought_chunk",
-                content: { type: "text", text: "..." },
-              },
-            }),
-          ),
-        );
-      yield* activity("agy works on A");
-      yield* Deferred.await(secondSent);
-
-      // A's later output says nothing about B, so a second steer still waits for agy's reply to B.
-      const third = yield* Effect.forkChild(
-        runtime.prompt({ prompt: [{ type: "text", text: "C" }] }),
-        { startImmediately: true },
-      );
-      yield* Effect.forkChild(Effect.andThen(Effect.sleep("1 second"), activity("more of A")));
-      yield* TestClock.adjust("1 second");
-      log.push("agy answers B");
-      yield* Deferred.succeed(answerSecond, undefined);
+      log.push("agy works on A");
+      yield* emit({
+        sessionId: SESSION_ID,
+        update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "..." } },
+      });
       yield* Fiber.join(steer);
-      yield* Fiber.join(third);
       yield* Deferred.succeed(finishFirst, undefined);
       yield* Fiber.join(first);
 
-      assert.deepEqual(log, ["A", "agy works on A", "B", "more of A", "agy answers B", "C"]);
+      assert.deepEqual(log, ["A", "agy works on A", "B"]);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
   it.effect("drops a steer still waiting for its turn when Stop comes", () =>
@@ -3278,6 +3252,7 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       Effect.gen(function* () {
         const profile = yield* makeAgyProfile("t3-agy-detach-");
         const turn2UsageSent = yield* Deferred.make<void>();
+        const turn3UsageSent = yield* Deferred.make<void>();
         const agy = yield* openRunningCommand(
           { WaitMsBeforeAsync: 10000 },
           {
@@ -3285,8 +3260,15 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
             agentVersion: "1.5.29",
             holdsFirstPrompt: true,
             skipInitialUsage: true,
-            onFollowUpPrompt: ({ send }) =>
+            onFollowUpPrompt: ({ attempt, send }) =>
               Effect.gen(function* () {
+                if (attempt === 2) {
+                  yield* send(u.msg("Next message answered."));
+                  yield* profile.writePlannerStep(2, { status: 3 });
+                  yield* send(AGY_USAGE);
+                  yield* Deferred.succeed(turn3UsageSent, undefined);
+                  return END_TURN;
+                }
                 yield* send(u.msg("Queued check-in answered."));
                 yield* profile.writePlannerStep(1, { status: 3 });
                 yield* send(AGY_USAGE);
@@ -3352,6 +3334,13 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           pendingTask,
         );
 
+        // regression: #57798 the next message must not wait for turn 2's still open RPC
+        const turn3 = yield* agy.thread.startTurn("turn 3");
+        yield* Deferred.await(turn3UsageSent);
+        assert.lengthOf(agy.prompts, 3);
+        yield* TestClock.adjust("10 seconds");
+        assert.equal((yield* turn3.awaitTerminal()).status, "completed");
+
         yield* agy.send(u.cmdDone(agy.command));
         const completedCmd = yield* agy.harness.awaitEventOf(
           "turn_item.updated",
@@ -3362,13 +3351,13 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         assert.equal(completedCmd.turnItem.id, origCmd!.id);
         assert.lengthOf(agy.offers, 1);
         yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
-        const turn3 = yield* agy.thread.startTurn("wake", agy.continuation);
+        const wake = yield* agy.thread.startTurn("wake", agy.continuation);
         yield* TestClock.adjust("8 seconds");
         yield* agy.send(u.msg("Background fetch succeeded."));
         yield* agy.send(AGY_USAGE);
         yield* TestClock.adjust("3 seconds");
-        assert.equal((yield* turn3.awaitTerminal()).status, "completed");
-        assert.include(agy.harness.assistantText(turn3), "Background fetch succeeded.");
+        assert.equal((yield* wake.awaitTerminal()).status, "completed");
+        assert.include(agy.harness.assistantText(wake), "Background fetch succeeded.");
         assert.deepEqual(
           agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
             .pendingBackgroundTasks,

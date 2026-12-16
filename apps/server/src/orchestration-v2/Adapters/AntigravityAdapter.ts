@@ -195,8 +195,8 @@ export function makeAntigravityAcpAdapterFlavor(
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
       const startOrder = yield* Semaphore.make(1);
-      let promptActivity: Deferred.Deferred<void> | undefined;
-      let openPrompts = 0;
+      let startupActivity: Deferred.Deferred<void> | undefined;
+      let startupDone = false;
       let cancels = 0;
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
       return {
@@ -226,11 +226,11 @@ export function makeAntigravityAcpAdapterFlavor(
           payload: Parameters<typeof runtime.prompt>[0],
           promptOptions?: Parameters<typeof runtime.prompt>[1],
         ) {
-          if (profileDirectory === undefined || profileMcpLogFile === undefined) {
+          if (startupDone || profileDirectory === undefined || profileMcpLogFile === undefined) {
             reads.reset();
             return yield* runtime.prompt(payload, promptOptions);
           }
-          // A steer sent during the readiness wait must reach agy after the prompt it follows.
+          // A steer sent while the first prompt starts up must reach agy after that prompt.
           const dispatched = promptOptions?.dispatched ?? (yield* Deferred.make<void>());
           const cancelsBefore = cancels;
           const sending = yield* startOrder.withPermit(
@@ -261,22 +261,21 @@ export function makeAntigravityAcpAdapterFlavor(
                 profileMcpChecked = true;
               }
               reads.reset();
-              const started = yield* Deferred.make<void>();
-              // Updates cannot be told apart by prompt, so only a prompt sent alone counts them.
-              promptActivity = openPrompts === 0 ? started : undefined;
-              openPrompts += 1;
+              const first = startupDone ? undefined : yield* Deferred.make<void>();
+              startupActivity = first;
               const sending = yield* runtime
                 .prompt(payload, { ...promptOptions, dispatched })
-                .pipe(
-                  Effect.ensuring(Effect.sync(() => void (openPrompts -= 1))),
-                  Effect.forkChild({ startImmediately: true }),
-                );
-              // agy takes concurrent prompts in any order, so the next one waits until agy works on
-              // this one: its first activity, or agy's reply to a prompt sent behind another.
+                .pipe(Effect.forkChild({ startImmediately: true }));
+              // agy takes concurrent prompts in any order, so a steer behind the first prompt
+              // waits until agy works on it. Later prompts bypass the gate entirely.
               yield* Effect.raceFirst(
-                Deferred.await(dispatched).pipe(Effect.andThen(Deferred.await(started))),
+                Deferred.await(dispatched).pipe(
+                  Effect.andThen(first === undefined ? Effect.void : Deferred.await(first)),
+                ),
                 Fiber.await(sending),
               );
+              startupActivity = undefined;
+              startupDone = true;
               return sending;
             }),
           );
@@ -293,9 +292,9 @@ export function makeAntigravityAcpAdapterFlavor(
           projectUpdate = handler;
           return runtime.handleSessionUpdate((notification) => {
             const started =
-              promptActivity !== undefined &&
+              startupActivity !== undefined &&
               ANTIGRAVITY_PROMPT_ACTIVITY.has(notification.update.sessionUpdate)
-                ? Deferred.succeed(promptActivity, undefined)
+                ? Deferred.succeed(startupActivity, undefined)
                 : Effect.void;
             const update = plans(reads.repair(notification));
             return started.pipe(
