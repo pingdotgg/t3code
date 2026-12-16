@@ -404,54 +404,26 @@ function tileModel(k: Kit, R: Rect, model: WrappedStoryModel) {
   }
 }
 
-/* 01 · Cover: the mark standing on the cobalt horizon. */
-function tileBrand(k: Kit, R: Rect, model: WrappedStoryModel) {
-  const { o, port } = k;
-  const { x, y, w, h } = R;
-  const era = eraLinesFor(model.era, model.year);
-  block(k, R, INK, "rgba(129,140,248,0.42)");
-  const mh = port ? 64 : 62;
-  const mw = (mh * T3_BOX.w) / T3_BOX.h;
-  const nameDrop = mh + (port ? 48 : 44);
-  const yearDrop = nameDrop + (port ? 38 : 32);
-  const badgeS = fit(era.badge, port ? 21 : 15, 600, true, 0.16, w - 40);
-  const badgeBase = y + h - PAD;
-  /* The badge stands on the bottom line; the mark and its two lines sit midway in what is left. */
-  const badgeTop = badgeBase - inkBounds(era.badge, badgeS, 600, true).ascent;
-  const top = y + (badgeTop - y - yearDrop) / 2;
-  o.push({ k: "mark", x: x + w / 2 - mw / 2, y: top, scale: mh / T3_BOX.h, fill: "#FFFFFF" });
-  o.push(
-    text(x + w / 2, top + nameDrop, "T3 Code", port ? 37 : 30, 600, "#FFFFFF", {
-      anchor: "middle",
-      track: -0.028,
-    }),
-  );
-  o.push(
-    text(x + w / 2, top + yearDrop, `Wrapped ${model.year}`, port ? 30 : 24, 500, white(0.68), {
-      anchor: "middle",
-      track: -0.018,
-    }),
-  );
-  o.push(
-    text(x + w / 2, badgeBase, era.badge, badgeS, 600, white(0.6), {
-      mono: true,
-      anchor: "middle",
-      track: 0.16,
-    }),
-  );
+interface TimeLockup {
+  readonly hero: string;
+  readonly heroS: number;
+  readonly detail: string;
+  readonly detailS: number;
+  readonly detailInk: InkBounds;
+  readonly stops: number;
+  /* The hero's ink top, its baseline and the detail line's baseline. */
+  readonly top: number;
+  readonly heroBase: number;
+  readonly detailBase: number;
 }
 
-/* 05 · Agent time. */
-function tileTime(k: Kit, R: Rect, model: WrappedStoryModel) {
-  const { o, port, light } = k;
-  const { x, y, w, h } = R;
-  const iw = w - PAD * 2;
-  const heroInfo = formatHoursHero(model.activeAgentSeconds);
+/* The agent-time lockup, centred in its tile. The brand tile beside it stands on the same lines. */
+function timeLockup(port: boolean, R: Rect, model: WrappedStoryModel): TimeLockup {
+  const iw = R.w - PAD * 2;
+  const hero = formatHoursHero(model.activeAgentSeconds).text;
   const solo = deriveSoloShare(model.longestTurnSeconds);
   const stops = Math.max(0, model.interruptedRuns);
-
-  block(k, R, OBSIDIAN, light ? undefined : white(0.08));
-  const heroS = fit(heroInfo.text, port ? 132 : 148, 700, false, -0.06, iw);
+  const heroS = fit(hero, port ? 132 : 148, 700, false, -0.06, iw);
   const detail =
     stops > 0
       ? `${solo.durationStr} solo · ${stops.toLocaleString("en-US")}×`
@@ -465,22 +437,111 @@ function tileTime(k: Kit, R: Rect, model: WrappedStoryModel) {
     stops > 0 ? iw - (port ? 36 : 32) : iw,
   );
   const detailInk = inkBounds(detail, detailS, 600, false);
-  const bases = stack([inkBounds(heroInfo.text, heroS, 700, false), detailInk], [port ? 28 : 26]);
-  const top = y + (h - (bases[1] ?? 0)) / 2;
-  const detailY = top + (bases[1] ?? 0);
-  flush(o, x + PAD, top + (bases[0] ?? 0), heroInfo.text, heroS, 700, "#FFFFFF", {
-    track: -0.06,
-  });
-  const detailX = flush(o, x + PAD, detailY, detail, detailS, 600, white(0.82), {
+  const bases = stack([inkBounds(hero, heroS, 700, false), detailInk], [port ? 28 : 26]);
+  const top = R.y + (R.h - (bases[1] ?? 0)) / 2;
+  return {
+    hero,
+    heroS,
+    detail,
+    detailS,
+    detailInk,
+    stops,
+    top,
+    heroBase: top + (bases[0] ?? 0),
+    detailBase: top + (bases[1] ?? 0),
+  };
+}
+
+/* 01 · Cover: the mark as this tile's hero, set like the figures around it. */
+function tileBrand(k: Kit, R: Rect, model: WrappedStoryModel) {
+  const { o, port } = k;
+  const { x, w } = R;
+  const era = eraLinesFor(model.era, model.year);
+  block(k, R, INK, "rgba(129,140,248,0.42)");
+
+  /* The mark is as tall as the agent-time figure beside it and stands on its baseline; the
+     wordline shares that tile's second baseline. */
+  const lines = timeLockup(port, R, model);
+  const mh = lines.heroBase - lines.top;
+  const mw = (mh * T3_BOX.w) / T3_BOX.h;
+  o.push({ k: "mark", x: x + PAD, y: lines.top, scale: mh / T3_BOX.h, fill: "#FFFFFF" });
+
+  const name = "Code Wrapped";
+  const year = String(model.year);
+  const iw = w - PAD * 2;
+  const lineS = fit(`${name} ${year}`, port ? 32 : 28, 600, false, -0.015, iw);
+  const nameX = flush(o, x + PAD, lines.detailBase, name, lineS, 600, white(0.82), {
     track: -0.015,
   });
-  if (stops > 0) {
+  o.push(
+    text(
+      nameX + measure(`${name} `, lineS, 600, false, -0.015),
+      lines.detailBase,
+      year,
+      lineS,
+      600,
+      "#818CF8",
+      { track: -0.015 },
+    ),
+  );
+
+  /* The era tag sits in the corner beside the mark, its caps on the mark's top line. Where the
+     tile is too narrow for it on one line, it breaks before its last word and keeps its size. */
+  const room = iw - mw - 20;
+  const nominal = port ? 21 : 15;
+  const cut = era.badge.lastIndexOf(" ");
+  const tag =
+    cut < 0 || measure(era.badge, nominal, 600, true, 0.16) <= room
+      ? [era.badge]
+      : [era.badge.slice(0, cut), era.badge.slice(cut + 1)];
+  const tagS = Math.min(...tag.map((line) => fit(line, nominal, 600, true, 0.16, room)));
+  const tagTop = lines.top + inkBounds(era.badge, tagS, 600, true).ascent;
+  tag.forEach((line, i) => {
+    o.push(
+      text(
+        x + w - PAD + tagS * 0.16,
+        tagTop + i * Math.round(tagS * 1.5),
+        line,
+        tagS,
+        600,
+        white(0.6),
+        {
+          mono: true,
+          anchor: "end",
+          track: 0.16,
+        },
+      ),
+    );
+  });
+}
+
+/* 05 · Agent time. */
+function tileTime(k: Kit, R: Rect, model: WrappedStoryModel) {
+  const { o, port, light } = k;
+  const { x } = R;
+  const lines = timeLockup(port, R, model);
+
+  block(k, R, OBSIDIAN, light ? undefined : white(0.08));
+  flush(o, x + PAD, lines.heroBase, lines.hero, lines.heroS, 700, "#FFFFFF", { track: -0.06 });
+  const detailX = flush(
+    o,
+    x + PAD,
+    lines.detailBase,
+    lines.detail,
+    lines.detailS,
+    600,
+    white(0.82),
+    {
+      track: -0.015,
+    },
+  );
+  if (lines.stops > 0) {
     /* The stop square is as tall as the line and stands on its baseline. */
-    const sq = Math.round(detailInk.ascent);
+    const sq = Math.round(lines.detailInk.ascent);
     o.push({
       k: "rect",
-      x: detailX + measure(detail, detailS, 600, false, -0.015) + detailS * 0.34,
-      y: detailY - sq,
+      x: detailX + measure(lines.detail, lines.detailS, 600, false, -0.015) + lines.detailS * 0.34,
+      y: lines.detailBase - sq,
       w: sq,
       h: sq,
       r: 3,

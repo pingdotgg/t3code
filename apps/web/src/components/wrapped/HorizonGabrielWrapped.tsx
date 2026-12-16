@@ -19,6 +19,7 @@ import {
   T3_BOX,
   T3_PATH,
   buildFleetGroups,
+  busyTailStart,
   deriveCadence,
   deriveHourly,
   deriveModels,
@@ -403,7 +404,9 @@ const COBALT = "#153CC6";
 
 function OriginBeat({ model, vp }: BeatProps) {
   const { w, h, m, portrait, hy, top, headline, statement } = vp;
-  const cadence = deriveCadence(model);
+  /* A phone shows only the busy closing stretch, so its bars are wide enough to read. */
+  const zoomFrom = portrait ? busyTailStart(model.dailyBars) : 0;
+  const cadence = deriveCadence(model, zoomFrom);
   const era = eraLinesFor(model.era, model.year);
   const rule = portrait ? 4 : 5;
   const copyBottom = top + headline * (portrait ? 2 : 1) + statement * 1.5 + 18;
@@ -415,7 +418,11 @@ function OriginBeat({ model, vp }: BeatProps) {
   const bw = pitch >= 4 ? Math.round(pitch * 0.62) : Math.max(1, half(pitch * 0.62));
   const visibleMonths = filterMonthLabels(cadence.monthStarts, pitch, portrait);
 
-  const startLabel = formatDateWithYear(model.firstDay, model.year);
+  /* The footer names the range the chart draws, so a zoomed chart starts from its own first day. */
+  const startLabel = formatDateWithYear(
+    zoomFrom > 0 ? (cadence.days[0] ?? model.firstDay) : model.firstDay,
+    model.year,
+  );
   const endLabel = formatDateWithYear(model.lastDay, model.year);
   const spanLabel = `${cadence.dayCount} ${cadence.dayCount === 1 ? "day" : "days"}`;
   const footerMonoStyle: CSSProperties | undefined = portrait
@@ -1044,12 +1051,17 @@ function TimeBeat({ model, vp }: BeatProps) {
 
   const rule = portrait ? 4 : 5;
   const rw = Math.round(w - m * 2);
-  const seg = Math.round(rw * soloInfo.share);
+  /* A phone's ruler zooms to the shortest scale the longest run fits, so the bar fills most of the
+     width instead of a corner of a 24-hour day. */
+  const longestHours = model.longestTurnSeconds / 3600;
+  const scale = portrait ? ([4, 8, 12].find((hours) => longestHours <= hours * 0.85) ?? 24) : 24;
+  const major = scale / 4;
+  const seg = Math.round(rw * (scale === 24 ? soloInfo.share : Math.min(1, longestHours / scale)));
   const sub = portrait ? 2 : 4;
   const ticks: number[] = [];
-  for (let i = 0; i <= 24 * sub; i++) ticks.push(i);
+  for (let i = 0; i <= scale * sub; i++) ticks.push(i);
 
-  const solo = portrait ? clamp(34, w * 0.095, 50) : clamp(40, Math.min(w * 0.046, h * 0.078), 78);
+  const solo = portrait ? clamp(46, w * 0.16, 76) : clamp(40, Math.min(w * 0.046, h * 0.078), 78);
   const statNum = clamp(56, Math.min(w * 0.068, h * 0.116), 118);
   const labelSize = portrait ? "clamp(11px, 2.9cqw, 14px)" : "clamp(14px, 1.15cqw, 17px)";
 
@@ -1191,10 +1203,10 @@ function TimeBeat({ model, vp }: BeatProps) {
       >
         {ticks.map((t) => {
           const hour = t % sub === 0;
-          const six = t % (sub * 6) === 0;
+          const six = t % (sub * major) === 0;
           const len = six ? 20 : hour ? 12 : 5;
           const thick = six ? 2 : 1;
-          const x = Math.min(rw - thick, Math.round((t / (24 * sub)) * (rw - thick)));
+          const x = Math.min(rw - thick, Math.round((t / (scale * sub)) * (rw - thick)));
           return (
             <rect
               key={`tick-${t}`}
@@ -1238,14 +1250,14 @@ function TimeBeat({ model, vp }: BeatProps) {
           />
         </>
       ) : null}
-      {[0, 6, 12, 18, 24].map((hr) => (
+      {[0, major, major * 2, major * 3, scale].map((hr) => (
         <div
           key={hr}
           className="hz-abs hz-mono hz-in"
           style={{
-            left: m + Math.round((hr / 24) * (rw - 1)),
+            left: m + Math.round((hr / scale) * (rw - 1)),
             top: hy + rule + 12,
-            transform: hr === 0 ? "none" : hr === 24 ? "translateX(-100%)" : "translateX(-50%)",
+            transform: hr === 0 ? "none" : hr === scale ? "translateX(-100%)" : "translateX(-50%)",
             ...d(900),
           }}
         >
@@ -1718,19 +1730,40 @@ function ModelsBeat({ model, vp, onOpenUsage }: BeatProps) {
               style={d(1000)}
             />
           </svg>
-          <div
-            className="hz-abs hz-mono hz-in"
-            style={{
-              left: clamp(m + 110, (conduit.x1 + conduit.x2) / 2, w - m - 110),
-              top: yRun + 14,
-              transform: "translateX(-50%)",
-              fontSize: portrait ? "11px" : "clamp(12px, 1.05cqw, 15px)",
-              ...d(1180),
-            }}
-          >
-            <b>{conduit.label}</b> · {handoffs.toLocaleString("en-US")}×{" "}
-            {handoffs === 1 ? "handoff" : "handoffs"}
-          </div>
+          {portrait ? (
+            /* A phone is too narrow to centre this under the bracket without it sticking out one
+               side, so it runs gutter to gutter like the other slides' caption rows. */
+            <div
+              className="hz-abs hz-mono hz-in"
+              style={{
+                left: m,
+                right: m,
+                top: yRun + 16,
+                display: "flex",
+                justifyContent: "space-between",
+                ...d(1180),
+              }}
+            >
+              <b>{conduit.label}</b>
+              <span>
+                {handoffs.toLocaleString("en-US")}× {handoffs === 1 ? "handoff" : "handoffs"}
+              </span>
+            </div>
+          ) : (
+            <div
+              className="hz-abs hz-mono hz-in"
+              style={{
+                left: clamp(m + 110, (conduit.x1 + conduit.x2) / 2, w - m - 110),
+                top: yRun + 14,
+                transform: "translateX(-50%)",
+                fontSize: "clamp(12px, 1.05cqw, 15px)",
+                ...d(1180),
+              }}
+            >
+              <b>{conduit.label}</b> · {handoffs.toLocaleString("en-US")}×{" "}
+              {handoffs === 1 ? "handoff" : "handoffs"}
+            </div>
+          )}
         </>
       ) : handoffs > 0 ? (
         <div

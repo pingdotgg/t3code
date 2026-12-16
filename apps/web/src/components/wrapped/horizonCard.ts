@@ -235,8 +235,26 @@ const MONTH_NAMES = [
   "Dec",
 ] as const;
 
-export function deriveCadence(model: WrappedStoryModel): DerivedCadence {
-  const bars = model.dailyBars;
+/* Where the closing stretch that holds most of the year's activity begins. A phone is too narrow to
+   show a long history without squeezing the busy days into slivers, so it shows this stretch alone. */
+export function busyTailStart(bars: WrappedStoryModel["dailyBars"]): number {
+  const minDays = 28;
+  if (bars.length <= minDays * 1.5) return 0;
+  let total = 0;
+  for (const b of bars) total += b.count;
+  let seen = 0;
+  let start = bars.length;
+  while (start > 0 && seen < total * 0.85) {
+    start -= 1;
+    seen += bars[start]?.count ?? 0;
+  }
+  start = Math.min(start, bars.length - minDays);
+  /* Cutting only a sliver off the front is not worth a different chart. */
+  return start < bars.length * 0.15 ? 0 : start;
+}
+
+export function deriveCadence(model: WrappedStoryModel, from = 0): DerivedCadence {
+  const bars = from > 0 ? model.dailyBars.slice(from) : model.dailyBars;
   if (bars.length === 0) {
     return {
       dayCount: Math.max(1, model.activeDays),
