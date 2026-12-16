@@ -2707,6 +2707,55 @@ describe("merged local branch cleanup", () => {
       }),
     ),
   );
+
+  it.effect(
+    "skips remote tracking branch fetch when local tracking ref already matches remote",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupFixture();
+          fixture.disable();
+          fixture.setSettings({ autoDeleteMergedBranches: true });
+          const remote = yield* fixture.fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+          yield* fixture.command(remote, ["init", "--bare", "-b", "main"]);
+          yield* fixture.command(fixture.repo, ["remote", "add", "origin", remote]);
+          yield* fixture.command(fixture.repo, ["push", "-u", "origin", "main"]);
+          yield* fixture.fs.writeFileString(`${fixture.worktree}/feature.txt`, "remote merge\n");
+          yield* fixture.command(fixture.worktree, ["add", "."]);
+          yield* fixture.command(fixture.worktree, ["commit", "-m", "feature"]);
+          yield* fixture.command(fixture.repo, ["push", "origin", "feature"]);
+
+          const first = yield* fixture.service.runNow;
+          expect(first.counts.failed).toBe(0);
+          expect(fixture.fetchCalls()).toBe(0);
+          expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
+          expect(
+            (yield* fixture.command(fixture.repo, ["branch", "--list", "feature"])).stdout,
+          ).toContain("feature");
+
+          const head = (yield* fixture.command(fixture.worktree, [
+            "rev-parse",
+            "HEAD",
+          ])).stdout.trim();
+          yield* fixture.command(fixture.repo, [
+            "--git-dir",
+            remote,
+            "update-ref",
+            "refs/heads/main",
+            head,
+          ]);
+
+          const second = yield* fixture.service.runNow;
+          expect(second.counts.failed).toBe(0);
+          expect(fixture.fetchCalls()).toBe(1);
+          expect(yield* fixture.fs.exists(fixture.worktree)).toBe(false);
+          expect(
+            (yield* fixture.command(fixture.repo, ["branch", "--list", "feature"])).stdout,
+          ).toBe("");
+        }),
+      ),
+  );
 });
 
 it.live("removes a worktree whose ignored folder holds a gitfile pointing nowhere", () =>
