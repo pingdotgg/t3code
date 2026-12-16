@@ -30,16 +30,22 @@ const groupName = (title: string) => {
   return kept.join("").trim() || "Thread group";
 };
 
+/** False for a thread that thread lists show under another thread or run, so it leads no group. */
+export const leadsThreadGroups = (
+  thread: Pick<OrchestrationV2ThreadShell, "lineage" | "delegatedFrom" | "workflowRun">,
+) =>
+  isListedThreadLineage(thread.lineage) &&
+  thread.delegatedFrom == null &&
+  thread.workflowRun == null;
+
 /**
  * A new group for an ungrouped thread and the thread it just launched or forked, named after it.
- * Undefined for a thread that thread lists show under another thread or run. The id is new each
- * time, so a thread the user took out of a group never rejoins the threads it left there.
+ * Undefined for a thread that leads no group. The id is new each time, so a thread the user took
+ * out of a group never rejoins the threads it left there.
  */
 export const newGroupFor = (
   thread: Pick<OrchestrationV2ThreadShell, "title" | "lineage" | "delegatedFrom" | "workflowRun">,
 ): ThreadGroup | undefined =>
-  isListedThreadLineage(thread.lineage) &&
-  thread.delegatedFrom == null &&
-  thread.workflowRun == null
+  leadsThreadGroups(thread)
     ? { id: NodeCrypto.randomUUID(), name: groupName(thread.title) }
     : undefined;
