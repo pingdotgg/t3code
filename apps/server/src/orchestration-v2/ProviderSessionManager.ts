@@ -2495,7 +2495,7 @@ export const layerWithOptions = (
       // Provider clients list a delegated child as an ordinary conversation, so a
       // finished one is archived once its parent has the result.
       const delegatedChildArchive = Effect.fn("ProviderSessionManager.delegatedChildArchive")(
-        function* (threadId: ThreadId) {
+        function* (threadId: ThreadId, parentThreadIdFilter?: ThreadId) {
           const { thread, runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
             runStatuses: [],
             includeLatestRun: true,
@@ -2506,6 +2506,9 @@ export const layerWithOptions = (
             (thread.forkedFrom?.type === "node" ? thread.forkedFrom.nodeId : undefined);
           const parentThreadId = thread.lineage.parentThreadId;
           if (parentThreadId === null || taskId === undefined) return undefined;
+          if (parentThreadIdFilter !== undefined && parentThreadId !== parentThreadIdFilter) {
+            return undefined;
+          }
           const task = (yield* projectionStore.getThreadRecords(parentThreadId, ["subagents"], {
             subagentIds: [taskId],
           })).subagents[0];
@@ -2522,6 +2525,20 @@ export const layerWithOptions = (
         },
         (effect) => effect.pipe(Effect.orElseSucceed(() => undefined)),
       );
+      // Idle children pin their session until delivery, and an update drains every session.
+      const awaitsDeliveryTo = (parentThreadId: ThreadId) =>
+        Ref.get(sessions).pipe(
+          Effect.flatMap((current) =>
+            Effect.findFirst(
+              [...current.values()].flatMap((entry) => [...entry.idleThreadUnloads.values()]),
+              ({ threadId }) =>
+                delegatedChildArchive(threadId, parentThreadId).pipe(
+                  Effect.map((child) => child === "awaiting_delivery"),
+                ),
+            ),
+          ),
+          Effect.map(Option.isSome),
+        );
 
       // The projection includes native children owned by other app threads;
       // lock each owner so an attached child stays loaded and later attaches wait.
@@ -3634,10 +3651,12 @@ export const layerWithOptions = (
               }
               const key = sessionKey(input.providerSessionId);
               let existing = (yield* Ref.get(sessions)).get(key);
-              // New work on a session an update is draining would keep it from ever closing.
+              // New work on a session an update is draining would keep it from ever closing. A
+              // parent taking a child's result is let through: the drain waits on that delivery.
               if (
                 existing?.requestIdleRelease !== undefined &&
-                (yield* Deferred.isDone(existing.requestIdleRelease))
+                (yield* Deferred.isDone(existing.requestIdleRelease)) &&
+                !(yield* awaitsDeliveryTo(input.threadId))
               ) {
                 yield* installationGate.execute(existing.runtime.instanceId, Effect.void);
                 existing = (yield* Ref.get(sessions)).get(key);

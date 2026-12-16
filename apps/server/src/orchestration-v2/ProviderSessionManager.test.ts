@@ -1318,6 +1318,114 @@ it.effect(
     }).pipe(Effect.provide(ProviderInstallationGate.layer)),
 );
 
+it.effect("a parent taking a child's result is not held behind the update it unblocks", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const parentThreadId = ThreadId.make("thread-update-delivery-parent");
+      const parentRunId = idAllocator.derive.run({ threadId: parentThreadId, ordinal: 1 });
+      const childThreadId = ThreadId.make("thread-update-delivery-child");
+      const taskId = idAllocator.derive.rootNode({
+        runId: idAllocator.derive.run({ threadId: childThreadId, ordinal: 1 }),
+      });
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      const childProviderThread = makeProviderThread({
+        idAllocator,
+        threadId: childThreadId,
+        providerSessionId,
+        now,
+        nativeThreadId: "native-update-delivery-child",
+      });
+      const childCreated = yield* makeThreadCreatedEvent({
+        idAllocator,
+        threadId: childThreadId,
+        now,
+        delegatedBy: parentThreadId,
+      });
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId: parentThreadId, now }),
+          {
+            ...childCreated,
+            payload: { ...childCreated.payload, forkedFrom: { type: "node", nodeId: taskId } },
+          },
+          {
+            id: yield* idAllocator.allocate.event({ threadId: parentThreadId }),
+            type: "subagent.updated",
+            threadId: parentThreadId,
+            nodeId: taskId,
+            providerInstanceId: modelSelection.instanceId,
+            occurredAt: now,
+            payload: {
+              id: taskId,
+              threadId: parentThreadId,
+              runId: parentRunId,
+              parentNodeId: idAllocator.derive.rootNode({ runId: parentRunId }),
+              origin: "app_owned",
+              createdBy: "agent",
+              driver: CODEX_DRIVER,
+              providerInstanceId: modelSelection.instanceId,
+              providerThreadId: childProviderThread.id,
+              childThreadId,
+              nativeTaskRef: null,
+              prompt: "Delegated work",
+              title: null,
+              model: null,
+              completionDelivery: { state: "pending", observedByRunId: null },
+              status: "completed",
+              result: "Done.",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+      const runtime = yield* manager.open({
+        threadId: childThreadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* runtime.resumeThread({ providerThread: childProviderThread });
+
+      // The idle child pins the session until its parent takes the result, so the update waits.
+      const updated = yield* Deferred.make<void>();
+      yield* gate
+        .update([modelSelection.instanceId], Deferred.succeed(updated, undefined))
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust("2 minutes");
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+
+      const parentSession = yield* manager.open({
+        threadId: parentThreadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      });
+      assert.strictEqual(parentSession, runtime);
+      assert.isFalse(yield* Deferred.isDone(updated));
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          installationGateLayer: Layer.succeed(
+            ProviderInstallationGate.ProviderInstallationGate,
+            gate,
+          ),
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(ProviderInstallationGate.layer)),
+);
+
 it.effect("ProviderSessionManagerV2 releases sessions when their provider instance retires", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
