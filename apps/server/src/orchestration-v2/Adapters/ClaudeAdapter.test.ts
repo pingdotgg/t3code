@@ -5201,7 +5201,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
               userModified: false,
             },
             diffStr:
-              "--- /dev/null\n+++ /workspace/notes.md\n@@ -0,0 +1,3 @@\n+# Notes\n+\n+Ship it.\n",
+              "diff --git a//workspace/notes.md b//workspace/notes.md\nnew file mode 100644\n--- /dev/null\n+++ /workspace/notes.md\n@@ -0,0 +1,3 @@\n+# Notes\n+\n+Ship it.\n",
           },
         ]) {
           yield* Effect.scoped(

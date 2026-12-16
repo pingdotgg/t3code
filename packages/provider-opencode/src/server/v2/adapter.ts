@@ -619,6 +619,17 @@ const isUsageLimit = (error: {
   error.type === "provider.rate-limit" ||
   claudeUsageLimit(error.message) !== undefined;
 
+// ChatGPT-backed OpenAI models put the usage-limit reset in the 429 body as Unix seconds.
+const decodeUsageLimitBody = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ error: Schema.Struct({ resets_at: Schema.Finite }) })),
+);
+const usageLimitResetAt = (body: string | undefined) =>
+  decodeUsageLimitBody(body).pipe(
+    Option.flatMap(({ error }) => DateTime.make(error.resets_at * 1000)),
+    Option.map(DateTime.formatIso),
+    Option.getOrNull,
+  );
+
 const INTERRUPT_TIMEOUT = 10_000;
 const INSTRUCTIONS_KEY = "t3-code";
 const RECONNECT_ATTEMPTS = 5;
@@ -3319,7 +3330,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           });
           const readUsageLimits = options?.readUsageLimits;
           if (claudeLimit !== undefined || !goLimit || readUsageLimits === undefined) {
-            return yield* endExecution(state, turn, failed(claudeLimit?.resetAt ?? null));
+            return yield* endExecution(
+              state,
+              turn,
+              failed(claudeLimit?.resetAt ?? usageLimitResetAt(response?.body)),
+            );
           }
           // Go errors omit the reset time, so it comes from Go's usage windows. That read
           // is a network call, so the turn ends after it, off the lock all threads share.
