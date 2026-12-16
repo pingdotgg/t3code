@@ -8,6 +8,7 @@ import {
   terminalTransitionRows,
   shouldAlertForActivity,
 } from "./agentActivityAlerts.ts";
+import { androidAlertForAggregate } from "./FcmDeliveries.ts";
 import { androidActivityData, fitFcmData } from "./fcmPayloads.ts";
 
 const state: RelayAgentActivityState = {
@@ -52,6 +53,24 @@ describe("shared agent activity policy", () => {
           preferences,
         }),
       ).toMatchObject([{ threadId: state.threadId }]);
+    },
+  );
+
+  it.each(["completed", "failed"] as const)(
+    "alerts when a thread becomes %s while five other threads stay active",
+    (phase) => {
+      const finishing = { ...state, threadId: ThreadId.make("finishing") };
+      const others = Array.from({ length: 5 }, (_, i) => ({
+        ...state,
+        threadId: ThreadId.make(`running-${i}`),
+      }));
+      const previousAggregate = aggregate([finishing, ...others]);
+      const nextAggregate = aggregate([{ ...finishing, phase }, ...others]);
+      const input = { previousAggregate, nextAggregate, preferences, nowMs: 0 };
+      expect(
+        AgentActivityAlerts.alertForNewlyTerminal({ ...input, includeUnobserved: true }),
+      ).toMatchObject({ title: "Thread" });
+      expect(androidAlertForAggregate(input)).toMatchObject({ alert_title: "Thread" });
     },
   );
 
