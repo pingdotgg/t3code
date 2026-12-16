@@ -4,7 +4,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-task-destination";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult } from "effect/reactivity";
 import {
   AlarmClockIcon,
   ArrowRightIcon,
@@ -83,14 +83,18 @@ import {
   useEnvironmentHttpBaseUrl,
   type EnvironmentPresentation,
 } from "../../state/environments";
-import { useProjects, useDestinationThreadShells } from "../../state/entities";
+import {
+  useDestinationThreadShells,
+  useProjects,
+  useQuietThreadShellSelector,
+} from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { usePaginatedBranches, useThreadSearch } from "../../state/queries";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
-import { environmentThreadShells, threadFamilies } from "../../state/threads";
+import { threadFamilies } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -1077,7 +1081,6 @@ function ScheduledTaskRow({
   );
 }
 
-const NO_THREAD_SHELL = Atom.make<EnvironmentThreadShell | null>(null);
 const selectShellTitle = (shell: EnvironmentThreadShell | null) =>
   shell === null ? null : shell.title.trim();
 const selectShellModelInstanceId = (shell: EnvironmentThreadShell | null) =>
@@ -1094,7 +1097,7 @@ function ScheduledTaskThreadLink({
 }) {
   const gt = useGT();
   const ref = scopeThreadRef(environmentId, threadId);
-  const title = useAtomValue(environmentThreadShells.quietThreadShellAtom(ref), selectShellTitle);
+  const title = useQuietThreadShellSelector(ref, selectShellTitle);
   return (
     <Link
       to="/$environmentId/$threadId"
@@ -1456,10 +1459,7 @@ function useScheduledTaskThreadTitle(
   threadId: ThreadId | null,
 ): string | null {
   const ref = threadId === null ? null : scopeThreadRef(environmentId, threadId);
-  const shellTitle = useAtomValue(
-    ref === null ? NO_THREAD_SHELL : environmentThreadShells.quietThreadShellAtom(ref),
-    selectShellTitle,
-  );
+  const shellTitle = useQuietThreadShellSelector(ref, selectShellTitle);
   // The shell can omit older settled threads; their family read still carries the row.
   const family = useEnvironmentQuery(
     ref !== null && shellTitle === null
@@ -1476,10 +1476,8 @@ function useScheduledTaskThreadModelSelection(
   threadId: ThreadId | null,
 ): { readonly instanceId: ProviderInstanceId; readonly model: string } | null {
   const ref = threadId === null ? null : scopeThreadRef(environmentId, threadId);
-  const shellAtom =
-    ref === null ? NO_THREAD_SHELL : environmentThreadShells.quietThreadShellAtom(ref);
-  const shellInstanceId = useAtomValue(shellAtom, selectShellModelInstanceId);
-  const shellModel = useAtomValue(shellAtom, selectShellModel);
+  const shellInstanceId = useQuietThreadShellSelector(ref, selectShellModelInstanceId);
+  const shellModel = useQuietThreadShellSelector(ref, selectShellModel);
   // The shell can omit older settled threads; their family read still carries the row.
   const family = useEnvironmentQuery(
     ref !== null && shellInstanceId === null
