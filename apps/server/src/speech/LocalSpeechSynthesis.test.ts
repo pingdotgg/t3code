@@ -10,6 +10,8 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { expect, vi } from "vite-plus/test";
 import * as ServerConfig from "../config.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
@@ -259,6 +261,52 @@ it.effect(
               size: 205_171_744 + audioCppRuntime("darwin", "arm64")!.size,
             });
           }),
+      );
+    }),
+);
+
+it.effect(
+  "extracts the Windows runtime with System32's tar, not whichever tar is first on PATH",
+  () =>
+    Effect.gen(function* () {
+      const spawned: Array<string> = [];
+      const spawner = ChildProcessSpawner.make((command) => {
+        spawned.push((command as unknown as { readonly command: string }).command);
+        return Effect.fail(
+          PlatformError.systemError({ _tag: "NotFound", module: "ChildProcess", method: "spawn" }),
+        );
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* LocalSpeechSynthesis.LocalSpeechSynthesis;
+        yield* Effect.flip(service.download("supertonic-3"));
+        // Git for Windows' GNU tar is often first on PATH; it cannot read zips or `C:` paths.
+        expect(spawned).toEqual(["C:\\Windows\\System32\\tar.exe"]);
+      }).pipe(
+        Effect.provide(
+          LocalSpeechSynthesis.layer.pipe(
+            Layer.provide(
+              Layer.succeed(
+                SpeechModelStore.SpeechModelStore,
+                SpeechModelStore.SpeechModelStore.of({
+                  isReady: () => Effect.succeed(false),
+                  installedPath: () => Effect.undefined,
+                  download: () => Effect.succeed("C:\\Users\\me\\runtime.zip"),
+                  link: () => Effect.succeed([]),
+                  linkedFrom: () => Effect.undefined,
+                  remove: () => Effect.void,
+                }),
+              ),
+            ),
+            Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+            Layer.provideMerge(
+              ServerConfig.layerTest(process.cwd(), { prefix: "t3-local-speech-" }),
+            ),
+            Layer.provide(NodeCrypto.layerSecureRandom),
+            Layer.provideMerge(NodeServices.layer),
+          ),
+        ),
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(HostProcess.Architecture, "x64"),
       );
     }),
 );

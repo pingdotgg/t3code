@@ -14,6 +14,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -1534,6 +1535,69 @@ describe("on a Windows host", () => {
         ),
       ),
       Effect.ensuring(Effect.sync(() => getReport.mockRestore())),
+    );
+  });
+
+  it.effect("reads an x64 zip with System32's tar, not whichever tar is first on PATH", () => {
+    const agent = makeAgent({
+      binary: {
+        "windows-x86_64": { archive: "https://registry.test/agent.zip", cmd: "agent.exe" },
+      },
+    });
+    const spawned: Array<string> = [];
+    return Effect.gen(function* () {
+      const cacheDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir: `${cacheDir}/tools`,
+        registryUrl,
+      });
+      yield* resolver.prepare({ agentId: agent.id }).pipe(Effect.flip);
+      // Git for Windows' GNU tar is often first on PATH; it cannot read zips or `C:` paths.
+      expect(spawned[0]).toBe("C:\\Windows\\System32\\tar.exe");
+    }).pipe(
+      Effect.provideService(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make((command) =>
+          Effect.sync(() => {
+            spawned.push((command as unknown as { readonly command: string }).command);
+          }).pipe(
+            Effect.andThen(
+              Effect.fail(
+                PlatformError.systemError({
+                  _tag: "NotFound",
+                  module: "ChildProcess",
+                  method: "spawn",
+                }),
+              ),
+            ),
+          ),
+        ),
+      ),
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          TestProviderHost.layer().pipe(
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      ),
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provideService(HostProcess.Architecture, "x64"),
+      Effect.provideService(HostProcess.Environment, { SystemRoot: "C:\\Windows" }),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(request.url === registryUrl ? makeRegistry(agent) : "zip bytes"),
+            ),
+          ),
+        ),
+      ),
     );
   });
 });
