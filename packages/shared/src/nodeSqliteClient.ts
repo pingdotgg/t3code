@@ -4,6 +4,7 @@ import * as NodeWorkerThreads from "node:worker_threads";
 
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -435,6 +436,156 @@ parentPort.on("message", (request) => {
 const workerClients = new WeakSet<Client.SqlClient>();
 const AtomicWrite = Context.Reference<boolean>("@t3tools/shared/nodeSqliteClient/AtomicWrite", {
   defaultValue: () => false,
+});
+const ReservedConnection = Context.Reference<Connection | undefined>(
+  "@t3tools/shared/nodeSqliteClient/ReservedConnection",
+  { defaultValue: () => undefined },
+);
+
+const isNoTransactionError = (error: SqlError): boolean => {
+  const cause = error.reason.cause;
+  const message =
+    typeof cause === "string"
+      ? cause
+      : Predicate.hasProperty(cause, "message") && typeof cause.message === "string"
+        ? cause.message
+        : "";
+  return /no transaction is active/i.test(message);
+};
+
+export interface DeferredAtomicTransaction {
+  readonly atomicBatch: Client.SqlClient["batch"];
+  readonly openTransaction: Effect.Effect<void, SqlError>;
+  readonly inTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+  readonly commitTransaction: Effect.Effect<void, SqlError>;
+}
+
+const RollbackDeferredTransaction = Symbol("DeferredAtomicTransaction.Rollback");
+
+/**
+ * Reserve the writer without opening a SQLite transaction upfront. Pure batches commit in one
+ * atomic worker IPC; mixed batches promote the same reservation to an interactive transaction.
+ */
+export const withDeferredAtomicTransaction = Effect.fn(
+  "SqliteClient.withDeferredAtomicTransaction",
+)(function* <A, E, R>(
+  sql: Client.SqlClient,
+  use: (tx: DeferredAtomicTransaction) => Effect.Effect<A, E, R>,
+) {
+  if (
+    !workerClients.has(sql) ||
+    (yield* ReadOnly) ||
+    Option.isSome(yield* Effect.serviceOption(sql.transactionService))
+  ) {
+    return yield* sql.withTransaction(
+      Effect.suspend(() =>
+        use({
+          atomicBatch: (statements) => sql.withTransaction(sql.batch(statements)),
+          openTransaction: Effect.void,
+          inTransaction: (effect) => effect,
+          commitTransaction: Effect.void,
+        }),
+      ),
+    );
+  }
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      const connection = yield* sql.reserve;
+      let activeTx:
+        | {
+            readonly services: Context.Context<never>;
+            readonly commitGate: Deferred.Deferred<boolean>;
+            readonly fiber: Fiber.Fiber<void, SqlError>;
+            settled: boolean;
+          }
+        | undefined;
+      const closeTx = (commit: boolean) =>
+        Effect.suspend((): Effect.Effect<void, SqlError> => {
+          const current = activeTx;
+          if (current === undefined || current.settled) return Effect.void;
+          current.settled = true;
+          return Deferred.succeed(current.commitGate, commit).pipe(
+            Effect.andThen(
+              commit ? Fiber.join(current.fiber) : Fiber.await(current.fiber).pipe(Effect.asVoid),
+            ),
+          );
+        });
+      yield* Effect.addFinalizer(() => closeTx(false).pipe(Effect.ignoreCause));
+      const inTransaction = <A2, E2, R2>(
+        effect: Effect.Effect<A2, E2, R2>,
+      ): Effect.Effect<A2, E2, R2> =>
+        Effect.suspend(() =>
+          activeTx === undefined
+            ? effect
+            : Effect.updateContext(effect, (current) =>
+                Option.isSome(Context.getOption(current, sql.transactionService))
+                  ? current
+                  : Context.merge(current, activeTx!.services),
+              ),
+        );
+      const tx: DeferredAtomicTransaction = {
+        atomicBatch: (statements) =>
+          Effect.suspend(() =>
+            activeTx !== undefined
+              ? inTransaction(sql.withTransaction(sql.batch(statements)))
+              : sql
+                  .batch(statements)
+                  .pipe(
+                    Effect.provideService(sql.transactionService, [connection, 0]),
+                    Effect.provideService(AtomicWrite, true),
+                  ),
+          ),
+        // Promote through a real sql.withTransaction so nested savepoints inherit Effect's
+        // private TransactionSemaphore, afterCommit buffer, and deferred Reactivity.
+        openTransaction: Effect.uninterruptible(
+          Effect.suspend(() => {
+            if (activeTx !== undefined) return Effect.void;
+            return Effect.gen(function* () {
+              const before = yield* Effect.context<never>();
+              const opened = yield* Deferred.make<Context.Context<never>, SqlError>();
+              const commitGate = yield* Deferred.make<boolean>();
+              const fiber = yield* sql
+                .withTransaction(
+                  Effect.gen(function* () {
+                    const after = yield* Effect.context<never>();
+                    const delta = new Map<string, unknown>();
+                    for (const [key, value] of after.mapUnsafe) {
+                      if (
+                        key !== Tracer.ParentSpan.key &&
+                        key !== TransactionAcquire.key &&
+                        before.mapUnsafe.get(key) !== value
+                      ) {
+                        delta.set(key, value);
+                      }
+                    }
+                    yield* Deferred.succeed(opened, Context.makeUnsafe(delta));
+                    const shouldCommit = yield* Effect.interruptible(Deferred.await(commitGate));
+                    if (!shouldCommit) return yield* Effect.fail(RollbackDeferredTransaction);
+                  }),
+                )
+                .pipe(
+                  Effect.provideService(ReservedConnection, connection),
+                  Effect.catchIf(
+                    (error): error is typeof RollbackDeferredTransaction =>
+                      error === RollbackDeferredTransaction,
+                    () => Effect.void,
+                  ),
+                  Effect.onError((cause) => Deferred.failCause(opened, cause).pipe(Effect.asVoid)),
+                  Effect.forkDetach({ startImmediately: true, uninterruptible: false }),
+                );
+              const services = yield* Deferred.await(opened).pipe(
+                Effect.onError(() => Fiber.await(fiber).pipe(Effect.asVoid)),
+              );
+              activeTx = { services, commitGate, fiber, settled: false };
+            });
+          }),
+        ),
+        inTransaction,
+        commitTransaction: Effect.uninterruptible(closeTx(true)),
+      };
+      return yield* use(tx).pipe(Effect.provideService(ReservedConnection, connection));
+    }),
+  );
 });
 
 /** Hold one writer reservation across a failed batch and any ordered retries. */
@@ -1509,8 +1660,11 @@ const make = Effect.fn("makeWithDatabase")(function* (
       // Started before routing, so lock wait includes waiting for reader admission.
       return Effect.withFiber((fiber) => {
         const start = fiber.getRef(Clock.Clock).monotonicTimeNanosUnsafe();
+        const reserved = Context.get(fiber.context, ReservedConnection);
         return Effect.flatMap(route(claimed, restore), (target) =>
-          restore(borrowTarget(target, use, start)),
+          reserved === target.connection
+            ? restore(use(target.connection))
+            : restore(borrowTarget(target, use, start)),
         );
       }).pipe(Effect.ensuring(Effect.suspend(() => release)));
     });
@@ -1553,7 +1707,9 @@ const make = Effect.fn("makeWithDatabase")(function* (
       const start = fiber.getRef(Clock.Clock).monotonicTimeNanosUnsafe();
       const pending = fiber.getRef(TransactionAcquire);
       const restore = pending?.restore ?? maskRestore;
+      const reserved = Context.get(fiber.context, ReservedConnection);
       return Effect.flatMap(route(claimedUntilScopeCloses, restore), (target) => {
+        if (reserved === target.connection) return Effect.succeed(target.connection);
         const scope = Context.getUnsafe(fiber.context, Scope.Scope);
         const clock = fiber.getRef(Clock.Clock);
         const ownerAtWaitStart = target.name === "writer" ? activeWriter : undefined;
@@ -1579,17 +1735,6 @@ const make = Effect.fn("makeWithDatabase")(function* (
       });
     }),
   );
-
-  const isNoTransactionError = (error: SqlError): boolean => {
-    const cause = error.reason.cause;
-    const message =
-      typeof cause === "string"
-        ? cause
-        : Predicate.hasProperty(cause, "message") && typeof cause.message === "string"
-          ? cause.message
-          : "";
-    return /no transaction is active/i.test(message);
-  };
 
   const client = yield* Client.make({
     driver: "node:sqlite",

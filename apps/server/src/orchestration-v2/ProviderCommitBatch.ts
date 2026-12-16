@@ -151,11 +151,18 @@ const CurrentWorker = Context.Reference<number | undefined>(
   },
 );
 
+export interface CommitUnitContext {
+  readonly streamOwner: { active: boolean };
+  readonly isolated: boolean;
+  readonly onDeferredFailure: (cause: Cause.Cause<CommitBatchError>) => void;
+}
+
 export const make = Effect.fn("ProviderCommitBatch.make")(function* (
   commit: (work: Effect.Effect<void, CommitBatchError>) => Effect.Effect<void, CommitBatchError>,
   enabled: boolean,
   isolate: (
     work: Effect.Effect<void, CommitBatchError>,
+    unit: CommitUnitContext,
   ) => Effect.Effect<void, CommitBatchError> = (work) => work,
   /** Whether a client has the thread open; its streams rank first. */
   isViewed: (threadId: string) => boolean = () => false,
@@ -349,9 +356,15 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
               for (const replaced of superseded) yield* replaced.cancel;
               continue;
             }
-            const outcome = yield* (units.length > 1 ? isolate(job.execute) : job.execute).pipe(
-              Effect.exit,
-            );
+            const unitContext: CommitUnitContext = {
+              streamOwner: job.stream.owner,
+              isolated: units.length > 1,
+              onDeferredFailure: (cause) => {
+                outcomes.set(job, Exit.failCause(cause));
+                job.stream.owner.active = false;
+              },
+            };
+            const outcome = yield* isolate(job.execute, unitContext).pipe(Effect.exit);
             outcomes.set(job, outcome);
             if (Exit.isFailure(outcome)) {
               job.stream.owner.active = false;

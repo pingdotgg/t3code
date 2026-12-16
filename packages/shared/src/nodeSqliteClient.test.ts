@@ -319,6 +319,43 @@ it.effect("reuses a worker query after an iterator constraint failure", () =>
           ]);
         }),
       );
+      const beforeDeferred = messages.mock.calls.length;
+      yield* SqliteClient.withDeferredAtomicTransaction(sql, (tx) =>
+        tx.atomicBatch([insert("deferred-pure")]),
+      );
+      assert.equal(messages.mock.calls.length - beforeDeferred, 1);
+      yield* SqliteClient.withDeferredAtomicTransaction(sql, (tx) =>
+        Effect.gen(function* () {
+          yield* tx.openTransaction;
+          yield* tx.inTransaction(insert("deferred-outer"));
+          const nestedFailure = yield* tx
+            .inTransaction(
+              sql.withTransaction(
+                insert("deferred-rolled-back").pipe(Effect.andThen(Effect.fail("inner-fail"))),
+              ),
+            )
+            .pipe(Effect.flip);
+          assert.equal(nestedFailure, "inner-fail");
+          yield* tx.inTransaction(
+            sql.withTransaction(tx.inTransaction(sql.withTransaction(insert("deferred-inner-ok")))),
+          );
+          yield* tx.commitTransaction;
+        }),
+      );
+      yield* SqliteClient.withDeferredAtomicTransaction(sql, (tx) =>
+        Effect.gen(function* () {
+          yield* tx.openTransaction;
+          yield* tx.inTransaction(insert("deferred-abandoned"));
+        }),
+      );
+      assert.deepEqual(yield* sql`SELECT name FROM unique_entries ORDER BY rowid`, [
+        { name: "first" },
+        { name: "second" },
+        { name: "fourth" },
+        { name: "deferred-pure" },
+        { name: "deferred-outer" },
+        { name: "deferred-inner-ok" },
+      ]);
     }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

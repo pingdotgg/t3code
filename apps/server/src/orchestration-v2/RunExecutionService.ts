@@ -2210,7 +2210,7 @@ export const layer: Layer.Layer<
             event.turnItem.streaming &&
             !reservedHeldTurnItemIds.has(event.turnItem.id)
           ) {
-            yield* turnItemPositions.allocate({
+            yield* turnItemPositions.reserve({
               threadId: event.turnItem.threadId,
               turnItemId: event.turnItem.id,
               runId: event.turnItem.runId,
