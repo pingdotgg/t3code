@@ -62,7 +62,7 @@ export function ModelRowContent(
       >
         {props.leadingSelection}
         {props.showProvider ? (
-          <View className="w-[20px] shrink-0 items-center justify-center">
+          <View className="min-w-[20px] shrink-0 items-center justify-center">
             {badge?.showBadge ? (
               <ProviderInstanceIcon
                 iconUrl={props.option.providerIconUrl}

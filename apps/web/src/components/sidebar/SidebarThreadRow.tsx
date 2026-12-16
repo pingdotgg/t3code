@@ -255,15 +255,16 @@ function terminalProcessLabel(count: number, resolve: MessageResolver): string {
   );
 }
 
-// The compact provider's instance badge hangs 0.1875rem past the icon's right and bottom edges.
+// The compact provider's instance tab + ring hangs 6.5px past the icon's right edge.
 // A clipped line ending in it keeps that much room past its right edge without moving its items.
-const LINE_BADGE_ROOM_CLASS_NAME = "-mr-0.75 pr-0.75";
+const LINE_BADGE_ROOM_CLASS_NAME = "-mr-1.75 pr-1.75";
 const DIMMED_PROJECT_ICON_CLASS_NAME =
   "opacity-40 grayscale group-focus-within/sidebar-row:opacity-100 group-focus-within/sidebar-row:grayscale-0 group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0";
 
 export function SidebarProviderStack(props: {
   thread: SidebarThreadSummary;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
+  indicatorBackground?: string;
 }) {
   const stack = resolveThreadProviderStack(props.thread);
   const currentInstanceId = stack[stack.length - 1]!;
@@ -281,8 +282,10 @@ export function SidebarProviderStack(props: {
       acpRegistryAgentId={currentEntry.acpRegistryAgentId}
       acpRegistryIconUrl={currentEntry.acpRegistryIconUrl}
       showBadge={showInstanceBadge}
+      className={cn(showInstanceBadge && "mr-0.5")}
       size="compact"
       iconClassName="opacity-60"
+      indicatorBackground={props.indicatorBackground ?? "var(--sidebar)"}
     />
   );
   if (stack.length === 1) {
@@ -434,6 +437,7 @@ function SidebarThreadTooltip({
               acpRegistryIconUrl={providerEntry?.acpRegistryIconUrl}
               showBadge={showInstanceBadge && providerEntry?.accentColor !== undefined}
               badgeContent="none"
+              size="compact"
               badgeClassName="h-2 min-w-2 px-0"
               iconClassName="size-3 shrink-0 opacity-60"
             />
@@ -1603,6 +1607,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <SidebarProviderStack
       thread={thread}
       providerEntryByInstanceId={props.providerEntryByInstanceId}
+      indicatorBackground={variant === "card" ? "var(--card)" : "var(--sidebar)"}
     />
   );
   const activityTime = <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />;
@@ -2304,7 +2309,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           {middleFolds ? null : (
             <div
               className={cn(
-                "mt-1 flex min-w-0 gap-1.5 overflow-hidden",
+                "mt-1 flex min-w-0 gap-1.5 overflow-x-clip",
                 LINE_BADGE_ROOM_CLASS_NAME,
                 titleWraps && titleLine === "middle"
                   ? titleGrows

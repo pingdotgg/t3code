@@ -95,8 +95,9 @@ function AccountAvatar({
         }
         accentColor={account.accentColor}
         showBadge={Boolean(account.displayName)}
+        size="compact"
         indicatorBackground="var(--popover)"
-        className={cn("size-5", className)}
+        className={cn("size-5", Boolean(account.displayName) && "mr-0.5", className)}
         iconClassName="size-4 text-foreground/80"
       />
     );
@@ -168,7 +169,7 @@ function SegmentPopover({
       : [];
   return (
     <div className="flex w-72 max-w-[calc(100vw-3rem)] flex-col gap-2.5 text-xs">
-      <div className="flex min-w-0 flex-col gap-0.5">
+      <div className="flex min-w-0 flex-col gap-1.5">
         <span className="flex items-center gap-2 text-sm font-medium text-foreground">
           <AccountAvatar account={account} />
           <span className="truncate">

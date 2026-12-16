@@ -7,6 +7,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { ArrowUpLeftIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { cn } from "~/lib/utils";
 import { tickTextContent } from "~/lib/tickTextContent";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { Button } from "../ui/button";
@@ -69,9 +70,10 @@ export function ProviderSubagentBar(props: {
             acpRegistryAgentId={props.provider.acpRegistryAgentId}
             acpRegistryIconUrl={props.provider.acpRegistryIconUrl}
             showBadge={props.showInstanceBadge}
-            className="size-4 shrink-0"
+            className={cn("size-4 shrink-0", props.showInstanceBadge && "mr-0.5")}
             size="compact"
             iconClassName="size-4"
+            indicatorBackground="var(--contrast-input)"
           />
         ) : null}
         <span className="min-w-0 truncate font-medium text-foreground">{props.modelLabel}</span>

@@ -106,14 +106,12 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
         acpRegistryAgentId={props.entry.acpRegistryAgentId}
         acpRegistryIconUrl={props.entry.acpRegistryIconUrl}
         showBadge={showInstanceBadge}
-        className="size-6 z-30"
+        className="size-6"
         iconClassName="size-5"
         indicatorBackground={
           props.hovered && !isDisabled
-            ? "var(--muted)"
-            : props.selected
-              ? "var(--background)"
-              : "color-mix(in oklab, var(--muted) 30%, transparent)"
+            ? "color-mix(in oklab, var(--foreground) 10%, color-mix(in oklab, var(--muted) 30%, var(--popover)))"
+            : "color-mix(in oklab, var(--muted) 30%, var(--popover))"
         }
       />
     </Toolbar.Button>
@@ -195,7 +193,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
           {selectedIndicatorTop !== null ? (
             <div
               data-model-picker-selected-indicator="true"
-              className="pointer-events-none absolute right-1 z-10 h-5 w-0.75 rounded-full bg-primary transition-[top] duration-200 ease-out forced-colors:bg-[Highlight] motion-reduce:transition-none"
+              className="pointer-events-none absolute right-0.5 z-10 h-5 w-0.75 rounded-full bg-primary transition-[top] duration-200 ease-out forced-colors:bg-[Highlight] motion-reduce:transition-none"
               style={{ top: selectedIndicatorTop }}
             />
           ) : null}

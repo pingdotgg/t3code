@@ -95,6 +95,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   readonly displayName: string;
   readonly accentColor?: string | undefined;
   readonly showBadge: boolean;
+  readonly surfaceColor?: string;
   readonly opacity?: number;
 }) {
   const theme = useTheme();
@@ -133,7 +134,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
         }}
         style={{
           background: accentColor ?? (isDarkMode ? "#454545" : "#d0d0d4"),
-          borderColor: theme.screen,
+          borderColor: props.surfaceColor ?? theme.screen,
           cornerRadius: tab.borderRadius + tab.ring,
           ...(badgeDim ? { opacity: props.opacity } : {}),
         }}

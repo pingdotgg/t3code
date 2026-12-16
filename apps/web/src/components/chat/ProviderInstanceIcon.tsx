@@ -139,7 +139,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
     !isCustomEndpoint && props.showBadge && badgeContent === "initials" ? (
       <span
         className={cn(
-          "pointer-events-none absolute z-30 flex shrink-0 items-center justify-center font-bold leading-none tracking-wide",
+          "pointer-events-none absolute z-10 flex shrink-0 items-center justify-center font-bold leading-none tracking-wide whitespace-nowrap",
           accentColor
             ? "bg-(--provider-accent) text-(--provider-accent-foreground)"
             : "text-foreground",
@@ -157,7 +157,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
             : { background: "color-mix(in srgb, var(--foreground) 24%, var(--background))" }),
           ...(corner
             ? { left: `calc(100% - ${rem(tab.overlap)})`, bottom: rem(-tab.drop) }
-            : { right: rem(compact ? -5 : -2), bottom: rem(-4) }),
+            : { right: rem(compact ? -5 : -2), bottom: rem(-tab.drop) }),
         }}
         aria-hidden
       >
@@ -168,7 +168,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   return (
     <span
       className={cn(
-        "relative isolate z-30 inline-flex shrink-0 items-center justify-center overflow-visible",
+        "relative isolate inline-flex shrink-0 items-center justify-center overflow-visible",
         props.className,
       )}
       style={accentStyle}
@@ -212,7 +212,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       ) : (
         <span
           className={cn(
-            "inline-flex items-center justify-center text-3xs font-semibold leading-none",
+            "inline-flex size-5 items-center justify-center text-3xs font-semibold leading-none",
             iconClassName,
           )}
         >

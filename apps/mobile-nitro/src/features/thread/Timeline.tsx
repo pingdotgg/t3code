@@ -280,6 +280,7 @@ const FLEX_SHRINK_MIN_ZERO = { flexShrink: 1, minWidth: 0 } as const;
 const NO_SHRINK = { flexShrink: 0 } as const;
 const FLEX_GROW = { flexGrow: 1 } as const;
 const ICON_SLOT = { width: 20 } as const;
+const SUBAGENT_ICON_SLOT = { minWidth: 20 } as const;
 const ICON_SLOT_TOP = { width: 20, paddingTop: 3 } as const;
 const CHEVRON_SLOT = { width: 16, alignItems: "center" } as const;
 const USER_OUTER_LAYOUT = {
@@ -1775,7 +1776,7 @@ function Subagents({
             }}
             layout={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6 }}
           >
-            <View layout={ICON_SLOT}>
+            <View layout={SUBAGENT_ICON_SLOT}>
               <AgentMark item={agent} />
             </View>
             <Text

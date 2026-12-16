@@ -987,6 +987,7 @@ function ModelRail() {
                       displayName={model.providerLabel}
                       accentColor={model.providerBadge?.accentColor}
                       showBadge
+                      badgePlacement="overlap"
                       surfaceClassName={selected ? "border-grouped-card" : "border-screen"}
                       size={24}
                     />
