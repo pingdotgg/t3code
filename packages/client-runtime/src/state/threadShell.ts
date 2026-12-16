@@ -1068,6 +1068,8 @@ export function createEnvironmentThreadShellAtoms(input: {
       const onSomeShelf = { settledIn: `${environmentId}:` };
       if (shell.status !== "live") return onSomeShelf;
       const family = get(input.threadFamilyAtom(environmentId, threadId));
+      // A failed read cannot name the shelf or the continuation's tags, so the copy stays.
+      if (AsyncResult.isFailure(family)) return null;
       if (family.waiting || !AsyncResult.isSuccess(family)) return onSomeShelf;
       const continuation = family.value.threads.find((thread) => thread.id === threadId);
       if (continuation === undefined) return { gone: true };

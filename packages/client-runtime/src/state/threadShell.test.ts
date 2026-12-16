@@ -272,6 +272,13 @@ describe("v2 thread shell lists", () => {
       expect(listed(new Set([here]))).toEqual(["thread-left-behind"]);
       expect(listed(new Set([here, `${remoteEnvironmentId}:${otherProjectId}`]))).toEqual([]);
 
+      // A failed read cannot say which shelf, or whether a tag hides it, so the copy stays.
+      registry.set(
+        threadFamilyAtom(remoteEnvironmentId, continuationId),
+        AsyncResult.fail("unreachable"),
+      );
+      expect(listed()).toEqual(["thread-left-behind"]);
+
       // Settled below the cut: the shelf lists it, so the copy leaves Active, but only in lists
       // whose scope includes the destination's project.
       family(settledContinuation);
@@ -1353,6 +1360,25 @@ describe("filterVisibleThreadListThreads", () => {
       thread(there, "thread-continues"),
     ]);
     expect(visible.map((entry) => entry.id)).toEqual(["thread-continues"]);
+
+    // Moved twice, ending on a Settled shelf: the middle copy stands for the first one.
+    const elsewhere = EnvironmentId.make("environment-elsewhere");
+    const handoff = (environmentId: EnvironmentId, threadId: string) => ({
+      state: "departed" as const,
+      environmentId,
+      handoffId: `handoff-${threadId}`,
+      label: "Moved",
+      threadId: ThreadId.make(threadId),
+    });
+    const chain = [
+      { ...thread(here, "thread-first"), handoff: handoff(there, "thread-middle") },
+      {
+        ...thread(there, "thread-middle"),
+        handoff: handoff(elsewhere, "thread-last"),
+        continuesSettledIn: `${elsewhere}:project`,
+      },
+    ];
+    expect(filterVisibleThreadListThreads(chain)).toEqual([]);
 
     // Without the destination's live list, an archived continuation is indistinguishable from an
     // offline one, so the copy left behind stays; display shell lists drop it when the destination

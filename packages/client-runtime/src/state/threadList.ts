@@ -94,7 +94,7 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
   const delegatedUnderParent = options.delegatedUnderParent ?? EMPTY_KEYS;
   const environmentId = options.environmentId ?? null;
   const scopedProjectKeys = options.scopedProjectKeys ?? null;
-  const listed = threads.filter(
+  const inScope = threads.filter(
     (thread) =>
       thread.archivedAt === null &&
       !isShownUnderParent(
@@ -104,7 +104,10 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
       ) &&
       (environmentId === null || thread.environmentId === environmentId) &&
       (scopedProjectKeys === null ||
-        scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)) &&
+        scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
+  );
+  const listed = inScope.filter(
+    (thread) =>
       // Its continuation is on this list's Settled shelf.
       !(
         thread.continuesSettledIn !== undefined &&
@@ -112,8 +115,9 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
         (scopedProjectKeys === null || shelfInScope(thread.continuesSettledIn, scopedProjectKeys))
       ),
   );
-  // Only a continuation the list shows hides its source; otherwise both would vanish.
-  const movedCopies = movedThreadCopyKeys(listed);
+  // Only a continuation the list shows, directly or through its Settled shelf, hides its source;
+  // otherwise both would vanish.
+  const movedCopies = movedThreadCopyKeys(inScope);
   if (movedCopies.size === 0) return listed;
   return listed.filter(
     (thread) =>
