@@ -7,6 +7,7 @@ import {
   downloadSpeechSynthesisModel,
   getCloudSpeechKeys,
   getSpeechSynthesisModels,
+  isSpeechModelBusyError,
   linkSpeechSynthesisModels,
   removeSpeechSynthesisModel,
 } from "@t3tools/client-runtime/voice-input";
@@ -125,11 +126,13 @@ function LocalSpeechModel({
       // A cancelled download also resolves, with the model still downloadable.
       const installed = catalog.models.find((entry) => entry.id === model.id)?.install?.state;
       if (action === "download" && installed === "installed") onDownloaded();
-    } catch {
+    } catch (cause) {
       setError(
-        action === "download"
-          ? gt`Could not download the model. Check the environment’s connection and disk space.`
-          : gt`Could not change the model. Try again.`,
+        isSpeechModelBusyError(cause)
+          ? gt`Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.`
+          : action === "download"
+            ? gt`Could not download the model. Check the environment’s connection and disk space.`
+            : gt`Could not change the model. Try again.`,
       );
     }
     setRequesting(false);
@@ -290,11 +293,13 @@ function WordTimingRow({
             ? cancelSpeechSynthesisModelDownload(prepared, WORD_TIMING_MODEL_ID)
             : removeSpeechSynthesisModel(prepared, WORD_TIMING_MODEL_ID),
       );
-    } catch {
+    } catch (cause) {
       setError(
-        action === "download"
-          ? gt`Could not download the model. Check the environment’s connection and disk space.`
-          : gt`Could not change the model. Try again.`,
+        isSpeechModelBusyError(cause)
+          ? gt`Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.`
+          : action === "download"
+            ? gt`Could not download the model. Check the environment’s connection and disk space.`
+            : gt`Could not change the model. Try again.`,
       );
     }
     setRequesting(false);
@@ -389,7 +394,12 @@ function LocalSpeechModelLink({
         void runEnvironmentSpeech(linkSpeechSynthesisModels(prepared, path))
           .then(
             () => setPath(""),
-            () => setError(gt`No speech model file was found at that path.`),
+            (cause) =>
+              setError(
+                isSpeechModelBusyError(cause)
+                  ? gt`Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.`
+                  : gt`No speech model file was found at that path.`,
+              ),
           )
           .finally(() => {
             setLinking(false);

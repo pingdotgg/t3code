@@ -25,6 +25,7 @@ import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EnvironmentThemeService from "../environmentTheme.ts";
+import * as HomeWidgets from "../homeWidgets.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as IssueService from "../issue/IssueService.ts";
@@ -200,6 +201,7 @@ const layerIdentityAndStores = Layer.mergeAll(
   AnalyticsService.layer,
   DocumentText.layer,
   EnvironmentThemeService.layer,
+  HomeWidgets.layer,
   HostResources.layer,
   ProjectStore.layer,
   ProjectionStoreV2.layer,

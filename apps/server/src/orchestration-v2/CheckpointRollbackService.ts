@@ -497,6 +497,7 @@ export const layer: Layer.Layer<
       if (restoreFiles) {
         yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
       }
+      const rootNodesById = new Map(context.rootNodes.map((node) => [node.id, node]));
       // Lock against full-row thread writes that could restore the old native session after rollback.
       yield* threadCommands.withLock(
         input.threadId,
@@ -604,7 +605,8 @@ export const layer: Layer.Layer<
             );
           }
           for (const run of runsToRollback) {
-            const rootNode = context.rootNodes.find((candidate) => candidate.id === run.rootNodeId);
+            const rootNode =
+              run.rootNodeId === null ? undefined : rootNodesById.get(run.rootNodeId);
             events.push(
               yield* makeEvent({
                 type: "run.updated",

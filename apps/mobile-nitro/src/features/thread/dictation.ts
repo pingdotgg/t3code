@@ -1,6 +1,5 @@
 import {
   voiceInputBlocksSubmission,
-  type VoiceDraftSnapshot,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 import { useAtomValue } from "@effect/atom-react";
@@ -23,8 +22,6 @@ export type Dictation = {
   readonly isAvailable: boolean;
   readonly rawAudio: boolean;
   readonly levels: ReadonlyArray<number>;
-  /** The draft already had text when this recording began. */
-  readonly draftHadText: boolean;
   readonly start: () => void;
   readonly stop: () => void;
   readonly cancel: () => void;
@@ -42,14 +39,7 @@ export type Dictation = {
  * transcription keep running if the user navigates away (with GlobalVoiceInputControl showing
  * the floating edge pill).
  */
-export function useDictation(draft: {
-  readonly disabled: boolean;
-  readonly ownerKey: string;
-  readonly label: string;
-  readonly recordingHandler: VoiceInputTarget["recordingHandler"];
-  readonly read: () => VoiceDraftSnapshot;
-  readonly commit: (text: string, selection: VoiceDraftSnapshot["selection"]) => void;
-}): Dictation {
+export function useDictation(draft: VoiceInputTarget & { readonly disabled: boolean }): Dictation {
   const global = useGlobalVoiceInput();
   const isFocused = useIsFocused();
   const draftRef = useRef(draft);
@@ -78,7 +68,6 @@ export function useDictation(draft: {
     isAvailable,
     rawAudio: isOwner && global.rawAudio,
     levels: isOwner ? global.levels : EMPTY_LEVELS,
-    draftHadText: isOwner && global.draftHadText,
     start: () => {
       const captured = draftRef.current;
       const snapshot = globalVoiceSession.getSnapshot();
@@ -89,23 +78,7 @@ export function useDictation(draft: {
         voiceInputBlocksSubmission(snapshot.state)
       )
         return;
-      const startSnapshot = captured.read();
-      void globalVoiceSession.start({
-        ownerKey: captured.ownerKey,
-        label: captured.label,
-        recordingHandler: captured.recordingHandler,
-        readDraft: () => ({
-          ownerKey: captured.ownerKey,
-          text:
-            draftRef.current.ownerKey === captured.ownerKey
-              ? draftRef.current.read().text
-              : captured.read().text,
-          selection: startSnapshot.selection,
-        }),
-        commitDraft: (text, selection) => {
-          captured.commit(text, selection);
-        },
-      });
+      void globalVoiceSession.start(captured);
     },
     stop: () => globalVoiceSession.stop(),
     cancel: () => globalVoiceSession.cancel(draft.ownerKey),

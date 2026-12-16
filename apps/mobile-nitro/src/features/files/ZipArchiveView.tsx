@@ -406,7 +406,7 @@ function ZipArchiveSession(props: {
     });
 
   return (
-    <ScrollPage paddingBottom={28}>
+    <ScrollPage lazy paddingBottom={28}>
       <View
         key="search"
         layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 8 }}

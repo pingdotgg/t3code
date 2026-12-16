@@ -2,9 +2,9 @@ import type { MouseEvent as ReactMouseEvent } from "react";
 
 import { hastPlainTextDeep } from "./markdownHast.logic";
 
-const SANITIZED_FRAGMENT_PREFIX = "user-content-";
+export const SANITIZED_FRAGMENT_PREFIX = "user-content-";
 
-function decodeMarkdownFragmentId(href: string): string {
+export function decodeMarkdownFragmentId(href: string): string {
   const encodedId = href.slice(1);
   try {
     return decodeURIComponent(encodedId);
@@ -13,7 +13,8 @@ function decodeMarkdownFragmentId(href: string): string {
   }
 }
 
-function normalizeSanitizedFragmentId(id: string): string {
+/** Compatibility alias for older links that include or omit a clobber prefix. */
+export function legacyMarkdownFragmentId(id: string): string {
   let normalizedId = id;
   while (normalizedId.startsWith(SANITIZED_FRAGMENT_PREFIX)) {
     normalizedId = normalizedId.slice(SANITIZED_FRAGMENT_PREFIX.length);
@@ -21,18 +22,18 @@ function normalizeSanitizedFragmentId(id: string): string {
   return normalizedId;
 }
 
-export function normalizeMarkdownFragmentId(hrefOrId: string): string {
-  const raw = hrefOrId.startsWith("#") ? decodeMarkdownFragmentId(hrefOrId) : hrefOrId;
-  return normalizeSanitizedFragmentId(raw);
+export function renderedMarkdownFragmentId(id: string): string {
+  // Remove the prefix added by sanitization or heading generation, not authored text.
+  return id.startsWith(SANITIZED_FRAGMENT_PREFIX) ? id.slice(SANITIZED_FRAGMENT_PREFIX.length) : id;
 }
 
 function findMarkdownFragmentTarget(anchor: HTMLAnchorElement, href: string): HTMLElement | null {
   const decodedId = decodeMarkdownFragmentId(href);
   // Add the sanitizer prefix without stripping prefixes that belong to the authored slug.
   const sanitizedId = `${SANITIZED_FRAGMENT_PREFIX}${decodedId}`;
-  const normalizedId = normalizeSanitizedFragmentId(decodedId);
+  const normalizedId = legacyMarkdownFragmentId(decodedId);
   const matchesFragment = (element: HTMLElement) =>
-    element.id === decodedId || normalizeSanitizedFragmentId(element.id) === normalizedId;
+    element.id === decodedId || legacyMarkdownFragmentId(element.id) === normalizedId;
   const markdownRoot = anchor.closest<HTMLElement>(".chat-markdown");
   if (markdownRoot) {
     const localTargets = Array.from(markdownRoot.querySelectorAll<HTMLElement>("[id]"));

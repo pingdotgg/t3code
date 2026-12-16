@@ -107,6 +107,9 @@ it("ends every heading, list item, and table row as its own sentence", () => {
   expect(readAloudText("- هل فشل الاختبار؟\n- ٹیسٹ ناکام ہوا۔", true)).toBe(
     "هل فشل الاختبار؟\nٹیسٹ ناکام ہوا۔",
   );
+  expect(readAloudText("- 「成功！」\n- 『完了。』」\n- （测试通过。）", true)).toBe(
+    "「成功！」\n『完了。』」\n（测试通过。）",
+  );
 });
 
 it("reads only cells within the table's header columns", () => {

@@ -87,6 +87,11 @@ function AdoptMovedThread(props: {
  * departed, failed) or an adoption prompt for threads moved here over a limited link.
  */
 export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShell }) {
+  if (props.thread.handoff === null && !threadAwaitsAdoption(props.thread)) return null;
+  return <ThreadHandoffCardContent thread={props.thread} />;
+}
+
+function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShell }) {
   const { thread } = props;
   const theme = useTheme();
   const m = useMessages();

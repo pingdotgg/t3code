@@ -1,4 +1,5 @@
 import { useGT, useMessages } from "gt-react";
+import { textDirection } from "~/textDirection";
 
 import { useVoiceTranscriptionDestination } from "../../speech/useEnvironmentSpeechInput";
 import {
@@ -49,7 +50,9 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
             onClick={() => target.open?.()}
             className="min-w-0 shrink"
           >
-            <span className="truncate">{threadLabel}</span>
+            <span className="truncate" dir={textDirection(threadLabel)}>
+              {threadLabel}
+            </span>
           </Button>
         ) : (
           // The level is the whole face of the pill; the thread it records into is its tooltip.

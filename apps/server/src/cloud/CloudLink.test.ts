@@ -20,7 +20,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
+import * as ExternalLauncher from "../process/externalLauncher.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import * as CloudLink from "./CloudLink.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
@@ -56,35 +56,6 @@ const layerTestServerEnvironment = Layer.succeed(
       serverVersion: "0.0.0",
       capabilities: { repositoryIdentity: false },
     }),
-  }),
-);
-
-const layerUnusedAgentAwarenessRelay = Layer.succeed(
-  AgentAwarenessRelay.AgentAwarenessRelay,
-  AgentAwarenessRelay.AgentAwarenessRelay.of({
-    publishThread: () => Effect.void,
-    drain: Effect.void,
-    requestCatchUp: () => Effect.void,
-    start: () => Effect.void,
-  }),
-);
-
-const layerUnusedReachability = Layer.succeed(
-  ConnectReachability.ConnectReachability,
-  ConnectReachability.ConnectReachability.of({
-    check: Effect.die("unused"),
-    latest: () => Effect.succeedNone,
-  }),
-);
-
-const layerUnusedCliTokenManager = Layer.succeed(
-  CliTokenManager.CloudCliTokenManager,
-  CliTokenManager.CloudCliTokenManager.of({
-    get: Effect.die("unused"),
-    getExisting: Effect.succeedNone,
-    hasCredential: Effect.succeed(false),
-    store: () => Effect.void,
-    clear: Effect.void,
   }),
 );
 
@@ -249,15 +220,22 @@ const withService = <A, E>(
             }),
           ),
         );
+    const layerEndpointRuntime = makeEndpointRuntimeLayer();
     const layerDependencies = Layer.mergeAll(
       layerBase,
       layerSecrets,
       layerTestServerEnvironment,
-      layerUnusedAgentAwarenessRelay,
-      makeEndpointRuntimeLayer(),
-      layerUnusedReachability,
+      layerEndpointRuntime,
+      ConnectReachability.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(layerEndpointRuntime, layerSecrets, layerHttpClient, layerBase),
+        ),
+      ),
       layerAuth,
-      layerUnusedCliTokenManager,
+      CliTokenManager.layer.pipe(
+        Layer.provide(ExternalLauncher.layer),
+        Layer.provide(Layer.mergeAll(layerSecrets, layerHttpClient, layerBase)),
+      ),
       layerTestHttpServer,
       layerHttpClient,
     );
@@ -284,7 +262,7 @@ const withService = <A, E>(
       });
     }).pipe(
       Effect.provide(
-        CloudLink.layer.pipe(
+        CloudLink.layerWithAwarenessCatchUp().pipe(
           Layer.provideMerge(EnvironmentKeys.layer),
           Layer.provideMerge(layerDependencies),
         ),
@@ -376,25 +354,33 @@ it.effect("unlinks on startup and refuses to link when the policy turns Connect 
       }),
       Layer.provide(layerBase),
     );
+    const layerEndpointRuntime = makeEndpointRuntimeLayer((config) =>
+      Effect.sync(() => {
+        appliedConfigs.push(config);
+        return { status: "disabled" as const };
+      }),
+    );
+    const layerHttpClient = Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make(() => Effect.die("unused")),
+    );
     const layerDependencies = Layer.mergeAll(
       layerBase,
       layerSecrets,
       layerTestServerEnvironment,
-      layerUnusedAgentAwarenessRelay,
-      makeEndpointRuntimeLayer((config) =>
-        Effect.sync(() => {
-          appliedConfigs.push(config);
-          return { status: "disabled" as const };
-        }),
+      layerEndpointRuntime,
+      ConnectReachability.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(layerEndpointRuntime, layerSecrets, layerHttpClient, layerBase),
+        ),
       ),
-      layerUnusedReachability,
       EnvironmentAuth.layer.pipe(Layer.provide(layerSecrets), Layer.provide(layerBase)),
-      layerUnusedCliTokenManager,
-      layerTestHttpServer,
-      Layer.succeed(
-        HttpClient.HttpClient,
-        HttpClient.make(() => Effect.die("unused")),
+      CliTokenManager.layer.pipe(
+        Layer.provide(ExternalLauncher.layer),
+        Layer.provide(Layer.mergeAll(layerSecrets, layerHttpClient, layerBase)),
       ),
+      layerTestHttpServer,
+      layerHttpClient,
     );
     yield* Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
@@ -416,7 +402,7 @@ it.effect("unlinks on startup and refuses to link when the policy turns Connect 
       assert.equal(mintError._tag, "ManagedPolicyRefusedError");
     }).pipe(
       Effect.provide(
-        CloudLink.layer.pipe(
+        CloudLink.layerWithAwarenessCatchUp().pipe(
           Layer.provideMerge(EnvironmentKeys.layer),
           Layer.provideMerge(layerDependencies),
         ),

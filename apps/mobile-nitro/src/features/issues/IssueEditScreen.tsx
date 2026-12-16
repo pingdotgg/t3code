@@ -80,7 +80,7 @@ export function IssueEditScreen() {
           subtitle: `${detail?.displayKey ?? params.issueKey} · ${params.scope}`,
         }}
       />
-      <ScrollPage gap={16} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
+      <ScrollPage lazy gap={16} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
         {original === null ? (
           <View
             key="pending"

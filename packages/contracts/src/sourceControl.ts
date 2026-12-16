@@ -87,10 +87,22 @@ export const SourceControlPublishRepositoryInput = Schema.Struct({
   provider: SourceControlProviderKind,
   repository: TrimmedNonEmptyString,
   visibility: SourceControlRepositoryVisibility,
+  expectedHost: Schema.optionalKey(TrimmedNonEmptyString),
   remoteName: Schema.optional(TrimmedNonEmptyString),
   protocol: Schema.optional(SourceControlCloneProtocol),
 });
 export type SourceControlPublishRepositoryInput = typeof SourceControlPublishRepositoryInput.Type;
+
+export const SourceControlPublishHostInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString,
+  provider: SourceControlProviderKind,
+});
+export type SourceControlPublishHostInput = typeof SourceControlPublishHostInput.Type;
+
+export const SourceControlPublishHostResult = Schema.Struct({
+  host: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type SourceControlPublishHostResult = typeof SourceControlPublishHostResult.Type;
 
 export const SourceControlPublishStatus = Schema.Literals(["pushed", "remote_added"]);
 export type SourceControlPublishStatus = typeof SourceControlPublishStatus.Type;

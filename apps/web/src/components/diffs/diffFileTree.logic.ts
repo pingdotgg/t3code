@@ -44,7 +44,8 @@ export function diffFileTreeEntries(
 // Pierre cannot store a file and a directory at the same path. Give only those
 // files an invisible suffix, keeping real paths at the diff/viewer boundary.
 export function diffFileTreeModel(paths: ReadonlyArray<string>) {
-  const directories = new Set(collectDirectoryPaths(paths));
+  const directoryPaths = collectDirectoryPaths(paths);
+  const directories = new Set(directoryPaths);
   let occupiedNames: Set<string> | undefined;
   const selectionByModelPath = new Map<string, string>();
   const modelBySelectionPath = new Map<string, string>();
@@ -66,6 +67,7 @@ export function diffFileTreeModel(paths: ReadonlyArray<string>) {
     return modelPath;
   });
   return {
+    directoryPaths,
     paths: modelBySelectionPath.size === 0 ? paths : modelPaths,
     selectionPath: (modelPath: string) => selectionByModelPath.get(modelPath) ?? modelPath,
     modelPath: (path: string) => modelBySelectionPath.get(path) ?? path,

@@ -313,7 +313,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
     !(resultLines.length === 1 && answered !== null && resultLines[0]?.value === answered.choice);
 
   return (
-    <ScrollPage gap={12} paddingTop={12} paddingBottom={24} paddingHorizontal={16}>
+    <ScrollPage lazy gap={12} paddingTop={12} paddingBottom={24} paddingHorizontal={16}>
       <View key="header" layout={{ gap: 4, paddingLeft: 4, paddingRight: 4 }}>
         <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
           <Text fontSize={18} fontWeight="bold" color={theme.foreground} layout={{ flex: 1 }}>

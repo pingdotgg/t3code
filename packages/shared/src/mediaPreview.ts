@@ -20,6 +20,7 @@ export function fileIconPathForMimeType(path: string, mimeType?: string): string
 }
 
 export const WORKSPACE_IMAGE_PREVIEW_EXTENSIONS = [
+  ".apng",
   ".avif",
   ".bmp",
   ".gif",
@@ -37,6 +38,7 @@ export const WORKSPACE_IMAGE_PREVIEW_EXTENSIONS = [
 ] as const;
 
 const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
+  [".apng", "image/apng"],
   [".avif", "image/avif"],
   [".bmp", "image/bmp"],
   [".heic", "image/heic"],

@@ -391,11 +391,11 @@ export const make = (
         driver: "clickhouse",
         acquirer: Effect.succeed(connection),
         compiler,
-        spanAttributes: [
-          ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
-          [ATTR_DB_SYSTEM_NAME, "clickhouse"],
-          [ATTR_DB_NAMESPACE, options.database ?? "default"]
-        ],
+        spanAttributes: Object.entries({
+          [ATTR_DB_SYSTEM_NAME]: "clickhouse",
+          [ATTR_DB_NAMESPACE]: options.database ?? "default",
+          ...options.spanAttributes
+        }),
         beginTransaction: "BEGIN TRANSACTION",
         transformRows
       }),

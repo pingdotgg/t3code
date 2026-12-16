@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:paddingTop="2dp"
+    android:paddingBottom="2dp">
+
+    <TextView
+        android:id="@+id/home_counter_label"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:textSize="13sp"
+        android:textColor="#AEAEB2"
+        android:maxLines="1"
+        android:ellipsize="end" />
+
+    <TextView
+        android:id="@+id/home_counter_minus"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:background="@drawable/widget_home_button_bg"
+        android:gravity="center"
+        android:text="−"
+        android:textSize="18sp"
+        android:textColor="#FFFFFF" />
+
+    <TextView
+        android:id="@+id/home_counter_value"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:minWidth="40dp"
+        android:gravity="center"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:textColor="#FFFFFF"
+        android:fontFeatureSettings="tnum" />
+
+    <TextView
+        android:id="@+id/home_counter_plus"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:background="@drawable/widget_home_button_bg"
+        android:gravity="center"
+        android:text="+"
+        android:textSize="18sp"
+        android:textColor="#FFFFFF" />
+</LinearLayout>

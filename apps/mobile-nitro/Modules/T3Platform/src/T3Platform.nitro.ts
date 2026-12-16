@@ -287,4 +287,30 @@ export declare class T3Platform extends HybridObject {
 
   /** Calls `listener` with the `href` of each invoked quick action / shortcut, including cold start. */
   setAppShortcutListener(listener: ((href: string) => void) | undefined): void;
+
+  /** iOS: threads, projects and tasks App Intent pickers offer, plus agent status. Android: no-op. */
+  setIntentCatalog(json: string): void;
+
+  /** iOS: calls `listener` with `{ id, request }` for each App Intent run, including cold start. */
+  setIntentListener(listener: ((envelopeJson: string) => void) | undefined): void;
+
+  /** Answers an intent from `setIntentListener` with `{ ok, message? }`. */
+  resolveIntent(id: string, replyJson: string): void;
+
+  /**
+   * Taps on interactive Home Screen widgets the server has not seen yet:
+   * `{ [key]: { rev, items: { "element.item": { text, done } }, counters: { element: { label, value } } } }`.
+   */
+  readHomeWidgetEdits(): string;
+
+  /**
+   * Drops the edits of these widget keys after they synced or their widget was deleted, skipping
+   * any whose `rev` moved past the one given because a tap landed meanwhile.
+   */
+  removeHomeWidgetEdits(keys: string[], revs: number[]): void;
+  /**
+   * Asks the launcher to place a Home Screen widget already showing this widget key. False when
+   * the platform or launcher can't, as on iOS, where the user adds widgets themselves.
+   */
+  requestPinHomeWidget(key: string): boolean;
 }

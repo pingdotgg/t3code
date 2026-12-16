@@ -552,6 +552,10 @@ it.effect("the agent asks without waiting, and the user links the box after its 
           yield* a.orchestrator.getThreadProjection(threadId),
         ).pendingRuntimeRequest,
       ).toMatchObject({ kind: "user_input" });
+      expect(
+        (yield* a.projections.getAgentAwarenessSnapshot(threadId)).threads[0]
+          ?.pendingRuntimeRequest,
+      ).toMatchObject({ kind: "user_input" });
       expect(yield* a.projections.getSettlementCandidates(threadId)).toEqual([]);
 
       // Once the user writes in the thread again, the card stops asking but stays answerable.
@@ -586,6 +590,10 @@ it.effect("the agent asks without waiting, and the user links the box after its 
         ProjectionStore.threadShellFromProjection(
           yield* a.orchestrator.getThreadProjection(threadId),
         ).pendingRuntimeRequest,
+      ).toBeNull();
+      expect(
+        (yield* a.projections.getAgentAwarenessSnapshot(threadId)).threads[0]
+          ?.pendingRuntimeRequest,
       ).toBeNull();
       expect(
         (yield* a.projections.getSettlementCandidates(threadId)).map((thread) => thread.id),

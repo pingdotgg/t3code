@@ -1141,6 +1141,7 @@ function messageAnswer(
   question: (typeof PendingQuestions.Type)["questions"][number],
   message: string,
 ) {
+  if (question.multiSelect === true && (question.minSelections ?? 1) > 1) return null;
   if (question.allowCustomAnswer !== false) return message;
   const options = question.options.map(({ label, value }) => ({ label, value: value ?? label }));
   // Provider values are exact: two options can differ only in whitespace.
@@ -1157,8 +1158,7 @@ function messageAnswer(
       ];
   const [value, ...others] = named;
   if (value === undefined || others.length > 0) return null;
-  if (question.multiSelect !== true) return value;
-  return (question.minSelections ?? 1) > 1 ? null : [value];
+  return question.multiSelect === true ? [value] : value;
 }
 
 /**

@@ -38,9 +38,8 @@ export function Button(props: {
   const foreground = disabled ? theme.muted : colors.foreground;
   return (
     <Pressable
-      onPress={() => {
-        if (!disabled) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={disabled}
       layout={{
         flexDirection: "row",
         alignItems: "center",

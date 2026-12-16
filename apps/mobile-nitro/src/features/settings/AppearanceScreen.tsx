@@ -7,6 +7,7 @@ import {
 } from "@t3tools/shared/mobileTheme";
 import { mixThemePreviewBase } from "@t3tools/shared/themePreview";
 import { msg, type Msg } from "gt-i18n";
+import { useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -102,6 +103,18 @@ const MONO_FONT_CHOICES: ReadonlyArray<FontChoice<MobileMonoFontId>> = [
   },
 ];
 
+const fontSizeFormats = new Map<string, Intl.NumberFormat>();
+
+/** Terminal font sizes have one decimal; Hermes takes milliseconds to build a formatter. */
+function fontSizeFormat(locale: string) {
+  let format = fontSizeFormats.get(locale);
+  if (format === undefined) {
+    format = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    fontSizeFormats.set(locale, format);
+  }
+  return format;
+}
+
 function themeName(
   option: { readonly id: string; readonly label: string },
   resolve: MessageResolver,
@@ -126,18 +139,15 @@ function Bar(props: {
   readonly color: string;
   readonly trailing?: boolean;
 }) {
-  const bar = (
+  return (
     <View
-      layout={{ flex: props.fraction, height: props.height }}
+      layout={{
+        width: `${props.fraction * 100}%`,
+        height: props.height,
+        alignSelf: props.trailing ? "flex-end" : "flex-start",
+      }}
       style={{ background: props.color, cornerRadius: props.height / 2 }}
     />
-  );
-  const rest = <View layout={{ flex: 1 - props.fraction }} />;
-  return (
-    <View layout={{ flexDirection: "row" }}>
-      {props.trailing ? rest : bar}
-      {props.trailing ? bar : rest}
-    </View>
   );
 }
 
@@ -214,16 +224,30 @@ function ModeCard(props: {
   );
 }
 
-function previewColorsFor(
+const orbGradients = new Map<string, readonly [string, string, string]>();
+
+/** The orb's gradient stops: its accent and action colors over its mixed base. */
+function orbGradient(
   themeId: ThemeId,
   appearance: MobileThemeAppearance,
   systemPalettes: MaterialYouPalettes | null,
 ) {
-  if (themeId === "material-you" && systemPalettes !== null) {
-    const p = systemPalettes[appearance];
-    return { canvas: p.surface, accent: p.primary, messageAction: p.tertiary };
+  const system =
+    themeId === "material-you" && systemPalettes !== null ? systemPalettes[appearance] : null;
+  const key =
+    system === null
+      ? `${themeId}:${appearance}`
+      : `${themeId}:${appearance}:${system.surface}:${system.tertiary}:${system.primary}`;
+  let stops = orbGradients.get(key);
+  if (stops === undefined) {
+    const colors =
+      system === null
+        ? getMobileThemePreviewColors(themeId, appearance)
+        : { canvas: system.surface, accent: system.primary, messageAction: system.tertiary };
+    stops = [colors.accent, mixThemePreviewBase(colors, appearance), colors.messageAction];
+    orbGradients.set(key, stops);
   }
-  return getMobileThemePreviewColors(themeId, appearance);
+  return stops;
 }
 
 /** The theme's preview orb: its accent and action colors over its mixed base. */
@@ -235,18 +259,20 @@ function Orb(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-  const colors = previewColorsFor(props.themeId, props.appearance, props.systemPalettes);
+  const stops = orbGradient(props.themeId, props.appearance, props.systemPalettes);
   return (
     <Pressable
       onPress={props.onPress}
       layout={{ width: 66, height: 66, alignItems: "center", justifyContent: "center" }}
     >
       {/* The ring is its own view: rounding the Pressable would clip the badge at its corner. */}
-      <View
-        isUserInteractionEnabled={false}
-        layout={{ position: "absolute", top: 0, left: 0, width: 66, height: 66, borderWidth: 3 }}
-        style={{ borderColor: props.selected ? theme.primary : "transparent", cornerRadius: 33 }}
-      />
+      {props.selected ? (
+        <View
+          isUserInteractionEnabled={false}
+          layout={{ position: "absolute", top: 0, left: 0, width: 66, height: 66, borderWidth: 3 }}
+          style={{ borderColor: theme.primary, cornerRadius: 33 }}
+        />
+      ) : null}
       <View
         layout={{ width: 56, height: 56, borderWidth: 1 }}
         style={{
@@ -255,11 +281,7 @@ function Orb(props: {
             props.appearance === "dark" ? "rgba(255, 255, 255, 0.14)" : "rgba(0, 0, 0, 0.1)",
           background: {
             type: "linear-gradient",
-            colors: [
-              colors.accent,
-              mixThemePreviewBase(colors, props.appearance),
-              colors.messageAction,
-            ],
+            colors: [...stops],
             locations: [0, 0.55, 1],
             start: { x: 0.15, y: 0.1 },
             end: { x: 0.9, y: 1 },
@@ -554,10 +576,7 @@ export function AppearanceScreen() {
   const theme = useTheme();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const terminalFontSizeFormat = new Intl.NumberFormat(locale, {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  });
+  const terminalFontSizeFormat = fontSizeFormat(locale);
   const systemColorsAvailable = isSystemColorsAvailable();
   const systemPalettes = systemColorsAvailable ? readSystemColorPalettes() : null;
   const availableThemes = MOBILE_THEME_OPTIONS.filter(
@@ -571,6 +590,11 @@ export function AppearanceScreen() {
     preferences.androidNavigationStyle,
     Platform.OS === "android" ? t3Platform().deviceManufacturer() : null,
   );
+  const [belowFoldReady, setBelowFoldReady] = useState(false);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setBelowFoldReady(true));
+    return () => cancelAnimationFrame(id);
+  }, []);
   const { appearance } = typography;
 
   return (
@@ -634,131 +658,135 @@ export function AppearanceScreen() {
         </GroupedSection>
       ) : null}
 
-      <View key="tool-calls" layout={{ gap: 8 }}>
-        <GroupedSection title={m(msg("Tool calls in chat"))}>
-          {TOOL_CALL_VISIBILITY_OPTIONS.map((option) => (
-            <ChoiceRow
-              key={option.value}
-              title={m(option.label)}
-              selected={preferences.toolCallVisibility === option.value}
-              onPress={() => void savePreferences({ toolCallVisibility: option.value })}
+      {belowFoldReady ? (
+        <>
+          <View key="tool-calls" layout={{ gap: 8 }}>
+            <GroupedSection title={m(msg("Tool calls in chat"))}>
+              {TOOL_CALL_VISIBILITY_OPTIONS.map((option) => (
+                <ChoiceRow
+                  key={option.value}
+                  title={m(option.label)}
+                  selected={preferences.toolCallVisibility === option.value}
+                  onPress={() => void savePreferences({ toolCallVisibility: option.value })}
+                />
+              ))}
+            </GroupedSection>
+            <Note>
+              {m(
+                msg(
+                  "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
+                ),
+              )}
+            </Note>
+          </View>
+
+          <GroupedSection
+            key="text"
+            title={m(msg({ context: "settings section for text size" })`Text`)}
+          >
+            <TextPreview fontSize={appearance.baseFontSize} />
+            <FontSizeSliderRow
+              icon="textformat.size"
+              label={m(msg("Text size"))}
+              min={MIN_BASE_FONT_SIZE}
+              max={MAX_BASE_FONT_SIZE}
+              step={BASE_FONT_SIZE_STEP}
+              value={appearance.baseFontSize}
+              valueLabel={m(msg`${{ size: appearance.baseFontSize }} pt`)}
+              onChange={(baseFontSize) => void savePreferences({ baseFontSize })}
             />
-          ))}
-        </GroupedSection>
-        <Note>
-          {m(
-            msg(
-              "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
-            ),
-          )}
-        </Note>
-      </View>
+            <FontMenuRow
+              icon="textformat"
+              label={m(msg({ context: "settings row for the app typeface" })`Font`)}
+              choices={FONT_CHOICES}
+              selected={typography.fontId}
+              onSelect={(fontId) => void savePreferences({ fontId })}
+            />
+            <FontMenuRow
+              icon="chevron.left.forwardslash.chevron.right"
+              label={m(
+                msg({
+                  context: "settings row for the typeface of code, diffs, and the terminal",
+                })`Monospace font`,
+              )}
+              choices={MONO_FONT_CHOICES}
+              selected={typography.monoFontId}
+              onSelect={(monoFontId) => void savePreferences({ monoFontId })}
+            />
+          </GroupedSection>
 
-      <GroupedSection
-        key="text"
-        title={m(msg({ context: "settings section for text size" })`Text`)}
-      >
-        <TextPreview fontSize={appearance.baseFontSize} />
-        <FontSizeSliderRow
-          icon="textformat.size"
-          label={m(msg("Text size"))}
-          min={MIN_BASE_FONT_SIZE}
-          max={MAX_BASE_FONT_SIZE}
-          step={BASE_FONT_SIZE_STEP}
-          value={appearance.baseFontSize}
-          valueLabel={m(msg`${{ size: appearance.baseFontSize }} pt`)}
-          onChange={(baseFontSize) => void savePreferences({ baseFontSize })}
-        />
-        <FontMenuRow
-          icon="textformat"
-          label={m(msg({ context: "settings row for the app typeface" })`Font`)}
-          choices={FONT_CHOICES}
-          selected={typography.fontId}
-          onSelect={(fontId) => void savePreferences({ fontId })}
-        />
-        <FontMenuRow
-          icon="chevron.left.forwardslash.chevron.right"
-          label={m(
-            msg({
-              context: "settings row for the typeface of code, diffs, and the terminal",
-            })`Monospace font`,
-          )}
-          choices={MONO_FONT_CHOICES}
-          selected={typography.monoFontId}
-          onSelect={(monoFontId) => void savePreferences({ monoFontId })}
-        />
-      </GroupedSection>
+          <GroupedSection key="code" title={m(msg("Code & Diffs"))}>
+            <CodePreview fontSize={appearance.codeFontSize} wordBreak={appearance.codeWordBreak} />
+            <ToggleRow
+              title={m(msg("Custom font size"))}
+              value={appearance.isCodeFontSizeCustom}
+              onChange={(enabled) =>
+                void savePreferences({ codeFontSize: enabled ? appearance.codeFontSize : null })
+              }
+            />
+            {appearance.isCodeFontSizeCustom ? (
+              <FontSizeSliderRow
+                icon="textformat.size"
+                label={m(msg("Font size"))}
+                min={MIN_CODE_FONT_SIZE}
+                max={MAX_CODE_FONT_SIZE}
+                step={CODE_FONT_SIZE_STEP}
+                value={appearance.codeFontSize}
+                valueLabel={m(msg`${{ size: appearance.codeFontSize }} pt`)}
+                onChange={(codeFontSize) => void savePreferences({ codeFontSize })}
+              />
+            ) : null}
+            <ToggleRow
+              title={m(msg("Word break"))}
+              value={appearance.codeWordBreak}
+              onChange={(codeWordBreak) => void savePreferences({ codeWordBreak })}
+            />
+          </GroupedSection>
 
-      <GroupedSection key="code" title={m(msg("Code & Diffs"))}>
-        <CodePreview fontSize={appearance.codeFontSize} wordBreak={appearance.codeWordBreak} />
-        <ToggleRow
-          title={m(msg("Custom font size"))}
-          value={appearance.isCodeFontSizeCustom}
-          onChange={(enabled) =>
-            void savePreferences({ codeFontSize: enabled ? appearance.codeFontSize : null })
-          }
-        />
-        {appearance.isCodeFontSizeCustom ? (
-          <FontSizeSliderRow
-            icon="textformat.size"
-            label={m(msg("Font size"))}
-            min={MIN_CODE_FONT_SIZE}
-            max={MAX_CODE_FONT_SIZE}
-            step={CODE_FONT_SIZE_STEP}
-            value={appearance.codeFontSize}
-            valueLabel={m(msg`${{ size: appearance.codeFontSize }} pt`)}
-            onChange={(codeFontSize) => void savePreferences({ codeFontSize })}
-          />
-        ) : null}
-        <ToggleRow
-          title={m(msg("Word break"))}
-          value={appearance.codeWordBreak}
-          onChange={(codeWordBreak) => void savePreferences({ codeWordBreak })}
-        />
-      </GroupedSection>
+          <GroupedSection
+            key="terminal"
+            title={m(msg({ context: "settings section for the terminal" })`Terminal`)}
+          >
+            <TerminalPreview fontSize={appearance.terminalFontSize} />
+            <ToggleRow
+              title={m(msg("Custom font size"))}
+              value={appearance.isTerminalFontSizeCustom}
+              onChange={(enabled) =>
+                void savePreferences({
+                  terminalFontSize: enabled ? appearance.terminalFontSize : null,
+                })
+              }
+            />
+            {appearance.isTerminalFontSizeCustom ? (
+              <FontSizeSliderRow
+                icon="textformat.size"
+                label={m(msg("Font size"))}
+                min={MIN_TERMINAL_FONT_SIZE}
+                max={MAX_TERMINAL_FONT_SIZE}
+                step={TERMINAL_FONT_SIZE_STEP}
+                value={appearance.terminalFontSize}
+                valueLabel={m(
+                  msg`${{ size: terminalFontSizeFormat.format(appearance.terminalFontSize) }} pt`,
+                )}
+                onChange={(terminalFontSize) => void savePreferences({ terminalFontSize })}
+              />
+            ) : null}
+          </GroupedSection>
 
-      <GroupedSection
-        key="terminal"
-        title={m(msg({ context: "settings section for the terminal" })`Terminal`)}
-      >
-        <TerminalPreview fontSize={appearance.terminalFontSize} />
-        <ToggleRow
-          title={m(msg("Custom font size"))}
-          value={appearance.isTerminalFontSizeCustom}
-          onChange={(enabled) =>
-            void savePreferences({
-              terminalFontSize: enabled ? appearance.terminalFontSize : null,
-            })
-          }
-        />
-        {appearance.isTerminalFontSizeCustom ? (
-          <FontSizeSliderRow
-            icon="textformat.size"
-            label={m(msg("Font size"))}
-            min={MIN_TERMINAL_FONT_SIZE}
-            max={MAX_TERMINAL_FONT_SIZE}
-            step={TERMINAL_FONT_SIZE_STEP}
-            value={appearance.terminalFontSize}
-            valueLabel={m(
-              msg`${{ size: terminalFontSizeFormat.format(appearance.terminalFontSize) }} pt`,
-            )}
-            onChange={(terminalFontSize) => void savePreferences({ terminalFontSize })}
-          />
-        ) : null}
-      </GroupedSection>
-
-      <GroupedSection key="usage-limits">
-        <ToggleRow
-          title={m(msg("Show usage consumed"))}
-          description={m(
-            msg(
-              "Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.",
-            ),
-          )}
-          value={preferencesLoaded ? preferences.usageLimitsShowUsed : null}
-          onChange={(usageLimitsShowUsed) => void savePreferences({ usageLimitsShowUsed })}
-        />
-      </GroupedSection>
+          <GroupedSection key="usage-limits">
+            <ToggleRow
+              title={m(msg("Show usage consumed"))}
+              description={m(
+                msg(
+                  "Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.",
+                ),
+              )}
+              value={preferencesLoaded ? preferences.usageLimitsShowUsed : null}
+              onChange={(usageLimitsShowUsed) => void savePreferences({ usageLimitsShowUsed })}
+            />
+          </GroupedSection>
+        </>
+      ) : null}
     </ScrollPage>
   );
 }

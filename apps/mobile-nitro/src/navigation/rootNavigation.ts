@@ -619,7 +619,7 @@ export function openAppLink(link: AppLink): void {
       }
       const environmentParams =
         "environmentId" in params
-          ? { environmentId: EnvironmentId.make(params.environmentId) }
+          ? { ...params, environmentId: EnvironmentId.make(params.environmentId) }
           : params;
       showDetailInTab(
         "SettingsTab",

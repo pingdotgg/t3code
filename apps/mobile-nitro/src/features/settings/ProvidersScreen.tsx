@@ -40,7 +40,7 @@ export function ProvidersScreen() {
   const targets = useAtomValue(settingsTargetsAtom);
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {targets.length === 0 ? <Note>{m(msg("Select a connected environment."))}</Note> : null}
       {targets.map((target) => (
         <EnvironmentProviders

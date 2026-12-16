@@ -52,7 +52,7 @@ export const PlanetscaleDatabase = Effect.gen(function* () {
           clusterSize: "PS_640",
           migrations: { dir: schema.out, table: "relay_migrations" },
           replicas: 2,
-        }).pipe(RemovalPolicy.retain())
+        }).pipe(RemovalPolicy.protect())
       : yield* Planetscale.PostgresDatabase.ref("RelayPostgresDatabase", {
           stage: "prod",
         });

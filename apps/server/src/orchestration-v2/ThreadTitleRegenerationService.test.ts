@@ -600,4 +600,47 @@ describe("ThreadTitleRegenerationService", () => {
       }).pipe(Effect.provide(harness.layer));
     }),
   );
+
+  it.effect("clears the initial title marker within a minute when the provider hangs", () =>
+    Effect.gen(function* () {
+      // Text generation runners give up on their own only after 180 seconds.
+      const harness = makeHarness({
+        generateTitle: () =>
+          Effect.sleep("180 seconds").pipe(
+            Effect.andThen(
+              Effect.fail(
+                new TextGenerationError({
+                  operation: "generateThreadTitle",
+                  detail: "Codex CLI request timed out.",
+                }),
+              ),
+            ),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({
+          command: "command:title:hang:create",
+          thread: "thread:title:hang",
+        });
+        yield* dispatchUserMessage({
+          command: "command:title:hang:message",
+          threadId,
+          text: "Fix the flaky login test",
+        });
+        const requestId = yield* armRegeneration({ command: "command:title:hang", threadId });
+        const messageId = MessageId.make("command:title:hang:message:message");
+
+        const fiber = yield* Effect.forkChild(
+          service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
+        );
+        yield* TestClock.adjust("1 minute");
+        const projection = yield* threads.getThreadProjection(threadId);
+        yield* Fiber.interrupt(fiber);
+
+        assert.isNotOk(projection.thread.titleRegeneration);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
 });

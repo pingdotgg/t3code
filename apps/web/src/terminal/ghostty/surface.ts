@@ -338,7 +338,9 @@ export function terminalLinkAtPositionWithRange(
     const fallback = shorter && contains(shorter) ? linkOf({ kind: "path", ...shorter }) : null;
     return { text: match.text, range, ...(fallback ? { fallback } : {}) };
   };
-  const match = extractTerminalLinks(wrappedLine.text, folder).find(contains);
+  const match = extractTerminalLinks(wrappedLine.text, folder, continuesBelowViewport).find(
+    contains,
+  );
   if (!match || (match.end === wrappedLine.text.length && continuesBelowViewport)) return null;
   return linkOf(match);
 }

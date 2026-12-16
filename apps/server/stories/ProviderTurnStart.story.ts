@@ -349,4 +349,38 @@ describe("Regressions: Provider turn startup", () => {
       }),
     );
   });
+
+  // Codex keeps a rejected input in its native thread, so every later turn on it fails too.
+  it.effect.each([
+    {
+      name: "encrypted history",
+      code: "invalid_encrypted_content",
+      message: "Encrypted content could not be verified",
+    },
+    {
+      name: "[#56619] audio input too long",
+      code: "badRequest",
+      message:
+        "The audio input is too long. Please remove or replace the affected audio attachment and try again.",
+    },
+  ])("leaves the native thread after Codex rejects its stored input ($name)", (row) => {
+    const thread = Thread.ref("rejected-native-input");
+    return Story.make({ name: "rejected-native-input" })(
+      Story.runningTurn(thread, "Baseline"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "Summarize the attached recordings")),
+      Story.turnStarts(thread, "Summarize the attached recordings"),
+      Story.emit(Provider.turnFailed(thread, { code: row.code, message: row.message })),
+      Story.runs(thread, ["completed", "failed"]),
+
+      Story.when(Thread.send(thread, "Text only follow-up")),
+      Story.projection(thread, ({ providerThreads }) => {
+        assert.equal(
+          providerThreads[0]?.status,
+          "error",
+          "the follow-up must leave the native thread that holds the rejected input",
+        );
+      }),
+    );
+  });
 });

@@ -431,13 +431,13 @@ export function SourceControlProviderScreen() {
   const disabled = !canWrite || !canUpdate;
   if (!environment || !definition) {
     return (
-      <SettingsPage>
+      <SettingsPage lazy>
         <Unavailable />
       </SettingsPage>
     );
   }
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {item ? (
         <Note>
           {[Option.getOrNull(item.version), sourceControlProviderSummary(item, m)]
@@ -843,7 +843,7 @@ export function IssueTrackerScreen() {
   const disabled = !canWrite || !canEdit;
   if (!environment || !tracker) {
     return (
-      <SettingsPage>
+      <SettingsPage lazy>
         <Unavailable />
       </SettingsPage>
     );
@@ -856,7 +856,7 @@ export function IssueTrackerScreen() {
       (query.data?.accounts ?? []).some((account) => account.tracker === tracker.tracker)) &&
     environment.serverConfig.environment.capabilities.issueTrackerAccounts === true;
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       <Note>{issueTrackerSummary(tracker, bindings, m)}</Note>
       <IssueTrackerCredentialForm
         title={tracker.credential.label}

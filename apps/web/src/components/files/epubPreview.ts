@@ -280,8 +280,10 @@ function navLabelText(node: XmlNode): string {
   if (node.name === "epub:switch")
     return switchBranch(node)?.children.map(navLabelText).join("") ?? "";
   if (node.name === "ruby") return rubyText(node, navLabelText);
-  // A MathML annotation holds the formula's source (TeX), which the page never shows.
-  if (/^annotation(?:-xml)?$/.test(tagName(node))) return "";
+  // Leave out what the page never shows, such as a MathML annotation (the formula's TeX source), a
+  // script, or an SVG's metadata and description.
+  const tag = tagName(node);
+  if (omitted.has(tag) || tag === "metadata" || tag === "desc") return "";
   if (node.name === "img")
     return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
   return node.name === "#text" ? node.text : node.children.map(navLabelText).join("");
@@ -1000,8 +1002,9 @@ export async function openEpub(archive: JSZip) {
       if (tag === "svg")
         props +=
           ' xmlns="http://www.w3.org/2000/svg"' +
-          (svgDepth ? ' xmlns:epub="http://www.idpf.org/2007/ops"' : "") +
-          attr("xml:space", node.attrs["xml:space"]);
+          (svgDepth ? ' xmlns:epub="http://www.idpf.org/2007/ops"' : "");
+      // Inkscape preserves spaces on each text element rather than on the drawing.
+      if (namespace === "svg" && allowed) props += attr("xml:space", node.attrs["xml:space"]);
       if (tag === "math") props += ' xmlns="http://www.w3.org/1998/Math/MathML"';
       if (tag === "table" && node.children.some((child) => tagName(child) === "tr"))
         props += ' data-epub-direct-rows=""';

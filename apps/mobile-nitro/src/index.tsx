@@ -10,7 +10,12 @@ import {
 } from "react";
 import { registerApp, ScrollView, ScrollViewContent, Text } from "nitro-ui-renderer";
 
-import { markPerf, markStartupPhase, onLiveThreadShellDrawn } from "./platform/startupTrace.ts";
+import {
+  markPerf,
+  markStartupPhase,
+  onFirstThreadRowsLoaded,
+  onLiveThreadShellDrawn,
+} from "./platform/startupTrace.ts";
 
 // Pool simulators do not stream app logs back, so startup failures render on screen.
 function FailureScreen(props: { readonly error: unknown }) {
@@ -64,6 +69,7 @@ const appLoad = import("./platform/intlPolyfills.ts")
   .then(({ ensureGTInitialized }) => ensureGTInitialized())
   .then(() =>
     Promise.all([
+      import("@t3tools/client-runtime/connection"),
       import("./state/environments.ts"),
       import("./state/registry.ts"),
       import("./state/relaySessionRestore.ts"),
@@ -73,6 +79,7 @@ const appLoad = import("./platform/intlPolyfills.ts")
   )
   .then(
     async ([
+      { hasRelayRoute },
       { environmentCatalog, environmentShell },
       { appAtomRegistry },
       { restoreRelaySession },
@@ -129,6 +136,7 @@ const appLoad = import("./platform/intlPolyfills.ts")
               const hasEnabledRelay = enabled.some(
                 (entry) => entry.target._tag === "RelayConnectionTarget",
               );
+              const hasEnabledRelayRoute = enabled.some((entry) => hasRelayRoute(entry));
               const hasEnabledDirect = enabled.some(
                 (entry) => entry.target._tag !== "RelayConnectionTarget",
               );
@@ -138,8 +146,16 @@ const appLoad = import("./platform/intlPolyfills.ts")
                 if (cloudFallbackTimer !== undefined) {
                   clearTimeout(cloudFallbackTimer);
                 }
-                stopLiveListener = onLiveThreadShellDrawn(triggerCloudStart);
-                cloudFallbackTimer = setTimeout(triggerCloudStart, 500);
+                // Direct targets with a relay fallback still need Clerk if LAN fails; waiting on
+                // live-shell would stall them behind the 500 ms timer, so start right after the
+                // first cached home rows draw.
+                stopLiveListener = hasEnabledRelayRoute
+                  ? onFirstThreadRowsLoaded(triggerCloudStart)
+                  : onLiveThreadShellDrawn(triggerCloudStart);
+                cloudFallbackTimer = setTimeout(
+                  triggerCloudStart,
+                  hasEnabledRelayRoute ? 350 : 500,
+                );
               }
             }
           },

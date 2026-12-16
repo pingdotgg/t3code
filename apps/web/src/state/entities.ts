@@ -40,7 +40,7 @@ import {
   allEnvironmentProjectSnapshotsReadyAtom,
   allEnvironmentShellsBootstrappedAtom,
 } from "./shell";
-import { environmentThreadDetails, environmentThreadShells } from "./threads";
+import { environmentThreadDetails, environmentThreadShells, threadFamilies } from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
 import { translatableError } from "@t3tools/client-runtime/errors";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
@@ -173,6 +173,17 @@ export function useThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadSh
 export function useQuietThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadShell | null {
   return useAtomValue(
     ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadShells.quietThreadShellAtom(ref),
+  );
+}
+
+/** One field of the quiet shell; re-renders only when the selected value changes. */
+export function useQuietThreadShellSelector<A>(
+  ref: ScopedThreadRef | null,
+  select: (shell: EnvironmentThreadShell | null) => A,
+): A {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadShells.quietThreadShellAtom(ref),
+    select,
   );
 }
 
@@ -369,6 +380,13 @@ export function readThreadTurnItems(ref: ScopedThreadRef) {
   return (
     appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(ref))?.projection
       .visibleTurnItems ?? []
+  );
+}
+
+/** An environment's thread shells with `threadId`'s family, which the shell can leave out. */
+export function readEnvironmentThreadsWithFamily(environmentId: EnvironmentId, threadId: ThreadId) {
+  return threadFamilies.readWithFamily(appAtomRegistry, environmentId, threadId, () =>
+    appAtomRegistry.get(environmentThreadShells.environmentThreadsAtom(environmentId)),
   );
 }
 

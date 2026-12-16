@@ -192,6 +192,10 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
       for (let interval = 0; interval < 3; interval++) {
         yield* TestClock.adjust("61 seconds");
         yield* runPoll();
+        // Each late poll keeps the next occurrence on the task's minute cadence.
+        expect((yield* service.list()).tasks[0]?.nextRunAt).toBe(
+          `2026-07-01T09:0${interval + 2}:00.000Z`,
+        );
       }
 
       const queuedOccurrencesOf = (taskId: typeof task.id) =>

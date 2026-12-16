@@ -12,6 +12,7 @@ import {
   audioCppRuntime,
   type AudioCppRuntime,
 } from "@t3tools/audio-cpp";
+import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -1283,6 +1284,7 @@ const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
+  const environment = yield* HostProcess.Environment;
   const { runtime, error: unavailable } = localSynthesisRuntime({
     platform,
     architecture,
@@ -1323,11 +1325,15 @@ const make = Effect.gen(function* () {
     yield* fs.makeDirectory(staging, { recursive: true });
     yield* Effect.gen(function* () {
       const child = yield* spawner.spawn(
-        ChildProcess.make("tar", ["-xf", archivePath, "-C", staging], {
-          stdin: "ignore",
-          stdout: "ignore",
-          stderr: "ignore",
-        }),
+        ChildProcess.make(
+          cliArchiveTarCommand(platform, environment),
+          ["-xf", archivePath, "-C", staging],
+          {
+            stdin: "ignore",
+            stdout: "ignore",
+            stderr: "ignore",
+          },
+        ),
       );
       const exitCode = yield* child.exitCode;
       if (exitCode !== 0 || !(yield* fs.exists(path.join(staging, library))))

@@ -1,6 +1,6 @@
 import { fakeTimers, render } from "../../../test/render";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { commands, userEvent } from "vite-plus/test/browser";
 
 import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
@@ -19,6 +19,13 @@ function pressEscape(): KeyboardEvent {
   return event;
 }
 
+// userEvent.click advances fake timers in real time while Playwright waits, so a slow click
+// can outlast the 3s disarm. A raw press where the arming click left the pointer takes no fake time.
+async function clickAgain(): Promise<void> {
+  await commands.pointerDown();
+  await commands.pointerUp();
+}
+
 it("confirms on the second click and disarms on Escape", async () => {
   const onConfirm = vi.fn();
   await using screen = await render(<MergeButton scopeKey="a" onConfirm={onConfirm} />);
@@ -32,7 +39,7 @@ it("confirms on the second click and disarms on Escape", async () => {
   await expect.element(button).toHaveTextContent("Merge");
 
   await userEvent.click(button);
-  await userEvent.click(button);
+  await clickAgain();
   expect(onConfirm).toHaveBeenCalledTimes(1);
   await expect.element(button).toHaveTextContent("Merge");
 });
@@ -84,7 +91,7 @@ it.each(["merge", "enable-auto-merge"] as const)(
     await screen.rerender(control(null));
     await userEvent.click(button);
     expect(perform).not.toHaveBeenCalled();
-    await userEvent.click(button);
+    await clickAgain();
     expect(perform).toHaveBeenCalledExactlyOnceWith(primaryAction, "squash");
   },
 );

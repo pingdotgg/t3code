@@ -88,6 +88,7 @@ import { OrchestratorToolkit } from "../../mcp/toolkits/orchestrator/tools.ts";
 import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import { ThemeToolkit } from "../../mcp/toolkits/theme/tools.ts";
+import { HomeWidgetToolkit } from "../../mcp/toolkits/homeWidgets/tools.ts";
 import { ThreadToolkit } from "../../mcp/toolkits/thread/tools.ts";
 import { WorktreeToolkit } from "../../mcp/toolkits/worktree/tools.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
@@ -754,6 +755,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       ...Object.values(ProjectToolkit.tools),
       ...Object.values(EnvironmentToolkit.tools),
       ...Object.values(ThemeToolkit.tools),
+      ...Object.values(HomeWidgetToolkit.tools),
       ...Object.values(PreviewControlsToolkit.tools),
       ...Object.values(HtmlToolkit.tools),
       ...Object.values(MessageToolkit.tools),
@@ -4345,6 +4347,36 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       assert.deepEqual(toolOutputImages(items.at(-1)?.output), [
         { mimeType: "image/png", data: "iVBORw0KGgo=" },
       ]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #56543 Claude's PowerShell tool is a shell command like Bash
+  it.effect.each(["Bash", "PowerShell"])("records a Claude %s call as a command", (toolName) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("List this folder");
+      const id = `${toolName}-call`;
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse({ id, name: toolName, input: { command: "Get-ChildItem" } }),
+      );
+      yield* h.claude.emitAndWait(
+        F.toolResult(
+          { toolUseId: id, content: "README.md" },
+          { toolUseResult: { stdout: "README.md", stderr: "", interrupted: false } },
+        ),
+      );
+      yield* h.finishTurn("Listed");
+
+      const item = h.harness
+        .eventsOf("turn_item.updated")
+        .map((e) => e.turnItem)
+        .findLast((i) => i.nativeItemRef?.nativeId === id);
+      assert.deepInclude(item, {
+        type: "command_execution",
+        status: "completed",
+        input: "Get-ChildItem",
+        output: "README.md",
+      });
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -8766,9 +8798,33 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         F.taskNotification({ taskId: TASK_ID, toolUseId: TOOL_USE_ID, summary: "Still auditing." }),
       ]);
       yield* h.awaitContinuation(1);
+      yield* h.harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "completed");
+      // A delegated task must not settle between the subagent's end and its wake's run.
+      const events = h.harness.events();
+      const completedAt = events.findIndex(
+        (e) => e.type === "subagent.updated" && e.subagent.status === "completed",
+      );
+      const owedAt = events.findIndex(
+        (e) =>
+          e.type === "provider_thread.updated" &&
+          e.providerThread.pendingBackgroundTasks?.some(
+            (t) => t.taskId === TASK_ID && t.kind === "background_task",
+          ) === true,
+      );
+      assert.isAtLeast(owedAt, 0);
+      assert.isBelow(owedAt, completedAt);
+      // The ended Agent's owed wake must not read as a running subagent.
+      assert.isFalse(
+        events.some(
+          (e) =>
+            e.type === "provider_thread.updated" &&
+            e.providerThread.pendingBackgroundTasks?.some((t) => t.kind === "subagent") === true,
+        ),
+      );
       yield* h.claude.emit(F.result({ result: "The auditor finished." }));
       yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
       yield* h.awaitTerminal(2);
+      assert.isFalse(h.publishedRoster().some((t) => t.taskId === TASK_ID));
 
       const routing = subagentRouting(h.harness.events(), [STRADDLING, IDLE_BASH]);
       assert.deepEqual(routing.assistantTexts(routing.childThreadId), ["Still auditing."]);

@@ -556,6 +556,7 @@ describe("chunked Markdown footnotes", () => {
     ["multiline TeX math in prose", "See \\( x\n[^1] \\) and \\[\ny[^1]\n\\] plus[^2].", ["2"]],
     ["escaped backslash before TeX paren", "See \\\\( x[^1] \\) and real[^2].", ["1", "2"]],
     ["inline math pipes in body", "| a | b |\n| --- | --- |\n| $|x|$ | [^1] |", ["1"]],
+    ["escaped pipe in body", "| a | b |\n| --- | --- |\n| x \\| y | [^1] |", ["1"]],
     [
       "math after a short HTML comment",
       "| a | b |\n| --- | --- |\n| <!--> $x|y$ --> | [^1] |",

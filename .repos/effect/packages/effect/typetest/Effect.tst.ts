@@ -19,6 +19,7 @@ import {
   type Scope,
   type Sink,
   type Stream,
+  type Tracer,
   type Types,
   Unify
 } from "effect"
@@ -1124,6 +1125,10 @@ describe("Effect.fn", () => {
       return Effect.succeed(Effect.succeed(1))
     })
     expect(fn).type.toBe<() => Effect.Effect<Effect.Effect<number, never, never>, never, never>>()
+  })
+
+  it("accepts existing Tracer.SpanOptions values", () => {
+    expect(Effect.fn).type.toBeCallableWith("read", {} as Tracer.SpanOptions)
   })
 })
 

@@ -303,9 +303,11 @@ describe("server browser element refs", () => {
 
     expect(await page.locator("#a").inputValue()).toBe("");
     await page.locator("#a").focus();
+    // Only the first key re-checks focus; later keys learn of the blur asynchronously, so a slow
+    // runner can count blocked keys as sent. The field values show what really landed.
     await expect(ServerBrowserPage.type(page, { text: "draft" })).rejects.toMatchObject({
       tag: "PreviewAutomationExecutionError",
-      message: expect.stringContaining("1 of 5"),
+      message: expect.stringMatching(/Sent [1-5] of 5/),
     });
     expect(await page.locator("#a").inputValue()).toBe("d");
     expect(await page.locator("#b").inputValue()).toBe("keep");

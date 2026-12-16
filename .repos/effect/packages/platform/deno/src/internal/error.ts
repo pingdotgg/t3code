@@ -54,6 +54,10 @@ export const handleError = (
         case "EBUSY":
           tag = "Busy"
           break
+
+        case "ENOTEMPTY":
+          tag = "DirectoryNotEmpty"
+          break
       }
   }
 
