@@ -1794,13 +1794,13 @@ function ComposerPromptEditorTiptapInner(
                   !focusNode ||
                   selection.focusNode !== focusNode ||
                   selection.focusOffset !== focusOffset ||
-                  !chip ||
-                  !("isContentEditable" in chip) ||
-                  chip.isContentEditable !== false
+                  !(chip instanceof HTMLElement) ||
+                  chip.isContentEditable
                 ) {
                   break;
                 }
-                selection[alter === "move" ? "collapse" : "extend"](focusNode, focusOffset + 1);
+                if (event.shiftKey) selection.extend(focusNode, focusOffset + 1);
+                else selection.collapse(focusNode, focusOffset + 1);
               }
               if (selection.anchorNode && selection.focusNode) {
                 const tr = view.state.tr.setSelection(
