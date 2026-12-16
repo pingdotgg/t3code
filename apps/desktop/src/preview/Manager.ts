@@ -3200,7 +3200,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     },
   );
 
-  // A pop-out has focus instead of the webview's window, which rules out sendInputEvent.
   const pictureInPictureInput = Effect.fnUntraced(function* (
     tabId: string,
     input: DesktopPreviewPopoutInput,
@@ -3270,18 +3269,21 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             type: "mouseWheel",
           });
         case "key":
-          return control.debugger.sendCommand("Input.dispatchKeyEvent", {
-            ...input,
-            type: input.action === "up" ? "keyUp" : input.text ? "keyDown" : "rawKeyDown",
-            windowsVirtualKeyCode: input.keyCode,
-            ...(input.action === "down" ? previewEditingCommand(input.key, input.modifiers) : null),
-          });
         case "text":
           return sendPageCommand(
             wc,
             control.debugger,
-            "Input.insertText",
-            { text: input.text },
+            input.type === "key" ? "Input.dispatchKeyEvent" : "Input.insertText",
+            input.type === "key"
+              ? {
+                  ...input,
+                  type: input.action === "up" ? "keyUp" : input.text ? "keyDown" : "rawKeyDown",
+                  windowsVirtualKeyCode: input.keyCode,
+                  ...(input.action === "down"
+                    ? previewEditingCommand(input.key, input.modifiers)
+                    : null),
+                }
+              : { text: input.text },
             undefined,
             undefined,
             beforeDispatch,

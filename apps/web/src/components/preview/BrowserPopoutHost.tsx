@@ -1,6 +1,7 @@
 import { AuthPreviewOperateScope } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { lazy, Suspense, useEffect } from "react";
+import { msg, useMessages } from "gt-react";
+import { type ComponentProps, lazy, Suspense, useEffect } from "react";
 import { createPortal } from "react-dom";
 
 import { ComposerHandleContext } from "~/composerHandleContext";
@@ -18,6 +19,7 @@ import { registerCommands } from "~/shortcuts/dispatcher";
 import { useEnvironmentScope } from "~/state/session";
 import { PortalContainerContext } from "../ui/portal-container";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
+import { toastManager } from "../ui/toast";
 
 import { dispatchPreviewAction, type PreviewAction } from "./previewActionBus";
 import { getConfiguredPreviewUrls } from "./previewEmptyStateLogic";
@@ -30,6 +32,7 @@ function BrowserPopoutWindow({ popout }: { popout: BrowserPopout }) {
   const { threadRef, tabId } = popout;
   const key = scopedThreadKey(threadRef);
   const chat = useBrowserPopoutChats((chats) => chats.get(key));
+  const messages = useMessages();
   const state = useThreadPreviewState(threadRef);
   const snapshot = state.sessions[tabId];
   const hostedOnDesktop = useRendersServerTabNatively(threadRef.environmentId, snapshot);
@@ -73,6 +76,19 @@ function BrowserPopoutWindow({ popout }: { popout: BrowserPopout }) {
     );
   }, [hostedOnDesktop, popout, snapshot?.runtime]);
   if (gone) return null;
+  const sendAnnotation: NonNullable<ComponentProps<typeof PreviewView>["onSendAnnotation"]> = (
+    annotation,
+    image,
+  ) => {
+    const sender = useBrowserPopoutChats.getState().get(key);
+    if (sender) return sender.onSendAnnotation(annotation, image);
+    // The original chat may have unmounted while the screenshot was being decoded.
+    toastManager.add({
+      type: "info",
+      title: messages(msg("Message not sent")),
+      description: messages(msg("Annotation attached to draft")),
+    });
+  };
   const nav = snapshot.navStatus;
   return createPortal(
     <OwnerWindowContext value={popout.window}>
@@ -90,15 +106,7 @@ function BrowserPopoutWindow({ popout }: { popout: BrowserPopout }) {
                   tabId={tabId}
                   visible
                   configuredUrls={getConfiguredPreviewUrls(chat?.scripts)}
-                  {...(chat
-                    ? {
-                        onSendAnnotation: (annotation, image) =>
-                          useBrowserPopoutChats
-                            .getState()
-                            .get(key)
-                            ?.onSendAnnotation(annotation, image),
-                      }
-                    : {})}
+                  {...(chat ? { onSendAnnotation: sendAnnotation } : {})}
                 />
               </ComposerHandleContext>
             </Suspense>
