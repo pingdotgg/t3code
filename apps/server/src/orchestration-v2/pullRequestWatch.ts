@@ -250,7 +250,8 @@ export function evaluatePullRequestWatch(
   );
   const actionable = read.filter((remark) => {
     if (remark.kind === "review" && remark.author?.login.toLowerCase() === own) {
-      if (remark.body.trimEnd().endsWith(AGENT_REVIEW_MARKER)) agentReviewIds.add(remark.id);
+      if (remark.agentVote || remark.body.trimEnd().endsWith(AGENT_REVIEW_MARKER))
+        agentReviewIds.add(remark.id);
       if (agentReviewIds.has(remark.id)) return false;
     }
     return !isReviewAcknowledgement(remark);

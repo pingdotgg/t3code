@@ -78,6 +78,42 @@ afterEach(() => {
 });
 
 layer("BitbucketPullRequestApi.layer", (it) => {
+  it.effect(
+    "attributes only the returned participant vote, even when the same account approves again",
+    () =>
+      Effect.gen(function* () {
+        const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
+        const target = { repository: "acme/web", number: 7 };
+        const vote = {
+          user: octocat,
+          approved: true,
+          state: "approved",
+          participated_on: "2026-06-17T09:00:00.123456+00:00",
+        };
+        const later = { ...vote, participated_on: "2026-06-17T09:00:00.123789+00:00" };
+        mockedRequest
+          .mockReturnValueOnce(Effect.succeed(response(JSON.stringify(vote))))
+          .mockReturnValueOnce(Effect.succeed(response(pullRequestJson({ participants: [vote] }))))
+          .mockReturnValueOnce(
+            Effect.succeed(response(pullRequestJson({ participants: [later] }))),
+          );
+        yield* api.submitReview({
+          ...target,
+          fromAgent: true,
+          verdict: "approve",
+          body: "",
+          comments: [],
+        });
+        assert.equal(callAt(0).url, "/repositories/acme/web/pullrequests/7/approve");
+        const first = (yield* api.getPullRequest(target)).reviews[0]!;
+        const second = (yield* api.getPullRequest(target)).reviews[0]!;
+        assert.isTrue(first.agentVote);
+        assert.equal(first.body, "");
+        assert.notEqual(first.id, second.id);
+        assert.isUndefined(second.agentVote);
+      }),
+  );
+
   it.effect("follows the cursor Bitbucket sends rather than counting offsets", () =>
     Effect.gen(function* () {
       const next = "https://api.bitbucket.org/2.0/repositories/acme/web/pullrequests?page=2";

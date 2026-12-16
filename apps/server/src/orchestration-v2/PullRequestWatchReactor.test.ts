@@ -34,6 +34,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { evaluatePullRequestWatch } from "./pullRequestWatch.ts";
 import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
@@ -322,7 +323,13 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       });
       assert.deepEqual(yield* watchOf, started);
 
-      const recorded = { ...started, headSha: "abc123", failedChecks: ["lint"], wakes: 1 };
+      const recorded = {
+        ...started,
+        headSha: "abc123",
+        failedChecks: ["lint"],
+        wakes: 1,
+        agentReviewIds: ["review-7"],
+      };
       yield* orchestrator.dispatch({
         type: "thread.pull-request-watch.sync",
         commandId: CommandId.make("pr-watch-record"),
@@ -387,7 +394,30 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         ...key,
         watching: true,
       });
-      assert.isTrue((yield* watchOf)?.checksPending);
+      const restarted = yield* watchOf;
+      assert.isDefined(restarted);
+      if (!restarted) return;
+      assert.isTrue(restarted.checksPending);
+      assert.deepEqual(restarted.agentReviewIds, recorded.agentReviewIds);
+      const at = DateTime.formatIso(DateTime.makeUnsafe(Date.parse(restarted.startedAt) + 1_000));
+      const detail = watchedPullRequestDetail({
+        projectId: ProjectId.make("pr-watch-project"),
+        number: key.number,
+        at,
+      });
+      const edited: PullRequestComment = {
+        id: "review-7",
+        kind: "review",
+        author: detail.author,
+        body: "Marker removed",
+        createdAt: started.startedAt,
+        editedAt: at,
+        reviewState: "APPROVED",
+        path: null,
+        url: null,
+      };
+      const report = evaluatePullRequestWatch(restarted, detail, [edited], Date.parse(at));
+      assert.isFalse(report.changes.some((change) => change.kind === "remarks"));
     }),
   );
 

@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as SynchronizedRef from "effect/SynchronizedRef";
 import type {
   PullRequestAction,
   PullRequestCheck,
@@ -34,6 +35,7 @@ import {
   decodeConflictsJson,
   decodeDiffstatJson,
   decodePullRequestJson,
+  submittedVoteId,
   decodePullRequestPageJson,
   decodeRepositoryPermissionJson,
   decodeStatusesJson,
@@ -260,6 +262,7 @@ export class BitbucketPullRequestApi extends Context.Service<
       readonly repository: string;
       readonly number: number;
       readonly verdict: PullRequestReviewVerdict;
+      readonly fromAgent?: boolean;
       readonly body: string;
       readonly comments: ReadonlyArray<PullRequestReviewCommentDraft>;
     }) => Effect.Effect<void, BitbucketPullRequestApiError>;
@@ -370,6 +373,12 @@ function bitbucketReviewPosition(
 /** @public */
 export const make = Effect.gen(function* () {
   const bitbucket = yield* BitbucketApi.BitbucketApi;
+  // Serialize attribution with the vote response for this PR only. A GET that sees
+  // the accepted vote before the POST returns must wait for its participant ID.
+  const agentVotes = yield* Cache.make({
+    capacity: 1024,
+    lookup: (_pullRequest: string) => SynchronizedRef.make<string | null>(null),
+  });
 
   const withRepository = <A>(
     repository: string,
@@ -617,7 +626,29 @@ export const make = Effect.gen(function* () {
           // Settlement needs `closed_on`, omitted by default.
           url: `${path}/pullrequests/${input.number}?fields=%2Bclosed_on`,
           decode: decodePullRequestJson,
-        }),
+        }).pipe(
+          Effect.flatMap((pull) =>
+            Effect.gen(function* () {
+              if (pull.reviews.length === 0) return pull;
+              const vote = yield* Cache.getOption(
+                agentVotes,
+                `${path}/pullrequests/${input.number}`,
+              );
+              if (Option.isNone(vote)) return pull;
+              const id = yield* SynchronizedRef.modify(
+                vote.value,
+                (current) => [current, current] as const,
+              );
+              if (id === null) return pull;
+              return {
+                ...pull,
+                reviews: pull.reviews.map((review) =>
+                  review.id === id ? { ...review, agentVote: true } : review,
+                ),
+              };
+            }),
+          ),
+        ),
       );
     }),
 
@@ -885,12 +916,16 @@ export const make = Effect.gen(function* () {
               body: JSON.stringify({ content: { raw: input.body } }),
             });
           }
-          if (input.verdict === "approve") {
-            yield* bitbucket.request({ method: "POST", url: `${pullRequest}/approve` });
-          }
-          if (input.verdict === "request-changes") {
-            yield* bitbucket.request({ method: "POST", url: `${pullRequest}/request-changes` });
-          }
+          if (input.verdict === "comment") return;
+          const submit = bitbucket.request({
+            method: "POST",
+            url: `${pullRequest}/${input.verdict}`,
+          });
+          if (!input.fromAgent) return yield* Effect.asVoid(submit);
+          const vote = yield* Cache.get(agentVotes, pullRequest);
+          yield* SynchronizedRef.updateEffect(vote, () =>
+            submit.pipe(Effect.map((response) => submittedVoteId(input.number, response.body))),
+          );
         }),
       );
     }),

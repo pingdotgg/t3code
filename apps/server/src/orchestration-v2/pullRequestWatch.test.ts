@@ -727,6 +727,23 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(report.next, botAuthored, comments).changes, []);
   });
 
+  it("skips an attributed Bitbucket approval but reports the next vote by the same person", () => {
+    const vote: PullRequestComment = {
+      ...remark("agent-user", "2026-10-02T12:05:00Z", ""),
+      id: "7:user:1:approved",
+      kind: "review",
+      path: null,
+      reviewState: "approved",
+    };
+    const first = evaluatePullRequestWatch(watch(), detail(), [{ ...vote, agentVote: true }]);
+    assert.deepEqual(first.changes, []);
+    assert.deepEqual(first.next.agentReviewIds, [vote.id]);
+    const later = { ...vote, id: "7:user:2:approved" };
+    assert.deepEqual(evaluatePullRequestWatch(first.next, detail(), [later]).changes, [
+      { kind: "remarks", remarks: [later] },
+    ]);
+  });
+
   it("recognizes agent reviews on any watch, even across a lost response and later edits", () => {
     const person: PullRequestComment = {
       ...remark("agent-user", "2026-10-02T12:05:00Z", "Please fix."),

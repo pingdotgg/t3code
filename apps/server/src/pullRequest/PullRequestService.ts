@@ -2920,6 +2920,7 @@ const make = Effect.gen(function* () {
                     host: project.host,
                     number: input.number,
                     verdict: input.verdict,
+                    ...(input.fromAgent && project.api.kind === "bitbucket" && { fromAgent: true }),
                     // GitLab and Bitbucket post the summary separately from the vote.
                     body:
                       input.fromAgent &&

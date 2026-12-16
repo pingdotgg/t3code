@@ -51,6 +51,14 @@ const RawBranchSchema = Schema.Struct({
 
 const RawLinkSchema = Schema.Struct({ href: Schema.optional(Schema.String) });
 
+const RawParticipantSchema = Schema.Struct({
+  user: Schema.optional(Schema.NullOr(RawUserSchema)),
+  role: Schema.optional(Schema.NullOr(Schema.String)),
+  approved: Schema.optional(Schema.Boolean),
+  state: Schema.optional(Schema.NullOr(Schema.String)),
+  participated_on: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
 const RawPullRequestSchema = Schema.Struct({
   id: Schema.Int,
   title: Schema.String,
@@ -65,19 +73,7 @@ const RawPullRequestSchema = Schema.Struct({
   /** Only sent when asked for with `fields=+closed_on`; null while the request is open. */
   closed_on: Schema.optional(Schema.NullOr(Schema.String)),
   reviewers: Schema.optional(Schema.NullOr(Schema.Array(RawUserSchema))),
-  participants: Schema.optional(
-    Schema.NullOr(
-      Schema.Array(
-        Schema.Struct({
-          user: Schema.optional(Schema.NullOr(RawUserSchema)),
-          role: Schema.optional(Schema.NullOr(Schema.String)),
-          approved: Schema.optional(Schema.Boolean),
-          state: Schema.optional(Schema.NullOr(Schema.String)),
-          participated_on: Schema.optional(Schema.NullOr(Schema.String)),
-        }),
-      ),
-    ),
-  ),
+  participants: Schema.optional(Schema.NullOr(Schema.Array(RawParticipantSchema))),
   links: Schema.Struct({ html: Schema.Struct({ href: TrimmedNonEmptyString }) }),
 });
 
@@ -220,7 +216,19 @@ function toBuildStatus(value: string | null | undefined): PullRequestCheckStatus
   }
 }
 
-function toReviews(raw: typeof RawPullRequestSchema.Type): ReadonlyArray<PullRequestComment> {
+const decodeParticipant = decodeJsonResult(RawParticipantSchema);
+
+// A participant is reused for every vote. Keep Bitbucket's full timestamp precision
+// so a later vote by the same account cannot inherit an earlier vote's attribution.
+export function submittedVoteId(number: number, body: string): string | null {
+  const result = decodeParticipant(body);
+  if (Result.isFailure(result)) return null;
+  return toReviews({ id: number, participants: [result.success] })[0]?.id ?? null;
+}
+
+function toReviews(
+  raw: Pick<typeof RawPullRequestSchema.Type, "id" | "participants">,
+): ReadonlyArray<PullRequestComment> {
   return (raw.participants ?? []).flatMap((participant): ReadonlyArray<PullRequestComment> => {
     const author = toActor(participant.user);
     const votedAt = trimmed(participant.participated_on);
@@ -229,7 +237,7 @@ function toReviews(raw: typeof RawPullRequestSchema.Type): ReadonlyArray<PullReq
     if (author === null || votedAt === null || reviewState === null) return [];
     return [
       {
-        id: `${raw.id}:${author.login}`,
+        id: `${raw.id}:${trimmed(participant.user?.uuid) ?? author.login}:${votedAt.replace(/\+00:00$/, "Z")}:${reviewState}`,
         kind: "review",
         author,
         body: "",
