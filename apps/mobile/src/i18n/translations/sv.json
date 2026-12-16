@@ -13624,6 +13624,7 @@
   "afbadb4e8f9cf280": "Slutför inloggningen hos OpenRouter och kom sedan tillbaka hit.",
   "394673f8222519ae": "eller klistra in en API-nyckel",
   "e26f668651d90a25": "Det gick inte att läsa in talmodeller. Kontrollera miljöns anslutning och talserverns konfiguration.",
+  "929573e3cfc82ae9": "Endast en modell kan laddas ned eller ändras åt gången. Vänta tills den pågående åtgärden är klar och försök igen.",
   "d36051f565e7adbe": "Det gick inte att ladda ned modellen. Kontrollera miljöns anslutning och diskutrymme.",
   "0a75e07822f0a9dc": "Det gick inte att ändra modellen. Försök igen.",
   "60558c23fb38674e": [

@@ -14820,6 +14820,7 @@
   "afbadb4e8f9cf280": "Dokończ logowanie w OpenRouter, a potem wróć tutaj.",
   "394673f8222519ae": "lub wklej klucz API",
   "e26f668651d90a25": "Nie udało się wczytać modeli mowy. Sprawdź połączenie ze środowiskiem i konfigurację serwera mowy.",
+  "929573e3cfc82ae9": "Jednocześnie można pobierać lub zmieniać tylko jeden model. Poczekaj na zakończenie bieżącej operacji i spróbuj ponownie.",
   "d36051f565e7adbe": "Nie udało się pobrać modelu. Sprawdź połączenie środowiska i wolne miejsce na dysku.",
   "0a75e07822f0a9dc": "Nie udało się zmienić modelu. Spróbuj ponownie.",
   "60558c23fb38674e": [

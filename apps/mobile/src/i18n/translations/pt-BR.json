@@ -13739,6 +13739,7 @@
   "afbadb4e8f9cf280": "Conclua o login no OpenRouter e depois volte aqui.",
   "394673f8222519ae": "ou cole uma chave de API",
   "e26f668651d90a25": "Não foi possível carregar os modelos de voz. Verifique a conexão do ambiente e a configuração do servidor de voz.",
+  "929573e3cfc82ae9": "Só é possível baixar ou alterar um modelo por vez. Aguarde a conclusão do atual e tente novamente.",
   "d36051f565e7adbe": "Não foi possível baixar o modelo. Verifique a conexão e o espaço em disco do ambiente.",
   "0a75e07822f0a9dc": "Não foi possível alterar o modelo. Tente novamente.",
   "60558c23fb38674e": [
