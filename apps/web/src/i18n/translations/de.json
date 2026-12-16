@@ -24392,41 +24392,21 @@
   "ebb9503242ece802": "Ohne statische Domain ändert sich diese URL bei jedem Start des Tunnels, sodass Webhooks sie nicht mehr erreichen.",
   "66ce8a0c9b9a483b": "Ein Quick Tunnel erhält bei jedem Start eine neue URL und eignet sich daher nicht für Webhooks. Für eine feste Adresse betreibe selbst einen benannten Tunnel und trage ihn als Eigene URL ein.",
   "9e93725751cb7f93": "Diese Adresse verwendet http://, daher werden Kopplungscodes und Webhook-Tokens unverschlüsselt übertragen. Verwende besser https://.",
-  "0b7bb8c6081eee41": [
-    [
-      "organization"
-    ],
-    "-Richtlinie erlaubt den Linear-Agenten nicht."
-  ],
+  "0b7bb8c6081eee41": [["organization"], "-Richtlinie erlaubt den Linear-Agenten nicht."],
   "54467bcfce954724": "Einrichtung nötig",
   "7d03ebf2bcc1e5ed": "Neu verbinden nötig",
   "083e6b4523ae8838": "Durch Richtlinie blockiert",
-  "379427b0e4eb2442": [
-    "Durch ",
-    [
-      "organization"
-    ],
-    "-Richtlinie blockiert"
-  ],
+  "379427b0e4eb2442": ["Durch ", ["organization"], "-Richtlinie blockiert"],
   "a92a7301e0fb6a9c": "Die Richtlinie eines Administrators schaltet den Linear-Agenten aus.",
-  "cdabb9eb3ac1ab43": [
-    [
-      "organization"
-    ],
-    "-Richtlinie schaltet den Linear-Agenten aus."
-  ],
+  "cdabb9eb3ac1ab43": [["organization"], "-Richtlinie schaltet den Linear-Agenten aus."],
   "1d4467d1b963f88f": "Die Richtlinie eines Administrators schaltet den öffentlichen Zugriff aus, den der Linear-Agent braucht.",
   "b82501b1a4d95d43": [
-    [
-      "organization"
-    ],
+    ["organization"],
     "-Richtlinie schaltet den öffentlichen Zugriff aus, den der Linear-Agent braucht."
   ],
   "cac594460ac3e722": "Die Richtlinie eines Administrators schaltet Webhook-Aufgaben aus, die der Linear-Agent braucht.",
   "831414d7d10a61e5": [
-    [
-      "organization"
-    ],
+    ["organization"],
     "-Richtlinie schaltet Webhook-Aufgaben aus, die der Linear-Agent braucht."
   ],
   "6d22da1a5e7ff9ac": "Die Richtlinie eines Administrators erlaubt den Linear-Agenten nicht.",
@@ -24442,28 +24422,14 @@
   "619d13a8d2f8fdcd": "Gestoppt",
   "0aa8c40357249a5e": "Linear-App",
   "c7d24449cbff96a2": "Linear-Agent einrichten",
-  "adb76168ce3dc992": [
-    [
-      "issue"
-    ],
-    " in Linear öffnen. ",
-    [
-      "state"
-    ]
-  ],
+  "adb76168ce3dc992": [["issue"], " in Linear öffnen. ", ["state"]],
   "1001edacc7326204": "In Linear öffnen",
   "a958f2fb9c818dc0": "Linear-Agenten entfernen?\nDas trennt jeden Workspace, beendet dessen aktive Linear-Sitzungen und vergisst die Secrets der App und die Team-Routen.",
   "2c96f0e38acd0807": "Der Linear-Agent konnte nicht entfernt werden.",
   "3ca5473a5f3c489b": "Neu konfigurieren",
   "698fd363c13dd5be": "Linear-Agent aktiviert",
   "f8e51ceb7c3895a8": "Der Schalter konnte nicht geändert werden.",
-  "84c05c0789cc1529": [
-    "Erreichbar · ",
-    [
-      "ms"
-    ],
-    " ms"
-  ],
+  "84c05c0789cc1529": ["Erreichbar · ", ["ms"], " ms"],
   "1144616c0a1c350c": "Nicht erreichbar",
   "b6c25cb3783db746": "Linear hat den Zugriff entzogen",
   "fd22687cbd3524a3": "Nicht erlaubt",
@@ -24473,7 +24439,6 @@
   "c20c6a3e66ee26e9": "Erwähne oder weise J4 in Linear zu, um hier einen Chat oder eine Pipeline zu starten und im Issue zu verfolgen.",
   "2a3dab505c1cd970": "Linear-Agent aktiviert",
   "ba654f1f6a637e4d": "Öffentliche URL",
-  "a7c1a6d8469c6847": "Prüfe zuerst die URL.",
   "becbf56243478f2f": "Speichere zuerst die Client-ID und die Secrets der App.",
   "0f1322e08ff7a022": "Installiere die App zuerst in einem Workspace.",
   "77f7242a67d02268": "Erlaube zuerst mindestens ein Team.",
@@ -24487,45 +24452,28 @@
   "129ec60ded602890": "Scopes",
   "355420556bea2dd8": "Client-ID",
   "2751d02415c11c11": "Client-Secret",
-  "7dbd8aaee4d83832": [
-    "gespeichert ",
-    [
-      "_gt_1"
-    ]
-  ],
+  "7dbd8aaee4d83832": ["gespeichert ", ["_gt_1"]],
   "9ca20b1ce50761f9": "Webhook-Signaturgeheimnis",
   "327097b82413d10c": "Erstelle in Linear eine OAuth-Anwendung mit den folgenden Werten, aktiviere Webhooks und füge dann die Client-ID, das Client-Secret und das Webhook-Signaturgeheimnis ein, die du erhältst.",
   "d43a2fa801b185ff": "App in Linear erstellen",
   "6c6e01fde575d393": "Aktiviere die Option „Agent“ der App, damit sie erwähnt und zugewiesen werden kann.",
   "031c7b56dc7ac2c6": "Erforderlich.",
   "f676a3095449322c": "Gespeichert. Geheimnisse bleiben auf dem Server.",
-  "3a1e5b0f197435e5": [
-    "App-Benutzer: ",
-    [
-      "name"
-    ]
-  ],
+  "3a1e5b0f197435e5": ["App-Benutzer: ", ["name"]],
   "06edb3d127389033": "Weiteren Workspace hinzufügen",
   "09c274209b54cfa1": "In Linear installieren",
   "9421e406812f8de9": "Installiere die App in einem Linear-Workspace. Linear bittet einen Admin um Freigabe und führt dich dann hierher zurück.",
   "55f3cbf04d9e67e4": "Speichere zuerst die Client-ID und die Geheimnisse der App.",
   "ad86686cd6c91f31": "Die Prüfung ist fehlgeschlagen.",
-  "9d7fdc7ba31bcae7": "Die Adresse ist ungültig.",
   "5e8e1d6455f0a5a4": "Der Name lässt sich nicht auflösen.",
   "edc4000b44eb82d8": "Das TLS-Zertifikat ist ungültig.",
   "1305017a50b64cd0": "Der Host hat nicht rechtzeitig geantwortet.",
   "0d0d0e99b2be8c0a": "Der Host war nicht erreichbar.",
-  "c839830b145af5b5": "Die Adresse antwortet, aber nicht von diesem Host.",
   "4ecbe85f7c82f1e3": "Prüfen",
   "d725d9a18aada6ad": "Das ist langsam. Linear erwartet innerhalb weniger Sekunden eine Antwort und versucht es eventuell erneut oder deaktiviert den Webhook.",
   "f08345b98fd4b90d": "Die Teams konnten nicht aus Linear geladen werden.",
   "7db50cc801cf392a": "Die Route konnte nicht gespeichert werden.",
-  "6af1c7df16b379cd": [
-    [
-      "team"
-    ],
-    " erlauben"
-  ],
+  "6af1c7df16b379cd": [["team"], " erlauben"],
   "d520f4c47200f792": "J4-Projekt",
   "f386aa9779a47857": "Standard-Pipeline",
   "7109fb22bb25a604": "Keine, Chat starten",
@@ -24553,18 +24501,11 @@
   "8406448579abbb62": "Thread öffnen",
   "b3ee83ee4e05dcbe": "Lauf öffnen",
   "e7b5344534d47730": "Linear hat den Webhook möglicherweise deaktiviert. Aktiviere ihn in den App-Einstellungen in Linear wieder.",
-  "ebb50771585d17b6": [
-    [
-      "name"
-    ],
-    " kopieren"
-  ],
+  "ebb50771585d17b6": [["name"], " kopieren"],
   "35a14232f7984d39": "Die Installation konnte nicht gestartet werden.",
   "f59c537bdd1889e8": [
     "",
-    [
-      "workspace"
-    ],
+    ["workspace"],
     " trennen?\nDas entzieht J4 den Zugriff auf den Workspace, beendet dessen aktive Linear-Sitzungen und löscht seine Team-Routen."
   ],
   "d27d57c4091296cc": "Der Workspace konnte nicht getrennt werden.",
@@ -24572,25 +24513,8 @@
   "167614ad79ff12c7": "Workspace trennen",
   "c8447ddb001f6116": "Linear-Agent",
   "77ec40033e65ed11": "linear agent erwähnung zuweisen webhook öffentliche url oauth app workspace installieren team route einrichten assistent linear agent mention assign public url set up wizard",
-  "ac9a20afcf7d07e3": "Dieser Host hat keine öffentliche Adresse, daher erreicht Linear ihn nicht. Starte den Tunnel neu oder lege in den Einstellungen für öffentlichen Zugriff eine URL fest.",
-  "a27b508f5242066c": "Die öffentliche Adresse hat sich geändert. Aktualisiere die Webhook- und Callback-URLs in der Linear-App auf dem Desktop.",
-  "d0ac3f88fbe8709d": "Der Tunnel startet. Die Adresse erscheint hier, sobald er läuft.",
-  "9bcef831b326837e": "Der Tunnelbefehl ist auf diesem Rechner nicht installiert.",
-  "0c63cb51388b20d9": ["Der Tunnel wurde beendet: ", ["error"]],
-  "93bdc5ee170feb73": "Linear sendet Ereignisse an diesen Host und braucht daher eine https-Adresse, die Linear erreichen kann. Es ist dieselbe öffentliche Adresse, die auch Kopplungslinks verwenden. Lege sie in den Einstellungen für öffentlichen Zugriff fest oder starte dort einen Tunnel.",
   "d18112c4282b2ff7": "Einstellungen für öffentlichen Zugriff öffnen",
   "3c8b0cbdacf1cb70": "Es ist keine öffentliche URL festgelegt und kein Tunnel läuft.",
-  "3cb75ef4d233cdd1": "Ein Tunnel stellt diese Adresse bereit. Sie kann sich ändern, wenn der Tunnel neu startet.",
-  "99f33291874abb5f": "Dieser Host hat gerade keine öffentliche Adresse.",
-  "1fe67a4ecb2ade88": [
-    "Linear erreicht ihn nicht, daher kommen beim Agenten keine Ereignisse an. Starte den Tunnel neu oder lege in den Einstellungen für öffentlichen Zugriff eine URL fest. Weicht die Adresse von ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ab, aktualisiere die Linear-App."
-  ],
-  "305f37addefb40af": "Die öffentliche Adresse hat sich geändert.",
   "0cb49b6d10a30ce2": [
     "Die Linear-App verweist noch auf ",
     {
@@ -24601,6 +24525,34 @@
   ],
   "ebd6b71d8c252f84": "Ich habe die Linear-App aktualisiert",
   "143d060b363f1047": "Prüfe in Schritt 1 die öffentliche URL, um die Webhook-URL zu erhalten.",
-  "b896e9543628edde": "Dieser Host antwortet unter dieser Adresse.",
-  "e50bb9ac886b46e2": ["Dieser Host antwortet unter dieser Adresse · ", ["ms"], " ms"]
+  "2c0a752f6ec22046": "Der Tunnel wird gestartet. Der Linear-Agent empfängt wieder Ereignisse, sobald er läuft.",
+  "439d08ade802061e": [
+    ["reason"],
+    " Linear kann diesen Host nicht erreichen. Repariere den Tunnel in Einstellungen → Freigabe & Zugriff auf dem Desktop oder im Web."
+  ],
+  "27cc568d321f904e": "Dieser Host hat keine öffentliche URL, daher kann Linear ihn nicht erreichen. Lege sie in Einstellungen → Freigabe & Zugriff auf dem Desktop oder im Web fest.",
+  "07cb86fe5f077bf3": "Die öffentliche URL hat sich geändert. Aktualisiere die Webhook- und Callback-URLs in deiner Linear-OAuth-App; J4 Code auf dem Desktop oder im Web zeigt die neuen an.",
+  "50163bb2bfe8a7fb": [
+    "Linear-App eingerichtet für",
+    " ",
+    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }
+  ],
+  "57c29bcbe2a1209b": "Prüfe zuerst die öffentliche URL.",
+  "2ede5bdabb89a175": "Die öffentliche URL ist ungültig.",
+  "bce2deb51e6fff92": "Die öffentliche URL antwortet, aber nicht von diesem Host.",
+  "cc0e0796fd682f07": "Dieser Host antwortet unter der öffentlichen URL.",
+  "1970e7a99f4d9ca2": ["Dieser Host antwortet unter der öffentlichen URL · ", ["ms"], " ms"],
+  "4bf4c72df51ee3ca": "Linear sendet Ereignisse an diesen Host und braucht daher eine https-URL, die Linear erreichen kann. Kopplungslinks verwenden dieselbe öffentliche URL. Lege sie in den Einstellungen für öffentlichen Zugriff fest oder starte dort einen Tunnel.",
+  "0a70718bd4f64d94": "Ein Tunnel ohne festen Namen stellt diese öffentliche URL bereit. Sie ändert sich, wenn der Tunnel neu startet, und die Linear-App braucht dann die neue.",
+  "2009b6546bf39334": "Die Aktualisierung der Linear-App konnte nicht bestätigt werden.",
+  "a7402f6a8cc08e70": "Der Tunnel wird gestartet. Der Linear-Agent empfängt wieder Ereignisse, sobald er läuft.",
+  "19bc981f957d810c": "Die öffentliche URL hat sich geändert.",
+  "19f94a4753b7e9ee": "Dieser Host hat gerade keine öffentliche URL.",
+  "50f456fe09d4e129": "Linear kann diesen Host nicht erreichen, daher empfängt der Agent keine Ereignisse. Repariere den Tunnel in Einstellungen → Freigabe & Zugriff.",
+  "535ca5bc0a034c80": [
+    "Linear kann diesen Host nicht erreichen, daher empfängt der Agent keine Ereignisse. Lege eine öffentliche URL fest oder starte einen Tunnel in Einstellungen → Freigabe & Zugriff. Wenn die neue öffentliche URL von",
+    " ",
+    { "i": 1, "v": "v" },
+    " abweicht, aktualisiere die Linear-App."
+  ]
 }

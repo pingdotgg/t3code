@@ -11,12 +11,14 @@ import {
   publicAccessDraftFromSettings,
   publicAccessDraftsEqual,
   publicAccessProviderInfo,
+  publicAccessProviderLabel,
   publicAccessTunnelIsEphemeral,
+  publicAccessTunnelStatusText,
   resolvePublicAccessDraft,
 } from "@t3tools/client-runtime/state/public-access";
 import { ExternalLinkIcon } from "lucide-react";
 import { useState } from "react";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
@@ -30,27 +32,34 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
-function useProviderLabel() {
-  const gt = useGT();
-  return (provider: PublicAccessTunnelProvider) => {
-    switch (provider) {
-      case "tailscale-funnel":
-        return gt`Tailscale Funnel`;
-      case "zrok":
-        return gt`zrok`;
-      case "ngrok":
-        return gt`ngrok`;
-      case "cloudflared":
-        return gt`cloudflared`;
-    }
-  };
+/** Opens the provider's install page when its command is missing. */
+export function PublicAccessInstallButton({
+  provider,
+  size = "sm",
+}: {
+  readonly provider: PublicAccessTunnelProvider;
+  readonly size?: "xs" | "sm";
+}) {
+  const installUrl = publicAccessProviderInfo(provider).installUrl;
+  return (
+    <Button
+      size={size}
+      variant="outline"
+      onClick={() => void ensureLocalApi().shell.openExternal(installUrl)}
+    >
+      <T>Install</T>
+      <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+    </Button>
+  );
 }
 
 /** Settings → Sharing & access: the one public address pairing links and webhooks use. */
 export function PublicAccessSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const setting = useSearchableSetting();
-  const providerLabel = useProviderLabel();
+  const m = useMessages();
+  const providerLabel = (provider: PublicAccessTunnelProvider) =>
+    publicAccessProviderLabel(provider, m);
   const status = usePublicAccess(environmentId);
   const saved = usePublicAccessSettings(environmentId);
   const canWrite = useEnvironmentScope(environmentId, AuthAccessWriteScope);
@@ -91,16 +100,7 @@ export function PublicAccessSection({ environmentId }: { readonly environmentId:
   };
 
   const tunnel = status.tunnel;
-  const statusLine =
-    tunnel.state === "starting"
-      ? gt`Starting ${{ provider: providerLabel(tunnel.provider) }}…`
-      : tunnel.state === "failed"
-        ? gt`${{ provider: providerLabel(tunnel.provider) }} failed: ${{ error: tunnel.error }}`
-        : tunnel.state === "cli-missing"
-          ? gt`The ${{ provider: providerLabel(tunnel.provider) }} command is not installed on this machine.`
-          : null;
-  const installUrl =
-    tunnel.state === "cli-missing" ? publicAccessProviderInfo(tunnel.provider).installUrl : null;
+  const statusLine = publicAccessTunnelStatusText(tunnel, m);
 
   return (
     <SettingsSection
@@ -290,15 +290,8 @@ export function PublicAccessSection({ environmentId }: { readonly environmentId:
             )
           }
           control={
-            installUrl !== null ? (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => void ensureLocalApi().shell.openExternal(installUrl)}
-              >
-                <T>Install</T>
-                <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
-              </Button>
+            tunnel.state === "cli-missing" ? (
+              <PublicAccessInstallButton provider={tunnel.provider} />
             ) : status.effectiveUrl !== undefined ? (
               <Button
                 size="sm"

@@ -6,12 +6,14 @@ import type {
   AdvertisedEndpoint,
   EnvironmentId,
   PublicAccessSettings,
+  PublicAccessStatus,
   PublicAccessTunnelProvider,
   ServerConfig,
   ServerPublicAccess,
 } from "@t3tools/contracts";
 import { normalizePublicUrl } from "@t3tools/shared/publicUrl";
 import { Atom } from "effect/reactivity";
+import { mFallback, msg, type M } from "gt-i18n";
 
 export const PUBLIC_ACCESS_FUNNEL_PORTS = [8443, 10000] as const;
 const PUBLIC_ACCESS_DEFAULT_FUNNEL_PORT = 8443;
@@ -62,6 +64,46 @@ export function publicAccessProviderInfo(
   provider: PublicAccessTunnelProvider,
 ): PublicAccessProviderInfo {
   return PUBLIC_ACCESS_PROVIDERS.find((info) => info.provider === provider)!;
+}
+
+export function publicAccessProviderLabel(
+  provider: PublicAccessTunnelProvider,
+  resolve: M = mFallback,
+): string {
+  switch (provider) {
+    case "tailscale-funnel":
+      return resolve(msg("Tailscale Funnel"));
+    case "zrok":
+      return resolve(msg("zrok"));
+    case "ngrok":
+      return resolve(msg("ngrok"));
+    case "cloudflared":
+      return resolve(msg("cloudflared"));
+  }
+}
+
+/** Public access's line for a tunnel that is starting, failed or not installed; null otherwise. */
+export function publicAccessTunnelStatusText(
+  tunnel: PublicAccessStatus,
+  resolve: M = mFallback,
+): string | null {
+  switch (tunnel.state) {
+    case "off":
+    case "running":
+      return null;
+    case "starting":
+      return resolve(
+        msg`Starting ${{ provider: publicAccessProviderLabel(tunnel.provider, resolve) }}…`,
+      );
+    case "failed":
+      return resolve(
+        msg`${{ provider: publicAccessProviderLabel(tunnel.provider, resolve) }} failed: ${{ error: tunnel.error }}`,
+      );
+    case "cli-missing":
+      return resolve(
+        msg`The ${{ provider: publicAccessProviderLabel(tunnel.provider, resolve) }} command is not installed on this machine.`,
+      );
+  }
 }
 
 export type PublicAccessMode = "off" | "url" | "tunnel";

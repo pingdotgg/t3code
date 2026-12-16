@@ -15093,12 +15093,24 @@
   "00170ec99e166656": "Install",
   "394a951013b2c44a": "Teams",
   "4bd6d5c945dae995": "Test",
-  "ac9a20afcf7d07e3": "This host has no public address, so Linear cannot reach it. Restart the tunnel or set a URL in Public access settings.",
-  "a27b508f5242066c": "The public address changed. Update the webhook and callback URLs in the Linear app on desktop.",
   "adb76168ce3dc992": ["Open ", ["issue"], " in Linear. ", ["state"]],
   "baae238d32303934": "Not set",
   "22d0b759f51e5816": [["url"], " · Reachable"],
   "3c611cbe7e6e4576": [["url"], " · Reachable · ", ["ms"], " ms"],
   "465ed908134797a3": [["url"], " · ", ["message"]],
-  "aa68bf66b8f6c5eb": ["Linear agent · ", ["environment"]]
+  "aa68bf66b8f6c5eb": ["Linear agent · ", ["environment"]],
+  "2c0a752f6ec22046": "The tunnel is starting. The Linear agent receives events again once it is up.",
+  "439d08ade802061e": [
+    ["reason"],
+    " Linear cannot reach this host. Fix the tunnel in Settings → Sharing & access on desktop or web."
+  ],
+  "27cc568d321f904e": "This host has no public URL, so Linear cannot reach it. Set it in Settings → Sharing & access on desktop or web.",
+  "07cb86fe5f077bf3": "The public URL changed. Update the webhook and callback URLs in your Linear OAuth app; J4 Code on desktop or web shows the new ones.",
+  "de065b26b3fbf0ff": "Tailscale Funnel",
+  "18d704f379fc1e76": "zrok",
+  "ead52ef9a15beecd": "ngrok",
+  "301de55e96a5000f": "cloudflared",
+  "6196ed86970fdc02": ["Starting ", ["provider"], "…"],
+  "3a4aa2530ed8abba": [["provider"], " failed: ", ["error"]],
+  "68e532e9a48f99b6": ["The ", ["provider"], " command is not installed on this machine."]
 }

@@ -1,6 +1,4 @@
 import {
-  LINEAR_AGENT_RETURN_INSTALLED,
-  LINEAR_AGENT_RETURN_PARAM,
   LINEAR_AGENT_WIZARD_STEPS,
   linearAgentBlockedText,
   linearAgentWizardStepDone,
@@ -9,10 +7,9 @@ import {
 import type { EnvironmentId, LinearAgentWizardStep } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { linearAgentEnvironment, useLinearAgentStatus } from "../../state/linearAgent";
-import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { Skeleton } from "../ui/skeleton";
@@ -22,48 +19,9 @@ import { WizardInstallStep } from "./WizardInstallStep";
 import { WizardPublicUrlStep } from "./WizardPublicUrlStep";
 import { WizardRouteStep } from "./WizardRouteStep";
 import { WizardTestStep } from "./WizardTestStep";
-import { LINEAR_AGENT_INSTALL_ENV_KEY, PublicUrlNotice } from "./linearAgentShared";
-import { useLinearAgentWizardStore } from "./linearAgentWizardStore";
+import { PublicUrlNotice } from "./linearAgentShared";
 
-// Read before the router can rewrite the address: the install callback returns with this param.
-const RETURNED_FROM_INSTALL =
-  typeof window !== "undefined" &&
-  new URLSearchParams(window.location.search).get(LINEAR_AGENT_RETURN_PARAM) ===
-    LINEAR_AGENT_RETURN_INSTALLED;
-let returnPending = RETURNED_FROM_INSTALL;
-
-/** Mounted once under the app root: the wizard opens from Settings, the palette and install returns. */
-export function LinearAgentWizardHost() {
-  const open = useLinearAgentWizardStore((state) => state.open);
-  const closeWizard = useLinearAgentWizardStore((state) => state.closeWizard);
-  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reopens the wizard once after the browser returns from Linear's install page, an external navigation.
-  useEffect(() => {
-    if (!returnPending) return;
-    const stored = window.sessionStorage.getItem(LINEAR_AGENT_INSTALL_ENV_KEY);
-    const environmentId = (stored ?? localEnvironmentId) as EnvironmentId | null;
-    if (environmentId === null) return;
-    returnPending = false;
-    window.sessionStorage.removeItem(LINEAR_AGENT_INSTALL_ENV_KEY);
-    const url = new URL(window.location.href);
-    url.searchParams.delete(LINEAR_AGENT_RETURN_PARAM);
-    window.history.replaceState(window.history.state, "", url);
-    useLinearAgentWizardStore.getState().openWizard(environmentId, "install");
-  }, [localEnvironmentId]);
-
-  if (open === null) return null;
-  return (
-    <LinearAgentWizard
-      key={open.environmentId}
-      environmentId={open.environmentId}
-      initialStep={open.step}
-      onClose={closeWizard}
-    />
-  );
-}
-
-function LinearAgentWizard({
+export function LinearAgentWizard({
   environmentId,
   initialStep,
   onClose,
@@ -89,7 +47,7 @@ function LinearAgentWizard({
     if (status === null || blocked || stepDone) return null;
     switch (step) {
       case "public-url":
-        return gt`Check the URL first.`;
+        return gt`Check the public URL first.`;
       case "create-app":
         return gt`Save the app's client ID and secrets first.`;
       case "install":
@@ -135,7 +93,12 @@ function LinearAgentWizard({
               )}
               {/* Read-only for clients without settings access; the server checks again. */}
               <fieldset disabled={!canEdit} className="m-0 min-w-0 space-y-3 border-0 p-0">
-                <PublicUrlNotice environmentId={environmentId} status={status} />
+                {/* Step 1 shows the tunnel state itself; the notice adds only a changed URL. */}
+                <PublicUrlNotice
+                  environmentId={environmentId}
+                  status={status}
+                  changedOnly={step === "public-url"}
+                />
                 <StepBody
                   step={step}
                   environmentId={environmentId}

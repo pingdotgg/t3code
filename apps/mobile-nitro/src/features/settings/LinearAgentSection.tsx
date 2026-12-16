@@ -20,7 +20,7 @@ import { useEffect, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { linearAgentEnvironment } from "../../state/linearAgent.ts";
+import { linearAgentEnvironment, useLinearAgentPublicAccess } from "../../state/linearAgent.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
@@ -60,6 +60,7 @@ function LinearAgentBlock(props: {
   const m = useMessages();
   const { environmentId, status } = props;
   const canEdit = useAtomValue(linearAgentEnvironment.saveApp.permissionAtom(environmentId));
+  const publicAccess = useLinearAgentPublicAccess(environmentId);
   const [failure, setFailure] = useState<string | null>(null);
   const blocked = status.state === "blocked";
   const locked = blocked || !canEdit;
@@ -118,7 +119,7 @@ function LinearAgentBlock(props: {
     status.state === "setup-needed"
       ? m(msg("Finish setup on desktop or with t3 linear setup."))
       : null,
-    linearAgentPublicUrlWarning(status, m),
+    blocked ? null : linearAgentPublicUrlWarning(status, publicAccess, m),
   ]
     .filter((line): line is string => line !== null)
     .join("\n\n");
@@ -160,7 +161,8 @@ function LinearAgentBlock(props: {
                   ? m(msg`${{ app: install.appUserName }} · Needs reconnect · Tap to disconnect`)
                   : m(msg`${{ app: install.appUserName }} · Revoked · Tap to disconnect`)
             }
-            disabled={locked}
+            // A policy block still allows disconnecting, so access can be revoked.
+            disabled={!canEdit}
             onPress={() => void disconnect(install.organizationId, install.organizationName)}
           />
         ))}

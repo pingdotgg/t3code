@@ -1,6 +1,9 @@
 import type { EnvironmentId, LinearAgentWizardStep } from "@t3tools/contracts";
 import { create } from "zustand";
 
+/** Remembers which host the install was started for, because the page reloads on the way back. */
+export const LINEAR_AGENT_INSTALL_ENV_KEY = "j4code.linearAgent.installEnvironment";
+
 interface LinearAgentWizardState {
   readonly open: {
     readonly environmentId: EnvironmentId;

@@ -20,7 +20,11 @@ import { useEffect, useState } from "react";
 
 import * as Dialog from "../../../components/ui/Dialog";
 import { useProjects } from "../../../state/entities";
-import { linearAgentEnvironment, useLinearAgentStatus } from "../../../state/linearAgent";
+import {
+  linearAgentEnvironment,
+  useLinearAgentPublicAccess,
+  useLinearAgentStatus,
+} from "../../../state/linearAgent";
 import { serverEnvironment } from "../../../state/server";
 import { useEnvironmentQuery } from "../../../state/query";
 import { useAtomCommand } from "../../../state/use-atom-command";
@@ -86,6 +90,7 @@ function LinearAgentBlock(props: {
   const messages = useMessages();
   const { environmentId, status } = props;
   const canEdit = useAtomValue(linearAgentEnvironment.saveApp.permissionAtom(environmentId));
+  const publicAccess = useLinearAgentPublicAccess(environmentId);
   const setEnabled = useAtomCommand(linearAgentEnvironment.setEnabled, { reportFailure: false });
   const disconnect = useAtomCommand(linearAgentEnvironment.disconnectWorkspace, {
     reportFailure: false,
@@ -132,7 +137,7 @@ function LinearAgentBlock(props: {
       ? linearAgentBlockedText(status, messages)
       : gt`Mention or assign J4 in Linear to start a chat or pipeline here and follow it in the issue.`,
     status.state === "setup-needed" ? gt`Finish setup on desktop or with t3 linear setup.` : null,
-    linearAgentPublicUrlWarning(status, messages),
+    blocked ? null : linearAgentPublicUrlWarning(status, publicAccess, messages),
     failure,
   ]
     .filter((line): line is string => line !== null)
@@ -182,7 +187,8 @@ function LinearAgentBlock(props: {
                   : gt`${{ app: install.appUserName }} · Revoked · Tap to disconnect`
             }
             valuePosition="below"
-            disabled={locked}
+            // A policy block still allows disconnecting, so access can be revoked.
+            disabled={!canEdit}
             onPress={() => confirmDisconnect(install.organizationId, install.organizationName)}
           />
         ))}

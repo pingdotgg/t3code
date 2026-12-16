@@ -2,10 +2,13 @@ import {
   LINEAR_AGENT_RETURN_INSTALLED,
   LINEAR_AGENT_RETURN_PARAM,
   linearAgentInstallCallback,
+  linearAgentPublicUrlState,
 } from "@t3tools/client-runtime/linear-agent/presentation";
+import { publicAccessTunnelStatusText } from "@t3tools/client-runtime/state/public-access";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, LinearAgentInstall, LinearAgentStatus } from "@t3tools/contracts";
-import { T, useGT, Var } from "gt-react";
+import { Link } from "@tanstack/react-router";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -13,10 +16,14 @@ import { requestConfirmDialog } from "../../confirmDialog";
 import { isElectron } from "~/env";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { linearAgentEnvironment } from "../../state/linearAgent";
+import { usePublicAccess } from "../../state/publicAccess";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { PublicAccessInstallButton } from "../settings/PublicAccessSection";
+import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Label } from "../ui/label";
+import { LINEAR_AGENT_INSTALL_ENV_KEY, useLinearAgentWizardStore } from "./linearAgentWizardStore";
 
 /** The server's own words for a failed Linear agent request, else the fallback. */
 export function linearAgentFailureText(
@@ -96,9 +103,6 @@ export function CopyRow({
     </div>
   );
 }
-
-/** Remembers which host the install was started for, because the page reloads on the way back. */
-export const LINEAR_AGENT_INSTALL_ENV_KEY = "j4code.linearAgent.installEnvironment";
 
 /** Install (or reconnect) a workspace through Linear's authorize page, and disconnect one. */
 export function useLinearAgentWorkspaceActions(
@@ -207,65 +211,134 @@ export function WorkspaceActions({
 }
 
 /**
- * Shown when the public address the Linear app was set up with is no longer the one in use (a
- * tunnel restarted) or is gone. Linear keeps posting to the old address until it is updated.
+ * Opens Settings → Sharing & access → Public access on this host. A link, not a button, so a
+ * read-only (disabled) fieldset around it leaves it working.
+ */
+export function OpenPublicAccessButton({
+  environmentId,
+  size = "xs",
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly size?: "xs" | "sm";
+}) {
+  const closeWizard = useLinearAgentWizardStore((state) => state.closeWizard);
+  return (
+    <Button
+      size={size}
+      variant="outline"
+      render={
+        <Link
+          to="/settings/access"
+          search={{ machine: environmentId }}
+          hash="public-access"
+          onClick={closeWizard}
+        />
+      }
+    >
+      <T>Open Public access settings</T>
+    </Button>
+  );
+}
+
+/**
+ * Shown when Linear may not reach the app: the tunnel is starting or failed, there is no public
+ * URL, or the public URL is no longer the one the Linear app was set up with. Linear keeps posting
+ * to the old URL until the app is updated.
  */
 export function PublicUrlNotice({
   environmentId,
   status,
+  changedOnly = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly status: LinearAgentStatus;
+  /** Wizard step 1 shows the tunnel state itself. */
+  readonly changedOnly?: boolean;
 }) {
   const gt = useGT();
+  const m = useMessages();
+  const publicAccess = usePublicAccess(environmentId);
   const saveApp = useAtomCommand(linearAgentEnvironment.saveApp, { reportFailure: false });
   const [saving, setSaving] = useState(false);
-  if (status.appUrl === null) return null;
-  if (status.publicUrl === null) {
+  const [failure, setFailure] = useState<string | null>(null);
+  const state = linearAgentPublicUrlState(status, publicAccess);
+  if (state === null || (changedOnly && state !== "changed")) return null;
+  if (state === "starting") {
     return (
-      <div role="alert" className="space-y-1 rounded-lg border border-warning/40 p-3 text-xs">
-        <p className="font-medium">
-          <T>This host has no public address right now.</T>
-        </p>
-        <p className="text-muted-foreground">
-          <T>
-            Linear cannot reach it, so the agent is not receiving events. Restart the tunnel or set
-            a URL in Public access settings. If the address differs from <Var>{status.appUrl}</Var>,
-            update the Linear app.
-          </T>
-        </p>
-      </div>
+      <p className="text-xs text-muted-foreground">
+        <T>The tunnel is starting. The Linear agent receives events again once it is up.</T>
+      </p>
     );
   }
-  if (!status.publicUrlChanged) return null;
+  if (state === "changed") {
+    const confirm = async () => {
+      setSaving(true);
+      setFailure(null);
+      const result = await saveApp({ environmentId, input: { appUrlUpdated: true } });
+      if (result._tag !== "Success") {
+        setFailure(linearAgentFailureText(result, gt`Could not confirm the Linear app update.`));
+      }
+      setSaving(false);
+    };
+    return (
+      <Alert variant="warning" size="compact">
+        <AlertTitle>
+          <T>The public URL changed.</T>
+        </AlertTitle>
+        <AlertDescription>
+          <p>
+            <T>
+              The Linear app still points at <Var>{status.appUrl}</Var>. In Linear, replace the
+              webhook URL and the callback URLs with the ones shown here, then confirm.
+            </T>
+          </p>
+          {status.webhookUrl ? <CopyRow label={gt`Webhook URL`} value={status.webhookUrl} /> : null}
+          {status.callbackUrls.map((url) => (
+            <CopyRow key={url} label={gt`Callback URL`} value={url} />
+          ))}
+          <div>
+            <Button size="xs" variant="outline" disabled={saving} onClick={() => void confirm()}>
+              <T>I updated the Linear app</T>
+            </Button>
+          </div>
+          {failure ? <p className="text-destructive">{failure}</p> : null}
+        </AlertDescription>
+      </Alert>
+    );
+  }
+  const tunnel = publicAccess.tunnel;
   return (
-    <div role="alert" className="space-y-2 rounded-lg border border-warning/40 p-3 text-xs">
-      <p className="font-medium">
-        <T>The public address changed.</T>
-      </p>
-      <p className="text-muted-foreground">
-        <T>
-          The Linear app still points at <Var>{status.appUrl}</Var>. In Linear, replace the webhook
-          URL and the callback URLs with the ones shown here, then confirm.
-        </T>
-      </p>
-      {status.webhookUrl ? <CopyRow label={gt`Webhook URL`} value={status.webhookUrl} /> : null}
-      {status.callbackUrls.map((url) => (
-        <CopyRow key={url} label={gt`Callback URL`} value={url} />
-      ))}
-      <Button
-        size="xs"
-        variant="outline"
-        disabled={saving}
-        onClick={() => {
-          setSaving(true);
-          void saveApp({ environmentId, input: { appUrlUpdated: true } }).finally(() =>
-            setSaving(false),
-          );
-        }}
-      >
-        <T>I updated the Linear app</T>
-      </Button>
-    </div>
+    <Alert variant="warning" size="compact">
+      <AlertTitle>
+        <T>This host has no public URL right now.</T>
+      </AlertTitle>
+      <AlertDescription>
+        {state === "failed" ? (
+          <>
+            <p>{publicAccessTunnelStatusText(tunnel, m)}</p>
+            <p>
+              <T>
+                Linear cannot reach this host, so the agent is not receiving events. Fix the tunnel
+                in Settings → Sharing & access.
+              </T>
+            </p>
+          </>
+        ) : (
+          <p>
+            <T>
+              Linear cannot reach this host, so the agent is not receiving events. Set a public URL
+              or start a tunnel in Settings → Sharing & access. If the new public URL differs from{" "}
+              <Var>{status.appUrl}</Var>, update the Linear app.
+            </T>
+          </p>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <OpenPublicAccessButton environmentId={environmentId} />
+          {tunnel.state === "cli-missing" ? (
+            <PublicAccessInstallButton provider={tunnel.provider} size="xs" />
+          ) : null}
+        </div>
+      </AlertDescription>
+    </Alert>
   );
 }

@@ -3,6 +3,7 @@ import {
   createLinearAgentEnvironmentAtoms,
   type LinearAgentSessionIndex,
 } from "@t3tools/client-runtime/linear-agent";
+import { createPublicAccessAtoms } from "@t3tools/client-runtime/state/public-access";
 import type {
   EnvironmentId,
   LinearAgentSessionLink,
@@ -13,9 +14,19 @@ import * as Equal from "effect/Equal";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+import { environmentPresentations } from "./presentation";
 import { useEnvironmentQuery } from "./query";
 
 export const linearAgentEnvironment = createLinearAgentEnvironmentAtoms(connectionAtomRuntime);
+
+const { publicAccessAtom } = createPublicAccessAtoms({
+  presentationAtom: environmentPresentations.presentationAtom,
+});
+
+/** The host's public URL and tunnel state, which the Linear agent's public URL notice words. */
+export function useLinearAgentPublicAccess(environmentId: EnvironmentId) {
+  return useAtomValue(publicAccessAtom(environmentId));
+}
 
 export function useLinearAgentStatus(environmentId: EnvironmentId | null) {
   return useEnvironmentQuery(

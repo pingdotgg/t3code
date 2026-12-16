@@ -40,6 +40,7 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import { type CliPublicAccess, publicAccessRows, readCliPublicAccess } from "./publicAccess.ts";
 import { serverClient } from "./runningServer.ts";
 
 export class LinearCliError extends Schema.TaggedError<LinearCliError>()("LinearCliError", {
@@ -160,8 +161,42 @@ const routeLine = (route: LinearAgentTeamRoute, names: StatusNames) => {
   }`;
 };
 
+const TUNNEL_COMMANDS =
+  "`t3 environment public-url <url>` sets a URL you already have, `t3 environment tunnel <provider>` starts a tunnel with the server.";
+
+/**
+ * Why this host has no public URL, from Public access's tunnel state: a configured tunnel that is
+ * starting, failed or not installed is named, so nobody is told to start one that exists.
+ */
+function noPublicUrlText(publicAccess: CliPublicAccess | null): string {
+  if (publicAccess?.refusedBy !== undefined) {
+    return `${publicAccess.refusedBy}'s policy does not allow public access, so Linear cannot reach this host.`;
+  }
+  const tunnel = publicAccess?.setting?.tunnel;
+  if (tunnel === undefined) {
+    return `This host has no public URL, so Linear cannot reach it. ${TUNNEL_COMMANDS}`;
+  }
+  const state = publicAccess?.runtime?.tunnel;
+  switch (state?.state) {
+    case "starting":
+      return `The ${tunnel.provider} tunnel is starting. Linear reaches this host once it is up.`;
+    case "failed":
+      return `The ${tunnel.provider} tunnel failed: ${state.error}. Linear cannot reach this host until it runs; \`t3 environment tunnel\` shows its state.`;
+    case "cli-missing":
+      return `The ${tunnel.provider} command is not installed or not on PATH, so the tunnel cannot start and Linear cannot reach this host.`;
+    case "running":
+    case "off":
+    case undefined:
+      return `A ${tunnel.provider} tunnel is set but gives no public URL yet. \`t3 environment tunnel\` shows its state.`;
+  }
+}
+
 /** What `t3 linear status` prints. Secrets never appear: only the hints the server sends. */
-export function formatStatus(status: Status, names: StatusNames = {}): ReadonlyArray<string> {
+export function formatStatus(
+  status: Status,
+  names: StatusNames = {},
+  publicAccess: CliPublicAccess | null = null,
+): ReadonlyArray<string> {
   const lines = [
     `State: ${stateLabel(status)}${status.enabled ? " (enabled)" : " (master switch off)"}`,
   ];
@@ -171,17 +206,22 @@ export function formatStatus(status: Status, names: StatusNames = {}): ReadonlyA
     `Public URL: ${status.publicUrl ?? "not set"}${
       status.publicUrlCheck ? `: ${formatPublicUrlCheck(status.publicUrlCheck)}` : ""
     }`,
+  );
+  if (publicAccess !== null) {
+    const tunnel = publicAccessRows(publicAccess).find(([label]) => label === "Tunnel");
+    lines.push(`Tunnel: ${tunnel?.[1] ?? "none"}`);
+  }
+  lines.push(
     `App: ${status.appName}, client ID ${status.clientId ?? "not set"}, client secret ${
       status.clientSecretHint ?? "not set"
     }, webhook secret ${status.webhookSecretHint ?? "not set"}`,
   );
+  if (status.appUrl !== null) lines.push(`Linear app set up for: ${status.appUrl}`);
   if (status.appUrl !== null && status.publicUrl === null) {
-    lines.push(
-      "This host has no public address, so Linear cannot reach it. Restart the tunnel or set a URL.",
-    );
+    lines.push(noPublicUrlText(publicAccess));
   } else if (status.publicUrlChanged) {
     lines.push(
-      `The public address changed (the Linear app uses ${status.appUrl}). Update its webhook and callback URLs, then re-run \`t3 linear setup\`.`,
+      `The public URL changed (the Linear app uses ${status.appUrl}). Update its webhook and callback URLs, then run \`t3 linear setup\` to confirm.`,
     );
   }
   if (status.webhookMaybeDisabled) {
@@ -208,14 +248,13 @@ export function formatStatus(status: Status, names: StatusNames = {}): ReadonlyA
 export type SetupStepId = "public-url" | "create-app" | "install" | "route" | "test";
 
 /** The checklist `setup` prints first; a done step is offered as "keep" rather than skipped. */
+const hasAppCredentials = (status: Status) =>
+  status.clientId !== null && status.clientSecretHint !== null && status.webhookSecretHint !== null;
+
 function planSetup(status: Status): ReadonlyArray<{ step: SetupStepId; done: boolean }> {
-  const hasApp =
-    status.clientId !== null &&
-    status.clientSecretHint !== null &&
-    status.webhookSecretHint !== null;
   return [
     { step: "public-url", done: status.publicUrl !== null && status.publicUrlCheck?.ok === true },
-    { step: "create-app", done: hasApp },
+    { step: "create-app", done: hasAppCredentials(status) && !status.publicUrlChanged },
     { step: "install", done: status.installs.some((i) => i.status === "connected") },
     // Same rules as the web wizard's `linearAgentWizardStepDone` (client-runtime, which the
     // server does not depend on): any allowed team counts, and the test counts once work starts.
@@ -338,7 +377,7 @@ const withLinearServer = Effect.fn("cli.linear.withLinearServer")(function* <A, 
     );
     const client = yield* makeRpcClient.pipe(Effect.provide(yield* Layer.build(protocol)));
     const http = yield* serverClient(origin, AuthStandardClientScopes);
-    return yield* run(makeLinearApi(client, http));
+    return yield* run(makeLinearApi(client, http, flags.baseDir));
   }).pipe(
     Effect.scoped,
     Effect.mapError(toCliError),
@@ -355,7 +394,7 @@ const withLinearServer = Effect.fn("cli.linear.withLinearServer")(function* <A, 
 
 type HttpClient = Effect.Success<ReturnType<typeof serverClient>>;
 
-const makeLinearApi = (client: RpcClientOf, http: HttpClient) => {
+const makeLinearApi = (client: RpcClientOf, http: HttpClient, baseDir: Option.Option<string>) => {
   const call = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(Effect.mapError(toCliError));
   return {
@@ -377,6 +416,11 @@ const makeLinearApi = (client: RpcClientOf, http: HttpClient) => {
         : never,
     ) => call(client[WS_METHODS.linearAgentSaveApp](input)),
     checkPublicUrl: call(client[WS_METHODS.linearAgentCheckPublicUrl]({})),
+    /** Public access as `t3 status` reads it; null when it cannot be read. */
+    publicAccess: readCliPublicAccess(baseDir).pipe(
+      Effect.map((info): CliPublicAccess | null => info),
+      Effect.orElseSucceed(() => null),
+    ),
     startInstall: (callback: "public" | "loopback") =>
       call(client[WS_METHODS.linearAgentStartInstall]({ callback })),
     disconnectWorkspace: (organizationId: Install["organizationId"]) =>
@@ -426,6 +470,14 @@ const INSTALL_POLLS = 300;
 const TEST_POLLS = 60;
 const WAITING = "waiting" as const;
 
+/** Runs the reachability check, then re-reads the status: the check creates the webhook URL. */
+export const checkPublicUrl = Effect.fn("cli.linear.checkPublicUrl")(function* (
+  api: Pick<LinearApi, "status" | "checkPublicUrl">,
+) {
+  const check = yield* api.checkPublicUrl;
+  return { check, status: yield* api.status };
+});
+
 const publicUrlStep = Effect.fn("cli.linear.publicUrlStep")(function* (
   api: LinearApi,
   status: Status,
@@ -434,10 +486,8 @@ const publicUrlStep = Effect.fn("cli.linear.publicUrlStep")(function* (
   while (true) {
     if (current.publicUrl === null) {
       yield* Console.log(
-        "This host has no public URL yet. Linear needs one. In another terminal, run\n" +
-          "  t3 environment public-url <https://your-host>   (a URL you already have)\n" +
-          "  t3 environment tunnel <provider>                (a tunnel the server starts)\n" +
-          "or set it in Settings > Sharing & access > Public access.",
+        `${noPublicUrlText(yield* api.publicAccess)}\n` +
+          "You can also set it in Settings → Sharing & access → Public access.",
       );
       if (!(yield* askYesNo("Check again?", true))) {
         return yield* new LinearCliError({
@@ -449,13 +499,38 @@ const publicUrlStep = Effect.fn("cli.linear.publicUrlStep")(function* (
     }
     yield* Console.log(`Public URL: ${current.publicUrl}`);
     yield* Console.log("Checking that Linear could reach this host…");
-    const check = yield* api.checkPublicUrl;
-    yield* Console.log(formatPublicUrlCheck(check));
-    if (check.ok || (yield* askYesNo("The check failed. Continue with this URL anyway?", false))) {
+    const checked = yield* checkPublicUrl(api);
+    yield* Console.log(formatPublicUrlCheck(checked.check));
+    current = checked.status;
+    if (
+      checked.check.ok ||
+      (yield* askYesNo("The check failed. Continue with this URL anyway?", false))
+    ) {
       return current;
     }
-    current = yield* api.status;
   }
+});
+
+/** The public URL changed but the app is set up: print the new URLs and confirm, no credentials. */
+const appUrlStep = Effect.fn("cli.linear.appUrlStep")(function* (api: LinearApi, status: Status) {
+  yield* printLines([
+    "",
+    `The public URL changed. The Linear app still uses ${status.appUrl}.`,
+    "In the Linear app's settings, replace:",
+    "  Callback URLs:",
+    ...status.callbackUrls.map((url) => `    ${url}`),
+    `  Webhook URL:       ${status.webhookUrl ?? "(check the public URL first)"}`,
+    "",
+  ]);
+  if (!(yield* askYesNo("Is the Linear app set to these URLs now?", true))) {
+    yield* Console.log(
+      "Linear keeps posting to the old URL until you update the app. Run `t3 linear setup` again to confirm.",
+    );
+    return status;
+  }
+  const saved = yield* api.saveApp({ appUrlUpdated: true });
+  yield* Console.log("Saved.");
+  return saved;
 });
 
 const appStep = Effect.fn("cli.linear.appStep")(function* (api: LinearApi, status: Status) {
@@ -605,7 +680,15 @@ const setupFlow = Effect.fn("cli.linear.setup")(function* (api: LinearApi) {
   yield* printLines(planSetup(status).map(({ step, done }) => `  [${done ? "x" : " "}] ${step}`));
 
   status = yield* publicUrlStep(api, status);
-  status = yield* appStep(api, status);
+  if (status.publicUrlChanged && hasAppCredentials(status)) {
+    status = yield* appUrlStep(api, status);
+    if (planSetup(status).every(({ done }) => done)) {
+      yield* Console.log("\nDone. `t3 linear status` shows the result.");
+      return;
+    }
+  } else {
+    status = yield* appStep(api, status);
+  }
 
   const connected = status.installs.some((i) => i.status === "connected");
   let install: Install | null = null;
@@ -640,15 +723,20 @@ const statusCommand = Command.make("status", { ...projectLocationFlags }, (flags
     flags,
     Effect.fn("cli.linear.status")(function* (api: LinearApi) {
       const status = yield* api.status;
+      const publicAccess = yield* api.publicAccess;
       const [projects, pipelines] =
         status.routes.length === 0
           ? [[], []]
           : yield* Effect.all([api.projects, api.pipelines], { concurrency: 2 });
       yield* printLines(
-        formatStatus(status, {
-          projects: new Map(projects.map((project) => [project.id, project.title])),
-          pipelines: new Map(pipelines.map((pipeline) => [pipeline.id, pipeline.name])),
-        }),
+        formatStatus(
+          status,
+          {
+            projects: new Map(projects.map((project) => [project.id, project.title])),
+            pipelines: new Map(pipelines.map((pipeline) => [pipeline.id, pipeline.name])),
+          },
+          publicAccess,
+        ),
       );
     }),
   ),
@@ -666,9 +754,8 @@ const disconnectCommand = Command.make(
     withLinearServer(
       flags,
       Effect.fn("cli.linear.disconnect")(function* (api: LinearApi) {
+        // A policy block still allows disconnecting, so access can be revoked.
         const status = yield* api.status;
-        const blocked = blockedMessage(status);
-        if (blocked !== null) return yield* new LinearCliError({ detail: blocked });
         const install = resolveInstall(status, organization);
         if (install === null) {
           const known = status.installs.map((i) => i.organizationName).join(", ") || "none";

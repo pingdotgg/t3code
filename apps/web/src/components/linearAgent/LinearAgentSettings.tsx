@@ -3,17 +3,19 @@ import {
   linearAgentBlockedText,
   linearAgentChipStep,
   linearAgentNeedsAction,
+  linearAgentPublicUrlState,
   linearAgentStateLabel,
   linearAgentStateTone,
   linearAgentWizardStepDone,
   type LinearAgentChipTone,
 } from "@t3tools/client-runtime/linear-agent/presentation";
 import type { EnvironmentId, LinearAgentStatus } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { linearAgentEnvironment, useLinearAgentStatus } from "../../state/linearAgent";
+import { usePublicAccess } from "../../state/publicAccess";
 import { useProjects } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
@@ -23,6 +25,7 @@ import { SettingsSearchTarget } from "../settings/settingsLayout";
 import { useSearchableSetting } from "../settings/settingsSearch";
 import {
   linearAgentFailureText,
+  OpenPublicAccessButton,
   PublicUrlNotice,
   useLinearAgentWorkspaceActions,
   WorkspaceActions,
@@ -41,11 +44,13 @@ function LinearAgentStatusChip({
   status,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly status: Pick<LinearAgentStatus, "state" | "blockedBy">;
+  readonly status: LinearAgentStatus;
 }) {
   const m = useMessages();
+  const publicAccess = usePublicAccess(environmentId);
+  const tone = linearAgentStateTone(status.state, linearAgentPublicUrlState(status, publicAccess));
   const chip = (
-    <Badge variant={CHIP_VARIANT[linearAgentStateTone(status.state)]} size="sm">
+    <Badge variant={CHIP_VARIANT[tone]} size="sm">
       {linearAgentStateLabel(status, m)}
     </Badge>
   );
@@ -94,7 +99,12 @@ function LinearAgentBlock({
   const [failure, setFailure] = useState<string | null>(null);
   const workspaces = useLinearAgentWorkspaceActions(environmentId, setFailure);
   const blocked = status.state === "blocked";
+  // Disconnect and Remove stay allowed under a policy block, so access can still be revoked.
   const locked = blocked || !canEdit;
+  const publicAccess = usePublicAccess(environmentId);
+  const publicUrlState = linearAgentPublicUrlState(status, publicAccess);
+  const noticeLinksPublicAccess =
+    !blocked && (publicUrlState === "missing" || publicUrlState === "failed");
   const configured =
     status.state !== "off" || status.installs.length > 0 || status.clientId !== null;
 
@@ -138,7 +148,7 @@ function LinearAgentBlock({
             <Button
               size="xs"
               variant="ghost-destructive"
-              disabled={locked}
+              disabled={!canEdit}
               onClick={() => void confirmRemove()}
             >
               <T>Remove</T>
@@ -159,7 +169,7 @@ function LinearAgentBlock({
         </p>
       )}
       {configured ? (
-        <fieldset disabled={locked} className="m-0 min-w-0 space-y-3 border-0 p-0">
+        <fieldset disabled={!canEdit} className="m-0 min-w-0 space-y-3 border-0 p-0">
           <label className="flex items-center justify-between gap-3 text-sm">
             <span>
               <T>Linear agent enabled</T>
@@ -176,28 +186,44 @@ function LinearAgentBlock({
               }
             />
           </label>
-          <PublicUrlNotice environmentId={environmentId} status={status} />
-          {status.publicUrl ? (
-            <div className="text-xs">
-              <span className="text-muted-foreground">
-                <T>Public URL</T>
-              </span>{" "}
-              <code className="font-mono">{status.publicUrl}</code>{" "}
-              {status.publicUrlCheck ? (
-                status.publicUrlCheck.ok ? (
-                  <span className="text-success-foreground">
-                    {status.publicUrlCheck.latencyMs === null
-                      ? gt`Reachable`
-                      : gt`Reachable · ${{ ms: status.publicUrlCheck.latencyMs }} ms`}
-                  </span>
-                ) : (
-                  <span className="text-destructive">
-                    {status.publicUrlCheck.message ?? gt`Not reachable`}
-                  </span>
-                )
+          {blocked ? null : <PublicUrlNotice environmentId={environmentId} status={status} />}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="min-w-0 space-y-0.5">
+              <div className="break-all">
+                <span className="text-muted-foreground">
+                  <T>Public URL</T>
+                </span>{" "}
+                <code className="font-mono">{status.publicUrl ?? gt`Not set`}</code>{" "}
+                {status.publicUrl && status.publicUrlCheck ? (
+                  status.publicUrlCheck.ok ? (
+                    <span className="text-success-foreground">
+                      {status.publicUrlCheck.latencyMs === null
+                        ? gt`Reachable`
+                        : gt`Reachable · ${{ ms: status.publicUrlCheck.latencyMs }} ms`}
+                    </span>
+                  ) : (
+                    <span className="text-destructive">
+                      {status.publicUrlCheck.message ?? gt`Not reachable`}
+                    </span>
+                  )
+                ) : null}
+              </div>
+              {status.appUrl ? (
+                <div className="break-all text-muted-foreground">
+                  <T>
+                    Linear app set up for{" "}
+                    <code className="font-mono">
+                      <Var>{status.appUrl}</Var>
+                    </code>
+                  </T>
+                </div>
               ) : null}
             </div>
-          ) : null}
+            {/* The notice carries the same link when the public URL is missing. */}
+            {noticeLinksPublicAccess ? null : (
+              <OpenPublicAccessButton environmentId={environmentId} />
+            )}
+          </div>
           {status.installs.length > 0 ? (
             <ul className="divide-y divide-border/60 rounded-lg border border-border/60">
               {status.installs.map((install) => (
@@ -212,9 +238,11 @@ function LinearAgentBlock({
                   <WorkspaceActions
                     workspace={install}
                     showConnected={false}
-                    disabled={locked}
+                    disabled={!canEdit}
                     canReconnect={
-                      !workspaces.installing && linearAgentWizardStepDone(status, "create-app")
+                      !blocked &&
+                      !workspaces.installing &&
+                      linearAgentWizardStepDone(status, "create-app")
                     }
                     onReconnect={() => void workspaces.install()}
                     onDisconnect={() => void workspaces.confirmDisconnect(install)}

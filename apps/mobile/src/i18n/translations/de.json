@@ -15078,12 +15078,24 @@
   "00170ec99e166656": "Installieren",
   "394a951013b2c44a": "Teams",
   "4bd6d5c945dae995": "Test",
-  "ac9a20afcf7d07e3": "Dieser Host hat keine öffentliche Adresse, daher erreicht Linear ihn nicht. Starte den Tunnel neu oder lege in den Einstellungen für öffentlichen Zugriff eine URL fest.",
-  "a27b508f5242066c": "Die öffentliche Adresse hat sich geändert. Aktualisiere die Webhook- und Callback-URLs in der Linear-App auf dem Desktop.",
   "adb76168ce3dc992": ["", ["issue"], " in Linear öffnen. ", ["state"]],
   "baae238d32303934": "Nicht festgelegt",
   "22d0b759f51e5816": [["url"], " · Erreichbar"],
   "3c611cbe7e6e4576": [["url"], " · Erreichbar · ", ["ms"], " ms"],
   "465ed908134797a3": [["url"], " · ", ["message"]],
-  "aa68bf66b8f6c5eb": ["Linear-Agent · ", ["environment"]]
+  "aa68bf66b8f6c5eb": ["Linear-Agent · ", ["environment"]],
+  "2c0a752f6ec22046": "Der Tunnel wird gestartet. Der Linear-Agent empfängt wieder Ereignisse, sobald er läuft.",
+  "439d08ade802061e": [
+    ["reason"],
+    " Linear kann diesen Host nicht erreichen. Repariere den Tunnel in Einstellungen → Freigabe & Zugriff auf dem Desktop oder im Web."
+  ],
+  "27cc568d321f904e": "Dieser Host hat keine öffentliche URL, daher kann Linear ihn nicht erreichen. Lege sie in Einstellungen → Freigabe & Zugriff auf dem Desktop oder im Web fest.",
+  "07cb86fe5f077bf3": "Die öffentliche URL hat sich geändert. Aktualisiere die Webhook- und Callback-URLs in deiner Linear-OAuth-App; J4 Code auf dem Desktop oder im Web zeigt die neuen an.",
+  "de065b26b3fbf0ff": "Tailscale Funnel",
+  "18d704f379fc1e76": "zrok",
+  "ead52ef9a15beecd": "ngrok",
+  "301de55e96a5000f": "cloudflared",
+  "6196ed86970fdc02": [["provider"], " wird gestartet…"],
+  "3a4aa2530ed8abba": [["provider"], " ist fehlgeschlagen: ", ["error"]],
+  "68e532e9a48f99b6": ["Der Befehl ", ["provider"], " ist auf diesem Rechner nicht installiert."]
 }

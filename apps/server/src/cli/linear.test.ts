@@ -1,8 +1,10 @@
 import { assert, it } from "@effect/vitest";
 import type { LinearAgentStatus } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 
 import {
   blockedMessage,
+  checkPublicUrl,
   findNewInstall,
   formatLinearAppInstructions,
   formatStatus,
@@ -11,7 +13,7 @@ import {
 
 type Status = LinearAgentStatus;
 
-const install = (id: string, updatedAt: string) =>
+const install = (id: string, updatedAt: string): Status["installs"][number] =>
   ({
     organizationId: id,
     organizationName: `Org ${id}`,
@@ -22,34 +24,47 @@ const install = (id: string, updatedAt: string) =>
     status: "connected",
     installedAt: updatedAt,
     updatedAt,
-  }) as Status["installs"][number];
+  }) satisfies Status["installs"][number];
 
-const status = (overrides: Partial<Status>): Status =>
-  ({
-    state: "ready",
-    blockedBy: null,
-    blockedReason: null,
-    blockedReasonCode: null,
-    enabled: true,
-    publicUrl: "https://j4.example.com",
-    publicUrlCheck: null,
-    appName: "J4 Code",
-    clientId: "client-id",
-    clientSecretHint: "••••1234",
-    webhookSecretHint: "••••abcd",
-    webhookUrl: "https://j4.example.com/api/hooks/linear-agent/token",
-    callbackUrls: ["https://j4.example.com/api/linear-agent/oauth/callback"],
-    installs: [],
-    routes: [],
-    lastDeliveryAt: null,
-    webhookMaybeDisabled: false,
-    scopes: ["read", "write"],
-    webhookCategories: ["Agent session events"],
-    newAppUrl: "https://linear.app/settings/api/applications/new",
-    ...overrides,
-  }) as Status;
+const base = {
+  state: "ready",
+  blockedBy: null,
+  blockedReason: null,
+  blockedReasonCode: null,
+  enabled: true,
+  publicUrl: "https://j4.example.com",
+  appUrl: "https://j4.example.com",
+  publicUrlChanged: false,
+  publicUrlCheck: null,
+  appName: "J4 Code",
+  clientId: "client-id",
+  clientSecretHint: "••••1234",
+  webhookSecretHint: "••••abcd",
+  webhookUrl: "https://j4.example.com/api/hooks/linear-agent/token",
+  callbackUrls: ["https://j4.example.com/api/linear-agent/oauth/callback"],
+  installs: [],
+  routes: [],
+  resumeStep: "test",
+  lastDeliveryAt: null,
+  webhookMaybeDisabled: false,
+  scopes: ["read", "write"],
+  webhookCategories: ["Agent session events"],
+  newAppUrl: "https://linear.app/settings/api/applications/new",
+  test: {
+    sessionId: null,
+    webhookReceived: false,
+    signatureOk: false,
+    thoughtPosted: false,
+    workLaunched: false,
+    threadId: null,
+    pipelineRunId: null,
+    error: null,
+  },
+} satisfies Status;
 
-it("refuses while the policy or missing public access blocks the agent", () => {
+const status = (overrides: Partial<Status>): Status => ({ ...base, ...overrides });
+
+it("refuses while a managed policy blocks the agent", () => {
   assert.strictEqual(blockedMessage(status({})), null);
   const blocked = status({
     state: "blocked",
@@ -81,3 +96,22 @@ it("finds the install that just completed and resolves workspaces by name or key
   assert.strictEqual(resolveInstall(after, "KEY-B")?.organizationId, "b");
   assert.strictEqual(resolveInstall(after, "nope"), null);
 });
+
+it.effect("re-reads the status after the URL check, which creates the webhook URL", () =>
+  Effect.gen(function* () {
+    const fresh = status({ webhookUrl: "https://j4.example.com/api/hooks/linear-agent/new" });
+    const { status: after } = yield* checkPublicUrl({
+      checkPublicUrl: Effect.succeed({
+        ok: true,
+        url: "https://j4.example.com",
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        latencyMs: 12,
+        failure: null,
+        message: null,
+        warning: null,
+      }),
+      status: Effect.succeed(fresh),
+    });
+    assert.strictEqual(after.webhookUrl, fresh.webhookUrl);
+  }),
+);

@@ -3,8 +3,11 @@ import {
   type LinearAgentSessionState,
   type LinearAgentStatus,
   type LinearAgentWizardStep,
+  type ServerPublicAccess,
 } from "@t3tools/contracts";
 import { mFallback, msg, type M } from "gt-i18n";
+
+import { publicAccessTunnelStatusText } from "../state/publicAccess.ts";
 
 /** Search param the install callback returns the browser with, so the wizard reopens on Install. */
 export const LINEAR_AGENT_RETURN_PARAM = "linearAgent";
@@ -81,7 +84,14 @@ export function linearAgentChipStep(
 
 export type LinearAgentChipTone = "neutral" | "success" | "warning" | "danger";
 
-export function linearAgentStateTone(state: LinearAgentOverallState): LinearAgentChipTone {
+/** A ready agent Linear cannot reach (no public URL, or a URL the Linear app does not use) warns. */
+export function linearAgentStateTone(
+  state: LinearAgentOverallState,
+  publicUrlState: LinearAgentPublicUrlState | null = null,
+): LinearAgentChipTone {
+  if (state === "ready" && publicUrlState !== null && publicUrlState !== "starting") {
+    return "warning";
+  }
   switch (state) {
     case "ready":
       return "success";
@@ -198,24 +208,61 @@ export function linearAgentInstallCallback(hostname: string): "public" | "loopba
 /** Slow answers still work but make Linear's webhook retries likelier. */
 export const LINEAR_AGENT_SLOW_LATENCY_MS = 2_000;
 
-/** Set when the address the Linear app was set up with is gone or no longer the one in use. */
+export type LinearAgentPublicUrlState = "starting" | "failed" | "missing" | "changed";
+
+/**
+ * Why Linear may not reach the app set up for `appUrl`: the tunnel is starting, failed or not
+ * installed, there is no public URL, or the public URL differs from the one the app uses.
+ */
+export function linearAgentPublicUrlState(
+  status: Pick<LinearAgentStatus, "appUrl" | "clientId" | "publicUrl" | "publicUrlChanged">,
+  publicAccess: Pick<ServerPublicAccess, "tunnel">,
+): LinearAgentPublicUrlState | null {
+  // An app saved while there was no public URL has no `appUrl` yet, and still needs one.
+  if (status.appUrl === null && status.clientId === null) return null;
+  if (status.publicUrl === null) {
+    switch (publicAccess.tunnel.state) {
+      case "starting":
+        return "starting";
+      case "failed":
+      case "cli-missing":
+        return "failed";
+      case "off":
+      case "running":
+        return "missing";
+    }
+  }
+  return status.publicUrlChanged ? "changed" : null;
+}
+
+/** The public URL state as one line for the mobile settings footer, which has no Public access screen. */
 export function linearAgentPublicUrlWarning(
-  status: Pick<LinearAgentStatus, "appUrl" | "publicUrl" | "publicUrlChanged">,
+  status: Pick<LinearAgentStatus, "appUrl" | "clientId" | "publicUrl" | "publicUrlChanged">,
+  publicAccess: Pick<ServerPublicAccess, "tunnel">,
   resolve: M = mFallback,
 ): string | null {
-  if (status.appUrl === null) return null;
-  if (status.publicUrl === null) {
-    return resolve(
-      msg(
-        "This host has no public address, so Linear cannot reach it. Restart the tunnel or set a URL in Public access settings.",
-      ),
-    );
-  }
-  return status.publicUrlChanged
-    ? resolve(
+  switch (linearAgentPublicUrlState(status, publicAccess)) {
+    case null:
+      return null;
+    case "starting":
+      return resolve(
+        msg("The tunnel is starting. The Linear agent receives events again once it is up."),
+      );
+    case "failed":
+      return resolve(
+        msg`${{ reason: publicAccessTunnelStatusText(publicAccess.tunnel, resolve) ?? "" }} Linear cannot reach this host. Fix the tunnel in Settings → Sharing & access on desktop or web.`,
+      );
+    case "missing":
+      return resolve(
         msg(
-          "The public address changed. Update the webhook and callback URLs in the Linear app on desktop.",
+          "This host has no public URL, so Linear cannot reach it. Set it in Settings → Sharing & access on desktop or web.",
         ),
-      )
-    : null;
+      );
+    case "changed":
+      return resolve(
+        msg(
+          "The public URL changed. Update the webhook and callback URLs in your Linear OAuth app; J4 Code on desktop or web shows the new ones.",
+        ),
+      );
+  }
 }
