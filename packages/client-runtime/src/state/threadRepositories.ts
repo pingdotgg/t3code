@@ -792,9 +792,9 @@ function gitHeaderPaths(paths: string): readonly [string, string] | null {
 
 function patchInFolder(patch: string, folder: string): string {
   let inHeader = false;
-  return patch
-    .split("\n")
-    .map((line) => {
+  return patch.replace(
+    /(?<=^|\n)(?:diff --git |@@|GIT binary patch|--- |\+\+\+ |rename (?:from|to) |copy (?:from|to) |Binary files )[^\n]*/g,
+    (line) => {
       if (line.startsWith("diff --git ")) {
         inHeader = true;
         const paths = gitHeaderPaths(line.slice("diff --git ".length));
@@ -818,8 +818,8 @@ function patchInFolder(patch: string, folder: string): string {
         ? // oxlint-disable-next-line t3code/no-untranslated-copy -- a line of Git patch text, parsed as a diff
           `Binary files ${pathInFolder(binary[1]!, folder, "a/")} and ${pathInFolder(binary[2]!, folder, "b/")} differ`
         : line;
-    })
-    .join("\n");
+    },
+  );
 }
 
 /**
