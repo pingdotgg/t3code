@@ -134,6 +134,7 @@ import {
   armLiveActivityForThread,
   composerDraftKey,
   endQueuedRunEdit,
+  isCurrentQueuedRunEdit,
   removeQueuedRunEditAttachment,
   saveQueuedRunEdit,
   type ThreadRunControls,
@@ -1115,6 +1116,8 @@ export const Composer = memo(function Composer(props: {
       setUploading(true);
       const uploaded = await uploadAttachmentsForSend(environmentId, sending);
       setUploading(false);
+      // The queue can switch edits or reopen the same message while its attachment uploads.
+      if (queuedEdit !== null && !isCurrentQueuedRunEdit(props.threadRef, queuedEdit)) return;
       if (uploaded._tag === "Failed") {
         setError(uploaded.message);
         return;

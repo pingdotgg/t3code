@@ -101,7 +101,8 @@ const layerWatchSource = (
     threadComments: () => Effect.succeed({ comments: [], nextCursor: null, hasMore: false }),
     watchFingerprint: () => Effect.succeed(null),
     invalidate: () => Effect.void,
-    changes: () => Stream.never,
+    changes: () => Effect.succeed(Stream.never),
+    withSharedProjectReads: (effect) => effect,
     ...overrides,
   });
 
@@ -825,6 +826,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         const events = yield* Queue.unbounded<void>();
         const following = yield* Deferred.make<void>();
         const detailReads = yield* Queue.unbounded<void>();
+        let sharingReads = false;
+        let feedSharedReads = false;
         const host = Layer.mergeAll(
           NodeServices.layer,
           NodeCrypto.layer,
@@ -854,8 +857,22 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
               Effect.sync(() => ({ status: String(++fingerprints), remarks: "" })),
             invalidate: () => Effect.void,
             changes: () =>
-              Stream.fromEffectDrain(Deferred.succeed(following, undefined)).pipe(
-                Stream.concat(Stream.fromQueue(events)),
+              Effect.sync(() => {
+                feedSharedReads = sharingReads;
+                return Stream.fromEffectDrain(Deferred.succeed(following, undefined)).pipe(
+                  Stream.concat(Stream.fromQueue(events)),
+                );
+              }),
+            withSharedProjectReads: (effect) =>
+              Effect.acquireUseRelease(
+                Effect.sync(() => {
+                  sharingReads = true;
+                }),
+                () => effect,
+                () =>
+                  Effect.sync(() => {
+                    sharingReads = false;
+                  }),
               ),
           }),
         );
@@ -871,6 +888,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         yield* reactor.start();
         // The feed starts after the first sweep has read the pull request.
         yield* Deferred.await(following);
+        // Its project resolves with the sweep's shared reads, not once per pull request.
+        assert.isTrue(feedSharedReads);
         yield* Queue.take(detailReads);
 
         checks = [

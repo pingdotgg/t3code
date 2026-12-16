@@ -723,6 +723,30 @@ describe("rankSearchGroups", () => {
       ["threads", ["Settings sync rewrite", "Thread settings"]],
       ["projects", ["Settings app"]],
     ]);
+
+    const bounded = rankSearchGroups(
+      [
+        { group: "actions", items: ["Open settings", "New thread"], limit: 1 },
+        {
+          group: "threads",
+          items: ["Settings sync rewrite", "Thread settings", "Settings"],
+          limit: 1.5,
+        },
+        { group: "projects", items: ["Settings app"], limit: 1 },
+      ],
+      (item, options) => scoreSearchTerms("settings", [item], options),
+    );
+    expect(bounded.map(({ group, ranked }) => [group, ranked.map(({ item }) => item)])).toEqual([
+      ["threads", ["Settings"]],
+      ["actions", ["Open settings"]],
+      ["projects", ["Settings app"]],
+    ]);
+
+    const topThree = rankSearchGroups(
+      [{ group: "scores", items: [1, 4, 2, 3, 2.5], limit: 3 }],
+      (score) => ({ score, quality: 1, strong: true }),
+    );
+    expect(topThree[0]?.ranked.map(({ item }) => item)).toEqual([4, 3, 2.5]);
   });
 });
 

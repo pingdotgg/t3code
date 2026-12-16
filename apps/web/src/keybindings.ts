@@ -614,7 +614,7 @@ export function isTerminalFindShortcut(
   platform = navigator.platform,
 ): boolean {
   if (event.type !== undefined && event.type !== "keydown") return false;
-  if (normalizeEventKey(event.key) !== "f" || event.altKey) return false;
+  if (event.altKey || !resolveEventKeys(event).has("f")) return false;
   return isMacPlatform(platform)
     ? event.metaKey && !event.ctrlKey && !event.shiftKey
     : event.ctrlKey && event.shiftKey && !event.metaKey;
