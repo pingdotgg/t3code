@@ -1,6 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
-  DEFAULT_SERVER_SETTINGS,
   DeviceId,
   DeviceOperationError,
   LOCAL_DEVICE_HOST_ID,
@@ -136,7 +135,9 @@ it.effect.each([{ emulatorTooling: false, adbFails: false }])(
 
 const fixture = Effect.fn("fixture")(function* (
   onBoot: Effect.Effect<void> = Effect.void,
-  bootError?: string | { error?: string; errors?: Array<{ message: string; error?: string }> },
+  bootError?:
+    | string
+    | { error?: string; serial?: string; errors?: Array<{ message: string; error?: string }> },
   failListAfterShutdown = false,
   runtimeFailure?:
     | NodeRuntimeUnavailableError
@@ -151,7 +152,9 @@ const fixture = Effect.fn("fixture")(function* (
     readonly onPlatformAvailability?: Effect.Effect<void>;
   } = {},
 ) {
-  const settings = yield* Ref.make(DEFAULT_SERVER_SETTINGS);
+  const settings = yield* ServerSettings.ServerSettingsService.pipe(
+    Effect.provide(ServerSettings.layerTest()),
+  );
   const starts: string[] = [];
   const agentStarts: string[] = [];
   const agentStops: string[] = [];
@@ -163,7 +166,11 @@ const fixture = Effect.fn("fixture")(function* (
   const iosAvailable = yield* Ref.make(true);
   const encoderResult = yield* Ref.make({ code: 0, stdout: " V....D libx264", stderr: "" });
   const screenshotBody = yield* Ref.make(minimalPng);
-  const listing = { hangs: false, requested: yield* Deferred.make<void>() };
+  const listing = {
+    hangs: false,
+    requested: yield* Deferred.make<void>(),
+    afterNextResult: undefined as Effect.Effect<void> | undefined,
+  };
   let booted = false;
   let shutDown = false;
   const connection = {
@@ -287,18 +294,25 @@ const fixture = Effect.fn("fixture")(function* (
         : command === "adb" && args.includes("sys.boot_completed")
           ? Effect.succeed({ code: 0, stdout: "1\n", stderr: "" })
           : Ref.get(encoderResult);
+  const hubDevices = makeDeviceHubOperations({
+    hostId: LOCAL_DEVICE_HOST_ID,
+    origin: "http://device.test",
+    http,
+    run,
+    platformAvailable: (platform) => Ref.get(platform === "ios" ? iosAvailable : androidAvailable),
+  });
   const ready: DeviceHost.DeviceHostReady = {
     nodePath: process.execPath,
     hub: { origin: "http://device.test" },
     devices: {
-      ...makeDeviceHubOperations({
-        hostId: LOCAL_DEVICE_HOST_ID,
-        origin: "http://device.test",
-        http,
-        run,
-        platformAvailable: (platform) =>
-          Ref.get(platform === "ios" ? iosAvailable : androidAvailable),
-      }),
+      ...hubDevices,
+      list: hubDevices.list.pipe(
+        Effect.tap(() => {
+          const afterResult = listing.afterNextResult;
+          listing.afterNextResult = undefined;
+          return afterResult ?? Effect.void;
+        }),
+      ),
       ...(options.endsDevices ? { endsDevices: true } : {}),
     },
     helpers: { serveSimAxSettings: null, serveSimCli: null },
@@ -382,28 +396,7 @@ const fixture = Effect.fn("fixture")(function* (
   ).pipe(
     Effect.provide(NodeCrypto.layer),
     Effect.provideService(DeviceHost.DeviceHost, host),
-    Effect.provideService(
-      ServerSettings.ServerSettingsService,
-      ServerSettings.ServerSettingsService.of({
-        updateProviderInstance: () => Effect.die("Unexpected provider mutation"),
-        updateProjectMcpServer: () => Effect.die("Unexpected MCP server update"),
-        withSettingsSnapshot: (use) => Effect.flatMap(Ref.get(settings), use),
-        start: Effect.void,
-        ready: Effect.void,
-        getSettings: Ref.get(settings),
-        updateSettings: (patch) =>
-          Ref.updateAndGet(settings, (current) => ({
-            ...current,
-            enableDeviceSupport: patch.enableDeviceSupport ?? current.enableDeviceSupport,
-            enableAgentDeviceAccess:
-              patch.enableAgentDeviceAccess ?? current.enableAgentDeviceAccess,
-            deviceOnboardingCompleted:
-              patch.deviceOnboardingCompleted ?? current.deviceOnboardingCompleted,
-          })),
-        streamChanges: Stream.empty,
-        subscribeChanges: Effect.succeed(Stream.empty),
-      }),
-    ),
+    Effect.provideService(ServerSettings.ServerSettingsService, settings),
   );
   // The host ending a device on its own, as Expo does at a session's limits.
   const endDevice = () => {
@@ -450,7 +443,7 @@ describe("device setup consent", () => {
       Effect.gen(function* () {
         const { service, starts, settings } = yield* fixture();
         const state = yield* service.configure({ enabled: true });
-        expect((yield* Ref.get(settings)).enableDeviceSupport).toBe(true);
+        expect((yield* settings.getSettings).enableDeviceSupport).toBe(true);
         expect(state.devices.map((device) => [device.id, device.booted])).toEqual([
           ["Pixel_API_35", false],
         ]);
@@ -458,7 +451,7 @@ describe("device setup consent", () => {
         const disabled = yield* service.configure({ enabled: false });
         expect(disabled.hostStatus).toBe("disabled");
         expect(disabled.devices).toEqual([]);
-        expect((yield* Ref.get(settings)).enableDeviceSupport).toBe(false);
+        expect((yield* settings.getSettings).enableDeviceSupport).toBe(false);
         expect(yield* service.readinessIfSupported()).toBeNull();
         expect(starts).toEqual(["start", "stop"]);
       }),
@@ -466,8 +459,15 @@ describe("device setup consent", () => {
 
   it.effect("boots a stopped Android AVD and uses its emulator serial without duplicating it", () =>
     Effect.gen(function* () {
-      const { service, requests } = yield* fixture();
+      const { service, listing, requests } = yield* fixture();
       yield* service.configure({ enabled: true });
+      const oldListingReady = yield* Deferred.make<void>();
+      const releaseOldListing = yield* Deferred.make<void>();
+      listing.afterNextResult = Deferred.succeed(oldListingReady, undefined).pipe(
+        Effect.andThen(Deferred.await(releaseOldListing)),
+      );
+      const oldList = yield* Effect.forkChild(service.list);
+      yield* Deferred.await(oldListingReady);
       const session = yield* service.open({
         threadId: ThreadId.make("thread-1"),
         deviceId: "Pixel_API_35",
@@ -475,6 +475,8 @@ describe("device setup consent", () => {
       });
       expect(session.deviceId).toBe("emulator-5554");
       expect(requests.filter((url) => url.endsWith("/boot"))).toHaveLength(1);
+      yield* Deferred.succeed(releaseOldListing, undefined);
+      yield* Fiber.join(oldList);
       const state = yield* service.state;
       expect(state.devices.map((device) => device.id)).toEqual(["emulator-5554"]);
       expect(state.bootingDevices).toEqual([]);
@@ -572,13 +574,13 @@ describe("device setup consent", () => {
 
       yield* service.configure({ agentAccessEnabled: true });
       expect(agentStarts).toEqual(["start"]);
-      expect((yield* Ref.get(settings)).enableAgentDeviceAccess).toBe(true);
+      expect((yield* settings.getSettings).enableAgentDeviceAccess).toBe(true);
       expect((yield* service.state).agentAccessEnabled).toBe(true);
 
       yield* service.configure({ agentAccessEnabled: false, onboardingCompleted: true });
       expect(agentStops).toEqual(["stop"]);
       expect((yield* service.state).onboardingCompleted).toBe(true);
-      expect((yield* Ref.get(settings)).deviceOnboardingCompleted).toBe(true);
+      expect((yield* settings.getSettings).deviceOnboardingCompleted).toBe(true);
     }),
   );
 });
@@ -622,7 +624,7 @@ describe("device discovery after server restart", () => {
   it.effect("captures an explicit device before any client lists devices", () =>
     Effect.gen(function* () {
       const { service, settings, requests } = yield* fixture();
-      yield* Ref.update(settings, (current) => ({ ...current, enableDeviceSupport: true }));
+      yield* settings.updateSettings({ enableDeviceSupport: true });
       expect((yield* service.state).devices).toEqual([]);
       const capture = yield* service.screenshot({ deviceId: DeviceId.make("Pixel_API_35") });
       expect(capture.device.id).toBe("Pixel_API_35");
@@ -731,6 +733,27 @@ it.effect.each([
     expect(error.message).toContain(message);
     expect(error.message).toContain(diagnostic);
     expect((yield* service.state).bootingDevices).toEqual([]);
+  }),
+);
+
+it.effect("stops the emulator its failed boot left running", () =>
+  Effect.gen(function* () {
+    // The hub reports this when its wait for adb fails while the emulator it spawned keeps running.
+    const { service, requests } = yield* fixture(Effect.void, {
+      error: "Failed while waiting for Pixel_API_35 to come online",
+      serial: "emulator-5554",
+      errors: [{ message: "[android-utils] Failed to run `avdmanager list avd`:" }],
+    });
+    yield* service.configure({ enabled: true });
+    const error = yield* service
+      .open({
+        threadId: ThreadId.make("boot-left-running"),
+        deviceId: "Pixel_API_35",
+        platform: "android",
+      })
+      .pipe(Effect.flip);
+    expect(error._tag).toBe("DeviceBootError");
+    expect(requests.some((url) => url.endsWith("/shutdown"))).toBe(true);
   }),
 );
 
@@ -2076,6 +2099,56 @@ describe("Android boot and stream readiness", () => {
 
       expect(yield* Fiber.join(booting)).toBe("emulator-5554");
       expect(warmed).toBe(true);
+    }),
+  );
+
+  it.effect("stops a failed boot's emulator only once adb lists it", () =>
+    Effect.gen(function* () {
+      let registered = false;
+      const shutdowns: string[] = [];
+      const firstListing = yield* Deferred.make<void>();
+      const operations = makeOps(
+        HttpClient.make((request) =>
+          // oxlint-disable-next-line eslint/require-yield -- a fake HTTP handler: the generator turns its thrown "Missing shutdown body" into a defect and needs no effect to yield
+          Effect.gen(function* () {
+            if (new URL(request.url).pathname === "/api/devices/shutdown") {
+              if (request.body._tag !== "Uint8Array") throw new Error("Missing shutdown body");
+              shutdowns.push(new TextDecoder().decode(request.body.body));
+              return HttpClientResponse.fromWeb(request, Response.json({ ok: true }));
+            }
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                ok: false,
+                id: "emulator-5554",
+                serial: "emulator-5554",
+                error: `Failed while waiting for ${avd.id} to come online`,
+              }),
+            );
+          }),
+        ),
+        () =>
+          Effect.gen(function* () {
+            yield* Deferred.succeed(firstListing, undefined);
+            return {
+              code: 0,
+              stdout: `List of devices attached\n${registered ? "emulator-5554\toffline\n" : ""}`,
+              stderr: "",
+            };
+          }),
+      );
+      const booting = yield* Effect.forkChild(operations.boot(avd));
+      yield* Deferred.await(firstListing);
+      yield* TestClock.adjust(Duration.millis(1_500));
+      expect(shutdowns).toEqual([]);
+
+      registered = true;
+      yield* TestClock.adjust(Duration.millis(1_500));
+      const error = yield* Effect.flip(Fiber.join(booting));
+      expect(error._tag).toBe("DeviceBootError");
+      expect(shutdowns.map((body) => decodeJson(body))).toEqual([
+        { platform: "android", id: "emulator-5554" },
+      ]);
     }),
   );
 

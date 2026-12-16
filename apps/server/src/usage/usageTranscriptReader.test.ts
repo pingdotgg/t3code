@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - resume coverage writes, appends
+// oxlint-disable effecttsgo/node-builtin-import -- resume coverage writes, appends
 // to, and truncates real transcript files byte-exactly, mirroring the reader's
 // own deliberate node:fs usage.
 import * as NodeFSP from "node:fs/promises";

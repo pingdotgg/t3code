@@ -240,6 +240,27 @@ describe("AgentDevice startup", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  // regression: #51442 a registration without a start time left the client waiting forever
+  it.effect("reports an unproven daemon registration when startup times out on it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const result = processOutput(1, "", "", true);
+      const { host, daemonHealthy } = yield* agentFixture((stateDir) =>
+        fs
+          .writeFileString(
+            `${stateDir}/daemon.json`,
+            JSON.stringify({ httpPort: 12345, token: "test-token", pid: 4321 }),
+          )
+          .pipe(Effect.orDie, Effect.as(result)),
+      );
+      yield* Ref.set(daemonHealthy, false);
+      expect(yield* host.ensureAgentReady(() => Effect.void).pipe(Effect.flip)).toMatchObject({
+        _tag: "AgentDeviceStartError",
+        reason: "daemon_registration_unproven",
+      });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("starts the hub requiring a session token and keeps the one it prints", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -262,7 +283,10 @@ describe("AgentDevice startup", () => {
         { httpPort: 12345, token: "previous-token", pid: process.pid, version: "0.0.1" },
       );
       yield* host.stop;
-      expect(runs.find((run) => run.args.includes("daemon"))?.args).toEqual([
+      yield* host.stop;
+      const daemonStops = runs.filter((run) => run.args.includes("daemon"));
+      expect(daemonStops).toHaveLength(1);
+      expect(daemonStops[0]?.args).toEqual([
         path.join(
           baseDir,
           "tools",
@@ -326,6 +350,24 @@ const diagnose = (
     Effect.provide(platform === "win32" ? NodePath.layerWin32 : NodePath.layerPosix),
   );
 
+describe("device host environment", () => {
+  // regression: #51442 agent-device runs a bare `powershell.exe` to read its own start time
+  it.effect("puts Windows PowerShell ahead of PATH on Windows", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const env = LocalDeviceHost.__testing.deviceHostEnvironment(
+        { SystemRoot: "C:\\Windows", Path: "C:\\shim;C:\\Windows\\System32" },
+        null,
+        "win32",
+        path,
+      );
+      expect(env.PATH).toBe(
+        "C:\\Windows\\System32\\WindowsPowerShell\\v1.0;C:\\shim;C:\\Windows\\System32",
+      );
+    }).pipe(Effect.provide(NodePath.layerWin32)),
+  );
+});
+
 describe("Android SDK availability", () => {
   // regression: #30629 connected phones were hidden on hosts without emulator tooling
   it.effect("supports connected Android devices with only Platform-Tools installed", () =>
@@ -337,7 +379,7 @@ describe("Android SDK availability", () => {
     }),
   );
 
-  it.effect("discovers the standard macOS SDK without ANDROID_HOME", () =>
+  it.effect("discovers the standard macOS SDK when ANDROID_HOME is unset or incomplete", () =>
     Effect.gen(function* () {
       const root = "/test/home/Library/Android/sdk";
       const reason = yield* diagnose(
@@ -349,6 +391,17 @@ describe("Android SDK availability", () => {
         { HOME: "/test/home" },
       );
       expect(reason).toBeNull();
+      expect(
+        yield* diagnose(
+          [
+            "/old-sdk/emulator/emulator",
+            `${root}/platform-tools/adb`,
+            `${root}/emulator/emulator`,
+            `${root}/cmdline-tools/latest/bin/avdmanager`,
+          ],
+          { HOME: "/test/home", ANDROID_HOME: "/old-sdk" },
+        ),
+      ).toBeNull();
     }),
   );
 });

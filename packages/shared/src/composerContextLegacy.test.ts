@@ -212,6 +212,19 @@ describe("upgradeLegacyContextMessage", () => {
     ]);
   });
 
+  it("upgrades a review block after prose that mentions the tag", () => {
+    const review =
+      '<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">note</review_comment>';
+    const longPath = `<review_comment sectionId="s" filePath="${"x".repeat(2049)}" startIndex="1" endIndex="1">`;
+    for (const mention of ["<review_comment>", "<review_comment", longPath]) {
+      const upgraded = upgradeLegacyContextMessage(`Handle ${mention} tags:\n\n${review}`);
+      expect(upgraded.text).toBe(
+        `Handle ${mention} tags:\n\n[f.ts line](t3-context://v1/review-comment/legacy_review-comment_1)`,
+      );
+      expect(upgraded.records).toMatchObject([{ filePath: "f.ts", text: "note" }]);
+    }
+  });
+
   it("handles the combined legacy send order: terminal, element, preview, review", () => {
     const text = [
       "See ￼",

@@ -1,5 +1,32 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- pure synchronous path containment helpers with no Effect context to yield Path from
 import * as NodePath from "node:path";
+
+export function hasVersionedText(extension: string) {
+  return (
+    extension === ".rtf" || extension === ".odp" || extension === ".ipynb" || extension === ".xlsx"
+  );
+}
+
+// Current first, followed by older sidecars that must still be removed with the attachment.
+function textSidecars(path: string): [string, ...string[]] {
+  const legacy = `${path}.txt`;
+  const extension = NodePath.extname(path).toLowerCase();
+  if (!hasVersionedText(extension)) return [legacy];
+  // Keep sidecars under <attachment id>.<extension>.txt for the pending-upload sweep.
+  const base = path.slice(0, -extension.length) + extension;
+  const v2 = `${base}-v2.txt`;
+  return extension === ".rtf"
+    ? [`${base}-v5.txt`, `${base}-v4.txt`, `${base}-v3.txt`, v2, legacy]
+    : [v2, legacy];
+}
+
+export function extractedTextPath(path: string) {
+  return textSidecars(path)[0];
+}
+
+export function attachmentStoragePaths(path: string) {
+  return [path, ...textSidecars(path)];
+}
 
 export function normalizeAttachmentRelativePath(rawRelativePath: string): string | null {
   const normalized = NodePath.normalize(rawRelativePath).replace(/^[/\\]+/, "");
