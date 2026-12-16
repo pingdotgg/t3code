@@ -528,7 +528,7 @@ describe("acpToolCallDiffPatch", () => {
         { type: "diff", path: "/repo/a.ts", oldText: "a\nb\nc\n", newText: "a\nB\nc\n" },
         { type: "diff", path: "/repo/same.ts", oldText: "x\n", newText: "x\n" },
       ]),
-      "--- /dev/null\n+++ /repo/new.txt\n@@ -0,0 +1,1 @@\n+hello\n\n--- /repo/a.ts\n+++ /repo/a.ts\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n",
+      'diff --git "a//repo/new.txt" "b//repo/new.txt"\nnew file mode 100644\n--- /dev/null\n+++ /repo/new.txt\n@@ -0,0 +1,1 @@\n+hello\n\ndiff --git "a//repo/a.ts" "b//repo/a.ts"\n--- /repo/a.ts\n+++ /repo/a.ts\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n',
     );
     assert.equal(
       acpToolCallDiffPatch([
@@ -543,7 +543,7 @@ describe("acpToolCallDiffPatch", () => {
         { type: "diff", path: "/repo/new.txt", oldText: null, newText: "hello\n" },
         patch("modify", "/repo/a.ts", "@@ -1 +1 @@\n-a\n+A\n"),
       ]),
-      'diff --git "a//repo/new.txt" "b//repo/new.txt"\n--- /dev/null\n+++ /repo/new.txt\n@@ -0,0 +1,1 @@\n+hello\n\ndiff --git "a//repo/a.ts" "b//repo/a.ts"\n--- "a//repo/a.ts"\n+++ "b//repo/a.ts"\n@@ -1 +1 @@\n-a\n+A\n',
+      'diff --git "a//repo/new.txt" "b//repo/new.txt"\nnew file mode 100644\n--- /dev/null\n+++ /repo/new.txt\n@@ -0,0 +1,1 @@\n+hello\n\ndiff --git "a//repo/a.ts" "b//repo/a.ts"\n--- "a//repo/a.ts"\n+++ "b//repo/a.ts"\n@@ -1 +1 @@\n-a\n+A\n',
     );
   });
 });
@@ -2565,6 +2565,13 @@ describe("AcpAdapter", () => {
               u.term("standalone-terminal", { exitStatus: { exitCode: 0 } }),
               u.state("requires_action"),
               u.state("running"),
+              u.done("ambiguous-diff", {
+                kind: "edit",
+                locations: [{ path: "/workspace/existing.ts" }, { path: "/workspace/added.ts" }],
+                content: [
+                  { type: "diff", path: "/workspace/added.ts", oldText: null, newText: "new" },
+                ],
+              }),
               u.done("structured-diff", {
                 title: "Edit files",
                 kind: "edit",
@@ -2721,6 +2728,12 @@ describe("AcpAdapter", () => {
             i.changes[0]?.oldPath === "/workspace/old.ts",
         ),
       );
+
+      const ambiguous = items.find(
+        (item) => item.type === "file_change" && item.fileName === "/workspace/existing.ts",
+      );
+      assert.ok(ambiguous?.type === "file_change");
+      assert.isUndefined(ambiguous.operation);
 
       for (const [id, , expected] of readCases) {
         const i = items.findLast(
