@@ -145,8 +145,21 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
   const tryTier = Effect.fnUntraced(function* (
     routes: ReadonlyArray<ConnectionRoute>,
   ): Effect.fn.Return<EnvironmentConnectionLease | undefined, ConnectionAttemptError, R> {
+    // Scoped to this tier so a transient error in the non-cooled tier never skips silent fallbacks
+    // in the cooled tier.
+    let tierHasTransient = false;
+    const attemptInTier = (route: ConnectionRoute) =>
+      attempt(route).pipe(
+        Effect.tap((result) =>
+          Effect.sync(() => {
+            if (result._tag === "Failure" && result.failure._tag === "ConnectionTransientError") {
+              tierHasTransient = true;
+            }
+          }),
+        ),
+      );
     if (routes.length === 1) {
-      const result = yield* attempt(routes[0]!);
+      const result = yield* attemptInTier(routes[0]!);
       if (result._tag === "Success") return { ...result.success, refusedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
       return undefined;
@@ -175,7 +188,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
         if (check === "silent") {
           (headStart === undefined ? stillSilent : silent).push({ route, index: start });
         } else {
-          const result = yield* attempt(route);
+          const result = yield* attemptInTier(route);
           if (result._tag === "Success") return { ...result.success, refusedRouteIds };
           // An incompatible server is the same server on every route.
           if (result.failure.reason === "unsupported") return yield* result.failure;
@@ -205,7 +218,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
             silent.push(raced.candidate);
             continue;
           }
-          const result = yield* attempt(raced.candidate.route);
+          const result = yield* attemptInTier(raced.candidate.route);
           if (result._tag === "Success") return { ...result.success, refusedRouteIds };
           if (result.failure.reason === "unsupported") return yield* result.failure;
         }
@@ -225,7 +238,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
         stillSilent.push(candidate);
         continue;
       }
-      const result = yield* attempt(candidate.route);
+      const result = yield* attemptInTier(candidate.route);
       if (result._tag === "Success") return { ...result.success, refusedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
     }
@@ -236,10 +249,10 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       offset === 0 ? stillSilent : [...stillSilent.slice(offset), ...stillSilent.slice(0, offset)];
     for (const { route } of orderedSilent) {
       // A route still silent after its whole check can hold the attempt open far
-      // longer than the check did. Once another route failed in a way that
-      // retries, the retry reaches the next rotated silent route sooner than waiting here.
-      if ((transient ?? firstTransient) !== undefined) break;
-      const result = yield* attempt(route);
+      // longer than the check did. Once another route in this tier failed in a way
+      // that retries, the retry reaches the next rotated silent route sooner than waiting here.
+      if (tierHasTransient) break;
+      const result = yield* attemptInTier(route);
       if (result._tag === "Success") return { ...result.success, refusedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
       // A route that never answered cannot explain why a host that answered refused.
