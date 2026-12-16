@@ -1,4 +1,3 @@
-import { useFeedbackSheet } from "./FeedbackSheet";
 import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
 import { use } from "react";
@@ -68,7 +67,6 @@ export function HomeRouteScreen() {
   // Stop rebuilding the streaming thread list while Thread covers Home.
   const visible = useHomeRouteVisible();
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
-  const feedback = useFeedbackSheet();
   const [localSearchQuery, setLocalSearchQuery] = useState("");
   const searchQuery =
     Platform.OS === "android" ? primarySidebarSearchQuery : (threadsTab?.query ?? localSearchQuery);
@@ -209,7 +207,6 @@ export function HomeRouteScreen() {
 
   return (
     <>
-      {feedback.sheet}
       <WorkspaceListHeader
         accessibilityLabel={gt`S3 Code, Threads`}
         onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
@@ -229,7 +226,6 @@ export function HomeRouteScreen() {
               selectedProjectKey,
               onEnvironmentChange: setSelectedEnvironmentId,
               onProjectChange: setSelectedProjectKey,
-              ...(feedback.onOpen ? { onFeedback: feedback.onOpen } : {}),
               ...(hasSelectableThreads && !effectiveSelection.active
                 ? { onSelectThreads: () => setSelection(enterThreadSelection()) }
                 : {}),

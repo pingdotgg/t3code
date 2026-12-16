@@ -1,5 +1,6 @@
 import { useGT, useMessages } from "gt-react-native";
 import {
+  FEEDBACK_SYMBOL,
   WORKSPACE_TAB_LABELS,
   NAVIGATION_TAB_ICONS,
   useEnabledNavigationTabs,
@@ -15,7 +16,12 @@ import {
   type SetStateAction,
 } from "react";
 import { View, type NativeSyntheticEvent } from "react-native";
-import { Tabs, type TabSelectedEvent, type TabSelectionRejectedEvent } from "react-native-screens";
+import {
+  Tabs,
+  type TabSelectedEvent,
+  type TabSelectionPreventedEvent,
+  type TabSelectionRejectedEvent,
+} from "react-native-screens";
 
 import { WorkspaceTabsContext, useWorkspaceTabs } from "./WorkspaceTabsContext";
 import type { NavigationTab } from "./navigation-tab-order";
@@ -37,9 +43,11 @@ import { useDeviceType } from "../../../native/native-layout-metrics";
 import { WorkspaceTabDock } from "./WorkspaceTabDock";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../AdaptiveWorkspaceLayout";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
+import { useOpenFeedback } from "../../home/FeedbackSheet";
 
 const PULL_REQUEST_ICON = require("../../../../assets/icons/pull-request.png");
 const ISSUE_ICON = require("../../../../assets/icons/issue.png");
+const FEEDBACK_SLOT = "feedback";
 
 /** Retain each native controller tree; removing its root can leave RNS's stack empty. */
 function RetainedWorkspaceTab(props: {
@@ -166,6 +174,7 @@ export function WorkspaceNativeTabs(props: {
   const primaryTabs = order.slice(0, 4);
   const overflow = order[4];
   const selectTab = useSelectWorkspaceTab();
+  const openFeedback = useOpenFeedback();
   const [provenance, setProvenance] = useState(0);
   const systemTabBar = useSystemWorkspaceTabBar();
   const deviceType = useDeviceType();
@@ -222,6 +231,12 @@ export function WorkspaceNativeTabs(props: {
             tabBarControllerMode: "tabBar",
             tabBarMinimizeBehavior: "never",
             tabBarTintColor: colors["--color-primary"],
+          }}
+          onTabSelectionPrevented={({
+            nativeEvent,
+          }: NativeSyntheticEvent<TabSelectionPreventedEvent>) => {
+            setProvenance(nativeEvent.provenance);
+            if (nativeEvent.preventedScreenKey === FEEDBACK_SLOT) openFeedback?.();
           }}
           onTabSelectionRejected={({
             nativeEvent,
@@ -286,6 +301,17 @@ export function WorkspaceNativeTabs(props: {
               </Tabs.Screen>
             );
           })}
+          {openFeedback ? (
+            // An action, not a destination: the tab bar never selects it.
+            <Tabs.Screen
+              key={FEEDBACK_SLOT}
+              screenKey={FEEDBACK_SLOT}
+              preventNativeSelection
+              title=""
+              tabBarItemAccessibilityLabel={gt`Feedback`}
+              ios={{ icon: { type: "sfSymbol", name: FEEDBACK_SYMBOL } }}
+            />
+          ) : null}
         </Tabs.Host>
       </WorkspaceColumnMetricsContext>
       {(deviceType === "pad" ||

@@ -10,6 +10,7 @@ import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useFloatingWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
+import { useOpenFeedback } from "../../home/FeedbackSheet";
 
 const NativeSidebarTabBar = requireNativeView<
   ViewProps & {
@@ -36,7 +37,12 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
   const { width: windowWidth } = useWindowDimensions();
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
-  const tabs = [...visibleNavigationTabs(order, hidden), "settings" as const];
+  const openFeedback = useOpenFeedback();
+  const tabs = [
+    ...visibleNavigationTabs(order, hidden),
+    "settings" as const,
+    ...(openFeedback ? (["feedback"] as const) : []),
+  ];
   const selectTab = useSelectWorkspaceTab();
   const { colors, colorScheme } = useControlTheme();
   const compose = useWorkspaceCompose();
@@ -84,7 +90,8 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
         onCompose={() => onCompose?.()}
         onSelectionChange={({ nativeEvent }) => {
           const tab = tabs.find((candidate) => candidate === nativeEvent.tab);
-          if (tab) selectTab(tab);
+          if (tab === "feedback") openFeedback?.();
+          else if (tab) selectTab(tab);
         }}
         // Keep the host stable while UIKit updates the bars' intrinsic size and safe area together.
         style={{

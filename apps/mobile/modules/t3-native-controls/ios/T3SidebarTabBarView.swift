@@ -113,12 +113,12 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     let pullRequestIcon = UIImage(named: "pull-request", in: iconBundle, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate)
     let labels = [
       "threads": "Chats", "pullRequests": "PRs", "issues": "Issues", "workflows": "Workflows",
-      "usage": "Usage", "settings": "Settings",
+      "usage": "Usage", "settings": "Settings", "feedback": "Feedback",
     ]
     let issueIcon = UIImage(named: "issue", in: iconBundle, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate)
     let symbols = [
       "threads": "text.bubble", "workflows": "point.3.connected.trianglepath.dotted",
-      "usage": "chart.bar.xaxis", "settings": "gearshape",
+      "usage": "chart.bar.xaxis", "settings": "gearshape", "feedback": "exclamationmark.bubble",
     ]
     for (tab, label) in labels {
       let icon = tab == "pullRequests" ? pullRequestIcon : tab == "issues" ? issueIcon : UIImage(systemName: symbols[tab] ?? "circle")
@@ -177,6 +177,9 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
 
   func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
     guard tabs.indices.contains(item.tag) else { return }
-    onSelectionChange(["tab": tabs[item.tag]])
+    let tab = tabs[item.tag]
+    // Feedback opens a sheet, so the tab that was showing stays selected.
+    if tab == "feedback" { tabBar.selectedItem = itemsByTab[selectedTab] }
+    onSelectionChange(["tab": tab])
   }
 }

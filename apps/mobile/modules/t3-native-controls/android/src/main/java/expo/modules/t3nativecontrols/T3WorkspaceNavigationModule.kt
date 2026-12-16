@@ -243,7 +243,7 @@ class T3WorkspaceNavigationView(
               .clip(CircleShape)
               .selectable(
                 selected = selected,
-                role = Role.Tab,
+                role = tabRole(tab),
                 onClick = { onTabSelected(mapOf("tab" to tab)) },
               )
               .semantics { contentDescription = expandedTabTitle(tab) }
@@ -337,13 +337,20 @@ class T3WorkspaceNavigationView(
           onNewThread(emptyMap<String, Any>())
         }
         Spacer(Modifier.weight(1f))
-        tabs.forEach { tab ->
+        tabs.filter { it != FEEDBACK_TAB }.forEach { tab ->
           railItem(tab, fraction) {
             expanded = false
             onTabSelected(mapOf("tab" to tab))
           }
         }
         Spacer(Modifier.weight(1f))
+        // Feedback is an action rather than a destination, so it waits at the foot of the rail.
+        if (FEEDBACK_TAB in tabs) {
+          railItem(FEEDBACK_TAB, fraction) {
+            expanded = false
+            onTabSelected(mapOf("tab" to FEEDBACK_TAB))
+          }
+        }
       }
     }
   }
@@ -398,7 +405,7 @@ class T3WorkspaceNavigationView(
         .width(lerp(ITEM_HEIGHT, EXPANDED_RAIL_WIDTH - RAIL_INSET * 2, fraction))
         .clip(CircleShape)
         .background(if (selected) Color(indicatorColor) else Color.Transparent)
-        .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+        .selectable(selected = selected, role = tabRole(tab), onClick = onClick)
         .semantics { contentDescription = title },
     ) {
       Row(
@@ -425,8 +432,12 @@ class T3WorkspaceNavigationView(
     "issues" -> "Issues"
     "workflows" -> "Workflows"
     "usage" -> "Usage"
+    FEEDBACK_TAB -> "Feedback"
     else -> "Settings"
   }
+
+  // Feedback opens a sheet and is never selected, so it reads as a button.
+  private fun tabRole(tab: String) = if (tab == FEEDBACK_TAB) Role.Button else Role.Tab
 
   private fun expandedTabTitle(tab: String) =
     expandedTabTitles[tab] ?: if (tab == "pullRequests") "Pull requests" else tabTitle(tab)
@@ -439,11 +450,13 @@ class T3WorkspaceNavigationView(
       "issues" -> R.drawable.t3_issues
       "workflows" -> R.drawable.t3_workflows
       "usage" -> R.drawable.t3_usage
+      FEEDBACK_TAB -> R.drawable.t3_feedback
       else -> R.drawable.t3_settings
     }
   )
 
   private companion object {
+    const val FEEDBACK_TAB = "feedback"
     // Material's 80dp compact rail, minus 8dp: still a 48dp touch target with 12dp margins.
     val RAIL_WIDTH = 72.dp
     val EXPANDED_RAIL_WIDTH = 240.dp

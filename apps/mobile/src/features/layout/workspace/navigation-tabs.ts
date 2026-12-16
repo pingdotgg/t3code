@@ -32,6 +32,9 @@ export const NAVIGATION_TAB_ICONS = {
   usage: "chart.bar.xaxis",
 } as const satisfies Readonly<Record<NavigationTab, AppSymbolName>>;
 
+/** Feedback rides along with the tabs as an action: it opens a sheet and is never selected. */
+export const FEEDBACK_SYMBOL = "exclamationmark.bubble";
+
 export function useNavigationTabOrder() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const saved = AsyncResult.isSuccess(preferences)

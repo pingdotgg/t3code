@@ -4,6 +4,7 @@ import { selectedNavigationTab, visibleNavigationTabs } from "./navigation-tab-o
 import { Toolbar } from "../../../components/ui/Toolbar";
 import { useControlTheme } from "../../../components/ui/useControlTheme";
 import {
+  FEEDBACK_SYMBOL,
   NAVIGATION_TAB_ICONS,
   WORKSPACE_TAB_LABELS,
   useNavigationTabOrder,
@@ -13,6 +14,7 @@ import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useFloatingWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
+import { useOpenFeedback } from "../../home/FeedbackSheet";
 
 const PULL_REQUEST_ICON = require("../../../../assets/icons/pull-request.png");
 const ISSUE_ICON = require("../../../../assets/icons/issue.png");
@@ -31,6 +33,7 @@ export function WorkspaceTabToolbarButtons() {
     hidden,
   );
   const selectedTint = useControlTheme().colors["--color-primary"];
+  const openFeedback = useOpenFeedback();
   return (
     <>
       {visibleNavigationTabs(order, hidden).map((tab) => (
@@ -56,6 +59,14 @@ export function WorkspaceTabToolbarButtons() {
         tintColor={selected === "settings" ? selectedTint : undefined}
         onPress={() => selectTab("settings")}
       />
+      {openFeedback ? (
+        <Toolbar.Button
+          identifier="workspace-feedback"
+          accessibilityLabel={gt`Feedback`}
+          icon={FEEDBACK_SYMBOL}
+          onPress={openFeedback}
+        />
+      ) : null}
     </>
   );
 }
