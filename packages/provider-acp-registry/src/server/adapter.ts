@@ -22,7 +22,11 @@ import { defaultInstanceIdForDriver, ProviderDriverKind } from "@t3tools/contrac
 import { readCustomModelEntries } from "@t3tools/shared/model";
 import type { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
+import {
+  resolvePackagedSiblingInvocation,
+  resolveSelfInvocation,
+  type SelfInvocation,
+} from "@t3tools/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -75,6 +79,7 @@ export interface AcpRegistryAdapterOptions {
   readonly settings: AcpRegistrySettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly selfInvocation: SelfInvocation;
+  readonly mcpCallInvocation?: SelfInvocation;
   readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
   readonly makeRuntime?: (
     input: AcpAdapterRuntimeInput,
@@ -431,6 +436,9 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
     instanceId: options.instanceId,
     flavor,
     selfInvocation: options.selfInvocation,
+    ...(options.mcpCallInvocation === undefined
+      ? {}
+      : { mcpCallInvocation: options.mcpCallInvocation }),
     ...(options.continuationRequests === undefined
       ? {}
       : { continuationRequests: options.continuationRequests }),
@@ -466,6 +474,9 @@ export const AcpRegistryAdapterDriver: ProviderAdapterDriver<
     function* (input: ProviderAdapterDriverCreateInput<AcpRegistrySettings>) {
       const hostEnvironment = yield* HostProcess.Environment;
       const selfInvocation = yield* resolveSelfInvocation();
+      const mcpCallInvocation = yield* resolvePackagedSiblingInvocation(
+        "acp-mcp-call-worker-native",
+      );
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
       const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
       return yield* makeAcpRegistryAdapter({
@@ -473,6 +484,7 @@ export const AcpRegistryAdapterDriver: ProviderAdapterDriver<
         settings: { ...input.config, enabled: input.enabled },
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
         selfInvocation,
+        mcpCallInvocation,
         continuationRequests: yield* ProviderContinuationRequests.ProviderContinuationRequests,
         nativeLogging: (threadId) =>
           makeNativeLogger({

@@ -60,20 +60,27 @@ export const isLinkedWorktree = Effect.fn("WorktreeRemoval.isLinkedWorktree")(fu
 const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (worktreePath: string) {
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const fileSystem = yield* FileSystem.FileSystem;
   // In a bundle import.meta.url is bin.mjs; development and tests use this source module.
   const entry = yield* path
     .fromFileUrl(
       new URL(import.meta.url.endsWith(".ts") ? "../bin.ts" : "./bin.mjs", import.meta.url),
     )
     .pipe(Effect.orDie);
+  const executablePath = yield* HostProcess.ExecutablePath;
+  const isExecutable = yield* HostProcess.IsExecutable;
+  const nativeWorker = isExecutable
+    ? path.join(path.dirname(executablePath), "remove-worktree-contents-worker-native")
+    : undefined;
+  const useNativeWorker =
+    nativeWorker !== undefined &&
+    (yield* fileSystem.exists(nativeWorker).pipe(Effect.orElseSucceed(() => false)));
   const child = yield* spawner.spawn(
     ChildProcess.make(
-      yield* HostProcess.ExecutablePath,
-      [
-        ...((yield* HostProcess.IsExecutable) ? [] : [entry]),
-        "__remove-worktree-contents",
-        worktreePath,
-      ],
+      useNativeWorker ? nativeWorker : executablePath,
+      useNativeWorker
+        ? [worktreePath]
+        : [...(isExecutable ? [] : [entry]), "__remove-worktree-contents", worktreePath],
       {
         env: { ...(yield* HostProcess.Environment), ELECTRON_RUN_AS_NODE: "1" },
         stdin: "ignore",

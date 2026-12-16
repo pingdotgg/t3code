@@ -1,5 +1,9 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
+import {
+  resolvePackagedSiblingInvocation,
+  resolveSelfInvocation,
+  type SelfInvocation,
+} from "@t3tools/shared/nodeRuntime";
 import { type OrchestrationV2ProviderCapabilities } from "@t3tools/contracts";
 import type { FxSettings } from "../settings.ts";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
@@ -190,6 +194,7 @@ export interface FxAdapterOptions {
   readonly settings: FxSettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly selfInvocation: SelfInvocation;
+  readonly mcpCallInvocation?: SelfInvocation;
   /** The backend and model "Default" runs in a folder, which `fx status` reports there. */
   readonly defaultChoice?: (cwd: string) => Effect.Effect<FxModelChoice | undefined>;
   readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
@@ -251,6 +256,9 @@ export const makeFxAdapter = Effect.fn("makeFxAdapter")(function* (options: FxAd
     instanceId: options.instanceId,
     flavor: makeFxAcpAdapterFlavor(options),
     selfInvocation: options.selfInvocation,
+    ...(options.mcpCallInvocation === undefined
+      ? {}
+      : { mcpCallInvocation: options.mcpCallInvocation }),
     ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
     ...(options.testHooks === undefined ? {} : { testHooks: options.testHooks }),
   });
@@ -273,6 +281,9 @@ export const makeFxAdapterDriver = (
     function* (input: ProviderAdapterDriverCreateInput<FxSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;
       const selfInvocation = yield* resolveSelfInvocation();
+      const mcpCallInvocation = yield* resolvePackagedSiblingInvocation(
+        "acp-mcp-call-worker-native",
+      );
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
       const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
       return yield* makeFxAdapter({
@@ -280,6 +291,7 @@ export const makeFxAdapterDriver = (
         settings: { ...input.config, enabled: input.enabled },
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
         selfInvocation,
+        mcpCallInvocation,
         defaultChoice,
         nativeLogging: (threadId) =>
           makeNativeLogger({

@@ -19,7 +19,12 @@ export async function runCliCommand() {
   extendConnectionAttemptTimeout();
   if (command === "__remove-worktree-contents") {
     const { removeWorktreeContents } = await import("./vcs/worktreeContentsWorker.ts");
-    removeWorktreeContents(process.argv[3]!);
+    // Electron's `node:fs` never unlinks `.asar` files; `original-fs` is its unpatched fs.
+    removeWorktreeContents(
+      process.argv[3]!,
+      (process.getBuiltinModule("original-fs") as typeof import("node:fs") | undefined) ??
+        process.getBuiltinModule("node:fs"),
+    );
   } else if (command === "__document-text") {
     const { extractDocumentText } = await import("./provider/documentTextWorker.ts");
     try {

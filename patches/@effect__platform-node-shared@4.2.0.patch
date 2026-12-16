@@ -1,5 +1,5 @@
 diff --git a/dist/NodeChildProcessSpawner.d.ts b/dist/NodeChildProcessSpawner.d.ts
-index 8d4fbd9ac654d24110de00a3a50ed6b8668f8cb1..cebce918b00077ee7c7505bd80aead6fb2bfd889 100644
+index 8d4fbd9..8856344 100644
 --- a/dist/NodeChildProcessSpawner.d.ts
 +++ b/dist/NodeChildProcessSpawner.d.ts
 @@ -35,6 +35,8 @@
@@ -31,8 +31,16 @@ index 8d4fbd9ac654d24110de00a3a50ed6b8668f8cb1..cebce918b00077ee7c7505bd80aead6f
  declare const ProxyProcess_base: Context.ServiceClass<ProxyProcess, "@effect/platform-node/NodeChildProcessSpawner/ProxyProcess", {
      readonly currentPid: Effect.Effect<Option.Option<ProcessId>>;
  }>;
+@@ -187,6 +202,7 @@ export declare const layerProxyProcess: (options?: {
+     readonly args?: ReadonlyArray<string> | undefined;
+     readonly env?: Record<string, string | undefined> | undefined;
+     readonly responseTimeout?: Duration.Input | undefined;
++    readonly canHandle?: ((command: string, args: ReadonlyArray<string>, options: NodeChildProcess.SpawnOptions) => boolean) | undefined;
+ }) => Layer.Layer<ChildProcessSpawner | ProxyProcess, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path>;
+ /**
+  * Result of flattening a pipeline of commands.
 diff --git a/dist/NodeChildProcessSpawner.js b/dist/NodeChildProcessSpawner.js
-index 3f8f1f1d151de7f87f23afebe74ca017d13e2fe9..4ecce2093977538686d806b58412aa53570e7ed8 100644
+index 3f8f1f1..382c05c 100644
 --- a/dist/NodeChildProcessSpawner.js
 +++ b/dist/NodeChildProcessSpawner.js
 @@ -103,14 +103,30 @@ const isProcessAlive = (command, childProcess) => {
@@ -95,11 +103,36 @@ index 3f8f1f1d151de7f87f23afebe74ca017d13e2fe9..4ecce2093977538686d806b58412aa53
  export const layerProxyProcess = options => Layer.effectContext(Effect.gen(function* () {
    if (globalThis.process.platform === "win32") {
      return yield* Effect.fail(PlatformError.systemError({
+@@ -867,7 +884,8 @@ export const layerProxyProcess = options => Layer.effectContext(Effect.gen(funct
+     executable: options?.executable,
+     args: options?.args,
+     env: options?.env,
+-    responseTimeoutMillis: Duration.toMillis(options?.responseTimeout ?? "10 seconds")
++    responseTimeoutMillis: Duration.toMillis(options?.responseTimeout ?? "10 seconds"),
++    canHandle: options?.canHandle
+   })), proxy => proxy.close);
+   yield* proxy.ready;
+   const spawner = yield* makeWith(proxy.prepareSpawn, false);
 diff --git a/dist/internal/proxyProcess.js b/dist/internal/proxyProcess.js
-index aa481514522573c3d707c362e8bce49ac43af1fa..e20e49e4cdd26feefe52a28bc5e293a5bb259ebb 100644
+index aa48151..bfb8c7f 100644
 --- a/dist/internal/proxyProcess.js
 +++ b/dist/internal/proxyProcess.js
-@@ -168,11 +168,16 @@ class Proxy {
+@@ -143,6 +143,14 @@ const noOwner = {
+   unref() {},
+   release() {}
+ };
++const spawnDirect = (command, args, options, halfOpen) => {
++  const childProcess = NodeChildProcess.spawn(command, args, options);
++  for (const fd of halfOpen) {
++    const stream = childProcess.stdio[fd];
++    if (stream && "allowHalfOpen" in stream) stream.allowHalfOpen = true;
++  }
++  return childProcess;
++};
+ // Commands run with the credentials of the proxy process, which are fixed when
+ // it starts
+ const credentials = () => {
+@@ -168,11 +176,16 @@ class Proxy {
    child;
    // Bounds the wait for `Ready`, and for the reply to each sent request
    timers = /*#__PURE__*/new Map();
@@ -116,7 +149,7 @@ index aa481514522573c3d707c362e8bce49ac43af1fa..e20e49e4cdd26feefe52a28bc5e293a5
        if (Buffer.byteLength(socketPath) > maxSocketPathLength) {
          throw new Error(`The proxy process socket path ${socketPath} exceeds ${maxSocketPathLength} bytes; set TMPDIR to a shorter directory`);
        }
-@@ -190,7 +195,7 @@ class Proxy {
+@@ -190,7 +203,7 @@ class Proxy {
        }
        this.child = NodeChildProcess.spawn(options.executable ?? globalThis.process.execPath, options.args ?? ["--input-type=module", "-e", source], {
          env,
@@ -125,7 +158,17 @@ index aa481514522573c3d707c362e8bce49ac43af1fa..e20e49e4cdd26feefe52a28bc5e293a5
          windowsHide: true
        });
        this.pid = this.child.pid;
-@@ -299,26 +304,50 @@ class Proxy {
+@@ -225,6 +238,9 @@ class Proxy {
+     const id = this.nextId;
+     this.nextId = (this.nextId + 1) % 0x1_0000_0000;
+     const stdio = options.stdio.map(mode => mode === undefined || mode === "overlapped" ? "pipe" : mode);
++    if (this.options.canHandle !== undefined && !this.options.canHandle(command, args, options)) {
++      return spawnDirect(command, args, { ...options, stdio }, halfOpen);
++    }
+     const child = new ProxiedProcess(this, id, stdio.map(mode => mode === "pipe"), halfOpen);
+     this.commands.set(id, child);
+     this.startTimer(id);
+@@ -299,26 +315,50 @@ class Proxy {
    }
    startTimer(key) {
      const millis = this.options.responseTimeoutMillis;
@@ -190,7 +233,7 @@ index aa481514522573c3d707c362e8bce49ac43af1fa..e20e49e4cdd26feefe52a28bc5e293a5
      this.closeServer();
    }
    updateRef() {
-@@ -331,9 +360,19 @@ class Proxy {
+@@ -331,9 +371,19 @@ class Proxy {
      }
    }
    receive(message) {
@@ -211,7 +254,7 @@ index aa481514522573c3d707c362e8bce49ac43af1fa..e20e49e4cdd26feefe52a28bc5e293a5
      switch (message._tag) {
        case "Spawned":
          this.stopTimer(message.id);
-@@ -439,9 +478,11 @@ export const make = options => {
+@@ -439,9 +489,11 @@ export const make = options => {
    const get = () => {
      if (current.exited) {
        current = new Proxy(options);
@@ -227,7 +270,7 @@ index aa481514522573c3d707c362e8bce49ac43af1fa..e20e49e4cdd26feefe52a28bc5e293a5
        current = new Proxy(options);
        retired.add(previous);
 diff --git a/dist/internal/proxyProcessSource.js b/dist/internal/proxyProcessSource.js
-index 3cd0dabe30e9f90ac854462cdb65440d9acd5c83..3d11435f1ba567d0929505e85f54aa5e2d427560 100644
+index 3cd0dab..3d11435 100644
 --- a/dist/internal/proxyProcessSource.js
 +++ b/dist/internal/proxyProcessSource.js
 @@ -54,6 +54,8 @@ export const run = ()       => {
@@ -270,7 +313,7 @@ index 3cd0dabe30e9f90ac854462cdb65440d9acd5c83..3d11435f1ba567d0929505e85f54aa5e
    })
  }
 diff --git a/dist/internal/proxyProcessWorker.js b/dist/internal/proxyProcessWorker.js
-index 6694313fefcd21da1d020c46e616a2cb9c318bfd..92dd0a180952127c04f1ef6fcea4d35809c83f38 100644
+index 6694313..92dd0a1 100644
 --- a/dist/internal/proxyProcessWorker.js
 +++ b/dist/internal/proxyProcessWorker.js
 @@ -49,6 +49,8 @@ export const run = () => {

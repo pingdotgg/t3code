@@ -2,6 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeWorkerThreads from "node:worker_threads";
+import { provisionIslandModule } from "@t3tools/shared/islandDeps";
 
 import { atomize, modelWords } from "./atoms.ts";
 import { type Bpe, loadBpe, type Window } from "./bpe.ts";
@@ -123,6 +124,7 @@ export async function loadCleanupTagger(
       prefixIds.set(token, id);
     }
   lifetime.signal?.throwIfAborted();
+  provisionIslandModule("onnxruntime-node");
 
   const worker = new NodeWorkerThreads.Worker(workerEntry, {
     eval: true,

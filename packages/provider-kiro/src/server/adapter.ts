@@ -1,5 +1,9 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
+import {
+  resolvePackagedSiblingInvocation,
+  resolveSelfInvocation,
+  type SelfInvocation,
+} from "@t3tools/shared/nodeRuntime";
 import {
   type ModelSelection,
   ProviderDriverKind,
@@ -199,6 +203,7 @@ export interface KiroAdapterOptions {
   readonly settings: KiroSettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly selfInvocation: SelfInvocation;
+  readonly mcpCallInvocation?: SelfInvocation;
   readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
   /**
    * Kiro's id for "Kiro default" (the provider snapshot's `--list-models`
@@ -597,6 +602,9 @@ export const makeKiroAdapter = Effect.fn("makeKiroAdapter")(function* (
     instanceId: options.instanceId,
     flavor: makeKiroAcpAdapterFlavor(options),
     selfInvocation: options.selfInvocation,
+    ...(options.mcpCallInvocation === undefined
+      ? {}
+      : { mcpCallInvocation: options.mcpCallInvocation }),
     ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
     ...(options.testHooks === undefined ? {} : { testHooks: options.testHooks }),
   });
@@ -620,6 +628,9 @@ export const makeKiroAdapterDriver = (
     function* (input: ProviderAdapterDriverCreateInput<KiroSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;
       const selfInvocation = yield* resolveSelfInvocation();
+      const mcpCallInvocation = yield* resolvePackagedSiblingInvocation(
+        "acp-mcp-call-worker-native",
+      );
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
       const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
       return yield* makeKiroAdapter({
@@ -627,6 +638,7 @@ export const makeKiroAdapterDriver = (
         settings: { ...input.config, enabled: input.enabled },
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
         selfInvocation,
+        mcpCallInvocation,
         defaultModel,
         nativeLogging: (threadId) =>
           makeNativeLogger({

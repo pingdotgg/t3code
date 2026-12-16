@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the isolated parser process is an external runtime boundary.
 import * as NodeChildProcess from "node:child_process";
+import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
@@ -91,6 +92,12 @@ const make = Effect.gen(function* () {
   const entry = NodeURL.fileURLToPath(
     new URL(import.meta.url.endsWith(".ts") ? "../bin.ts" : "./bin.mjs", import.meta.url),
   );
+  const nativeWorker = isExecutable
+    ? NodePath.join(NodePath.dirname(executable), "document-text-worker-native")
+    : undefined;
+  const useNativeWorker =
+    nativeWorker !== undefined &&
+    (yield* fs.exists(nativeWorker).pipe(Effect.orElseSucceed(() => false)));
   const extract = Effect.fn("DocumentText.extract")(function* (path: string) {
     const extension = path.split(".").at(-1)!.toLowerCase();
     const sidecar = extractedTextPath(path);
@@ -102,8 +109,10 @@ const make = Effect.gen(function* () {
       try: (signal) =>
         new Promise<string>((resolve, reject) => {
           NodeChildProcess.execFile(
-            executable,
-            [...(isExecutable ? [] : [entry]), "__document-text", path, `.${extension}`],
+            useNativeWorker ? nativeWorker : executable,
+            useNativeWorker
+              ? [path, `.${extension}`]
+              : [...(isExecutable ? [] : [entry]), "__document-text", path, `.${extension}`],
             {
               signal,
               timeout: 15_000,
@@ -114,6 +123,11 @@ const make = Effect.gen(function* () {
                 ...environment,
                 ELECTRON_RUN_AS_NODE: "1",
                 NODE_OPTIONS: `${environment.NODE_OPTIONS ?? ""} --max-old-space-size=192`,
+                ...(useNativeWorker
+                  ? {
+                      SCRIPTC_LIBNODE: environment.SCRIPTC_LIBNODE ?? `${executable}.libnode`,
+                    }
+                  : {}),
               },
             },
             (error, stdout) => (error ? reject(error) : resolve(stdout)),
