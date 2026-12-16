@@ -30,27 +30,31 @@ export type ApplyOrchestrationV2ProjectionEventOptions = {
   readonly latestLocalTurnOrdinal?: number | null;
 };
 
-// Only this exact pair differs at one index. Both keys are weak so hints
-// neither retain streaming history nor apply to replacement snapshots.
-const arrayReplacements = new WeakMap<
+// Only this exact pair differs at one index or single append. Keyed by `next`
+// with a WeakRef to `previous` so neither retains history or allocates a WeakMap per tick.
+const arrayReplacementSource = new WeakMap<
   ReadonlyArray<unknown>,
-  WeakMap<ReadonlyArray<unknown>, number>
+  { readonly previous: WeakRef<ReadonlyArray<unknown>>; readonly index: number }
 >();
 
-const arraySingleAppends = new WeakMap<ReadonlyArray<unknown>, WeakSet<ReadonlyArray<unknown>>>();
+const arraySingleAppendSource = new WeakMap<
+  ReadonlyArray<unknown>,
+  WeakRef<ReadonlyArray<unknown>>
+>();
 
 export function getProjectionArrayReplacementIndex(
   previous: ReadonlyArray<unknown>,
   next: ReadonlyArray<unknown>,
 ): number | undefined {
-  return arrayReplacements.get(previous)?.get(next);
+  const source = arrayReplacementSource.get(next);
+  return source !== undefined && source.previous.deref() === previous ? source.index : undefined;
 }
 
 export function isProjectionArraySingleAppend(
   previous: ReadonlyArray<unknown>,
   next: ReadonlyArray<unknown>,
 ): boolean {
-  return arraySingleAppends.get(previous)?.has(next) === true;
+  return arraySingleAppendSource.get(next)?.deref() === previous;
 }
 
 export function recordProjectionArrayReplacement(
@@ -59,12 +63,7 @@ export function recordProjectionArrayReplacement(
   index: number,
 ): void {
   if (previous === next) return;
-  let replacements = arrayReplacements.get(previous);
-  if (replacements === undefined) {
-    replacements = new WeakMap();
-    arrayReplacements.set(previous, replacements);
-  }
-  replacements.set(next, index);
+  arrayReplacementSource.set(next, { previous: new WeakRef(previous), index });
 }
 
 function recordProjectionArraySingleAppend(
@@ -72,12 +71,7 @@ function recordProjectionArraySingleAppend(
   next: ReadonlyArray<unknown>,
 ): void {
   if (previous === next) return;
-  let appends = arraySingleAppends.get(previous);
-  if (appends === undefined) {
-    appends = new WeakSet();
-    arraySingleAppends.set(previous, appends);
-  }
-  appends.add(next);
+  arraySingleAppendSource.set(next, new WeakRef(previous));
 }
 
 function appendProjectionArrayItem<T>(items: ReadonlyArray<T>, item: T): ReadonlyArray<T> {

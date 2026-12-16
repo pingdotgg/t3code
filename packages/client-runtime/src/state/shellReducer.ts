@@ -43,9 +43,11 @@ export function reuseUnchangedThreadShells(
 }
 
 // Records an in-place single-element replacement on shell arrays so derived atoms can fast-path in O(1).
-const shellArrayReplacements = new WeakMap<
+// Keyed by the newly allocated array with a WeakRef to its single predecessor so neither array pins the other
+// and single-element streaming ticks avoid allocating a nested WeakMap per transition.
+const shellArrayReplacementSource = new WeakMap<
   ReadonlyArray<unknown>,
-  WeakMap<ReadonlyArray<unknown>, number>
+  { readonly previous: WeakRef<ReadonlyArray<unknown>>; readonly index: number }
 >();
 
 const threadShellIndexByIdCache = new WeakMap<
@@ -57,7 +59,8 @@ export function getShellArrayReplacementIndex<T>(
   previous: ReadonlyArray<T>,
   next: ReadonlyArray<T>,
 ): number | undefined {
-  return shellArrayReplacements.get(previous)?.get(next);
+  const source = shellArrayReplacementSource.get(next);
+  return source !== undefined && source.previous.deref() === previous ? source.index : undefined;
 }
 
 export function getThreadShellIndexById(
@@ -111,12 +114,7 @@ export function replaceShellArrayItem<T>(
 ): ReadonlyArray<T> {
   const next = items.slice();
   next[index] = item;
-  let transitions = shellArrayReplacements.get(items);
-  if (transitions === undefined) {
-    transitions = new WeakMap();
-    shellArrayReplacements.set(items, transitions);
-  }
-  transitions.set(next, index);
+  shellArrayReplacementSource.set(next, { previous: new WeakRef(items), index });
   return next;
 }
 
