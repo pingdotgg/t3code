@@ -255,7 +255,6 @@ const NATIVE_WORKERS = {
   "remove-worktree-contents": "src/vcs/remove-worktree-contents-worker.ts",
   "managed-chatgpt-token": "src/provider/managed-chatgpt-token-worker.ts",
   "acp-mcp-call": "src/mcp/acp-mcp-call-worker.ts",
-  "document-text": "src/provider/document-text-worker.ts",
   "process-launcher": "src/process/processLauncherWorker.ts",
 } as const;
 const WORKER_NAMES = ["claude-history", ...Object.keys(NATIVE_WORKERS)] as const;

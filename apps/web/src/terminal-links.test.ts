@@ -190,6 +190,16 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["make: *** [Makefile:2: all] Error 1", "Makefile:2"],
+    ["make: [Makefile:2: all] Error 1 (ignored)", "Makefile:2"],
+  ])("opens the makefile of the GNU Make recipe failure %j at its line", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line).filter((match) => match.start === start)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it.each([
     ["In deploy.sh line 3:", "deploy.sh", "deploy.sh:3"],
     ["In install.bash line 12:", "install.bash", "install.bash:12"],
   ])("opens the file of the ShellCheck finding %j at its line", (line, path, text) => {
@@ -333,12 +343,13 @@ describe("extractTerminalLinks", () => {
     },
   );
 
-  it.each(["Makefile:2: warning: overriding recipe", "see Makefile:2: *** missing separator"])(
-    "leaves the makefile in %j unlinked",
-    (line) => {
-      expect(extractTerminalLinks(line)).toEqual([]);
-    },
-  );
+  it.each([
+    "Makefile:2: warning: overriding recipe",
+    "see Makefile:2: *** missing separator",
+    "make[1]: *** [Makefile:2: all] Error 1",
+  ])("leaves the makefile in %j unlinked", (line) => {
+    expect(extractTerminalLinks(line)).toEqual([]);
+  });
 
   it.each([
     "│   on my main.tf line 5, in resource",
