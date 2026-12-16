@@ -1,5 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderDriverKind, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts";
 
 import { Provider, Story, Thread } from "../Story.ts";
 
@@ -119,19 +124,20 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     },
   );
 
+  const compacted = (threadId: ThreadId, id: string, summary?: string) =>
+    Provider.turnItem(threadId, {
+      id,
+      type: "compaction",
+      driver: ProviderDriverKind.make("codex"),
+      status: "completed",
+      ...(summary === undefined ? {} : { summary }),
+    });
+
   it.effect(
     "rolls the bot over to a fresh session after its provider compacts, carrying that session over",
     () => {
       const bot = ThreadId.make("bot-story-environment");
       const plain = Thread.ref("compacted-plain-thread");
-      const compacted = (threadId: ThreadId, id: string, summary?: string) =>
-        Provider.turnItem(threadId, {
-          id,
-          type: "compaction",
-          driver: ProviderDriverKind.make("codex"),
-          status: "completed",
-          ...(summary === undefined ? {} : { summary }),
-        });
       return story(
         Story.runningTurn(bot, "remember PAPAYA"),
         Story.emit(
@@ -184,6 +190,120 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         Story.when(Thread.send(plain, "what was the marker?")),
         Story.turnStarts(plain, "what was the marker?"),
         Story.emit(Provider.turnCompleted(plain)),
+      );
+    },
+  );
+
+  it.effect(
+    "never carries the bot's session into a /clear, and carries a refused rollover to the next provider",
+    () => {
+      const bot = ThreadId.make("bot-story-carry-over");
+      return story(
+        Story.runningTurn(bot, "remember PAPAYA"),
+        Story.emit(compacted(bot, "carry-compaction-1", "SUMMARY_ONE")),
+        Story.emit(Provider.turnCompleted(bot)),
+
+        // The user's own fresh start begins bare, though the session it ends was compacted.
+        Story.when(Thread.send(bot, "clean start", { freshContext: true })),
+        Story.turnStarts(bot, "clean start"),
+        Story.emit(Provider.turnCompleted(bot)),
+        Story.projection(bot, (p) => assert.lengthOf(p.contextHandoffs, 0)),
+
+        Story.when(Thread.send(bot, "note KIWI")),
+        Story.turnStarts(bot, "note KIWI"),
+        Story.emit(compacted(bot, "carry-compaction-2", "SUMMARY_TWO")),
+        Story.emit(Provider.turnCompleted(bot)),
+
+        // The rollover's prompt is refused; the carry-over waits for the turn the user sends next,
+        // also on another provider.
+        Story.when(Thread.send(bot, "which fruit?")),
+        Story.call(Provider.startTurn, { threadId: bot, text: /SUMMARY_TWO[\s\S]*which fruit\?$/ }),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError("Prompt refused", { refusedBeforePrompt: true }),
+        ),
+        Story.runs(bot, ["completed", "completed", "completed", "failed"]),
+        Story.when(Thread.switchProvider(bot, claudeModel)),
+        Story.when(Thread.send(bot, "try again")),
+        // One Codex session per conversation: the first, the /clear one and the refused rollover.
+        ...[1, 2, 3].flatMap(() => [
+          Story.call(codex.unloadThread, { threadId: bot }),
+          Story.succeed(codex.unloadThread),
+        ]),
+        Story.turnStarts(
+          bot,
+          /^(?![\s\S]*PAPAYA)[\s\S]*SUMMARY_TWO[\s\S]*User:\nclean start\n\nUser:\nnote KIWI[\s\S]*try again$/,
+          { provider: claude },
+        ),
+        Story.emit(compacted(bot, "carry-compaction-3", "SUMMARY_THREE")),
+        Story.emit(Provider.turnCompleted(bot)),
+
+        // A /clear after another refused rollover drops the carry-over that waited for it.
+        Story.when(Thread.send(bot, "which vegetable?")),
+        Story.call(claude.startTurn, { threadId: bot, text: /SUMMARY_THREE[\s\S]*vegetable\?$/ }),
+        Story.fail(
+          claude.startTurn,
+          Provider.startError("Prompt refused", { refusedBeforePrompt: true }),
+        ),
+        Story.when(Thread.send(bot, "fresh again", { freshContext: true })),
+        Story.turnStarts(bot, "fresh again", { provider: claude }),
+        Story.emit(Provider.turnCompleted(bot)),
+        Story.when(Thread.send(bot, "plain")),
+        Story.turnStarts(bot, "plain", { provider: claude }),
+        Story.emit(Provider.turnCompleted(bot)),
+        Story.projection(bot, (p) => {
+          // The switch also hands Claude the refused run itself, as a provider handoff.
+          assert.deepEqual(
+            p.contextHandoffs
+              .filter((handoff) => handoff.transferId === null)
+              .map((handoff) => [
+                handoff.targetRunId,
+                handoff.status,
+                handoff.delivery?.status,
+                handoff.delivery?.runId,
+              ]),
+            [
+              [p.runs[3]?.id, "ready", "inline", p.runs[4]?.id],
+              [p.runs[5]?.id, "superseded", undefined, undefined],
+            ],
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "rolls the bot over only for compactions of its own session, not a schedule's or a rewound turn's",
+    () => {
+      const bot = ThreadId.make("bot-story-own-compactions");
+      return story(
+        Story.runningTurn(bot, "first"),
+        Story.emit(Provider.turnCompleted(bot)),
+        Story.when(Thread.send(bot, "second")),
+        Story.turnStarts(bot, "second"),
+        Story.emit(compacted(bot, "rewound-compaction", "REWOUND_SUMMARY")),
+        Story.emit(Provider.turnCompleted(bot)),
+        Story.when(Thread.rollback(bot, 1, { restoreFiles: false })),
+        Story.call(Provider.rollbackThread, { threadId: bot }),
+        Story.succeed(Provider.rollbackThread),
+        Story.when(Thread.send(bot, "third")),
+        Story.turnStarts(bot, "third"),
+        Story.emit(Provider.turnCompleted(bot)),
+
+        // A fresh-session schedule is a side conversation; its compaction leaves the bot's alone.
+        Story.when(
+          Thread.send(bot, "daily digest", {
+            freshContext: true,
+            scheduledTaskId: ScheduledTaskId.make("task:bot-digest"),
+          }),
+        ),
+        Story.turnStarts(bot, /daily digest$/),
+        Story.emit(compacted(bot, "schedule-compaction", "SCHEDULE_SUMMARY")),
+        Story.emit(Provider.turnCompleted(bot)),
+        Story.when(Thread.send(bot, "back to us")),
+        Story.turnStarts(bot, "back to us"),
+        Story.emit(Provider.turnCompleted(bot)),
+        Story.projection(bot, (p) => assert.lengthOf(p.contextHandoffs, 0)),
       );
     },
   );

@@ -2631,17 +2631,25 @@ describe("storage cleanup reports and local file policies", () => {
       scheduled: true,
       reason: "Thread has a scheduled task",
     },
+    {
+      name: "the bot in it",
+      policy: "tracked-changes",
+      threadId: "bot-environment-1",
+      reason: "The bot works in this folder",
+    },
   ] as const)(
     "keeps an idle No project thread's scratch folder with $name",
     ({
       policy,
       repository,
       scheduled,
+      threadId,
       reason,
     }: {
       readonly policy?: WorktreeKeepWhen;
       readonly repository?: string;
       readonly scheduled?: boolean;
+      readonly threadId?: string;
       readonly reason: string;
     }) =>
       runCleanupTest(
@@ -2664,7 +2672,12 @@ describe("storage cleanup reports and local file policies", () => {
           if (policy !== undefined) fixture.setPolicy(policy);
           if (scheduled) fixture.setScheduledThreadIds(["thread-1"]);
           fixture.setThreads([
-            shell({ worktreePath: folder, settledAt: at(-20 * DAY_MS), status: "completed" }),
+            shell({
+              ...(threadId === undefined ? {} : { id: ThreadId.make(threadId) }),
+              worktreePath: folder,
+              settledAt: at(-20 * DAY_MS),
+              status: "completed",
+            }),
           ]);
           const report = yield* fixture.service.runNow;
           expect(

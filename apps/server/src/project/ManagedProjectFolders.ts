@@ -414,14 +414,39 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  // A folder that does not exist yet lands under its nearest existing parent's real path.
+  const realDestination = Effect.fnUntraced(function* (folder: string) {
+    const missing: Array<string> = [];
+    let existing = folder;
+    while (!(yield* fileSystem.exists(existing).pipe(Effect.orElseSucceed(() => false)))) {
+      const parent = path.dirname(existing);
+      if (parent === existing) break;
+      missing.unshift(path.basename(existing));
+      existing = parent;
+    }
+    const real = yield* fileSystem.realPath(existing).pipe(Effect.orElseSucceed(() => existing));
+    return path.join(real, ...missing);
+  });
+
   const botFolder: ManagedProjectFolders["Service"]["botFolder"] = Effect.gen(function* () {
     if (Option.isNone(yield* scratchRoot)) return Option.none();
     const { botDirectory } = yield* serverSettings.getSettings.pipe(
       Effect.orElseSucceed(() => ({ botDirectory: "" })),
     );
-    return Option.fromNullishOr(
-      resolveBotFolder(botDirectory, config.baseDir, path, yield* HostProcess.HomeDirectory),
+    const folder = resolveBotFolder(
+      botDirectory,
+      config.baseDir,
+      path,
+      yield* HostProcess.HomeDirectory,
     );
+    if (folder === null) return Option.none();
+    // A symbolic link on either path can still put the folder inside the scratch root.
+    const insideScratch = isWithinRoot(
+      path,
+      yield* realDestination(folder),
+      yield* realDestination(scratchFolderRoot(config.baseDir, path)),
+    );
+    return insideScratch ? Option.none() : Option.some(folder);
   });
 
   const folderForThread: ManagedProjectFolders["Service"]["folderForThread"] = Effect.fn(

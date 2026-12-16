@@ -31,7 +31,7 @@ import {
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
-import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
+import { type CompactedBotSession, turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import { quoteSlashCommands } from "./ContextHandoffDelivery.ts";
 import type { ProjectionStoreV2Shape, ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
 
@@ -111,12 +111,11 @@ export interface ContextHandoffServiceV2Shape {
   readonly prepareBotCarryOver: (input: {
     readonly threadId: ThreadId;
     readonly targetRunId: RunId;
-    readonly fromProviderThreadIds: ReadonlyArray<ProviderThreadId>;
     readonly toProviderThreadId: ProviderThreadId;
     readonly providerInstanceId: ProviderInstanceId;
-    readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
-    readonly summary: string | undefined;
-    readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+    readonly session: CompactedBotSession;
+    /** The session runs' user and assistant messages, in ordinal order. */
+    readonly messages: ReadonlyArray<OrchestrationV2TurnItem>;
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
 }
@@ -726,6 +725,13 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
 
     const prepareBotCarryOver = Effect.fn("orchestrationV2.contextHandoff.prepareBotCarryOver")(
       function* (input: Parameters<ContextHandoffServiceV2Shape["prepareBotCarryOver"]>[0]) {
+        const { runs, compactions } = input.session;
+        const fromProviderThreadIds = Array.from(
+          new Set(
+            runs.flatMap((run) => (run.providerThreadId === null ? [] : [run.providerThreadId])),
+          ),
+        );
+        const coveredRunOrdinals = { from: runs[0]!.ordinal, to: runs.at(-1)!.ordinal };
         const handoffId = yield* idAllocator.allocate
           .contextHandoff({
             threadId: input.threadId,
@@ -738,7 +744,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
                 new ContextHandoffPrepareError({
                   threadId: input.threadId,
                   targetRunId: input.targetRunId,
-                  fromProviderThreadIds: Array.from(input.fromProviderThreadIds),
+                  fromProviderThreadIds,
                   toProviderThreadId: input.toProviderThreadId,
                   cause,
                 }),
@@ -749,15 +755,17 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           transferId: null,
           threadId: input.threadId,
           targetRunId: input.targetRunId,
-          fromProviderThreadIds: Array.from(input.fromProviderThreadIds),
+          fromProviderThreadIds,
           toProviderThreadId: input.toProviderThreadId,
-          coveredRunOrdinals: input.coveredRunOrdinals,
+          coveredRunOrdinals,
           strategy: "full_thread_summary",
           status: "ready",
           summaryMessageId: null,
           summaryText: makeBotCarryOver({
-            ...input,
-            transcript: botSessionTranscript(input.items),
+            threadId: input.threadId,
+            coveredRunOrdinals,
+            summary: compactions.findLast((item) => item.summary?.trim())?.summary,
+            transcript: botSessionTranscript(input.messages),
           }),
           createdByProviderInstanceId: null,
           createdAt: input.createdAt,

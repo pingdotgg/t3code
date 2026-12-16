@@ -66,11 +66,7 @@ import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
-import {
-  compactedBotSession,
-  contextBoundaryOrdinal,
-  isScheduledFreshRun,
-} from "./contextBoundary.ts";
+import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
@@ -1080,13 +1076,22 @@ export const layer: Layer.Layer<
           (handoff.transferId == null || !subagentResultTransfers.has(handoff.transferId)) &&
           isPendingForRun(handoff),
       );
-      // Like a side chat's context, carried until a provider turn accepts it.
-      let botCarryOver = projection.contextHandoffs.findLast(
-        (handoff) =>
-          ContextHandoffService.isBotCarryOverHandoff(handoff) &&
-          handoff.delivery === undefined &&
-          isPendingForRun(handoff),
-      );
+      // Dispatch writes the carry-over with the run that rolls the bot over. Like a side chat's
+      // context, it is carried until a provider turn accepts it, on whichever provider the thread
+      // moved to. A fresh run takes only its own, so a user's /clear starts without one.
+      const scheduledFreshRun = isScheduledFreshRun(run, projection.turnItems);
+      const pendingBotCarryOvers = scheduledFreshRun
+        ? []
+        : projection.contextHandoffs.filter(
+            (handoff) =>
+              ContextHandoffService.isBotCarryOverHandoff(handoff) &&
+              handoff.delivery === undefined &&
+              isPendingForRun(handoff, true),
+          );
+      const botCarryOver =
+        run.freshContext === true
+          ? pendingBotCarryOvers.find((handoff) => handoff.targetRunId === run.id)
+          : pendingBotCarryOvers.at(-1);
       // Carried forward until a provider turn accepts them, also after a provider switch. A fresh
       // session starts without them, and an unscheduled fresh run retires them. A schedule's fresh
       // run is a side conversation, so the thread's next turn still gets them.
@@ -1118,18 +1123,18 @@ export const layer: Layer.Layer<
           cause: `Run ${runId} is missing its execution projection state.`,
         });
       }
-      if (
-        carriedSideChatHandoffs.length > 0 &&
-        run.freshContext === true &&
-        !isScheduledFreshRun(run, projection.turnItems)
-      ) {
+      const retiredHandoffs = [
+        ...(run.freshContext === true && !scheduledFreshRun ? carriedSideChatHandoffs : []),
+        ...pendingBotCarryOvers.filter((handoff) => handoff !== botCarryOver),
+      ];
+      if (retiredHandoffs.length > 0) {
         const updatedAt = yield* DateTime.now;
         const retired = yield* eventSink.writeIfRunCurrent({
           threadId: run.threadId,
           runId,
           activeAttemptId: attempt.id,
           expectedStatus: "starting",
-          events: yield* Effect.forEach(carriedSideChatHandoffs, (handoff) =>
+          events: yield* Effect.forEach(retiredHandoffs, (handoff) =>
             Effect.map(idAllocator.allocate.event({ threadId: projection.thread.id }), (id) => ({
               id,
               type: "context-handoff.updated" as const,
@@ -1142,61 +1147,6 @@ export const layer: Layer.Layer<
           ),
         });
         if (!retired.committed) return;
-      }
-      if (
-        botCarryOver === undefined &&
-        run.freshContext === true &&
-        !isScheduledFreshRun(run, projection.turnItems)
-      ) {
-        const compacted = yield* compactedBotSession(projectionStore, threadId, run.ordinal);
-        if (compacted !== undefined) {
-          const createdAt = yield* DateTime.now;
-          const prepared = yield* contextHandoffService.prepareBotCarryOver({
-            threadId,
-            targetRunId: run.id,
-            fromProviderThreadIds: Array.from(
-              new Set(
-                compacted.runs.flatMap((source) =>
-                  source.providerThreadId === null ? [] : [source.providerThreadId],
-                ),
-              ),
-            ),
-            toProviderThreadId: providerThread.id,
-            providerInstanceId: run.providerInstanceId,
-            coveredRunOrdinals: {
-              from: compacted.runs[0]!.ordinal,
-              to: compacted.runs.at(-1)!.ordinal,
-            },
-            summary: compacted.compactions.findLast((item) => item.summary?.trim())?.summary,
-            items: ContextHandoffService.visibleConversationItems(
-              projection,
-              yield* projectionStore.getTurnStartHistory(
-                threadId,
-                compacted.runs.map((source) => source.id),
-              ),
-            ),
-            createdAt,
-          });
-          const written = yield* eventSink.writeIfRunCurrent({
-            threadId,
-            runId,
-            activeAttemptId: attempt.id,
-            expectedStatus: "starting",
-            events: [
-              {
-                id: yield* idAllocator.allocate.event({ threadId }),
-                type: "context-handoff.updated",
-                threadId,
-                runId,
-                providerInstanceId: run.providerInstanceId,
-                occurredAt: createdAt,
-                payload: prepared,
-              },
-            ],
-          });
-          if (!written.committed) return;
-          botCarryOver = prepared;
-        }
       }
       const manualResume =
         run.manualContinuationOfRunId !== undefined && attempt.reason !== "steering_restart";

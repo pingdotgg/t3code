@@ -326,6 +326,12 @@ it.effect("gives the bot thread the folder its setting names, never a scratch su
       yield* settings.updateSettings({ botDirectory: path.join(baseDir, "scratch", "bot") });
       const refused = yield* scratch.folderForThread(bot).pipe(Effect.flip);
       assert.equal(refused._tag, "BotFolderUnavailableError");
+
+      // Through a link, the folder would still be one that scratch cleanup deletes.
+      yield* fileSystem.symlink(path.join(baseDir, "scratch"), path.join(baseDir, "link"));
+      yield* settings.updateSettings({ botDirectory: path.join(baseDir, "link", "bot") });
+      const linked = yield* scratch.folderForThread(bot).pipe(Effect.flip);
+      assert.equal(linked._tag, "BotFolderUnavailableError");
     }),
   ),
 );
