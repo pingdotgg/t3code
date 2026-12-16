@@ -36,6 +36,7 @@ import {
 } from "../settings/appearance/AppearancePreferencesProvider";
 
 const BOT_FAB_GAP = 16;
+const BOT_CAPSULE_MAX_WIDTH = 300;
 
 export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidHomeFabLayout>) {
   const floatingTabsEnabled = useAndroidFloatingTabs();
@@ -96,15 +97,24 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
     ? floatingTabsComposePosition(insets.bottom, size, props.paneWidth)
     : fabPosition;
   const botLift = botActive && fabActive ? size + BOT_FAB_GAP : 0;
-  const botPosition =
+  const botRight: number =
     botLift === 0
-      ? fabPosition
-      : "right" in composePosition
-        ? { right: composePosition.right, bottom: composePosition.bottom + botLift }
-        : {
-            left: composePosition.left + composePosition.width - size,
-            bottom: composePosition.bottom + botLift,
-          };
+      ? fabPosition.right
+      : "right" in composePosition && composePosition.right !== undefined
+        ? composePosition.right
+        : Math.max(
+            0,
+            (floatingWidth ?? composePosition.left + composePosition.width) -
+              (composePosition.left + composePosition.width),
+          );
+  const botPosition = {
+    right: botRight,
+    bottom: botLift === 0 ? fabPosition.bottom : composePosition.bottom + botLift,
+  };
+  const botMaxWidth = Math.max(
+    size,
+    Math.min(BOT_CAPSULE_MAX_WIDTH, (floatingWidth ?? BOT_CAPSULE_MAX_WIDTH) - botRight - 16),
+  );
   const bottomClearance = floatingTabsEnabled
     ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + size + botLift
     : Math.max(workspace?.bottomClearance ?? 0, fabPosition.bottom + size + botLift + 16);
@@ -150,7 +160,13 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
         />
       ) : null}
       {botActive && buttonsShown ? (
-        <BotFab target={botTarget} size={size} iconSize={iconSize} style={botPosition} />
+        <BotFab
+          target={botTarget}
+          size={size}
+          iconSize={iconSize}
+          maxWidth={botMaxWidth}
+          style={botPosition}
+        />
       ) : null}
     </View>
   );

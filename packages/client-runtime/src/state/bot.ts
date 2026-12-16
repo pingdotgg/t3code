@@ -1,7 +1,40 @@
-import type { EnvironmentId, ServerConfig, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2TurnItem,
+  ServerConfig,
+  ThreadId,
+} from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
+
+// The bot's conversation never ends, so only the tail is read; the active turn is always there.
+export const BOT_ACTIVITY_TURN_ITEM_TAIL = 40;
+
+export type BotTurnItemRow = {
+  readonly item:
+    | Pick<
+        Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
+        "id" | "type" | "inputIntent"
+      >
+    | Pick<
+        Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }>,
+        "id" | "type" | "text"
+      >
+    | Pick<Extract<OrchestrationV2TurnItem, { readonly type: "reasoning" }>, "id" | "type" | "text">
+    | Pick<
+        Extract<OrchestrationV2TurnItem, { readonly type: "proposed_plan" }>,
+        "id" | "type" | "markdown"
+      >
+    | Pick<Extract<OrchestrationV2TurnItem, { readonly type: "notification" }>, "id" | "type">
+    | {
+        readonly id: string;
+        readonly type: Exclude<
+          OrchestrationV2TurnItem["type"],
+          "user_message" | "assistant_message" | "reasoning" | "proposed_plan" | "notification"
+        >;
+      };
+};
 
 export interface BotTarget {
   readonly environmentId: EnvironmentId;
@@ -54,4 +87,122 @@ export function createBotTargetAtom(input: {
     }
     return previous;
   }).pipe(Atom.withLabel("environment-bot-target"));
+}
+
+function isBotResponseBoundary(item: BotTurnItemRow["item"]): boolean {
+  if (item.type === "notification") return true;
+  if (item.type !== "user_message") return false;
+  return item.inputIntent !== "steer" && item.inputIntent !== "promoted_queued_to_steer";
+}
+
+function cleanBotMarkdownLine(line: string): string {
+  let text = line.trim();
+  if (text.length === 0) return "";
+  text = text.replace(/^(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/, "");
+  text = text.replace(/!?\[([^\]]+)\]\([^)]*\)/g, "$1");
+  text = text.replace(/[`*_~]+/g, "");
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function isDecorativeBotMarkdownLine(line: string): boolean {
+  return /^[-*_]{3,}$/.test(line) || /^\|?[\s:-]+\|[\s|:-]*$/.test(line);
+}
+
+function isBotHeadingLine(line: string): boolean {
+  const trimmed = line.trim();
+  return /^#{1,6}\s+\S/.test(trimmed) || /^\*\*[^*]+\*\*$/.test(trimmed);
+}
+
+/**
+ * Extracts one readable prose line from agent-authored Markdown while skipping fenced code blocks,
+ * so compact bot capsules show what the agent is saying rather than raw commands or syntax noise.
+ */
+export function formatBotAgentTextSnippet(
+  rawText: string,
+  kind: "assistant" | "reasoning",
+): string | null {
+  const lines = rawText.split(/\r?\n/);
+  let inCodeFence = false;
+  const proseLines: string[] = [];
+  let latestHeading: string | null = null;
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+      inCodeFence = !inCodeFence;
+      continue;
+    }
+    if (inCodeFence || trimmed.length === 0 || isDecorativeBotMarkdownLine(trimmed)) continue;
+
+    const cleaned = cleanBotMarkdownLine(trimmed);
+    if (cleaned.length === 0) continue;
+
+    if (kind === "reasoning" && isBotHeadingLine(trimmed)) {
+      latestHeading = cleaned;
+    }
+    proseLines.push(cleaned);
+  }
+
+  if (kind === "reasoning" && latestHeading !== null) return latestHeading;
+  if (proseLines.length === 0) return null;
+
+  const last = proseLines.at(-1)!;
+  // Avoid flashing a 1–3 char token right after a newline while an earlier prose line exists.
+  if (last.length < 4 && proseLines.length > 1) {
+    return proseLines.at(-2)!;
+  }
+  return last;
+}
+
+/** Finds the latest assistant message in the active turn so live text deltas can be subscribed to. */
+export function findLatestActiveBotAssistantItemId(
+  turnItems: ReadonlyArray<BotTurnItemRow>,
+): string | undefined {
+  for (let index = turnItems.length - 1; index >= 0; index -= 1) {
+    const item = turnItems[index]!.item;
+    if (isBotResponseBoundary(item)) return undefined;
+    if (item.type === "assistant_message") return item.id;
+  }
+  return undefined;
+}
+
+/**
+ * Resolves the latest agent-authored text in the current turn (assistant message, reasoning, or
+ * proposed plan), ignoring CLI commands and other tool calls.
+ */
+export function resolveBotAgentText(
+  turnItems: ReadonlyArray<BotTurnItemRow>,
+  liveAssistantItemId: string | undefined,
+  liveAssistantText: string | null,
+): { readonly text: string | null; readonly hasReasoning: boolean } {
+  let hasReasoning = false;
+  let resolved: string | null = null;
+
+  for (let index = turnItems.length - 1; index >= 0; index -= 1) {
+    const item = turnItems[index]!.item;
+    if (isBotResponseBoundary(item)) break;
+
+    if (item.type === "reasoning") {
+      hasReasoning = true;
+      if (resolved === null) {
+        resolved = formatBotAgentTextSnippet(item.text, "reasoning");
+      }
+      continue;
+    }
+    if (resolved !== null) continue;
+
+    if (item.type === "assistant_message") {
+      const source =
+        item.id === liveAssistantItemId && liveAssistantText !== null
+          ? liveAssistantText
+          : item.text;
+      resolved = formatBotAgentTextSnippet(source, "assistant");
+      continue;
+    }
+    if (item.type === "proposed_plan") {
+      resolved = formatBotAgentTextSnippet(item.markdown, "assistant");
+    }
+  }
+
+  return { text: resolved, hasReasoning };
 }
