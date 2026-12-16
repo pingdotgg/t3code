@@ -157,9 +157,9 @@ const sameIdentifier = (left: string, right: string) =>
 const urlToPin = (raw: string, options?: { readonly stripRootSlash?: boolean }) => {
   if (!URL.canParse(raw)) return undefined;
   const parsed = new URL(raw);
-  if (parsed.search !== "" || parsed.hash !== "") return undefined;
+  if (parsed.href.includes("?") || parsed.href.includes("#")) return undefined;
   const formatted =
-    options?.stripRootSlash && parsed.pathname === "/" ? parsed.origin : parsed.href;
+    options?.stripRootSlash && parsed.href === `${parsed.origin}/` ? parsed.origin : parsed.href;
   return formatted.length <= MAX_SHOWN_URL_LENGTH ? formatted : undefined;
 };
 

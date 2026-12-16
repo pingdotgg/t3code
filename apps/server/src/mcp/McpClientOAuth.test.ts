@@ -30,7 +30,7 @@ const oauthServer = (
     readonly tokenEndpointBase?: string;
     readonly tokenEndpoint?: string;
     readonly authorizationServer?: string;
-    readonly issuer?: string;
+    readonly issuer?: string | ((base: string) => string);
     readonly basicOnly?: boolean;
     readonly tokenError?: string;
     /** Where the metadata lives: the usual well-knowns, only under an issuer's path (OpenID
@@ -68,7 +68,9 @@ const oauthServer = (
               };
               const path = (request.url ?? "").split("?")[0] ?? "";
               const issuer =
-                options.issuer ?? (discovery === "oidc-appended" ? `${base}/tenant` : base);
+                typeof options.issuer === "function"
+                  ? options.issuer(base)
+                  : (options.issuer ?? (discovery === "oidc-appended" ? `${base}/tenant` : base));
               const resourceDocument = {
                 resource: `${base}/mcp`,
                 authorization_servers: [options.authorizationServer ?? issuer],
@@ -425,6 +427,24 @@ it.effect(
       assert.isTrue(noisyError.untrusted);
       assert.notInclude(noisyError.detail, "phish");
       assert.include(noisyError.detail, "Set its OAuth token endpoint to trust it.");
+
+      // Bare `?` / `#` delimiters leave `URL.search` empty while remaining in `URL.href`; omit them too.
+      const bareAuth = yield* oauthServer({ issuer: (base) => `${base}/?` });
+      const bareMock = yield* oauthServer({ authorizationServer: `${bareAuth.base}/?` });
+      const bareError = yield* Effect.flip(
+        oauth.start({
+          name: "bare",
+          transport: {
+            type: "http",
+            url: bareMock.url,
+            headers: [],
+            oauth: { clientId: "mine", clientSecret: { value: "client-secret", sensitive: true } },
+          },
+        }),
+      );
+      assert.isTrue(bareError.untrusted);
+      assert.notInclude(bareError.detail, bareAuth.base);
+      assert.include(bareError.detail, "Set its OAuth issuer to trust it.");
     }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
