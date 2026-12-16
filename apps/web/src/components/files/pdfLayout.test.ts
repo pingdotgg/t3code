@@ -62,6 +62,11 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindMatchRuns(["Ο", "Σ"], "ΟΣ")).toEqual([true, true]);
   });
 
+  it("finds a typeset hyphen typed as a plain one, as pdf.js does", () => {
+    expect(pdfFindIncludes("COVID\u201019 cases rose", "covid-19 cases")).toBe(true);
+    expect(pdfFindMatchRuns(["the post\u2010", "war years"], "post-war")).toEqual([true, true]);
+  });
+
   it("finds a Turkish dotted capital I typed as a plain i", () => {
     expect(pdfFindIncludes("İSTANBUL Şubesi", "istanbul")).toBe(true);
     expect(pdfFindMatchRuns(["Merkez: ", "İzmir"], "izmir")).toEqual([false, true]);
