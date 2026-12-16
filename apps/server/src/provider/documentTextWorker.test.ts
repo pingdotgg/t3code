@@ -165,3 +165,29 @@ it("extracts notebook Markdown instead of the IPython object label", async () =>
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
 });
+
+it("keeps XLSX number formats from splitting rows and columns", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-xlsx-numfmt-"));
+  try {
+    const path = NodePath.join(folder, "workbook.xlsx");
+    await NodeFSP.writeFile(
+      path,
+      storedZip({
+        "xl/workbook.xml":
+          '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Flags" sheetId="1" r:id="b"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels":
+          '<Relationships><Relationship Id="b" Target="worksheets/b.xml"/></Relationships>',
+        "xl/styles.xml":
+          '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="yyyy-mm-dd&#xA;&#x9;hh:mm"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>',
+        "xl/worksheets/b.xml":
+          '<worksheet><row><c r="A1" t="b"><v>1</v></c><c r="B1" t="b"><v>0</v></c></row>' +
+          '<row><c s="1"><v>46023.5</v></c><c><v>3</v></c></row></worksheet>',
+      }),
+    );
+    expect(await extractDocumentText(path, ".xlsx")).toContain(
+      "46023.5 [Excel numFmtId=164; format=yyyy-mm-dd hh:mm; date system 1900]\t3",
+    );
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+});
