@@ -2112,8 +2112,8 @@ describe("parseAgentSessionTranscript", () => {
     expect(parse(skill)?.title).toBe("/skill:fixture-review");
 
     const prompt = [
-      '<file name="/demo/build.xml">',
-      "<root><file>\n<!-- usage: <file> -->\ninput\n</file>\n</root>",
+      '<file name="/demo/build.log">',
+      "error TS2322 near <file>",
       "</file>",
       '<file name="/demo/shot.png"></file>',
       "Why did the build fail?",
