@@ -9,6 +9,7 @@ import type {
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import {
   type UsageReport,
+  usageProbeTime,
   usageReports,
   workspaceUsage,
 } from "@t3tools/provider-core/server/usageLimits";
@@ -170,7 +171,7 @@ function loginChanged(previous: ServerProvider["auth"], auth: ServerProvider["au
 function checkedAt(provider: UsageReport) {
   return Math.max(
     Date.parse(provider.checkedAt),
-    provider.partial ? 0 : Date.parse(provider.usageLimits?.checkedAt ?? "") || 0,
+    provider.partial ? 0 : Date.parse(usageProbeTime(provider) ?? "") || 0,
   );
 }
 
@@ -182,6 +183,12 @@ function updateLogin(account: Account, report: UsageReport) {
   if (previous && at <= previous.at) return;
   const switched = previous && loginChanged(previous.auth, auth);
   if (switched) {
+    // Only unaccepted starts still occupy a worker. Accepted attempts are
+    // observation samples for the previous login.
+    for (const [id, launch] of account.launches) {
+      if (launch.acceptedAt !== undefined) account.launches.delete(id);
+      else launch.previousLogin = true;
+    }
     delete account.quota;
     account.modelResets.clear();
     account.pressure = { phase: "healthy" };
@@ -243,7 +250,10 @@ interface Account {
   pressure: Pressure;
   readonly modelResets: Map<string, QuotaHold>;
   readonly pending: Map<ThreadId, Set<Job>>;
-  readonly launches: Map<RunAttemptId, { launchedAt: number; acceptedAt?: number }>;
+  readonly launches: Map<
+    RunAttemptId,
+    { launchedAt: number; acceptedAt?: number; previousLogin?: boolean }
+  >;
 }
 
 // OpenCode routes provider/model names to separate upstream credentials.
@@ -347,21 +357,26 @@ const make = Effect.gen(function* () {
     const instance = yield* instances.getInstance(id);
     const binding = instance?.auth?.credentialBinding;
     const individual = `instance:\0${id}`;
-    if (instance?.driverKind === "opencode") return `opencode:\0${id}`;
-    if (!instance || !binding) return individual;
+    if (instance?.driverKind === "opencode") return { key: `opencode:\0${id}`, provider: cached };
+    if (!instance || !binding) return { key: individual, provider: cached };
     const shared = `binding:\0${instance.driverKind}\0${binding.owner}\0${instance.usageLimitKey ?? binding.key}`;
-    if (binding.owner === "t3") return shared;
-    let { auth } = yield* instance.snapshot.getSnapshot;
+    if (binding.owner === "t3")
+      return { key: shared, provider: cached ?? (yield* instance.snapshot.getSnapshot) };
+    // The driver can confirm a new login before registry enrichment finishes.
+    let provider = yield* instance.snapshot.getSnapshot;
+    let { auth } = provider;
     // A failed probe omits the auth type. Keep the last known override for
     // this instance so a missing API key classification cannot bypass a retry.
     if (auth.status === "unknown" && !auth.type && !auth.endpoint) {
       const known = knownAccounts.get(instance);
-      if (known) return known;
+      if (known) return { key: known, provider: cached ?? provider };
       // Startup recovery precedes the first CLI probe. The registry can
       // already have the cached auth classification for this instance.
-      if (cached) auth = cached.auth;
-      else if (providers)
-        auth = (yield* providers.getProviders).find((p) => p.instanceId === id)?.auth ?? auth;
+      provider =
+        cached ??
+        (providers && (yield* providers.getProviders).find((p) => p.instanceId === id)) ??
+        provider;
+      auth = provider.auth;
     }
     const key =
       !auth.endpoint &&
@@ -373,7 +388,7 @@ const make = Effect.gen(function* () {
         ? shared
         : individual;
     knownAccounts.set(instance, key);
-    return key;
+    return { key, provider };
   });
   const accountFor = (key: string) => {
     const existing = accounts.get(key);
@@ -391,12 +406,14 @@ const make = Effect.gen(function* () {
   const accountSnapshots = Effect.fn("DelegateLaunches.accountSnapshots")(function* (
     snapshots: readonly ServerProvider[],
   ) {
-    const keys = new Map<ProviderInstanceId, string>();
-    for (const snapshot of snapshots)
-      keys.set(snapshot.instanceId, yield* accountKey(snapshot.instanceId, snapshot));
+    const sources = new Map<ProviderInstanceId, { key: string; provider: ServerProvider }>();
+    for (const snapshot of snapshots) {
+      const { key, provider } = yield* accountKey(snapshot.instanceId, snapshot);
+      sources.set(snapshot.instanceId, { key, provider: provider ?? snapshot });
+    }
     const latest = new Map<string, UsageReport[]>();
-    for (const report of snapshots.flatMap(usageReports)) {
-      const key = keys.get(report.instanceId)!;
+    for (const report of sources.values().flatMap(({ provider }) => usageReports(provider))) {
+      const { key } = sources.get(report.instanceId)!;
       const { usageLimits } = report;
       if (report.driver === "opencode" && usageLimits) {
         // A Console budget can cover several upstreams, or selected models on each.
@@ -459,7 +476,7 @@ const make = Effect.gen(function* () {
       );
       latest.set(key, full > 0 ? current.slice(full) : current);
     }
-    return { keys, latest };
+    return { sources, latest };
   });
 
   const reconcileModels = (
@@ -524,11 +541,11 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           if (!accounts.size) return;
           const now = yield* Clock.currentTimeMillis;
-          const { keys, latest } = yield* accountSnapshots(snapshots);
+          const { sources, latest } = yield* accountSnapshots(snapshots);
           for (const [key, account] of accounts) {
             for (const [parent, jobs] of account.pending) {
               for (const job of jobs) {
-                const binding = keys.get(job.instanceId);
+                const binding = sources.get(job.instanceId)?.key;
                 if (!binding) continue;
                 const next = launchKey(binding, job.model);
                 if (next === key) continue;
@@ -651,11 +668,12 @@ const make = Effect.gen(function* () {
     acquire: Effect.fn("DelegateLaunches.acquire")(
       function* (instanceId, parent, attemptId, slot, model) {
         const ready = yield* Deferred.make<void>();
-        const key = launchKey(yield* accountKey(instanceId), model);
+        const { key, provider } = yield* accountKey(instanceId);
         const capacity = slot.capacity;
         yield* Effect.acquireRelease(
           Effect.sync(() => {
-            const account = accountFor(key);
+            const account = accountFor(launchKey(key, model));
+            if (provider) updateLogin(account, provider);
             return enqueue(parent, { instanceId, model, account, attemptId, capacity, ready });
           }),
           (job) =>
@@ -681,7 +699,8 @@ const make = Effect.gen(function* () {
       for (const account of accounts.values()) {
         const launch = account.launches.get(attemptId);
         if (!launch || launch.acceptedAt !== undefined) continue;
-        launch.acceptedAt = yield* Clock.currentTimeMillis;
+        if (launch.previousLogin) account.launches.delete(attemptId);
+        else launch.acceptedAt = yield* Clock.currentTimeMillis;
         return yield* signal;
       }
     }),
@@ -699,21 +718,24 @@ const make = Effect.gen(function* () {
         modelCooldown?.accountResetAt === null ||
         (!modelCooldown && "failure" in item && item.failure.class === "usage_limit");
       const snapshots = providers ? yield* providers.getProviders : [];
-      const provider = snapshots.find((snapshot) => snapshot.instanceId === instanceId);
+      const { latest, sources } = yield* accountSnapshots(snapshots);
+      const source = sources.get(instanceId) ?? (yield* accountKey(instanceId));
       const restoring = "resetAt" in item;
-      const retryLogin = !restoring && item.status === "running" ? provider?.auth : undefined;
-      if (context?.isUsageLoginCurrent?.(retryLogin) === false) return;
-      const key = launchKey(
-        yield* accountKey(instanceId, provider),
-        restoring ? item.model : context?.model,
-      );
+      const key = launchKey(source.key, restoring ? item.model : context?.model);
+      const current = latest.get(key);
       const account = accountFor(key);
-      if (provider) updateLogin(account, provider);
+      for (const report of current ?? []) updateLogin(account, report);
+      const auth = account.login?.auth ?? source.provider?.auth;
+      const retryLogin = !restoring && item.status === "running" ? auth : undefined;
+      if (
+        context?.isUsageLoginCurrent?.(retryLogin) === false ||
+        (!restoring && source.provider && auth && loginChanged(source.provider.auth, auth))
+      )
+        return yield* signal;
       if (!checkQuota && !modelCooldown) {
         limit(account, now, until);
         return yield* signal;
       }
-      const current = (yield* accountSnapshots(snapshots)).latest.get(key);
       // Persisted failures identify an instance, not its current login. After a
       // restart only the current account's own exhausted windows can set a deadline.
       const awaitingProbe =
@@ -725,7 +747,7 @@ const make = Effect.gen(function* () {
       const hold: QuotaHold = {
         ...(restoring && { candidateUntil: reset }),
         ...(awaitingProbe && { probeUntil: Math.min(reset, now + OBSERVATION_MS) }),
-        auth: restoring ? undefined : provider?.auth,
+        auth: restoring ? undefined : auth,
         at,
         reset: restoring ? 0 : reset,
       };
@@ -733,7 +755,7 @@ const make = Effect.gen(function* () {
         const { model, resetAt } = modelCooldown;
         const end = Date.parse(resetAt);
         if (end > Math.max(now, account.modelResets.get(model)?.reset ?? 0))
-          account.modelResets.set(model, { model, reset: end, at, auth: provider?.auth });
+          account.modelResets.set(model, { model, reset: end, at, auth });
       }
       if (current) reconcileModels(account, current, now, at);
       if (!checkQuota) return yield* signal;
@@ -758,7 +780,7 @@ const make = Effect.gen(function* () {
         const launch = account.launches.get(attemptId);
         if (!launch) continue;
         account.launches.delete(attemptId);
-        if (succeeded)
+        if (succeeded && !launch.previousLogin)
           account.pressure = transition(account.pressure, yield* Clock.currentTimeMillis, {
             type: "success",
             launchedAt: launch.launchedAt,
