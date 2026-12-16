@@ -1,4 +1,5 @@
-import type { OrchestrationV2Subagent } from "@t3tools/contracts";
+import { msg, type Msg } from "gt-react";
+import type { OrchestrationV2TurnItem, OrchestrationV2Subagent } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 const ACTIVE_SUBAGENT_STATUSES = new Set<OrchestrationV2Subagent["status"]>([
@@ -18,4 +19,31 @@ export function subagentResumedSince(
   return (
     !Number.isNaN(notifiedAtMillis) && DateTime.toEpochMillis(agent.startedAt) > notifiedAtMillis
   );
+}
+
+const STATUS_VISUALS: Record<
+  OrchestrationV2TurnItem["status"],
+  { dotClass: string; label: string | Msg }
+> = {
+  pending: { dotClass: "bg-info", label: msg({ context: "subagent status" })`Queued` },
+  running: { dotClass: "bg-info", label: msg({ context: "subagent status" })`Running` },
+  waiting: { dotClass: "bg-info", label: msg({ context: "subagent status" })`Waiting` },
+  idle: {
+    dotClass: "bg-muted-foreground/50",
+    label: msg({ context: "subagent status" })`Idle · resumable`,
+  },
+  completed: { dotClass: "bg-success", label: msg({ context: "subagent status" })`Completed` },
+  failed: { dotClass: "bg-destructive", label: msg({ context: "subagent status" })`Failed` },
+  cancelled: {
+    dotClass: "bg-muted-foreground/60",
+    label: msg({ context: "subagent status" })`Stopped`,
+  },
+  interrupted: {
+    dotClass: "bg-muted-foreground/60",
+    label: msg({ context: "subagent status" })`Stopped`,
+  },
+};
+
+export function subagentStatusVisual(status: OrchestrationV2TurnItem["status"]) {
+  return STATUS_VISUALS[status];
 }

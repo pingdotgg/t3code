@@ -15,6 +15,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import {
   backgroundTasksForBanner,
+  delegatedThreads,
   coordinatorAttachTitleUpdate,
   coordinatorRowRuntime,
   buildCoordinatorThreadTitle,
@@ -185,11 +186,30 @@ describe("sidebar coordinators", () => {
 describe("coordinator background work", () => {
   const tasks = [{ kind: "subagent", taskId: "child" }] as const;
 
-  it("only hides a worker-only roster while the board is visible", () => {
-    expect(backgroundTasksForBanner(tasks, true)).toEqual([]);
-    expect(backgroundTasksForBanner(tasks, false)).toBe(tasks);
-    const mixed = [...tasks, { kind: "command", taskId: "build", awaited: true }] as const;
-    expect(backgroundTasksForBanner(mixed, true)).toBe(mixed);
+  it("keeps controls for tasks without a usable pill, including mixed background work", () => {
+    const parent = { environmentId: ENV, threadId: ThreadId.make("lead") };
+    const task = {
+      origin: "app_owned",
+      threadId: parent.threadId,
+      id: NodeId.make("child"),
+      status: "running",
+      childThreadId: ThreadId.make("worker"),
+    } as OrchestrationV2Subagent;
+    const mixed = [
+      ...tasks,
+      { kind: "command", taskId: "build", awaited: true },
+      { kind: "subagent", taskId: "unknown" },
+    ] as const;
+    const represented = delegatedThreads(parent, [task]);
+    expect(backgroundTasksForBanner(tasks, represented)).toEqual([]);
+    expect(backgroundTasksForBanner(mixed, represented)).toEqual(mixed.slice(1));
+    for (const other of [
+      { ...task, childThreadId: null },
+      { ...task, origin: "provider_native" as const },
+      { ...task, status: "completed" as const },
+    ]) {
+      expect(backgroundTasksForBanner(tasks, delegatedThreads(parent, [other]))).toEqual(tasks);
+    }
   });
 
   it("keeps ordinary waits and active coordinator waits", () => {

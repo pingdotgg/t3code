@@ -10561,6 +10561,9 @@
     }
   ],
   "58ac05b9fbce58ce": "Stopping...",
+  "22846f707d082550": "Stop all",
+  "90a9287acbfc9f3c": "Stop all",
+  "c72a3aac535e1f30": "This connection cannot stop just this worker. Stop the parent thread and all its tasks?",
   "4bf9327818b58241": "Stop",
   "b39e709c216e32ce": [
     "This thread last ran on ",

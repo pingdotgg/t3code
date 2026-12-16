@@ -1,3 +1,4 @@
+import { DelegatedThreadFallback, DelegationContext, type Delegation } from "./DelegatedThreadPill";
 import { readAloudController } from "../../speech/readAloud";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
@@ -99,6 +100,8 @@ import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { resolveCitationPhase, type CitedHistory } from "./citationProcedure";
 import {
+  delegatedCardIds,
+  unlinkedActiveChildren,
   resolveTimelineIsAtEnd,
   resolveTimelineMinimapHasPersistentGutter,
   resolveTimelineMinimapCurrentIndex,
@@ -305,6 +308,7 @@ interface MessagesTimelineProps {
   /** Off where another region already speaks the thread's status, like a subagent's bar. */
   announceTurnStatus?: boolean;
   onOpenToolDiff?: (target: ToolCallDiffTarget) => void;
+  delegation?: Delegation | undefined;
   subagentRequests?: TimelineRowSharedState["subagentRequests"];
   onOpenThread: (
     threadId: OrchestrationV2TurnItem["threadId"],
@@ -444,6 +448,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onOpenToolDiff,
   onOpenThread,
   subagentRequests,
+  delegation,
   renderHtmlRender,
   turnItemSource,
   parentThreadLink = null,
@@ -745,6 +750,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     latestRun,
     runningRunId,
     expandedRunIds: visibleExpandedRunIds,
+    hiddenDelegatedCards: delegatedCardIds(timelineEntries, delegation),
     subagentRequests,
     expandedAttemptIds: visibleExpandedAttemptIds,
     expandedWorkGroupIds: paintedExpandedWorkGroupIds,
@@ -831,7 +837,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
       : -1;
   const restoringAlwaysRender =
     restoringThreadPosition && restoreRowIndex >= 0 ? { indices: [restoreRowIndex] } : undefined;
+  const unlinked = unlinkedActiveChildren(rows, delegation);
   const showsEmptyState =
+    unlinked.length === 0 &&
     rows.length === 0 &&
     unmatchedPendingApprovals.length === 0 &&
     !isWorking &&
@@ -1645,7 +1653,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
           data-timeline-root="true"
         >
           <AudioPreviewUnmountContext value={onAudioUnmount}>
-            <TimelineRowContent row={item} />
+            <DelegationContext
+              value={
+                item.kind === "message" && item.message.role === "assistant"
+                  ? delegation
+                  : undefined
+              }
+            >
+              <TimelineRowContent row={item} />
+            </DelegationContext>
           </AudioPreviewUnmountContext>
         </div>
       </div>
@@ -1654,6 +1670,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const listExtraData = {
     identity: listIdentityKey,
     rowCount: rows.length,
+    delegation,
     sharedState,
     gapRowsKey,
     gapLoading: gapSeamsByRow.size > 0 && historyLoading,
@@ -1665,6 +1682,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
       status={footerStatus}
     >
       {gapControls(null)}
+      {delegation && unlinked.length > 0 && (
+        <DelegatedThreadFallback
+          delegation={delegation}
+          childrenWithoutLinks={unlinked}
+          streaming={rows.findLast(
+            (row): row is Extract<MessagesTimelineRow, { kind: "message" }> =>
+              row.kind === "message" && row.message.role === "assistant" && !!row.message.streaming,
+          )}
+        />
+      )}
       {footer}
       {unmatchedPendingApprovals.length > 0 ? (
         <TimelineRowCtx value={sharedState}>

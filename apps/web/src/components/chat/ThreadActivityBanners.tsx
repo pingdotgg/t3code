@@ -236,6 +236,7 @@ export function backgroundWorkNowItem(
     readonly threadId: ThreadId;
     readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
     readonly turnItems: ThreadStructure["turnItems"];
+    readonly stopsAll?: boolean;
     readonly stopDisabled: boolean;
     readonly stopping: boolean;
     readonly onStop: () => Promise<void>;
@@ -336,7 +337,13 @@ export function backgroundWorkNowItem(
           lineLabel={only?.task.label}
         />
         <InlineButton disabled={input.stopDisabled} onClick={() => void input.onStop()}>
-          {input.stopping ? <T>Stopping...</T> : <T context="verb, stops background work">Stop</T>}
+          {input.stopping ? (
+            <T>Stopping...</T>
+          ) : input.stopsAll ? (
+            <T>Stop all</T>
+          ) : (
+            <T context="verb, stops background work">Stop</T>
+          )}
         </InlineButton>
       </>
     ),

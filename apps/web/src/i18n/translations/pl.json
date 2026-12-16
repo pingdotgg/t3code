@@ -11710,6 +11710,9 @@
     }
   ],
   "58ac05b9fbce58ce": "Zatrzymywanie...",
+  "22846f707d082550": "Zatrzymaj wszystko",
+  "90a9287acbfc9f3c": "Zatrzymaj wszystko",
+  "c72a3aac535e1f30": "To połączenie nie pozwala zatrzymać tylko tego agenta. Zatrzymać wątek nadrzędny i wszystkie jego zadania?",
   "4bf9327818b58241": "Zatrzymaj",
   "b39e709c216e32ce": [
     "Ten wątek ostatnio działał na ",

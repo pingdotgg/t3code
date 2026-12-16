@@ -98,7 +98,7 @@ import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
 import { Link } from "@tanstack/react-router";
 import { AssistantCitationEmbed } from "./chat/AssistantCitationChip";
 import { MarkdownThreadLink } from "./chat/MarkdownThreadLink";
-import { configuredHostedAppUrl } from "../hostedPairing";
+import { chatThreadLinkOrigins } from "./chat/chatThreadLinks";
 import { artifactTemplateFromHastProperties } from "@t3tools/shared/codexArtifactTemplates";
 import {
   decodeMarkdownLinkEscapes,
@@ -452,14 +452,6 @@ function safeUrl(value: string): string {
     ? value
     : "";
 }
-
-// A thread route on this page's origin, the configured hosted app, or the message's own server.
-const parseChatThreadLinkHref = (href: string, environmentId: EnvironmentId | null) =>
-  parseThreadLinkHref(href, [
-    window.location.origin,
-    configuredHostedAppUrl(),
-    ...(environmentId ? [readPreparedConnection(environmentId)?.httpBaseUrl ?? ""] : []),
-  ]);
 
 function markdownUrlTransform(href: string) {
   if (parseAssistantCitationHref(href)) return href;
@@ -1463,12 +1455,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
     if (citation) {
       return <AssistantCitationEmbed citation={citation} leading={leading} trailing={trailing} />;
     }
-    const threadLink = href ? parseChatThreadLinkHref(href, environmentId) : null;
+    const origins = href ? chatThreadLinkOrigins(environmentId) : [];
+    const threadLink = href ? parseThreadLinkHref(href, origins) : null;
     if (threadLink) {
       const written = hastPlainTextDeep(node);
       // An autolink's text is its own URL, which is no label.
-      const label =
-        written && parseChatThreadLinkHref(written, environmentId) === null ? written : null;
+      const label = written && parseThreadLinkHref(written, origins) === null ? written : null;
       return environmentId ? (
         <MarkdownThreadLink
           environmentId={environmentId}

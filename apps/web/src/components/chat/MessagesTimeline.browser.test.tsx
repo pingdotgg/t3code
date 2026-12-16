@@ -34,9 +34,12 @@ import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import "~/index.css";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "../../state/threads";
+import { readPreparedConnection } from "../../state/session";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
+import { confirmDialogsFor } from "../../confirmDialog";
 import { MessagesTimeline } from "./MessagesTimeline";
+import { delegatedThreads, backgroundTasksForBanner } from "../coordinator/coordinatorHub.logic";
 import { ScrollToEndButton } from "./TimelineOverlays";
 import { useTimelineFollow } from "./useTimelineFollow";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
@@ -139,6 +142,7 @@ vi.mock(import("~/state/session"), async (original) => {
   const actual = await original();
   return {
     ...actual,
+    readPreparedConnection: vi.fn(actual.readPreparedConnection),
     readEnvironmentScope: ((...args) =>
       previewAccess.granted ||
       actual.readEnvironmentScope(...args)) as typeof actual.readEnvironmentScope,
@@ -515,6 +519,136 @@ describe("MessagesTimeline work rows", () => {
         expect(screen.text()).toContain("Notification fallback");
         expect(screen.text()).not.toContain("Old interrupted progress");
       }
+    },
+  );
+
+  it.each([
+    { remote: false, href: "t3-thread://v1/child" },
+    { remote: true, href: "t3-thread://v2/paired-machine/child" },
+    { remote: false, href: `${window.location.origin}/environment-local/child` },
+    { remote: true, href: `${window.location.origin}/threads/paired-machine/child` },
+    { remote: false, href: "https://app.t3.codes/threads/environment-local/child" },
+    { remote: false, href: "https://server.example/threads/environment-local/child" },
+  ])(
+    "keeps one stoppable entry as a delegated link streams in ($href)",
+    async ({ remote, href }) => {
+      setup();
+      const connection = vi.mocked(readPreparedConnection, { partial: true });
+      connection.mockReturnValue({ httpBaseUrl: "https://server.example" });
+      onTestFinished(() => {
+        connection.mockReset();
+      });
+      const parent = { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") };
+      const child = {
+        environmentId: remote ? EnvironmentId.make("paired-machine") : ENVIRONMENT_ID,
+        threadId: ThreadId.make("child"),
+      };
+      const props = { ...baseProps(), routeThreadKey: "environment-local:thread-1" };
+      const stop = vi.fn(async () => {});
+      const queue = confirmDialogsFor(window);
+      onTestFinished(queue.subscribe(() => {}));
+      const answer = async (accept: boolean) => {
+        expect(queue.read().status).toBe("confirming");
+        await act(() => {
+          queue.respond(queue.read(), accept);
+          queue.completeClose(queue.read());
+        });
+      };
+      const inspect = vi.fn();
+      const open = vi.fn();
+      const title = "长标题测试 Long worker title ".repeat(6).trim();
+      const taskId = NodeId.make("delegate-1");
+      const timeline = (
+        text: string,
+        status: OrchestrationV2Subagent["status"],
+        streaming = false,
+      ) => {
+        const task = {
+          id: taskId,
+          threadId: parent.threadId,
+          runId: RunId.make("run-1"),
+          origin: "app_owned",
+          title,
+          childThreadId: remote ? null : child.threadId,
+          ...(remote ? { remoteChild: { ...child, label: "Cloud" } } : {}),
+          status,
+          startedAt: DateTime.makeUnsafe(CREATED_AT),
+          completedAt: null,
+        } as OrchestrationV2Subagent;
+        const byChild = delegatedThreads(parent, [task]);
+        const tasks = status === "running" ? [{ kind: "subagent" as const, taskId }] : [];
+        const entry: Entry = {
+          id: "entry-task",
+          kind: "event",
+          createdAt: CREATED_AT,
+          projectedItem: v2Item("subagent", { ...task, subagentId: taskId }),
+        };
+        const assistant = message(text, { role: "assistant", runId: task.runId, streaming });
+        const row = streaming
+          ? { ...assistant, projectedItem: v2Item("assistant_message", { text, streaming }) }
+          : assistant;
+        return (
+          <MessagesTimeline
+            {...props}
+            delegation={{ parent, byChild, stop, inspect: remote ? inspect : undefined, open }}
+            footerStatus={
+              backgroundTasksForBanner(tasks, byChild).length ? "Waiting for worker" : null
+            }
+            timelineEntries={[entry, row]}
+          />
+        );
+      };
+      const unlinked = `\`[example](${href})\` [unrelated](https://example.org/${child.environmentId}/child)`;
+      await using screen = await renderElement(timeline(unlinked, "running"));
+      screen.container.style.width = "300px";
+      const stopButton = screen.getByRole("button", { name: /Stop (subagent|all)/ });
+      await expect.element(stopButton).toBeVisible();
+      expect(screen.buttons(/Stop (subagent|all)/)).toHaveLength(1);
+      expect(screen.text()).not.toContain("Waiting for worker");
+      expect(screen.container.querySelector('[data-v2-item-type="subagent"]')).toBeNull();
+      await stopButton.click();
+      if (remote) {
+        await answer(false);
+        expect(stop).not.toHaveBeenCalled();
+      } else {
+        expect(stop).toHaveBeenCalledWith(parent, taskId);
+      }
+      const reply = "See [" + title + "](" + href + ")";
+      screen.container.classList.add("dark");
+      // The row still holds the old text while only the live assistant atom has the link.
+      using _live = vi
+        .spyOn(environmentThreadDetails, "assistantMessageTextAtom")
+        .mockReturnValue(Atom.make(reply));
+      await screen.rerender(timeline(unlinked, "running", true));
+      await vi.waitFor(() =>
+        expect(stopButton.element().closest("[data-thread-find-text]")).not.toBeNull(),
+      );
+      await screen.rerender(timeline(reply, "running"));
+      await vi.waitFor(() =>
+        expect(stopButton.element().closest("[data-thread-find-text]")).not.toBeNull(),
+      );
+      expect(screen.buttons(/Stop (subagent|all)/)).toHaveLength(1);
+      expect(screen.container.querySelector('[data-v2-item-type="subagent"]')).toBeNull();
+      expect(screen.text()).toContain("Running");
+      expect(stopButton.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+        screen.container.getBoundingClientRect().right,
+      );
+      stopButton.element().focus();
+      await userEvent.keyboard("{Enter}");
+      if (remote) {
+        await answer(true);
+        expect(stop).toHaveBeenCalledWith(parent);
+      }
+      expect(stop).toHaveBeenCalledTimes(remote ? 1 : 2);
+      expect(open).not.toHaveBeenCalled();
+      expect(inspect).not.toHaveBeenCalled();
+      await screen.getByRole("button", { name: /Open 长标题/ }).click();
+      if (remote) expect(inspect).toHaveBeenCalledWith(child);
+      else expect(open).toHaveBeenCalledWith(child.threadId, undefined, "primary");
+      await screen.rerender(timeline(reply, "completed"));
+      await expect.element(stopButton).not.toBeInTheDocument();
+      expect(screen.text()).toContain("Completed");
+      expect(screen.container.querySelector('[data-v2-item-type="subagent"]')).toBeNull();
     },
   );
 

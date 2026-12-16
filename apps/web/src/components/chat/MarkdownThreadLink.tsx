@@ -1,3 +1,6 @@
+import { use } from "react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { DelegatedThreadPill, DelegationContext } from "./DelegatedThreadPill";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
@@ -25,13 +28,27 @@ import { ThreadContextChip } from "../ThreadContextChip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 /** `label` is the link's written text; an autolink has none. */
-export function MarkdownThreadLink(props: {
+interface MarkdownThreadLinkProps {
   readonly environmentId: EnvironmentId;
   /** The thread the link is written in; a linked environment's thread can open in its right panel. */
   readonly threadRef?: ScopedThreadRef | undefined;
   readonly link: ThreadLink;
   readonly label: string | null;
-}) {
+}
+
+export function MarkdownThreadLink(props: MarkdownThreadLinkProps) {
+  const delegation = use(DelegationContext);
+  if (delegation) {
+    for (const ref of threadLinkCandidates(props.link, props.environmentId)) {
+      const child = delegation.byChild.get(scopedThreadKey(ref));
+      if (child)
+        return <DelegatedThreadPill delegation={delegation} child={child} label={props.label} />;
+    }
+  }
+  return <RegularThreadLink {...props} />;
+}
+
+function RegularThreadLink(props: MarkdownThreadLinkProps) {
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
