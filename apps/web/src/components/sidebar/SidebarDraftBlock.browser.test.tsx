@@ -15,6 +15,7 @@ function DraftBlock(props: {
   routeDraftId?: string | null;
   terminalLabels?: ReadonlyMap<string, string>;
   projectDisplayNameByKey?: ReadonlyMap<string, string>;
+  onFileDropDraft?: (draftId: DraftId, files: File[]) => void;
 }) {
   const routeDraftId = props.routeDraftId ?? null;
   const terminalLabels = props.terminalLabels ?? NO_TERMINAL_LABELS;
@@ -31,6 +32,7 @@ function DraftBlock(props: {
       layout={DEFAULT_SIDEBAR_ROW_LAYOUT}
       onNavigateToDraft={vi.fn()}
       onDraftContextMenu={vi.fn()}
+      onFileDropDraft={props.onFileDropDraft ?? vi.fn()}
     />
   );
 }
@@ -193,10 +195,11 @@ it("claims file drags so the sidebar folder drop zone leaves them alone", async 
   const recordClaim = (event: ReactDragEvent) => {
     claimedByRow[event.type] = event.defaultPrevented;
   };
+  const onFileDropDraft = vi.fn();
   await using screen = await render(
     <div onDragEnter={recordClaim} onDragOver={recordClaim} onDrop={recordClaim}>
       <ul>
-        <DraftBlock />
+        <DraftBlock onFileDropDraft={onFileDropDraft} />
       </ul>
     </div>,
   );
@@ -212,4 +215,7 @@ it("claims file drags so the sidebar folder drop zone leaves them alone", async 
   }
 
   expect(claimedByRow).toEqual({ dragenter: true, dragover: true, drop: true });
+  expect(onFileDropDraft).toHaveBeenCalledWith(draftId, [
+    expect.objectContaining({ name: "shot.png" }),
+  ]);
 });
