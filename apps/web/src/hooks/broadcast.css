@@ -1,0 +1,23 @@
+/* Setting only the selection background keeps the underlying highlight foreground. */
+::selection {
+  background-color: rgb(75 130 255 / 40%);
+}
+
+::highlight(broadcast) {
+  color: transparent;
+  background-color: #808080;
+  text-shadow: none;
+}
+
+:is(input, textarea):is([data-broadcast-mask], [data-broadcast-field]) {
+  -webkit-text-security: disc;
+  caret-color: var(--foreground);
+  @supports not (-webkit-text-security: disc) {
+    color: transparent;
+  }
+}
+
+:is([data-broadcast-mask]:not(input, textarea), [data-broadcast-private]) {
+  clip-path: inset(50%);
+  pointer-events: none;
+}

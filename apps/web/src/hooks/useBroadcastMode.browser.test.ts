@@ -27,7 +27,16 @@ it("masks pasted and streamed credentials without editing the underlying message
   editor.replaceChildren("demo@", suffix);
   await Promise.resolve();
   expect(masked().join("")).toBe("demo@example.org");
-  editor.remove();
+  const preview = document.createElement("div");
+  const shadow = preview.attachShadow({ mode: "open" });
+  shadow.innerHTML = "<div data-line><span>demo@</span><span>example.org</span></div>";
+  editor.replaceWith(preview);
+  await Promise.resolve();
+  expect(masked().join("")).toBe("demo@example.org");
+  shadow.textContent = "192.0.2.1";
+  await Promise.resolve();
+  expect(masked()).toEqual(["192.0.2.1"]);
+  preview.remove();
   await Promise.resolve();
   expect(masked()).toEqual([]);
 });

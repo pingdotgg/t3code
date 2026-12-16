@@ -1,3 +1,4 @@
+import broadcastCss from "./broadcast.css?inline";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { useLayoutEffect } from "react";
 import { useClientSettings } from "./useSettings";
@@ -26,14 +27,16 @@ export function maskBroadcastText(doc: Document) {
     mask.priority = 2147483647;
     registry.set("broadcast", mask);
   }
-  doc.body.dataset.broadcast = "";
+  const sheet = new view.CSSStyleSheet();
+  sheet.replaceSync(broadcastCss);
+  const observers = new Map<Document | ShadowRoot, MutationObserver>();
   const ranges = new Map<Node, StaticRange[]>();
 
   // Rich text and syntax highlighting can split a single credential across inline spans.
   const dirty = new Set<Node>();
   function queue(node: Node) {
     if (ranges.has(node)) dirty.add(node);
-    dirty.add(node.parentElement?.closest("p, .line") ?? node);
+    dirty.add(node.parentElement?.closest("p, .line, [data-line]") ?? node);
   }
 
   function flush() {
@@ -94,7 +97,15 @@ export function maskBroadcastText(doc: Document) {
     let node: Node | null = root;
     while (node) {
       if (node.nodeType === Node.TEXT_NODE) queue(node);
-      else scanField(node);
+      else if (isElementOfAnyWindow(node)) {
+        scanField(node);
+        const shadow = node.shadowRoot;
+        if (shadow && node.isConnected && !observers.has(shadow)) observe(shadow);
+        if (shadow && !node.isConnected && observers.has(shadow)) {
+          disconnect(shadow);
+          visit(shadow);
+        }
+      }
       node = walker.nextNode();
     }
   }
@@ -102,15 +113,13 @@ export function maskBroadcastText(doc: Document) {
     if (isElementOfAnyWindow(event.target)) scanField(event.target);
   }
 
-  visit(doc.body);
-  flush();
-  const observer = new MutationObserver((changes) => {
+  function onChanges(changes: MutationRecord[]) {
     for (const change of changes) {
       if (change.type === "characterData") queue(change.target);
       else if (change.type === "attributes") scanField(change.target);
       else {
         if (isElementOfAnyWindow(change.target)) {
-          const group = change.target.closest("p, .line");
+          const group = change.target.closest("p, .line, [data-line]");
           if (group) dirty.add(group);
         }
         change.removedNodes.forEach(visit);
@@ -119,21 +128,40 @@ export function maskBroadcastText(doc: Document) {
       }
     }
     flush();
-  });
-  observer.observe(doc.body, {
-    subtree: true,
-    childList: true,
-    characterData: true,
-    attributeFilter: ["value", "type"],
-  });
-  doc.addEventListener("input", input, true);
-  return () => {
-    observer.disconnect();
-    doc.removeEventListener("input", input, true);
-    registry?.delete("broadcast");
-    delete doc.body.dataset.broadcast;
-    for (const field of doc.querySelectorAll("[data-broadcast-mask]"))
+  }
+
+  function observe(root: Document | ShadowRoot) {
+    const observer = new MutationObserver(onChanges);
+    observers.set(root, observer);
+    root.adoptedStyleSheets.push(sheet);
+    const container = root === doc ? doc.body : root;
+    visit(container);
+    observer.observe(container, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributeFilter: ["value", "type"],
+    });
+    root.addEventListener("input", input, true);
+    // React blur handlers may restore an uncontrolled input's value without an input event.
+    root.addEventListener("focusout", input);
+  }
+
+  function disconnect(root: Document | ShadowRoot) {
+    observers.get(root)?.disconnect();
+    observers.delete(root);
+    root.adoptedStyleSheets = root.adoptedStyleSheets.filter((value) => value !== sheet);
+    root.removeEventListener("input", input, true);
+    root.removeEventListener("focusout", input);
+    for (const field of root.querySelectorAll("[data-broadcast-mask]"))
       field.removeAttribute("data-broadcast-mask");
+  }
+
+  observe(doc);
+  flush();
+  return () => {
+    for (const root of observers.keys()) disconnect(root);
+    registry?.delete("broadcast");
   };
 }
 
