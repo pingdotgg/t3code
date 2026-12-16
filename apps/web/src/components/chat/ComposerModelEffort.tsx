@@ -322,7 +322,7 @@ export function describePinnedModelEffort(
   return {
     detail: display.label,
     suffix: (
-      <span className="flex shrink-0 items-center gap-1 text-current/90 group-hover/model-trigger:text-current">
+      <span className="ms-1 flex shrink-0 items-center gap-1.5 text-current/90 group-hover/model-trigger:text-current">
         {reasoningIcon}
         {fast ? <FastBolt ultra={display.speedLabel === "Ultrafast"} /> : null}
         {display.ultracode ? (
