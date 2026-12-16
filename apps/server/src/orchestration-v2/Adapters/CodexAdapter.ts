@@ -1751,7 +1751,7 @@ const CODEX_BACKGROUND_COMPACTION_CONFIG = {
 
 // Codex starts compacting at 65% of the context window and has to stop the turn for it at 90%.
 // Starting at 85% compacts about as rarely as the 90% limit and still finishes beside the turn;
-// at 90% it would never run in the background. Codex before 0.163 fails to load a thread whose
+// at 90% it would never run in the background. Codex before 0.163.0 fails to load a thread whose
 // feature is a table.
 const CODEX_LATE_BACKGROUND_COMPACTION_CONFIG = {
   ...CODEX_BACKGROUND_COMPACTION_CONFIG,
@@ -2495,7 +2495,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               compactionKeepsAdditionalContext =
                 parsedVersion.major > 0 || parsedVersion.minor >= 171;
               supportsRestartSteerReceipts = parsedVersion.major > 0 || parsedVersion.minor >= 166;
-              supportsCompactionThreshold = parsedVersion.major > 0 || parsedVersion.minor >= 163;
+              // The first 0.163 prereleases still take only a boolean.
+              supportsCompactionThreshold =
+                parsedVersion.major > 0 ||
+                parsedVersion.minor > 163 ||
+                (parsedVersion.minor === 163 && parsedVersion.prerelease.length === 0);
             }
             const advisory =
               version && adapterOptions.compatibility

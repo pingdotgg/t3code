@@ -2919,11 +2919,11 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         });
         assert.equal(compactingStart.config?.["suppress_unstable_features_warning"], true);
 
-        // Codex before 0.163 fails to load a thread whose feature is a table.
+        // Codex before 0.163.0 fails to load a thread whose feature is a table.
         const older = yield* openCodexHarness({
           scenario: "codex-bg-compaction-flag-older",
           backgroundCompaction: Effect.succeed(true),
-          client: { userAgent: "T3 Code/0.162.0" },
+          client: { userAgent: "T3 Code/0.163.0-alpha.1" },
         });
         const olderStart = older.controller.requests().find((r) => r.method === "thread/start")
           ?.params as {
