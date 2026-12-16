@@ -504,24 +504,27 @@ const make = Effect.gen(function* () {
             const inStore = skipped !== null && (target === skipped || inside(skipped, target));
             if (inStore && !inspectRepositories) return empty;
             const stat = yield* fs.lstat(target);
-            if (stat.type === "SymbolicLink") return empty;
-            if ((yield* fs.realPath(target)) !== target) return null;
-            if (stat.type === "Directory") {
-              if (!inStore && !bytesExceeded) {
-                const names = yield* fs.readDirectory(target);
-                return { target, bytes: 0, names, children: names, directoriesOnly: false };
-              }
-              // Excluded from reclaimed bytes; only walk its directories for nested-repo safety.
-              return yield* readDirectoriesOnly(target);
+            if (stat.type !== "Directory") {
+              return stat.type === "File" && !bytesExceeded
+                ? { ...empty, bytes: reclaimableFileBytes(stat) }
+                : empty;
             }
-            if (bytesExceeded || stat.type !== "File") return empty;
-            return { ...empty, bytes: reclaimableFileBytes(stat) };
+            if ((yield* fs.realPath(target)) !== target) return null;
+            if (!inStore && !bytesExceeded) {
+              const names = yield* fs.readDirectory(target);
+              return { target, bytes: 0, names, children: names, directoriesOnly: false };
+            }
+            return yield* readDirectoriesOnly(target);
           }),
           { concurrency: "unbounded" },
         );
         for (const result of inspected) {
           if (result === null) return incomplete;
-          if (inspectRepositories && isNestedRepository(result.target, result.names)) {
+          if (
+            inspectRepositories &&
+            result.names.length > 0 &&
+            isNestedRepository(result.target, result.names)
+          ) {
             const names = yield* Effect.filter(result.names, (name) =>
               name.toLowerCase() === ".git"
                 ? Effect.map(isDanglingGitfile(result.target, name), (dangling) => !dangling)
