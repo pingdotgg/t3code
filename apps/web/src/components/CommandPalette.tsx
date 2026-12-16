@@ -19,6 +19,7 @@ import {
   getCloneDirectoryPath,
   getDefaultCloneUrl,
   getNewProjectPathPreview,
+  getNewProjectRoot,
   getNewProjectPublishTarget,
   getNewProjectPublishTargets,
   getNewProjectRepository,
@@ -1325,8 +1326,9 @@ function OpenCommandPaletteDialog(props: {
   };
 
   const newProjectsRootFor = (environmentId: EnvironmentId | null): string | null =>
-    environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
-      ?.newProjectsRoot ?? null;
+    getNewProjectRoot(
+      environments.find((environment) => environment.environmentId === environmentId)?.serverConfig,
+    );
 
   const offeredProvidersFor = (environmentId: EnvironmentId | null) =>
     environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
