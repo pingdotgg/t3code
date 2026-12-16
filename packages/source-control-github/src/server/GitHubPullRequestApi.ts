@@ -8,6 +8,7 @@ import { KnownWorkflowRuns, makeChecksRevalidator } from "./gitHubConditionalChe
 import { runGitHubStackAction, type GitHubStackActionError } from "./githubStackActions.ts";
 import {
   linkGitHubPullRequestStack,
+  type GitHubStackAmbiguousParentError,
   type GitHubStackBranchedError,
   type GitHubStackTooTallError,
 } from "./githubStackLink.ts";
@@ -350,6 +351,7 @@ export type GitHubPullRequestApiError =
   | GitHubBranchDeletionRefusedError
   | GitHubMergeMethodUnavailableError
   | GitHubStackActionError
+  | GitHubStackAmbiguousParentError
   | GitHubStackBranchedError
   | GitHubStackTooTallError
   | GitHubRequestPolicy.GitHubApiError

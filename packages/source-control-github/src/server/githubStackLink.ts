@@ -34,6 +34,11 @@ export class GitHubStackTooTallError extends Schema.TaggedError<GitHubStackTooTa
   }
 }
 
+export class GitHubStackAmbiguousParentError extends Schema.TaggedError<GitHubStackAmbiguousParentError>()(
+  "GitHubStackAmbiguousParentError",
+  { repository: Schema.String, number: Schema.Int, branch: Schema.String, message: Schema.String },
+) {}
+
 const PullRequestRef = Schema.Struct({
   number: Schema.Int,
   head: Schema.Struct({ ref: Schema.String }),
@@ -96,12 +101,21 @@ export const linkGitHubPullRequestStack = Effect.fn("linkGitHubPullRequestStack"
       const above = [input.number];
       while (current.base.ref !== current.base.repo.default_branch) {
         const head = encodeURIComponent(`${owner}:${current.base.ref}`);
-        const [below] = yield* rest(`${endpoint}/pulls?state=open&head=${head}&per_page=1`).pipe(
+        const [below, alternative] = yield* rest(
+          `${endpoint}/pulls?state=open&head=${head}&per_page=2`,
+        ).pipe(
           Effect.flatMap((response) =>
             decodePullRequests(response.body).pipe(Effect.mapError(invalid)),
           ),
         );
         if (below === undefined) break;
+        if (alternative !== undefined)
+          return yield* new GitHubStackAmbiguousParentError({
+            repository: input.repository,
+            number: current.number,
+            branch: current.base.ref,
+            message: `More than one open PR has '${current.base.ref}' as its head branch. Cannot determine which PR belongs below #${current.number}.`,
+          });
         const stack = yield* stackOf(below.number);
         if (stack !== null) {
           const top = stack.layers.at(-1);
