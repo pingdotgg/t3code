@@ -68,4 +68,18 @@ describe("offeredPromptSuggestion", () => {
     const unseen = run(RunId.make("run-3"), 3, "cancelled", false);
     expect(offeredPromptSuggestion(suggestion, summary(unseen), [turn])).toBeNull();
   });
+
+  it("offers the earlier run's suggestion again once Edit from here rolls back the stopped run after it", () => {
+    const first = run(RunId.make("run-1"), 1, "completed");
+    const second = run(RunId.make("run-2"), 2, "rolled_back");
+    const suggestion = { runId: first.id, text: "Run the tests" };
+    expect(offeredPromptSuggestion(suggestion, summary(second), [first, second])).toBe(suggestion);
+  });
+
+  it("keeps hiding the suggestion when its own run was rolled back", () => {
+    const first = run(RunId.make("run-1"), 1, "rolled_back");
+    const second = run(RunId.make("run-2"), 2, "rolled_back");
+    const suggestion = { runId: first.id, text: "Run the tests" };
+    expect(offeredPromptSuggestion(suggestion, summary(second), [first, second])).toBeNull();
+  });
 });
