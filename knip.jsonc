@@ -31,6 +31,9 @@
       // release-desktop.yml runs the desktop launch check through xvfb-run, which knip
       // does not trace.
       "entry": [
+        // Chrome loads the extension scripts by path. The native host and packaging tools run directly.
+        "chrome-share/{bridge,pack,smoke}.mjs",
+        "chrome-share/extension/*.js",
         // These fixture scripts are injected into a browser page by path.
         "fixtures/*/*.js",
         "knip-schemas.ts",
