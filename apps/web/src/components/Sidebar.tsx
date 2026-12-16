@@ -766,14 +766,6 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     now: preciseNow,
     scopedProjectKeys,
     delegatedUnderParent,
-    snoozeEnvironmentIds: serverConfigs,
-    settlementEnvironmentIds: {
-      has: (environmentId) =>
-        serverConfigs.has(environmentId) ||
-        (sandboxHostEnvironmentId !== null &&
-          sandboxEnvironmentIds.has(environmentId) &&
-          sandboxSleepStates.byEnvironmentId.get(environmentId) !== "deleted"),
-    },
     workingShelfEnabled,
     sortActiveBySend,
     projectSortKey:

@@ -143,12 +143,14 @@ const make = Effect.gen(function* () {
   const notices = yield* McpSignInNotices.McpSignInNotices;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const signedIn = Effect.fn("McpSignIn.signedIn")(
-    function* (server: string, target?: ProviderMcpSignInStartInput) {
+    function* (server: string, target: ProviderMcpSignInStartInput | McpGatewayServerInput) {
       yield* mcpSessions.clearStartupFailures(
         (entry) =>
           entry.name === server &&
-          (target === undefined
-            ? entry.definedBy === "settings"
+          (!("threadId" in target)
+            ? target.projectId === undefined
+              ? entry.definedBy === "settings"
+              : entry.definedBy === "project" && entry.projectId === target.projectId
             : entry.signIn?.threadId === target.threadId &&
               entry.signIn.providerThreadId === target.providerThreadId),
       );
@@ -634,7 +636,7 @@ const make = Effect.gen(function* () {
     yield* client
       .complete(server, input.callbackUrl)
       .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
-    yield* signedIn(input.server);
+    yield* signedIn(input.server, input);
     // Live sessions offered the server connect it now, as after a thread's own sign-in. Each is
     // best effort: one that can't still picks the sign-in up when it next opens.
     if (Option.isSome(gateway)) {

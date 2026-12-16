@@ -94,16 +94,38 @@ function recordText(input: Record<string, unknown>, ...keys: ReadonlyArray<strin
   return undefined;
 }
 
-// Native apply_patch takes only patch text; the changed paths arrive in completed metadata.
-function applyPatchChanges(metadata: unknown) {
+// OpenCode 1's apply_patch and OpenCode 2's patch take only patch text, not paths.
+function patchChanges(metadata: unknown) {
   const files = (metadata as { readonly files?: unknown } | null | undefined)?.files;
   return (Array.isArray(files) ? files : []).flatMap((file: unknown) => {
-    const operation = recordString(file, "type")?.trim();
-    const path = recordString(file, "filePath")?.trim();
+    const operation = recordString(file, "type", "status")?.trim();
+    const path = recordString(file, "filePath", "file")?.trim();
     if (operation === undefined || path === undefined) return [];
     const movePath = recordString(file, "movePath")?.trim();
     return [movePath ? { operation, path: movePath, oldPath: path } : { operation, path }];
   });
+}
+
+// OpenCode 2 reports each file's unified patch and line counts under metadata.files.
+function openCodeFilePatches(metadata: unknown) {
+  const files = (metadata as { readonly files?: unknown } | null | undefined)?.files;
+  const patches: Array<string> = [];
+  let additions: number | undefined;
+  let deletions: number | undefined;
+  const count = (total: number | undefined, file: unknown, key: string) => {
+    const value = recordNumber(file, key);
+    return value !== undefined && Number.isSafeInteger(value) && value >= 0
+      ? (total ?? 0) + value
+      : total;
+  };
+  for (const file of Array.isArray(files) ? files : []) {
+    const patch = recordString(file, "patch");
+    if (patch === undefined) continue;
+    patches.push(patch.endsWith("\n") ? patch : `${patch}\n`);
+    additions = count(additions, file, "additions");
+    deletions = count(deletions, file, "deletions");
+  }
+  return { diffStr: patches.length === 0 ? undefined : patches.join(""), additions, deletions };
 }
 
 function recordNumber(input: unknown, ...keys: ReadonlyArray<string>): number | undefined {
@@ -312,10 +334,15 @@ export function openCodeToolTurnItem(
     case "file_change": {
       const oldStr = recordText(input, "oldString", "oldText");
       const newStr = recordText(input, "newString", "content", "newText");
+      const filePatches = openCodeFilePatches(tool.completedMetadata);
       const diffStr =
         recordString(tool.completedMetadata, "diff", "patch") ??
+        filePatches.diffStr ??
         (base.status === "failed" && output?.trim() ? output : undefined);
-      const files = tool.name === "apply_patch" ? applyPatchChanges(tool.completedMetadata) : [];
+      const files =
+        tool.name === "apply_patch" || tool.name === "patch"
+          ? patchChanges(tool.completedMetadata)
+          : [];
       // Clients read the diff of a lone add or delete change as raw file contents.
       const lone = files.length === 1 && ["add", "delete"].includes(files[0]?.operation ?? "");
       const changes = lone ? [] : files;
@@ -326,6 +353,8 @@ export function openCodeToolTurnItem(
         ...(oldStr === undefined ? {} : { oldStr }),
         ...(newStr === undefined ? {} : { newStr }),
         ...(diffStr === undefined ? {} : { diffStr }),
+        ...(filePatches.additions === undefined ? {} : { additions: filePatches.additions }),
+        ...(filePatches.deletions === undefined ? {} : { deletions: filePatches.deletions }),
         ...(changes.length === 0 ? {} : { changes }),
       };
     }

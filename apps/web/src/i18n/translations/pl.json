@@ -26134,5 +26134,10 @@
   ],
   "13e71128f3f2e7e7": "S3 Code odczytuje te dane z każdego agenta w całym systemie. Wybierz, którym agentom na to pozwolić.",
   "1d82f1a01db2ab31": "Pyta Grok Build o użycie Twojego konta przy użyciu klucza API podanego w S3 Code.",
-  "7d3057d1dc779059": "S3 Code nie może pokazać limitów dla połączeń ChatGPT. Sprawdź użycie w ChatGPT albo użyj logowania subskrypcją Codex CLI, aby zobaczyć limity tutaj."
+  "7d3057d1dc779059": "S3 Code nie może pokazać limitów dla połączeń ChatGPT. Sprawdź użycie w ChatGPT albo użyj logowania subskrypcją Codex CLI, aby zobaczyć limity tutaj.",
+  "b81f5fc9003057ee": "Wątek: Poprzednia tura",
+  "173fd40dfa216f55": "Wątek: Następna tura",
+  "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
+  "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",
+  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej."
 }

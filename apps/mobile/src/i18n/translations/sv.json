@@ -14625,5 +14625,7 @@
   "08ab22862a58e4db": "Fornnordisk",
   "455ddc04fae2448a": "Runor",
   "5255ab41d8e6980f": "Latinska bokstäver",
-  "875a0f722eed59ed": "Namnstil för sandlådor"
+  "875a0f722eed59ed": "Namnstil för sandlådor",
+  "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
+  "184a922d82984a2b": "Färdighetens instruktioner skulle göra meddelandet för långt att skicka. Korta ner utkastet eller välj en kortare färdighet."
 }

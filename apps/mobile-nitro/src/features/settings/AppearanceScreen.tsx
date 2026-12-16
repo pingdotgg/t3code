@@ -12,7 +12,6 @@ import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { t3Platform } from "../../platform/native.ts";
 import {
   preferencesAtom,
   preferencesLoadedAtom,
@@ -27,9 +26,7 @@ import {
   MIN_BASE_FONT_SIZE,
   MIN_CODE_FONT_SIZE,
   MIN_TERMINAL_FONT_SIZE,
-  resolveAndroidNavigationStyle,
   TERMINAL_FONT_SIZE_STEP,
-  type AndroidNavigationStyle,
   type MobileFontId,
   type MobileMonoFontId,
   type ThemeId,
@@ -586,10 +583,6 @@ export function AppearanceScreen() {
     availableThemes.slice(row * 2, row * 2 + 2),
   );
   const themeIds = { light: preferences.lightThemeId, dark: preferences.darkThemeId };
-  const androidNavStyle: AndroidNavigationStyle = resolveAndroidNavigationStyle(
-    preferences.androidNavigationStyle,
-    Platform.OS === "android" ? t3Platform().deviceManufacturer() : null,
-  );
   const [belowFoldReady, setBelowFoldReady] = useState(false);
   useEffect(() => {
     const id = requestAnimationFrame(() => setBelowFoldReady(true));
@@ -637,26 +630,6 @@ export function AppearanceScreen() {
           </View>
         ))}
       </View>
-
-      {Platform.OS === "android" ? (
-        <GroupedSection
-          key="android-nav"
-          title={m(msg({ context: "navigation bar style" })`Navigation`)}
-        >
-          <ChoiceRow
-            title="One UI"
-            description={m(msg("Floating navigation with a separate compose button."))}
-            selected={androidNavStyle === "one-ui"}
-            onPress={() => void savePreferences({ androidNavigationStyle: "one-ui" })}
-          />
-          <ChoiceRow
-            title="Material"
-            description={m(msg("Standard Android navigation bar and side rail."))}
-            selected={androidNavStyle === "material"}
-            onPress={() => void savePreferences({ androidNavigationStyle: "material" })}
-          />
-        </GroupedSection>
-      ) : null}
 
       {belowFoldReady ? (
         <>

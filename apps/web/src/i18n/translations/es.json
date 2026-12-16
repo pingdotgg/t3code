@@ -24441,5 +24441,10 @@
   ],
   "13e71128f3f2e7e7": "S3 Code lee esto de cada agente en todo el sistema. Elige qué agentes permitir.",
   "1d82f1a01db2ab31": "Consulta a Grok Build el uso de tu cuenta con la clave de API que diste an S3 Code.",
-  "7d3057d1dc779059": "S3 Code no puede mostrar los límites de las conexiones de ChatGPT. Consulta tu uso en ChatGPT o usa un inicio de sesión con suscripción de Codex CLI para ver los límites aquí."
+  "7d3057d1dc779059": "S3 Code no puede mostrar los límites de las conexiones de ChatGPT. Consulta tu uso en ChatGPT o usa un inicio de sesión con suscripción de Codex CLI para ver los límites aquí.",
+  "b81f5fc9003057ee": "Hilo: turno anterior",
+  "173fd40dfa216f55": "Hilo: turno siguiente",
+  "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
+  "215ec8bfe5df602c": "Aún se están insertando las instrucciones de la habilidad en este mensaje.",
+  "3f03e263cdc77407": "Vuelve a enviar cuando aparezcan en el borrador."
 }

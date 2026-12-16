@@ -1,3 +1,5 @@
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+
 import {
   CommandId,
   ProviderDriverKind,
@@ -179,14 +181,12 @@ const SECRET_REQUEST_POLL_INTERVAL_MS = 500;
 const SECRET_REQUEST_STEER_DELIVERY_WAIT_MS = 500;
 const MAX_LISTED_TASKS = 10;
 
-const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 function promptTitle(prompt: string): string {
   const line = prompt.split(/[\r\n\u2028\u2029]/, 1)[0]?.trim() ?? "";
   if (line.length <= 80) return line;
   // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
   let title = "";
-  for (const { segment } of titleGraphemes.segment(line)) {
+  for (const { segment } of graphemeSegmenter().segment(line)) {
     if (title.length + segment.length > 80) break;
     title += segment;
   }
@@ -996,7 +996,7 @@ function threadTitle(input: {
   const kept: string[] = [];
   let length = 0;
   let next = "";
-  for (const { segment } of titleGraphemes.segment(detail)) {
+  for (const { segment } of graphemeSegmenter().segment(detail)) {
     if (length + segment.length > 77) {
       next = segment;
       break;

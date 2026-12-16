@@ -24286,5 +24286,10 @@
   ],
   "13e71128f3f2e7e7": "S3 Code läser det här från varje agent, i hela systemet. Välj vilka agenter du tillåter.",
   "1d82f1a01db2ab31": "Frågar Grok Build om kontots användning med API-nyckeln du gav S3 Code.",
-  "7d3057d1dc779059": "S3 Code kan inte visa gränser för ChatGPT-anslutningar. Visa din användning i ChatGPT eller använd en prenumerationsinloggning i Codex CLI för att se gränserna här."
+  "7d3057d1dc779059": "S3 Code kan inte visa gränser för ChatGPT-anslutningar. Visa din användning i ChatGPT eller använd en prenumerationsinloggning i Codex CLI för att se gränserna här.",
+  "b81f5fc9003057ee": "Tråd: föregående omgång",
+  "173fd40dfa216f55": "Tråd: nästa omgång",
+  "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
+  "215ec8bfe5df602c": "Infogar fortfarande färdighetens instruktioner i det här meddelandet.",
+  "3f03e263cdc77407": "Skicka igen när de visas i utkastet."
 }

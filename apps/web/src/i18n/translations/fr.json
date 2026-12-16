@@ -24568,5 +24568,10 @@
   ],
   "13e71128f3f2e7e7": "S3 Code lit ces données pour chaque agent, sur tout le système. Choisissez les agents à autoriser.",
   "1d82f1a01db2ab31": "Demande à Grok Build l’utilisation de votre compte, avec la clé d’API fournie à S3 Code.",
-  "7d3057d1dc779059": "S3 Code ne peut pas afficher les limites des connexions ChatGPT. Consultez votre utilisation dans ChatGPT ou utilisez une connexion par abonnement Codex CLI pour voir les limites ici."
+  "7d3057d1dc779059": "S3 Code ne peut pas afficher les limites des connexions ChatGPT. Consultez votre utilisation dans ChatGPT ou utilisez une connexion par abonnement Codex CLI pour voir les limites ici.",
+  "b81f5fc9003057ee": "Fil : tour précédent",
+  "173fd40dfa216f55": "Fil : tour suivant",
+  "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
+  "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
+  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon."
 }

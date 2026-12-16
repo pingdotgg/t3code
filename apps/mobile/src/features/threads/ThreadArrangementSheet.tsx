@@ -223,8 +223,6 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       now,
       queuedThreadKeys,
       pendingOrder,
-      settlementEnvironmentIds: new Set([...configs.keys(), ...wakeableSandboxEnvironmentIds]),
-      snoozeEnvironmentIds: new Set(configs.keys()),
     };
     const pinned = getThreadListOrderedSection({ ...shared, section: "pinned" });
     const active = getThreadListOrderedSection({ ...shared, section: "active" });
@@ -251,8 +249,6 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     };
   }, [
     threads,
-    configs,
-    wakeableSandboxEnvironmentIds,
     now,
     queuedThreadKeys,
     pendingOrder,

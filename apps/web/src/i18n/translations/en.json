@@ -24135,5 +24135,10 @@
   ],
   "13e71128f3f2e7e7": "S3 Code reads these from each agent, system-wide. Pick which agents to allow.",
   "1d82f1a01db2ab31": "Asks Grok Build for your account's usage, using the API key you gave S3 Code.",
-  "7d3057d1dc779059": "S3 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here."
+  "7d3057d1dc779059": "S3 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
+  "b81f5fc9003057ee": "Thread: Previous Turn",
+  "173fd40dfa216f55": "Thread: Next Turn",
+  "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
+  "215ec8bfe5df602c": "Still inserting skill instructions into this message.",
+  "3f03e263cdc77407": "Send again once they appear in the draft."
 }

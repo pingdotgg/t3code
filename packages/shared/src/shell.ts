@@ -1506,6 +1506,11 @@ export const resolveSpawnCommand = Effect.fnUntraced(function* (
   }
   const resolvedCommand = resolvedExecutable ?? command;
   const extension = NodePath.win32.extname(resolvedCommand).toLowerCase();
+  // Windows cannot execute a script entry such as an npm package's bin .js; node must run it.
+  if (extension === ".js" || extension === ".mjs" || extension === ".cjs") {
+    const node = yield* Effect.promise(async () => resolveExecutable("node", platform, env));
+    return { command: node ?? "node", args: [resolvedCommand, ...args], shell: false };
+  }
   if (extension !== ".cmd" && extension !== ".bat") {
     return { command: resolvedCommand, args: [...args], shell: false };
   }

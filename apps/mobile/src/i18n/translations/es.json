@@ -14785,5 +14785,7 @@
   "08ab22862a58e4db": "Nórdico",
   "455ddc04fae2448a": "Runas",
   "5255ab41d8e6980f": "Letras latinas",
-  "875a0f722eed59ed": "Estilo de nombre del sandbox"
+  "875a0f722eed59ed": "Estilo de nombre del sandbox",
+  "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
+  "184a922d82984a2b": "Estas instrucciones de la habilidad harían que el mensaje fuera demasiado largo para enviarlo. Acorta el borrador o elige una habilidad más corta."
 }
