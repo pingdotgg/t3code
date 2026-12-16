@@ -95,80 +95,6 @@ const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string | Msg> = {
   bars: msg({ context: "show effort as bars" })`Bars`,
 };
 
-function sliderTrackPosition(value: number, min: number, max: number): CSSProperties {
-  const ratio = (value - min) / (max - min);
-  return {
-    "--settings-slider-progress": `${ratio * 100}%`,
-    "--settings-slider-fill-offset": `${0.5 - ratio}rem`,
-  } as CSSProperties;
-}
-
-function defaultTickStyle(defaultValue: number, min: number, max: number): CSSProperties {
-  const ratio = (defaultValue - min) / (max - min);
-  return {
-    left: `calc(${ratio * 100}% + ${0.5 - ratio}rem)`,
-  };
-}
-
-function AppearanceRangeSlider(props: {
-  readonly id: string;
-  readonly ariaLabel: string;
-  readonly valueText: string;
-  readonly min: number;
-  readonly max: number;
-  readonly step: number;
-  readonly value: number;
-  readonly defaultValue: number;
-  readonly minLabel: string;
-  readonly maxLabel: string;
-  readonly onValueChange: (value: number) => void;
-}) {
-  return (
-    <div className="flex w-full items-start gap-3 sm:w-56">
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="relative flex items-center">
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-muted-foreground/80"
-            style={defaultTickStyle(props.defaultValue, props.min, props.max)}
-          />
-          <input
-            aria-label={props.ariaLabel}
-            aria-valuetext={props.valueText}
-            className="settings-slider relative z-10 min-w-0 flex-1"
-            id={props.id}
-            max={props.max}
-            min={props.min}
-            onChange={(event) => {
-              const nextValue = Number(event.currentTarget.value);
-              if (Number.isInteger(nextValue) && nextValue >= props.min && nextValue <= props.max) {
-                props.onValueChange(nextValue);
-              }
-            }}
-            step={props.step}
-            style={sliderTrackPosition(props.value, props.min, props.max)}
-            type="range"
-            value={props.value}
-          />
-        </div>
-        <div
-          aria-hidden="true"
-          className="flex items-center justify-between text-2xs leading-none text-muted-foreground"
-        >
-          <span>{props.minLabel}</span>
-          <span>{props.maxLabel}</span>
-        </div>
-      </div>
-      <output
-        className="min-w-12 shrink-0 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground"
-        htmlFor={props.id}
-      >
-        {props.value}%
-      </output>
-    </div>
-  );
-}
-
 export function AppearanceSettingsPanel() {
   const searchableSetting = useSearchableSetting();
   const [syncAudio, setSyncAudio] = useMinimapAudioSync();
@@ -211,6 +137,19 @@ export function AppearanceSettingsPanel() {
     : environmentStageVariant
       ? gt`Choose how Dev and Nightly environments are identified.`
       : gt`Show Dev or Nightly artwork in the sidebar header.`;
+  const glassOpacityRatio =
+    (settings.glassOpacity - MIN_GLASS_OPACITY) / (MAX_GLASS_OPACITY - MIN_GLASS_OPACITY);
+  const glassOpacitySliderStyle = {
+    "--settings-slider-progress": `${glassOpacityRatio * 100}%`,
+    "--settings-slider-fill-offset": `${0.5 - glassOpacityRatio}rem`,
+  } as CSSProperties;
+  const appearanceContrastRatio =
+    (settings.appearanceContrast - MIN_APPEARANCE_CONTRAST) /
+    (MAX_APPEARANCE_CONTRAST - MIN_APPEARANCE_CONTRAST);
+  const appearanceContrastSliderStyle = {
+    "--settings-slider-progress": `${appearanceContrastRatio * 100}%`,
+    "--settings-slider-fill-offset": `${0.5 - appearanceContrastRatio}rem`,
+  } as CSSProperties;
   const panelAnimationDurationRatio =
     (settings.panelAnimationDurationMs - MIN_PANEL_ANIMATION_DURATION_MS) /
     (MAX_PANEL_ANIMATION_DURATION_MS - MIN_PANEL_ANIMATION_DURATION_MS);
@@ -256,21 +195,38 @@ export function AppearanceSettingsPanel() {
             ) : null
           }
           control={
-            <AppearanceRangeSlider
-              ariaLabel={gt`Contrast`}
-              defaultValue={DEFAULT_UNIFIED_SETTINGS.appearanceContrast}
-              id="appearance-contrast"
-              max={MAX_APPEARANCE_CONTRAST}
-              maxLabel={gt({ context: "higher end of contrast slider" })`Higher`}
-              min={MIN_APPEARANCE_CONTRAST}
-              minLabel={gt({ context: "lower end of contrast slider" })`Lower`}
-              onValueChange={(appearanceContrast) => updateSettings({ appearanceContrast })}
-              step={5}
-              value={settings.appearanceContrast}
-              valueText={gt({
-                context: "percentage value spoken by screen readers",
-              })`${{ value: settings.appearanceContrast }} percent`}
-            />
+            <div className="flex w-full items-center gap-3 sm:w-52">
+              <output
+                className="min-w-12 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground"
+                htmlFor="appearance-contrast"
+              >
+                {settings.appearanceContrast}%
+              </output>
+              <input
+                aria-label={gt`Contrast`}
+                aria-valuetext={gt({
+                  context: "percentage value spoken by screen readers",
+                })`${{ value: settings.appearanceContrast }} percent`}
+                className="settings-slider min-w-0 flex-1"
+                id="appearance-contrast"
+                max={MAX_APPEARANCE_CONTRAST}
+                min={MIN_APPEARANCE_CONTRAST}
+                onChange={(event) => {
+                  const appearanceContrast = Number(event.currentTarget.value);
+                  if (
+                    Number.isInteger(appearanceContrast) &&
+                    appearanceContrast >= MIN_APPEARANCE_CONTRAST &&
+                    appearanceContrast <= MAX_APPEARANCE_CONTRAST
+                  ) {
+                    updateSettings({ appearanceContrast });
+                  }
+                }}
+                step={5}
+                style={appearanceContrastSliderStyle}
+                type="range"
+                value={settings.appearanceContrast}
+              />
+            </div>
           }
         />
 
@@ -288,21 +244,38 @@ export function AppearanceSettingsPanel() {
             ) : null
           }
           control={
-            <AppearanceRangeSlider
-              ariaLabel={gt`Glass opacity`}
-              defaultValue={DEFAULT_UNIFIED_SETTINGS.glassOpacity}
-              id="glass-opacity"
-              max={MAX_GLASS_OPACITY}
-              maxLabel={gt({ context: "opaque end of glass opacity slider" })`Solid`}
-              min={MIN_GLASS_OPACITY}
-              minLabel={gt({ context: "transparent end of glass opacity slider" })`See-through`}
-              onValueChange={(glassOpacity) => updateSettings({ glassOpacity })}
-              step={5}
-              value={settings.glassOpacity}
-              valueText={gt({
-                context: "percentage value spoken by screen readers",
-              })`${{ value: settings.glassOpacity }} percent`}
-            />
+            <div className="flex w-full items-center gap-3 sm:w-52">
+              <output
+                className="min-w-12 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground"
+                htmlFor="glass-opacity"
+              >
+                {settings.glassOpacity}%
+              </output>
+              <input
+                aria-label={gt`Glass opacity`}
+                aria-valuetext={gt({
+                  context: "percentage value spoken by screen readers",
+                })`${{ value: settings.glassOpacity }} percent`}
+                className="settings-slider min-w-0 flex-1"
+                id="glass-opacity"
+                max={MAX_GLASS_OPACITY}
+                min={MIN_GLASS_OPACITY}
+                onChange={(event) => {
+                  const glassOpacity = Number(event.currentTarget.value);
+                  if (
+                    Number.isInteger(glassOpacity) &&
+                    glassOpacity >= MIN_GLASS_OPACITY &&
+                    glassOpacity <= MAX_GLASS_OPACITY
+                  ) {
+                    updateSettings({ glassOpacity });
+                  }
+                }}
+                step={5}
+                style={glassOpacitySliderStyle}
+                type="range"
+                value={settings.glassOpacity}
+              />
+            </div>
           }
         />
 
