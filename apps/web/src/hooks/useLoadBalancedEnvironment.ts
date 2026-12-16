@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/load-balancing";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { AgentSlotScope, EnvironmentId, HostResourcesSnapshot } from "@t3tools/contracts";
+import { DEFAULT_AGENT_SLOT_SETTINGS } from "@t3tools/contracts";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { useContext } from "react";
 
@@ -81,10 +82,13 @@ async function applySlotPlan(
           input: {
             patch: {
               agentSlots: {
+                ...(current ?? DEFAULT_AGENT_SLOT_SETTINGS),
                 enabled: true,
                 scope,
                 slots: entry.slots,
                 queueLength: entry.queueLength,
+                staleRunMinutes:
+                  current?.staleRunMinutes ?? DEFAULT_AGENT_SLOT_SETTINGS.staleRunMinutes,
               },
             },
           },

@@ -42,7 +42,7 @@ const layerTest = Layer.mergeAll(
     {
       databaseLayer: layerDatabase,
       runEffectWorker: false,
-      agentSlots: { enabled: true, scope: "all", slots: 1, queueLength: 2 },
+      agentSlots: { enabled: true, scope: "all", slots: 1, queueLength: 2, staleRunMinutes: 30 },
     },
   ),
 );

@@ -26,6 +26,7 @@ import {
 } from "../sourceControl/threadPullRequests.ts";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  type AgentSlotSettings,
   type ChatAttachment,
   CommandId,
   isPluginContextTurnItem,
@@ -1896,19 +1897,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     Effect.map((settings) => settings.agentSlots),
     Effect.orDie,
   );
+  /** Active runs before this time with no live provider session stop holding a slot. */
+  const slotStaleBefore = Effect.fnUntraced(function* (settings: AgentSlotSettings) {
+    if (settings.staleRunMinutes === 0) return null;
+    return DateTime.formatIso(
+      DateTime.subtract(yield* DateTime.now, { minutes: settings.staleRunMinutes }),
+    );
+  });
   type SlotReservation = "not-applicable" | "reserved" | "full";
   const reserveAgentSlot = Effect.fnUntraced(function* (
     thread: OrchestrationV2AppThread,
-  ): Effect.fn.Return<SlotReservation, OrchestratorProjectionError> {
+  ): Effect.fn.Return<SlotReservation> {
     const settings = yield* agentSlotSettings;
     if (!threadUsesAgentSlots(settings, thread)) return "not-applicable" as const;
-    const { active } = yield* projectionStore
-      .countRunSlots({ scope: settings.scope })
+    const counted = yield* projectionStore
+      .countRunSlots({ scope: settings.scope, staleBefore: yield* slotStaleBefore(settings) })
       .pipe(
-        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId: thread.id, cause })),
+        // A read failure must not stop work: the arsenal is a scheduling target, not a safety gate.
+        Effect.catch((cause) =>
+          Effect.logWarning("Agent slots could not count runs; admitting the start", {
+            threadId: thread.id,
+            cause,
+          }).pipe(Effect.as(null)),
+        ),
       );
+    if (counted === null) return "not-applicable" as const;
     const admitted = yield* Ref.modify(slotReservations, (reserved) =>
-      active + reserved < settings.slots ? [true, reserved + 1] : [false, reserved],
+      counted.active + reserved < settings.slots ? [true, reserved + 1] : [false, reserved],
     );
     return admitted ? ("reserved" as const) : ("full" as const);
   });
@@ -1932,10 +1947,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const applies = threadUsesAgentSlots(settings, thread);
     if (!applies) return { action: "start" as const };
     const slots = yield* projectionStore
-      .countRunSlots({ scope: settings.scope })
+      .countRunSlots({ scope: settings.scope, staleBefore: yield* slotStaleBefore(settings) })
       .pipe(
-        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId: thread.id, cause })),
+        // A read failure must not block a message; the arsenal is a scheduling target.
+        Effect.catch((cause) =>
+          Effect.logWarning("Agent slots could not count runs; starting the message", {
+            threadId: thread.id,
+            cause,
+          }).pipe(Effect.as(null)),
+        ),
       );
+    if (slots === null) return { action: "start" as const };
     return admitAgentRun({
       settings,
       applies,
@@ -18906,15 +18928,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (!settings.enabled) return;
     const attempted = new Set<RunId>();
     while (true) {
-      const { active } = yield* projectionStore
-        .countRunSlots({ scope: settings.scope })
-        .pipe(Effect.orDie);
-      if (freeAgentSlots({ settings, active, reserved: yield* Ref.get(slotReservations) }) === 0) {
+      const counted = yield* projectionStore
+        .countRunSlots({ scope: settings.scope, staleBefore: yield* slotStaleBefore(settings) })
+        .pipe(
+          // Booting or a busy database must not block readiness on a scheduling read.
+          Effect.catch((cause) =>
+            Effect.logWarning("Agent slots could not count runs; skipping this fill", {
+              cause,
+            }).pipe(Effect.as(null)),
+          ),
+        );
+      if (counted === null) return;
+      if (
+        freeAgentSlots({
+          settings,
+          active: counted.active,
+          reserved: yield* Ref.get(slotReservations),
+        }) === 0
+      ) {
         return;
       }
-      const next = (yield* projectionStore
+      const waiting = yield* projectionStore
         .oldestQueuedRuns({ scope: settings.scope, excludeRunIds: [...attempted], limit: 1 })
-        .pipe(Effect.orDie))[0];
+        .pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Agent slots could not read the waiting runs", { cause }).pipe(
+              Effect.as(null),
+            ),
+          ),
+        );
+      const next = waiting?.[0];
       if (next === undefined) return;
       attempted.add(next.runId);
       yield* dispatchWithReceipt({

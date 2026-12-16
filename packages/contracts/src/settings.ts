@@ -382,8 +382,18 @@ export const AgentSlotSettings = Schema.Struct({
   queueLength: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 256 })).pipe(
     Schema.withDecodingDefault(Effect.succeed(16)),
   ),
+  /**
+   * A run with no live provider session this long stops holding a slot, so a stuck run cannot
+   * starve the environment forever. 0 never discounts one.
+   */
+  staleRunMinutes: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1_440 })).pipe(
+    Schema.withDecodingDefault(Effect.succeed(30)),
+  ),
 }).pipe(Schema.withDecodingDefault(Effect.succeed({})));
 export type AgentSlotSettings = typeof AgentSlotSettings.Type;
+export const DEFAULT_AGENT_SLOT_SETTINGS: AgentSlotSettings = Schema.decodeSync(AgentSlotSettings)(
+  {},
+);
 
 /** A full replacement: a partial patch must not silently reset the other fields. */
 export const AgentSlotSettingsPatch = Schema.Struct({
@@ -391,6 +401,7 @@ export const AgentSlotSettingsPatch = Schema.Struct({
   scope: AgentSlotScope,
   slots: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 })),
   queueLength: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 256 })),
+  staleRunMinutes: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1_440 })),
 });
 
 export const DiffColorScheme = Schema.Literals(["red-green", "blue-orange"]);

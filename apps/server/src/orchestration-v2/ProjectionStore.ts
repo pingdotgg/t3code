@@ -1015,6 +1015,8 @@ export interface ProjectionStoreV2Shape {
    */
   readonly countRunSlots: (input: {
     readonly scope: AgentSlotScope;
+    /** ISO time: active runs older than this with no live provider session stop holding a slot. */
+    readonly staleBefore?: string | null;
   }) => Effect.Effect<{ readonly active: number; readonly queued: number }, ProjectionStoreV2Error>;
   /** The oldest waiting runs that could start now, oldest first. */
   readonly oldestQueuedRuns: (input: {
@@ -8091,16 +8093,33 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     // The arsenal spans threads, so these read the whole environment: one counts active and
     // waiting runs, one finds what may start next. The delegated scope uses the same predicate
     // as isDelegatedAppThread: subagent lineage, or a thread launched from another environment.
-    const countRunSlots: ProjectionStoreV2Shape["countRunSlots"] = ({ scope }) =>
+    const countRunSlots: ProjectionStoreV2Shape["countRunSlots"] = ({
+      scope,
+      staleBefore = null,
+    }) =>
       sql<{ readonly active: number; readonly queued: number }>`
         SELECT
           COALESCE(SUM(CASE WHEN run.status IN ('preparing', 'starting', 'running', 'waiting')
+            -- A run whose provider session stopped or errored, long ago, cannot be doing agent
+            -- work. Counting it would let one dead run starve the environment's arsenal forever.
+            AND NOT (
+              ${staleBefore} IS NOT NULL
+              AND run.status IN ('running', 'waiting')
+              AND json_extract(run.payload_json, '$.startedAt') IS NOT NULL
+              AND json_extract(run.payload_json, '$.startedAt') < ${staleBefore}
+              AND (session.status IS NULL
+                OR session.status NOT IN ('starting', 'ready', 'running', 'waiting'))
+            )
             THEN 1 ELSE 0 END), 0) AS active,
           COALESCE(SUM(CASE WHEN run.status = 'queued'
             AND json_extract(run.payload_json, '$.queueHeld') IS NOT 1
             THEN 1 ELSE 0 END), 0) AS queued
         FROM orchestration_v2_projection_runs AS run
         JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = run.thread_id
+        LEFT JOIN orchestration_v2_projection_provider_threads AS provider_thread
+          ON provider_thread.provider_thread_id = run.provider_thread_id
+        LEFT JOIN orchestration_v2_projection_provider_sessions AS session
+          ON session.provider_session_id = provider_thread.provider_session_id
         WHERE thread.archived_at IS NULL AND thread.deleted_at IS NULL
           AND (${scope} = 'all'
             OR json_extract(thread.payload_json, '$.lineage.relationshipToParent') = 'subagent'

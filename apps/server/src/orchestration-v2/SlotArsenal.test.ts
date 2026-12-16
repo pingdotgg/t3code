@@ -12,6 +12,7 @@ const settings = (overrides: Partial<AgentSlotSettings> = {}): AgentSlotSettings
   scope: "all",
   slots: 4,
   queueLength: 2,
+  staleRunMinutes: 30,
   ...overrides,
 });
 
