@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A one-shot release command; synchronous Node APIs keep it small.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-date -- A one-shot release command; synchronous Node APIs keep it small.
 // Releases Biscuit Code: picks the next version from commit titles, builds the Windows installer,
 // tags and pushes, then publishes a GitHub Release that installed copies auto-update from.
-// Usage: node scripts/release-fork.ts [--dry-run]
+// Usage: node scripts/release-fork.ts [--dry-run] [--beta]
+// --beta publishes a prerelease on the desktop app's "nightly" update track; stable users never see it.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -20,6 +21,20 @@ export function nextVersion(current: string, titles: ReadonlyArray<string>): str
   return changes.some((title) => /^feat(\(.*\))?!?:/.test(title))
     ? `${major}.${minor + 1}.0`
     : `${major}.${minor}.${patch + 1}`;
+}
+
+// electron-updater only recognises prerelease tags that are valid semver, which `biscuit-v…` is not,
+// so a beta's tag is a plain `v<version>`. Stable `biscuit-v*` tags (and lastTag) never match it.
+export const betaTag = (version: string) => `v${version}`;
+
+/** `<next>-nightly.<YYYYMMDD>.<n>`, where n continues past betas already tagged for that day. */
+export function betaVersion(next: string, date: string, existingTags: ReadonlyArray<string>) {
+  const prefix = `${next}-nightly.${date}.`;
+  const taken = existingTags
+    .filter((tag) => tag.startsWith(betaTag(prefix)))
+    .map((tag) => Number(tag.slice(betaTag(prefix).length)))
+    .filter(Number.isInteger);
+  return `${prefix}${Math.max(0, ...taken) + 1}`;
 }
 
 const root = NodePath.resolve(import.meta.dirname, "..");
@@ -55,6 +70,7 @@ function setPackageVersion(file: string, version: string) {
 
 function main() {
   const dryRun = process.argv.includes("--dry-run");
+  const beta = process.argv.includes("--beta");
 
   const tag = lastTag();
   const titles = tag
@@ -62,12 +78,23 @@ function main() {
         .split("\n")
         .filter(Boolean)
     : [];
-  const version = tag ? nextVersion(tag.slice(TAG_PREFIX.length), titles) : FIRST_VERSION;
-  if (version === null) {
+  const next = tag ? nextVersion(tag.slice(TAG_PREFIX.length), titles) : FIRST_VERSION;
+  if (next === null) {
     console.log(`Nothing new since ${tag}.`);
     return;
   }
-  console.log(`Next release: v${version}${tag ? ` (after ${tag}, ${titles.length} commits)` : ""}`);
+  const version = beta
+    ? betaVersion(
+        next,
+        new Date().toISOString().slice(0, 10).replaceAll("-", ""),
+        run("git", ["ls-remote", "--tags", "origin", `v${next}-nightly.*`])
+          .split("\n")
+          .map((line) => line.split("refs/tags/")[1] ?? ""),
+      )
+    : next;
+  console.log(
+    `Next ${beta ? "beta" : "release"}: v${version}${tag ? ` (after ${tag}, ${titles.length} commits)` : ""}`,
+  );
   if (dryRun) return;
 
   if (run("git", ["status", "--porcelain"]) !== "") {
@@ -107,7 +134,7 @@ function main() {
   }
 
   const installer = `release/Biscuit-Code-${version}-x64.exe`;
-  const assets = [installer, `${installer}.blockmap`, "release/latest.yml"];
+  const assets = [installer, `${installer}.blockmap`, `release/${beta ? "nightly" : "latest"}.yml`];
   for (const asset of assets) {
     if (!NodeFS.existsSync(NodePath.join(root, asset))) {
       run("git", ["checkout", "--", ...VERSIONED_PACKAGES]);
@@ -115,15 +142,24 @@ function main() {
     }
   }
 
-  const newTag = `${TAG_PREFIX}${version}`;
-  run("git", ["commit", "-m", `chore(release): v${version}`, "--", ...VERSIONED_PACKAGES]);
-  run("git", ["tag", newTag]);
+  const newTag = beta ? betaTag(version) : `${TAG_PREFIX}${version}`;
+  if (beta) {
+    // The version bump stays out of main: betas must not count as stable releases.
+    run("git", ["checkout", "--", ...VERSIONED_PACKAGES]);
+    run("git", ["tag", newTag]);
+  } else {
+    run("git", ["commit", "-m", `chore(release): v${version}`, "--", ...VERSIONED_PACKAGES]);
+    run("git", ["tag", newTag]);
+  }
   try {
-    run("git", ["push", "--atomic", "origin", "HEAD:main", newTag]);
+    run(
+      "git",
+      beta ? ["push", "origin", newTag] : ["push", "--atomic", "origin", "HEAD:main", newTag],
+    );
   } catch (error) {
     // Undo locally so a rerun releases this version again instead of finding nothing new.
     run("git", ["tag", "-d", newTag]);
-    run("git", ["reset", "--keep", "HEAD~1"]);
+    if (!beta) run("git", ["reset", "--keep", "HEAD~1"]);
     throw error;
   }
 
@@ -136,10 +172,10 @@ function main() {
     "--repo",
     REPO,
     "--title",
-    `Biscuit Code v${version}`,
+    `Biscuit Code v${version}${beta ? " (beta)" : ""}`,
     "--notes",
     notes,
-    "--latest",
+    beta ? "--prerelease" : "--latest",
     ...assets,
   ];
   try {

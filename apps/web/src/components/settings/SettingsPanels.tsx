@@ -392,6 +392,8 @@ function AboutVersionSection() {
                   <T>Review</T>
                 </Button>
               </>
+            ) : selectedUpdateChannel === "nightly" ? (
+              gt`Pre-release builds. To roll back, switch to Stable: this app then installs the latest stable release.`
             ) : (
               gt`Switches this app and every connected machine whose database the target release supports.`
             )
