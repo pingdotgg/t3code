@@ -245,6 +245,7 @@ export function useSourceControlPublishRepositoryAction(scope: SourceControlActi
     provider: SourceControlProviderKind;
     repository: string;
     visibility: SourceControlRepositoryVisibility;
+    expectedHost?: string;
     remoteName: string;
     protocol: SourceControlCloneProtocol;
   }) => {
