@@ -24,13 +24,13 @@ function feed(chunks: ReadonlyArray<string>, maxChars?: number): TerminalOutputS
 }
 
 describe("terminalOutputCollapseRedraws", () => {
-  it.each([["12345\r进度", "进度5"]])(
-    "uses terminal columns for a saved redraw: %j",
-    (input, expected) => {
-      expect(terminalOutputCollapseRedraws(input)).toBe(expected);
-      expect(terminalOutputPlainText(feed([input]).text)).toBe(expected);
-    },
-  );
+  it.each([
+    ["12345\r进度", "进度5"],
+    ["a\r\nxy\rz\rw\nkeep\nb\rc\r", "a\nwy\nkeep\nc"],
+  ])("uses terminal columns for a saved redraw: %j", (input, expected) => {
+    expect(terminalOutputCollapseRedraws(input)).toBe(expected);
+    expect(terminalOutputPlainText(feed([input]).text)).toBe(expected);
+  });
 });
 
 describe("appendTerminalOutput", () => {
@@ -45,6 +45,10 @@ describe("appendTerminalOutput", () => {
       "\u001b[2A\u001b[2Klayer a: done\n\u001b[2Klayer b: done\n",
     ];
     expect(feed(frames).text).toBe("layer a: done\nlayer b: done\n");
+  });
+
+  it("inserts blank lines at the cursor row and moves the rest down", () => {
+    expect(feed(["a\nb\u001b[A\r\u001b[Lx\n"]).text).toBe("x\na\nb");
   });
 
   it("inserts cells without overwriting the rest of command output", () => {

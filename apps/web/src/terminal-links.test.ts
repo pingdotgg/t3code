@@ -284,6 +284,16 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks('gawk: cmd. line:1: BEGIN { print "x }')).toEqual([]);
   });
 
+  it("opens the script of a psql error at its line", () => {
+    expect(extractTerminalLinks('psql:bad.sql:2: ERROR:  syntax error at or near "selec"')).toEqual(
+      [{ kind: "path", text: "bad.sql:2", start: 5, end: 14 }],
+    );
+  });
+
+  it("leaves a psql location unlinked on a row the viewport cuts off", () => {
+    expect(extractTerminalLinks("psql:bad.sql:2: ERROR:", undefined, true)).toEqual([]);
+  });
+
   it.each([
     ["test_app.py:12: AssertionError", "test_app.py:12"],
     ['app.py:12: error: Name "x" is not defined  [name-defined]', "app.py:12"],
@@ -791,6 +801,7 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["[error] src/bad.js: SyntaxError: Unexpected token (2:11)", "src/bad.js", "2:11"],
+    ["[error] bad.js: SyntaxError: Unexpected token (2:11)", "bad.js", "2:11"],
     ["[error] src/bad.js: SyntaxError: Unexpected token (2:11) later", "src/bad.js", null],
   ])("opens the path in the Prettier error %j at its line and column", (line, path, position) => {
     const start = line.indexOf(path);
