@@ -7837,6 +7837,13 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("keeps an opened session open for 30 minutes of idle", () =>
+    Effect.gen(function* () {
+      const { session } = yield* openSessionWithRunningCommand({});
+      assert.equal(session.idleTimeoutMs, 30 * 60_000);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // Guard: do not detach a running command when the native log still records pending tool calls.
   it.effect("keeps an open prompt running when PLANNER_RESPONSE still has pending tool calls", () =>
     Effect.gen(function* () {
