@@ -6,7 +6,7 @@ import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
-import { useOwnerWindow } from "../../lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import {
   draftRuntimeModeLimitsInstance,
@@ -490,6 +490,7 @@ export interface ChatComposerProps {
   activeThreadRuns: ReadonlyArray<OrchestrationV2Run>;
   readPromptHistory: () => ComposerPromptHistory;
   activeThreadShell: ThreadShell | null;
+  voiceSessionLive: boolean;
   forceExpandedOnMobile: boolean;
   projectSelectionRequired: boolean;
 
@@ -1264,12 +1265,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
   // Voice follows the provider that owns the thread; a draft without a thread
   // shell follows the composer's selection and waits for its first message.
-  const voiceThread = activeThread ?? props.activeThreadShell ?? null;
+  const voiceThread = routeKind === "draft" ? null : (activeThread ?? props.activeThreadShell);
   const voiceProviderInstanceId = voiceThread?.providerInstanceId ?? selectedInstanceId;
   const voiceAvailability = resolveVoiceAvailability({
     provider: providerStatuses.find((provider) => provider.instanceId === voiceProviderInstanceId),
     hasMessages: voiceThread?.latestUserMessageAt != null,
-    hasSession: voiceThread?.activeProviderThreadId != null,
+    hasSession: props.voiceSessionLive,
     canOperateThread,
   });
   const voicePhase = useVoicePhaseFor(routeThreadRef);
@@ -1440,9 +1441,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds voice shortcuts to window keyboard events for the mounted composer
   useEffect(() => {
-    if (backgroundThread) return;
+    if (backgroundThread || hiddenThread) return;
     const handler = (event: globalThis.KeyboardEvent) => {
-      if (isCommandPaletteOpen() || event.isComposing || event.keyCode === 229) return;
+      if (
+        isCommandPaletteOpen() ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        (isElementOfAnyWindow(event.target) && event.target.closest("[data-keybinding-capture]"))
+      )
+        return;
       const command = resolveShortcutCommand(event, keybindings, {
         context: {
           ...getShortcutContext(event.target),
@@ -1462,10 +1469,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event.stopPropagation();
       if (!event.repeat) toggleVoice();
     };
-    window.addEventListener("keydown", handler, true);
-    return () => window.removeEventListener("keydown", handler, true);
+    view.addEventListener("keydown", handler, true);
+    return () => view.removeEventListener("keydown", handler, true);
   }, [
     backgroundThread,
+    hiddenThread,
+    view,
     getShortcutContext,
     isComposerModelPickerOpen,
     keybindings,

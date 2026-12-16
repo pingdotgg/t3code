@@ -25,6 +25,7 @@ import { getRouter } from "~/router";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
+import { voiceMode } from "~/voice/voiceMode";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
@@ -680,6 +681,49 @@ it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
   );
   expect(dispatchedCommands().map((sent) => sent.type)).not.toContain("message.dispatch");
   expect(readComposerDraftPrompt(threadRef)).toBe(prompt);
+});
+
+it("only the pop-out may stop its voice call with F8, outside shortcut capture", async () => {
+  const thread = threadWithHistory("voice-popout", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread]);
+  using _state = vi.spyOn(voiceMode, "getState").mockReturnValue({
+    ...voiceMode.getState(),
+    phase: "active",
+    target: threadRef,
+  });
+  using _active = vi.spyOn(voiceMode, "isActiveFor").mockReturnValue(true);
+  using stop = vi.spyOn(voiceMode, "stop").mockImplementation(() => {});
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
+  const view = threadPopoutWindow(threadRef)! as typeof window;
+  const form = await vi.waitFor(() => {
+    const element = view.document.querySelector("form[data-chat-composer-form]");
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  const key = { key: "F8", code: "F8", bubbles: true, cancelable: true };
+  const capture = view.document.createElement("input");
+  capture.setAttribute("data-keybinding-capture", "");
+  form.append(capture);
+  stop.mockClear();
+  capture.dispatchEvent(new view.KeyboardEvent("keydown", key));
+  expect(stop).not.toHaveBeenCalled();
+  capture.remove();
+  form.dispatchEvent(new view.KeyboardEvent("keydown", key));
+  expect(stop).toHaveBeenCalledOnce();
 });
 
 it("returns focus to the pop-out composer when one of its menus closes", async () => {

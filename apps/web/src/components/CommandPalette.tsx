@@ -211,6 +211,7 @@ import {
 } from "../lib/utils";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { resolveThreadVoiceAvailability } from "../voice/voiceAvailability";
+import { hasLiveVoiceSession } from "@t3tools/client-runtime/voice-mode";
 import { toggleThreadVoice, useVoiceModeState, voiceMode } from "../voice/voiceMode";
 import {
   applyWslEnvironmentConfiguration,
@@ -1910,6 +1911,7 @@ function OpenCommandPaletteDialog(props: {
       activeThread,
       providersByEnvironment.get(activeThread.environmentId) ?? [],
       canStartVoice,
+      hasLiveVoiceSession(activeThreadProjection),
     );
     if (voiceAvailability.kind !== "unsupported") {
       actionItems.push({
@@ -3266,11 +3268,13 @@ function OpenCommandPaletteDialog(props: {
       (command === "chat.new" ||
         command === "chat.newLocal" ||
         command === "chat.newWithoutProject");
-    const matchingItem =
-      isJump ||
-      isNewThread ||
-      (!(event.nativeEvent.isComposing || event.keyCode === 229) &&
-        (command === "voice.toggle" || command === "voice.toggleMute"))
+    const isVoice =
+      !event.nativeEvent.isComposing &&
+      event.keyCode !== 229 &&
+      (command === "voice.toggle" || command === "voice.toggleMute");
+    const matchingItem = isVoice
+      ? actionItems.find((item) => item.shortcutCommand === command)
+      : isJump || isNewThread
         ? displayedGroups
             .flatMap((group) => group.items)
             .find((item) => item.shortcutCommand === command)
@@ -3279,7 +3283,7 @@ function OpenCommandPaletteDialog(props: {
       (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
       event.preventDefault();
       event.stopPropagation();
-      if (matchingItem) {
+      if (matchingItem && !(isVoice && event.repeat)) {
         executeItem(matchingItem);
       }
       return;

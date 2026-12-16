@@ -10,6 +10,7 @@ import { removeLocalStorageItem } from "../hooks/useLocalStorage";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project, Thread } from "../types";
 import { CommandPalette } from "./CommandPalette";
+import { voiceMode } from "../voice/voiceMode";
 
 const entities = vi.hoisted(() => ({
   projects: [] as ReadonlyArray<Project>,
@@ -23,12 +24,13 @@ vi.mock("../state/server", async (original) => {
   const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
   const { THREAD_JUMP_KEYBINDING_COMMANDS } = await import("@t3tools/contracts");
   // The default jump bindings are desktop-only; these hold in the browser too.
-  const jumpBindings = compileResolvedKeybindingsConfig(
-    THREAD_JUMP_KEYBINDING_COMMANDS.map((command, index) => ({
+  const jumpBindings = compileResolvedKeybindingsConfig([
+    { key: "f8", command: "voice.toggle" },
+    ...THREAD_JUMP_KEYBINDING_COMMANDS.map((command, index) => ({
       key: `mod+${index + 1}`,
       command,
     })),
-  );
+  ]);
   return { ...actual, primaryServerKeybindingsAtom: Atom.make(jumpBindings) };
 });
 vi.mock("../hooks/useHandleNewThread", async (original) => {
@@ -74,6 +76,26 @@ function makeProject(title: string): Project {
 }
 
 describe("CommandPalette open intents", () => {
+  it("stops a voice call even when the palette is filtered to project folders", async () => {
+    const thread = makeThreadFixture({
+      id: ThreadId.make("voice-active"),
+      environmentId: EnvironmentId.make("local"),
+    });
+    setup({ activeThread: thread, projects: [makeProject("lima")] });
+    using _state = vi.spyOn(voiceMode, "getState").mockReturnValue({
+      ...voiceMode.getState(),
+      phase: "active",
+      target: { environmentId: thread.environmentId, threadId: thread.id },
+    });
+    using _active = vi.spyOn(voiceMode, "isActiveFor").mockReturnValue(true);
+    using stop = vi.spyOn(voiceMode, "stop").mockImplementation(() => {});
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    openCommandPalette({ open: "new-thread-in" });
+    await userEvent.fill(page.getByPlaceholder("Search..."), "lima");
+    await expect.element(page.getByRole("option", { name: /lima/ })).toBeVisible();
+    await userEvent.keyboard("{F8}");
+    expect(stop).toHaveBeenCalledOnce();
+  });
   it("opens a searched project's latest listed thread, not a newer subagent, delegated task, or parked thread", async () => {
     const environmentId = EnvironmentId.make("local");
     const projectId = ProjectId.make("acme");

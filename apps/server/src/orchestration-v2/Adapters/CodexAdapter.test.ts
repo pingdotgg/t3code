@@ -742,13 +742,15 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
 });
 
 describe("CodexAdapter voice conversations", () => {
-  it.effect.each(["request", "realtime"] as const)(
+  it.effect.each(["policy", "request", "realtime"] as const)(
     "only displays intentional voice errors from a %s failure",
     (failure) =>
       Effect.gen(function* () {
-        const { harness, thread } = yield* openCodexHarness({
+        const { harness, thread, controller } = yield* openCodexHarness({
           client: {
             onRequest: (method, params, controller, fallback) => {
+              if (method === "thread/settings/update" && failure === "policy")
+                return Effect.fail(codexRpcError(method, -32603, "private policy error"));
               if (method !== "thread/realtime/start") return fallback();
               if (failure === "request")
                 return Effect.fail(codexRpcError(method, -32603, "private protocol payload"));
@@ -761,13 +763,33 @@ describe("CodexAdapter voice conversations", () => {
         });
         const error = yield* harness.session.startVoiceSession!({
           providerThread: thread.currentProviderThread(),
+          runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, runtimeMode: "approval-required" },
           offerSdp: "v=offer\r\n",
         }).pipe(Stream.runDrain, Effect.flip);
+        const calls = controller
+          .requests()
+          .filter(
+            (item) =>
+              item.method === "thread/settings/update" || item.method === "thread/realtime/start",
+          );
+        assert.deepEqual(
+          calls.map(({ method }) => method),
+          failure === "policy"
+            ? ["thread/settings/update"]
+            : ["thread/settings/update", "thread/realtime/start"],
+        );
+        assert.include(calls[0]!.params, {
+          approvalPolicy: "untrusted",
+          approvalsReviewer: "user",
+        });
+        assert.deepEqual((calls[0]!.params as { sandboxPolicy: unknown }).sandboxPolicy, {
+          type: "readOnly",
+        });
         assert.equal(error._tag, "ProviderAdapterProtocolError");
         if (error._tag === "ProviderAdapterProtocolError")
           assert.equal(
             error.detail,
-            failure === "request" ? "Voice conversation failed." : "Voice service is unavailable",
+            failure === "realtime" ? "Voice service is unavailable" : "Voice conversation failed.",
           );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
@@ -790,6 +812,7 @@ describe("CodexAdapter voice conversations", () => {
           });
         const call = yield* harness.session.startVoiceSession!({
           providerThread: thread.currentProviderThread(),
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
           offerSdp: "v=offer\r\n",
         }).pipe(Stream.runDrain, Effect.forkScoped);
         yield* Deferred.await(started);
@@ -812,6 +835,21 @@ describe("CodexAdapter voice conversations", () => {
         });
         yield* Deferred.await(interrupted);
         if (status === "completed") {
+          const child = { threadId: "resumed-child", turnId: "child-turn" };
+          yield* controller.emitItem({
+            ...turn,
+            phase: "completed",
+            item: {
+              type: "subAgentActivity",
+              kind: "interacted",
+              id: "resume",
+              agentThreadId: child.threadId,
+              agentPath: "/root/worker",
+            },
+          });
+          yield* controller.emitTurnStarted(child);
+          yield* controller.emitAgentText({ ...child, text: "Child passed." });
+          yield* controller.completeTurn({ ...child, status: "completed" });
           yield* controller.emitAgentText({ ...turn, text: "All tests passed." });
           yield* Fiber.interrupt(call);
         }
@@ -824,9 +862,18 @@ describe("CodexAdapter voice conversations", () => {
           status === "completed" ? "adapter_buffered" : "message_text",
         );
         const messageId = request.messageId!;
+        assert.equal(
+          harness.session.canImportVoiceTurn!(messageId, thread.currentProviderThread().id),
+          status === "completed",
+        );
         const { terminal } = yield* thread.turn(request.detail!, { messageId });
         assert.equal(terminal.status, "completed");
         if (status === "completed") {
+          assert.isFalse(
+            harness.session.canImportVoiceTurn!(messageId, thread.currentProviderThread().id),
+          );
+          assert.equal(harness.subagents().at(-1)?.result, "Child passed.");
+          assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
           assert.equal(assistantMessages(harness).at(-1)?.message.text, "All tests passed.");
           yield* thread.startTurn(request.detail!, { messageId }).pipe(Effect.flip);
           const reconnected = yield* openCodexHarness();

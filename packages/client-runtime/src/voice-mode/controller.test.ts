@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import { makeVoiceSessionOpener } from "./session.ts";
 
 import {
   appendVoiceCaption,
@@ -72,6 +75,21 @@ async function startConversation() {
 }
 
 describe("VoiceModeController", () => {
+  it.effect("releases the microphone when the connection interrupts the voice stream", () =>
+    Effect.gen(function* () {
+      const fake = makeFakePlatform();
+      const fiber = yield* Effect.forkChild(Effect.never);
+      const controller = new VoiceModeController({
+        ...fake.platform,
+        openSession: makeVoiceSessionOpener(() => fiber),
+      });
+      yield* Effect.promise(() => controller.start(target));
+      yield* Fiber.interrupt(fiber);
+      expect(fake.track.stopped).toBe(true);
+      expect(fake.peer.closed).toBe(true);
+      expect(controller.getState().phase).toBe("idle");
+    }),
+  );
   it("sends the locally gathered ICE candidates with the offer", async () => {
     const fake = makeFakePlatform();
     const ready = Promise.withResolvers<void>();

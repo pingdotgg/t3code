@@ -13,4 +13,8 @@ export {
   type VoiceSessionHandlers,
   type VoiceSessionTarget,
 } from "./controller.ts";
-export { makeVoiceSessionOpener, makeVoiceSessionValidator } from "./session.ts";
+export {
+  hasLiveVoiceSession,
+  makeVoiceSessionOpener,
+  makeVoiceSessionValidator,
+} from "./session.ts";

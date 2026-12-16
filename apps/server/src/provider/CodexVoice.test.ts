@@ -33,7 +33,7 @@ const makeFakeClient = Effect.gen(function* () {
   const handlers = new Map<string, Array<(payload: unknown) => Effect.Effect<void, Error>>>();
   const requests: Array<{ readonly method: string; readonly params: unknown }> = [];
   let scheduledSpeechCount = 0;
-  let closeOnStop = false;
+  let closeOnStop = true;
   let onStart: Effect.Effect<void, CodexErrors.CodexAppServerError> = Effect.void;
   let onStop: Effect.Effect<void, CodexErrors.CodexAppServerError> = Effect.void;
   let onSpeech: Effect.Effect<void, CodexErrors.CodexAppServerError> = Effect.void;
@@ -43,7 +43,9 @@ const makeFakeClient = Effect.gen(function* () {
   const thirdStartRequested = yield* Deferred.make<void>();
   const speechRequested = yield* Deferred.make<void>();
   const stopRequested = yield* Deferred.make<void>();
+  const terminated = yield* Deferred.make<never, CodexErrors.CodexAppServerError>();
   const client = {
+    awaitTermination: Deferred.await(terminated),
     handleServerNotification: (
       method: string,
       handler: (payload: unknown) => Effect.Effect<void, Error>,
@@ -74,7 +76,7 @@ const makeFakeClient = Effect.gen(function* () {
             yield* onStop;
             if (closeOnStop)
               yield* emit("thread/realtime/closed", {
-                threadId: PROVIDER_THREAD,
+                threadId: (params as { threadId: string }).threadId,
                 reason: "old-session-closed",
               });
           }
@@ -92,6 +94,7 @@ const makeFakeClient = Effect.gen(function* () {
     requests,
     emit,
     startRequested,
+    terminated,
     secondStartRequested,
     thirdStartRequested,
     speechRequested,
@@ -111,8 +114,8 @@ const makeFakeClient = Effect.gen(function* () {
       onSpeechResponse = effect;
     },
     stopRequested,
-    closePreviousOnStop: () => {
-      closeOnStop = true;
+    delayClose: () => {
+      closeOnStop = false;
     },
   };
 });
@@ -181,6 +184,33 @@ describe("readSpeakableAnswer", () => {
 });
 
 describe("makeCodexVoice", () => {
+  it.effect.each(["exit", "release"] as const)(
+    "closes the call on provider %s even without a realtime close",
+    (reason) =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakeClient;
+        const owner = yield* Scope.make();
+        const service = yield* makeCodexVoice(fake.client, owner);
+        const fiber = yield* service
+          .start({ providerThreadId: PROVIDER_THREAD, offerSdp: "offer" })
+          .pipe(Stream.runCollect, Effect.forkChild);
+        yield* Deferred.await(fake.startRequested);
+        if (reason === "exit") {
+          yield* Deferred.fail(
+            fake.terminated,
+            new CodexErrors.CodexAppServerProcessExitedError({ code: 1, pid: 1 }),
+          );
+        } else {
+          yield* Scope.close(owner, Exit.void);
+        }
+        yield* TestClock.adjust("1 second");
+        const ended = fiber.pollUnsafe();
+        yield* Scope.close(owner, Exit.void);
+        NodeAssert.ok(ended);
+        NodeAssert.ok(Exit.isFailure(ended));
+        NodeAssert.equal(fake.requests.length, 1);
+      }),
+  );
   it.effect("starts a WebRTC realtime session and relays signaling until Codex closes it", () =>
     Effect.gen(function* () {
       const voice = yield* startVoice;
@@ -233,7 +263,7 @@ describe("makeCodexVoice", () => {
   );
 
   it.effect(
-    "keeps the replacement stream alive when stopping the previous session emits closed",
+    "waits for the old close event even after a successful stop response on the same thread",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -245,9 +275,14 @@ describe("makeCodexVoice", () => {
               .pipe(Stream.runCollect, Effect.forkChild);
           const first = yield* start();
           yield* Deferred.await(fake.startRequested);
-          fake.closePreviousOnStop();
+          fake.delayClose();
           const replacement = yield* start();
+          yield* Deferred.await(fake.stopRequested);
+          yield* TestClock.adjust("1 second");
+          const startedTooSoon = yield* Deferred.isDone(fake.secondStartRequested);
+          yield* fake.emit("thread/realtime/closed", { threadId: PROVIDER_THREAD });
           yield* Deferred.await(fake.secondStartRequested);
+          NodeAssert.equal(startedTooSoon, false);
           yield* fake.emit("thread/realtime/sdp", {
             threadId: PROVIDER_THREAD,
             sdp: "replacement-answer",
@@ -357,7 +392,7 @@ describe("makeCodexVoice", () => {
     ),
   );
 
-  it.effect.each(["stop response", "closed notification"] as const)(
+  it.effect.each(["retried stop", "closed notification"] as const)(
     "retains failed cleanup until a %s confirms termination",
     (confirmation) => {
       const messages: Array<unknown> = [];
@@ -414,7 +449,7 @@ describe("makeCodexVoice", () => {
               "thread/realtime/start",
               "thread/realtime/stop",
               "thread/realtime/stop",
-              ...(confirmation === "stop response" ? ["thread/realtime/stop"] : []),
+              ...(confirmation === "retried stop" ? ["thread/realtime/stop"] : []),
               "thread/realtime/start",
             ],
           );

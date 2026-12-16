@@ -865,6 +865,8 @@ export interface ProviderAdapterSessionRuntime {
     readonly importedNativeSession?: boolean;
     /** The run this load is for, when it continues a run a server restart cut off. */
     readonly restartContinuationRunId?: RunId;
+    /** Voice may start work as soon as the native thread is loaded. */
+    readonly forVoice?: boolean;
   }) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterError>;
   /**
    * Stops what a restart load keeps running for `runId`, once that run ended for good before
@@ -1009,8 +1011,13 @@ export interface ProviderAdapterSessionRuntime {
    * Providers with realtime voice (Codex) hold a voice conversation on the
    * thread. Interrupting the stream ends the conversation.
    */
+  readonly canImportVoiceTurn?: (
+    messageId: MessageId,
+    providerThreadId: ProviderThreadId,
+  ) => boolean;
   readonly startVoiceSession?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
+    readonly runtimePolicy: ProviderAdapterRuntimePolicy;
     readonly offerSdp: string;
   }) => Stream.Stream<ProviderVoiceSessionEvent, ProviderAdapterError>;
   readonly rollbackThread: (

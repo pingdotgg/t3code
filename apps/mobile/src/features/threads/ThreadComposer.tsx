@@ -146,6 +146,8 @@ import { perfProbe } from "../development/perf-probe-hooks";
 import { ComposerVoiceModeButton, ComposerVoiceStrip } from "../voice-mode/ComposerVoiceMode";
 import { useVoiceModePhase, useVoiceModeThreadLifecycle } from "../voice-mode/useVoiceMode";
 import { voiceMode, voiceModeSupported } from "../voice-mode/voiceMode";
+import { hasLiveVoiceSession } from "@t3tools/client-runtime/voice-mode";
+import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import {
   useThreadSettingsSheetPresentation,
   type NavigationWithFinishTransitioning,
@@ -491,6 +493,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       ?.supportsAudioInput === true;
   const composerLocked = props.interactionLocked === true || queuedEdit?.saving === true;
   const voiceTarget = { environmentId: props.environmentId, threadId: props.selectedThread.id };
+  const voiceThread = useQuietThreadStructure(
+    props.isDraft || !voiceModeSupported ? null : voiceTarget,
+  );
   const voicePhase = useVoiceModePhase(voiceTarget);
   useVoiceModeThreadLifecycle(voiceTarget);
   // Dictation and a voice conversation both need the microphone.
@@ -577,7 +582,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     (props.connectionState === "connected" &&
       props.canOperateThread &&
       !composerLocked &&
-      props.selectedThread.activeProviderThreadId !== null &&
+      hasLiveVoiceSession(voiceThread?.projection) &&
       !voiceInput.isGloballyBusy);
   const toggleVoiceConversation = () => voiceMode.toggle(voiceTarget);
   const voicePresentation = resolveVoiceComposerPresentation(

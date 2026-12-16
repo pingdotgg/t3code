@@ -232,6 +232,8 @@ type UsageLimitsPanel = ReturnType<typeof useUsageLimitsPanel>;
 type TimelineFollow = ReturnType<typeof useTimelineFollow>;
 
 interface ComposerSendInput {
+  readonly voiceSessionLive: boolean;
+  readonly canOperateThread: boolean;
   readonly workspaceMissing?: boolean;
   readonly environmentId: EnvironmentId;
   readonly routeThreadKey: string;
@@ -1007,20 +1009,25 @@ export function useComposerSend(input: ComposerSendInput) {
         : null;
     if (parsedSlashCommand === "voice") {
       const voiceTarget = scopeThreadRef(environmentId, activeThread.id);
+      const providerId = isLocalDraftThread
+        ? ctxSelectedModelSelection.instanceId
+        : activeThread.providerInstanceId;
       // Providers without voice receive "/voice" as a normal message.
       const voiceAvailability = resolveVoiceAvailability({
-        provider: providerInstanceEntries.find(
-          (entry) => entry.instanceId === activeThread.providerInstanceId,
-        )?.snapshot,
+        provider: providerInstanceEntries.find((entry) => entry.instanceId === providerId)
+          ?.snapshot,
         hasMessages: activeThread.latestUserMessageAt !== null,
-        hasSession: activeThread.activeProviderThreadId !== null,
+        hasSession: input.voiceSessionLive,
+        canOperateThread: input.canOperateThread,
       });
       // An active conversation always stops, even if the provider stopped offering voice.
       if (voiceAvailability.kind !== "unsupported" || voiceMode.isActiveFor(voiceTarget)) {
-        toggleThreadVoice(voiceTarget, voiceAvailability);
-        promptRef.current = "";
         clearComposerDraftContent(composerDraftTarget);
-        composerRef.current?.resetCursorState();
+        if (isCurrentRouteThread()) {
+          toggleThreadVoice(voiceTarget, voiceAvailability);
+          promptRef.current = "";
+          composerRef.current?.resetCursorState();
+        }
         return;
       }
     }

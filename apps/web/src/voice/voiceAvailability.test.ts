@@ -21,12 +21,19 @@ function thread(input: { readonly provider: ProviderInstanceId; readonly message
 describe("resolveThreadVoiceAvailability", () => {
   it("hides voice for providers that do not support it", () => {
     expect(
-      resolveThreadVoiceAvailability(thread({ provider: claude, messages: true }), providers),
+      resolveThreadVoiceAvailability(
+        thread({ provider: claude, messages: true }),
+        providers,
+        true,
+        true,
+      ),
     ).toEqual({ kind: "unsupported" });
   });
 
   it("explains that a new thread needs a first message", () => {
-    expect(resolveThreadVoiceAvailability(thread({ provider: codex }), providers)).toEqual({
+    expect(
+      resolveThreadVoiceAvailability(thread({ provider: codex }), providers, true, false),
+    ).toEqual({
       kind: "unavailable",
       reason: "Send a message before starting voice",
     });
@@ -34,10 +41,24 @@ describe("resolveThreadVoiceAvailability", () => {
 
   it("is ready once a Codex thread has run", () => {
     expect(
-      resolveThreadVoiceAvailability(thread({ provider: codex, messages: true }), providers),
+      resolveThreadVoiceAvailability(
+        thread({ provider: codex, messages: true }),
+        providers,
+        true,
+        true,
+      ),
     ).toEqual({ kind: "ready" });
     expect(
-      resolveThreadVoiceAvailability(thread({ provider: codex, messages: true }), providers, false),
+      resolveThreadVoiceAvailability(
+        thread({ provider: codex, messages: true }),
+        providers,
+        false,
+        true,
+      ),
     ).toEqual({ kind: "unavailable", reason: "This connection cannot operate threads" });
+  });
+  it("does not offer a released session even if the thread still has its provider ID", () => {
+    const saved = thread({ provider: codex, messages: true });
+    expect(resolveThreadVoiceAvailability(saved, providers, true, false).kind).toBe("unavailable");
   });
 });

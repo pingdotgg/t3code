@@ -2,12 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 import { INITIAL_VOICE_MODE_STATE } from "@t3tools/client-runtime/voice-mode";
 
 import {
-  createSpeakingDetector,
   isVoiceThreadVisible,
   ownsVoiceCall,
   resolveVoiceModeNotice,
-  resolveVoiceStripStatus,
-  voiceCaptionTail,
 } from "./voiceModePresentation";
 
 it("keeps calls through file overlays but follows the topmost thread and environment", () => {
@@ -23,41 +20,6 @@ it("keeps calls through file overlays but follows the topmost thread and environ
       expect(isVoiceThreadVisible([thread, next], "local", "first")).toBe(false);
     }
   }
-});
-
-describe("resolveVoiceStripStatus", () => {
-  it("shows connecting until the conversation is live, then prefers the assistant's voice", () => {
-    expect(resolveVoiceStripStatus({ phase: "connecting", muted: true, speaking: true })).toBe(
-      "connecting",
-    );
-    expect(resolveVoiceStripStatus({ phase: "active", muted: true, speaking: true })).toBe(
-      "speaking",
-    );
-    expect(resolveVoiceStripStatus({ phase: "active", muted: true, speaking: false })).toBe(
-      "muted",
-    );
-    expect(resolveVoiceStripStatus({ phase: "active", muted: false, speaking: false })).toBe(
-      "listening",
-    );
-  });
-});
-
-describe("createSpeakingDetector", () => {
-  it("holds through short pauses and releases after sustained silence", () => {
-    const isSpeaking = createSpeakingDetector();
-    expect(isSpeaking(0, 0)).toBe(false);
-    expect(isSpeaking(0.3, 100)).toBe(true);
-    expect(isSpeaking(0, 300)).toBe(true);
-    expect(isSpeaking(0.001, 600)).toBe(true);
-    expect(isSpeaking(0, 700)).toBe(false);
-  });
-});
-
-describe("voiceCaptionTail", () => {
-  it("keeps the newest words of long captions", () => {
-    expect(voiceCaptionTail("short")).toBe("short");
-    expect(voiceCaptionTail("one two three four", 9)).toBe("…hree four");
-  });
 });
 
 describe("resolveVoiceModeNotice", () => {

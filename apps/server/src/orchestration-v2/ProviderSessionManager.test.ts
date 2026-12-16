@@ -66,6 +66,7 @@ import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { layerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
+import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -844,6 +845,10 @@ function layerTest(input: {
       Layer.provide(
         Layer.mergeAll(
           layerRegistry.pipe(Layer.provideMerge(McpProviderSessions.layer)),
+          Layer.succeed(RuntimePolicy.RuntimePolicyV2, {
+            resolve: ({ thread }) =>
+              Effect.succeed({ ...runtimePolicy, runtimeMode: thread.runtimeMode }),
+          }),
           layerCommandOutputHub,
           layerConfiguredEventSink,
           IdAllocator.layer,

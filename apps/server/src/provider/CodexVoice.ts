@@ -8,7 +8,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type * as CodexClient from "effect-codex-app-server/client";
 import type * as CodexErrors from "effect-codex-app-server/errors";
@@ -93,6 +93,7 @@ interface ActiveVoice {
   /** Handoff message identities survive native retries until successful completion. */
   readonly expectedHandoffs: Set<string>;
   closed: boolean;
+  stopAccepted: boolean;
   stopped: boolean;
 }
 
@@ -109,6 +110,14 @@ export const makeCodexVoice = Effect.fn("makeCodexVoice")(function* (
 ) {
   const activeRef = yield* Ref.make<ActiveVoice | undefined>(undefined);
   const transition = yield* Semaphore.make(1);
+  const ownerClosed = yield* Deferred.make<void>();
+  const release = Deferred.succeed(ownerClosed, undefined).pipe(Effect.asVoid);
+  yield* Scope.addFinalizer(runtimeScope, release);
+  yield* client.awaitTermination.pipe(
+    Effect.catch(() => release),
+    Effect.forkIn(runtimeScope),
+  );
+  const sessionEnded = new CodexVoiceSessionError({ detail: "The Codex session ended." });
 
   const withActive = (
     threadId: string,
@@ -253,12 +262,23 @@ export const makeCodexVoice = Effect.fn("makeCodexVoice")(function* (
   const stop = Effect.fn("CodexVoice.stop")(function* (active: ActiveVoice) {
     if ((yield* Ref.get(activeRef)) !== active) return;
     active.closed = true;
-    if (!active.stopped) {
-      // A timed-out append may already be queued; stop confirmation is the replacement barrier.
-      yield* Effect.raceFirst(
-        client.raw.request("thread/realtime/stop", { threadId: active.providerThreadId }),
+    if (!active.stopped && !(yield* Deferred.isDone(ownerClosed))) {
+      // Stop only queues the close. A delayed close has no session ID to distinguish a successor.
+      const closed = Effect.raceFirst(
         Deferred.await(active.stopConfirmed),
-      ).pipe(
+        Deferred.await(ownerClosed),
+      );
+      const request = client.raw
+        .request("thread/realtime/stop", { threadId: active.providerThreadId })
+        .pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              active.stopAccepted = true;
+            }),
+          ),
+          Effect.andThen(closed),
+        );
+      yield* (active.stopAccepted ? closed : Effect.raceFirst(request, closed)).pipe(
         Effect.timeoutOrElse({
           duration: "10 seconds",
           orElse: () =>
@@ -269,7 +289,6 @@ export const makeCodexVoice = Effect.fn("makeCodexVoice")(function* (
             ),
         }),
       );
-      active.stopped = true;
     }
     yield* Ref.set(activeRef, undefined);
   });
@@ -278,12 +297,12 @@ export const makeCodexVoice = Effect.fn("makeCodexVoice")(function* (
    * Starts a voice conversation. The stream ends when Codex closes the
    * session; interrupting it (client unsubscribe or disconnect) stops it.
    */
-  const start = (
+  const start = <E = never>(
     input: CodexVoiceStartInput,
-    onAcquired: Effect.Effect<void> = Effect.void,
+    onAcquired: Effect.Effect<void, E> = Effect.void,
   ): Stream.Stream<
     ProviderVoiceSessionEvent,
-    CodexVoiceSessionError | CodexErrors.CodexAppServerError
+    CodexVoiceSessionError | CodexErrors.CodexAppServerError | E
   > =>
     Stream.unwrap(
       Effect.gen(function* () {
@@ -298,6 +317,7 @@ export const makeCodexVoice = Effect.fn("makeCodexVoice")(function* (
           delegatedTurns: new Map(),
           expectedHandoffs: new Set(),
           closed: false,
+          stopAccepted: false,
           stopped: false,
         };
         yield* Effect.addFinalizer(() =>
@@ -319,8 +339,10 @@ export const makeCodexVoice = Effect.fn("makeCodexVoice")(function* (
                   yield* finish(previous, { type: "closed", reason: "replaced" });
                 yield* restore(stop(previous));
               }
+              if (yield* Deferred.isDone(ownerClosed)) return yield* sessionEnded;
+              yield* restore(onAcquired);
+              if (yield* Deferred.isDone(ownerClosed)) return yield* sessionEnded;
               yield* Ref.set(activeRef, active);
-              yield* onAcquired;
               yield* restore(
                 client.raw.request("thread/realtime/start", {
                   threadId: input.providerThreadId,
@@ -337,6 +359,10 @@ export const makeCodexVoice = Effect.fn("makeCodexVoice")(function* (
         );
         return Stream.fromQueue(queue);
       }),
+    ).pipe(
+      Stream.interruptWhen(
+        Deferred.await(ownerClosed).pipe(Effect.andThen(Effect.fail(sessionEnded))),
+      ),
     );
 
   /** Registers the app message identity before its continuation is queued. */

@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProviderInstanceId, ProviderVoiceSettings } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { serverEnvironment } from "../../state/server";
@@ -29,10 +31,12 @@ export function CodexVoicePicker({
   onRuntimeVoiceChange: (voice: string) => Promise<boolean>;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const canManage = useAtomValue(
     serverEnvironment.providerVoiceSettings.permissionAtom(environmentId),
   );
-  const request = useAtomCommand(serverEnvironment.providerVoiceSettings);
+  const request = useAtomCommand(serverEnvironment.providerVoiceSettings, { reportFailure: false });
+  const [error, setError] = useState<string | null>(null);
   const [settings, setSettings] = useState<ProviderVoiceSettings | null>(null);
   const [pending, setPending] = useState(false);
   const [choice, setChoice] = useState<string | null>(null);
@@ -43,12 +47,17 @@ export function CodexVoicePicker({
   const run = (action: () => Promise<void>) => {
     if (pending || !canManage) return;
     setPending(true);
-    void action().finally(() => setPending(false));
+    setError(null);
+    void action()
+      .catch((cause: unknown) => {
+        setError(thrownErrorMessage(cause, m) ?? gt`An unexpected error occurred.`);
+      })
+      .finally(() => setPending(false));
   };
 
   const open = async () => {
     const result = await request({ environmentId, input: { instanceId } });
-    if (result._tag !== "Success") return;
+    if (result._tag !== "Success") throw squashAtomCommandFailure(result);
     setSettings(result.value);
     setChoice(result.value.source === "runtime" ? runtimeVoice : result.value.selected);
   };
@@ -56,7 +65,7 @@ export function CodexVoicePicker({
   const save = async () => {
     if (!settings || choice === null || choice === selected) return;
     if (settings.source === "runtime") {
-      if (!(await onRuntimeVoiceChange(choice))) return;
+      if (!(await onRuntimeVoiceChange(choice))) throw new Error(gt`An unexpected error occurred.`);
     } else {
       const result = await request({
         environmentId,
@@ -69,7 +78,7 @@ export function CodexVoicePicker({
           },
         },
       });
-      if (result._tag !== "Success") return;
+      if (result._tag !== "Success") throw squashAtomCommandFailure(result);
       setSettings(result.value);
     }
     setChoice(null);
@@ -80,9 +89,20 @@ export function CodexVoicePicker({
     <>
       <SettingsRow
         title={gt`Voice`}
+        description={
+          error && choice === null ? (
+            <span role="alert" className="text-destructive">
+              {error}
+            </span>
+          ) : undefined
+        }
         control={
           <Button variant="outline" size="sm" disabled={pending} onClick={() => run(open)}>
-            {pending && choice === null ? gt`Loading…` : (currentName ?? title)}
+            {pending && choice === null
+              ? gt`Loading…`
+              : error && choice === null
+                ? gt`Retry`
+                : (currentName ?? title)}
           </Button>
         }
       />
@@ -90,7 +110,10 @@ export function CodexVoicePicker({
         <Dialog
           open={choice !== null}
           onOpenChange={(show) => {
-            if (!show && !pending) setChoice(null);
+            if (!show && !pending) {
+              setChoice(null);
+              setError(null);
+            }
           }}
         >
           <DialogPopup>
@@ -124,16 +147,28 @@ export function CodexVoicePicker({
                 ))}
               </RadioGroup>
             </div>
+            {error ? (
+              <p role="alert" className="px-6 pb-3 text-sm text-destructive">
+                {error}
+              </p>
+            ) : null}
             <DialogFooter>
               <Button
                 variant="outline"
                 disabled={pending}
-                onClick={() => setChoice(null)}
+                onClick={() => {
+                  setChoice(null);
+                  setError(null);
+                }}
               >{gt`Cancel`}</Button>
-              <Button
-                disabled={pending || choice === selected}
-                onClick={() => run(save)}
-              >{gt`Save`}</Button>
+              {error ? (
+                <Button disabled={pending} onClick={() => run(open)}>{gt`Reload`}</Button>
+              ) : (
+                <Button
+                  disabled={pending || choice === selected}
+                  onClick={() => run(save)}
+                >{gt`Save`}</Button>
+              )}
             </DialogFooter>
           </DialogPopup>
         </Dialog>

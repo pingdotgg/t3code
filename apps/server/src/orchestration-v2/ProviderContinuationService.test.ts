@@ -28,6 +28,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as EventSink from "./EventSink.ts";
+import * as EffectWorker from "./EffectWorker.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -107,6 +108,71 @@ const makeGuard = Effect.fnUntraced(function* () {
 });
 
 describe("ProviderContinuationService", () => {
+  it.effect(
+    "never prompts a different provider with work already completed in a voice call",
+    () => {
+      let opened = false;
+      const other = {
+        ...idleAdapter,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        openSession: () =>
+          Effect.sync(() => {
+            opened = true;
+          }).pipe(Effect.andThen(Effect.die("Unexpected attempt to rerun completed work"))),
+      };
+      return Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create-switch"),
+          threadId,
+          projectId,
+          title: "Switched provider",
+          modelSelection: { instanceId: other.instanceId, model: "other" },
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const committed = yield* awaitEvent(
+          (event) => event.type === "message.updated" && event.threadId === threadId,
+        );
+        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+        yield* requests.offer({
+          threadId,
+          providerThreadId,
+          driver,
+          detail: "already done",
+          delivery: "adapter_buffered",
+          origin: "voice",
+          messageId: MessageId.make("voice-completed:native:done"),
+        });
+        yield* Fiber.join(committed);
+        yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+        const result = yield* orchestrator.getThreadProjection(threadId);
+        assert.isFalse(opened);
+        assert.equal(result.runs[0]?.status, "failed");
+        assert.isTrue(
+          result.turnItems.some(
+            (item) => item.type === "error" && item.failure.code === "voice_import_unavailable",
+          ),
+        );
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "voice-provider-switch" },
+            ProviderAdapterRegistry.layerFromAdapters([idleAdapter, other]),
+            { runEffectWorker: false },
+          ),
+        ),
+        Effect.scoped,
+      );
+    },
+  );
+
   it.effect.each(["message_text", "adapter_buffered"] as const)(
     "dispatches a %s voice request as the user's own message",
     (delivery) =>

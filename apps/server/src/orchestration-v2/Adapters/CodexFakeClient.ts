@@ -481,6 +481,12 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
           };
         });
       }
+      case "thread/realtime/stop":
+        return controller
+          .emitNotification("thread/realtime/closed", {
+            threadId: stringField(params, "threadId", ""),
+          })
+          .pipe(Effect.as({}));
       case "turn/interrupt": {
         const threadId = stringField(
           params,

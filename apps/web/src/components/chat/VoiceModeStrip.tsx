@@ -164,11 +164,11 @@ export const VoiceModeStrip = memo(function VoiceModeStrip({
               // oxlint-disable-next-line react/no-array-index-key
               key={index}
               className={cn(
-                "line-clamp-2 min-w-0 break-words",
+                "flex max-h-[2lh] min-w-0 items-end overflow-hidden",
                 caption.role === "user" ? "text-muted-foreground italic" : "text-foreground",
               )}
             >
-              {caption.text}
+              <span className="min-w-0 wrap-anywhere">{caption.text}</span>
             </p>
           ))}
         </ComposerBanner.Body>

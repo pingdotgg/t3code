@@ -98,6 +98,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
+import * as RuntimePolicy from "./RuntimePolicy.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
@@ -513,6 +514,7 @@ export const layerWithOptions = (
   | ProviderAdapterRegistry.ProviderAdapterRegistryV2
   | ProviderInstallationGate.ProviderInstallationGate
   | ThreadCommandExecutor.ThreadCommandExecutor
+  | RuntimePolicy.RuntimePolicyV2
   | ThreadViewers.ThreadViewers
 > =>
   Layer.effect(
@@ -563,6 +565,7 @@ export const layerWithOptions = (
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
+      const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
       const agentScope = yield* AgentScope;
       const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
       const hasListeningAgentServerFor = (threadIds: ReadonlySet<ThreadId>) =>
@@ -3668,12 +3671,20 @@ export const layerWithOptions = (
                 () =>
                   markIdle(providerSessionId, providerThread.id, voiceOrdinal).pipe(Effect.ignore),
               );
+              const policy = yield* runtimePolicy.resolve({
+                thread: projection.thread,
+                modelSelection: projection.thread.modelSelection,
+              });
               const loadedThread = yield* runtime.resumeThread({
                 providerThread,
                 threadId: input.threadId,
+                modelSelection: projection.thread.modelSelection,
+                runtimePolicy: policy,
+                forVoice: true,
               });
               return runtime.startVoiceSession({
                 providerThread: loadedThread,
+                runtimePolicy: policy,
                 offerSdp: input.offerSdp,
               });
             }),

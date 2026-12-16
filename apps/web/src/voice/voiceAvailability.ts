@@ -24,9 +24,11 @@ export function resolveVoiceAvailability(input: {
   }
   // The server hands voice requests to the thread's bound provider session,
   // which only exists once a turn has been sent.
-  if (!input.hasMessages || !input.hasSession) {
+  if (!input.hasMessages) {
     return { kind: "unavailable", reason: "Send a message before starting voice" };
   }
+  if (!input.hasSession)
+    return { kind: "unavailable", reason: "Send a message to reconnect before starting voice" };
   return { kind: "ready" };
 }
 
@@ -34,19 +36,19 @@ export function resolveVoiceAvailability(input: {
 export interface VoiceThread {
   readonly providerInstanceId: ProviderInstanceId;
   readonly latestUserMessageAt: string | null;
-  readonly activeProviderThreadId: string | null;
 }
 
 /** Voice follows the provider instance that owns the thread. */
 export function resolveThreadVoiceAvailability(
   thread: VoiceThread,
   providers: ReadonlyArray<ServerProvider>,
-  canOperateThread = true,
+  canOperateThread: boolean,
+  hasSession: boolean,
 ): VoiceAvailability {
   return resolveVoiceAvailability({
     provider: providers.find((provider) => provider.instanceId === thread.providerInstanceId),
     hasMessages: thread.latestUserMessageAt !== null,
-    hasSession: thread.activeProviderThreadId !== null,
+    hasSession,
     canOperateThread,
   });
 }

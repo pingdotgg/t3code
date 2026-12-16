@@ -2870,7 +2870,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           MessageId,
           {
             readonly handoff: CapturedVoiceHandoff;
-            readonly turn: CodexSchema.V2TurnCompletedNotification["turn"];
+            readonly turn: Pick<
+              CodexSchema.V2TurnCompletedNotification["turn"],
+              "id" | "startedAt" | "completedAt"
+            >;
             claimed: boolean;
           }
         >();
@@ -2900,8 +2903,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   (entry) =>
                     typeof threadId === "string" &&
                     entry.nativeThreadIds.has(threadId) &&
-                    (ownedTurn === undefined ||
-                      ownedTurn.projectionRunId === entry.adoptionRunId) &&
+                    (ownedTurn === undefined || ownedTurn.input.runId === entry.adoptionRunId) &&
                     (threadId !== entry.providerThread.nativeThreadRef?.nativeId ||
                       turnId === entry.nativeTurnId),
                 );
@@ -2915,7 +2917,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     ).item;
                     if (item.type === "userMessage" && item.id === pending.delegationItemId)
                       return [true, current] as const;
-                    if (item.type === "subAgentActivity" && item.kind === "started") {
+                    if (
+                      item.type === "subAgentActivity" &&
+                      (item.kind === "started" || item.kind === "interacted")
+                    ) {
                       pending.nativeThreadIds.add(item.agentThreadId);
                     }
                     if (item.type === "collabAgentToolCall" && item.tool === "spawnAgent") {
@@ -8901,9 +8906,21 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 if (completedVoiceHandoffs.has(messageId)) return;
                 completedVoiceHandoffs.set(messageId, {
                   handoff: voiceResubmit,
-                  turn: payload.turn,
+                  turn: {
+                    id: payload.turn.id,
+                    startedAt: payload.turn.startedAt ?? null,
+                    completedAt: payload.turn.completedAt ?? null,
+                  },
                   claimed: false,
                 });
+                const clear = () =>
+                  Ref.update(voiceResubmits, (current) => {
+                    if (completedVoiceHandoffs.get(messageId)?.claimed !== false) return current;
+                    completedVoiceHandoffs.delete(messageId);
+                    const next = new Map(current);
+                    next.delete(voiceResubmit.nativeTurnId);
+                    return next;
+                  });
                 yield* continuationRequests.offer({
                   messageId,
                   threadId: voiceResubmit.providerThread.appThreadId ?? input.threadId,
@@ -8912,6 +8929,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   detail: voiceResubmit.text,
                   delivery: "adapter_buffered",
                   origin: "voice",
+                  clearIfCurrent: clear,
+                  onRunEndedWithoutStarting: clear,
                 });
                 return;
               }
@@ -10035,7 +10054,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     ? {}
                     : { runtimePolicy: threadInput.runtimePolicy }),
                 }),
-                ...(threadInput.restartContinuationRunId === undefined ||
+                ...((threadInput.restartContinuationRunId === undefined && !threadInput.forVoice) ||
                 threadInput.runtimePolicy === undefined
                   ? {}
                   : yield* codexLoadPermissions(threadInput.runtimePolicy)),
@@ -10196,13 +10215,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       detail: "The completed voice turn belongs to another provider thread.",
                     });
                   }
+                  yield* rejectIfRetired;
                   if (completedVoice.claimed) {
                     return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                       driver: CODEX_PROVIDER,
                       detail: "The completed voice turn has already been claimed for import.",
                     });
                   }
-                  yield* rejectIfRetired;
                   completedVoice.claimed = true;
                   completedVoice.handoff.adoptionRunId = turnInput.runId;
                   const context = yield* registerRootTurn({
@@ -10228,6 +10247,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     status: "completed",
                     completedAt: codexTimestamp(completedVoice.turn.completedAt),
                   });
+                  // The voice-completed: prefix still prevents duplicate execution without retaining history.
+                  completedVoiceHandoffs.delete(turnInput.message.messageId);
                 }).pipe(
                   Effect.uninterruptible,
                   Effect.mapError(
@@ -11092,12 +11113,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ),
               ),
           ),
+          canImportVoiceTurn: (messageId, providerThreadId) => {
+            const pending = completedVoiceHandoffs.get(messageId);
+            return pending?.handoff.providerThread.id === providerThreadId && !pending.claimed;
+          },
           startVoiceSession: (voiceInput) => {
             const owner = Symbol("voice-session");
             return Stream.unwrap(
               Effect.gen(function* () {
                 const nativeThreadId = yield* getNativeThreadId(voiceInput.providerThread);
                 yield* ensureInitialized;
+                const permissions = yield* codexTurnPermissions(voiceInput.runtimePolicy);
+                if (!permissions.approvalPolicy || !permissions.sandboxPolicy)
+                  return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: CODEX_PROVIDER,
+                    detail: "Voice requires an explicit approval and sandbox policy.",
+                  });
                 return voice.start(
                   {
                     providerThreadId: nativeThreadId,
@@ -11107,6 +11138,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       : {}),
                   },
                   Effect.gen(function* () {
+                    // The generated settings codec only sends serviceTier. Native voice turns inherit thread permissions.
+                    yield* client.raw
+                      .request("thread/settings/update", {
+                        threadId: nativeThreadId,
+                        ...permissions,
+                      })
+                      .pipe(withAppServerDeadline("thread/settings/update"));
                     yield* Ref.set(voiceSession, owner);
                     yield* Ref.set(voiceProviderThread, voiceInput.providerThread);
                   }),

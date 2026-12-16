@@ -1182,6 +1182,29 @@ export const layer: Layer.Layer<
           });
         },
       );
+      // A queued voice import may now target another provider. Its text must never become a new prompt.
+      const voiceImport = providerMessage.id.startsWith("voice-completed:");
+      if (voiceImport) {
+        const owner = Option.getOrUndefined(
+          yield* providerSessions.get(providerThread.providerSessionId),
+        );
+        if (
+          providerMessage.id !== message.id ||
+          owner?.instanceId !== run.providerInstanceId ||
+          !owner.canImportVoiceTurn?.(message.id, providerThread.id)
+        ) {
+          yield* settleStartFailure({
+            signal: "voice-import-unavailable",
+            title: "Completed voice request could not be imported",
+            code: "voice_import_unavailable",
+            error: new ProviderAdapter.ProviderAdapterProtocolError({
+              driver: providerThread.driver,
+              detail: "The original voice session is unavailable. The work was not run again.",
+            }),
+          });
+          return;
+        }
+      }
       if (
         expandAssistantCitationsForProvider(providerMessage.text).length >
         PROVIDER_SEND_TURN_MAX_INPUT_CHARS
@@ -1208,6 +1231,7 @@ export const layer: Layer.Layer<
         return;
       }
       if (
+        !voiceImport &&
         providerMessage.attachments.length === 0 &&
         providerMessage.text.trimStart().startsWith("/")
       ) {

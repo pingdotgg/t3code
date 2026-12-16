@@ -1,4 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
+import * as Cause from "effect/Cause";
 import {
   DEFAULT_UNIFIED_SETTINGS,
   EnvironmentId,
@@ -365,7 +366,10 @@ describe("EnvironmentProviderSettings routing", () => {
         { voice: "glimmer", name: "Sol" },
       ],
     };
-    state.voiceSettings.mockReset().mockResolvedValue(AsyncResult.success(settings));
+    state.voiceSettings
+      .mockReset()
+      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Account offline"))))
+      .mockResolvedValue(AsyncResult.success(settings));
     state.settings = {
       ...DEFAULT_UNIFIED_SETTINGS,
       providerInstances: {
@@ -385,12 +389,23 @@ describe("EnvironmentProviderSettings routing", () => {
     ]);
     await using _screen = await render(panel({ targetInstanceId: codexId }));
     await userEvent.click(page.getByRole("button", { name: "Choose voice" }));
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Account offline");
+    await userEvent.click(page.getByRole("button", { name: "Retry", exact: true }));
     await expect.element(page.getByRole("radio", { name: "Aube" })).toBeChecked();
     await userEvent.click(page.getByRole("radio", { name: "Sol" }));
-    expect(state.voiceSettings).toHaveBeenCalledExactlyOnceWith({
+    expect(state.voiceSettings).toHaveBeenCalledTimes(2);
+    expect(state.voiceSettings).toHaveBeenLastCalledWith({
       environmentId,
       input: { instanceId: codexId },
     });
+    state.voiceSettings.mockResolvedValueOnce(
+      AsyncResult.failure(Cause.fail(new Error("Account changed"))),
+    );
+    await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Account changed");
+    await userEvent.click(page.getByRole("button", { name: "Reload", exact: true }));
+    await expect.element(page.getByRole("radio", { name: "Aube" })).toBeChecked();
+    await userEvent.click(page.getByRole("radio", { name: "Sol" }));
     state.voiceSettings.mockResolvedValueOnce(
       AsyncResult.success({ ...settings, selected: "glimmer" }),
     );
