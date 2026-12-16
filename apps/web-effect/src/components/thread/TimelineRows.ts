@@ -140,6 +140,8 @@ export function renderMinimap(
     readonly gutter: MinimapGutterBand;
     /** Whether the wave follows system audio (desktop only, Settings → Appearance). */
     readonly syncAudio: boolean;
+    /** A hidden kept thread keeps its rail but runs no wave. */
+    readonly onScreen: boolean;
   },
 ) {
   const turns = minimapTurns(rows);
@@ -243,6 +245,7 @@ export function renderMinimap(
             .children(
               step("previous", previous),
               persistent &&
+                state.onScreen &&
                 h.span
                   // A new wave for a new mode: the system audio stream starts and stops with it.
                   .key(state.syncAudio ? "synced-wave" : "wave")

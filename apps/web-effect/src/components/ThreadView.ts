@@ -4469,6 +4469,7 @@ const ThreadViewBase = Html.component({
                 currentRowId: minimapTurnAt(snapshot.rows, model.firstVisibleRowId),
                 gutter: model.minimapGutter,
                 syncAudio: isElectron && h.reads.minimapSystemAudio,
+                onScreen: !hidden,
               }),
 
             // Mounted only while this thread is on screen so hidden kept threads don't retain
