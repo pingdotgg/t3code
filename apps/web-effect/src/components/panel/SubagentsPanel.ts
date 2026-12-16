@@ -3,6 +3,7 @@ import {
   summarizeSubagentStatuses,
 } from "@t3tools/client-runtime/state/subagent-display";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -448,6 +449,7 @@ export const SubagentsPanelNoDeps = Html.component({
               .children(
                 h.span
                   .class("min-w-0 truncate text-sm font-medium text-foreground")
+                  .attr("dir", textDirection(options.title))
                   .children(options.title),
                 ...(options.titleBadge ?? []),
                 h.span
