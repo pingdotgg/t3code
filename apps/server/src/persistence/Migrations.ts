@@ -410,6 +410,13 @@ export const checkDatabaseFile = Effect.fn("checkDatabaseFile")(function* (
   );
 });
 
+// Fork tables take no migration id, so a database already at the build's head still needs this.
+export const ensureForkSchema = Effect.gen(function* () {
+  yield* ensurePipelineSchema;
+  yield* ensureMultiRepoSchema;
+  yield* ensureLinearAgentSchema;
+});
+
 const run = Migrator.make({});
 
 export interface RunMigrationsOptions {
@@ -457,11 +464,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   }).pipe(
     Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),
   );
-  if (toMigrationInclusive === undefined) {
-    yield* ensurePipelineSchema;
-    yield* ensureMultiRepoSchema;
-    yield* ensureLinearAgentSchema;
-  }
+  if (toMigrationInclusive === undefined) yield* ensureForkSchema;
   const migrations = executedMigrations.map(([id, name]) => `${id}_${name}`);
   yield* migrations.length === 0
     ? Effect.logDebug("Database schema is current")

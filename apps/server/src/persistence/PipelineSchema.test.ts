@@ -1,9 +1,17 @@
+// oxlint-disable effecttsgo/node-builtin-import -- makes a temp database dir synchronously
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { migrationManifest, runMigrations } from "./Migrations.ts";
+import * as SqlitePersistence from "./Sqlite.ts";
 
 describe("Pipeline schema", () => {
   it.effect("creates the pipeline tables on every start without recording a migration id", () =>
@@ -96,4 +104,32 @@ describe("Pipeline schema", () => {
       assert.deepStrictEqual(runs, [{ revisions_json: "[]" }]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
+
+  it.effect("a server start adds a fork table to a database already at the migration head", () => {
+    const dbPath = NodePath.join(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "j4-fork-schema-")),
+      "state.sqlite",
+    );
+    const open = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
+      effect.pipe(
+        Effect.provide(
+          SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
+        ),
+      );
+    return Effect.gen(function* () {
+      yield* open(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`DROP TABLE linear_agent_installs`;
+        }),
+      );
+      const rows = yield* open(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          return yield* sql`SELECT * FROM linear_agent_installs`;
+        }),
+      );
+      assert.deepStrictEqual(rows, []);
+    });
+  });
 });
