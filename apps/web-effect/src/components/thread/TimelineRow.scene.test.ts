@@ -1055,10 +1055,14 @@ describe("TimelineRow", () => {
         // lucide's CircleAlert in place of the tool's glyph.
         .expect(Locator.and(Locator.tag("circle"), Locator.attr("r", "10")))
         .toHaveCount(1)
+        // The glyph keeps the failure's colour; the heading takes the readable foreground.
         .expect(Locator.className("text-destructive"))
-        .toHaveCount(2)
+        .toHaveCount(1)
         .expect(
-          Locator.and(Locator.className("font-medium"), Locator.className("text-destructive")),
+          Locator.and(
+            Locator.className("font-medium"),
+            Locator.className("text-destructive-foreground"),
+          ),
         )
         .toHaveCount(1)
         // No faint X: the alert glyph takes the failure's colour.

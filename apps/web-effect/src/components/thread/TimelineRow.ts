@@ -2637,7 +2637,7 @@ function renderEntry(
       wrapsFileName ? "whitespace-pre-wrap wrap-anywhere" : "truncate",
       // apps/web's headingClass.
       entry.destructive === true
-        ? "font-medium text-destructive"
+        ? "font-medium text-destructive-foreground"
         : entry.toolLike === false
           ? "text-foreground/80"
           : "text-secondary-label",
@@ -3508,7 +3508,7 @@ function renderApproval(
                   }),
               )
         : h.p
-            .class("text-warning")
+            .class("text-warning-foreground")
             .children(m(msg("Provider process is gone. Interrupt or restart the run to respond."))),
     );
 }
@@ -3592,12 +3592,12 @@ function subagentLink(
                 .class("max-w-1/3 truncate text-muted-foreground")
                 .children(m(msg`on ${{ environment: member.remoteLabel }}`)),
             attention !== null
-              ? h.span.class("shrink-0 text-xs text-warning").children(attention)
+              ? h.span.class("shrink-0 text-xs text-warning-foreground").children(attention)
               : detail !== null &&
                   detail !== member.title &&
                   detail !== statusLabel &&
                   h.span
-                    .class("min-w-0 flex-1 truncate", failed ? "text-destructive" : "")
+                    .class("min-w-0 flex-1 truncate", failed ? "text-destructive-foreground" : "")
                     .children(detail),
           ),
       ),
@@ -4245,7 +4245,7 @@ function renderProviderError(
           h.span
             .class(
               "min-w-0 flex-1 truncate",
-              warning ? "font-medium text-warning" : "text-foreground/80",
+              warning ? "font-medium text-warning-foreground" : "text-foreground/80",
             )
             .attr("title", m(row.message))
             .children(m(row.message)),
@@ -4281,7 +4281,7 @@ function renderProviderError(
           h.span
             .class(
               "min-w-0 flex-1 pt-0.5 text-sm font-medium wrap-anywhere",
-              row.usageLimit ? "text-warning" : "text-destructive",
+              row.usageLimit ? "text-warning-foreground" : "text-destructive-foreground",
             )
             .children(label),
           h.span.class("pt-0.5").children(rowTimestamp(h, m, row.createdAt, props, locale, true)),
