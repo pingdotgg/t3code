@@ -49,6 +49,7 @@ interface Props {
   deviceToolbarVisible: boolean;
   onToggleDeviceToolbar: () => void;
   poppedOut: boolean;
+  onWatchVideo?: (() => void) | undefined;
   onToggleWindow: () => void;
   profileName: string | undefined;
   findShortcutLabel?: string | null;
@@ -85,6 +86,7 @@ export function PreviewMoreMenu({
   deviceToolbarVisible,
   onToggleDeviceToolbar,
   poppedOut,
+  onWatchVideo,
   onToggleWindow,
   profileName,
   findShortcutLabel,
@@ -115,6 +117,7 @@ export function PreviewMoreMenu({
         <MenuItem onClick={onToggleWindow} disabled={!poppedOut && disabled}>
           {poppedOut ? gt`Close separate preview window` : gt`Open separate preview window`}
         </MenuItem>
+        {onWatchVideo ? <MenuItem onClick={onWatchVideo}>{gt`Picture in picture`}</MenuItem> : null}
         {move ? <MenuItem onClick={move.onMove}>{move.label}</MenuItem> : null}
         <MenuItem onClick={onToggleDeviceToolbar} disabled={disabled}>
           {deviceToolbarVisible ? gt`Hide device toolbar` : gt`Show device toolbar`}

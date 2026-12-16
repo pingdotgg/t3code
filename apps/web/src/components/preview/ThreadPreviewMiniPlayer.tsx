@@ -115,7 +115,7 @@ function BrowserMiniPlayer({
   const threadRef = previewMiniPlayerSourceThreadRef(hostRef, miniPlayer.source);
   const foreign = threadRef !== hostRef;
   const httpBaseUrl = useEnvironmentHttpBaseUrl(threadRef.environmentId);
-  const { serverEpoch, snapshot, desktopOverlay, serverTab, sourceSize } =
+  const { serverEpoch, snapshot, desktopOverlay, serverTab, sourceSize, popout } =
     useBrowserMiniPlayerSource(threadRef, tabId);
   const runtimeTabId = previewRuntimeTabId(threadRef, serverEpoch, tabId);
   const recordingTabIds = useActiveBrowserRecordingTabIds();
@@ -154,20 +154,38 @@ function BrowserMiniPlayer({
             <Button
               variant="ghost"
               size="icon-xs"
-              aria-label={gt`Pop preview into separate window`}
-              disabled={!serverTab && !desktopOverlay?.hasWebContents}
+              aria-label={
+                popout ? gt`Close separate preview window` : gt`Pop preview into separate window`
+              }
+              disabled={!popout && !serverTab && !desktopOverlay?.hasWebContents}
               onPointerDown={(event) => event.stopPropagation()}
-              onClick={openPopout}
+              onClick={popout?.close ?? openPopout}
             />
           }
-          label={gt`Pop into separate window`}
+          label={popout ? gt`Close separate preview window` : gt`Pop into separate window`}
         >
           <PictureInPicture2 />
         </SharedTooltipTrigger>
       }
     >
       {(frame) =>
-        serverTab ? (
+        popout ? (
+          <button
+            type="button"
+            className="pointer-events-auto absolute inset-0 overflow-hidden rounded-[inherit]"
+            style={{ zIndex: PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX }}
+            onClick={popout.reveal}
+          >
+            <span className="sr-only">
+              <T>Show window</T>
+            </span>
+            <canvas
+              ref={popout.mirror.attach}
+              className="size-full object-contain"
+              data-preview-mirror
+            />
+          </button>
+        ) : serverTab ? (
           <div
             className="pointer-events-auto absolute inset-0 overflow-hidden rounded-[inherit]"
             style={{ zIndex: PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX }}

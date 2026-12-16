@@ -304,9 +304,9 @@ const pictureInPictureInput = DesktopIpc.makeIpcMethod({
     input: DesktopPreviewPopoutInput,
     annotationSessionId: Schema.optional(Schema.String),
   }),
-  result: Schema.Void,
+  result: Schema.Union([Schema.Boolean, Schema.Void]),
   handler: Effect.fnUntraced(function* ({ tabId, input, annotationSessionId }) {
-    yield* (yield* PreviewManager.PreviewManager).pictureInPictureInput(
+    return yield* (yield* PreviewManager.PreviewManager).pictureInPictureInput(
       tabId,
       input,
       annotationSessionId,

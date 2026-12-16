@@ -53,6 +53,7 @@ import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/prev
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { observeResize } from "~/lib/observeResize";
 
+import type { BrowserPopout } from "./browserPopoutStore";
 import { createDesktopPopoutStream } from "./desktopPopoutStream";
 
 function createBrowserStream(
@@ -209,6 +210,7 @@ export function ServerBrowserSurface(props: {
   readonly tabId: string;
   readonly visible: boolean;
   readonly desktopTabId?: string | undefined;
+  readonly popout?: BrowserPopout | undefined;
   readonly onAnnotationInput?: ((input: DesktopPreviewPopoutInput) => void) | undefined;
   readonly followSize?: boolean;
   readonly controlPosition?: "top" | "bottom";
@@ -227,6 +229,7 @@ export function ServerBrowserSurface(props: {
     tabId,
     visible,
     desktopTabId,
+    popout,
     onAnnotationInput,
     followSize = true,
     controlPosition = "top",
@@ -289,6 +292,11 @@ export function ServerBrowserSurface(props: {
       return () => doc.removeEventListener("visibilitychange", listener);
     },
     () => view.document.hidden,
+    getServerDocumentHidden,
+  );
+  const mirrorVisible = useSyncExternalStore(
+    (listener) => popout?.mirror.subscribe(listener) ?? (() => {}),
+    () => popout?.mirror.visible() ?? false,
     getServerDocumentHidden,
   );
   const access = usePreviewStreamAccess(desktopTabId ? null : environmentId, {
@@ -569,9 +577,10 @@ export function ServerBrowserSurface(props: {
       !canvas
     )
       return;
-    const paused = view.document.hidden;
+    const paused = view.document.hidden && !popout?.mirror.visible();
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
     const painter = createPreviewFramePainter(canvas, () => {
+      popout?.mirror.paint(canvas);
       if (hasFrameRef.current) return;
       hasFrameRef.current = true;
       syncNoFrameTimer(true);
@@ -656,7 +665,7 @@ export function ServerBrowserSurface(props: {
         onConnectedChange: (connected) => {
           connectedRef.current = connected;
           if (connected) {
-            syncNoFrameTimer(view.document.hidden);
+            syncNoFrameTimer(view.document.hidden && !popout?.mirror.visible());
             return;
           }
           syncNoFrameTimer(true);
@@ -705,6 +714,7 @@ export function ServerBrowserSurface(props: {
     environmentId,
     followSize,
     hostSetup,
+    popout,
     releaseHeldInput,
     tabId,
     threadId,
@@ -719,9 +729,10 @@ export function ServerBrowserSurface(props: {
       releaseHeldInput();
       clearInput();
     }
-    clientRef.current?.setPaused(documentHidden);
-    syncNoFrameTimer(documentHidden);
-  }, [clearInput, documentHidden, releaseHeldInput]);
+    const paused = documentHidden && !mirrorVisible;
+    clientRef.current?.setPaused(paused);
+    syncNoFrameTimer(paused);
+  }, [clearInput, documentHidden, mirrorVisible, releaseHeldInput]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers a non-passive wheel listener on the canvas so it can stop the panel scrolling
   useEffect(() => {

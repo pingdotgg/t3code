@@ -251,3 +251,45 @@ export function normalizePreviewUrl(rawUrl: string): string {
   }
   return parsed.href;
 }
+
+// Linux/headless Chromium needs commands for Cmd editing shortcuts and Ctrl copy/cut.
+export const previewEditingCommand = (key: string, modifiers: number) => {
+  const modifier = modifiers & 0b0111;
+  if (modifier !== 2 && modifier !== 4) return null;
+  const lower = key.toLowerCase();
+  const command =
+    lower === "c"
+      ? "copy"
+      : lower === "x"
+        ? "cut"
+        : modifier !== 4
+          ? null
+          : lower === "a"
+            ? "selectAll"
+            : lower === "z"
+              ? modifiers & 8
+                ? "redo"
+                : "undo"
+              : null;
+  return command ? { commands: [command] } : null;
+};
+
+const EDITABLE_AT_POINT_SCRIPT = `(x, y) => {
+  let element = document.elementFromPoint(x, y);
+  while (element && element.shadowRoot) {
+    const inner = element.shadowRoot.elementFromPoint(x, y);
+    if (!inner || inner === element) break;
+    element = inner;
+  }
+  if (element && element.tagName === "LABEL" && element.control) element = element.control;
+  if (!element) return false;
+  if (element.tagName === "IFRAME" || element.tagName === "FRAME") return true;
+  if (element.isContentEditable) return true;
+  if (element.tagName === "TEXTAREA") return !element.disabled && !element.readOnly;
+  if (element.tagName !== "INPUT") return false;
+  const nonText = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
+  return !nonText.includes(element.type) && !element.disabled && !element.readOnly;
+}`;
+
+export const previewEditableAtPoint = (x: number, y: number) =>
+  `(${EDITABLE_AT_POINT_SCRIPT})(${x}, ${y})`;

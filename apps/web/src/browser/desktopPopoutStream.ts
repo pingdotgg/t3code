@@ -17,6 +17,7 @@ export function createDesktopPopoutStream(
   let stopped = false;
   let paused = true;
   let controlling = true;
+  let probe = 0;
   const publishControl = () =>
     events.onControl?.({
       canOperate: true,
@@ -36,6 +37,7 @@ export function createDesktopPopoutStream(
   const setPaused = (next: boolean) => {
     if (paused === next) return;
     paused = next;
+    probe++;
     if (paused) {
       void stream.close(tabId).catch(() => undefined);
       if (!stopped) events.onConnectedChange(false);
@@ -53,11 +55,24 @@ export function createDesktopPopoutStream(
       if (stopped || paused) return false;
       if (input.type === "takeControl" || input.type === "releaseControl") {
         controlling = input.type === "takeControl";
+        probe++;
         publishControl();
         return true;
       }
       if (!controlling) return false;
       switch (input.type) {
+        case "probe": {
+          const request = ++probe;
+          void stream.input(tabId, input).then(
+            (editable) => {
+              if (request === probe && typeof editable === "boolean") {
+                events.onProbe?.({ x: input.x, y: input.y, editable });
+              }
+            },
+            () => undefined,
+          );
+          return true;
+        }
         case "history":
           void (input.delta < 0 ? bridge.goBack(tabId) : bridge.goForward(tabId)).catch(failed);
           return true;

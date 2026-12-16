@@ -754,6 +754,7 @@ export interface DesktopPreviewPopoutFrame {
 }
 
 export const DesktopPreviewPopoutInput = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("probe"), x: Schema.Finite, y: Schema.Finite }),
   Schema.Struct({
     type: Schema.Literal("mouse"),
     action: Schema.Literals(["move", "down", "up"]),
@@ -1190,6 +1191,11 @@ export interface DesktopBridge {
    */
   allowThreadPopout: (name: string) => Promise<void>;
   revealThreadPopout: (name: string) => Promise<void>;
+  fitBrowserPopout: (
+    name: string,
+    aspectRatio: number | null,
+    toolbarHeight: number,
+  ) => Promise<void>;
   /**
    * The OS locale as a BCP-47 tag, which the renderer cannot read for itself:
    * the packaged app ships only the `en-US` Chromium locale pak, so
@@ -1487,7 +1493,7 @@ export interface DesktopPreviewBridge {
       tabId: string,
       input: DesktopPreviewPopoutInput,
       annotationSessionId?: string,
-    ) => Promise<void>;
+    ) => Promise<boolean | void>;
     open: (tabId: string) => Promise<void>;
     close: (tabId: string) => Promise<void>;
   };

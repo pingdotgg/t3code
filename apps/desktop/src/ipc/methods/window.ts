@@ -640,6 +640,23 @@ export const allowThreadPopout = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const fitBrowserPopout = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.FIT_BROWSER_POPOUT_CHANNEL,
+  payload: Schema.Struct({
+    name: Schema.String,
+    aspectRatio: Schema.NullOr(Schema.Finite.check(Schema.isGreaterThan(0))),
+    toolbarHeight: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+  }),
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.fitBrowserPopout")(function* ({
+    name,
+    aspectRatio,
+    toolbarHeight,
+  }) {
+    yield* (yield* DesktopWindow.DesktopWindow).fitBrowserPopout(name, aspectRatio, toolbarHeight);
+  }),
+});
+
 export const revealThreadPopout = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.REVEAL_THREAD_POPOUT_CHANNEL,
   payload: Schema.String,

@@ -284,6 +284,7 @@ const makeTestPreviewWebContents = (
   return {
     id,
     mainFrame: { routingId: id },
+    focusedFrame: { routingId: id },
     hostWebContents,
     executeJavaScript: vi.fn(async () => ({ width: 1280, height: 720 })),
     isDestroyed: () => false,
@@ -2032,6 +2033,7 @@ describe("PreviewManager", () => {
           const capturePage = vi.fn(async () => makeStillImage());
           const host = { ...makeTestHostWebContents(), send };
           const contents = makeTestStillImageWebContents(capturePage, 42, host);
+          Object.assign(contents, { once: vi.fn(), openDevTools: vi.fn() });
           fromId.mockReturnValue(contents);
           const tabId = "tab_popout";
           const input = { type: "text", text: "typed in the pop-out" } as const;
@@ -2054,6 +2056,7 @@ describe("PreviewManager", () => {
               jpeg: expect.any(ArrayBuffer),
             }),
           );
+          yield* manager.openDevTools(tabId);
           yield* manager.pictureInPictureInput(tabId, input);
           expect(contents.debugger.sendCommand).toHaveBeenCalledWith("Input.insertText", {
             text: input.text,

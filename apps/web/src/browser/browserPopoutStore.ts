@@ -1,79 +1,211 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { create } from "zustand";
 
+import type { ComposerHandleRef } from "~/composerHandleContext";
 import { createPopoutContainer, preparePopoutDocument } from "~/threadPopoutStore";
 
-export interface BrowserPopout {
+interface BrowserPopoutSource {
   readonly key: string;
   readonly threadRef: ScopedThreadRef;
   readonly tabId: string;
   readonly floatHost: ScopedThreadRef;
+  readonly composer: ComposerHandleRef | null;
+}
+
+export interface BrowserPopout extends BrowserPopoutSource {
+  readonly name: string;
   readonly window: Window;
   readonly content: HTMLElement;
   readonly popups: HTMLElement;
   readonly close: () => void;
   readonly reveal: () => void;
+  readonly mirror: ReturnType<typeof createMirror>;
+  readonly watchVideo?: () => Promise<void>;
+}
+
+// Draw only when the interactive viewer paints. A second stream would compete for control.
+function createMirror() {
+  let frame: HTMLCanvasElement | null = null;
+  let stopVideo: (() => void) | null = null;
+  const canvases = new Set<HTMLCanvasElement>();
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
+  const draw = (canvas: HTMLCanvasElement) => {
+    if (!frame || canvas.ownerDocument.hidden) return;
+    if (canvas.width !== frame.width) canvas.width = frame.width;
+    if (canvas.height !== frame.height) canvas.height = frame.height;
+    canvas.getContext("2d")?.drawImage(frame, 0, 0);
+  };
+  return {
+    paint(source: HTMLCanvasElement) {
+      frame = source;
+      for (const canvas of canvases) draw(canvas);
+    },
+    attach(canvas: HTMLCanvasElement) {
+      const doc = canvas.ownerDocument;
+      const changed = () => {
+        draw(canvas);
+        notify();
+      };
+      canvases.add(canvas);
+      doc.addEventListener("visibilitychange", changed);
+      changed();
+      return () => {
+        doc.removeEventListener("visibilitychange", changed);
+        canvases.delete(canvas);
+        notify();
+      };
+    },
+    visible: () =>
+      stopVideo !== null || [...canvases].some((canvas) => !canvas.ownerDocument.hidden),
+    // Browsers with video-only PiP can still pin the page above the interactive window.
+    async watchVideo() {
+      if (!frame || stopVideo) return;
+      const element = frame.ownerDocument.createElement("video");
+      element.className = "sr-only";
+      element.muted = true;
+      element.playsInline = true;
+      frame.ownerDocument.body.append(element);
+      const stream = frame.captureStream();
+      element.srcObject = stream;
+      const stop = () => {
+        if (stopVideo !== stop) return;
+        stopVideo = null;
+        for (const track of stream.getTracks()) track.stop();
+        element.srcObject = null;
+        element.remove();
+        notify();
+      };
+      stopVideo = stop;
+      notify();
+      element.addEventListener("leavepictureinpicture", stop, { once: true });
+      element.addEventListener("webkitpresentationmodechanged", () => {
+        if ((element as WebKitVideo).webkitPresentationMode !== "picture-in-picture") stop();
+      });
+      try {
+        // Static pages won't otherwise produce a frame after capture starts.
+        frame.getContext("2d")?.drawImage(frame, 0, 0);
+        await element.play();
+        if (element.ownerDocument.pictureInPictureEnabled && element.requestPictureInPicture) {
+          await element.requestPictureInPicture();
+        } else {
+          (element as WebKitVideo).webkitSetPresentationMode?.("picture-in-picture");
+        }
+      } catch (error) {
+        stop();
+        throw error;
+      }
+    },
+    dispose() {
+      stopVideo?.();
+      frame = null;
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+}
+
+interface WebKitVideo extends HTMLVideoElement {
+  webkitPresentationMode?: string;
+  webkitSetPresentationMode?: (mode: string) => void;
+}
+
+interface DocumentPiP {
+  readonly window: Window | null;
+  readonly requestWindow: (options: {
+    width: number;
+    height: number;
+    preferInitialWindowPlacement: boolean;
+  }) => Promise<Window>;
 }
 
 export const useBrowserPopouts = create<readonly BrowserPopout[]>(() => []);
-const opening = new Set<string>();
+const opening = new Map<string, string>();
 let nextWindow = 0;
 
 export function useBrowserPopout(runtimeTabId: string | null) {
   return useBrowserPopouts((windows) => windows.find((entry) => entry.key === runtimeTabId));
 }
 
-export async function openBrowserPopout(
-  threadRef: ScopedThreadRef,
-  tabId: string,
-  key: string,
-  floatHost: ScopedThreadRef,
-) {
+export function closeAllBrowserPopouts() {
+  opening.clear();
+  for (const popout of useBrowserPopouts.getState()) popout.close();
+}
+
+export async function openBrowserPopout(source: BrowserPopoutSource, owner: Window) {
+  const { key } = source;
   const existing = useBrowserPopouts.getState().find((entry) => entry.key === key);
   if (existing) return existing.reveal();
   if (opening.has(key)) return;
-  opening.add(key);
+  const name = `t3-browser-popout:${++nextWindow}`;
+  opening.set(key, name);
   try {
-    const name = `t3-browser-popout:${++nextWindow}`;
-    // Web browsers require window.open in the original click, before any await.
-    if (window.desktopBridge) await window.desktopBridge.allowThreadPopout(name);
-    const width = Math.min(1200, Math.round(window.screen.availWidth * 0.9));
-    const height = Math.min(800, Math.round(window.screen.availHeight * 0.9));
-    const child = window.open(
-      "about:blank",
-      window.desktopBridge ? name : "_blank",
-      `popup,width=${width},height=${height}`,
-    );
-    if (!child) throw new Error("Could not open the browser window.");
-    const stopMirroring = preparePopoutDocument(child.document);
+    const bridge = window.desktopBridge;
+    const opener = bridge ? window : owner;
+    const width = Math.min(1200, Math.round(opener.screen.availWidth * 0.9));
+    const height = Math.min(800, Math.round(opener.screen.availHeight * 0.9));
+    const pip = (opener as Window & { documentPictureInPicture?: DocumentPiP })
+      .documentPictureInPicture;
+    let child: Window | null = null;
+    if (bridge) {
+      await bridge.allowThreadPopout(name);
+    } else if (pip && !pip.window && opener === opener.top) {
+      // Only one Document PiP can be open. Leave an existing one alone.
+      child = await pip
+        .requestWindow({ width, height, preferInitialWindowPlacement: true })
+        .catch(() => null);
+    }
+    if (opening.get(key) !== name) {
+      child?.close();
+      return;
+    }
+    const view =
+      child ??
+      opener.open("about:blank", bridge ? name : "_blank", `popup,width=${width},height=${height}`);
+    if (!view || view.closed) throw new Error("Could not open the browser window.");
+    const stopMirroring = preparePopoutDocument(view.document);
+    const mirror = createMirror();
+    const videoOnly =
+      !bridge &&
+      !child &&
+      !pip &&
+      typeof HTMLCanvasElement.prototype.captureStream === "function" &&
+      (view.document.pictureInPictureEnabled ||
+        typeof (HTMLVideoElement.prototype as WebKitVideo).webkitSetPresentationMode ===
+          "function");
     const close = () => {
-      child.removeEventListener("pagehide", close);
+      view.removeEventListener("pagehide", close);
       window.removeEventListener("pagehide", close);
+      mirror.dispose();
       stopMirroring();
       useBrowserPopouts.setState(
-        (windows) => windows.filter((entry) => entry.window !== child),
+        (windows) => windows.filter((entry) => entry.window !== view),
         true,
       );
-      child.close();
+      view.close();
     };
-    child.addEventListener("pagehide", close);
+    view.addEventListener("pagehide", close);
     window.addEventListener("pagehide", close);
     const popout: BrowserPopout = {
-      key,
-      threadRef,
-      tabId,
-      floatHost,
-      window: child,
-      content: createPopoutContainer(child.document),
-      popups: createPopoutContainer(child.document),
+      ...source,
+      name,
+      window: view,
+      content: createPopoutContainer(view.document),
+      popups: createPopoutContainer(view.document),
+      mirror,
+      ...(videoOnly ? { watchVideo: mirror.watchVideo } : {}),
       close,
       reveal: () => {
-        if (window.desktopBridge) void window.desktopBridge.revealThreadPopout(name);
-        else child.focus();
+        if (bridge) void bridge.revealThreadPopout(name);
+        else view.focus();
       },
     };
     useBrowserPopouts.setState((windows) => [...windows, popout], true);
   } finally {
-    opening.delete(key);
+    if (opening.get(key) === name) opening.delete(key);
   }
 }

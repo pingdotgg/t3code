@@ -30,7 +30,11 @@ import type {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { matchesKeybindingShortcut } from "@t3tools/shared/keybindings";
-import { normalizePreviewUrl } from "@t3tools/shared/preview";
+import {
+  normalizePreviewUrl,
+  previewEditingCommand,
+  previewEditableAtPoint,
+} from "@t3tools/shared/preview";
 import {
   type BrowserWindow,
   ClipboardItem,
@@ -74,6 +78,7 @@ import {
   PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL,
 } from "../ipc/channels.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
+import { sendPageCommand } from "./GuestInput.ts";
 import { flattenBitmapOntoWhite } from "./flattenOntoWhite.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 import * as BrowserSession from "./BrowserSession.ts";
@@ -2324,10 +2329,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       );
       return;
     }
-    yield* detachControlSession(wc.id);
+    // DevTools can share Chromium's target. Detaching here would disconnect the
+    // pop-out's input and, for a server tab, its live stream as well.
     yield* attempt({ operation: "openDevTools", tabId, webContentsId: wc.id }, () => {
       wc.once("devtools-closed", () => {
-        if (!wc.isDestroyed()) runFork(restoreControlSession(tabId, wc));
+        if (!wc.isDestroyed() && !wc.debugger.isAttached())
+          runFork(restoreControlSession(tabId, wc));
       });
       wc.openDevTools({ mode: "detach" });
     });
@@ -3134,7 +3141,19 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     }
     const control = (yield* SynchronizedRef.get(controlSessionsRef)).get(tab.webContentsId);
     if (!control) return;
-    yield* attemptPromise({ operation: "pictureInPicture.input", tabId }, () => {
+    const context = { operation: "pictureInPicture.input", tabId };
+    if (input.type === "probe") {
+      const result = yield* attemptPromise(context, () =>
+        control.debugger.sendCommand("Runtime.evaluate", {
+          expression: previewEditableAtPoint(input.x, input.y),
+          returnByValue: true,
+        }),
+      );
+      return result?.result?.value === true;
+    }
+    const wc = yield* requireWebContents(tabId);
+    if (wc.id !== control.webContentsId) return;
+    yield* attemptPromise(context, () => {
       switch (input.type) {
         case "mouse":
           return control.debugger.sendCommand("Input.dispatchMouseEvent", {
@@ -3156,9 +3175,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             ...input,
             type: input.action === "up" ? "keyUp" : input.text ? "keyDown" : "rawKeyDown",
             windowsVirtualKeyCode: input.keyCode,
+            ...(input.action === "down" ? previewEditingCommand(input.key, input.modifiers) : null),
           });
         case "text":
-          return control.debugger.sendCommand("Input.insertText", { text: input.text });
+          return sendPageCommand(wc, control.debugger, "Input.insertText", { text: input.text });
       }
     });
   });
@@ -3909,7 +3929,7 @@ export class PreviewManager extends Context.Service<
       tabId: string,
       input: DesktopPreviewPopoutInput,
       annotationSessionId?: string,
-    ) => Effect.Effect<void, PreviewManagerError>;
+    ) => Effect.Effect<boolean | void, PreviewManagerError>;
     readonly closePictureInPicture: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly startRecording: (
       tabId: string,

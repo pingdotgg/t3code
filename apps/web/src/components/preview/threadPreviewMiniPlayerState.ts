@@ -129,7 +129,7 @@ export function useThreadPreviewCanvasSource(
       : null,
   );
   if (!miniPlayer || !source || sourceKey === null) return null;
-  if (source.kind === "browser" && (!browser.snapshot || browser.popout)) return null;
+  if (source.kind === "browser" && !browser.snapshot) return null;
   return {
     key: sourceKey,
     width: miniPlayer.width,

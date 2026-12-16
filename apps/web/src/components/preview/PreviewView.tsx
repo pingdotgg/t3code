@@ -203,16 +203,24 @@ export function PreviewView(props: Props) {
   const runtimeTabId = tabId ? previewRuntimeTabId(threadRef, state.serverEpoch, tabId) : null;
   const popout = useBrowserPopout(runtimeTabId);
   const view = useOwnerWindow();
-  // The first interactive viewer of an unclaimed tab gets control. Leave only one mounted.
   if (popout && popout.window !== view) {
     return (
-      <div className="flex flex-1 flex-wrap items-center justify-center gap-2">
-        <Button size="sm" onClick={popout.close}>
-          <T>Bring back here</T>
-        </Button>
-        <Button size="sm" variant="outline" onClick={popout.reveal}>
-          <T>Show window</T>
-        </Button>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex flex-wrap items-center justify-center gap-2 border-b border-border p-2">
+          <Button size="sm" onClick={popout.close}>
+            <T>Bring back here</T>
+          </Button>
+          <Button size="sm" variant="outline" onClick={popout.reveal}>
+            <T>Show window</T>
+          </Button>
+        </div>
+        {props.visible ? (
+          <canvas
+            ref={(canvas) => (canvas ? popout.mirror.attach(canvas) : undefined)}
+            className="min-h-0 w-full flex-1 object-contain"
+            data-preview-mirror
+          />
+        ) : null}
       </div>
     );
   }
@@ -321,6 +329,18 @@ function BrowserView({
     streamed && !showEmptyState && !isUnreachable && serverStreamSettledTabId !== runtimeTabId;
   const controller = desktopOverlay?.controller ?? "none";
   const viewport = snapshot?.viewport ?? FILL_PREVIEW_VIEWPORT;
+  const pageRatio = viewport._tag === "fill" ? null : viewport.width / viewport.height;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native resize constraint excludes the pop-out's toolbars
+  useEffect(() => {
+    if (!popout || !window.desktopBridge || serverStreamPending) return;
+    const canvas = serverSurfaceBoxRef.current?.querySelector("canvas");
+    if (!canvas || !canvas.clientHeight) return;
+    void window.desktopBridge.fitBrowserPopout?.(
+      popout.name,
+      pageRatio,
+      view.innerHeight - canvas.clientHeight,
+    );
+  }, [pageRatio, popout, serverStreamPending, view]);
   const serverLockedAspectRatio = lockedViewportAspectRatio(serverAspectRatio, viewport);
   if (viewport._tag !== "fill" && serverLockedAspectRatio !== serverAspectRatio) {
     setServerAspectRatio(serverLockedAspectRatio);
@@ -451,10 +471,9 @@ function BrowserView({
   };
 
   const canFindInPage =
-    previewBridge !== null &&
+    hasDesktopTools &&
+    desktopToolsReady &&
     runtimeTabId !== null &&
-    desktopOverlay !== null &&
-    !isServerTab &&
     !showEmptyState &&
     !isUnreachable;
   const handleFind = () => {
@@ -468,7 +487,8 @@ function BrowserView({
   // Otherwise focus falls to the body and the next find shortcut misses the preview.
   const closeFind = () => {
     setFind(null);
-    if (!popout && runtimeTabId) focusPreviewPage(runtimeTabId);
+    if (popout) serverSurfaceRef.current?.focus();
+    else if (runtimeTabId) focusPreviewPage(runtimeTabId);
   };
 
   const handleZoomIn = () => {
@@ -599,7 +619,7 @@ function BrowserView({
         resetZoom: handleResetZoom,
         clearCookies: () => void adjustServerTab({ clear: "cookies" }),
         clearCache: () => void adjustServerTab({ clear: "cache" }),
-        ...(nativeServerTab && previewBridge
+        ...(hostedOnDesktop && previewBridge
           ? {
               openDevTools: desktopCall(previewBridge.openDevTools),
               ...(canFindInPage ? { find: handleFind } : {}),
@@ -1078,7 +1098,12 @@ function BrowserView({
         leadingActions={
           activeProfileId !== browserDefaults.profileId ? (
             <SharedTooltipTrigger
-              render={<Badge variant="outline" className="max-w-28 shrink-0" />}
+              render={
+                <Badge
+                  variant="outline"
+                  className="max-w-28 shrink-0 max-[400px]:in-data-[preview-panel-mode=popout]:hidden"
+                />
+              }
               label={activeProfileName}
             >
               <span className="truncate">{activeProfileName}</span>
@@ -1112,6 +1137,21 @@ function BrowserView({
               onToggleDeviceToolbar={handleToggleDeviceToolbar}
               poppedOut={popout !== undefined}
               onToggleWindow={popout?.close ?? openPopout}
+              onWatchVideo={
+                popout?.watchVideo &&
+                !showEmptyState &&
+                !isUnreachable &&
+                !serverStreamPending &&
+                !previewPdfAssetUrl(url, environmentHttpBaseUrl)
+                  ? () => {
+                      void popout
+                        .watchVideo?.()
+                        .catch(() =>
+                          toastManager.add({ type: "error", title: gt`Unable to pop out preview` }),
+                        );
+                    }
+                  : undefined
+              }
             />
           ) : null
         }
@@ -1147,6 +1187,7 @@ function BrowserView({
               <ServerBrowserSurface
                 key={runtimeTabId}
                 ref={serverSurfaceRef}
+                popout={popout}
                 desktopTabId={serverOwnsRendering ? undefined : runtimeTabId}
                 onAnnotationInput={
                   hostedOnDesktop && annotationVoice

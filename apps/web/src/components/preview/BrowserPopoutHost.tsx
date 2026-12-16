@@ -2,7 +2,13 @@ import { AuthPreviewOperateScope } from "@t3tools/contracts";
 import { lazy, Suspense, useEffect } from "react";
 import { createPortal } from "react-dom";
 
-import { type BrowserPopout, useBrowserPopouts } from "~/browser/browserPopoutStore";
+import { ComposerHandleContext } from "~/composerHandleContext";
+import {
+  type BrowserPopout,
+  closeAllBrowserPopouts,
+  useBrowserPopouts,
+} from "~/browser/browserPopoutStore";
+import { useRendersServerTabNatively } from "~/browser/previewRuntime";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { useThreadPreviewState } from "~/previewStateStore";
@@ -21,6 +27,7 @@ function BrowserPopoutWindow({ popout }: { popout: BrowserPopout }) {
   const { threadRef, tabId } = popout;
   const state = useThreadPreviewState(threadRef);
   const snapshot = state.sessions[tabId];
+  const hostedOnDesktop = useRendersServerTabNatively(threadRef.environmentId, snapshot);
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthPreviewOperateScope);
   const gone =
     !canOperate ||
@@ -44,7 +51,9 @@ function BrowserPopoutWindow({ popout }: { popout: BrowserPopout }) {
         "preview.zoomIn": run("zoom-in"),
         "preview.zoomOut": run("zoom-out"),
         "preview.resetZoom": run("reset-zoom"),
-        ...(snapshot?.runtime !== "server" ? { "preview.find": run("find") } : {}),
+        ...(hostedOnDesktop || snapshot?.runtime !== "server"
+          ? { "preview.find": run("find") }
+          : {}),
         "rightPanel.close": (event) => {
           event.preventDefault();
           event.stopPropagation();
@@ -57,7 +66,7 @@ function BrowserPopoutWindow({ popout }: { popout: BrowserPopout }) {
         context: () => ({ previewFocus: true, previewOpen: true }),
       },
     );
-  }, [popout, snapshot?.runtime]);
+  }, [hostedOnDesktop, popout, snapshot?.runtime]);
   if (gone) return null;
   const nav = snapshot.navStatus;
   return createPortal(
@@ -70,7 +79,9 @@ function BrowserPopoutWindow({ popout }: { popout: BrowserPopout }) {
           >
             <title>{nav._tag === "Idle" ? "T3 Code" : nav.title || nav.url}</title>
             <Suspense fallback={null}>
-              <PreviewView threadRef={threadRef} tabId={tabId} visible />
+              <ComposerHandleContext value={popout.composer}>
+                <PreviewView threadRef={threadRef} tabId={tabId} visible />
+              </ComposerHandleContext>
             </Suspense>
           </div>
         </SharedTooltipProvider>
@@ -83,11 +94,6 @@ function BrowserPopoutWindow({ popout }: { popout: BrowserPopout }) {
 export function BrowserPopoutHost() {
   const windows = useBrowserPopouts();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- close orphan windows when the app shell unmounts
-  useEffect(
-    () => () => {
-      for (const popout of useBrowserPopouts.getState()) popout.close();
-    },
-    [],
-  );
+  useEffect(() => closeAllBrowserPopouts, []);
   return windows.map((popout) => <BrowserPopoutWindow key={popout.key} popout={popout} />);
 }
