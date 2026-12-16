@@ -35,52 +35,27 @@ export function useMinimapAudioSync() {
 }
 
 // Short grace window for minimap remounts on thread switches or pop-out focus hops;
-// longer wait (bounded by tab hide) when a grant lands while a permission dialog still has focus.
+// longer wait when a grant lands while a visible rail is blurred by a permission dialog.
 const RELEASE_GRACE_MS = 1_000;
 const PENDING_REFOCUS_MS = 60_000;
 
 // The main window, linked threads and pop-outs share one renderer and one audio stream.
 const rails = new Set<HTMLElement>();
-// Mounted, visible rails paused only by window blur (e.g. a permission dialog or portal picker).
 const blurredRails = new Set<HTMLElement>();
 interface Session {
   controller: AbortController;
   requesting: boolean;
-  ownerDoc: Document | undefined;
-  cancelRelease: (() => void) | undefined;
+  releaseTimer?: ReturnType<typeof setTimeout> | undefined;
 }
 let session: Session | undefined;
 
-function cancelRelease(current: Session) {
-  current.cancelRelease?.();
-  current.cancelRelease = undefined;
-}
-
 function scheduleRelease(current: Session, delayMs: number) {
-  if (current.cancelRelease || current.controller.signal.aborted) return;
-  const abortIfIdle = () => {
-    cancelRelease(current);
+  clearTimeout(current.releaseTimer);
+  if (current.controller.signal.aborted) return;
+  current.releaseTimer = setTimeout(() => {
+    current.releaseTimer = undefined;
     if (rails.size === 0) current.controller.abort();
-  };
-  if (delayMs > RELEASE_GRACE_MS && current.ownerDoc) {
-    const ownerDoc = current.ownerDoc;
-    if (ownerDoc.visibilityState === "hidden") {
-      current.controller.abort();
-      return;
-    }
-    const onVisibilityChange = () => {
-      if (ownerDoc.visibilityState === "hidden") abortIfIdle();
-    };
-    ownerDoc.addEventListener("visibilitychange", onVisibilityChange);
-    const timer = setTimeout(abortIfIdle, delayMs);
-    current.cancelRelease = () => {
-      clearTimeout(timer);
-      ownerDoc.removeEventListener("visibilitychange", onVisibilityChange);
-    };
-    return;
-  }
-  const timer = setTimeout(abortIfIdle, delayMs);
-  current.cancelRelease = () => clearTimeout(timer);
+  }, delayMs);
 }
 
 // Compare each band to its recent energy so drums and quieter transients both register.
@@ -172,8 +147,12 @@ export function setMinimapAudioActive(rail: HTMLElement, active: boolean, awaiti
       rail.removeAttribute("data-system-audio");
       for (let i = 0; i < 6; i++) rail.style.removeProperty(`--beat-${i}`);
     }
-    if ((wasActive || wasBlurred) && rails.size === 0 && session && !session.requesting) {
-      if (wasBlurred && blurredRails.size === 0) cancelRelease(session);
+    if (
+      (wasActive || (wasBlurred && blurredRails.size === 0)) &&
+      rails.size === 0 &&
+      session &&
+      !session.requesting
+    ) {
       scheduleRelease(session, RELEASE_GRACE_MS);
     }
     return;
@@ -181,17 +160,12 @@ export function setMinimapAudioActive(rail: HTMLElement, active: boolean, awaiti
   blurredRails.delete(rail);
   rails.add(rail);
   if (session) {
-    session.ownerDoc = rail.ownerDocument ?? session.ownerDoc;
-    cancelRelease(session);
+    clearTimeout(session.releaseTimer);
+    session.releaseTimer = undefined;
     return;
   }
   const controller = new AbortController();
-  const current: Session = {
-    controller,
-    requesting: true,
-    ownerDoc: rail.ownerDocument ?? (typeof document !== "undefined" ? document : undefined),
-    cancelRelease: undefined,
-  };
+  const current: Session = { controller, requesting: true };
   session = current;
   const { signal } = controller;
   const fail = async () => {
@@ -214,7 +188,8 @@ export function setMinimapAudioActive(rail: HTMLElement, active: boolean, awaiti
     "abort",
     () => {
       clearTimeout(timeout);
-      cancelRelease(current);
+      clearTimeout(current.releaseTimer);
+      current.releaseTimer = undefined;
       if (session === current) session = undefined;
     },
     { once: true },
