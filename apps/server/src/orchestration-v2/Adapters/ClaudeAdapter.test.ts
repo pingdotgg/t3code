@@ -602,7 +602,6 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.deepEqual(options.additionalDirectories, [
       "/workspace",
       "/repos/api",
-      "/attachments",
       "../apps",
       "../lib",
       "/shared",
@@ -1665,6 +1664,38 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
 
       yield* h.runtime.respondToRuntimeRequest({ requestId: first.req.id, decision: "accept" });
       assert.equal((yield* Fiber.join(decision))?.behavior, "allow");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("reads the thread's own attachments without asking and asks for another thread's", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "approval-required" } });
+      yield* h.startTurn("Read the attachment.");
+
+      const own = `${createAttachmentId(h.threadId, ".pdf")}.pdf`;
+      const ownResult = yield* h.claude.requestToolPermission({
+        toolName: "Read",
+        toolInput: { file_path: NodePath.join(h.attachmentsDir, own) },
+        toolUseID: "tool-read-own-attachment",
+      });
+      assert.equal(ownResult?.behavior, "allow");
+
+      const other = `${createAttachmentId("thread-b", ".png")}.png`;
+      const decision = yield* h.claude
+        .requestToolPermission({
+          toolName: "Read",
+          toolInput: { file_path: NodePath.join(h.attachmentsDir, other) },
+          toolUseID: "tool-read-other-attachment",
+        })
+        .pipe(Effect.forkScoped);
+      const first = yield* Effect.raceFirst(
+        h.harness.awaitRequest().pipe(Effect.map((req) => ({ type: "request", req }) as const)),
+        Fiber.join(decision).pipe(Effect.map((result) => ({ type: "decision", result }) as const)),
+      );
+      assert.equal(first.type, "request", "another thread's attachment was read without asking");
+      if (first.type !== "request") return;
+      yield* h.runtime.respondToRuntimeRequest({ requestId: first.req.id, decision: "decline" });
+      assert.equal((yield* Fiber.join(decision))?.behavior, "deny");
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

@@ -131,6 +131,19 @@ export function parseThreadSegmentFromAttachmentId(attachmentId: string): string
   return match[1]?.toLowerCase() ?? null;
 }
 
+/** A stored attachment or its text sidecar that the thread itself owns. */
+export function isThreadAttachmentPath(input: {
+  readonly attachmentsDir: string;
+  readonly threadId: string;
+  readonly path: string;
+}): boolean {
+  const filePath = NodePath.resolve(input.path);
+  if (NodePath.dirname(filePath) !== NodePath.resolve(input.attachmentsDir)) return false;
+  const attachmentId = NodePath.basename(filePath).split(".", 1)[0] ?? "";
+  const segment = parseThreadSegmentFromAttachmentId(attachmentId);
+  return segment !== null && segment === toSafeThreadAttachmentSegment(input.threadId);
+}
+
 /** Only this thread's ids qualify, preserving source pages when deleting a fork. */
 export function threadHtmlRenderAttachmentIds(
   threadId: string,
