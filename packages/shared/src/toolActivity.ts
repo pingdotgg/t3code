@@ -25,6 +25,11 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+export function commandDescription(input: unknown) {
+  const description = asRecord(input)?.description;
+  return typeof description === "string" && description.trim() ? { description } : {};
+}
+
 function asTrimmedString(value: unknown): string | undefined {
   if (typeof value !== "string") {
     return undefined;

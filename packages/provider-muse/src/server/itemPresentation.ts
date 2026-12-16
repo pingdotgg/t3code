@@ -1,4 +1,5 @@
 import type { OrchestrationV2TurnItem, OrchestrationV2TurnItemStatus } from "@t3tools/contracts";
+import { commandDescription } from "@t3tools/shared/toolActivity";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -29,7 +30,7 @@ type MuseToolPresentation = {
   readonly status: OrchestrationV2TurnItemStatus;
   readonly title: string | null;
 } & (
-  | Fields<"command_execution", "type" | "input" | "output" | "exitCode">
+  | Fields<"command_execution", "type" | "input" | "output" | "exitCode" | "description">
   | Fields<"file_change", "type" | "fileName" | "oldStr" | "newStr" | "diffStr">
   | Fields<"web_search", "type" | "patterns" | "results">
   | Fields<"dynamic_tool", "type" | "toolName" | "input" | "output">
@@ -90,6 +91,7 @@ export function museToolPresentation(
     return {
       ...shared,
       type: "command_execution",
+      ...commandDescription(args),
       input: item.commandText ?? stringArg("command", "cmd") ?? item.args ?? "",
       output,
       ...(item.exitCode === undefined ? {} : { exitCode: item.exitCode }),

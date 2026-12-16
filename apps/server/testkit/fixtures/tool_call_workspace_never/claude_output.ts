@@ -25,6 +25,10 @@ export function assertToolCallWorkspaceNeverClaudeOutput(
   assertSemanticProjectionIntegrity(projection);
   assertVisibleTurnItemsMirrorLocalTurnItems(projection);
   assertTurnItemTypes(projection, ["user_message", "command_execution", "assistant_message"]);
+  assert.equal(
+    projection.turnItems.find((item) => item.type === "command_execution")?.description,
+    "Write exact text to .codex-probe-write-action.txt",
+  );
   assertUserMessagesInclude(projection, [TOOL_CALL_WRITE_PROMPT]);
   assertAssistantTextIncludes(projection, "codex app-server approval fixture");
   assertRuntimeRequestCounts(projection, { total: 0 });
