@@ -1,7 +1,11 @@
 import { rankComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import type { ProviderInstanceId } from "@t3tools/contracts";
 
-import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";
+import {
+  isProviderInstancePickerReady,
+  providerInstanceBadgeProps,
+  type ProviderInstanceEntry,
+} from "../../providerInstances";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { getDisplayModelName, type ModelEsque } from "./providerIconUtils";
 
@@ -38,6 +42,7 @@ export function matchComposerModelItems(input: {
     providerDisplayName: entry.displayName,
     acpRegistryAgentId: entry.acpRegistryAgentId,
     acpRegistryIconUrl: entry.acpRegistryIconUrl,
+    ...providerInstanceBadgeProps(entry, input.instanceEntries),
     label: getDisplayModelName(option),
     description: option.subProvider ?? entry.displayName,
   }));

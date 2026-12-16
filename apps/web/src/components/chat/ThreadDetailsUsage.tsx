@@ -30,6 +30,7 @@ import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
+import { providerInstanceBadgeProps, type ProviderInstanceEntry } from "../../providerInstances";
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { providerClients } from "../settings/providerDriverMeta";
@@ -68,6 +69,8 @@ export interface ThreadDetailsUsageInput {
   readonly providerInstanceId: ProviderInstanceId | null;
   readonly model: string | null;
   readonly providers: readonly ServerProvider[];
+  /** The model picker's entries, so this row's logo carries the same badge as the picker's. */
+  readonly providerEntries: ReadonlyArray<ProviderInstanceEntry>;
   readonly sources: UsageLimitSourceSnapshots;
   readonly contextWindow: ContextWindowSnapshot | null;
 }
@@ -89,6 +92,7 @@ export function ThreadDetailsUsage({
   providerInstanceId,
   model,
   providers,
+  providerEntries,
   sources,
 }: Omit<ThreadDetailsUsageInput, "contextWindow"> & { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
@@ -101,6 +105,7 @@ export function ThreadDetailsUsage({
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
 
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
+  const providerEntry = providerEntries.find((entry) => entry.instanceId === providerInstanceId);
   const limits = resolved?.kind === "instance" ? resolved.limits : undefined;
   const notice = limits && limitsNotice(limits, m);
   const windows =
@@ -202,6 +207,16 @@ export function ThreadDetailsUsage({
                   <ProviderInstanceIcon
                     driverKind={driver}
                     displayName={label}
+                    // A pool, or another driver's limits, is not this instance's account.
+                    {...(providerEntry && driver === providerEntry.driverKind && !pool
+                      ? {
+                          acpRegistryAgentId: providerEntry.acpRegistryAgentId,
+                          acpRegistryIconUrl: providerEntry.acpRegistryIconUrl,
+                          ...providerInstanceBadgeProps(providerEntry, providerEntries),
+                        }
+                      : {})}
+                    size="compact"
+                    className="h-4"
                     iconClassName="size-4"
                   />
                 ) : null}

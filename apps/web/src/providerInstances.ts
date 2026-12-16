@@ -49,6 +49,19 @@ export function hasInstanceBadge(entries: ReadonlyArray<ProviderInstanceEntry>):
   return entries.some((entry) => shouldShowInstanceBadge(entry, entries));
 }
 
+/** The accent and initials tab that tell an instance's logo apart from its siblings in `entries`. */
+export function providerInstanceBadgeProps(
+  entry: ProviderInstanceEntry,
+  entries: ReadonlyArray<ProviderInstanceEntry>,
+) {
+  const showBadge = shouldShowInstanceBadge(entry, entries);
+  return {
+    accentColor: entry.accentColor,
+    showBadge,
+    badgeText: showBadge ? resolveProviderInstanceInitials(entry, entries) : undefined,
+  };
+}
+
 /**
  * Disabled instances may retain ready status until reconciliation. A warning still offers
  * the models of sub-providers that report no problem of their own.
