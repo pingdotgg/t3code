@@ -56,6 +56,14 @@ describe("appendTerminalOutput", () => {
     expect(feed(["abcd\r\u001b[2C\u001b[@X"]).text).toBe("abXcd");
   });
 
+  it("repeats the previous character a bounded number of times", () => {
+    expect(feed(["=\u001b[9b|进\u001b[2b"]).text).toBe("==========|进进进");
+    expect(feed(["e\u0301\u001b[2b|ab\u001b[C\u001b[2b"]).text).toBe("e\u0301e\u0301e\u0301|ab");
+    expect(feed(["a\u001b[999999999b"], 8).text).toBe("aaaaaaaa");
+    const marks = feed([`a${"\u0301".repeat(8_200)}\u001b[999999999b`]).text;
+    expect(marks.length).toBeLessThanOrEqual(65_536);
+  });
+
   it("erases only the requested columns without moving the cursor", () => {
     expect(feed(["22 errors | done\rOK\u001b[7", "X!"]).text).toBe("OK!       | done");
   });
