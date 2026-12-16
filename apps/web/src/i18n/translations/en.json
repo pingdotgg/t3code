@@ -9382,6 +9382,8 @@
   "c19f375703739cc3": "Check that its environment is connected and up to date, then try again.",
   "880f88aeff828c3d": "Unable to add thread",
   "e2255e49d1938b75": "This server does not support file attachments.",
+  "d662eaaf938c923e": "Shrink input box",
+  "42235802eef40364": "Enlarge input box",
   "986d460ef539bde2": "Expand composer",
   "8c0b1d41a7ce30df": "Enable a provider in Settings",
   "409d88c5c6a1eabc": "Ask anything...",
