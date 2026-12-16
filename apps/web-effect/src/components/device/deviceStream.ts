@@ -681,7 +681,8 @@ export const StreamDevice = Mount.makeStream(
                 node,
                 "keydown",
                 (event: KeyboardEvent) => {
-                  if (event.target !== node) return;
+                  // A disconnected input takes no keys, so Tab still leaves the screen.
+                  if (event.target !== node || !report.inputConnected) return;
                   if (event.metaKey && !["r", "R"].includes(event.key)) return;
                   // Let browser paste chords fire the paste event.
                   if (
