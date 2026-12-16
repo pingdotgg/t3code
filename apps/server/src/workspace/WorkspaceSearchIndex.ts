@@ -956,7 +956,6 @@ function mergeSymlinkMatches(
   const { fuzzy, matches } = parseGlobQuery(query);
   const score = (entry: ProjectEntry) => {
     if (!matches(entry.path)) return Number.POSITIVE_INFINITY;
-    if (fuzzy.length === 0) return 0;
     const lowerPath = entry.path.toLowerCase();
     let total = 0;
     for (const word of fuzzy) {
