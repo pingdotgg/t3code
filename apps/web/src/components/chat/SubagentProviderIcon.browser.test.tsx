@@ -109,9 +109,9 @@ it("EnvironmentSubagentAvatar resolves the ACP icon from the instance's registry
     </RegistryContext>,
   );
 
-  await expect
-    .poll(() => byAgentId.container.querySelector("img")?.getAttribute("src"))
-    .toBe(expectedAgentUrl);
+  await vi.waitFor(() =>
+    expect(byAgentId.container.querySelector("img")?.getAttribute("src")).toBe(expectedAgentUrl),
+  );
 });
 
 it("ThreadRelationshipIcon does not restore a stale registry icon for a local ACP command", async () => {
@@ -146,9 +146,9 @@ it("ThreadRelationshipIcon does not restore a stale registry icon for a local AC
   );
 
   // The unbranded icon loads the same URL, so once it shows an image the local one would too.
-  await expect
-    .poll(() => screen.container.querySelector('[data-testid="unbranded"] img'))
-    .not.toBeNull();
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector('[data-testid="unbranded"] img')).not.toBeNull(),
+  );
   expect(screen.container.querySelector('[data-testid="local"] img')).toBeNull();
 });
 
@@ -171,7 +171,7 @@ it("SubagentTooltipContent resolves the ACP icon from branded provider entries",
     />,
   );
 
-  await expect
-    .poll(() => screen.container.querySelector("img")?.getAttribute("src"))
-    .toBe(expectedAgentUrl);
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector("img")?.getAttribute("src")).toBe(expectedAgentUrl),
+  );
 });
