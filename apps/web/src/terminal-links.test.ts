@@ -314,6 +314,15 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["Main.hx:3: characters 5-8 : Unknown identifier : foo", "Main.hx:3"],
+    ["Main.hx:5: hello", "Main.hx:5"],
+  ])("opens the Haxe file in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
     ["scanner.l:2: unrecognized rule", "scanner.l:2"],
     ["lexer.ll:3: undefined definition {nodef}", "lexer.ll:3"],
   ])("opens the flex scanner in %j at its line", (line, text) => {
