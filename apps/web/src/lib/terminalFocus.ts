@@ -3,13 +3,14 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
+import { isElementOfAnyWindow, isHtmlElementOfAnyWindow } from "./ownerWindow";
 
 export type TerminalFocusOwner = "drawer" | "right-panel";
 
 /** `doc` is the window to ask about: each thread pop-out has its own focus. */
 export function getTerminalFocusOwner(doc: Document = document): TerminalFocusOwner | null {
   const activeElement = doc.activeElement;
-  if (!(activeElement instanceof HTMLElement)) return null;
+  if (!isHtmlElementOfAnyWindow(activeElement)) return null;
   if (!activeElement.isConnected) return null;
   const owner = activeElement.closest<HTMLElement>("[data-terminal-owner]")?.dataset.terminalOwner;
   if (owner === "drawer" || owner === "right-panel") return owner;
@@ -177,12 +178,12 @@ export function restoreFocusOnThreadEnter(
   };
   const onPointerDown = (event: Event) => {
     if (pendingFocus?.threadKey !== threadKey) return;
-    if (typeof Element === "undefined" || !(event.target instanceof Element)) return;
+    if (!isElementOfAnyWindow(event.target)) return;
     if (!isTerminalElement(event.target)) pendingFocus = null;
   };
   const onKeyDown = (event: Event) => {
     if (pendingFocus?.threadKey !== threadKey) return;
-    if (typeof Element === "undefined" || !(event.target instanceof Element)) return;
+    if (!isElementOfAnyWindow(event.target)) return;
     const key = "key" in event && typeof event.key === "string" ? event.key : "";
     if (key === "Shift" || key === "Control" || key === "Alt" || key === "Meta") return;
     if (

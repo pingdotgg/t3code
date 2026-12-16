@@ -3,6 +3,7 @@ import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { dismissContextMenu } from "../contextMenuFallback";
 import { useRightPanelStore } from "../rightPanelStore";
 import { threadPopoutWindow } from "../threadPopoutStore";
+import { isHtmlElementOfAnyWindow } from "./ownerWindow";
 
 const AREA_SELECTOR = "[data-workspace-area]";
 // Excludes non-modal notifications and non-dialog popups; recovery focuses only open dialogs.
@@ -49,7 +50,7 @@ function isWorkspaceElementVisible(element: HTMLElement): boolean {
   const root = element.getRootNode();
   if (
     root instanceof ShadowRoot &&
-    root.host instanceof HTMLElement &&
+    isHtmlElementOfAnyWindow(root.host) &&
     !isWorkspaceElementVisible(root.host)
   )
     return false;
@@ -126,7 +127,7 @@ export function createWorkspaceFocusController(doc: Document) {
     // Window activation refocuses the same element; only focus arriving from elsewhere counts.
     const arrived = event.target !== previousTarget;
     previousTarget = event.target;
-    if (!(event.target instanceof HTMLElement)) return;
+    if (!isHtmlElementOfAnyWindow(event.target)) return;
     const area = workspaceArea(event.target);
     if (!area?.dataset.workspaceArea) return;
     if (arrived && standsInFor(event.target, area)) markKeyboardArea(event.target);
@@ -134,8 +135,8 @@ export function createWorkspaceFocusController(doc: Document) {
     const key = area.dataset.workspaceFocusKey ?? lastArea;
     lastFocused.delete(key);
     // Custom file trees retarget focusin to their nonfocusable shadow host.
-    const target = event.composedPath().find((element) => element instanceof HTMLElement);
-    lastFocused.set(key, target instanceof HTMLElement ? target : event.target);
+    const target = event.composedPath().find(isHtmlElementOfAnyWindow);
+    lastFocused.set(key, target ?? event.target);
     // Surface history must not retain an unbounded number of detached panel trees.
     if (lastFocused.size > 64) lastFocused.delete(lastFocused.keys().next().value!);
   };
@@ -303,7 +304,7 @@ export function createWorkspaceFocusController(doc: Document) {
   // returns to a remounted control, else its area, or the composer for a finished timeline prompt.
   const recover = (event: FocusEvent) => {
     const lost = event.target;
-    if (!(lost instanceof HTMLElement) || event.relatedTarget) return;
+    if (!isHtmlElementOfAnyWindow(lost) || event.relatedTarget) return;
     const dialog = lost.closest<HTMLElement>(DIALOG_SELECTOR);
     const area = workspaceArea(lost);
     const areaName = area?.dataset.workspaceArea;

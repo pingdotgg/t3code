@@ -1,7 +1,9 @@
+import { isHtmlElementOfAnyWindow } from "./ownerWindow";
+
 /** `doc` is the window to ask about: each thread pop-out has its own focus. */
 export function isPreviewFocused(doc: Document = document): boolean {
   const activeElement = doc.activeElement;
-  if (!(activeElement instanceof HTMLElement)) return false;
+  if (!isHtmlElementOfAnyWindow(activeElement)) return false;
   if (!activeElement.isConnected) return false;
   if (activeElement.tagName.toLowerCase() === "webview") return true;
   // Page overlays of a sheet-hosted browser render outside the panel, above its webview.
