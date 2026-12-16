@@ -21,6 +21,7 @@ import {
   OrchestrationV2Subagent,
   OrchestrationV2ThreadBoundedSnapshot,
   OrchestrationV2ThreadDetailSnapshot,
+  OrchestrationV2ThreadExport,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2TurnItem,
   OrchestrationV2ThreadTranscript,
@@ -78,6 +79,9 @@ class TranscriptTestApi extends HttpApi.make("environment").add(
 ) {}
 const decodeTranscript = Schema.decodeUnknownEffect(
   Schema.toCodecJson(OrchestrationV2ThreadTranscript),
+);
+const decodeThreadExport = Schema.decodeUnknownEffect(
+  Schema.toCodecJson(OrchestrationV2ThreadExport),
 );
 const decodeShellHttp = Schema.decodeUnknownEffect(
   Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot),
@@ -1878,5 +1882,210 @@ it.effect(
       );
       expect(start.detached).toBe(true);
       expect(start.items[0]?.sourceItemId).toBe("item:compat:u");
+    }),
+);
+
+it.effect(
+  "threadExport serves Markdown and JSON exports, gates scope, and handles missing threads",
+  () =>
+    Effect.gen(function* () {
+      let permitted = true;
+      const { handler, eventSink, services } = yield* serveOrchestrationHttp(() => permitted);
+      const userMessage = yield* decodeTurnItem({
+        id: "export-item-user",
+        threadId: thread.id,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        type: "user_message",
+        createdBy: "user",
+        creationSource: "web",
+        messageId: "export-msg-user",
+        inputIntent: "turn_start",
+        text: "Hello export",
+        attachments: [],
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      });
+      const commandItem = items.find((item) => item.type === "command_execution")!;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("export-user"),
+            type: "turn-item.updated",
+            threadId: thread.id,
+            occurredAt: now,
+            payload: userMessage,
+          },
+          {
+            id: EventId.make("export-cmd"),
+            type: "turn-item.updated",
+            threadId: thread.id,
+            occurredAt: now,
+            payload: { ...commandItem, ordinal: 1, output: "Done" },
+          },
+        ],
+      });
+
+      const requestExport = (threadId: string, query = "") =>
+        Effect.promise(() =>
+          handler(
+            new Request(`http://localhost/api/orchestration/threads/${threadId}/export${query}`, {
+              headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT },
+            }),
+          ),
+        );
+
+      const mdResponse = yield* requestExport(thread.id, "?format=md");
+      expect(mdResponse.status).toBe(200);
+      const mdExport = yield* decodeThreadExport(yield* Effect.promise(() => mdResponse.json()));
+      expect(mdExport.format).toBe("md");
+      expect(mdExport.content).toContain("Hello export");
+      expect(mdExport.content).not.toContain("Tool: Command");
+
+      const jsonResponse = yield* requestExport(thread.id, "?format=json&includeTools=1");
+      expect(jsonResponse.status).toBe(200);
+      const jsonExport = yield* decodeThreadExport(
+        yield* Effect.promise(() => jsonResponse.json()),
+      );
+      expect(jsonExport.format).toBe("json");
+      const parsed = JSON.parse(jsonExport.content) as {
+        includeTools: boolean;
+        entries: Array<{ kind: string }>;
+      };
+      expect(parsed.includeTools).toBe(true);
+      expect(parsed.entries.map((entry) => entry.kind)).toEqual(["message", "tool"]);
+
+      expect((yield* requestExport("missing-thread")).status).toBe(404);
+      const sql = Context.get(services, SqlClient.SqlClient);
+      // Schema-invalid tool output proves message-only export skips decoding tool payloads.
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(payload_json, '$.output', 123)
+        WHERE turn_item_id = ${commandItem.id}
+      `;
+      const msgOnlyWithInvalidTool = yield* requestExport(thread.id, "?format=md");
+      expect(msgOnlyWithInvalidTool.status).toBe(200);
+      const msgOnlyExport = yield* decodeThreadExport(
+        yield* Effect.promise(() => msgOnlyWithInvalidTool.json()),
+      );
+      expect(msgOnlyExport.content).toContain("Hello export");
+
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(payload_json, '$.output', printf('%.*c', ${PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1}, 'x'))
+        WHERE turn_item_id = ${commandItem.id}
+      `;
+      const oversizedResponse = yield* requestExport(thread.id, "?format=json&includeTools=1");
+      expect(oversizedResponse.status).toBe(400);
+      expect(yield* Effect.promise(() => oversizedResponse.json())).toMatchObject({
+        _tag: "EnvironmentRequestInvalidError",
+        reason: "thread_export_too_large",
+      });
+
+      // CRLF-heavy tool output exceeds 50 MiB raw (54 MB) but fits under 50 MiB after Markdown LF normalization (36 MB).
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(
+          payload_json,
+          '$.output',
+          replace(printf('%.*c', 18000000, 'x'), 'x', 'x' || char(13) || char(10))
+        )
+        WHERE turn_item_id = ${commandItem.id}
+      `;
+      expect((yield* requestExport(thread.id, "?format=md&includeTools=1")).status).toBe(200);
+      expect((yield* requestExport(thread.id, "?format=json&includeTools=1")).status).toBe(400);
+
+      // Trailing NBSPs trim away in Markdown (`trimEnd`) but remain in JSON.
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(
+          payload_json,
+          '$.text',
+          'Hi' || replace(printf('%.*c', 27000000, 'x'), 'x', char(160))
+        )
+        WHERE turn_item_id = ${userMessage.id}
+      `;
+      expect((yield* requestExport(thread.id, "?format=md")).status).toBe(200);
+      expect((yield* requestExport(thread.id, "?format=json")).status).toBe(400);
+
+      // A NUL-prefixed diffStr is still nonempty for Markdown, and oversized unused oldStr/newStr
+      // bodies are stripped in SQL for Markdown while still rejecting JSON.
+      const fileChangeItem = yield* decodeTurnItem({
+        id: "export-item-file-change",
+        threadId: thread.id,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        type: "file_change",
+        fileName: "src/example.ts",
+        diffStr: "\u0000+ok",
+        oldStr: "old",
+        newStr: "new",
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      });
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("export-file-change"),
+            type: "turn-item.updated",
+            threadId: thread.id,
+            occurredAt: now,
+            payload: fileChangeItem,
+          },
+        ],
+      });
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(payload_json, '$.text', 'Hi')
+        WHERE turn_item_id = ${userMessage.id}
+      `;
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(payload_json, '$.output', 'Done')
+        WHERE turn_item_id = ${commandItem.id}
+      `;
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(
+          payload_json,
+          '$.oldStr',
+          printf('%.*c', ${PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1}, 'a')
+        )
+        WHERE turn_item_id = ${fileChangeItem.id}
+      `;
+      // Cold-cache visibility read skips decoding run payload bodies.
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs (
+          run_id, thread_id, ordinal, provider, provider_thread_id, status, requested_at, completed_at, payload_json
+        ) VALUES (
+          'export-run-meta-only', ${thread.id}, 99, 'codex', NULL, 'completed', ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)}, '{"invalidRunPayload":true}'
+        )
+      `;
+      const mdFileChangeResponse = yield* requestExport(thread.id, "?format=md&includeTools=1");
+      expect(mdFileChangeResponse.status).toBe(200);
+      const mdFileChangeExport = yield* decodeThreadExport(
+        yield* Effect.promise(() => mdFileChangeResponse.json()),
+      );
+      expect(mdFileChangeExport.content).toContain("\u0000+ok");
+      expect((yield* requestExport(thread.id, "?format=json&includeTools=1")).status).toBe(400);
+
+      permitted = false;
+      expect((yield* requestExport(thread.id)).status).toBe(403);
     }),
 );

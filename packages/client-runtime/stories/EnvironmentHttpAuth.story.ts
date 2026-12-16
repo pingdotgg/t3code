@@ -39,7 +39,7 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
         Story.Relay.linkHost(host, { httpBaseUrl: CURRENT_ORIGIN }),
         HttpAuth.serveAllLoaders(host),
 
-        // All 6 HTTP loaders authorize via the current relay origin and reuse a single relay /connect.
+        // All 7 HTTP loaders authorize via the current relay origin and reuse a single relay /connect.
         ...ALL_LOADERS.flatMap((loader) => [
           HttpAuth.fetch(host, loader),
           HttpAuth.expectLoaderAuthorizedViaRelay(host, loader, { origin: CURRENT_ORIGIN }),
