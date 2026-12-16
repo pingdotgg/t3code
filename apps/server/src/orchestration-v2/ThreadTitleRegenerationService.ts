@@ -15,6 +15,7 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -65,7 +66,10 @@ const INITIAL_TITLE_TIMEOUT = "45 seconds";
 const AUDIO_REPLY_WAIT = "45 seconds";
 // Bounds the reply wait plus the title generated from it, so the shimmer clears within a minute.
 const AUDIO_REPLY_TITLE_DEADLINE = "60 seconds";
-const isAudio = (attachment: ChatAttachment) => /^audio\//i.test(attachment.mimeType);
+const isAudioOnly = (message: OrchestrationV2ConversationMessage) =>
+  (isAttachmentOnlyBootstrapPrompt(message.text) || message.text.trim() === "") &&
+  message.attachments.length > 0 &&
+  message.attachments.every((attachment) => /^audio\//i.test(attachment.mimeType));
 const isTextGenerationError = Schema.is(TextGenerationError);
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 // An auth, permission or quota refusal fails the same way on every attempt.
@@ -169,22 +173,6 @@ const make = Effect.gen(function* () {
   const isCompletedReply = (message: OrchestrationV2ConversationMessage) =>
     message.role === "assistant" && !message.streaming && message.text.trim() !== "";
 
-  const audioOnlyOpener = Effect.fn("ThreadTitleRegenerationService.audioOnlyOpener")(function* (
-    threadId: ThreadId,
-    messageId: MessageId,
-  ) {
-    const { messages } = yield* threads.getThreadRecords(threadId, ["messages"], {
-      messageIds: [messageId],
-    });
-    const opener = messages.find((candidate) => candidate.id === messageId && !candidate.streaming);
-    return opener !== undefined &&
-      (isAttachmentOnlyBootstrapPrompt(opener.text) || opener.text.trim() === "") &&
-      opener.attachments.length > 0 &&
-      opener.attachments.every(isAudio)
-      ? opener
-      : undefined;
-  });
-
   const firstReplyAfter = Effect.fn("ThreadTitleRegenerationService.firstReplyAfter")(function* (
     opener: OrchestrationV2ConversationMessage,
   ) {
@@ -213,7 +201,10 @@ const make = Effect.gen(function* () {
     "ThreadTitleRegenerationService.execute",
   )(function* (input) {
     // Untraced: both titles of an audio-only opener belong to this operation's span.
-    const attempt = Effect.fnUntraced(function* (reply?: OrchestrationV2ConversationMessage) {
+    const attempt = Effect.fnUntraced(function* (
+      reply?: OrchestrationV2ConversationMessage,
+      audioOpener?: Deferred.Deferred<Option.Option<OrchestrationV2ConversationMessage>>,
+    ) {
       const projection = yield* threads.getThreadRecords(
         input.threadId,
         ["messages"],
@@ -248,6 +239,12 @@ const make = Effect.gen(function* () {
               };
         if (message !== undefined && reply !== undefined) {
           context = formatThreadTitleContext([message, reply]);
+        }
+        if (audioOpener !== undefined) {
+          yield* Deferred.succeed(
+            audioOpener,
+            Option.fromUndefinedOr(message).pipe(Option.filter(isAudioOnly)),
+          );
         }
       } else {
         context = formatThreadTitleContext(
@@ -299,8 +296,8 @@ const make = Effect.gen(function* () {
         ? { status: "unchanged" as const }
         : { status: "renamed" as const, title: result.title };
     });
-    const generate = (reply?: OrchestrationV2ConversationMessage) =>
-      attempt(reply).pipe(
+    const generate = (...args: Parameters<typeof attempt>) =>
+      attempt(...args).pipe(
         Effect.retry({
           times: input.kind.type === "initial" ? 2 : 0,
           schedule: Schedule.exponential("2 seconds"),
@@ -313,14 +310,18 @@ const make = Effect.gen(function* () {
       );
 
     const outcome = yield* Effect.gen(function* () {
-      const opener =
-        input.kind.type === "initial"
-          ? yield* audioOnlyOpener(input.threadId, input.kind.messageId)
-          : undefined;
-      if (opener === undefined) return yield* generate();
-      // Starts now and keeps its full budget, so a missing reply costs the thread no title.
-      const fromAttachment = yield* Effect.forkChild(generate());
-      const fromReply = yield* firstReplyAfter(opener).pipe(
+      if (input.kind.type !== "initial") return yield* generate();
+      // Starts now and keeps its full budget, so a missing reply costs the thread no title. Its
+      // own retried read of the opener says whether a reply is worth waiting for.
+      const audioOpener = yield* Deferred.make<Option.Option<OrchestrationV2ConversationMessage>>();
+      const fromAttachment = yield* Effect.forkChild(
+        generate(undefined, audioOpener).pipe(
+          Effect.ensuring(Deferred.succeed(audioOpener, Option.none())),
+        ),
+      );
+      const opener = yield* Deferred.await(audioOpener);
+      if (Option.isNone(opener)) return yield* Fiber.join(fromAttachment);
+      const fromReply = yield* firstReplyAfter(opener.value).pipe(
         Effect.timeoutOption(AUDIO_REPLY_WAIT),
         Effect.map(Option.flatten),
         Effect.flatMap(
