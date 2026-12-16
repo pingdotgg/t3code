@@ -274,7 +274,11 @@ export function resolveThreadOutboxFailureAction(input: {
   return input.interrupted || shouldRetryThreadOutboxDelivery(input.error) ? "retry" : "restore";
 }
 
-export type AcknowledgedThreadMessage = QueuedThreadMessage & {
+export type PendingThreadMessage = QueuedThreadMessage & {
+  readonly dispatchStartedAt?: number | undefined;
+};
+
+export type AcknowledgedThreadMessage = PendingThreadMessage & {
   /** The server sequence that committed the message; older servers do not report it. */
   readonly sequence?: number;
 };

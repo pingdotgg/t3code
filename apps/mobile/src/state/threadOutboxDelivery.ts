@@ -173,12 +173,12 @@ function setQueuedMessageRetrying(queuedMessageId: MessageId, retrying: boolean)
   );
 }
 
-function beginDispatchingQueuedMessage(queuedMessageId: MessageId): void {
+function beginDispatchingQueuedMessage(queuedMessageId: MessageId, startedAt: number): void {
   // An attempt in flight is sending, even while its retry count is kept.
   setQueuedMessageRetrying(queuedMessageId, false);
   appAtomRegistry.set(dispatchingQueuedMessageIdsAtom, {
     ...appAtomRegistry.get(dispatchingQueuedMessageIdsAtom),
-    [queuedMessageId]: true,
+    [queuedMessageId]: startedAt,
   });
 }
 
@@ -338,9 +338,13 @@ export const completeQueuedMessageDelivery = Effect.fn("ThreadOutbox.completeDel
   yield* forgetCloudQueuedMessage(queuedMessage);
   // Editors can acquire entries during startTurn without bumping revisions; CAS alone would lose unsaved edits.
   if (isEditingQueuedMessage(queuedMessage.messageId)) return "edited" as const;
-  retainAcknowledgedThreadMessage(
-    sequence === undefined ? queuedMessage : { ...queuedMessage, sequence },
-  );
+  retainAcknowledgedThreadMessage({
+    ...queuedMessage,
+    ...(sequence !== undefined ? { sequence } : {}),
+    dispatchStartedAt: appAtomRegistry.get(dispatchingQueuedMessageIdsAtom)[
+      queuedMessage.messageId
+    ],
+  });
   const removed = yield* storage("remove-delivered", queuedMessage.messageId, () =>
     removeThreadOutboxMessage(
       queuedMessage,
@@ -1539,7 +1543,7 @@ export function createThreadOutboxDelivery(): {
         }
         // A send that started finishes, even when its thread leaves the queue meanwhile; only
         // its wait on a shared upload stops early.
-        beginDispatchingQueuedMessage(step.messageId);
+        beginDispatchingQueuedMessage(step.messageId, yield* Clock.currentTimeMillis);
         const sent = yield* step.run.pipe(
           Effect.as(true),
           Effect.catchTags({ DeliveryRetry: () => Effect.succeed(false) }),

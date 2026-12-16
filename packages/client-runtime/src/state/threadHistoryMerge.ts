@@ -195,12 +195,7 @@ export function mergeOlderHistoryIntoProjection(
   const pageKeys = new Set<string>();
   const page: ThreadHistoryRow[] = [];
   let overlapsCurrent = false;
-  const earlierWork =
-    work &&
-    !work.deferredTurn &&
-    !projection.runs.find((run) => run.id === anchor?.item.runId)?.completedAt
-      ? { workAnchorId: work.anchorId }
-      : undefined;
+  const earlierWork = work ? { workAnchorId: work.anchorId } : undefined;
   for (const pageRow of olderItems) {
     if (
       work &&

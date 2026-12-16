@@ -68,6 +68,7 @@ const TOOL_CALL_VISIBILITY_OPTIONS: ReadonlyArray<{
 }> = [
   { value: "showAll", label: msg("Show all") },
   { value: "hideSuccessful", label: msg("Hide successful") },
+  { value: "thinkingOnly", label: msg("Thinking only") },
   { value: "hideAll", label: msg("Hide all") },
   { value: "zen", label: msg({ context: "tool call visibility: only final answers" })`Zen` },
 ];

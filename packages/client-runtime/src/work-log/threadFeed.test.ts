@@ -1350,16 +1350,25 @@ describe("buildThreadFeed", () => {
       "message-assistant",
     ]);
 
-    // Hiding tools leaves no output before the steer, so nothing splits there.
-    const hideAll = (expanded: ReadonlySet<RunId>) =>
-      deriveThreadFeedPresentation(feed, null, expanded, new Set(), null, false, undefined, {
+    const messages = deriveThreadFeedPresentation(
+      feed,
+      null,
+      new Set(),
+      new Set(),
+      null,
+      false,
+      undefined,
+      {
         toolCallVisibility: "hideAll",
         revealedMessageId: null,
-      });
-    const hiddenToolsFoldRunId = messageFoldRunId(feed, "message-progress", hideAll(new Set()));
-    expect(hideAll(new Set([hiddenToolsFoldRunId!])).map((entry) => entry.id)).toContain(
-      "message-progress",
+      },
     );
+    expect(messages.map((entry) => entry.id)).toEqual([
+      "message-user",
+      "message-steer",
+      "message-progress",
+      "message-assistant",
+    ]);
   });
 
   it("folds subagents while keeping created-thread and fork cards visible", () => {
@@ -1801,7 +1810,7 @@ describe("buildThreadFeed", () => {
       return row?.type === "thinking" ? row.label : undefined;
     };
     expect(present([]).map((row) => row.type)).toEqual(["message", "activity-group", "run-fold"]);
-    expect(thinkingLabel(present([], "zen"))).toBe("Waiting on 2 subagents");
+    expect(present([], "zen").at(-1)).toMatchObject({ type: "thinking", timerOnly: true });
     expect(
       thinkingLabel(
         present([
@@ -1875,7 +1884,7 @@ describe("buildThreadFeed", () => {
     const running = { runId, status: "running" as const, startedAt: at(1), completedAt: null };
     const rows = (
       items: ReadonlyArray<OrchestrationV2TurnItem>,
-      toolCallVisibility: "hideSuccessful" | "hideAll" | "zen",
+      toolCallVisibility: "hideSuccessful" | "thinkingOnly" | "hideAll" | "zen",
       latestRun: ThreadFeedLatestRun | null = null,
     ) =>
       deriveThreadFeedPresentation(
@@ -1890,7 +1899,7 @@ describe("buildThreadFeed", () => {
       ).map((row) =>
         row.type === "activity-group"
           ? row.activities.map((activity) => activity.projectedItem.item.id).join("+")
-          : row.type === "thinking"
+          : row.type === "thinking" && !row.timerOnly
             ? `thinking:${row.label ?? ""}`
             : row.type === "run-fold"
               ? "fold"
@@ -1899,7 +1908,21 @@ describe("buildThreadFeed", () => {
 
     const turn = [user, step, passed, failed, final];
     expect(rows(turn, "hideSuccessful")).toEqual(["user", "fold", "step", "failed", "final"]);
-    expect(rows(turn, "hideAll")).toEqual(["user", "fold", "step", "final"]);
+    const thought: OrchestrationV2TurnItem = {
+      ...base("thought", at(2), 1),
+      type: "reasoning",
+      status: "running",
+      completedAt: null,
+      streaming: true,
+      text: "Checking the manifest",
+    };
+    expect(rows([user, passed, thought], "thinkingOnly", running)).toEqual([
+      "user",
+      "live-activity-row",
+      "working-timer",
+    ]);
+    expect(rows([user, passed, thought], "hideAll", running)).toEqual(["user", "working-timer"]);
+    expect(rows(turn, "hideAll")).toEqual(["user", "step", "final"]);
     expect(rows(turn, "zen")).toEqual(["user", "final"]);
     const [steer, answer] = [say("steer", 2, true, true), say("answer", 3)];
     expect(rows([user, steer, answer, final], "zen")).toEqual(["user", "steer", "answer", "final"]);
@@ -1934,9 +1957,14 @@ describe("buildThreadFeed", () => {
       "user",
       "steer",
       "answer",
-      "thinking:step",
+      "working-timer",
     ]);
-    expect(rows([user, step, passed], "zen", running)).toEqual(["user", "thinking:step"]);
+    for (const mode of ["hideAll", "thinkingOnly", "zen"] as const) {
+      expect(rows([user], mode, running)).toEqual(["user", "working-timer"]);
+      expect(rows([user, step, passed], mode, running)).toEqual(
+        mode === "zen" ? ["user", "working-timer"] : ["user", "step", "working-timer"],
+      );
+    }
     expect(rows(turn, "zen", { ...running, turnEnded: true })).toEqual(["user", "final"]);
     const nextRun = { ...running, runId: RunId.make("run-2") };
     const followUp = { ...say("follow-up", 6, true), runId: nextRun.runId };
@@ -1944,7 +1972,7 @@ describe("buildThreadFeed", () => {
       "user",
       "final",
       "follow-up",
-      "thinking:",
+      "working-timer",
     ]);
     const wake: OrchestrationV2TurnItem = {
       ...base("wake", at(6), 5),
@@ -1954,12 +1982,7 @@ describe("buildThreadFeed", () => {
       outcome: "completed",
       summary: "Task finished",
     };
-    expect(rows([user, final, wake], "zen", nextRun)).toEqual([
-      "user",
-      "final",
-      "wake",
-      "thinking:",
-    ]);
+    expect(rows([user, final, wake], "zen", nextRun)).toEqual(["user", "final", "working-timer"]);
   });
 });
 
@@ -3640,7 +3663,7 @@ describe("createWorkRowCopyCoordinator", () => {
   });
 });
 
-it.each(["hideAll", "hideSuccessful"] as const)(
+it.each(["hideAll", "thinkingOnly", "hideSuccessful"] as const)(
   "keeps a deferredTurn run-fold reachable under %s without leaking the hidden tool row",
   (toolCallVisibility) => {
     const makeFeed = (deferredTurn: boolean) => {
@@ -3723,6 +3746,8 @@ it.each(["hideAll", "hideSuccessful"] as const)(
       undefined,
       { toolCallVisibility, revealedMessageId: null },
     );
-    expect(legacyCollapsed.some((row) => row.type === "run-fold")).toBe(false);
+    expect(legacyCollapsed.some((row) => row.type === "run-fold")).toBe(
+      toolCallVisibility === "thinkingOnly",
+    );
   },
 );

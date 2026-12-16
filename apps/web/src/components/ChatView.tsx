@@ -2914,6 +2914,9 @@ export default function ChatView(props: ChatViewProps) {
     activeBranchMismatchKey,
     attentionNow,
     workNow,
+    isStoppingRun,
+    isStoppingBackgroundWork,
+    stopBackgroundFromComposer,
     childInputNow,
     goalNow,
     handleSwitchCheckoutToThread,
@@ -2964,6 +2967,14 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     persistThreadSettingsForNextTurn,
   });
+  const stopTarget = stopBackgroundFromComposer
+    ? isStoppingBackgroundWork
+      ? "stoppingBackground"
+      : "background"
+    : canInterruptRunningThread
+      ? "run"
+      : null;
+  const stopThread = stopBackgroundFromComposer ?? onInterruptStable;
   const activeThreadHasCompactableConversation = hasCompactableConversation({
     visibleTurnItems: serverVisibleTurnItems,
     hasMoreHistory: serverThreadHistory.hasMoreHistory,
@@ -3343,7 +3354,7 @@ export default function ChatView(props: ChatViewProps) {
         composerRef.current?.isCaretAtStart() === true &&
         queuedRunsControlRef.current?.editLatest(event.repeat) === true,
       "thread.stop": ({ event }) => {
-        if (!canInterruptRunningThread) return false;
+        if (!stopTarget) return false;
         // Leave Escape to dictation while it runs.
         if (
           event.key === "Escape" &&
@@ -3353,7 +3364,7 @@ export default function ChatView(props: ChatViewProps) {
         ) {
           return false;
         }
-        if (!event.repeat) void onInterruptStable();
+        if (!event.repeat) void stopThread();
       },
     },
     fallback: (command) => {
@@ -4175,6 +4186,7 @@ export default function ChatView(props: ChatViewProps) {
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}
                   isWorking={isWorking}
+                  isStoppingRun={isStoppingRun}
                   runlessWorkActive={runlessWorkStartedAt !== null}
                   isCompacting={isCompacting}
                   awaitingUser={
@@ -4394,7 +4406,7 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 phase={phase}
                                 canSteer={canSteer}
-                                canInterrupt={canInterruptRunningThread}
+                                stopTarget={stopTarget}
                                 isSendBusy={
                                   (isSendBusy && !sendQueuesBehindSetup) ||
                                   (setupQueueSendThreadKey !== null &&
@@ -4496,7 +4508,7 @@ export default function ChatView(props: ChatViewProps) {
                                 onSteerNextQueuedMessage={steerNextQueuedMessageStable}
                                 captureDetachedSend={captureDetachedSend}
                                 onResume={onComposerResumeStable}
-                                onInterrupt={onInterruptStable}
+                                onInterrupt={stopThread}
                                 onSelectActivePendingUserInputOption={
                                   onSelectActivePendingUserInputOptionStable
                                 }

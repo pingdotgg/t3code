@@ -34,9 +34,12 @@ import {
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   threadErrorText,
+  threadHasCaughtUpTo,
 } from "@t3tools/client-runtime/state/threads";
+import { hidesToolActivity } from "@t3tools/client-runtime/work-log/presentation";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
+  appendDispatchTimer,
   buildThreadFeed,
   createThreadFeedCache,
   createWorkRowCopyCoordinator,
@@ -105,6 +108,7 @@ import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  pendingDispatchAtom,
   projectAtomOrNone,
   threadEnvironment,
   threadStateAtom,
@@ -1228,6 +1232,19 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       };
     }, [projection, providers]);
 
+  const dispatch = pendingDispatchAtom(scopedThreadKey(threadRef));
+  const pending = useAtomValue(dispatch);
+  const caughtUp = useAtomValue(
+    environmentThreadDetails.sequenceAtom(threadRef),
+    (sequence) =>
+      pending !== null &&
+      threadHasCaughtUpTo(pending, { sequence, messages: projection?.messages }),
+  );
+  // A dispatch receipt can arrive before the thread stream catches up.
+  useEffect(() => {
+    if (caughtUp && appAtomRegistry.get(dispatch) === pending) appAtomRegistry.set(dispatch, null);
+  }, [caughtUp, dispatch, pending]);
+  const dispatchStartedAt = caughtUp ? null : (pending?.startedAt ?? null);
   const pendingMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
   const outboxEntry = useMemo(
     () => (pendingMessage === null ? null : pendingMessageEntry(pendingMessage)),
@@ -1305,7 +1322,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       resolve: m,
       locale,
     });
-    const presented = deriveThreadFeedPresentation(
+    const timeline = deriveThreadFeedPresentation(
       feed,
       latestRun,
       expandedRuns,
@@ -1324,6 +1341,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       m,
       locale,
     );
+    const presented =
+      dispatchStartedAt !== null &&
+      activeWorkStartedAt === null &&
+      hidesToolActivity(toolCallVisibility)
+        ? appendDispatchTimer(timeline, { environmentId, dispatchStartedAt })
+        : timeline;
     foldExpansion.syncPresentedFolds(presented);
     const unsettledRunId = threadFeedRunIsUnsettled(latestRun) ? latestRun.runId : null;
     const failedRunIds = failedFeedRunIds(feed, latestRun);
@@ -1529,6 +1552,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     };
   }, [
     activeWorkStartedAt,
+    dispatchStartedAt,
     embedWidth,
     environmentId,
     expandedGroups,

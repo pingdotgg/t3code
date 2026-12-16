@@ -124,7 +124,10 @@ function RestoreBranchHarness(props: {
     runtimeMode: "full-access" as never,
     isWorking: false,
     runIsLive: false,
-    pendingBackgroundTasks: [{ taskId: "background-command", kind: "command" }] as never,
+    pendingBackgroundTasks: [
+      { taskId: "agent", kind: "subagent" },
+      { taskId: "monitor", kind: "monitor" },
+    ],
     turnItems: [],
     activePendingApproval: null as never,
     activePendingUserInput: null as never,
@@ -151,6 +154,7 @@ function RestoreBranchHarness(props: {
     <>
       {lifecycle.childInputNow?.description}
       {lifecycle.childInputNow?.actions}
+      {lifecycle.workNow?.title}
       {lifecycle.workNow?.actions}
       <button
         type="button"
@@ -264,6 +268,7 @@ it.each(["Success", "Failure"] as const)(
       />
     );
     await using screen = await render(harness(threadA));
+    await expect.element(screen.getByText(/Waiting on/)).toBeVisible();
     await page.getByRole("button", { name: "Stop", exact: true }).click();
     await expect.element(page.getByRole("button", { name: "Stopping..." })).toBeDisabled();
     await screen.rerender(harness(threadB));

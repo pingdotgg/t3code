@@ -1561,6 +1561,7 @@ export function ChatSettingsPanel() {
 const TOOL_CALL_VISIBILITY_LABELS: Record<ToolCallVisibility, string | Msg> = {
   showAll: msg("Show all"),
   hideSuccessful: msg("Hide successful"),
+  thinkingOnly: msg("Thinking only"),
   hideAll: msg("Hide all"),
   zen: msg({ context: "tool call visibility" })`Zen`,
 };

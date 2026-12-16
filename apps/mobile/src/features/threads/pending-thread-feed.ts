@@ -4,6 +4,7 @@ import {
   type ThreadGuestShare,
 } from "@t3tools/contracts";
 import {
+  appendDispatchTimer,
   LIVE_ACTIVITY_ROW_ID,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -15,6 +16,7 @@ import { mSource, msg } from "gt-react-native";
 import type { MessageResolver } from "../../i18n/messages";
 import type {
   AcknowledgedThreadMessage,
+  PendingThreadMessage,
   QueuedThreadMessage,
 } from "../../state/thread-outbox-model";
 
@@ -31,7 +33,7 @@ export interface GuestPendingFeedEntry {
 }
 
 export type PendingThreadFeedEntry = ThreadFeedEntry & {
-  readonly pendingMessage?: QueuedThreadMessage;
+  readonly pendingMessage?: PendingThreadMessage;
   readonly acknowledged?: boolean;
 };
 
@@ -206,10 +208,23 @@ export function createPendingTurnAppender() {
   let activity: Extract<ThreadFeedEntry, { readonly type: "thinking" }> | null = null;
   return (
     feed: ReadonlyArray<PendingThreadFeedEntry>,
-    options: { readonly zen: boolean },
+    options: { readonly hideActivity: boolean },
     resolve: MessageResolver = mSource,
   ): ReadonlyArray<PendingThreadFeedEntry | PendingFoldFeedEntry> => {
     const last = feed.at(-1);
+    if (options.hideActivity) {
+      if (!last?.pendingMessage) return feed;
+      const sending = feed.findLast(
+        (entry) =>
+          entry.type === "message" &&
+          entry.pendingMessage?.dispatchStartedAt !== undefined &&
+          entry.pendingMessage.creation === undefined &&
+          (entry.pendingMessage.dispatchMode ?? "auto") === "auto" &&
+          !entry.pendingMessage.compactBeforeSend &&
+          !isCompactionCommandMessage(entry.message),
+      );
+      return appendDispatchTimer(feed, sending?.pendingMessage);
+    }
     if (
       last?.type !== "message" ||
       last.message.role !== "user" ||
@@ -234,7 +249,6 @@ export function createPendingTurnAppender() {
         label,
       };
     }
-    if (options.zen) return [...feed, activity];
     if (fold?.messageId !== last.id) {
       fold = {
         type: "pending-fold",

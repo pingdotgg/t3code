@@ -133,6 +133,7 @@ import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-im
 import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
 import {
   contextCompactionTokenCounts,
+  hidesToolActivity,
   resolveViewedImageAsset,
   viewedImageMarkdownSource,
 } from "@t3tools/client-runtime/work-log/presentation";
@@ -2160,6 +2161,7 @@ function renderFeedEntry(
     | "dispatchingMessageId"
     | "onEditPendingMessage"
     | "threadId"
+    | "toolCallVisibility"
     | "workspaceRoot"
     | "worktreeSetup"
   > & {
@@ -2308,6 +2310,21 @@ function renderFeedEntry(
             onOpenDetails={props.onOpenSetupDetails}
           />
         ) : null}
+      </View>
+    );
+  }
+
+  if (entry.type === "thinking" && entry.timerOnly) {
+    return (
+      <View
+        className="justify-center px-1"
+        style={{ minHeight: props.workRowSizing.estimatedRowHeight }}
+      >
+        <RunFoldWorking
+          environmentId={props.environmentId}
+          startedAt={entry.createdAt}
+          rowSizing={props.workRowSizing}
+        />
       </View>
     );
   }
@@ -2543,7 +2560,7 @@ function renderFeedEntry(
         />
       );
     }
-    if (isCompactionCommandFeedEntry(entry)) {
+    if (isCompactionCommandFeedEntry(entry) && !hidesToolActivity(props.toolCallVisibility)) {
       // Stands in for the compaction item until the provider reports it.
       const active = props.unsettledTurnId !== null && message.runId === props.unsettledTurnId;
       const reason = idleCompactionOf(message);
@@ -4392,7 +4409,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const presentedFeed = appendGuestPendingMessages(
     appendPendingTurn(
       useThreadFeedPresentation(props, expandedTurnIds, expandedWorkGroups, revealedMessageId),
-      { zen: props.toolCallVisibility === "zen" },
+      { hideActivity: hidesToolActivity(props.toolCallVisibility) },
       m,
     ),
     guestShare,
@@ -5158,6 +5175,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           ) : null}
           {renderFeedEntry(info, {
             m,
+            toolCallVisibility: props.toolCallVisibility ?? "showAll",
             userMessageGrouping: info.item.userMessageGrouping,
             formatMessageTime,
             environmentId: props.environmentId,

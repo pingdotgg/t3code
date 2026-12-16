@@ -24,6 +24,13 @@ import * as DateTime from "effect/DateTime";
 
 const MAX_TEXT_BLOCK_DEPTH = 4;
 
+export function workLogThreadTarget(item: OrchestrationV2TurnItem, environmentId: EnvironmentId) {
+  if (item.type === "thread_created") {
+    return { ref: { environmentId, threadId: item.targetThreadId }, title: item.title };
+  }
+  return threadReadTarget(item, environmentId);
+}
+
 export function threadReadTarget(
   item: OrchestrationV2TurnItem | undefined,
   sourceEnvironmentId: EnvironmentId,

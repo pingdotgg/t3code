@@ -9,6 +9,7 @@ import {
   type OrchestrationV2TurnItem,
   type ThreadId,
 } from "@t3tools/contracts";
+import type { ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
   resolveT3McpSummaryAction,
@@ -419,6 +420,59 @@ export function workEntryIsFoldableTrailingActivity(entry: WorkLogPresentationEn
   return entry.toolLifecycleStatus !== "inProgress" && !workEntryDisplayIndicatesToolFailure(entry);
 }
 
+export function hidesToolActivity(visibility: ToolCallVisibility | undefined): boolean {
+  return visibility === "hideAll" || visibility === "zen" || visibility === "thinkingOnly";
+}
+
+// The last page clears deferredWork. Loaded replies and reasoning keep their anchor.
+export function isConversationHistory(
+  row: ThreadHistoryRow | undefined,
+  visibility: ToolCallVisibility | undefined,
+): boolean {
+  if (!row) return false;
+  const { item, workAnchorId } = row;
+  if (item.type === "assistant_message" && workAnchorId)
+    return visibility === "hideAll" || visibility === "thinkingOnly";
+  // A command can anchor a range that also contains reasoning.
+  if (visibility === "thinkingOnly")
+    return !!item.deferredWork || (item.type === "reasoning" && !!workAnchorId);
+  return (
+    (visibility === "hideAll" || visibility === "hideSuccessful") &&
+    item.deferredWork?.deferredTurn === true
+  );
+}
+
+function workEntryInConversation(
+  entry: WorkLogPresentationEntry,
+  visibility: ToolCallVisibility,
+): boolean {
+  if (entry.questionAnswer !== undefined) return true;
+  const item = entry.structuredPayload;
+  switch (entry.itemType) {
+    case "reasoning":
+      return visibility === "thinkingOnly";
+    case "error":
+    case "compaction":
+      return entry.toolLifecycleStatus === "failed";
+    case "notification":
+      return item?.type === "notification" && item.outcome === "failed";
+    case "system_notice":
+      return item?.type === "system_notice" && item.level !== "info";
+    case "feedback_request":
+    case "secret_request":
+    case "handoff_request":
+    case "link_request":
+    case "proposed_plan":
+    case "fork":
+    case "handoff":
+    case "thread_created":
+    case "run_interrupt_result":
+      return true;
+    default:
+      return entry.tone === "error" && !isHideableToolCall(entry);
+  }
+}
+
 const HIDEABLE_TOOL_CALL_ITEM_TYPES: ReadonlySet<WorkLogPresentationEntry["itemType"]> = new Set([
   "command_execution",
   "file_change",
@@ -427,12 +481,16 @@ const HIDEABLE_TOOL_CALL_ITEM_TYPES: ReadonlySet<WorkLogPresentationEntry["itemT
   "dynamic_tool",
 ]);
 
+export function isHideableToolCall(entry: WorkLogPresentationEntry): boolean {
+  return HIDEABLE_TOOL_CALL_ITEM_TYPES.has(entry.itemType);
+}
+
 export function workEntryHiddenByToolCallVisibility(
   entry: WorkLogPresentationEntry,
   visibility: ToolCallVisibility,
 ): boolean {
-  if (visibility === "showAll" || !HIDEABLE_TOOL_CALL_ITEM_TYPES.has(entry.itemType)) return false;
-  if (visibility !== "hideSuccessful") return true;
+  if (hidesToolActivity(visibility)) return !workEntryInConversation(entry, visibility);
+  if (visibility === "showAll" || !isHideableToolCall(entry)) return false;
   return entry.toolLifecycleStatus === "completed" && !workEntryDisplayIndicatesToolFailure(entry);
 }
 

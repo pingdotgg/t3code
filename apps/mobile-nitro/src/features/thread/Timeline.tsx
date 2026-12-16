@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -20,7 +21,7 @@ import {
 } from "@t3tools/client-runtime/user-message";
 import {
   isJsonToolText,
-  threadReadTarget,
+  workLogThreadTarget,
   toolCallLines,
   turnItemDetailRevision,
   turnItemOutputText,
@@ -1136,6 +1137,22 @@ function ShimmerWorkContent(props: {
   );
 }
 
+function WorkingTimer(props: { readonly startedAt: string }) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { threadRef } = useActions();
+  const nowMs = toServerClock(threadRef.environmentId, useSecondClock(true));
+  const seconds = Math.floor((nowMs - Date.parse(props.startedAt)) / 1_000);
+  const duration = seconds > 0 ? formatDuration(seconds * 1_000, m) : m(msg`${{ seconds: 0 }}s`);
+  return (
+    <View layout={RUN_FOLD_OUTER}>
+      <Text fontSize={14} color={theme.muted} numberOfLines={1}>
+        {m(msg`Working for ${{ duration }}`)}
+      </Text>
+    </View>
+  );
+}
+
 function ThinkingRow(props: { readonly entry: Extract<ThreadFeedEntry, { type: "thinking" }> }) {
   const m = useMessages();
   const label = props.entry.providerStartingLabel ?? props.entry.label ?? m(msg("Thinking"));
@@ -1479,7 +1496,7 @@ const WorkRow = memo(function WorkRow(props: {
   if (item.type === "error" && item.status === "failed") return <ErrorRow row={row} />;
   const tool = resolveWorkEntryToolPresentation(row.workEntry);
   // apps/mobile's thread-read row: named after the thread it read, with an arrow that opens it.
-  const readTarget = threadReadTarget(item, threadRef.environmentId);
+  const readTarget = workLogThreadTarget(item, threadRef.environmentId);
   const readTitle =
     readTarget === null
       ? null
@@ -1940,6 +1957,7 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
         />
       );
     case "thinking":
+      if (entry.timerOnly) return <WorkingTimer startedAt={entry.createdAt} />;
       return <ThinkingRow entry={entry} />;
     case "work-toggle":
       return <WorkToggle entry={entry} />;

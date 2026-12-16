@@ -1,3 +1,4 @@
+import type { ThreadHistoryRow } from "@t3tools/client-runtime/state/thread-history-merge";
 import type { ThreadStructure, ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 import { mSource, msg, plural, part } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
@@ -606,7 +607,7 @@ function projectedWorkEntry(
 
 /** Preserve visibleTurnItems' committed order; interleave client messages by timestamp. */
 export interface TimelineEntriesInput {
-  readonly visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+  readonly visibleTurnItems: ReadonlyArray<ThreadHistoryRow>;
   readonly optimisticMessages: ReadonlyArray<ChatMessage>;
   readonly anchoredMessages?: ReadonlyArray<ChatMessage>;
   readonly attachmentUrlById?: ReadonlyMap<string, string>;
@@ -658,8 +659,14 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         : [],
     ),
   );
+  const workAttempts = new Map<string, TimelineAttempt>();
   for (const row of input.visibleTurnItems) {
     const { item } = row;
+    // History pages can omit child execution nodes. The anchor still identifies their attempt.
+    if (row.workAnchorId === row.sourceItemId) {
+      const owner = resolveAttempt(item);
+      if (owner) workAttempts.set(row.workAnchorId, owner);
+    }
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
     if (item.type === "checkpoint") continue;
     if (turnItemIsWithdrawnReply(item)) continue;
@@ -675,7 +682,8 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     )
       continue;
     const createdAt = projectedItemCreatedAt(row);
-    const attempt = resolveAttempt(item);
+    const attempt =
+      resolveAttempt(item) ?? (row.workAnchorId ? workAttempts.get(row.workAnchorId) : undefined);
     const attemptMetadata = attempt === undefined ? {} : { attempt };
     if (item.type === "notification") {
       entries.push({

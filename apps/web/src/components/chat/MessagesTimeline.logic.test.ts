@@ -29,7 +29,6 @@ import { MessageId, RunId } from "@t3tools/contracts";
 import {
   computeStableMessagesTimelineRows,
   deriveMessagesTimelineRows,
-  liveAnswerPreview,
   deriveMessagesTimelineRowsWithState,
   type MessagesTimelineRow,
   workEntryDisplayLabel,
@@ -1535,7 +1534,7 @@ describe("v2 run and attempt history", () => {
     const ended = { ...running, turnEnded: true };
     const rows = (
       timelineEntries: ReadonlyArray<TimelineEntry>,
-      toolCallVisibility: "hideSuccessful" | "hideAll" | "zen",
+      toolCallVisibility: "hideSuccessful" | "thinkingOnly" | "hideAll" | "zen",
       latestRun?: typeof ended | typeof running,
     ) =>
       deriveMessagesTimelineRows({
@@ -1556,7 +1555,7 @@ describe("v2 run and attempt history", () => {
       "failed",
       "final",
     ]);
-    expect(rows([user, failed, final], "hideAll")).toEqual(["user", "final"]);
+    expect(rows(turn, "hideAll")).toEqual(["user", "step", "final"]);
     expect(rows(turn, "zen")).toEqual(["user", "final"]);
     const [steer, answer] = [
       message("steer", "user", 4, "steer"),
@@ -1566,25 +1565,19 @@ describe("v2 run and attempt history", () => {
     expect(rows([user, steer, step, passed, final], "zen")).toEqual(["user", "steer", "final"]);
     expect(rows([user, steer, answer, step], "zen", running)).toEqual([
       "user",
-      "working-indicator-row",
       "steer",
       "answer",
-      "live-activity-row",
+      "working-timer",
     ]);
-    expect(rows([user, step, passed], "zen", running)).toEqual([
-      "user",
-      "working-indicator-row",
-      "live-activity-row",
-    ]);
-    expect(liveAnswerPreview([user, step, passed])).toBe("step");
+    for (const mode of ["hideAll", "thinkingOnly", "zen"] as const) {
+      expect(rows([user], mode, running)).toEqual(["user", "working-timer"]);
+      expect(rows([user, step, passed], mode, running)).toEqual(
+        mode === "zen" ? ["user", "working-timer"] : ["user", "step", "working-timer"],
+      );
+    }
     expect(rows(turn, "zen", ended)).toEqual(["user", "final"]);
     const followUp = message("follow-up", "user", 30);
-    expect(rows([...turn, followUp], "zen", ended)).toEqual([
-      "user",
-      "final",
-      "follow-up",
-      "working-indicator-row",
-    ]);
+    expect(rows([...turn, followUp], "zen", ended)).toEqual(["user", "final", "follow-up"]);
     const wake: TimelineEntry = {
       id: "wake",
       kind: "work",
@@ -1601,9 +1594,7 @@ describe("v2 run and attempt history", () => {
     expect(rows([user, final, wake], "zen", { ...running, runId: RunId.make("wake") })).toEqual([
       "user",
       "final",
-      "wake",
-      "working-indicator-row",
-      "live-activity-row",
+      "working-timer",
     ]);
   });
   it("collapses only output from a superseded V2 attempt within the active logical run", () => {
@@ -1752,6 +1743,19 @@ describe("v2 run and attempt history", () => {
       "steer-user-entry",
       "active-assistant-entry",
     ]);
+    const thinking = { ...common, isWorking: true, toolCallVisibility: "thinkingOnly" as const };
+    expect(
+      deriveMessagesTimelineRows(thinking).find((row) => row.kind === "attempt-fold"),
+    ).toMatchObject({
+      attemptId: supersededAttemptId,
+      deferredWorkItemIds: ["old-work-anchor"],
+    });
+    const opened = deriveMessagesTimelineRows({
+      ...thinking,
+      expandedAttemptIds: new Set([supersededAttemptId]),
+    });
+    expect(opened.some((row) => row.id === "superseded-work-entry")).toBe(false);
+    expect(opened.some((row) => row.id === "superseded-assistant-entry")).toBe(true);
     expect(collapsedRows.find((row) => row.kind === "attempt-fold")).toMatchObject({
       attemptId: supersededAttemptId,
       runId,
@@ -2819,6 +2823,30 @@ describe("linked timeline resources", () => {
     expect(collapsed.find((row) => row.id === "summary:created")).toMatchObject({
       resourceSummary: true,
     });
+    const created = event("created", "thread_created");
+    const work = {
+      ...created,
+      kind: "work" as const,
+      entry: {
+        ...created,
+        runId,
+        label: "Created thread",
+        tone: "tool" as const,
+        itemType: "thread_created" as const,
+      },
+    };
+    for (const toolCallVisibility of ["hideAll", "thinkingOnly", "zen"] as const) {
+      const quiet = deriveMessagesTimelineRows({
+        ...common,
+        toolCallVisibility,
+        timelineEntries: [work, timelineEntries[2]!],
+      });
+      expect(quiet.map((row) => row.id)).toEqual([
+        "final",
+        "summary:created",
+        "assistant-meta:final",
+      ]);
+    }
     const expanded = deriveMessagesTimelineRows({
       ...common,
       timelineEntries,
@@ -3916,7 +3944,7 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
     });
   };
 
-  it.each(["hideAll", "hideSuccessful"] as const)(
+  it.each(["hideAll", "thinkingOnly", "hideSuccessful"] as const)(
     "keeps a deferredTurn fold reachable under %s without leaking the hidden tool row",
     (toolCallVisibility) => {
       const timelineEntries = makeEntries(true);
@@ -3967,7 +3995,35 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
       });
       expect(expanded.some((row) => row.kind === "work" || row.kind === "work-toggle")).toBe(false);
 
-      // Legacy tool-only deferredWork without deferredTurn remains hidden under hideAll/hideSuccessful.
+      const wakeRunId = RunId.make("wake");
+      const waking = deriveMessagesTimelineRows({
+        timelineEntries: [
+          ...timelineEntries,
+          {
+            kind: "work",
+            id: "wake",
+            createdAt: DateTime.formatIso(at(11)),
+            entry: {
+              id: "wake",
+              runId: wakeRunId,
+              createdAt: DateTime.formatIso(at(11)),
+              label: "Wake",
+              tone: "info",
+              itemType: "notification",
+            },
+          },
+        ],
+        runningRunId: wakeRunId,
+        isWorking: true,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        toolCallVisibility,
+      });
+      expect(waking).toContainEqual(expect.objectContaining({ id: `turn-fold:${run1}` }));
+      if (toolCallVisibility !== "hideSuccessful") {
+        expect(waking.some((row) => row.id === "wake")).toBe(false);
+      }
+
       const legacyCollapsed = deriveMessagesTimelineRows({
         timelineEntries: makeEntries(false),
         latestRun: {
@@ -3981,7 +4037,9 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
         supportsConversationRollback: false,
         toolCallVisibility,
       });
-      expect(legacyCollapsed.some((row) => row.kind === "turn-fold")).toBe(false);
+      expect(legacyCollapsed.some((row) => row.kind === "turn-fold")).toBe(
+        toolCallVisibility === "thinkingOnly",
+      );
     },
   );
 });

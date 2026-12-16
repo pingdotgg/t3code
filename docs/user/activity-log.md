@@ -16,10 +16,11 @@ Configure **Settings → Chat → Tool calls in chat** (web and desktop) or **Se
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Show all** (default) | Shows all tool calls and summaries.                                                                                                                       |
 | **Hide successful**    | Shows a call while it runs and keeps it only if it fails.                                                                                                 |
-| **Hide all**           | Hides every tool call and shows **Thinking** while the agent works.                                                                                       |
+| **Thinking only**      | Shows the agent's reasoning alongside messages and hides tool calls.                                                                                      |
+| **Hide all**           | Shows the conversation, including live replies and updates during the turn.                                                                               |
 | **Zen**                | Also hides intermediate agent messages, showing only your prompt and the agent's final reply once the turn ends (plus any reply finished before a steer). |
 
-Approvals, questions, and errors are always shown. On web and desktop, opening Find temporarily reveals hidden intermediate messages.
+Thinking only, Hide all, and Zen show a small timer at the end of the conversation while the agent works. It disappears when the turn finishes or you stop it. Provider retries and other progress indicators stay hidden. Approvals, questions, and errors are always shown. On web and desktop, opening Find temporarily reveals hidden intermediate messages.
 
 ## Screen reader announcements
 
