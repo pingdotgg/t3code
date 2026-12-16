@@ -90,9 +90,10 @@ const make = Effect.gen(function* () {
     execute: () => sql`SELECT ${selectColumns} FROM task_folders ORDER BY root`,
   });
 
-  // Every send looks a folder up, so lookups use a reader instead of queuing behind event commits.
-  // A lookup that finds one of our writes queued keeps the writer, so it waits to see it. Relies on
-  // this store being the only writer of task_folders, outside transactions.
+  // Every send looks a folder up, so lookups use a reader (or, usually, a cached empty table) instead
+  // of queuing behind event commits. A lookup that finds one of our writes queued keeps the writer,
+  // and a probe overlapping a write never caches. Relies on this store being the only writer of
+  // task_folders, outside transactions.
   const hasAny = sql`SELECT 1 FROM task_folders LIMIT 1`;
   let pendingWrites = 0;
   let epoch = 0;
