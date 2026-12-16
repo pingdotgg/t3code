@@ -1,4 +1,3 @@
-import { createClerkClient } from "@clerk/backend";
 import {
   type RelayEnvironmentLinkResponse,
   type RelayHostRequest,
@@ -27,9 +26,9 @@ import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
+import * as IdentityProvider from "../auth/IdentityProvider.ts";
 import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as RelayConfiguration from "../Config.ts";
@@ -327,25 +326,18 @@ export class AccountAddresses extends Context.Service<
   }
 >()("t3code-relay/environments/HostRequests/AccountAddresses") {}
 
-export const layerClerkAccountAddresses = Layer.effect(
+export const layerAccountAddresses = Layer.effect(
   AccountAddresses,
   Effect.gen(function* () {
-    const config = yield* RelayConfiguration.RelayConfiguration;
+    const identityProvider = yield* IdentityProvider.IdentityProvider;
     return AccountAddresses.of({
       verifiedDigests: Effect.fn("AccountAddresses.verifiedDigests")(function* (userId) {
-        return yield* Effect.tryPromise({
-          try: async () => {
-            const client = createClerkClient({
-              secretKey: Redacted.value(config.clerkSecretKey),
-              publishableKey: config.clerkPublishableKey,
-            });
-            const user = await client.users.getUser(userId);
-            return user.emailAddresses
-              .filter((address) => address.verification?.status === "verified")
-              .map((address) => hostRequestAddressDigest(address.emailAddress));
-          },
-          catch: (cause) => new HostRequestDirectoryError({ cause }),
-        });
+        return yield* identityProvider.getUserEmails(userId).pipe(
+          Effect.map(({ verifiedEmails }) =>
+            verifiedEmails.map((email) => hostRequestAddressDigest(email)),
+          ),
+          Effect.mapError((error) => new HostRequestDirectoryError({ cause: error.cause })),
+        );
       }),
     });
   }),
