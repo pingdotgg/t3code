@@ -98,7 +98,7 @@ import {
   subagentThreadTitle,
 } from "@t3tools/provider-core/server/subagentProjection";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
-import { museItemStatus, museToolPresentation } from "./itemPresentation.ts";
+import { isMuseCommand, museItemStatus, museToolPresentation } from "./itemPresentation.ts";
 
 const MUSE_PROVIDER = ProviderDriverKind.make("muse");
 const isOpenSessionError = Schema.is(ProviderAdapter.ProviderAdapterOpenSessionError);
@@ -1482,7 +1482,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
           case "item/started":
           case "item/updated":
           case "item/completed": {
-            const item = itemEvent!;
+            let item = itemEvent!;
             if (
               item.turnId &&
               !owns(turn, item.turnId) &&
@@ -1491,6 +1491,17 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               return;
             const previous = turn.items.get(item.itemId);
             if (previous && previous.revision >= item.revision) return;
+            if (
+              previous?.kind === item.kind &&
+              (item.tool === undefined || item.tool === previous.tool) &&
+              isMuseCommand(previous)
+            ) {
+              item = {
+                ...item,
+                tool: item.tool ?? previous.tool,
+                args: item.args ?? previous.args,
+              };
+            }
             if (method === "item/started" && MODEL_OUTPUT_KINDS.has(item.kind))
               yield* settleRetries(turn, "completed");
             turn.items.set(item.itemId, item);
