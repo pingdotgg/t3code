@@ -39,7 +39,16 @@ const maxStdoutLineBytes = 16 * 1024 * 1024;
 const authPrefixBytes = new TextEncoder().encode(ANTIGRAVITY_AUTH_STDOUT_PREFIX);
 const decodeUrl = Schema.decodeUnknownEffect(Schema.URLFromString);
 const decodeBrowserHelperUrl = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.String));
+const Permissions = Schema.Struct({
+  allow: Schema.optional(Schema.Array(Schema.String)),
+  ask: Schema.optional(Schema.Array(Schema.String)),
+  deny: Schema.optional(Schema.Array(Schema.String)),
+});
+const decodeCliSettings = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ permissions: Schema.optional(Permissions) })),
+);
 const ProfileSettingsFile = Schema.Struct({
+  permissions: Schema.optional(Permissions),
   auth: Schema.Struct({ type: Schema.String }),
   gcp: Schema.optional(
     Schema.Struct({
@@ -142,16 +151,59 @@ export function antigravityAuthConfigIssue(auth: AntigravityAuthConfig): string 
  * `auth.type` names the selected method so a native logout clears only that method's credentials
  * instead of every stored token. Never holds a credential.
  */
-function antigravityProfileSettings(auth: AntigravityAuthConfig): string {
+function antigravityProfileSettings(
+  auth: AntigravityAuthConfig,
+  permissions: typeof Permissions.Type | undefined,
+): string {
   const gcp = {
     ...(auth.gcpProject ? { project: auth.gcpProject } : {}),
     ...(auth.gcpLocation ? { location: auth.gcpLocation } : {}),
   };
   return `${encodeProfileSettings({
     auth: { type: auth.authMethod },
+    ...(permissions ? { permissions } : {}),
     ...(Object.keys(gcp).length > 0 ? { gcp } : {}),
   })}\n`;
 }
+
+const readSandboxPermissions = Effect.fn("readSandboxPermissions")(function* (
+  userHome: string,
+  profile: AntigravityProfile,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const file = path.join(userHome, ".gemini", "antigravity-cli", "settings.json");
+  const { permissions } = yield* fs.readFileString(file).pipe(
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("{}")),
+    Effect.flatMap(decodeCliSettings),
+    Effect.mapError(() =>
+      authSupportError(
+        "Could not read Antigravity CLI permissions. Check ~/.gemini/antigravity-cli/settings.json.",
+      ),
+    ),
+  );
+  if (!permissions?.allow) return permissions;
+
+  // Compare complete path segments so a CLI grant cannot cover either profile or its parents.
+  const directory = (value: string) => {
+    const absolute = path.join(path.resolve(value), path.sep);
+    return profile.platform === "linux" ? absolute : absolute.toLowerCase();
+  };
+  const protectedPaths = [directory(path.join(userHome, ".gemini")), directory(profile.geminiHome)];
+  const allow = permissions.allow.filter((rule) => {
+    const target = /^(?:read|write)_file\(([^*]+)\)$/.exec(rule)?.[1];
+    if (target) {
+      if (!path.isAbsolute(target)) return false;
+      const grant = directory(target);
+      return (
+        grant !== directory(path.parse(target).root) &&
+        !protectedPaths.some((root) => root.startsWith(grant) || grant.startsWith(root))
+      );
+    }
+    return /^read_url\([a-zA-Z0-9][a-zA-Z0-9.-]*\)$/.test(rule);
+  });
+  return { ...permissions, allow };
+});
 
 export interface AntigravityAuthorizationUrl {
   readonly authorizationUrl: string;
@@ -568,8 +620,12 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         );
     }
   }
+  const permissions = yield* readSandboxPermissions(userHome, profile);
   yield* fs
-    .writeFileString(path.join(acpDirectory, "settings.json"), antigravityProfileSettings(auth))
+    .writeFileString(
+      path.join(acpDirectory, "settings.json"),
+      antigravityProfileSettings(auth, permissions),
+    )
     .pipe(
       Effect.mapError(() =>
         authSupportError("The Antigravity profile settings could not be written."),

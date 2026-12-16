@@ -569,12 +569,75 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
     }),
   );
 
+  it.effect("refreshes sandbox grants without importing CLI credentials or command approvals", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const userHome = yield* fs.makeTempDirectoryScoped();
+      const cli = path.join(userHome, ".gemini", "antigravity-cli");
+      yield* fs.makeDirectory(cli, { recursive: true });
+      const settings = path.join(cli, "settings.json");
+      const prepare = prepareAntigravityProfile({
+        profileDirectory: path.join(userHome, "profiles", "private"),
+        userHome,
+      });
+      const permissions = {
+        allow: [
+          `read_file(${path.join(userHome, "profiles", "private-tools")})`,
+          `write_file(${path.join(userHome, "cache")})`,
+          "read_url(github.com)",
+        ],
+        ask: ["command(git push)"],
+        deny: ["read_file(.env)"],
+      };
+      yield* fs.writeFileString(
+        settings,
+        JSON.stringify({
+          auth: { type: "agent-platform" },
+          toolPermission: "always-proceed",
+          permissions: {
+            ...permissions,
+            allow: [
+              ...permissions.allow,
+              "command(*)",
+              "read_file(*)",
+              "read_url(*)",
+              `write_file(${path.parse(userHome).root})`,
+              `read_file(${path.dirname(userHome)})`,
+              `write_file(${userHome})`,
+              `write_file(${path.dirname(cli)})`,
+              `read_file(${settings})`,
+              `write_file(${path.join(userHome, "profiles")})`,
+              `read_file(${path.join(userHome, "profiles", "private", "GEMINI.md")})`,
+            ],
+          },
+        }),
+      );
+      const profile = yield* prepare;
+      const output = path.join(profile.acpDirectory, "settings.json");
+      expect(decodeJson(yield* fs.readFileString(output))).toEqual({
+        auth: { type: "oauth-personal" },
+        permissions,
+      });
+
+      yield* fs.writeFileString(settings, '{"permissions":{"deny":"invalid"}}');
+      expect(Result.isFailure(yield* Effect.result(prepare))).toBe(true);
+      yield* fs.remove(settings);
+      yield* prepare;
+      expect(decodeJson(yield* fs.readFileString(output))).toEqual({
+        auth: { type: "oauth-personal" },
+      });
+    }),
+  );
+
   it.effect("rewrites the GCP block on every launch and never stores the API key", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+      const userHome = path.join(temporaryDirectory, "home");
       const profile = yield* prepareAntigravityProfile({
+        userHome,
         profileDirectory: temporaryDirectory,
         auth: {
           authMethod: "agent-platform",
@@ -591,7 +654,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       });
       expect(first).not.toContain("vertex-secret");
 
-      yield* prepareAntigravityProfile({ profileDirectory: temporaryDirectory });
+      yield* prepareAntigravityProfile({ profileDirectory: temporaryDirectory, userHome });
       expect(decodeJson(yield* fs.readFileString(settingsPath))).toEqual({
         auth: { type: "oauth-personal" },
       });
