@@ -5,8 +5,10 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import {
   isProviderSkillUserInvocable,
+  providerSkillInstructions,
   resolveProviderSkillsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
+import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
@@ -28,7 +30,9 @@ import {
   type ChatAttachment,
   type ComposerContextRecord,
   type OrchestrationMessageContext,
+  type OrchestrationV2PromptSuggestion,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  type RunId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
@@ -102,6 +106,7 @@ import {
   removeDraftAttachment,
   restoreDraftAttachments,
   takeDraftAttachments,
+  trackDraftImport,
   uploadAttachmentsForSend,
   useAttachmentUploadStatuses,
   useDraftAttachments,
@@ -119,6 +124,8 @@ import {
   useComposerDraftsReady,
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import { projectEnvironment } from "../../state/projects.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { getNativeVoice } from "../../state/voice.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -158,6 +165,7 @@ import { nextComposerTextSize } from "./composerTextSize.logic.ts";
 import {
   ComposerCommandMenu,
   type ComposerMenuEdit,
+  type ComposerSkillExpand,
   useComposerWorkspace,
 } from "./ComposerCommandMenu.tsx";
 import {
@@ -585,7 +593,7 @@ export const Composer = memo(function Composer(props: {
     readonly onStop: () => void;
     readonly onResume: () => Promise<void>;
     /** The provider's predicted next prompt; a space typed into the empty composer inserts it. */
-    readonly promptSuggestion: string | null;
+    readonly promptSuggestion: OrchestrationV2PromptSuggestion | null;
   };
 }) {
   const theme = useTheme();
@@ -631,6 +639,9 @@ export const Composer = memo(function Composer(props: {
   // The handed-off text stays visible; this keeps it from being sent again or edited into the
   // stored draft, which the opened thread's composer reads.
   const [handingOff, setHandingOff] = useState(false);
+  // The run whose suggestion showed when a message went out. The thread looks idle until its new
+  // run arrives, so that run's suggestion stays hidden unless the send fails.
+  const [sentOverSuggestionRunId, setSentOverSuggestionRunId] = useState<RunId | null>(null);
   const { followUpBehavior, composerEnterBehavior, rawAudioEnabled, dictationEnabled } =
     useAtomValue(preferencesAtom);
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
@@ -844,6 +855,89 @@ export const Composer = memo(function Composer(props: {
     },
   });
   const editable = canEdit && !dictation.sendQueued;
+
+  const latestSkillExpand = useRef<ComposerSkillExpand>(() => {});
+  const latestSkillInsert = useRef<
+    (input: {
+      readonly key: string;
+      readonly cwd: string;
+      readonly text: string;
+      readonly trigger: ComposerTrigger;
+      readonly instructions: string | null;
+    }) => void
+  >(() => {});
+  useLayoutEffect(() => {
+    latestSkillExpand.current = (menuTrigger, skillPath) => {
+      if (cwd === null || draftImportsPending(composerKey)) return;
+      const key = composerKey;
+      const text = draftRef.current;
+      void trackDraftImport(key, async () => {
+        const result = await executeAtomQuery(
+          appAtomRegistry,
+          projectEnvironment.readFile({
+            environmentId,
+            input: { cwd, relativePath: skillPath },
+          }),
+          { refresh: true, signal: AbortSignal.timeout(15_000) },
+        );
+        latestSkillInsert.current({
+          key,
+          cwd,
+          text,
+          trigger: menuTrigger,
+          instructions: result._tag === "Success" ? providerSkillInstructions(result.value) : null,
+        });
+      });
+    };
+    // Only the draft, caret and checkout the read started from take its result.
+    latestSkillInsert.current = (input) => {
+      const range = selection.current;
+      if (
+        !editable ||
+        draftLoaders.get(composerKey)?.selection !== selection ||
+        input.key !== composerKey ||
+        input.cwd !== cwd ||
+        draftRef.current !== input.text ||
+        range?.start !== input.trigger.rangeEnd ||
+        range.end !== input.trigger.rangeEnd
+      )
+        return;
+      if (input.instructions === null) {
+        void showAlert(
+          m(
+            msg(
+              "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
+            ),
+          ),
+          "",
+        );
+        return;
+      }
+      const result = replaceTextRange(
+        input.text,
+        input.trigger.rangeStart,
+        input.trigger.rangeEnd,
+        `${input.instructions}\n`,
+      );
+      if (!assistantCitationDraftWithinLimit(result.text)) {
+        void showAlert(
+          m(
+            msg(
+              "These skill instructions would make the message too long to send. Shorten the draft or choose a shorter skill.",
+            ),
+          ),
+          "",
+        );
+        return;
+      }
+      replaceDraft(result.text, result.cursor);
+    };
+  });
+  const [menuExpandSkill] = useState(() => {
+    const expand: ComposerSkillExpand = (menuTrigger, skillPath) =>
+      latestSkillExpand.current(menuTrigger, skillPath);
+    return expand;
+  });
   const showingAudioHint = useRef(false);
   const startVoiceInput = async () => {
     if (showingAudioHint.current) return;
@@ -1107,6 +1201,7 @@ export const Composer = memo(function Composer(props: {
       approvals.length === 0 &&
       followUp === undefined &&
       compaction.compactsOnSend(reviewComments.text);
+    setSentOverSuggestionRunId(props.run?.promptSuggestion?.runId ?? null);
     const result = await sendMessage({
       ...props.threadRef,
       text: reviewComments.text,
@@ -1124,8 +1219,10 @@ export const Composer = memo(function Composer(props: {
         : result._tag === "Failure"
           ? failureText(result.cause)
           : null;
-    if (failure !== null) reviewComments.restore();
-    else {
+    if (failure !== null) {
+      reviewComments.restore();
+      setSentOverSuggestionRunId(null);
+    } else {
       if (freshContext) setFreshSessionPending(composerKey, false);
       setKeepFullHistory(composerKey, false);
       armLiveActivityForThread(
@@ -1181,8 +1278,9 @@ export const Composer = memo(function Composer(props: {
     editable &&
     controls?.busy !== true &&
     queuedEdit === null &&
-    !freshSession
-      ? (props.run?.promptSuggestion ?? null)
+    !freshSession &&
+    props.run?.promptSuggestion?.runId !== sentOverSuggestionRunId
+      ? (props.run?.promptSuggestion?.text ?? null)
       : null;
   // apps/mobile's expanded editor: a multi-line draft takes the row and the controls move below.
   const expanded = textSize.expanded && (draft !== "" || offeredPromptSuggestion !== null);
@@ -1462,12 +1560,14 @@ export const Composer = memo(function Composer(props: {
         draftKey={composerKey}
         trigger={editable ? trigger : null}
         atPromptStart={trigger !== null && isTriggerAtPromptStart(draft, trigger)}
+        expandsSkillText={trigger?.kind === "skill" && draft[trigger.rangeStart] === ":"}
         hasThread={props.run !== undefined}
         picks={picks}
         local={local}
         project={project}
         cwd={cwd}
         onEdit={menuEdit}
+        onExpandSkill={menuExpandSkill}
       />
       {recording || transcribing ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
