@@ -199,6 +199,7 @@ const UNMERGED_BRANCH_PR_CACHE_TTL_MS = 6 * 60 * 60 * 1_000;
 /** Unmerged per-branch PR lookups stay cached across rapid automatic sweeps until SHA/merge/manual refresh. */
 const RECENT_UNMERGED_BRANCH_PR_CACHE_TTL_MS = 15 * 60 * 1_000;
 const MAX_UNMERGED_BRANCH_PR_CACHE_ENTRIES = 2_048;
+const MERGED_BRANCH_PROJECT_CONCURRENCY = 4;
 const formatDays = (count: number | null) => (count === 1 ? "1 day" : `${count} days`);
 // Give settle scripts time to open terminals that protect the worktree.
 const SETTLE_SCRIPT_GRACE_MS = 60_000;
@@ -243,6 +244,25 @@ function reclaimableFileBytes(stat: FileSystem.File.Info) {
     onSome: (blocks) => Number(blocks * 512n),
   });
 }
+
+type ParsedGitHead =
+  | { readonly kind: "symbolic"; readonly ref: string }
+  | { readonly kind: "detached" };
+
+const parseGitHeadFile = (content: string): ParsedGitHead | null => {
+  const trimmed = trimAsciiWhitespace(content);
+  if (trimmed.startsWith("ref:")) {
+    const target = trimAsciiWhitespace(trimmed.slice("ref:".length));
+    // Reftable sentinels and non-branch symbolic refs fall back to recursive git symbolic-ref.
+    return target.startsWith("refs/heads/") &&
+      target.length > "refs/heads/".length &&
+      target !== "refs/heads/.invalid" &&
+      !/[\r\n]/.test(target)
+      ? { kind: "symbolic", ref: target }
+      : null;
+  }
+  return /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(trimmed) ? { kind: "detached" } : null;
+};
 
 const worktreeCleanupEnabled = (rules: WorktreeCleanupRules) =>
   rules.worktreeAfterDays !== null ||
@@ -1213,7 +1233,7 @@ const make = Effect.gen(function* () {
     }
   });
 
-  // Use two small Git reads: statusDetailsLocal also diffs and counts for every worktree.
+  // Avoid statusDetailsLocal, which also diffs and counts for every worktree.
   // Task-folder checkouts pass undefined to accept any branch: no thread branch follows them,
   // and removal keeps branches. "detached" is a detached HEAD on no branch, which only a merged
   // pull request can hold: `mergedHead` is the commit one was found to hold.
@@ -1264,11 +1284,13 @@ const make = Effect.gen(function* () {
       "rev-parse",
       "--git-path",
       "index",
+      "--git-path",
+      "HEAD",
       ...operations.flatMap((name) => ["--git-path", name]),
     ]);
     if (paths === null) return true;
-    const [index, ...states] = paths.stdout.trimEnd().split(/\r?\n/);
-    if (!index || states.length !== operations.length) return true;
+    const [index, headPath, ...states] = paths.stdout.trimEnd().split(/\r?\n/);
+    if (!index || !headPath || states.length !== operations.length) return true;
     if (yield* fs.exists(`${path.resolve(cwd, index)}.lock`))
       return yield* failure(
         "Git index is locked. Status will resume when the index lock is removed.",
@@ -1277,11 +1299,19 @@ const make = Effect.gen(function* () {
     for (const state of states) {
       if (yield* fs.exists(path.resolve(cwd, state))) return true;
     }
-    // Detached HEAD exits 1; full refs avoid shortening when a tag shares the branch name.
-    const head = yield* read(["symbolic-ref", "--quiet", "HEAD"], 1);
-    if (head === null) return true;
+    const headContent = yield* fs.readFileString(path.resolve(cwd, headPath)).pipe(Effect.option);
+    let parsedHead = Option.isSome(headContent) ? parseGitHeadFile(headContent.value) : null;
+    if (parsedHead === null) {
+      // Detached HEAD exits 1; full refs avoid shortening when a tag shares the branch name.
+      const head = yield* read(["symbolic-ref", "--quiet", "HEAD"], 1);
+      if (head === null) return true;
+      parsedHead =
+        head.exitCode === 0
+          ? { kind: "symbolic", ref: trimAsciiWhitespace(head.stdout) }
+          : { kind: "detached" };
+    }
     // Removal keeps branches but drops a detached HEAD, so only commits held elsewhere are safe.
-    if (head.exitCode !== 0) {
+    if (parsedHead.kind === "detached") {
       const unreachable = yield* read([
         "rev-list",
         "--max-count=1",
@@ -1295,8 +1325,9 @@ const make = Effect.gen(function* () {
       const detachedHead = unreachable.stdout.trim();
       return detachedHead !== "" && detachedHead !== mergedHead && "detached";
     }
-    const ref = trimAsciiWhitespace(head.stdout);
-    const name = ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
+    const name = parsedHead.ref.startsWith("refs/heads/")
+      ? parsedHead.ref.slice("refs/heads/".length)
+      : null;
     return branch !== undefined && name !== branch;
   });
 
@@ -3794,10 +3825,9 @@ const make = Effect.gen(function* () {
     const projectRealPathCache = new Map<string, string>();
     // One sweep inspects many branches; this query is the same for all of them.
     let cachedWorkspaceReferences: WorkspaceReferenceSnapshot | undefined;
-    const loadWorkspaceReferences = Effect.fn("StorageCleanup.workspaceReferences", {
+    const queryWorkspaceReferences = Effect.fn("StorageCleanup.workspaceReferences", {
       attributes: routineSpan,
-    })(function* (fresh = false) {
-      if (!fresh && cachedWorkspaceReferences !== undefined) return cachedWorkspaceReferences;
+    })(function* () {
       const references = yield* sql<WorkspaceReference>`
           SELECT json_extract(r.value, '$.checkoutRoot') AS "workspacePath",
             json_extract(r.value, '$.identity.commonDir') AS "commonDir",
@@ -3854,6 +3884,17 @@ const make = Effect.gen(function* () {
       cachedWorkspaceReferences = referenceSnapshot;
       return referenceSnapshot;
     });
+    const readCachedWorkspaceReferences = yield* Effect.cachedWithTTL(
+      queryWorkspaceReferences(),
+      (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+    );
+    const loadWorkspaceReferences = (fresh = false) =>
+      Effect.suspend(() => {
+        if (fresh) return queryWorkspaceReferences();
+        if (cachedWorkspaceReferences !== undefined)
+          return Effect.succeed(cachedWorkspaceReferences);
+        return readCachedWorkspaceReferences;
+      });
     const readBranches = Effect.fn("StorageCleanup.readLocalBranches")(function* (
       cwd: string,
       branch?: string,
@@ -3883,484 +3924,575 @@ const make = Effect.gen(function* () {
       }
       return branches;
     });
-    for (const project of snapshot.projects) {
-      if (!enabled(settings, project.id)) continue;
-      const cwd = project.workspaceRoot;
-      const projectEntry = {
-        kind: "branch" as const,
-        outcome: "failed" as const,
-        reason: "",
-        path: null,
-        projectPath: cwd,
-        threadId: null,
-        threadTitle: null,
-        bytes: null,
-        files: null,
-      };
-      yield* Effect.gen(function* () {
-        const repository = yield* git.execute({
-          operation: "StorageCleanup.inspectRepository",
-          cwd,
-          args: ["rev-parse", "--is-inside-work-tree"],
-          allowNonZeroExit: true,
-        });
-        if (repository.exitCode !== 0 || repository.stdout.trim() !== "true") return;
-        const common = (yield* git.execute({
-          operation: "StorageCleanup.repository",
-          cwd,
-          args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        })).stdout.trim();
-        if (repositories.has(common)) return;
-        repositories.add(common);
-        const branches = yield* readBranches(cwd);
-        const candidates = branches.filter((branch) => !isMainOrMasterBranch(branch.name));
-        if (candidates.length === 0) return;
-        const remote = yield* git
-          .resolvePrimaryRemoteName(cwd)
-          .pipe(Effect.orElseSucceed(() => null));
-        // Batch the repository's merged pull requests once so branches missing from the list
-        // need no per-branch lookup. A truncated list cannot prove absence across sweeps.
-        let mergedPrBranches: ReadonlySet<string> | null = null;
-        let mergedPrListTruncated = false;
-        let mergedPrListChecked = false;
-        const loadMergedPrBranches = Effect.fnUntraced(function* () {
-          if (mergedPrListChecked) return;
-          mergedPrListChecked = true;
-          if (typeof pullRequests.list !== "function") return;
-          const listed = yield* pullRequests
-            .list({ state: "merged", projectId: project.id, limit: 500 }, cwd)
-            .pipe(Effect.option);
-          if (Option.isNone(listed)) return;
-          const result = listed.value;
-          if (result.errors.length > 0 || !result.providers.some((provider) => provider.configured))
-            return;
-          mergedPrBranches = new Set(
-            result.entries
-              .filter((entry) => entry.state === "merged" && isMainOrMasterBranch(entry.baseBranch))
-              .map((entry) => entry.headBranch),
-          );
-          mergedPrListTruncated = result.truncated;
-        });
-        const baseRefs = branches
-          .filter((branch) => branch.name === "main" || branch.name === "master")
-          .map((branch) => `refs/heads/${branch.name}`);
-        if (remote !== null) {
-          const heads = yield* git.execute({
-            operation: "StorageCleanup.mainBranches",
+    const enabledProjects = snapshot.projects.filter((project) => enabled(settings, project.id));
+    const probedProjects = yield* Effect.forEach(
+      enabledProjects,
+      (project) => {
+        const cwd = project.workspaceRoot;
+        const projectEntry = {
+          kind: "branch" as const,
+          outcome: "failed" as const,
+          reason: "",
+          path: null,
+          projectPath: cwd,
+          threadId: null,
+          threadTitle: null,
+          bytes: null,
+          files: null,
+        };
+        return Effect.gen(function* () {
+          const repository = yield* git.execute({
+            operation: "StorageCleanup.inspectRepository",
             cwd,
-            args: ["ls-remote", "--heads", "--", remote, "refs/heads/main", "refs/heads/master"],
-            timeoutMs: 20_000,
+            args: ["rev-parse", "--is-inside-work-tree"],
+            allowNonZeroExit: true,
           });
-          if (heads.stdoutTruncated) return;
-          for (const name of ["main", "master"]) {
-            if (!heads.stdout.split(/\r?\n/).some((line) => line.endsWith(`\trefs/heads/${name}`)))
-              continue;
-            yield* git.fetchRemoteTrackingBranch({ cwd, remoteName: remote, remoteBranch: name });
-            baseRefs.push(`refs/remotes/${remote}/${name}`);
-          }
-        }
-        const baseSet = new Set<string>();
-        for (const revision of baseRefs) {
-          const resolved = yield* git.resolveCommit({ cwd, revision }).pipe(Effect.option);
-          if (Option.isSome(resolved)) baseSet.add(resolved.value.commitSha);
-        }
-        const bases = [...baseSet];
-        if (bases.length === 0) return;
-        const mergedShasByBranch = new Map<string, Set<string>>();
-        const fallbackBases: string[] = [];
-        for (const base of bases) {
-          const mergedResult = yield* git
-            .execute({
-              operation: "StorageCleanup.mergedBranches",
-              cwd,
-              args: [
-                "for-each-ref",
-                `--merged=${base}`,
-                "--format=%(objectname)%00%(refname:strip=2)%00",
-                "refs/heads/",
-              ],
-              allowNonZeroExit: true,
-            })
-            .pipe(Effect.option);
-          if (
-            Option.isNone(mergedResult) ||
-            mergedResult.value.exitCode !== 0 ||
-            mergedResult.value.stdoutTruncated
-          ) {
-            fallbackBases.push(base);
-            continue;
-          }
-          // Pair each merged ref name with the exact commit SHA proven merged so a branch moved to
-          // an unmerged commit before `readBranches` can never inherit an earlier merge proof.
-          const fields = mergedResult.value.stdout.split("\0");
-          for (let index = 0; index + 1 < fields.length; index += 2) {
-            const sha = fields[index]!.trim();
-            const name = fields[index + 1]!.trim();
-            if (!sha || !name) continue;
-            const shas = mergedShasByBranch.get(name) ?? new Set<string>();
-            shas.add(sha);
-            mergedShasByBranch.set(name, shas);
-          }
-        }
-        let changed = false;
-        for (const branch of candidates) {
-          const entry: StorageCleanupReportEntry = {
-            ...projectEntry,
-            outcome: "kept",
-            path: branch.name,
-          };
-          const keep = (reason: string) => entries.push({ ...entry, reason: sentence(reason) });
-          yield* Effect.gen(function* () {
+          if (repository.exitCode !== 0 || repository.stdout.trim() !== "true")
+            return { _tag: "skip" as const };
+          const common = (yield* git.execute({
+            operation: "StorageCleanup.repository",
+            cwd,
+            args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+          })).stdout.trim();
+          return { _tag: "repo" as const, project, cwd, common, projectEntry };
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.succeed({
+              _tag: "error" as const,
+              entry: { ...projectEntry, reason: cleanupFailureReason(error) },
+            }),
+          ),
+        );
+      },
+      { concurrency: MERGED_BRANCH_PROJECT_CONCURRENCY },
+    );
+    const orderedSlots: Array<{ readonly entries: StorageCleanupReportEntry[] }> = [];
+    const uniqueTargets: Array<{
+      readonly project: (typeof enabledProjects)[number];
+      readonly cwd: string;
+      readonly common: string;
+      readonly projectEntry: {
+        readonly kind: "branch";
+        readonly outcome: "failed";
+        readonly reason: string;
+        readonly path: null;
+        readonly projectPath: string;
+        readonly threadId: null;
+        readonly threadTitle: null;
+        readonly bytes: null;
+        readonly files: null;
+      };
+      readonly repoEntries: StorageCleanupReportEntry[];
+    }> = [];
+    for (const probed of probedProjects) {
+      if (probed._tag === "skip") continue;
+      if (probed._tag === "error") {
+        orderedSlots.push({ entries: [probed.entry] });
+        continue;
+      }
+      if (repositories.has(probed.common)) continue;
+      repositories.add(probed.common);
+      const repoEntries: StorageCleanupReportEntry[] = [];
+      orderedSlots.push({ entries: repoEntries });
+      uniqueTargets.push({ ...probed, repoEntries });
+    }
+    const repoOutcomes = yield* Effect.forEach(
+      uniqueTargets,
+      ({ project, cwd, common, projectEntry, repoEntries }) => {
+        let repoWaitingOnSession = false;
+        let repoWaitingOnTerminal = false;
+        return Effect.gen(function* () {
+          const branches = yield* readBranches(cwd);
+          const candidates = branches.filter((branch) => !isMainOrMasterBranch(branch.name));
+          if (candidates.length === 0) return;
+          const remote = yield* git
+            .resolvePrimaryRemoteName(cwd)
+            .pipe(Effect.orElseSucceed(() => null));
+          // Batch the repository's merged pull requests once so branches missing from the list
+          // need no per-branch lookup. A truncated list cannot prove absence across sweeps.
+          let mergedPrBranches: ReadonlySet<string> | null = null;
+          let mergedPrListTruncated = false;
+          let mergedPrListChecked = false;
+          const loadMergedPrBranches = Effect.fnUntraced(function* () {
+            if (mergedPrListChecked) return;
+            mergedPrListChecked = true;
+            if (typeof pullRequests.list !== "function") return;
+            const listed = yield* pullRequests
+              .list({ state: "merged", projectId: project.id, limit: 500 }, cwd)
+              .pipe(Effect.option);
+            if (Option.isNone(listed)) return;
+            const result = listed.value;
             if (
-              branch.worktreePath !== null &&
-              (yield* containsProjectRoot(
-                yield* worktreePaths(branch.worktreePath),
-                snapshot.projects,
-                projectRealPathCache,
-              ))
+              result.errors.length > 0 ||
+              !result.providers.some((provider) => provider.configured)
             )
-              return keep("contains a project checkout");
-            let merged = mergedShasByBranch.get(branch.name)?.has(branch.sha) === true;
-            if (!merged) {
-              for (const base of fallbackBases) {
-                const ancestor = yield* git.execute({
-                  operation: "StorageCleanup.mergedBranch",
-                  cwd,
-                  args: ["merge-base", "--is-ancestor", branch.sha, base],
-                  allowNonZeroExit: true,
-                });
-                if (ancestor.exitCode === 0) {
-                  merged = true;
-                  break;
-                }
-                if (ancestor.exitCode !== 1) return keep("merge inspection failed");
+              return;
+            mergedPrBranches = new Set(
+              result.entries
+                .filter(
+                  (entry) => entry.state === "merged" && isMainOrMasterBranch(entry.baseBranch),
+                )
+                .map((entry) => entry.headBranch),
+            );
+            mergedPrListTruncated = result.truncated;
+          });
+          const baseSet = new Set<string>();
+          const baseRefs = branches
+            .filter((branch) => branch.name === "main" || branch.name === "master")
+            .map((branch) => `refs/heads/${branch.name}`);
+          if (remote !== null) {
+            const heads = yield* git.execute({
+              operation: "StorageCleanup.mainBranches",
+              cwd,
+              args: ["ls-remote", "--heads", "--", remote, "refs/heads/main", "refs/heads/master"],
+              timeoutMs: 20_000,
+            });
+            if (heads.stdoutTruncated) return;
+            const remoteHeads = new Map<string, string | null>();
+            for (const line of heads.stdout.split(/\r?\n/)) {
+              for (const name of ["main", "master"] as const) {
+                const suffix = `\trefs/heads/${name}`;
+                if (!line.endsWith(suffix)) continue;
+                const sha = line.slice(0, -suffix.length).trim().toLowerCase();
+                remoteHeads.set(name, /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(sha) ? sha : null);
               }
             }
-            if (!merged && remote !== null) {
-              // A repo without remotes has no pull requests; skip the lookup entirely.
-              const mergedMatches = (pr: GitManager.GitBranchPullRequest | null) =>
-                pr?.state === "merged" &&
-                isMainOrMasterBranch(pr.baseRef) &&
-                pr.headRef === branch.name &&
-                pr.headSha === branch.sha;
-              yield* loadMergedPrBranches();
-              const branchKey = `${common}\0${branch.name}\0${branch.sha}`;
-              const seenInMergedPrList = mergedPrBranches?.has(branch.name) === true;
-              const absentFromTruncatedMergedList =
-                mergedPrBranches !== null && mergedPrListTruncated && !seenInMergedPrList;
-              let queryBranch = true;
-              if (mergedPrBranches !== null && !seenInMergedPrList && !mergedPrListTruncated) {
-                queryBranch = false;
-              } else if (trigger !== "manual") {
-                const cached = unmergedBranchPrCache.get(branchKey);
-                if (
-                  cached !== undefined &&
-                  cached.checkedAt <= now &&
-                  now < cached.expiresAt &&
-                  (!seenInMergedPrList || cached.seenInMergedPrList)
-                ) {
-                  queryBranch = false;
-                }
+            for (const name of ["main", "master"] as const) {
+              const remoteSha = remoteHeads.get(name);
+              if (remoteSha === undefined) continue;
+              const trackingRef = `refs/remotes/${remote}/${name}`;
+              const local =
+                remoteSha === null
+                  ? Option.none()
+                  : yield* git.resolveCommit({ cwd, revision: trackingRef }).pipe(Effect.option);
+              if (Option.isSome(local) && local.value.commitSha.toLowerCase() === remoteSha) {
+                baseSet.add(local.value.commitSha);
+                continue;
               }
-              if (queryBranch) {
-                if (trigger === "manual") {
-                  merged = mergedMatches(
-                    yield* gitManager.branchPullRequest(
-                      { cwd, branch: branch.name },
-                      { freshGitState: true },
-                    ),
-                  );
-                } else {
-                  const sharedKey = `${pathKey(cwd)}\0${branch.name}`;
-                  let pr = sweepPullRequests.get(sharedKey) ?? null;
-                  if (pr === null) {
-                    pr = yield* gitManager.branchPullRequest(
-                      { cwd, branch: branch.name },
-                      { confirmTerminal: false },
-                    );
-                    // Worktree cleanup reuses this map without confirming the terminal state,
-                    // so only an unmerged answer is safe to share.
-                    if (pr !== null && pr.state !== "merged") sweepPullRequests.set(sharedKey, pr);
-                  }
-                  // Only a merged answer needs a fresh git confirmation before deletion.
-                  if (mergedMatches(pr)) {
-                    const confirmed = yield* gitManager.branchPullRequest(
-                      { cwd, branch: branch.name },
-                      { freshGitState: true },
-                    );
-                    if (confirmed !== null) sweepPullRequests.set(sharedKey, confirmed);
-                    merged = mergedMatches(confirmed);
-                  }
-                }
-                if (!merged) {
-                  const ttlMs = absentFromTruncatedMergedList
-                    ? UNMERGED_BRANCH_PR_CACHE_TTL_MS
-                    : RECENT_UNMERGED_BRANCH_PR_CACHE_TTL_MS;
-                  // Re-insert to keep the entry newest, and evict the oldest when full.
-                  unmergedBranchPrCache.delete(branchKey);
-                  if (unmergedBranchPrCache.size >= MAX_UNMERGED_BRANCH_PR_CACHE_ENTRIES) {
-                    const oldest = unmergedBranchPrCache.keys().next().value;
-                    if (oldest !== undefined) unmergedBranchPrCache.delete(oldest);
-                  }
-                  unmergedBranchPrCache.set(branchKey, {
-                    common,
-                    projectId: project.id,
-                    branch: branch.name,
-                    checkedAt: now,
-                    expiresAt: now + ttlMs,
-                    seenInMergedPrList,
+              yield* git.fetchRemoteTrackingBranch({ cwd, remoteName: remote, remoteBranch: name });
+              baseRefs.push(trackingRef);
+            }
+          }
+          for (const revision of baseRefs) {
+            const resolved = yield* git.resolveCommit({ cwd, revision }).pipe(Effect.option);
+            if (Option.isSome(resolved)) baseSet.add(resolved.value.commitSha);
+          }
+          const bases = [...baseSet];
+          if (bases.length === 0) return;
+          const mergedShasByBranch = new Map<string, Set<string>>();
+          const fallbackBases: string[] = [];
+          for (const base of bases) {
+            const mergedResult = yield* git
+              .execute({
+                operation: "StorageCleanup.mergedBranches",
+                cwd,
+                args: [
+                  "for-each-ref",
+                  `--merged=${base}`,
+                  "--format=%(objectname)%00%(refname:strip=2)%00",
+                  "refs/heads/",
+                ],
+                allowNonZeroExit: true,
+              })
+              .pipe(Effect.option);
+            if (
+              Option.isNone(mergedResult) ||
+              mergedResult.value.exitCode !== 0 ||
+              mergedResult.value.stdoutTruncated
+            ) {
+              fallbackBases.push(base);
+              continue;
+            }
+            // Pair each merged ref name with the exact commit SHA proven merged so a branch moved to
+            // an unmerged commit before `readBranches` can never inherit an earlier merge proof.
+            const fields = mergedResult.value.stdout.split("\0");
+            for (let index = 0; index + 1 < fields.length; index += 2) {
+              const sha = fields[index]!.trim();
+              const name = fields[index + 1]!.trim();
+              if (!sha || !name) continue;
+              const shas = mergedShasByBranch.get(name) ?? new Set<string>();
+              shas.add(sha);
+              mergedShasByBranch.set(name, shas);
+            }
+          }
+          let changed = false;
+          for (const branch of candidates) {
+            const entry: StorageCleanupReportEntry = {
+              ...projectEntry,
+              outcome: "kept",
+              path: branch.name,
+            };
+            const keep = (reason: string) =>
+              repoEntries.push({ ...entry, reason: sentence(reason) });
+            yield* Effect.gen(function* () {
+              if (
+                branch.worktreePath !== null &&
+                (yield* containsProjectRoot(
+                  yield* worktreePaths(branch.worktreePath),
+                  snapshot.projects,
+                  projectRealPathCache,
+                ))
+              )
+                return keep("contains a project checkout");
+              let merged = mergedShasByBranch.get(branch.name)?.has(branch.sha) === true;
+              if (!merged) {
+                for (const base of fallbackBases) {
+                  const ancestor = yield* git.execute({
+                    operation: "StorageCleanup.mergedBranch",
+                    cwd,
+                    args: ["merge-base", "--is-ancestor", branch.sha, base],
+                    allowNonZeroExit: true,
                   });
+                  if (ancestor.exitCode === 0) {
+                    merged = true;
+                    break;
+                  }
+                  if (ancestor.exitCode !== 1) return keep("merge inspection failed");
                 }
               }
-            }
-            if (!merged) return keep("not merged into main or master");
-            const protection = Effect.fn("StorageCleanup.mergedBranchProtection", {
-              attributes: routineSpan,
-            })(function* () {
-              const currentSettings = yield* settingsService.getSettings;
-              if (!enabled(currentSettings, project.id)) return "automatic cleanup is disabled";
-              const latestProjects = yield* projectStore.listShells();
-              const worktreePath = branch.worktreePath;
-              const commonKey = pathKey(common);
-              const resolvedWorktreePaths =
-                worktreePath === null ? null : yield* worktreePaths(worktreePath);
-              // A workspace elsewhere in the multi-repository group keeps its branch and checkout
-              // even when the recorded paths differ, so resolve both sides through symlinks and
-              // nested roots. The same check also runs on a fresh read right before deletion.
-              const workspaceReferenceProtection = Effect.fn(
-                "StorageCleanup.workspaceReferenceProtection",
-                { attributes: routineSpan },
-              )(function* (referenceSnapshot: WorkspaceReferenceSnapshot) {
-                for (const reference of referenceSnapshot.references) {
+              if (!merged && remote !== null) {
+                // A repo without remotes has no pull requests; skip the lookup entirely.
+                const mergedMatches = (pr: GitManager.GitBranchPullRequest | null) =>
+                  pr?.state === "merged" &&
+                  isMainOrMasterBranch(pr.baseRef) &&
+                  pr.headRef === branch.name &&
+                  pr.headSha === branch.sha;
+                yield* loadMergedPrBranches();
+                const branchKey = `${common}\0${branch.name}\0${branch.sha}`;
+                const seenInMergedPrList = mergedPrBranches?.has(branch.name) === true;
+                const absentFromTruncatedMergedList =
+                  mergedPrBranches !== null && mergedPrListTruncated && !seenInMergedPrList;
+                let queryBranch = true;
+                if (mergedPrBranches !== null && !seenInMergedPrList && !mergedPrListTruncated) {
+                  queryBranch = false;
+                } else if (trigger !== "manual") {
+                  const cached = unmergedBranchPrCache.get(branchKey);
                   if (
-                    reference.commonDir !== null &&
-                    pathKey(reference.commonDir) === commonKey &&
-                    reference.branch === branch.name
-                  )
-                    return "branch is retained by a multi-repository workspace";
+                    cached !== undefined &&
+                    cached.checkedAt <= now &&
+                    now < cached.expiresAt &&
+                    (!seenInMergedPrList || cached.seenInMergedPrList)
+                  ) {
+                    queryBranch = false;
+                  }
                 }
-                if (
-                  resolvedWorktreePaths !== null &&
-                  (yield* containsProjectRoot(
-                    resolvedWorktreePaths,
-                    referenceSnapshot.uniqueWorkspaceRoots,
-                    referenceSnapshot.workspaceRealPathCache,
-                  ))
-                )
-                  return "worktree belongs to a multi-repository workspace";
-                return null;
-              });
-              // A cached read covers most protected branches without touching SQL again.
-              const cachedReferences = yield* loadWorkspaceReferences();
-              const cachedRetention = yield* workspaceReferenceProtection(cachedReferences);
-              if (cachedRetention !== null) return cachedRetention;
-              // Only unarchived, undeleted threads keep a branch or worktree in use.
-              const paths = yield* projections.getThreadWorktreePaths({ includeArchived: true });
-              const ids = new Set([
-                ...snapshot.threads
-                  .filter(
-                    (thread) => thread.projectId === project.id && thread.branch === branch.name,
-                  )
-                  .map((thread) => thread.id),
-                ...paths
-                  .filter(
-                    (thread) =>
-                      worktreePath !== null &&
-                      pathKey(thread.worktreePath) === pathKey(worktreePath),
-                  )
-                  .map((thread) => thread.threadId),
-              ]);
-              const related = (yield* Effect.forEach(ids, (id) =>
-                projections.getThreadShell(id),
-              )).filter((thread) => thread !== null);
-              const activeRelated = related.filter(
-                (thread) => thread.archivedAt === null && thread.deletedAt === null,
-              );
-              const sharing = activeRelated.filter(
-                (thread) =>
-                  worktreePath !== null &&
-                  thread.worktreePath !== null &&
-                  pathKey(thread.worktreePath) === pathKey(worktreePath),
-              );
-              const worktreeExists =
-                worktreePath === null
-                  ? false
-                  : yield* fs.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
-              if (worktreePath !== null && resolvedWorktreePaths !== null) {
-                if (
-                  yield* containsProjectRoot(
-                    resolvedWorktreePaths,
-                    latestProjects,
-                    projectRealPathCache,
-                  )
-                )
-                  return "contains a project checkout";
-                if (yield* hasTerminal(worktreePath)) return "open terminal";
-                if (!worktreeExists) {
-                  // A checkout already gone leaves only its branch. A live thread keeps it so the
-                  // next turn can recreate the worktree; otherwise the branch is unused.
-                  if (activeRelated.length > 0) return "worktree path is missing";
-                } else {
-                  const real = yield* fs.realPath(worktreePath);
+                if (queryBranch) {
+                  if (trigger === "manual") {
+                    merged = mergedMatches(
+                      yield* gitManager.branchPullRequest(
+                        { cwd, branch: branch.name },
+                        { freshGitState: true },
+                      ),
+                    );
+                  } else {
+                    const sharedKey = `${pathKey(cwd)}\0${branch.name}`;
+                    let pr = sweepPullRequests.get(sharedKey) ?? null;
+                    if (pr === null) {
+                      pr = yield* gitManager.branchPullRequest(
+                        { cwd, branch: branch.name },
+                        { confirmTerminal: false },
+                      );
+                      // Worktree cleanup reuses this map without confirming the terminal state,
+                      // so only an unmerged answer is safe to share.
+                      if (pr !== null && pr.state !== "merged")
+                        sweepPullRequests.set(sharedKey, pr);
+                    }
+                    // Only a merged answer needs a fresh git confirmation before deletion.
+                    if (mergedMatches(pr)) {
+                      const confirmed = yield* gitManager.branchPullRequest(
+                        { cwd, branch: branch.name },
+                        { freshGitState: true },
+                      );
+                      if (confirmed !== null) sweepPullRequests.set(sharedKey, confirmed);
+                      merged = mergedMatches(confirmed);
+                    }
+                  }
+                  if (!merged) {
+                    const ttlMs = absentFromTruncatedMergedList
+                      ? UNMERGED_BRANCH_PR_CACHE_TTL_MS
+                      : RECENT_UNMERGED_BRANCH_PR_CACHE_TTL_MS;
+                    // Re-insert to keep the entry newest, and evict the oldest when full.
+                    unmergedBranchPrCache.delete(branchKey);
+                    if (unmergedBranchPrCache.size >= MAX_UNMERGED_BRANCH_PR_CACHE_ENTRIES) {
+                      const oldest = unmergedBranchPrCache.keys().next().value;
+                      if (oldest !== undefined) unmergedBranchPrCache.delete(oldest);
+                    }
+                    unmergedBranchPrCache.set(branchKey, {
+                      common,
+                      projectId: project.id,
+                      branch: branch.name,
+                      checkedAt: now,
+                      expiresAt: now + ttlMs,
+                      seenInMergedPrList,
+                    });
+                  }
+                }
+              }
+              if (!merged) return keep("not merged into main or master");
+              const protection = Effect.fn("StorageCleanup.mergedBranchProtection", {
+                attributes: routineSpan,
+              })(function* () {
+                const currentSettings = yield* settingsService.getSettings;
+                if (!enabled(currentSettings, project.id)) return "automatic cleanup is disabled";
+                const latestProjects = yield* projectStore.listShells();
+                const worktreePath = branch.worktreePath;
+                const commonKey = pathKey(common);
+                const resolvedWorktreePaths =
+                  worktreePath === null ? null : yield* worktreePaths(worktreePath);
+                // A workspace elsewhere in the multi-repository group keeps its branch and checkout
+                // even when the recorded paths differ, so resolve both sides through symlinks and
+                // nested roots. The same check also runs on a fresh read right before deletion.
+                const workspaceReferenceProtection = Effect.fn(
+                  "StorageCleanup.workspaceReferenceProtection",
+                  { attributes: routineSpan },
+                )(function* (referenceSnapshot: WorkspaceReferenceSnapshot) {
+                  for (const reference of referenceSnapshot.references) {
+                    if (
+                      reference.commonDir !== null &&
+                      pathKey(reference.commonDir) === commonKey &&
+                      reference.branch === branch.name
+                    )
+                      return "branch is retained by a multi-repository workspace";
+                  }
                   if (
-                    !managedRoots.some(
-                      (root) => !isFilesystemRoot(root, path) && inside(root, real),
+                    resolvedWorktreePaths !== null &&
+                    (yield* containsProjectRoot(
+                      resolvedWorktreePaths,
+                      referenceSnapshot.uniqueWorkspaceRoots,
+                      referenceSnapshot.workspaceRealPathCache,
+                    ))
+                  )
+                    return "worktree belongs to a multi-repository workspace";
+                  return null;
+                });
+                // A cached read covers most protected branches without touching SQL again.
+                const cachedReferences = yield* loadWorkspaceReferences();
+                const cachedRetention = yield* workspaceReferenceProtection(cachedReferences);
+                if (cachedRetention !== null) return cachedRetention;
+                // Only unarchived, undeleted threads keep a branch or worktree in use.
+                const paths = yield* projections.getThreadWorktreePaths({ includeArchived: true });
+                const ids = new Set([
+                  ...snapshot.threads
+                    .filter(
+                      (thread) => thread.projectId === project.id && thread.branch === branch.name,
+                    )
+                    .map((thread) => thread.id),
+                  ...paths
+                    .filter(
+                      (thread) =>
+                        worktreePath !== null &&
+                        pathKey(thread.worktreePath) === pathKey(worktreePath),
+                    )
+                    .map((thread) => thread.threadId),
+                ]);
+                const related = (yield* Effect.forEach(ids, (id) =>
+                  projections.getThreadShell(id),
+                )).filter((thread) => thread !== null);
+                const activeRelated = related.filter(
+                  (thread) => thread.archivedAt === null && thread.deletedAt === null,
+                );
+                const sharing = activeRelated.filter(
+                  (thread) =>
+                    worktreePath !== null &&
+                    thread.worktreePath !== null &&
+                    pathKey(thread.worktreePath) === pathKey(worktreePath),
+                );
+                const worktreeExists =
+                  worktreePath === null
+                    ? false
+                    : yield* fs.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
+                if (worktreePath !== null && resolvedWorktreePaths !== null) {
+                  if (
+                    yield* containsProjectRoot(
+                      resolvedWorktreePaths,
+                      latestProjects,
+                      projectRealPathCache,
                     )
                   )
-                    return "outside the managed worktree folder";
-                  const parent = yield* fs.realPath(path.dirname(worktreePath));
-                  if (real !== path.join(parent, path.basename(worktreePath)))
-                    return "worktree is a symbolic link";
-                  if (
-                    (yield* fs.stat(path.join(worktreePath, ".git")).pipe(
-                      Effect.catchIf(
-                        (error) => error.reason._tag === "NotFound",
-                        () => Effect.succeed(null),
-                      ),
-                    ))?.type !== "File"
-                  )
-                    return "worktree metadata is missing; files were retained";
-                  const gitDirectory = (yield* git.execute({
-                    operation: "StorageCleanup.worktreeLock",
-                    cwd: worktreePath,
-                    args: ["rev-parse", "--absolute-git-dir"],
-                  })).stdout.trim();
-                  if (yield* fs.exists(path.join(gitDirectory, "locked")))
-                    return "worktree is locked";
-                  if (yield* branchChanged(worktreePath, branch.name))
-                    return "repository or branch changed";
-                  const changes = yield* localChangesReason(worktreePath, {
-                    ...resolveWorktreeCleanup(currentSettings, project.id),
-                    worktreeKeepWhen: "uncommitted-changes",
-                  });
-                  if (changes !== null) return changes;
+                    return "contains a project checkout";
+                  if (yield* hasTerminal(worktreePath)) return "open terminal";
+                  if (!worktreeExists) {
+                    // A checkout already gone leaves only its branch. A live thread keeps it so the
+                    // next turn can recreate the worktree; otherwise the branch is unused.
+                    if (activeRelated.length > 0) return "worktree path is missing";
+                  } else {
+                    const real = yield* fs.realPath(worktreePath);
+                    if (
+                      !managedRoots.some(
+                        (root) => !isFilesystemRoot(root, path) && inside(root, real),
+                      )
+                    )
+                      return "outside the managed worktree folder";
+                    const parent = yield* fs.realPath(path.dirname(worktreePath));
+                    if (real !== path.join(parent, path.basename(worktreePath)))
+                      return "worktree is a symbolic link";
+                    if (
+                      (yield* fs.stat(path.join(worktreePath, ".git")).pipe(
+                        Effect.catchIf(
+                          (error) => error.reason._tag === "NotFound",
+                          () => Effect.succeed(null),
+                        ),
+                      ))?.type !== "File"
+                    )
+                      return "worktree metadata is missing; files were retained";
+                    const gitDirectory = (yield* git.execute({
+                      operation: "StorageCleanup.worktreeLock",
+                      cwd: worktreePath,
+                      args: ["rev-parse", "--absolute-git-dir"],
+                    })).stdout.trim();
+                    if (yield* fs.exists(path.join(gitDirectory, "locked")))
+                      return "worktree is locked";
+                    if (yield* branchChanged(worktreePath, branch.name))
+                      return "repository or branch changed";
+                    const changes = yield* localChangesReason(worktreePath, {
+                      ...resolveWorktreeCleanup(currentSettings, project.id),
+                      worktreeKeepWhen: "uncommitted-changes",
+                    });
+                    if (changes !== null) return changes;
+                  }
                 }
-              }
-              if (worktreePath !== null && worktreeExists && sharing.length === 0) {
-                const modified = Option.getOrNull((yield* fs.stat(worktreePath)).mtime);
-                if (modified === null || modified.getTime() > now - ORPHAN_WORKTREE_GRACE_MS)
-                  return "worktree was created recently";
-              }
-              if (sharing.length > 1 && worktreeOwner(sharing) === undefined)
-                return "worktree is shared by independent threads";
-              for (const thread of activeRelated) {
-                if (!enabled(currentSettings, thread.projectId))
-                  return "cleanup is disabled for a related thread's project";
-                if (!threadIdle(thread, now, currentSettings))
-                  return "thread is running or has pending work";
-                if (now - storageCleanupActivityAt(thread) < SETTLE_SCRIPT_GRACE_MS)
-                  return "thread was active moments ago";
-              }
-              if (worktreePath !== null) {
-                const rows = yield* sql<{ payload_json: string }>`
+                if (worktreePath !== null && worktreeExists && sharing.length === 0) {
+                  const modified = Option.getOrNull((yield* fs.stat(worktreePath)).mtime);
+                  if (modified === null || modified.getTime() > now - ORPHAN_WORKTREE_GRACE_MS)
+                    return "worktree was created recently";
+                }
+                if (sharing.length > 1 && worktreeOwner(sharing) === undefined)
+                  return "worktree is shared by independent threads";
+                for (const thread of activeRelated) {
+                  if (!enabled(currentSettings, thread.projectId))
+                    return "cleanup is disabled for a related thread's project";
+                  if (!threadIdle(thread, now, currentSettings))
+                    return "thread is running or has pending work";
+                  if (now - storageCleanupActivityAt(thread) < SETTLE_SCRIPT_GRACE_MS)
+                    return "thread was active moments ago";
+                }
+                if (worktreePath !== null) {
+                  const rows = yield* sql<{ payload_json: string }>`
                   SELECT payload_json FROM orchestration_v2_projection_provider_sessions WHERE status != 'stopped'
                 `.pipe(NodeSqliteClient.readOnly);
-                for (const row of rows) {
-                  const session = yield* decodeCleanupSession(row.payload_json);
-                  if (
-                    (pathKey(session.cwd) === pathKey(worktreePath) ||
-                      inside(worktreePath, session.cwd)) &&
-                    (yield* providerSessions.isLive(session.id))
-                  )
-                    return "provider session is still open";
+                  for (const row of rows) {
+                    const session = yield* decodeCleanupSession(row.payload_json);
+                    if (
+                      (pathKey(session.cwd) === pathKey(worktreePath) ||
+                        inside(worktreePath, session.cwd)) &&
+                      (yield* providerSessions.isLive(session.id))
+                    )
+                      return "provider session is still open";
+                  }
                 }
-              }
-              const latest = (yield* readBranches(cwd, branch.name)).find(
-                (candidate) => candidate.name === branch.name,
-              );
-              if (
-                latest?.sha !== branch.sha ||
-                (worktreeExists && latest.worktreePath !== worktreePath)
-              )
-                return "branch or checkout changed since check";
-              // A branch created for a worktree that never got a commit of its own is not merged
-              // work; a live thread keeps it so the branch can back a recreated checkout. Only
-              // worktrees created after this marker existed qualify; legacy ones wait for the
-              // branch to be recreated or the thread to archive.
-              const startSha = yield* git.readConfigValue(
-                cwd,
-                worktreeStartShaConfigKey(branch.name),
-              );
-              if (startSha !== null && startSha === branch.sha && activeRelated.length > 0)
-                return "branch has no commits of its own";
-              // Right before deletion, re-read references so a workspace created during this
-              // inspection still keeps its branch. This also refreshes the cache for later branches.
-              const freshReferences = yield* loadWorkspaceReferences(true);
-              return yield* workspaceReferenceProtection(freshReferences);
-            });
-            const remove = Effect.gen(function* () {
-              const blocked = yield* protection();
-              if (blocked !== null) {
-                if (blocked === "open terminal") {
-                  waitingOnTerminal = true;
-                } else if (
-                  blocked === "provider session is still open" ||
-                  blocked === "thread is running or has pending work" ||
-                  blocked === "thread was active moments ago"
-                ) {
-                  waitingOnSession = true;
-                }
-                return keep(blocked);
-              }
-              if (branch.worktreePath !== null) {
-                const worktreeExists = yield* fs
-                  .exists(branch.worktreePath)
-                  .pipe(Effect.orElseSucceed(() => false));
-                if (worktreeExists) {
-                  yield* git.removeWorktree({ cwd, path: branch.worktreePath, force: false });
-                  changed = true;
-                  entries.push({
-                    ...entry,
-                    kind: "worktree",
-                    path: branch.worktreePath,
-                    outcome: "removed",
-                    reason: "Merged into main or master",
-                  });
-                } else {
-                  // The checkout is already gone; drop its stale registration so the branch can go.
-                  yield* git.pruneWorktrees({ cwd }).pipe(Effect.ignoreCause({ log: true }));
-                }
-              }
-              const latest = (yield* readBranches(cwd, branch.name)).find(
-                (candidate) => candidate.name === branch.name,
-              );
-              if (latest?.sha !== branch.sha || latest.worktreePath !== null)
-                return keep("branch or checkout changed since check");
-              if (!enabled(yield* settingsService.getSettings, project.id))
-                return keep("automatic cleanup is disabled");
-              yield* git.deleteLocalBranch({
-                cwd,
-                refName: branch.name,
-                expectedHeadSha: branch.sha,
+                const latest = (yield* readBranches(cwd, branch.name)).find(
+                  (candidate) => candidate.name === branch.name,
+                );
+                if (
+                  latest?.sha !== branch.sha ||
+                  (worktreeExists && latest.worktreePath !== worktreePath)
+                )
+                  return "branch or checkout changed since check";
+                // A branch created for a worktree that never got a commit of its own is not merged
+                // work; a live thread keeps it so the branch can back a recreated checkout. Only
+                // worktrees created after this marker existed qualify; legacy ones wait for the
+                // branch to be recreated or the thread to archive.
+                const startSha = yield* git.readConfigValue(
+                  cwd,
+                  worktreeStartShaConfigKey(branch.name),
+                );
+                if (startSha !== null && startSha === branch.sha && activeRelated.length > 0)
+                  return "branch has no commits of its own";
+                // Right before deletion, re-read references so a workspace created during this
+                // inspection still keeps its branch. This also refreshes the cache for later branches.
+                const freshReferences = yield* loadWorkspaceReferences(true);
+                return yield* workspaceReferenceProtection(freshReferences);
               });
-              changed = true;
-              entries.push({ ...entry, outcome: "removed", reason: "Merged into main or master" });
-            });
-            yield* withWorkspaceLease(branch.worktreePath ?? cwd, remove);
-          }).pipe(
-            Effect.catch((error) =>
-              Effect.sync(() => {
-                waitingOnSession = true;
-                entries.push({
-                  ...entry,
-                  outcome: "failed",
-                  reason: cleanupFailureReason(error),
+              const remove = Effect.gen(function* () {
+                const blocked = yield* protection();
+                if (blocked !== null) {
+                  if (blocked === "open terminal") {
+                    repoWaitingOnTerminal = true;
+                  } else if (
+                    blocked === "provider session is still open" ||
+                    blocked === "thread is running or has pending work" ||
+                    blocked === "thread was active moments ago"
+                  ) {
+                    repoWaitingOnSession = true;
+                  }
+                  return keep(blocked);
+                }
+                if (branch.worktreePath !== null) {
+                  const worktreeExists = yield* fs
+                    .exists(branch.worktreePath)
+                    .pipe(Effect.orElseSucceed(() => false));
+                  if (worktreeExists) {
+                    yield* git.removeWorktree({ cwd, path: branch.worktreePath, force: false });
+                    changed = true;
+                    repoEntries.push({
+                      ...entry,
+                      kind: "worktree",
+                      path: branch.worktreePath,
+                      outcome: "removed",
+                      reason: "Merged into main or master",
+                    });
+                  } else {
+                    // The checkout is already gone; drop its stale registration so the branch can go.
+                    yield* git.pruneWorktrees({ cwd }).pipe(Effect.ignoreCause({ log: true }));
+                  }
+                }
+                const latest = (yield* readBranches(cwd, branch.name)).find(
+                  (candidate) => candidate.name === branch.name,
+                );
+                if (latest?.sha !== branch.sha || latest.worktreePath !== null)
+                  return keep("branch or checkout changed since check");
+                if (!enabled(yield* settingsService.getSettings, project.id))
+                  return keep("automatic cleanup is disabled");
+                yield* git.deleteLocalBranch({
+                  cwd,
+                  refName: branch.name,
+                  expectedHeadSha: branch.sha,
                 });
-              }),
-            ),
-          );
-        }
-        if (changed) yield* gitManager.invalidateStatus(cwd);
-      }).pipe(
-        Effect.catch((error) =>
-          Effect.sync(() => {
-            entries.push({
-              ...projectEntry,
-              reason: cleanupFailureReason(error),
-            });
-          }),
-        ),
-      );
+                changed = true;
+                repoEntries.push({
+                  ...entry,
+                  outcome: "removed",
+                  reason: "Merged into main or master",
+                });
+              });
+              yield* withWorkspaceLease(branch.worktreePath ?? cwd, remove);
+            }).pipe(
+              Effect.catch((error) =>
+                Effect.sync(() => {
+                  repoWaitingOnSession = true;
+                  repoEntries.push({
+                    ...entry,
+                    outcome: "failed",
+                    reason: cleanupFailureReason(error),
+                  });
+                }),
+              ),
+            );
+          }
+          if (changed) yield* gitManager.invalidateStatus(cwd);
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.sync(() => {
+              repoEntries.push({
+                ...projectEntry,
+                reason: cleanupFailureReason(error),
+              });
+            }),
+          ),
+          Effect.map(() => ({
+            waitingOnSession: repoWaitingOnSession,
+            waitingOnTerminal: repoWaitingOnTerminal,
+          })),
+        );
+      },
+      { concurrency: MERGED_BRANCH_PROJECT_CONCURRENCY },
+    );
+    for (const slot of orderedSlots) {
+      entries.push(...slot.entries);
+    }
+    for (const outcome of repoOutcomes) {
+      if (outcome.waitingOnSession) waitingOnSession = true;
+      if (outcome.waitingOnTerminal) waitingOnTerminal = true;
     }
     return { waitingOnSession, waitingOnTerminal };
   });

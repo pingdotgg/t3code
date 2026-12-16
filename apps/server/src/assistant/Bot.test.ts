@@ -4442,7 +4442,23 @@ function makeWatchdogTestLayer(input: {
           }
           return Effect.succeed(shells.get(threadId) ?? null);
         },
-        getShellSnapshot: () => {
+        getShellSnapshot: (options?: ProjectionStore.ShellSnapshotOptions) => {
+          if (options?.threadIds !== undefined) {
+            if (input.shellReadCounter !== undefined) input.shellReadCounter.value += 1;
+            if (input.failThreadShellRead?.value === true) {
+              return Effect.fail(new Error("transient shell read error") as never);
+            }
+            const requestedIds = new Set(options.threadIds);
+            const matching = [...shells.values()].filter(
+              (shell) => requestedIds.has(shell.id) && shell.deletedAt === null,
+            );
+            return Effect.succeed({
+              schemaVersion: 1,
+              snapshotSequence: 1,
+              threads: matching.filter((shell) => shell.archivedAt === null),
+              archivedThreads: matching.filter((shell) => shell.archivedAt !== null),
+            });
+          }
           if (input.shellSnapshotCounter !== undefined) input.shellSnapshotCounter.value += 1;
           if (input.shellSnapshotState !== undefined) {
             const snapshot = input.shellSnapshotState.value;
@@ -6362,6 +6378,7 @@ describe("BotWatchdogService", () => {
           const watchdog = yield* BotWatchdogService.BotWatchdogService;
           yield* watchdog.probeOnce();
           assert.equal(shellSnapshotCounter.value, 0);
+          assert.equal(shellReadCounter.value, 1);
 
           const initial = yield* watchdog.getSnapshot();
           assert.equal(initial.botTarget?.threadId, botThreadId);

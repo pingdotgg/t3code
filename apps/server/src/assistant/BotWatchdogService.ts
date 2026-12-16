@@ -1849,22 +1849,37 @@ const make = Effect.gen(function* () {
           candidateIds.add(id);
           candidateIds.add(botLaneThreadIdFor(id));
         }
-        const [loadedBotShell, candidateShells] = yield* Effect.all([
-          projections.getThreadShell(botThreadId).pipe(Effect.orElseSucceed(() => undefined)),
-          Effect.forEach(candidateIds, (id) => projections.getThreadShell(id), {
-            concurrency: 4,
-          }).pipe(Effect.orElseSucceed(() => null)),
-        ]);
-        // A transient read failure must not wipe circuits, mutes, or recovery counters.
-        if (loadedBotShell === undefined || candidateShells === null) return;
-        botShell = loadedBotShell;
-        threads = candidateShells.filter(
-          (shell): shell is OrchestrationV2ThreadShell =>
-            shell !== null && shell.deletedAt === null && shell.archivedAt === null,
-        );
-        byId = new Map(threads.map((thread) => [thread.id, thread]));
-        if (botShell !== null) {
-          byId.set(botShell.id, botShell);
+        if (candidateIds.size === 0) {
+          const loadedBotShell = yield* projections
+            .getThreadShell(botThreadId)
+            .pipe(Effect.orElseSucceed(() => undefined));
+          // A transient read failure must not wipe circuits, mutes, or recovery counters.
+          if (loadedBotShell === undefined) return;
+          botShell = loadedBotShell;
+          threads = [];
+          byId = new Map(botShell === null ? [] : [[botShell.id, botShell]]);
+        } else {
+          const snapshot = yield* projections
+            .getShellSnapshot({ threadIds: [botThreadId, ...candidateIds] })
+            .pipe(Effect.orElseSucceed(() => null));
+          // A transient read failure must not wipe circuits, mutes, or recovery counters.
+          if (snapshot === null) return;
+          const loadedById = new Map<ThreadId, OrchestrationV2ThreadShell>(
+            [...snapshot.threads, ...snapshot.archivedThreads].map((shell) => [shell.id, shell]),
+          );
+          botShell = loadedById.get(botThreadId) ?? null;
+          const activeThreads: Array<OrchestrationV2ThreadShell> = [];
+          for (const id of candidateIds) {
+            const shell = loadedById.get(id);
+            if (shell !== undefined && shell.deletedAt === null && shell.archivedAt === null) {
+              activeThreads.push(shell);
+            }
+          }
+          threads = activeThreads;
+          byId = new Map(threads.map((thread) => [thread.id, thread]));
+          if (botShell !== null) {
+            byId.set(botShell.id, botShell);
+          }
         }
       }
 
