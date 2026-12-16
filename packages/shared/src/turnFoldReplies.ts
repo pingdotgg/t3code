@@ -24,7 +24,19 @@ export type TurnFoldReplyEntry =
   | { readonly kind: "question-answer" }
   | { readonly kind: "interactive-pause" }
   | { readonly kind: "reasoning" }
-  | { readonly kind: "work"; readonly toolName?: string | undefined };
+  | {
+      readonly kind: "work";
+      readonly toolName?: string | undefined;
+      /**
+       * The caller has not read this row's tool name, or whether it is workspace preparation
+       * (which drops the entry). The rules report it through `onUnread` when either could
+       * change their result, and the caller reads it and asks again.
+       */
+      readonly unread?: true;
+    };
+
+/** Reports an unread work entry the result depends on. */
+export type TurnFoldUnreadHandler = (entry: TurnFoldReplyEntry) => void;
 
 type AssistantReply = Extract<TurnFoldReplyEntry, { readonly kind: "assistant" }>;
 
@@ -106,7 +118,10 @@ export function findTerminalTurnFoldAssistantIndex(
  */
 export function selectTurnFoldSteerAnswerIds(
   entries: ReadonlyArray<TurnFoldReplyEntry>,
-  options?: { readonly includeConfirmingReply?: boolean },
+  options?: {
+    readonly includeConfirmingReply?: boolean;
+    readonly onUnread?: TurnFoldUnreadHandler | undefined;
+  },
 ): ReadonlySet<string> {
   const ids = new Set<string>();
   let awaitingReply = false;
@@ -114,6 +129,9 @@ export function selectTurnFoldSteerAnswerIds(
   for (const entry of entries) {
     if (entry.kind === "reasoning" || isAsyncAssistantReply(entry)) continue;
     const reply = entry.kind === "assistant" ? entry : null;
+    if (candidate !== null && entry.kind === "work" && entry.unread === true) {
+      options?.onUnread?.(entry);
+    }
     if (candidate !== null && reply !== null) {
       ids.add(candidate);
       if (options?.includeConfirmingReply === true) ids.add(reply.id);
@@ -129,8 +147,17 @@ export function selectTurnFoldSteerAnswerIds(
   return ids;
 }
 
-function toolMatches(entry: TurnFoldReplyEntry, pattern: RegExp): boolean {
-  return entry.kind === "work" && entry.toolName !== undefined && pattern.test(entry.toolName);
+function toolMatches(
+  entry: TurnFoldReplyEntry,
+  pattern: RegExp,
+  onUnread: TurnFoldUnreadHandler | undefined,
+): boolean {
+  if (entry.kind !== "work") return false;
+  if (entry.unread === true) {
+    onUnread?.(entry);
+    return false;
+  }
+  return entry.toolName !== undefined && pattern.test(entry.toolName);
 }
 
 /** The reply reached by walking back from `index` past reasoning and whatever `skip` accepts. */
@@ -154,6 +181,7 @@ function replyBefore(
  */
 export function selectRetainedTurnFoldAssistantIds(
   entries: ReadonlyArray<TurnFoldReplyEntry>,
+  onUnread?: TurnFoldUnreadHandler,
 ): ReadonlySet<string> {
   const retained = new Set<string>();
   for (const [index, entry] of entries.entries()) {
@@ -165,7 +193,8 @@ export function selectRetainedTurnFoldAssistantIds(
       const reply = replyBefore(
         entries,
         index,
-        (skipped) => isAsyncAssistantReply(skipped) || toolMatches(skipped, QUESTION_TOOL_RE),
+        (skipped) =>
+          isAsyncAssistantReply(skipped) || toolMatches(skipped, QUESTION_TOOL_RE, onUnread),
       );
       if (reply !== null && reply.phase !== "commentary") retained.add(reply.id);
     }
@@ -176,7 +205,7 @@ export function selectRetainedTurnFoldAssistantIds(
         const pause =
           skipped.kind === "interactive-pause" ||
           skipped.kind === "question-answer" ||
-          toolMatches(skipped, INTERACTIVE_PAUSE_TOOL_RE);
+          toolMatches(skipped, INTERACTIVE_PAUSE_TOOL_RE, onUnread);
         crossedPause ||= pause;
         return pause;
       });
@@ -198,7 +227,7 @@ export function selectRetainedTurnFoldAssistantIds(
     if (skipped.kind === "assistant") {
       return isAsyncAssistantReply(skipped) || skipped.text.trim().length < MIN_ANSWER_LENGTH;
     }
-    if (!toolMatches(skipped, HOUSEKEEPING_TOOL_RE)) return false;
+    if (!toolMatches(skipped, HOUSEKEEPING_TOOL_RE, onUnread)) return false;
     housekeepingTools += 1;
     return housekeepingTools <= MAX_HOUSEKEEPING_TOOLS;
   });
