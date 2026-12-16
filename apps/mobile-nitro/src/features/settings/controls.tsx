@@ -16,17 +16,21 @@ export const NOT_AVAILABLE_YET = msg("Not available yet");
  * A settings page body: grouped sections inset like the RN app's, on its page color: the sheet on
  * iOS (beside the list in a split view, or pushed over it) and the screen color on Android.
  */
+// apps/mobile's settings pages: gap-6 px-5 pt-4 at its 14 pt rem on iOS.
+export const SETTINGS_SECTION_GAP = Platform.OS === "ios" ? rem(1.5) : 28;
+
 export function SettingsPage(props: {
   readonly children: ReactNode;
   readonly refreshControl?: RefreshControl;
   /** See ScrollPage. */
   readonly lazy?: boolean;
+  /** Space between children; 0 when each child is one row of a section that spaces itself. */
+  readonly gap?: number;
 }) {
   const theme = useTheme();
   return (
     <ScrollPage
-      // apps/mobile's settings pages: gap-6 px-5 pt-4 at its 14 pt rem on iOS.
-      gap={Platform.OS === "ios" ? rem(1.5) : 28}
+      gap={props.gap ?? SETTINGS_SECTION_GAP}
       paddingTop={Platform.OS === "ios" ? rem(1) : 16}
       paddingBottom={24}
       paddingHorizontal={Platform.OS === "ios" ? rem(1.25) : 16}
