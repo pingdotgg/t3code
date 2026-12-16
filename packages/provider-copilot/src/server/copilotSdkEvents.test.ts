@@ -157,6 +157,16 @@ it("shows the files a patch changed, created, moved and deleted", () => {
       {
         type: "diff",
         changes: [{ operation: "move", path: "C:\\repo\\to.txt", oldPath: "C:\\repo\\from.txt" }],
+        patch: {
+          format: "git_patch",
+          text: [
+            'diff --git "a/C:\\\\repo\\\\from.txt" "b/C:\\\\repo\\\\to.txt"',
+            "similarity index 100%",
+            'rename from "C:\\\\repo\\\\from.txt"',
+            'rename to "C:\\\\repo\\\\to.txt"',
+            "",
+          ].join("\n"),
+        },
       },
       {
         type: "diff",
@@ -165,6 +175,16 @@ it("shows the files a patch changed, created, moved and deleted", () => {
       },
     ],
     rawOutput: { content: "Modified" },
+  });
+  const cut = `${detailedContent.slice(0, 400)}\n\n[Truncated — full output (89.0 KB) temporarily saved to C:\\Temp\\x.txt]`;
+  assert.deepInclude(patched(cut), {
+    content: edits.map(({ path, kind }) => ({
+      type: "diff" as const,
+      changes: [
+        { operation: { edit: "modify", create: "add", delete: "delete" }[kind] as "add", path },
+      ],
+      patch: { format: "omitted", text: "" },
+    })),
   });
 
   const { prompt = "" } = copilotApprovalPresentation(

@@ -203,6 +203,7 @@ interface FileDiff {
     AcpSchema.ToolCallContent,
     { readonly changes: unknown }
   >["changes"][number];
+  readonly movedFrom: string | undefined;
   /** The hunks alone; undefined when the file only moved. */
   readonly hunks: string | undefined;
 }
@@ -237,6 +238,7 @@ function copilotFileDiffs(diff: string, paths: ReadonlyArray<string>): ReadonlyA
               : before === after
                 ? { operation: "modify", path }
                 : { operation: "move", path, oldPath: before },
+        movedFrom: before !== after && after !== undefined ? before : undefined,
         // Blank lines pad the sections; a line of the file always carries its own prefix.
         hunks: /^[+-]/m.test(hunks) ? hunks.replace(/\n+$/, "\n") : undefined,
       },
@@ -244,27 +246,50 @@ function copilotFileDiffs(diff: string, paths: ReadonlyArray<string>): ReadonlyA
   });
 }
 
-// Larger than the review panel's own limit for one diff; the checkpoint diff still shows the rest.
-const MAX_EDIT_DIFF = 64_000;
+/** Copilot cuts a long diff anywhere, so later files are missing and the last hunk is broken. */
+const CUT_DIFF = /\n\[Truncated — full output \([^\n]*\) temporarily saved to [^\n]*\]\s*$/;
+
+/** A rename needs its own header lines: the ones T3 Code writes for hunks name only one file. */
+function movePatch(oldPath: string, path: string, hunks: string | undefined) {
+  const [before, after] = [JSON.stringify(`a/${oldPath}`), JSON.stringify(`b/${path}`)];
+  return [
+    `diff --git ${before} ${after}`,
+    `similarity index ${hunks === undefined ? 100 : 99}%`,
+    `rename from ${JSON.stringify(oldPath)}`,
+    `rename to ${JSON.stringify(path)}`,
+    ...(hunks === undefined ? [""] : [`--- ${before}`, `+++ ${after}`, hunks]),
+  ].join("\n");
+}
 
 function copilotEditContent(
   detailedContent: string | undefined,
-  fileEdits: ReadonlyArray<{ readonly path: string }> | undefined,
+  fileEdits: ReadonlyArray<{ readonly kind: string; readonly path: string }> | undefined,
 ): ReadonlyArray<AcpSchema.ToolCallContent> {
   if (detailedContent === undefined || !fileEdits?.length) return [];
-  const omitted = detailedContent.length > MAX_EDIT_DIFF;
+  if (CUT_DIFF.test(detailedContent)) {
+    // The checkpoint diff still shows these in full.
+    return fileEdits.map(({ kind, path }) => ({
+      type: "diff",
+      changes: [
+        {
+          operation: kind === "create" ? "add" : kind === "delete" ? "delete" : "modify",
+          path,
+        },
+      ],
+      patch: { format: "omitted", text: "" },
+    }));
+  }
   return copilotFileDiffs(
     detailedContent,
     fileEdits.map(({ path }) => path),
-  ).map(({ change, hunks }) => ({
-    type: "diff",
-    changes: [change],
-    ...(omitted
-      ? { patch: { format: "omitted", text: "" } }
-      : hunks === undefined
-        ? {}
-        : { patch: { format: "git_patch", text: hunks } }),
-  }));
+  ).map(({ change, movedFrom, hunks }) => {
+    const text = movedFrom === undefined ? hunks : movePatch(movedFrom, String(change.path), hunks);
+    return {
+      type: "diff",
+      changes: [change],
+      ...(text === undefined ? {} : { patch: { format: "git_patch", text } }),
+    };
+  });
 }
 
 /** Remembers each tool's input so a completed edit can report the same diff ACP does. */
@@ -660,7 +685,7 @@ function writeApproval(request: PermissionRequest): ApprovalPresentation {
         const title =
           change.operation === "move" ? `${change.oldPath}\n→ ${change.path}` : change.path;
         const verb = change.operation === "delete" ? "Delete " : "";
-        return `${verb}${title}${hunks === undefined ? "" : `\n\n${shortened(hunks.trimEnd())}`}`;
+        return `${verb}${title}${hunks === undefined ? "" : `\n\n${shortened(hunks.replace(/\n$/, ""))}`}`;
       })
       .join("\n\n"),
   };

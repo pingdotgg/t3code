@@ -2563,7 +2563,9 @@ function buildAcpStandardToolTurnItem(input: {
       type: "file_change",
       fileName: changes[0]!.path,
       changes,
-      ...(diffText === undefined ? {} : { diffStr: diffText }),
+      ...(diffText === undefined || acpToolCallDiffUnpreviewable(toolCall.data.content)
+        ? {}
+        : { diffStr: diffText }),
     };
   }
   switch (toolCall.kind) {
