@@ -338,6 +338,8 @@ describe("extractTerminalLinks", () => {
     "In notes.md line 4, the heading changed",
     "  on main.tf for details",
     "  depends on main.tf line 5, in resource",
+    "see main.c, line 10.",
+    "Assertion failed: file main.c, line 10 of 20",
   ])("leaves the bare name in %j unlinked", (line) => {
     expect(extractTerminalLinks(line)).toEqual([]);
   });
@@ -734,13 +736,6 @@ describe("extractTerminalLinks", () => {
       { kind: "path", text: `${path}:${row}`, start, end: start + path.length },
     ]);
   });
-
-  it.each(["see main.c, line 10.", "Assertion failed: file main.c, line 10 of 20"])(
-    "leaves the bare name in %j unlinked",
-    (line) => {
-      expect(extractTerminalLinks(line)).toEqual([]);
-    },
-  );
 
   it.each([
     ["ERROR in ./src/index.js 5:0-30", "./src/index.js", "5"],
