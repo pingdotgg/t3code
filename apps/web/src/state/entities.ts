@@ -147,6 +147,16 @@ export function useDestinationThreadShells(
   return useAtomValue(enabled ? destinationThreadShellsAtom : EMPTY_THREAD_SHELLS_ATOM);
 }
 
+// Only the command palette reads this, so it reseeds from live rows on each open.
+const quietVisibleThreadShellsAtom = quietThreadShellList(
+  environmentThreadShells.visibleThreadShellsAtom,
+);
+
+/** Visible thread shells held through streaming ticks and recorded opens while mounted. */
+export function useQuietVisibleThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(quietVisibleThreadShellsAtom);
+}
+
 export function useAllEnvironmentShellsBootstrapped(): boolean {
   return useAtomValue(allEnvironmentShellsBootstrappedAtom);
 }
@@ -479,6 +489,10 @@ export function readEnvironmentThreadRefs(
 
 export function readThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
   return appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
+}
+
+export function readVisibleThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
+  return appAtomRegistry.get(environmentThreadShells.visibleThreadShellsAtom);
 }
 
 export function readDelegatedUnderParent(): ReadonlySet<string> {

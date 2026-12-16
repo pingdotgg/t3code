@@ -131,7 +131,11 @@ import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesys
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
-import { threadEnvironment } from "../state/threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../state/threads";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -146,23 +150,23 @@ import { useSetEnvironmentPinned } from "../hooks/useEnvironmentPin";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { reportProjectFailure, useProjectPin } from "../hooks/useProjectGroupUpdate";
 import {
-  useEnvironmentProviders,
+  readEnvironmentProviders,
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../state/environments";
+import { environmentPresentations } from "../state/presentation";
 import {
+  readVisibleThreadShells,
   useAnyEnvironmentHiding,
-  useDescendantSubagentShells,
   useHiddenThreadKeys,
   useEnvironmentThreadRefs,
   useProjects,
-  useQuietThreadProjection,
-  useServerConfigs,
-  useVisibleThreadShells,
   waitForProject,
 } from "../state/entities";
+import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { hasAnyThreadSubagents } from "@t3tools/client-runtime/state/thread-subagents";
+import { Atom } from "effect/reactivity";
 import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import {
   resolveThreadActionProjectRef,
@@ -461,6 +465,29 @@ function CommandPaletteDialog(props: {
   );
 }
 
+const EMPTY_BOOLEAN_ATOM = Atom.make(false).pipe(Atom.withLabel("command-palette:false"));
+
+const supportsPullRequestLinksAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(
+    (get) =>
+      threadPullRequestLinkMode(
+        get(environmentPresentations.serverConfigsAtom).get(environmentId)?.environment
+          .capabilities,
+      ) !== "unsupported",
+  ).pipe(Atom.withLabel(`command-palette:supports-pr-links:${environmentId}`)),
+);
+
+const activeThreadHasSubagentsAtom = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  return Atom.make((get) =>
+    hasAnyThreadSubagents({
+      currentThreadId: ref.threadId,
+      projection: get(environmentThreadDetails.quietThreadAtom(ref))?.projection ?? null,
+      shells: get(environmentThreadShells.descendantSubagentsAtom(ref)),
+    }),
+  ).pipe(Atom.withLabel(`command-palette:has-subagents:${key}`));
+});
+
 function OpenCommandPaletteDialog(props: {
   readonly openIntent: CommandPaletteOpenIntent | null;
   readonly setOpen: (open: boolean) => void;
@@ -596,8 +623,10 @@ function OpenCommandPaletteDialog(props: {
       )
     : undefined;
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
-  const activeThreadServerConfig = useServerConfigs().get(
-    activeThread?.environmentId ?? ("" as EnvironmentId),
+  const activeThreadSupportsPullRequestLinks = useAtomValue(
+    activeThread == null
+      ? EMPTY_BOOLEAN_ATOM
+      : supportsPullRequestLinksAtom(activeThread.environmentId),
   );
   const canShareActiveThreadWithGuest = useAtomValue(
     canShareWithGuestAtom(activeThread?.environmentId ?? ("" as EnvironmentId)),
@@ -636,16 +665,15 @@ function OpenCommandPaletteDialog(props: {
         messages,
       )
     : null;
-  // Exclude subagents, delegated tasks, side chats, workflow steps, and departed copies so opening a project lands on a top-level thread.
-  const threads = filterSearchableThreads(useVisibleThreadShells());
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const providersByEnvironment = useEnvironmentProviders();
   const activeThreadRefForSubagents = activeThread
     ? scopeThreadRef(activeThread.environmentId, activeThread.id)
     : null;
-  const activeThreadProjection =
-    useQuietThreadProjection(activeThreadRefForSubagents)?.projection ?? null;
-  const activeDescendantSubagentShells = useDescendantSubagentShells(activeThreadRefForSubagents);
+  const activeThreadHasProjectedOrChildSubagents = useAtomValue(
+    activeThreadRefForSubagents === null
+      ? EMPTY_BOOLEAN_ATOM
+      : activeThreadHasSubagentsAtom(threadKey(activeThreadRefForSubagents)),
+  );
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
@@ -1052,7 +1080,8 @@ function OpenCommandPaletteDialog(props: {
         )
       : null;
     const now = new Date().toISOString();
-    const openableThreads = threads.filter(
+    // Exclude subagents, delegated tasks, side chats, workflow steps, and departed copies so opening a project lands on a top-level thread.
+    const openableThreads = filterSearchableThreads(readVisibleThreadShells()).filter(
       (thread) => thread.settledOverride !== "settled" && !effectiveSnoozed(thread, { now }),
     );
     const latestThread = groupedProjectKeys
@@ -1721,10 +1750,7 @@ function OpenCommandPaletteDialog(props: {
               project.environmentId === promptLinkProjectRef?.environmentId &&
               project.id === promptLinkProjectRef.projectId,
           ),
-          providers:
-            (promptLinkProjectRef
-              ? providersByEnvironment.get(promptLinkProjectRef.environmentId)
-              : undefined) ?? [],
+          providers: [],
           threadModelSelection: activeThread?.modelSelection ?? null,
           threadStarted: threadHasStarted(activeThread),
         };
@@ -1741,17 +1767,24 @@ function OpenCommandPaletteDialog(props: {
       run: () => copyPromptLink(plainPromptLink),
     });
     if (promptLinkRepositoryOf(promptLinkInput.project) !== null) {
-      const contextLink = composerPromptLink({ ...promptLinkInput, withContext: true });
-      if (contextLink !== null) {
-        actionItems.push({
-          kind: "action",
-          value: "action:copy-prompt-link-with-context",
-          searchTerms: ["copy", "share", "prompt", "link", "repository", "model"],
-          title: gt`Copy prompt link with repo and model`,
-          icon: <LinkIcon className={ITEM_ICON_CLASS} />,
-          run: () => copyPromptLink(contextLink),
-        });
-      }
+      actionItems.push({
+        kind: "action",
+        value: "action:copy-prompt-link-with-context",
+        searchTerms: ["copy", "share", "prompt", "link", "repository", "model"],
+        title: gt`Copy prompt link with repo and model`,
+        icon: <LinkIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          const contextLink = composerPromptLink({
+            ...promptLinkInput,
+            providers:
+              (promptLinkProjectRef
+                ? readEnvironmentProviders(promptLinkProjectRef.environmentId)
+                : undefined) ?? [],
+            withContext: true,
+          });
+          if (contextLink !== null) await copyPromptLink(contextLink);
+        },
+      });
     }
   }
 
@@ -1784,10 +1817,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (
-    activeThread !== null &&
-    threadPullRequestLinkMode(activeThreadServerConfig?.environment.capabilities) !== "unsupported"
-  ) {
+  if (activeThread !== null && activeThreadSupportsPullRequestLinks) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     actionItems.push({
       kind: "action",
@@ -1819,11 +1849,7 @@ function OpenCommandPaletteDialog(props: {
     const hasSubagents =
       activeThread.pendingBackgroundTasks.some((task) => task.kind === "subagent") ||
       (activeThread.runningSubagentCount ?? 0) > 0 ||
-      hasAnyThreadSubagents({
-        currentThreadId: activeThread.id,
-        projection: activeThreadProjection,
-        shells: activeDescendantSubagentShells,
-      });
+      activeThreadHasProjectedOrChildSubagents;
     actionItems.push({
       kind: "action",
       value: "action:open-thread-subagents",
@@ -2421,7 +2447,9 @@ function OpenCommandPaletteDialog(props: {
         return;
       }
       const latestThread = getLatestThreadForProject(
-        threads.filter((thread) => thread.environmentId === existing.environmentId),
+        filterSearchableThreads(readVisibleThreadShells()).filter(
+          (thread) => thread.environmentId === existing.environmentId,
+        ),
         existing.id,
         clientSettings.sidebarThreadSortOrder,
       );

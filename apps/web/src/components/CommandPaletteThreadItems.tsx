@@ -15,6 +15,7 @@ import {
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
+import { Atom } from "effect/reactivity";
 import { MessageSquareIcon } from "lucide-react";
 import { createContext, use, useState } from "react";
 import { useGT, useMessages } from "gt-react";
@@ -24,12 +25,10 @@ import {
   deriveProviderInstanceEntries,
   type ProviderInstanceEntry,
 } from "../providerInstances";
-import { useVisibleThreadShells } from "../state/entities";
-import {
-  useEnvironmentProviders,
-  useEnvironments,
-  usePrimaryEnvironmentId,
-} from "../state/environments";
+import { readThreadShell, useQuietVisibleThreadShells } from "../state/entities";
+import { useEnvironments } from "../state/environments";
+import { environmentPresentations } from "../state/presentation";
+import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { useThreadSearch } from "../state/queries";
 import { primaryServerProvidersAtom } from "../state/server";
 import { threadEnvironment } from "../state/threads";
@@ -47,26 +46,54 @@ import {
   ThreadSearchPullRequestNumber,
 } from "./ThreadStatusIndicators";
 
+function sameProviderEntryMap(
+  left: ReadonlyMap<string, ProviderInstanceEntry>,
+  right: ReadonlyMap<string, ProviderInstanceEntry>,
+): boolean {
+  if (left === right) return true;
+  if (left.size !== right.size) return false;
+  for (const [key, leftEntry] of left) {
+    const rightEntry = right.get(key);
+    if (
+      rightEntry === undefined ||
+      leftEntry.driverKind !== rightEntry.driverKind ||
+      leftEntry.displayName !== rightEntry.displayName ||
+      leftEntry.acpRegistryAgentId !== rightEntry.acpRegistryAgentId ||
+      leftEntry.acpRegistryIconUrl !== rightEntry.acpRegistryIconUrl
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const paletteProviderEntryByEnvironmentAndInstanceIdAtom = Atom.make((get) => {
+  const presentationById = get(environmentPresentations.presentationsAtom);
+  const primaryEnvironmentId = get(primaryEnvironmentIdAtom);
+  const providers = get(primaryServerProvidersAtom);
+  const providersByEnvironment = get(environmentPresentations.providersByEnvironmentAtom);
+  const entriesByKey = new Map<string, ProviderInstanceEntry>();
+  for (const [environmentId, presentation] of presentationById) {
+    const serverConfig = presentation.serverConfig;
+    const derived = deriveProviderInstanceEntries(
+      providersByEnvironment.get(environmentId) ??
+        (environmentId === primaryEnvironmentId ? providers : []),
+    );
+    const entries = serverConfig
+      ? applyProviderInstanceSettings(derived, serverConfig.settings, null)
+      : derived;
+    for (const entry of entries) {
+      entriesByKey.set(`${environmentId}:${entry.instanceId}`, entry);
+    }
+  }
+  return entriesByKey;
+}).pipe(
+  Atom.withEquality(sameProviderEntryMap),
+  Atom.withLabel("command-palette:provider-entry-map"),
+);
+
 function useProviderEntryByEnvironmentAndInstanceId() {
-  const { environments } = useEnvironments();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const providers = useAtomValue(primaryServerProvidersAtom);
-  const providersByEnvironment = useEnvironmentProviders();
-  return new Map<string, ProviderInstanceEntry>(
-    environments.flatMap((environment) => {
-      const serverConfig = environment.serverConfig;
-      const derived = deriveProviderInstanceEntries(
-        providersByEnvironment.get(environment.environmentId) ??
-          (environment.environmentId === primaryEnvironmentId ? providers : []),
-      );
-      const entries = serverConfig
-        ? applyProviderInstanceSettings(derived, serverConfig.settings, null)
-        : derived;
-      return entries.map(
-        (entry) => [`${environment.environmentId}:${entry.instanceId}`, entry] as const,
-      );
-    }),
-  );
+  return useAtomValue(paletteProviderEntryByEnvironmentAndInstanceIdAtom);
 }
 
 /**
@@ -124,7 +151,7 @@ function useThreadActionItems(input: {
   const { activeThread, runThread } = input;
   const messages = useMessages();
   const gt = useGT();
-  const threads = useVisibleThreadShells();
+  const threads = useQuietVisibleThreadShells();
   const { environments } = useEnvironments();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
   const providerEntryByEnvironmentAndInstanceId = useProviderEntryByEnvironmentAndInstanceId();
@@ -216,11 +243,14 @@ export function useCommandPaletteThreadItems(input: {
       thread.lastVisitedAt !== undefined &&
       !isOpen
     ) {
+      const liveUpdatedAt =
+        readThreadShell(scopeThreadRef(thread.environmentId, thread.id))?.updatedAt ??
+        thread.updatedAt;
       void visitThread({
         environmentId: thread.environmentId,
         input: {
           threadId: thread.id,
-          visitedAt: thread.updatedAt,
+          visitedAt: liveUpdatedAt,
           opened: true,
           searchQuery: pickedQuery(threadSearchQuery),
         },
