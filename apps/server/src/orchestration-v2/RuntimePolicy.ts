@@ -1,4 +1,5 @@
 import {
+  type BotToolPolicy,
   isRuntimeModeAbove,
   managedRuntimeModeCeilingMessage,
   type MessageId,
@@ -17,20 +18,27 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import * as BotAccess from "../bots/BotAccess.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
+import { writeWindowAskerKey } from "../bots/BotWriteWindows.ts";
 import * as BotWorkspace from "../bots/BotWorkspace.ts";
 import {
   botToolAllowed,
+  botTurnToolPolicy,
   mcpToolName,
   supportsBotToolPolicy,
   T3_MCP_SERVER_NAME,
+  withOwnerGateway,
 } from "../bots/toolPolicy.ts";
+import { resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TeamRelay from "../teamRelay/TeamRelay.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { type BotTurnOwnerDmFailure, resolveBotTurnIdentity } from "./BotTurnIdentity.ts";
 
 export class RuntimePolicyResolveError extends Schema.TaggedError<RuntimePolicyResolveError>()(
   "RuntimePolicyResolveError",
@@ -66,20 +74,50 @@ export class RuntimePolicyAboveCeilingError extends Schema.TaggedError<RuntimePo
 
 export const isRuntimePolicyAboveCeilingError = Schema.is(RuntimePolicyAboveCeilingError);
 
-/** A bot's thread may not run: the bot is off or deleted, or its provider cannot fence its tools. */
+/** A bot's thread may not run: the bot is off or deleted, its provider cannot fence its tools, or a queued owner DM cannot be live-verified. */
 export class RuntimePolicyBotRefusedError extends Schema.TaggedError<RuntimePolicyBotRefusedError>()(
   "RuntimePolicyBotRefusedError",
   {
     threadId: ThreadId,
-    reason: Schema.Literals(["bot-disabled", "provider-cannot-enforce-tool-policy"]),
+    reason: Schema.Literals([
+      "bot-disabled",
+      "provider-cannot-enforce-tool-policy",
+      "owner-dm-account-mismatch",
+      "owner-dm-signed-out",
+      "owner-dm-unverified",
+    ]),
   },
 ) {
   override get message(): string {
-    return this.reason === "bot-disabled"
-      ? "This bot is turned off, so its thread cannot run."
-      : BotThreads.UNFENCED_BOT_REFUSAL;
+    switch (this.reason) {
+      case "bot-disabled":
+        return "This bot is turned off, so its thread cannot run.";
+      case "provider-cannot-enforce-tool-policy":
+        return BotThreads.UNFENCED_BOT_REFUSAL;
+      case "owner-dm-account-mismatch":
+        return "This queued Messaging owner request could not run because TruHub is now signed in to a different TruSphere account. Switch back to the original account in Settings → Messaging or send a new message from the current account.";
+      case "owner-dm-signed-out":
+        return "This queued Messaging owner request could not run because TruSphere Messaging is not signed in. Sign in under Settings → Messaging and send your message again.";
+      case "owner-dm-unverified":
+        return "This queued Messaging owner request could not run because TruHub could not verify your TruSphere identity right now. Check Settings → Messaging and try sending your message again.";
+    }
   }
 }
+
+const ownerDmRefusalReason = (
+  failure: BotTurnOwnerDmFailure,
+): "owner-dm-account-mismatch" | "owner-dm-signed-out" | "owner-dm-unverified" => {
+  switch (failure) {
+    case "account-mismatch":
+      return "owner-dm-account-mismatch";
+    case "not-signed-in":
+    case "disconnected":
+      return "owner-dm-signed-out";
+    case "unreachable":
+    case "unverifiable":
+      return "owner-dm-unverified";
+  }
+};
 
 export const RuntimePolicyV2Error = Schema.Union([
   RuntimePolicyResolveError,
@@ -102,7 +140,8 @@ export interface RuntimePolicyV2Shape {
     readonly modelSelection: ModelSelection;
     /** Rollback opens a session without starting a turn. */
     readonly messageId: MessageId | null;
-  }) => Effect.Effect<ProviderAdapter.ProviderAdapterV2RuntimePolicy, RuntimePolicyV2Error>;
+    readonly includeWorkspace?: boolean;
+  }) => Effect.Effect<ProviderAdapter.ProviderAdapterRuntimePolicy, RuntimePolicyV2Error>;
 }
 
 export class RuntimePolicyV2 extends Context.Service<RuntimePolicyV2, RuntimePolicyV2Shape>()(
@@ -165,6 +204,43 @@ const fleetSentence = (allowed: (tool: string) => boolean): string => {
     : ` You can see and work with your owner's other bots with ${tools.join(", ")}.`;
 };
 
+const HELPER_DENIED_MEMORY_TOOLS: ReadonlyArray<string> = [
+  mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_recall"),
+  mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_remember"),
+  mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_forget"),
+];
+
+// Helpers inherit the bot's non-gateway tool fence without private memory or gateway access.
+const helperToolPolicy = (
+  policy: BotToolPolicy,
+  gatewayName: string | undefined,
+): BotToolPolicy => {
+  const isGatewayTool = (glob: string) =>
+    gatewayName !== undefined &&
+    (glob === `mcp__${gatewayName}` || glob.startsWith(`mcp__${gatewayName}__`));
+  return {
+    mcpServers:
+      gatewayName === undefined
+        ? policy.mcpServers
+        : policy.mcpServers.filter((name) => name !== gatewayName),
+    allow: policy.allow.filter((glob) => !isGatewayTool(glob)),
+    deny: Array.from(
+      new Set([
+        ...policy.deny,
+        ...HELPER_DENIED_MEMORY_TOOLS,
+        ...(gatewayName === undefined ? [] : [mcpToolName(gatewayName, "*")]),
+      ]),
+    ),
+  };
+};
+
+const gatewayInstructions = (bot: BotThreads.BotThreadPolicy) =>
+  bot.gateway === undefined
+    ? []
+    : [
+        `Tools from the ${bot.gateway.name} MCP server act for the person who asked this turn, with their access. If one refuses with BOT_HARD_NO or BOT_TOOL_NOT_ALLOWED, the refusal is final: tell the person this bot may not do that, and don't retry it or reach the same result another way.`,
+      ];
+
 interface BotCoreContext {
   readonly agents: string | null;
   readonly memory: string | null;
@@ -178,18 +254,17 @@ const botInstructions = (
   bot: BotThreads.BotThreadPolicy,
   core: BotCoreContext,
   fenced: boolean,
+  currentIdentity: string,
 ): string => {
   const allowed = (tool: string) =>
     botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, tool));
   const identity = [
-    `${bot.name.trim() === "" ? "You are a" : `You are ${bot.name.trim()}, a`} ${bot.kind} bot running in T3 Code, not a general coding session unless your standing instructions make you one. Take on your name and the persona your instructions give you. Don't report repository, git or branch status unless asked or your instructions call for it.`,
-    `${fenced ? "You run in a fenced thread: only your configured tools are available, and actions that need approval go to the person who asked. " : ""}You can propose new or updated skills for yourself with t3_bot_skill_propose; your owner reviews them before they take effect.${allowed("t3_bot_message_owner") ? " When running outside your main chat with your owner (such as a bot-to-bot message, routine, or proactive check), use t3_bot_message_owner whenever you need to message your owner or take action directly in your main chat with them." : ""}${allowed("bot_routines") ? " You can inspect and manage your own scheduled routines with bot_routines. When a turn your owner didn't start can't change them, use its `propose` action: your owner approves the proposal with one click, so never ask them to type a phrase." : ""}${allowed("delegate_task") ? " You can hand self-contained work to another agent with delegate_task." : ""}${fleetSentence(allowed)}`,
-    ...(bot.gateway === undefined
-      ? []
-      : [
-          `Tools from the ${bot.gateway.name} MCP server act for the person who asked this turn, with their access. If one refuses with BOT_HARD_NO or BOT_TOOL_NOT_ALLOWED, the refusal is final: tell the person this bot may not do that, and don't retry it or reach the same result another way.`,
-        ]),
-  ];
+    `${bot.name.trim() === "" ? "You are a" : `You are ${bot.name.trim()}, a`} ${bot.kind} bot running in TruHub, not a general coding session unless your standing instructions make you one. Take on your name and the persona your instructions give you. Don't report repository, git or branch status unless asked or your instructions call for it.`,
+    BotWorkspace.operatingGuide(allowed, bot.kind),
+    currentIdentity,
+    `${fenced ? "You run in a fenced thread: only your configured tools are available, and actions that need approval go to the person who asked. " : ""}You can propose new or updated skills for yourself with t3_bot_skill_propose; your owner reviews them before they take effect.${allowed("t3_bot_message_owner") ? " When running outside your main chat with your owner (such as a bot-to-bot message, routine, or proactive check), use t3_bot_message_owner whenever you need to message your owner or take action directly in your main chat with them." : ""}${fleetSentence(allowed)}`,
+    ...gatewayInstructions(bot),
+  ].filter(Boolean);
   const memory = [
     allowed("t3_bot_recall")
       ? "Search long-term memory by keyword with t3_bot_recall when prior context matters."
@@ -214,7 +289,7 @@ const botInstructions = (
         ];
   const standing = bot.instructions.trim();
   return [
-    "## You are a T3 Code bot",
+    "## You are a TruHub bot",
     ...identity,
     ...(memory.length === 0
       ? []
@@ -254,10 +329,28 @@ export const layerEnforcingBotPolicy: Layer.Layer<
   Effect.gen(function* () {
     const base = yield* RuntimePolicyV2;
     const bots = yield* Effect.serviceOption(BotThreads.BotThreads);
+    const relay = yield* Effect.serviceOption(TeamRelay.TeamRelay);
     const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
     const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
     const pathService = yield* Effect.serviceOption(Path.Path);
+    const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
     if (Option.isNone(bots)) return base;
+    yield* BotThreads.configureTeamRelay(bots.value, relay);
+    // Read every turn, so a server added to the gateway reaches the bot's next turn.
+    const gatewayServersOf = (projectId: ProjectId): Effect.Effect<ReadonlyArray<string>> =>
+      Option.isNone(serverSettings)
+        ? Effect.succeed([])
+        : serverSettings.value.getSettings.pipe(
+            Effect.map((settings) =>
+              resolveAgentTools(settings, projectId).servers.map((server) => server.name),
+            ),
+            Effect.catch((cause) =>
+              Effect.logWarning(
+                "Could not read the MCP gateway; the bot's turn runs without its servers.",
+                cause,
+              ).pipe(Effect.as([])),
+            ),
+          );
     const coreContextOf = (brainPath: string | undefined): Effect.Effect<BotCoreContext> =>
       brainPath === undefined || Option.isNone(fileSystem) || Option.isNone(pathService)
         ? Effect.succeed({ agents: null, memory: null })
@@ -292,41 +385,107 @@ export const layerEnforcingBotPolicy: Layer.Layer<
           Effect.mapError(resolveError(input)),
         );
         const fenced = supportsBotToolPolicy(capabilities);
-        if (!fenced) {
-          const asker =
-            input.messageId === null
-              ? BotThreads.T3_OWNER_ASKER
-              : yield* bots.value
-                  .askerForMessage(input.thread.id, input.messageId)
-                  .pipe(Effect.mapError(resolveError(input)));
-          if (!BotThreads.canRunUnfenced(bot.kind, asker)) {
-            return yield* new RuntimePolicyBotRefusedError({
-              threadId: input.thread.id,
-              reason: "provider-cannot-enforce-tool-policy",
-            });
-          }
+        const asker =
+          input.messageId === null
+            ? BotThreads.T3_OWNER_ASKER
+            : yield* BotThreads.readStoredAskerForMessage(
+                bots.value,
+                input.thread.id,
+                input.messageId,
+              ).pipe(Effect.mapError(resolveError(input)));
+        if (!fenced && !BotThreads.canRunUnfenced(bot.kind, asker)) {
+          return yield* new RuntimePolicyBotRefusedError({
+            threadId: input.thread.id,
+            reason: "provider-cannot-enforce-tool-policy",
+          });
+        }
+        const isHelper = input.thread.lineage.relationshipToParent === "subagent";
+        const identity = yield* resolveBotTurnIdentity({
+          botKind: bot.kind,
+          asker,
+          isHelper,
+          messageId: input.messageId,
+          relay,
+        });
+        if (identity.ownerDmFailure !== undefined) {
+          return yield* new RuntimePolicyBotRefusedError({
+            threadId: input.thread.id,
+            reason: ownerDmRefusalReason(identity.ownerDmFailure),
+          });
+        }
+        const effectiveAsker =
+          BotThreads.isVerifiedOwnerDmAsker(asker) && identity.trusphereState !== "verified"
+            ? BotThreads.stripVerifiedOwnerDm(asker)
+            : asker;
+        if (!fenced && !BotThreads.canRunUnfenced(bot.kind, effectiveAsker)) {
+          return yield* new RuntimePolicyBotRefusedError({
+            threadId: input.thread.id,
+            reason: "provider-cannot-enforce-tool-policy",
+          });
         }
         // The bot's own mode, still under the managed ceiling and the provider's supported modes.
         const thread = { ...input.thread, runtimeMode: bot.runtimeMode };
         const policy = yield* base.resolve({ ...input, thread });
-        const instructions = botInstructions(bot, yield* coreContextOf(bot.brainPath), fenced);
-        const brain = bot.brainPath === undefined ? {} : { brainPath: bot.brainPath };
-        return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        // Anyone but the owner on a team bot is asked before every write; an operator may open a
+        // write window. A team bot's owner over Team Relay was matched when the message came in,
+        // so is not asked, though full access and secrets still need `effectiveAsker`.
+        const asksEveryWrite = BotAccess.asksEveryWrite(asker, bot);
+        const operator = asksEveryWrite && asker.operator === true;
+        // A helper records the asker of the turn that started it, so it asks as that turn would.
+        const asks = {
+          ...(asksEveryWrite ? { askEveryWrite: true } : {}),
+          ...(operator
+            ? { writeWindow: { botId: bot.botId, asker: writeWindowAskerKey(asker) } }
+            : {}),
+        };
+        if (isHelper) {
+          return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+            ...policy,
+            bot: {
+              toolPolicy: helperToolPolicy(bot.toolPolicy, bot.gateway?.name),
+              instructions: identity.instruction,
+              ...asks,
+            },
+          });
+        }
+        // A team bot has no gateway, but its owner's own turns are still the owner's.
+        const ownerTurn =
+          bot.kind === "personal"
+            ? identity.ownerGatewayEligible
+            : BotThreads.ownerGatewayTurn(effectiveAsker);
+        const turnPolicy = botTurnToolPolicy(bot.toolPolicy, { ownerTurn, operator });
+        const instructions = botInstructions(
+          { ...bot, toolPolicy: turnPolicy },
+          yield* coreContextOf(bot.brainPath),
+          fenced,
+          identity.instruction,
+        );
+        const turnBot = {
+          ...(bot.brainPath === undefined ? {} : { brainPath: bot.brainPath }),
+          ...asks,
+        };
+        const toolPolicy = withOwnerGateway(turnPolicy, {
+          kind: bot.kind,
+          gatewayServers: yield* gatewayServersOf(input.thread.projectId),
+          ownerTurn: identity.ownerGatewayEligible,
+          ...(bot.gateway === undefined ? {} : { reserved: [bot.gateway.name] }),
+        });
+        return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           ...policy,
           bot:
             bot.gateway === undefined
-              ? { toolPolicy: bot.toolPolicy, instructions, ...brain }
+              ? { toolPolicy, instructions, ...turnBot }
               : {
                   // The gateway's server is the bot's own; its tools still need an allow glob.
                   toolPolicy: {
-                    ...bot.toolPolicy,
+                    ...toolPolicy,
                     mcpServers: [
-                      ...bot.toolPolicy.mcpServers.filter((name) => name !== bot.gateway!.name),
+                      ...toolPolicy.mcpServers.filter((name) => name !== bot.gateway!.name),
                       bot.gateway.name,
                     ],
                   },
                   instructions,
-                  ...brain,
+                  ...turnBot,
                   gateway: bot.gateway.name,
                 },
         });
@@ -384,6 +543,14 @@ export const layerFromProjectStore: Layer.Layer<
               }),
             ),
           ));
+        const policy = {
+          runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
+          interactionMode: input.thread.interactionMode,
+          cwd,
+          ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
+        };
+        if (input.includeWorkspace === false)
+          return ProviderAdapter.ProviderAdapterRuntimePolicy.make(policy);
         // The turn can still run in its own cwd, as a single-folder thread does.
         const workspace = yield* workspaceFolders
           .forThread({
@@ -397,11 +564,8 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
-        return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
-          interactionMode: input.thread.interactionMode,
-          cwd,
-          ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
+        return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+          ...policy,
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
         });
       }),
@@ -420,7 +584,7 @@ export function layerWithOverride(
         resolve: (input) =>
           base.resolve(input).pipe(
             Effect.map((policy) =>
-              ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              ProviderAdapter.ProviderAdapterRuntimePolicy.make({
                 ...policy,
                 ...(override.cwd === undefined ? {} : { cwd: override.cwd }),
                 ...(override.approvalPolicy === undefined

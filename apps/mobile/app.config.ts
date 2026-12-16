@@ -1,6 +1,6 @@
 import type { ExpoConfig } from "expo/config";
 
-import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
+import { brandText, INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
@@ -113,21 +113,39 @@ function resolveAppVariant(value: string | undefined): AppVariant {
   }
 }
 
-// ── TruCode identity (fork): overlays upstream's VARIANT_CONFIG and `config` so merges stay easy.
+// ── TruHub identity (fork): overlays upstream's VARIANT_CONFIG and `config` so merges stay easy.
 // Extension and App Group IDs derive from the bundle ID. Builds run in TruSphere, not EAS: no
 // Expo owner or project, no OTA updates. Push config (APNs, google-services.json) is injected
 // at build time; nothing secret lives here.
 const TRUCODE_APPLE_TEAM_ID = "KB5THR54XV";
+// TruHub icons: the Truly Free mark on a hub tile. Rendered by scripts/export-truhub-icons.mjs.
+const truHubAssets = (
+  upstream: (typeof VARIANT_CONFIG)[AppVariant]["assets"],
+  tile: "production" | "preview",
+) => ({
+  ...upstream,
+  appIcon: `./assets/truhub/${tile}-ios-1024.png`,
+  iosIcon: `./assets/truhub/${tile}-ios-1024.png`,
+  androidAdaptiveForeground: "./assets/truhub/android-foreground.png",
+  androidAdaptiveBackgroundColor: tile === "production" ? "#0B5FC8" : "#2A2370",
+  androidAdaptiveBackgroundImage: `./assets/truhub/${tile}-android-background.png`,
+  androidMonochromeIcon: "./assets/truhub/android-monochrome.png",
+  androidNotificationIcon: "./assets/truhub/android-notification.png",
+  androidNotificationColor: tile === "production" ? "#0B5FC8" : "#4B3FB0",
+});
 const TRUCODE_VARIANTS = {
   development: {
-    appName: `${INSTALL_IDENTITY.productName} Dev`,
-    applicationId: `${INSTALL_IDENTITY.appId}.dev`,
+    appName: `${INSTALL_IDENTITY.mobileProductName} Dev`,
+    applicationId: `${INSTALL_IDENTITY.mobileAppId}.dev`,
   },
   preview: {
-    appName: `${INSTALL_IDENTITY.productName} Preview`,
-    applicationId: `${INSTALL_IDENTITY.appId}.preview`,
+    appName: `${INSTALL_IDENTITY.mobileProductName} Preview`,
+    applicationId: `${INSTALL_IDENTITY.mobileAppId}.preview`,
   },
-  production: { appName: INSTALL_IDENTITY.productName, applicationId: INSTALL_IDENTITY.appId },
+  production: {
+    appName: INSTALL_IDENTITY.mobileProductName,
+    applicationId: INSTALL_IDENTITY.mobileAppId,
+  },
 } as const satisfies Record<AppVariant, { appName: string; applicationId: string }>;
 
 // Set by TruSphere's release workflow: the `x.y.z` input and the run number.
@@ -142,22 +160,38 @@ function readTruCodeEnv(name: string, pattern: RegExp, shape: string): string | 
   return value;
 }
 
-function withTruCodeVariant<T extends object>(
-  upstream: T,
-): T & { appName: string; iosBundleIdentifier: string; androidPackage: string } {
+function withTruCodeVariant(upstream: (typeof VARIANT_CONFIG)[AppVariant]) {
   const truCode = TRUCODE_VARIANTS[APP_VARIANT];
   return {
     ...upstream,
     appName: truCode.appName,
     iosBundleIdentifier: truCode.applicationId,
     androidPackage: truCode.applicationId,
+    assets:
+      APP_VARIANT === "development" ? upstream.assets : truHubAssets(upstream.assets, APP_VARIANT),
   };
+}
+
+/** Copy the OS shows from the config (permission prompts, widget descriptions). */
+function brandNativeCopy<T>(value: T): T {
+  if (typeof value === "string") return brandText(value) as T;
+  if (Array.isArray(value)) return value.map(brandNativeCopy) as T;
+  if (
+    value !== null &&
+    typeof value === "object" &&
+    Object.getPrototypeOf(value) === Object.prototype
+  ) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [key, brandNativeCopy(entry)]),
+    ) as T;
+  }
+  return value;
 }
 
 function withTruCodeIdentity(upstream: ExpoConfig): ExpoConfig {
   const { owner: _upstreamOwner, ...rest } = upstream;
   const { projectId: _upstreamProjectId, ...eas } = upstream.extra?.eas ?? {};
-  return {
+  return brandNativeCopy({
     ...rest,
     version: TRUCODE_APP_VERSION ?? upstream.version,
     updates: { enabled: false },
@@ -171,12 +205,12 @@ function withTruCodeIdentity(upstream: ExpoConfig): ExpoConfig {
       ...(TRUCODE_BUILD_NUMBER ? { versionCode: Number(TRUCODE_BUILD_NUMBER) } : {}),
     },
     extra: { ...upstream.extra, eas },
-  };
+  });
 }
-// ── end TruCode identity ────────────────────────────────────────────────────────────────────
+// ── end TruHub identity ────────────────────────────────────────────────────────────────────
 
 const variant = withTruCodeVariant(VARIANT_CONFIG[APP_VARIANT]);
-// TruCode's own scheme per variant, for TruSphere's code-only sign-in return
+// TruHub's own scheme per variant, for TruSphere's code-only sign-in return
 // (`<scheme>://auth/trusphere-return?code=&state=`). Upstream's stays first: native code reads it.
 const TRUCODE_SCHEME = {
   development: INSTALL_IDENTITY.devUrlScheme,
@@ -304,12 +338,15 @@ const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
 
 // Match iOS PostScript names on Android so RN and the native composer share fonts before runtime loading.
 
+const microphonePermission =
+  "Allow T3 Code to use your microphone for voice input and video recording.";
+
 const config: ExpoConfig = {
   name: variant.appName,
   slug: "t3-code",
   platforms: ["ios", "android"],
   scheme: [variant.scheme, TRUCODE_SCHEME],
-  version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.5.0",
+  version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.6.2",
   runtimeVersion: {
     // Skip costly fingerprinting on dev launches; preview and production OTAs require matching native projects.
     policy: runtimeVersionPolicy,
@@ -477,7 +514,7 @@ const config: ExpoConfig = {
     [
       "expo-audio",
       {
-        microphonePermission: "Allow T3 Code to use your microphone for voice input.",
+        microphonePermission,
         recordAudioAndroid: true,
         enableBackgroundPlayback: true,
         enableBackgroundRecording: false,
@@ -487,10 +524,10 @@ const config: ExpoConfig = {
       "expo-camera",
       {
         cameraPermission:
-          "Allow T3 Code to use your camera to scan pairing QR codes and take photos to attach.",
-        microphonePermission: false,
+          "Allow T3 Code to use your camera to scan pairing QR codes and capture photos and videos to attach.",
+        microphonePermission,
         barcodeScannerEnabled: true,
-        recordAudioAndroid: false,
+        recordAudioAndroid: true,
       },
     ],
     [
@@ -498,7 +535,7 @@ const config: ExpoConfig = {
       {
         photosPermission: false,
         // `false` makes this plugin add RECORD_AUDIO to blockedPermissions, breaking Android dictation.
-        microphonePermission: "Allow T3 Code to use your microphone for voice input.",
+        microphonePermission,
       },
     ],
     [
@@ -507,6 +544,17 @@ const config: ExpoConfig = {
         backgroundColor: "#ffffff",
         dark: {
           backgroundColor: "#0a0a0a",
+        },
+        // The welcome animation starts from this exact frame (WelcomeIntro). The legacy
+        // full-screen mode is the only way to fit it to the screen width.
+        ios: {
+          image: "./assets/splash/welcome-light.png",
+          resizeMode: "contain",
+          enableFullScreenImage_legacy: true,
+          dark: {
+            image: "./assets/splash/welcome-dark.png",
+            backgroundColor: "#000000",
+          },
         },
       },
     ],

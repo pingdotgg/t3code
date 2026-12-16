@@ -13,6 +13,7 @@ import {
   type AuthEnvironmentScope,
   mcpClientScopes,
 } from "./auth.ts";
+import { EXTENSION_RPC_SCOPES, isExtensionRpcMethod } from "./extension.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
@@ -59,11 +60,13 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.teamRelayAdmin]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayRotateKey]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayStartTruSphereSignIn]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayConnectTruSphere]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayCompleteTruSphereSignIn]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayCancelTruSphereSignIn]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayCompliance]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayChatAction]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayThreadShareAction]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayUpdateMyProfile]: AuthSettingsWriteScope,
   // Writing a guide runs a model on this environment's providers, which reading one does not.
   [WS_METHODS.pullRequestsGenerateReviewGuide]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsCreateFromThread]: AuthOrchestrationOperateScope,
@@ -95,7 +98,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.scheduledTasksUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsSetEnabled]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsAnswerOwnerGatewayOffer]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsAnswerFullAccessOffer]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsKillSwitch]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsEndWriteGrant]: AuthOrchestrationOperateScope,
   // Saving a credential a bot sends to a host is a settings-level write.
   [WS_METHODS.botsSecretRequestAnswer]: AuthSettingsWriteScope,
   [WS_METHODS.botsSecretRequestCancel]: AuthOrchestrationOperateScope,
@@ -119,6 +125,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botsRunProactiveNow]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,
+  [WS_METHODS.homeWidgetsDelete]: AuthOrchestrationOperateScope,
+  [WS_METHODS.homeWidgetsApplyEdits]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRunNow]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRotateWebhookToken]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
@@ -180,6 +188,10 @@ export function clientRpcRequiredScopes(
   // Checking a secret source resolves a caller-named reference and applies it to providers.
   if (method === WS_METHODS.serverCheckSecretSource) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
+  }
+  if (isExtensionRpcMethod(method)) {
+    const scope = EXTENSION_RPC_SCOPES[method];
+    return scope === AuthOrchestrationOperateScope ? [scope] : [];
   }
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)
     ? [CLIENT_GUARDED_RPC_SCOPES[method as ClientGuardedRpcTag]]

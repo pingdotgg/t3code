@@ -243,6 +243,7 @@ export class DeviceService extends Context.Service<
       context?: DeviceHost.DeviceOpenContext,
     ) => Effect.Effect<DeviceSession, DeviceError>;
     readonly close: (input: DeviceCloseInput) => Effect.Effect<void, DeviceError>;
+    readonly stopLocalHelpers: Effect.Effect<void>;
     readonly shutdown: (input: DeviceShutdownInput) => Effect.Effect<void, DeviceError>;
     readonly detail: (input: DeviceDetailInput) => Effect.Effect<DeviceDetail, DeviceError>;
     readonly action: (input: DeviceActionInput) => Effect.Effect<DeviceDetail, DeviceError>;
@@ -1511,6 +1512,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       list,
       open,
       close,
+      stopLocalHelpers: lifecycleLock.withPermit(
+        hosts.get(LOCAL_DEVICE_HOST_ID)?.stop ?? Effect.void,
+      ),
       shutdown,
       detail,
       action,

@@ -35,6 +35,13 @@ const state = vi.hoisted(() => ({
       value: undefined,
     }),
   ),
+  /** The Connect button's relay-trust try, before any Google sign-in. */
+  relayTrust: vi.fn(
+    async (_value: unknown): Promise<{ _tag: string; value?: unknown; cause?: unknown }> => ({
+      _tag: "Success",
+      value: { connected: false },
+    }),
+  ),
   update: vi.fn(),
 }));
 
@@ -52,6 +59,7 @@ vi.mock("../../state/teamRelay", () => ({
     complianceDirectory: () => "directory",
     rotateKey: { permissionAtom: () => Atom.make(true) },
     startTruSphereSignIn: { permissionAtom: () => Atom.make(true) },
+    connectTruSphere: {},
     completeTruSphereSignIn: {},
     cancelTruSphereSignIn: {},
     admin: { permissionAtom: () => Atom.make(true) },
@@ -78,12 +86,16 @@ vi.mock("./TeamRelayGoogleSignIn", () => ({
 vi.mock("../../localApi", () => ({
   ensureLocalApi: () => ({ shell: { openExternal: state.openExternal } }),
 }));
-vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.run }));
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: (_command: unknown, options?: { label?: string }) =>
+    options?.label === "connect TruSphere through Messaging" ? state.relayTrust : state.run,
+}));
 vi.mock("./SettingsScopeContext", async (importOriginal) => {
   return {
     ...(await importOriginal<object>()),
     useSettingsScope: () => ({
       environment: { environmentId, connection: { phase: "connected" } },
+      targets: [],
     }),
     useOptionalSettingsScope: () => null,
   };
@@ -142,6 +154,13 @@ const setup = (status: TeamRelayStatus, extra: Partial<typeof state> = {}) => {
   });
   state.run.mockReset();
   state.run.mockImplementation(async () => ({ _tag: "Success", value: undefined }));
+  state.relayTrust.mockReset();
+  state.relayTrust.mockImplementation(async () => ({
+    _tag: "Success",
+    value: { connected: false },
+  }));
+  state.openExternal.mockClear();
+  state.refreshStatus.mockClear();
 };
 
 describe("MessagingSettingsPanel", () => {
@@ -291,6 +310,147 @@ describe("MessagingSettingsPanel", () => {
       page.getByRole("alertdialog").getByRole("button", { name: "Replace key" }),
     );
     expect(state.run).toHaveBeenCalledWith({ environmentId, input: {} });
+  });
+
+  it("connects a signed-in server to TruSphere with Google when relay trust isn't available, and says why the last try failed", async () => {
+    setup(
+      {
+        ...connectedAs("member"),
+        truSphereBinding: {
+          state: "not-bound",
+          expiresAt: null,
+          lastFailure: { reason: "refused", status: 403, code: "KEV_ID_TOKEN_INVALID" },
+        },
+      },
+      { googleClientId: "", truSphereUrl: "https://trusphere.test" },
+    );
+    const start = "https://trusphere.test/api/v1/auth/relay/start?nonce=n&state=s&return=r";
+    state.run.mockImplementation(async () => ({ _tag: "Success", value: { url: start } }));
+    await using _ = await render(<MessagingSettingsPanel />);
+    const row = page.getByTestId("trusphere-connection");
+    await expect.element(row.getByText("Not connected")).toBeVisible();
+    await expect.element(row.getByText("KEV_ID_TOKEN_INVALID", { exact: false })).toBeVisible();
+    await userEvent.click(row.getByRole("button", { name: "Connect to TruSphere" }));
+    expect(state.relayTrust).toHaveBeenCalledWith({ environmentId, input: {} });
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        transport: expect.any(String),
+        clientSessionId: expect.any(String),
+        truSphereOnly: true,
+      },
+    });
+  });
+
+  it("connects through Messaging first, with no browser sign-in when the relay vouches", async () => {
+    setup(
+      {
+        ...connectedAs("member"),
+        truSphereBinding: { state: "expired", expiresAt: 1, lastFailure: null },
+      },
+      { googleClientId: "", truSphereUrl: "https://trusphere.test" },
+    );
+    state.relayTrust.mockImplementation(async () => ({
+      _tag: "Success",
+      value: { connected: true },
+    }));
+    await using _ = await render(<MessagingSettingsPanel />);
+    const row = page.getByTestId("trusphere-connection");
+    await userEvent.click(row.getByRole("button", { name: "Connect to TruSphere" }));
+    await vi.waitFor(() => expect(state.refreshStatus).toHaveBeenCalled());
+    expect(state.relayTrust).toHaveBeenCalledTimes(1);
+    expect(state.run).not.toHaveBeenCalled();
+    expect(state.openExternal).not.toHaveBeenCalled();
+  });
+
+  it("says why relay trust didn't connect, without opening a sign-in", async () => {
+    setup(
+      {
+        ...connectedAs("member"),
+        truSphereBinding: { state: "not-bound", expiresAt: null, lastFailure: null },
+      },
+      { googleClientId: "", truSphereUrl: "https://trusphere.test" },
+    );
+    const { TeamRelayError } = await import("@t3tools/contracts");
+    state.relayTrust.mockImplementation(async () => ({
+      _tag: "Failure",
+      cause: (await import("effect/Cause")).fail(
+        new TeamRelayError({
+          reason: "refused",
+          detail: "TruSphere refused the connection (RELAY_TRUST_NO_USER).",
+        }),
+      ),
+    }));
+    await using _ = await render(<MessagingSettingsPanel />);
+    const row = page.getByTestId("trusphere-connection");
+    await userEvent.click(row.getByRole("button", { name: "Connect to TruSphere" }));
+    await expect.element(row.getByText("RELAY_TRUST_NO_USER", { exact: false })).toBeVisible();
+    expect(state.run).not.toHaveBeenCalled();
+  });
+
+  it("names who refused the last relay-trust try, with its code", async () => {
+    const failing = (
+      lastFailure: NonNullable<TeamRelayStatus["truSphereBinding"]>["lastFailure"],
+    ) =>
+      setup(
+        {
+          ...connectedAs("member"),
+          truSphereBinding: { state: "not-bound", expiresAt: null, lastFailure },
+        },
+        { googleClientId: "", truSphereUrl: "https://trusphere.test" },
+      );
+    failing({ reason: "refused", status: 403, code: "ATTEST_GUEST", step: "relay" });
+    {
+      await using _ = await render(<MessagingSettingsPanel />);
+      await expect
+        .element(
+          page.getByText(
+            "The last try failed: Messaging wouldn't vouch for this server (ATTEST_GUEST).",
+          ),
+        )
+        .toBeVisible();
+    }
+    failing({ reason: "unreachable", step: "relay" });
+    {
+      await using _ = await render(<MessagingSettingsPanel />);
+      await expect
+        .element(page.getByText("The last try failed: Messaging couldn't be reached."))
+        .toBeVisible();
+    }
+    failing({ reason: "refused", status: 503, code: "RELAY_TRUST_DISABLED" });
+    {
+      await using _ = await render(<MessagingSettingsPanel />);
+      await expect
+        .element(
+          page.getByText("The last try failed: TruSphere refused it (RELAY_TRUST_DISABLED)."),
+        )
+        .toBeVisible();
+    }
+    failing({ reason: "no-trusphere-url" });
+    {
+      await using _ = await render(<MessagingSettingsPanel />);
+      await expect
+        .element(page.getByText("The last try failed: no TruSphere URL was set."))
+        .toBeVisible();
+    }
+  });
+
+  it("shows a TruSphere connection that works, with when it expires", async () => {
+    setup(
+      {
+        ...connectedAs("member"),
+        truSphereBinding: {
+          state: "bound",
+          expiresAt: Date.UTC(2030, 0, 15),
+          lastFailure: null,
+        },
+      },
+      { truSphereUrl: "https://trusphere.test" },
+    );
+    await using _ = await render(<MessagingSettingsPanel />);
+    const row = page.getByTestId("trusphere-connection");
+    await expect.element(row.getByText("Connected")).toBeVisible();
+    await expect.element(row.getByText("2030", { exact: false })).toBeVisible();
   });
 
   it("links a connected person to Messaging for people and org admin", async () => {

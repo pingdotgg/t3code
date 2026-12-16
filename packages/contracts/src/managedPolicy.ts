@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
-import { CliArgsString, isNonBlank, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { CliArgsString, EnvironmentId, isNonBlank, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceEnvironmentVariableName } from "./providerInstance.ts";
 import { isRuntimeModeAbove, RuntimeMode } from "./providerPolicy.ts";
 
@@ -134,6 +134,13 @@ export const ManagedPolicyDocument = Schema.Struct({
   /** Shown to users as "Managed by <organization>". */
   organization: TrimmedNonEmptyString,
   supportUrl: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Operator-assigned, single-user bot machine. Server only, never part of the public summary. */
+  privateBotEnvironment: Schema.optionalKey(
+    Schema.Struct({
+      environmentId: EnvironmentId,
+      ownerPersonId: TrimmedNonEmptyString,
+    }),
+  ),
   settings: Schema.optionalKey(Schema.Record(Schema.String, ManagedPolicySetting)),
   limits: Schema.optionalKey(ManagedPolicyLimits),
 });

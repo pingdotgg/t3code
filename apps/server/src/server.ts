@@ -16,7 +16,11 @@ import * as BotGateway from "./bots/BotGateway.ts";
 import * as BotSkills from "./bots/BotSkills.ts";
 import * as BotThreads from "./bots/BotThreads.ts";
 import * as BotWorkspace from "./bots/BotWorkspace.ts";
+import * as BotWriteWindows from "./bots/BotWriteWindows.ts";
 import * as KevBinding from "./bots/KevBinding.ts";
+import * as SignedHttpClient from "./signedHttp/SignedHttpClient.ts";
+import * as WorkUpdateToken from "./workUpdates/WorkUpdateToken.ts";
+import * as ServerExtensionHost from "./extensions/ServerExtensionHost.ts";
 import * as TruSphereGateway from "./bots/TruSphereGateway.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
@@ -28,12 +32,14 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts";
+import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -65,6 +71,9 @@ import * as ProcessLauncher from "./process/ProcessLauncher.ts";
 import * as SpawnWorker from "./process/SpawnWorker.ts";
 import * as NodePtyAdapter from "./terminal/NodePtyAdapter.ts";
 import * as PullRequestHttp from "./pullRequest/http.ts";
+import * as PreviewHttp from "./preview/http.ts";
+import * as ThreadBrowser from "./preview/ThreadBrowser.ts";
+import * as SpeechCleanupTagger from "./speech/cleanup/CleanupTagger.ts";
 import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
 import * as LocalSpeechSynthesis from "./speech/LocalSpeechSynthesis.ts";
 import * as MathSpeech from "./speech/MathSpeech.ts";
@@ -85,9 +94,11 @@ import * as TeamRelayBots from "./teamRelay/TeamRelayBots.ts";
 import * as SlackBots from "./slack/SlackBots.ts";
 import * as BotSafety from "./bots/BotSafety.ts";
 import * as BotSecretRequests from "./bots/BotSecretRequests.ts";
+import * as BotSecretUse from "./bots/BotSecretUse.ts";
 import * as BotBundles from "./bots/BotBundles.ts";
 import * as RoutineEventRouter from "./routineTriggers/RoutineEventRouter.ts";
 import * as TeamRelayChat from "./teamRelay/TeamRelayChat.ts";
+import * as TeamRelayPeople from "./teamRelay/TeamRelayPeople.ts";
 import * as TeamRelayHost from "./teamRelay/TeamRelayHost.ts";
 import * as TeamRelayThreadInvites from "./teamRelay/TeamRelayThreadInvites.ts";
 import * as TeamRelaySocket from "./teamRelay/TeamRelaySocket.ts";
@@ -109,6 +120,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as OpenCodeRuntime from "@t3tools/provider-opencode/server/OpenCodeRuntime";
 import * as OpenCodeServerLedger from "@t3tools/provider-opencode/server/OpenCodeServerLedger";
 import * as ProviderHostLive from "./provider/ProviderHostLive.ts";
+import * as ProviderAutoUpdate from "./provider/ProviderAutoUpdate.ts";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
@@ -158,6 +170,7 @@ import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as HomeWidgets from "./homeWidgets.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
@@ -255,6 +268,7 @@ import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import * as DesktopAppUpdate from "./desktopUpdate/DesktopAppUpdate.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
+import * as HistoryReads from "./diagnostics/HistoryReads.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
@@ -279,6 +293,8 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
 import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
+import { OrchestratorV2 } from "./orchestration-v2/Orchestrator.ts";
+import * as BackgroundCompactionService from "./orchestration-v2/BackgroundCompactionService.ts";
 import * as ThreadPullRequestService from "./orchestration-v2/ThreadPullRequestService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as RunFinalizationService from "./orchestration-v2/RunFinalizationService.ts";
@@ -701,11 +717,31 @@ const layerTaskFolders = TaskFolders.layer.pipe(
   Layer.provide(layerGitWorkflow),
 );
 
+// Turn identity and sign-in share the relay that holds this environment's account binding.
+const layerTeamRelay = TeamRelay.layer.pipe(Layer.provide(KevBinding.layerLive));
+
+const layerTruSphereCredential = KevBinding.layerSignedHttpCredential.pipe(
+  Layer.provide(KevBinding.layerLive),
+);
+
+// The build's extension, signing its remote calls with the same binding.
+const layerServerExtensionHost = ServerExtensionHost.layerLive(layerTruSphereCredential);
+
+// Work builds' update feed tokens, fetched from TruSphere with the same binding.
+const layerWorkUpdateTokenRoute = WorkUpdateToken.routeLayer.pipe(
+  Layer.provide(
+    WorkUpdateToken.layer.pipe(
+      Layer.provide(SignedHttpClient.layerLive.pipe(Layer.provide(layerTruSphereCredential))),
+    ),
+  ),
+);
+
 // One instance: orchestration reads bot policies and answer grants from it, BotService writes them.
 const layerBotThreads = BotThreads.layerWithProjections;
 const layerBotSkills = BotSkills.layer.pipe(Layer.provide(layerBotThreads));
 // Read where present: bots without a project get their own brain folder.
 const layerBotsRuntime = BotRuntime.layerBots.pipe(
+  Layer.provide(layerTeamRelay),
   Layer.provide(BotWorkspace.layer.pipe(Layer.provide(RuntimeLayer.layerProjectService))),
 );
 
@@ -713,6 +749,10 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(layerBotThreads),
   // Read where present: turn start and session preparation give bot turns their gateway.
   Layer.provide(BotGateway.layerLive),
+  // Read where present: turn start gives a bot owner's turns their saved secrets, the session
+  // their process environment, and every provider event passes its redaction.
+  Layer.provide(BotSecretUse.layer),
+  Layer.provide(layerTeamRelay),
   // Read where present: turn start loads a bot turn's accepted skills.
   Layer.provide(layerBotSkills),
   Layer.provide(
@@ -748,6 +788,14 @@ const layerThreadSettlementWorker = Layer.effectDiscard(
 
 const layerIdleCompactionWorker = Layer.effectDiscard(
   IdleCompactionService.make.pipe(Effect.flatMap((service) => service.start())),
+).pipe(Layer.provide(ProjectionStoreV2.layer));
+
+const layerBackgroundCompactionWorker = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const orchestrator = yield* OrchestratorV2;
+    const service = yield* BackgroundCompactionService.make;
+    yield* service.start(orchestrator.streamDomainEvents);
+  }),
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
 
 const layerThreadPullRequestWorker = Layer.effectDiscard(
@@ -854,6 +902,31 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ProviderInstallation.layer,
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      // A removed or disabled server won't start again to report recovery.
+      const changes = yield* settings.subscribeChanges;
+      let previous = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
+      yield* changes.pipe(
+        Stream.runForEach((current) => {
+          const before = previous;
+          previous = current;
+          return sessions.clearStartupFailures(({ name, definedBy, projectId }) => {
+            if (definedBy === "agent") return isAgentMcpServerOff(current, name);
+            if (before === undefined) return false;
+            const config = (value: typeof current) =>
+              projectId === null
+                ? value.mcpServers[name]
+                : value.projectSettingsOverrides[projectId]?.mcpServers?.[name];
+            return JSON.stringify(config(before)) !== JSON.stringify(config(current));
+          });
+        }),
+        Effect.forkScoped,
+      );
+    }),
+  ),
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),
   // One hub, which the feeders above and the workflow store inside the runtime publish to.
@@ -867,13 +940,13 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(SecretCheck.layer),
   Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
-  Layer.provideMerge(EnvironmentTheme.layer),
+  Layer.provideMerge(Layer.merge(EnvironmentTheme.layer, HomeWidgets.layer)),
   Layer.provideMerge(layerServerSettings),
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(layerGit),
   Layer.provideMerge(layerVcs),
   Layer.provideMerge(Layer.mergeAll(layerTerminal, layerPreview, layerDevice)),
-  Layer.provideMerge(layerPersistence),
+  Layer.provideMerge(HistoryReads.layer.pipe(Layer.provideMerge(layerPersistence))),
   Layer.provideMerge(Layer.mergeAll(Keybindings.layer, UsageLimitSources.layer)),
   Layer.provideMerge(ProviderRegistry.layer),
   Layer.provideMerge(
@@ -909,6 +982,8 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       ResetCreditCoordinator.layer,
       ProviderLatestVersions.layer,
       McpProviderSessions.layer,
+      // One store: the Claude adapter checks team bots' write windows per call, BotService opens them.
+      BotWriteWindows.layer,
     ),
   ),
   Layer.provideMerge(
@@ -973,6 +1048,19 @@ const layerCommandReadiness = HttpRouter.middleware(
   { global: true },
 );
 
+// Links to other environments, shared by clients (WebSocket) and agents (/mcp).
+// Provided with ManagedPolicy and TeamRelay so WebSocket and other non-MCP paths enforce
+// private-machine ownership on forwarded calls, thread streams, and client pairing.
+export const layerPeerLinks = Layer.mergeAll(
+  PeerForwarding.layer,
+  PeerThreadRelay.layer,
+  PeerClientPairing.layer,
+).pipe(
+  Layer.provide(Layer.merge(ManagedPolicy.layer, layerTeamRelay)),
+  Layer.provideMerge(PeerMcpClient.layer),
+  Layer.provideMerge(PeerLinks.layer),
+);
+
 const layerMakeRoutes = Layer.mergeAll(
   Layer.mergeAll(
     HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
@@ -982,6 +1070,7 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(CloudHttp.layer),
       Layer.provide(OrchestrationHttp.layer),
       Layer.provide(PullRequestHttp.layer),
+      Layer.provide(PreviewHttp.layer.pipe(Layer.provide(ThreadBrowser.layer))),
       Layer.provide(ProjectHttp.layer),
       Layer.provide(speechHttpApiLayer),
       Layer.provide(ServerHttp.layerServerEnvironmentHttpApi),
@@ -992,6 +1081,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
     ServerHttp.layerOtlpTracesProxyRoute,
     ServerHttp.layerDesktopReadinessProofRoute,
+    layerWorkUpdateTokenRoute,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
@@ -1017,6 +1107,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   McpHttpServer.layer.pipe(
+    Layer.provide(Layer.merge(ManagedPolicy.layer, layerTeamRelay)),
     Layer.provide(layerBotSkills),
     Layer.provide(BotThreads.layerWithProjections),
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
@@ -1039,6 +1130,8 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.effectDiscard(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
   ),
+  // Shares the WebSocket's ProviderMaintenanceRunner, so its updates queue behind manual ones.
+  ProviderAutoUpdate.layer,
 ).pipe(
   Layer.provide(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
@@ -1065,9 +1158,13 @@ const layerMakeRoutes = Layer.mergeAll(
     Layer.mergeAll(
       BotSafety.layer,
       BotSecretRequests.layer,
+      // bot_secrets lists them; the same instance as turn start's, by layer memoization.
+      BotSecretUse.layer,
       BotBundles.layer,
       // Reads the relay sign-in's email from the Team Relay layers below.
       TruSphereGateway.layerSweeping.pipe(Layer.provide(KevBinding.layerLive)),
+      // Connects to TruSphere with the relay vouching for this server's key, and renews it.
+      TeamRelay.layerRelayTrustRenewal,
     ).pipe(
       Layer.provideMerge(
         Layer.mergeAll(SlackBots.layerLive, RoutineEventRouter.layer, RoutineImportService.layer),
@@ -1076,12 +1173,17 @@ const layerMakeRoutes = Layer.mergeAll(
         TeamRelayBots.layer.pipe(
           Layer.provideMerge(
             TeamRelayThreadInvites.layer.pipe(
-              Layer.provideMerge(Layer.mergeAll(TeamRelayChat.layer, TeamRelayHost.layer)),
+              Layer.provideMerge(
+                Layer.mergeAll(
+                  TeamRelayPeople.layerLive.pipe(Layer.provideMerge(TeamRelayChat.layer)),
+                  TeamRelayHost.layer,
+                ),
+              ),
             ),
           ),
           Layer.provide(TeamRelaySocket.layer),
           // Sign-in also binds this server for Kev through TruSphere.
-          Layer.provideMerge(TeamRelay.layer.pipe(Layer.provide(KevBinding.layerLive))),
+          Layer.provideMerge(layerTeamRelay),
         ),
       ),
     ),
@@ -1089,23 +1191,27 @@ const layerMakeRoutes = Layer.mergeAll(
   // The same activity instance RunExecutionService reports to, by layer memoization.
   Layer.provide(
     ServerBrowser.layer.pipe(
-      Layer.provide(Layer.merge(DesktopBrowserChannel.layer, PreviewAgentActivity.layer)),
+      Layer.provide(
+        Layer.mergeAll(
+          DesktopBrowserChannel.layer,
+          PreviewAgentActivity.layer,
+          ProjectionStoreV2.layer,
+        ),
+      ),
     ),
   ),
   Layer.provide(PreviewBrowser.layer),
   // Links to other environments, shared by clients (WebSocket) and agents (/mcp).
-  Layer.provide(
-    Layer.mergeAll(PeerForwarding.layer, PeerThreadRelay.layer, PeerClientPairing.layer).pipe(
-      Layer.provideMerge(PeerMcpClient.layer),
-      Layer.provideMerge(PeerLinks.layer),
-    ),
-  ),
+  Layer.provide(layerPeerLinks),
   // Grouped because `.pipe` is only typed up to 20 steps.
   Layer.provide(
     SpeechSynthesisStreams.layer.pipe(
       Layer.provideMerge(
         Layer.mergeAll(
-          SpeechService.layer.pipe(Layer.provide(layerServerSettings)),
+          SpeechService.layer.pipe(
+            Layer.provide(layerServerSettings),
+            Layer.provide(SpeechCleanupTagger.layer),
+          ),
           SpeechAligner.layer.pipe(Layer.provideMerge(LocalSpeechSynthesis.layer)),
           MathSpeech.layer,
         ).pipe(Layer.provide(SpeechModelStore.layer)),
@@ -1117,8 +1223,8 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provideMerge(CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer))),
     ),
   ),
-  Layer.provide(layerServerSettings),
-  Layer.provide(PreviewAutomationBroker.layer),
+  Layer.provide(layerServerExtensionHost.pipe(Layer.provideMerge(layerServerSettings))),
+  Layer.provide(PreviewAutomationBroker.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
   Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),
   Layer.provide(ProviderMaintenanceRunner.layer),
   Layer.provide(layerCommandReadiness),
@@ -1182,13 +1288,28 @@ const layerMakeServer = Layer.unwrap(
           serviceManaged: launcher.managed,
           managedPolicy: yield* ManagedPolicy.loadedPolicy(yield* ManagedPolicy.ManagedPolicy),
         });
-        yield* ownership
-          .publish(state)
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Failed to persist server runtime state", { cause }),
-            ),
-          );
+        // A failed write must stay eligible for the next identical reachability check.
+        let published: typeof state | undefined;
+        const publish = Effect.fn("Server.publishRuntimeState")(
+          function* (next: typeof state) {
+            if (Equal.equals(published, next)) return;
+            yield* ownership.publish(next);
+            published = next;
+          },
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to persist server runtime state", { cause }),
+          ),
+        );
+        yield* publish(state);
+
+        // The CLI can read this machine's public address without creating a client session.
+        const reachability = yield* ConnectReachability.ConnectReachability;
+        yield* reachability.tunnelChanges.pipe(
+          Stream.runForEach((connectTunnel) =>
+            publish(connectTunnel ? { ...state, connectTunnel } : state),
+          ),
+          Effect.forkScoped,
+        );
       }),
     );
     const layerTailscaleServe = config.tailscaleServeEnabled
@@ -1458,11 +1579,12 @@ const layerMakeServer = Layer.unwrap(
       Layer.tap(() => Deferred.succeed(routesReady, undefined).pipe(Effect.orDie)),
     );
     const layerServerApplication = Layer.mergeAll(
+      // Discard unused forks before runtime shutdown closes the provider connections.
+      layerBackgroundCompactionWorker,
       layerRoutes,
       layerHttpListening,
       layerDesktopReadySignal,
       layerRuntimeState.pipe(Layer.provide(layerLauncher)),
-      layerTailscaleServe,
       layerCloudDesiredLinkReconcile,
       HeapSnapshot.layer,
     );
@@ -1470,6 +1592,8 @@ const layerMakeServer = Layer.unwrap(
     return layerServerApplication.pipe(
       Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
       Layer.provideMerge(layerRuntimeServices),
+      // Serve and session recovery can shut down together while the HTTP listener still owns its port.
+      Layer.merge(layerTailscaleServe),
       // One gateway for the sessions that route through it and the /mcp/up route that serves them.
       Layer.provideMerge(
         McpGateway.layer.pipe(

@@ -1,11 +1,12 @@
 import { CommandId, type RunId } from "@t3tools/contracts";
+import { causeErrorTag, errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
@@ -377,9 +378,11 @@ export const layerExecutor: Layer.Layer<
                   : { modelSelection: effect.request.modelSelection }),
               })
               .pipe(
-                Effect.tap(() =>
+                Effect.tap((outcome) =>
                   Effect.gen(function* () {
-                    if (effect.request.type !== "provider-turn.steer") return;
+                    if (outcome === "skipped" || effect.request.type !== "provider-turn.steer") {
+                      return;
+                    }
                     const messageId = effect.request.messageId;
                     const projection = yield* threads.getThreadRecords(
                       effect.threadId,
@@ -400,33 +403,54 @@ export const layerExecutor: Layer.Layer<
                   Effect.gen(function* () {
                     if (
                       !isProviderTurnControlError(error) ||
-                      (!error.turnCompleted && !error.steerDeclined) ||
+                      (!error.turnCompleted && !error.turnEnded && !error.steerDeclined) ||
                       effect.request.type !== "provider-turn.steer"
                     ) {
                       return yield* error;
                     }
+                    const messageId = effect.request.messageId;
+                    const delegatedSteerStillPending = (
+                      proj: ProjectionStore.ProjectionRecords<"messages" | "runs">,
+                    ) => {
+                      const msg = proj.messages.find((item) => item.id === messageId);
+                      const ownership = msg?.delegatedCompletion;
+                      if (msg === undefined || ownership === undefined) return false;
+                      const hostRun = proj.runs.find((item) => item.id === msg.runId);
+                      const cohort = proj.runs.find(
+                        (item) => item.id === ownership.parentRunId,
+                      )?.delegatedCompletion;
+                      return (
+                        hostRun !== undefined &&
+                        hostRun.userMessageId !== msg.id &&
+                        cohort?.disposition === "open" &&
+                        cohort.delivery?.messageId === msg.id &&
+                        cohort.delivery.generation === ownership.generation &&
+                        cohort.delivery.taskIds.length > 0
+                      );
+                    };
                     const projection = yield* threads.getThreadRecords(
                       effect.threadId,
                       ["messages", "runs"],
-                      { messageIds: [effect.request.messageId] },
+                      { messageIds: [messageId] },
                     );
-                    const messageId = effect.request.messageId;
                     const message = projection.messages.find((item) => item.id === messageId);
                     const run = projection.runs.find((item) => item.id === message?.runId);
                     if (message === undefined || run === undefined) return yield* error;
-                    // Notifications must be queued messages.
-                    const queued =
-                      message.delegatedCompletion !== undefined ||
-                      message.notification !== undefined ||
-                      error.steerDeclined === true;
-                    // Reuse message ids and receipts so retries cannot duplicate messages or follow-ups.
+                    if (message.delegatedCompletion === undefined) {
+                      if (!error.turnCompleted && !error.steerDeclined) return yield* error;
+                    } else if (!delegatedSteerStillPending(projection)) {
+                      // Already promoted by continuation or disposed by Stop; do not retry and block the lane.
+                      return;
+                    }
+                    // A turn can complete while Stop is in flight. Keep the source run so the
+                    // orchestrator checks its Stop marker instead of treating this as a new send.
                     yield* threads
                       .dispatch({
                         type: "message.dispatch",
                         commandId: CommandId.make(`command:steer-follow-up:${effect.id}`),
                         threadId: effect.threadId,
                         messageId: message.id,
-                        ...(error.steerDeclined ? { steerFollowUpOfRunId: run.id } : {}),
+                        steerFollowUpOfRunId: run.id,
                         ...(effect.request.steerFollowUpAfterRunOrdinal !== undefined
                           ? {
                               steerFollowUpAfterRunOrdinal:
@@ -441,9 +465,7 @@ export const layerExecutor: Layer.Layer<
                           : message.delegatedCompletion === undefined
                             ? {}
                             : { modelSelection: run.modelSelection }),
-                        dispatchMode: {
-                          type: queued ? "queue_after_active" : "start_immediately",
-                        },
+                        dispatchMode: { type: "queue_after_active" },
                         createdBy: message.createdBy,
                         creationSource: message.creationSource,
                         ...(message.delegatedCompletion === undefined
@@ -475,6 +497,20 @@ export const layerExecutor: Layer.Layer<
                                 instanceId: disabledError.instanceId,
                               },
                             ),
+                          OrchestratorDispatchError: (dispatchError) =>
+                            message.delegatedCompletion === undefined
+                              ? Effect.fail(dispatchError)
+                              : threads
+                                  .getThreadRecords(effect.threadId, ["messages", "runs"], {
+                                    messageIds: [messageId],
+                                  })
+                                  .pipe(
+                                    Effect.flatMap((refreshed) =>
+                                      delegatedSteerStillPending(refreshed)
+                                        ? Effect.fail(dispatchError)
+                                        : Effect.void,
+                                    ),
+                                  ),
                         }),
                       );
                   }),
@@ -813,13 +849,18 @@ const retryWhileLocked = <A>(settlement: Effect.Effect<A, EffectOutbox.EffectOut
     Effect.retry(settlement, { schedule: lockRetrySchedule, while: isLockTimeout }),
   );
 
-type ClaimFilter = Omit<Parameters<EffectOutbox.EffectOutboxV2Shape["claimNext"]>[0], "workerId">;
+type RunOnceOptions = Omit<
+  Parameters<EffectOutbox.EffectOutboxV2Shape["claimNext"]>[0],
+  "workerId"
+> & {
+  readonly onTitleClaimed?: Effect.Effect<unknown>;
+};
 
 export interface OrchestrationEffectWorkerV2Shape {
   readonly awaitWork: Effect.Effect<void>;
-  readonly runOnce: (input?: {
-    readonly maxRunningTitleGenerations?: number;
-  }) => Effect.Effect<boolean, OrchestrationEffectWorkerError>;
+  readonly runOnce: (
+    input?: Omit<RunOnceOptions, "excludeRestartContinuations">,
+  ) => Effect.Effect<boolean, OrchestrationEffectWorkerError>;
   readonly runRecoveryOnce: Effect.Effect<boolean, OrchestrationEffectWorkerError>;
   readonly nextClaimableAt: (input?: {
     readonly maxRunningTitleGenerations?: number;
@@ -945,7 +986,7 @@ export const layerWithOptions = (
 
       // The worker probes for work repeatedly, including when the outbox is empty.
       const runOnce = Effect.fnUntraced(
-        function* (filter: ClaimFilter = {}) {
+        function* ({ onTitleClaimed, ...filter }: RunOnceOptions = {}) {
           const claimExit = yield* Effect.exit(outbox.claimNext({ workerId, ...filter }));
           yield* increment(orchestrationEffectClaimsTotal, {
             result: Exit.isFailure(claimExit)
@@ -982,6 +1023,9 @@ export const layerWithOptions = (
               yield* outbox.clearCancellation(effect.id);
               return true;
             }
+            if (effect.request.type === "thread-title.generate" && onTitleClaimed) {
+              yield* onTitleClaimed;
+            }
             return false;
           }).pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
           if (cancelledBeforeExecution) return true;
@@ -1012,13 +1056,26 @@ export const layerWithOptions = (
 
           const error = Cause.pretty(exit.cause);
           const nonRetryable = isNonRetryableProviderTurnControlFailure(effect.request.type, error);
-          yield* Effect.logWarning("Orchestration effect execution failed", {
-            effectId: effect.id,
-            effectType: effect.request.type,
-            attemptCount: effect.attemptCount,
-            nonRetryable,
-            error,
-          });
+          if (effect.request.type !== "provider-runtime.continue") {
+            yield* Effect.logWarning("Orchestration effect execution failed", {
+              effectId: effect.id,
+              effectType: effect.request.type,
+              attemptCount: effect.attemptCount,
+              nonRetryable,
+              error,
+            });
+          } else if (!Cause.hasInterruptsOnly(exit.cause)) {
+            const failure = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+            yield* Effect.logWarning("orchestration-v2.restart-continuation.failed", {
+              effectId: effect.id,
+              threadId: effect.threadId,
+              sourceRunId: effect.request.sourceRunId,
+              errorTag:
+                failure?.cause == null ? causeErrorTag(exit.cause) : errorTag(failure.cause),
+              attemptCount: effect.attemptCount,
+              willRetry: effect.attemptCount < maxAttempts,
+            });
+          }
           const updated = nonRetryable
             ? yield* outbox
                 .succeed({ effectId: effect.id, workerId })
@@ -1046,7 +1103,7 @@ export const layerWithOptions = (
           }
           return true;
         },
-        (effect, _filter?: ClaimFilter) =>
+        (effect, _options?: RunOnceOptions) =>
           effect.pipe(
             Effect.mapError((cause) =>
               isOrchestrationEffectWorkerError(cause)
@@ -1111,21 +1168,28 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
       const livenessPollIntervalMs = Number.isFinite(requestedLivenessPollIntervalMs)
         ? Math.max(1, Math.floor(requestedLivenessPollIntervalMs))
         : DEFAULT_EFFECT_WORKER_LIVENESS_POLL_INTERVAL_MS;
-      // Title generation can run for minutes; leave at least one worker free for turn work.
-      const claimLimits = concurrency > 1 ? { maxRunningTitleGenerations: concurrency - 1 } : {};
+      // The outbox caps running titles by row, so they can release their slots before they finish.
+      const claimLimits =
+        concurrency > 1 ? { maxRunningTitleGenerations: concurrency - 1 } : undefined;
       // Notifications wake promptly; availableAt persists retry timing, and liveness polling recovers missed wakeups.
       const runWorker = Effect.gen(function* () {
         while (true) {
-          const attempt = yield* worker.runOnce(claimLimits).pipe(
-            Effect.map((worked) => (worked ? ("worked" as const) : ("idle" as const))),
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Orchestration effect worker failed", cause).pipe(
-                Effect.as("failed" as const),
+          const slot = yield* Deferred.make<"worked" | "idle" | "failed">();
+          yield* worker
+            .runOnce(
+              claimLimits && { ...claimLimits, onTitleClaimed: Deferred.succeed(slot, "worked") },
+            )
+            .pipe(
+              Effect.map((worked) => (worked ? ("worked" as const) : ("idle" as const))),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Orchestration effect worker failed", cause).pipe(
+                  Effect.as("failed" as const),
+                ),
               ),
-            ),
-            Effect.forkIn(scope),
-          );
-          const outcome = yield* Fiber.join(attempt).pipe(
+              Deferred.into(slot),
+              Effect.forkIn(scope),
+            );
+          const outcome = yield* Deferred.await(slot).pipe(
             Effect.timeoutOption(EFFECT_WORKER_SLOT_WAIT),
             Effect.map(Option.getOrElse(() => "worked" as const)),
           );

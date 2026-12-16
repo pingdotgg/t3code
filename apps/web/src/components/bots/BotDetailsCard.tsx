@@ -23,7 +23,6 @@ import {
   ChevronRightIcon,
   Clock3Icon,
   CloudIcon,
-  CpuIcon,
   ExternalLinkIcon,
   FolderIcon,
   GitForkIcon,
@@ -65,6 +64,7 @@ import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Switch } from "../ui/switch";
 import { useBotApprovalPolicyCopy } from "./BotCapabilitySummary";
+import { BotDetailsModelPicker } from "./BotDetailsModelPicker";
 import { BotAvatar, type BotDrawerSection, type BotSpriteState } from "./botPresentation";
 
 /**
@@ -236,7 +236,7 @@ export function BotDetailsCard({
     <aside
       {...detailsArea}
       data-thread-details-panel="inline"
-      className="absolute top-3 right-3 z-20 w-[min(var(--thread-details-panel-width),calc(100%-1.5rem))] max-h-[calc(100%-1.5rem)]"
+      className="order-first mx-3 mt-3 min-h-0 max-h-[35%] shrink-0 @[46rem]/bot-pane:order-last @[46rem]/bot-pane:mb-3 @[46rem]/bot-pane:ml-0 @[46rem]/bot-pane:w-(--thread-details-panel-width) @[46rem]/bot-pane:max-h-none"
     >
       <div
         data-thread-details-card
@@ -271,21 +271,14 @@ export function BotDetailsCard({
                   />
                 </div>
 
-                <ThreadDetailsControl
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => onOpenSection("settings")}
-                >
-                  <CpuIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-                  <span
-                    className={cn(
-                      "min-w-0 flex-1 truncate font-mono text-xs",
-                      THREAD_DETAILS_PANEL_LABEL_CLASS,
-                    )}
-                  >
-                    {bot.modelSelection.model}
-                  </span>
-                </ThreadDetailsControl>
+                <BotDetailsModelPicker
+                  environmentId={environmentId}
+                  bot={bot}
+                  activeThreadRef={activeThreadRef}
+                  activeThreadModelSelection={activeThreadShell?.modelSelection ?? null}
+                  canOperate={canOperate}
+                  onError={setToggleError}
+                />
 
                 {brainPath !== null ? (
                   <SharedTooltipTrigger

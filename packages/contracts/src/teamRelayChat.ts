@@ -1,12 +1,14 @@
 import * as Schema from "effect/Schema";
 
 import { ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { BotWriteWindowChoice } from "./bots.ts";
 import {
   TeamRelayChannelKind,
   TeamRelayShareSubjectType,
   TeamRelayOrgRole,
   TeamRelayThreadShareLevel,
 } from "./teamRelay.ts";
+import { TeamRelayPersonStatus } from "./teamRelayPeople.ts";
 
 /**
  * Team Relay chat (Labs): channels, DMs and shared T3 threads, read and written by this server
@@ -81,6 +83,60 @@ export const TeamRelayChatSendState = Schema.Literals([
   "delivered",
 ]);
 export type TeamRelayChatSendState = typeof TeamRelayChatSendState.Type;
+
+/**
+ * Where a forwarded message came from, as much as the destination may know: a DM never names its
+ * people, and a channel is named only when everyone in the destination could already read it.
+ */
+export const TeamRelayForwardSource = Schema.Union([
+  Schema.TaggedStruct("dm", {}),
+  Schema.TaggedStruct("channel", { name: Schema.String }),
+  Schema.TaggedStruct("other", {}),
+]);
+export type TeamRelayForwardSource = typeof TeamRelayForwardSource.Type;
+
+/**
+ * A forwarded message's snapshot of the original, taken when it was forwarded (tag
+ * `["t3_forward", json]`). The forwarder signs the copy; `origin` lets a viewer who can read the
+ * original's conversation find it without telling anyone else which conversation that is.
+ */
+export const TeamRelayForward = Schema.Struct({
+  id: EventId,
+  author: Pubkey,
+  createdAt: Schema.Number,
+  content: Schema.String,
+  source: TeamRelayForwardSource,
+  /** sha256 of `${groupId}\n${id}` for the original's conversation. */
+  origin: Sha256,
+  /** Files of the original that couldn't be shared to the destination and aren't attached. */
+  omittedAttachments: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+});
+export type TeamRelayForward = typeof TeamRelayForward.Type;
+
+export const TEAM_RELAY_FORWARD_TAG = "t3_forward";
+
+/**
+ * A forward's text ends with a quote of the original, so clients that don't know forwards still
+ * show it. The quote's lines start with "> ", so the real header is the last one after a blank line.
+ */
+export const TEAM_RELAY_FORWARD_HEADER = "↪ Forwarded from ";
+
+/** The forwarder's own comment: a forward's text without its trailing quote. */
+export const teamRelayForwardComment = (content: string): string => {
+  if (
+    content.startsWith(TEAM_RELAY_FORWARD_HEADER) &&
+    !content.includes(`\n\n${TEAM_RELAY_FORWARD_HEADER}`)
+  )
+    return "";
+  const at = content.lastIndexOf(`\n\n${TEAM_RELAY_FORWARD_HEADER}`);
+  return at === -1 ? content : content.slice(0, at).trimEnd();
+};
+
+/** Puts an edited comment back in front of the forward's quote. */
+export const teamRelayForwardWithComment = (content: string, comment: string): string => {
+  const quote = content.slice(teamRelayForwardComment(content).length).trimStart();
+  return comment.trim() === "" ? quote : `${comment.trimEnd()}\n\n${quote}`;
+};
 
 /**
  * An invitation to join a shared T3 thread, posted as a chat message in a channel or DM. Nobody
@@ -165,10 +221,29 @@ export const TeamRelayChatMessage = Schema.Struct({
   ),
   /**
    * A bot asking Yes/No: answering sends `answer_approval` to `groupId`, the bot thread. Only
-   * the asker's keys (`askers`) can answer; the bot's host checks that itself.
+   * the asker's keys (`askers`) can answer; the bot's host checks that itself. `writeWindows`, for
+   * a team bot's operator only, are the windows a Yes may open for their further writes.
    */
   approval: Schema.optionalKey(
-    Schema.Struct({ groupId: GroupId, requestId: Schema.String, askers: Schema.Array(Pubkey) }),
+    Schema.Struct({
+      groupId: GroupId,
+      requestId: Schema.String,
+      askers: Schema.Array(Pubkey),
+      writeWindows: Schema.optionalKey(Schema.Array(BotWriteWindowChoice)),
+    }),
+  ),
+  /**
+   * A bot saying an operator's write window opened (`expiresAt`, seconds) or ended (`ended`).
+   * Its `holders` may end it early by sending `answer_approval` with `endWriteWindow` to `groupId`.
+   */
+  writeWindow: Schema.optionalKey(
+    Schema.Struct({
+      groupId: GroupId,
+      grantId: Schema.String,
+      holders: Schema.Array(Pubkey),
+      expiresAt: Schema.optionalKey(Schema.Number),
+      ended: Schema.optionalKey(Schema.Boolean),
+    }),
   ),
   /** A thread reply (NIP-10): the thread's first message, and the message it answers if not that. */
   rootId: Schema.optionalKey(EventId),
@@ -184,6 +259,8 @@ export const TeamRelayChatMessage = Schema.Struct({
   pinned: Schema.optionalKey(Schema.Boolean),
   /** The `op` tag of the event, so a client matches its own pending send. */
   clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
+  /** A forward: `content` is the forwarder's comment followed by a quote of `forwarded`. */
+  forwarded: Schema.optionalKey(TeamRelayForward),
   /** An invitation to a shared T3 thread; `content` holds a plain-text summary of it. */
   threadInvite: Schema.optionalKey(TeamRelayThreadInvite),
 });
@@ -227,6 +304,22 @@ export const TeamRelayThreadActivityEntry = Schema.Struct({
   activity: TeamRelayThreadActivity,
 });
 export type TeamRelayThreadActivityEntry = typeof TeamRelayThreadActivityEntry.Type;
+
+/** A person's presence. Only `online`, `away` and `dnd` travel; `offline` is their absence. */
+export const TeamRelayPresenceStatus = Schema.Literals(["online", "away", "dnd", "offline"]);
+export type TeamRelayPresenceStatus = typeof TeamRelayPresenceStatus.Type;
+
+/** How far someone else has read a channel (kind 31013), as their receipt said it. */
+export const TeamRelayReadReceipt = Schema.Struct({
+  /** The key that sent it; clients map it to the person with `sameAs`. */
+  pubkey: Pubkey,
+  eventId: EventId,
+  /** The read message's `createdAt`: everything at or before it counts as read. */
+  at: Schema.Number,
+  /** When they read it: the receipt's own `created_at`. */
+  readAt: Schema.Number,
+});
+export type TeamRelayReadReceipt = typeof TeamRelayReadReceipt.Type;
 
 export const TeamRelayChatPerson = Schema.Struct({
   pubkey: Pubkey,
@@ -305,6 +398,8 @@ export const TeamRelayChatHistory = Schema.Struct({
   nextCursor: Schema.optionalKey(TeamRelayChatCursor),
   /** A `fetchAround` page: the cursor for newer messages, when there are any. */
   newerCursor: Schema.optionalKey(TeamRelayChatCursor),
+  /** Other people's read receipts in a group conversation; absent with receipts off. */
+  receipts: Schema.optionalKey(Schema.Array(TeamRelayReadReceipt)),
 });
 export type TeamRelayChatHistory = typeof TeamRelayChatHistory.Type;
 
@@ -346,6 +441,28 @@ export const TeamRelayChatEvent = Schema.Union([
   }),
   /** Channels, members or grants changed: refetch the overview. */
   Schema.TaggedStruct("overviewChanged", {}),
+  /**
+   * A key's presence, sent to every subscription (current statuses first, on subscribe). It
+   * lapses `expiresIn` seconds after arrival unless renewed; `offline` ends it at once.
+   */
+  Schema.TaggedStruct("presence", {
+    pubkey: Pubkey,
+    status: TeamRelayPresenceStatus,
+    expiresIn: Schema.Number,
+  }),
+  /** Someone is typing in the conversation on screen, for `expiresIn` seconds after arrival. */
+  Schema.TaggedStruct("typing", { key: Schema.String, pubkey: Pubkey, expiresIn: Schema.Number }),
+  /** Someone read further in the conversation on screen; sent only with receipts on. */
+  Schema.TaggedStruct("receipt", { key: Schema.String, receipt: TeamRelayReadReceipt }),
+  /**
+   * A key's custom status from the relay (current ones first, on subscribe); `null` cleared it.
+   * `at` is when it was set, so the newest across a person's keys wins over a TruSphere card's.
+   */
+  Schema.TaggedStruct("status", {
+    pubkey: Pubkey,
+    status: Schema.NullOr(TeamRelayPersonStatus),
+    at: Schema.Number,
+  }),
 ]);
 export type TeamRelayChatEvent = typeof TeamRelayChatEvent.Type;
 
@@ -429,6 +546,17 @@ export const TeamRelayChatAction = Schema.Union([
     mentions: Schema.optionalKey(Schema.Array(Pubkey)),
     clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
   }),
+  /**
+   * Copies a message this person can read into a conversation they can post in, as a new message
+   * they sign. Files are shared to the destination again, or left out and counted.
+   */
+  Schema.TaggedStruct("forward", {
+    sourceGroupId: GroupId,
+    eventId: EventId,
+    groupId: GroupId,
+    comment: Schema.optionalKey(Schema.String),
+    clientOperationId: Schema.optionalKey(TeamRelayClientOperationId),
+  }),
   Schema.TaggedStruct("edit", {
     groupId: GroupId,
     eventId: EventId,
@@ -468,6 +596,10 @@ export const TeamRelayChatAction = Schema.Union([
     text: Schema.optionalKey(Schema.String),
     requestId: Schema.optionalKey(Schema.String),
     decision: Schema.optionalKey(Schema.Literals(["accept", "decline"])),
+    /** With an accepted `answer_approval` on a team bot: how long the operator's writes skip asking. */
+    writeWindow: Schema.optionalKey(BotWriteWindowChoice),
+    /** With `answer_approval` on a bot thread: ends this write window now. */
+    endWriteWindow: Schema.optionalKey(Schema.String),
   }),
   /** NIP-25 reaction. To take it back, `delete` the reaction's event (`myEventId`). */
   Schema.TaggedStruct("react", {
@@ -533,6 +665,10 @@ export const TeamRelayChatAction = Schema.Union([
   }),
   /** Asks the owner's host to end this person's own share of a shared thread. */
   Schema.TaggedStruct("leaveThread", { groupId: GroupId }),
+  /** The person used a client just now (at most once a minute): keeps their presence online. */
+  Schema.TaggedStruct("reportActivity", {}),
+  /** The person is typing in a channel, DM or shared thread (never a confidential DM). */
+  Schema.TaggedStruct("typing", { groupId: GroupId }),
 ]);
 export type TeamRelayChatAction = typeof TeamRelayChatAction.Type;
 
@@ -597,6 +733,12 @@ export const TeamRelayThreadSharing = Schema.Struct({
   invites: Schema.optionalKey(Schema.Array(TeamRelayThreadInviteSummary)),
 });
 export type TeamRelayThreadSharing = typeof TeamRelayThreadSharing.Type;
+
+/** The org's people this person can name, by relay person id (`teamrelay.sharetargets`). */
+export const TeamRelayPeopleCandidates = Schema.Struct({
+  people: Schema.Array(Schema.Struct({ id: Schema.String, displayName: Schema.String })),
+});
+export type TeamRelayPeopleCandidates = typeof TeamRelayPeopleCandidates.Type;
 
 export const TeamRelayThreadShareAction = Schema.Union([
   Schema.TaggedStruct("share", {

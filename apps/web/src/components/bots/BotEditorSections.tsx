@@ -1,6 +1,6 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { AbilityAccessLevel } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import type { AbilityAccessLevel, Bot, EnvironmentId } from "@t3tools/contracts";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import {
   type LucideIcon,
   WrenchIcon,
@@ -10,10 +10,13 @@ import {
   BrainIcon,
   ChevronRightIcon,
   FolderIcon,
+  UsersIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
+import { useEnvironmentQuery } from "../../state/query";
+import { teamRelayEnvironment } from "../../state/teamRelay";
 import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -23,10 +26,14 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
+import { BotAccessModeToggle, BotFullAccessNote } from "./BotAccessMode";
+import { BotFullAccessOffer } from "./BotFullAccessOffer";
 import {
   BOT_ABILITY_LEVELS,
   BOT_ABILITY_PRESETS,
+  allowForAccessMode,
   applyBotAbilityLevels,
+  botAccessMode,
   botPresetLevels,
   canViewBotAdvanced,
   type BotAbilityPreset,
@@ -37,6 +44,9 @@ import {
 } from "./botAbilities.logic";
 import { summarizeBotCapabilities } from "./botGuardrails.logic";
 import { BotGatewayAbilities } from "./BotGatewayAbilities";
+import { BotAccessList } from "./BotAccessList";
+import { BotWriteGrants } from "./BotWriteWindows";
+import { BotOwnerGateway } from "./BotOwnerGateway";
 import {
   BotApprovalPolicySelect,
   BotCapabilityList,
@@ -44,6 +54,7 @@ import {
 } from "./BotCapabilitySummary";
 import {
   EMPTY_GATEWAY,
+  ownerGatewayDraft,
   withGlobs,
   type BotDraft,
   type BotGatewayDraft,
@@ -114,6 +125,13 @@ function ControlRow({
   );
 }
 
+interface OwnerGatewayProps {
+  readonly ownerGatewayServers: ReadonlyArray<string>;
+  readonly environmentId: EnvironmentId;
+  /** The bot as the server reports it now; undefined while creating one. */
+  readonly savedBot: Bot | undefined;
+}
+
 interface SectionProps {
   readonly draft: BotDraft;
   readonly set: (patch: Partial<BotDraft>) => void;
@@ -164,7 +182,11 @@ function Abilities({
   set,
   canOperate,
   tools,
-}: SectionProps & { readonly tools: ReturnType<typeof botToolState> }) {
+  ownerGateway,
+}: SectionProps & {
+  readonly tools: ReturnType<typeof botToolState>;
+  readonly ownerGateway: OwnerGatewayProps;
+}) {
   const gt = useGT();
   const { allowLines, denyLines, activeMcpServers } = tools;
   const abilityCopy = (ability: BotAbilityId) => {
@@ -201,6 +223,7 @@ function Abilities({
   const [gatewayPending, setGatewayPending] = useState<
     Readonly<Record<string, AbilityAccessLevel>>
   >({});
+  const fullAccess = botAccessMode(allowLines) === "full";
   const applyPreset = (preset: BotAbilityPreset) =>
     set({
       allow: applyBotAbilityLevels(allowLines, botPresetLevels(preset), draft.workspaceMode).join(
@@ -215,6 +238,20 @@ function Abilities({
       description={gt`Choose which files, websites and other bots it can work with.`}
     >
       <FieldRow>
+        {ownerGateway.savedBot === undefined ? null : (
+          <BotFullAccessOffer
+            environmentId={ownerGateway.environmentId}
+            bot={ownerGateway.savedBot}
+            canOperate={canOperate}
+            // The server now stores the answer; the draft follows it, so a later save keeps it.
+            onAnswered={(answered) =>
+              set({
+                allow: answered.toolPolicy.allow.join("\n"),
+                ...ownerGatewayDraft(answered.toolPolicy.ownerGateway),
+              })
+            }
+          />
+        )}
         <BotCapabilityList
           summary={capabilitySummary}
           mcpServers={activeMcpServers}
@@ -222,38 +259,61 @@ function Abilities({
         />
       </FieldRow>
       <ControlRow
-        title={<T>Start from</T>}
-        description={<T>Sets the abilities below; you can still change each one.</T>}
+        title={<T>Access</T>}
+        description={
+          <T>
+            New bots get full access. Narrow it to what this bot needs; deny lines in Advanced still
+            apply.
+          </T>
+        }
         control={
-          <ToggleGroup
-            className="max-w-full flex-wrap *:flex-auto"
-            aria-label={gt`Ability preset`}
+          <BotAccessModeToggle
+            allow={allowLines}
             disabled={!canOperate}
-            value={[]}
-            onValueChange={(next) => {
-              const preset = BOT_ABILITY_PRESETS.find((candidate) => candidate === next[0]);
-              if (preset !== undefined) applyPreset(preset);
-            }}
-          >
-            {BOT_ABILITY_PRESETS.map((preset) => (
-              <ToggleGroupItem key={preset} value={preset}>
-                {preset === "assistant" ? (
-                  <T>Assistant</T>
-                ) : preset === "coding" ? (
-                  <T>Coding</T>
-                ) : preset === "triage" ? (
-                  <T>Triage</T>
-                ) : preset === "research" ? (
-                  <T>Research</T>
-                ) : (
-                  <T>Chat only</T>
-                )}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
+            onChange={(mode) => set({ allow: allowForAccessMode(mode, allowLines).join("\n") })}
+          />
         }
       />
-      {BOT_ABILITIES.map((ability) => {
+      {fullAccess ? (
+        <FieldRow>
+          <BotFullAccessNote />
+        </FieldRow>
+      ) : null}
+      {fullAccess ? null : (
+        <ControlRow
+          title={<T>Start from</T>}
+          description={<T>Sets the abilities below; you can still change each one.</T>}
+          control={
+            <ToggleGroup
+              className="max-w-full flex-wrap *:flex-auto"
+              aria-label={gt`Ability preset`}
+              disabled={!canOperate}
+              value={[]}
+              onValueChange={(next) => {
+                const preset = BOT_ABILITY_PRESETS.find((candidate) => candidate === next[0]);
+                if (preset !== undefined) applyPreset(preset);
+              }}
+            >
+              {BOT_ABILITY_PRESETS.map((preset) => (
+                <ToggleGroupItem key={preset} value={preset}>
+                  {preset === "assistant" ? (
+                    <T>Assistant</T>
+                  ) : preset === "coding" ? (
+                    <T>Coding</T>
+                  ) : preset === "triage" ? (
+                    <T>Triage</T>
+                  ) : preset === "research" ? (
+                    <T>Research</T>
+                  ) : (
+                    <T>Chat only</T>
+                  )}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          }
+        />
+      )}
+      {(fullAccess ? [] : BOT_ABILITIES).map((ability) => {
         const copy = abilityCopy(ability);
         return (
           <ControlRow
@@ -305,6 +365,54 @@ function Abilities({
         onChange={(abilityId, access) =>
           setGatewayPending((current) => ({ ...current, [abilityId]: access }))
         }
+      />
+      <BotOwnerGateway
+        environmentId={ownerGateway.environmentId}
+        savedBot={ownerGateway.savedBot}
+        draft={draft}
+        set={set}
+        canOperate={canOperate}
+        gatewayServers={ownerGateway.ownerGatewayServers}
+      />
+    </Section>
+  );
+}
+
+function Access({
+  environmentId,
+  savedBot,
+  ...props
+}: SectionProps & { readonly environmentId: EnvironmentId; readonly savedBot: Bot | undefined }) {
+  const gt = useGT();
+  const messages = useMessages();
+  const listed = props.draft.access.mode === "listed";
+  const candidates = useEnvironmentQuery(
+    listed ? teamRelayEnvironment.peopleCandidates({ environmentId, input: {} }) : null,
+    messages,
+  );
+  const count = props.draft.access.people.length;
+  return (
+    <Section
+      icon={UsersIcon}
+      title={gt`Who can use it`}
+      description={
+        listed
+          ? gt`Only you and ${plural(
+              { count },
+              { one: part`${{ count }} listed person`, other: part`${{ count }} listed people` },
+            )}`
+          : gt`Everyone in the org`
+      }
+    >
+      <BotAccessList
+        candidates={candidates.data?.people ?? null}
+        candidatesFailed={candidates.error !== null}
+        openWindows={
+          savedBot?.kind === "team" ? (
+            <BotWriteGrants environmentId={environmentId} botId={savedBot.id} />
+          ) : null
+        }
+        {...props}
       />
     </Section>
   );
@@ -581,7 +689,7 @@ function Advanced({
           htmlFor="bot-mcp"
           hint={
             localMcpAllowed
-              ? gt`Servers not listed here are not attached`
+              ? gt`Attached as well as your MCP gateway, with only the tools allowed above`
               : gt`Team bots can't use local MCP servers unless an org admin allows it.`
           }
         >
@@ -747,14 +855,24 @@ export function BotEditorSections({
   tools,
   initial,
   configuredMcpNames,
+  ownerGatewayServers,
+  environmentId,
+  savedBot,
   ...props
-}: SectionProps & WorkspaceProps & AdvancedProps) {
+}: SectionProps & WorkspaceProps & AdvancedProps & OwnerGatewayProps) {
   const workspaceProfile = useClientSettings((clientSettings) => clientSettings.workspaceProfile);
   const showAdvanced = canViewBotAdvanced(workspaceProfile);
 
   return (
     <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/70">
-      <Abilities {...props} tools={tools} />
+      <Abilities
+        {...props}
+        tools={tools}
+        ownerGateway={{ ownerGatewayServers, environmentId, savedBot }}
+      />
+      {props.draft.kind === "team" ? (
+        <Access {...props} environmentId={environmentId} savedBot={savedBot} />
+      ) : null}
       <Wake {...props} />
       <Safety {...props} />
       <Workspace {...props} projects={projects} selectedProject={selectedProject} />

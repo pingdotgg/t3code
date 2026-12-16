@@ -14,6 +14,14 @@ export function configuredHostedAppUrl(): string {
   return import.meta.env.VITE_HOSTED_APP_URL?.trim() || DEFAULT_HOSTED_APP_URL;
 }
 
+/**
+ * The hosted app this fork's build names, or null. TruHub has no hosted app of its own, so links
+ * it hands out go to the server or the desktop app rather than upstream's app.t3.codes.
+ */
+export function forkHostedAppUrl(): string | null {
+  return import.meta.env.VITE_HOSTED_APP_URL?.trim() || null;
+}
+
 function configuredBackendUrl(): string {
   return import.meta.env.VITE_HTTP_URL?.trim() || import.meta.env.VITE_WS_URL?.trim() || "";
 }

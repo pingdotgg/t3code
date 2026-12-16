@@ -1,10 +1,12 @@
-import type {
-  AbilityAccessLevel,
-  AbilityCategory,
-  BotAbilitiesState,
-  BotKind,
-  GatewayAbilityView,
-  WorkspaceProfile,
+import {
+  type AbilityAccessLevel,
+  type AbilityCategory,
+  type BotAbilitiesState,
+  BOT_FULL_ACCESS_GLOB,
+  BOT_SHARED_ALLOW_GLOBS,
+  type BotKind,
+  type GatewayAbilityView,
+  type WorkspaceProfile,
 } from "@t3tools/contracts";
 
 import { botToolAllowed } from "./botGuardrails.logic";
@@ -83,6 +85,55 @@ export function botAbilityLevel(
   return allowed("act") ? "act" : allowed("read") ? "read" : "off";
 }
 
+/** How much of full access a bot keeps: all of it, a narrow preset, or a list of its own. */
+export type BotAccessMode = "full" | "files" | "filesShell" | "custom";
+export const BOT_ACCESS_MODES: ReadonlyArray<BotAccessMode> = [
+  "full",
+  "files",
+  "filesShell",
+  "custom",
+];
+
+const FILES_GLOBS = [...READ_GLOBS, ...EDIT_GLOBS];
+const MODE_GLOBS: Partial<Record<BotAccessMode, ReadonlyArray<string>>> = {
+  files: FILES_GLOBS,
+  filesShell: [...FILES_GLOBS, "Bash"],
+};
+
+const sameGlobs = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
+  new Set(left).size === new Set(right).size && left.every((glob) => right.includes(glob));
+
+export function botAccessMode(allow: ReadonlyArray<string>): BotAccessMode {
+  if (allow.includes(BOT_FULL_ACCESS_GLOB)) return "full";
+  if (sameGlobs(allow, MODE_GLOBS.files!)) return "files";
+  if (sameGlobs(allow, MODE_GLOBS.filesShell!)) return "filesShell";
+  return "custom";
+}
+
+/**
+ * Full access spelled out as the abilities this editor shows, every one at its fullest, so turning
+ * one down narrows the bot instead of leaving the wildcard to allow it anyway.
+ */
+const withoutFullAccess = (allow: ReadonlyArray<string>): ReadonlyArray<string> =>
+  allow.includes(BOT_FULL_ACCESS_GLOB)
+    ? [
+        ...new Set([
+          ...allow.filter((glob) => glob !== BOT_FULL_ACCESS_GLOB),
+          ...BOT_SHARED_ALLOW_GLOBS,
+          "Bash",
+        ]),
+      ]
+    : allow;
+
+/** The allow list for a mode; custom starts from the current list, full access spelled out. */
+export function allowForAccessMode(
+  mode: BotAccessMode,
+  allow: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  if (mode === "full") return [BOT_FULL_ACCESS_GLOB];
+  return MODE_GLOBS[mode] ?? withoutFullAccess(allow);
+}
+
 /** Replaces one ability's globs in the allow list and keeps every other line as written. */
 export function setBotAbilityLevel(
   allow: ReadonlyArray<string>,
@@ -91,22 +142,10 @@ export function setBotAbilityLevel(
   workspace: BotAbilityWorkspace,
 ): ReadonlyArray<string> {
   const owned = ALL_GLOBS[ability];
-  const kept = allow.filter((glob) => !owned.has(glob));
+  const kept = withoutFullAccess(allow).filter((glob) => !owned.has(glob));
   const existing = new Set(kept);
   return [...kept, ...globsFor(ability, level, workspace).filter((glob) => !existing.has(glob))];
 }
-
-/** Every ability at its fullest: the permissive default for a new bot. */
-export const DEFAULT_BOT_ALLOW_GLOBS: ReadonlyArray<string> = [
-  "Read",
-  "Write",
-  "Edit",
-  "Glob",
-  "Grep",
-  ...BROWSER_GLOBS,
-  ...BOT_OPS_GLOBS.filter((glob) => !BOT_ROUTINES_GLOBS.some((routine) => routine === glob)),
-  ...BOT_ROUTINES_GLOBS,
-];
 
 export type BotGlobIssue =
   | { readonly kind: "invalid"; readonly line: number; readonly glob: string }

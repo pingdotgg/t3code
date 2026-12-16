@@ -1,26 +1,36 @@
-// TruCode ships a Chief of Staff bot that builds the rest of the fleet. It is created once, when
-// bots are on and a Claude instance exists; the marker row keeps a deleted Chief of Staff deleted.
-import { DEFAULT_MODEL_BY_PROVIDER, ProviderDriverKind } from "@t3tools/contracts";
+// TruHub ships a Chief of Staff bot that builds the rest of the fleet. It is created once, when
+// bots are on and a Claude provider is ready and authenticated; the marker row keeps a deleted
+// Chief of Staff deleted.
+import {
+  DEFAULT_BOT_ALLOW_GLOBS,
+  DEFAULT_MODEL_BY_PROVIDER,
+  isProviderAvailable,
+  ProviderDriverKind,
+  type ServerProvider,
+} from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Schedule from "effect/Schedule";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 
-import { DEFAULT_BOT_ALLOW_TOOLS } from "../mcp/toolkits/botFleet/handlers.ts";
-import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as BotService from "./BotService.ts";
 import * as BotSkills from "./BotSkills.ts";
 import { SETUP_QUESTIONS } from "./BotWorkspace.ts";
 
 const CHIEF_OF_STAFF_KEY = "chief-of-staff";
+const CHIEF_OF_STAFF_NAME = "Chief of Staff";
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
+const RECHECK_INTERVAL = Duration.minutes(1);
 
-class NoClaudeInstanceYet extends Schema.TaggedError<NoClaudeInstanceYet>()(
-  "NoClaudeInstanceYet",
-  {},
-) {}
+class AlreadySeeded extends Schema.TaggedError<AlreadySeeded>()("AlreadySeeded", {}) {}
 
 const CHIEF_OF_STAFF_INSTRUCTIONS = `You are the owner's Chief of Staff. You run their fleet of proactive bots.
 
@@ -50,61 +60,140 @@ const CREATE_BOT_SKILL = {
   files: [],
 };
 
+const isReadyAuthenticatedClaude = (provider: ServerProvider): boolean =>
+  provider.enabled &&
+  provider.installed &&
+  isProviderAvailable(provider) &&
+  provider.driver === CLAUDE_DRIVER &&
+  provider.status === "ready" &&
+  provider.auth.status === "authenticated";
+
 const pickClaudeModel = Effect.fn("ForkDefaultBots.pickClaudeModel")(function* () {
   const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
-  const instances = (yield* (yield* ProviderInstanceRegistry.ProviderInstanceRegistry)
-    .listInstances).filter((instance) => instance.enabled && instance.driverKind === CLAUDE_DRIVER);
+  const providers = (yield* (yield* ProviderRegistry.ProviderRegistry).getProviders).filter(
+    isReadyAuthenticatedClaude,
+  );
   const preferred = settings.defaultModelSelection;
   if (
     preferred !== undefined &&
     preferred !== null &&
-    instances.some((instance) => instance.instanceId === preferred.instanceId)
+    providers.some((provider) => provider.instanceId === preferred.instanceId)
   ) {
     return preferred;
   }
-  const [instance] = instances;
+  const [provider] = providers;
   const model = DEFAULT_MODEL_BY_PROVIDER[CLAUDE_DRIVER];
-  if (instance === undefined || model === undefined) {
-    return yield* new NoClaudeInstanceYet();
+  if (provider === undefined || model === undefined) {
+    return undefined;
   }
-  return { instanceId: instance.instanceId, model };
+  return { instanceId: provider.instanceId, model };
+});
+
+// Helper query shares ForkDefaultBots.seedChiefOfStaff's span rather than emitting a per-query span.
+const isSeeded = Effect.fnUntraced(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly key: string }>`
+    SELECT key FROM fork_seeded_default
+    WHERE key = ${CHIEF_OF_STAFF_KEY}
+    LIMIT 1
+  `.pipe(NodeSqliteClient.readOnly);
+  return rows.length > 0;
 });
 
 const seedChiefOfStaffOnce = Effect.fn("ForkDefaultBots.seedChiefOfStaff")(function* () {
-  const sql = yield* SqlClient.SqlClient;
+  if (yield* isSeeded()) return "done" as const;
+
   const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
-  if (!settings.botsEnabled) return;
-  const seeded = yield* sql`SELECT key FROM fork_seeded_default WHERE key = ${CHIEF_OF_STAFF_KEY}`;
-  if (seeded.length > 0) return;
+  if (!settings.botsEnabled) return "waiting" as const;
 
   const modelSelection = yield* pickClaudeModel();
-  const { bot } = yield* (yield* BotService.BotService).upsert({
-    name: "Chief of Staff",
-    kind: "personal",
-    avatar: "nova",
-    instructions: CHIEF_OF_STAFF_INSTRUCTIONS,
-    modelSelection,
-    runtimeMode: "full-access",
-    toolPolicy: { mcpServers: [], allow: [...DEFAULT_BOT_ALLOW_TOOLS], deny: [] },
-    wake: { mentions: true, directMessages: true, routines: true },
-    enabled: true,
-  });
-  const now = DateTime.formatIso(yield* DateTime.now);
-  yield* sql`
-    INSERT INTO fork_seeded_default (key, seeded_at) VALUES (${CHIEF_OF_STAFF_KEY}, ${now})
-    ON CONFLICT (key) DO NOTHING
-  `;
-  yield* (yield* BotSkills.BotSkills).save({ botId: bot.id, ...CREATE_BOT_SKILL });
+  if (modelSelection === undefined) return "waiting" as const;
+
+  const sql = yield* SqlClient.SqlClient;
+  const skills = yield* BotSkills.BotSkills;
+  const bots = yield* BotService.BotService;
+
+  return yield* bots
+    .upsert(
+      {
+        name: CHIEF_OF_STAFF_NAME,
+        kind: "personal",
+        avatar: "nova",
+        instructions: CHIEF_OF_STAFF_INSTRUCTIONS,
+        modelSelection,
+        runtimeMode: "full-access",
+        toolPolicy: { mcpServers: [], allow: [...DEFAULT_BOT_ALLOW_GLOBS], deny: [] },
+        wake: { mentions: true, directMessages: true, routines: true },
+        enabled: true,
+      },
+      {
+        beforeCreateCommit: Effect.fn("ForkDefaultBots.beforeCreateCommit")(function* (botId) {
+          const now = DateTime.formatIso(yield* DateTime.now);
+          const inserted = yield* sql<{ readonly key: string }>`
+            INSERT INTO fork_seeded_default (key, seeded_at)
+            VALUES (${CHIEF_OF_STAFF_KEY}, ${now})
+            ON CONFLICT (key) DO NOTHING
+            RETURNING key
+          `;
+          if (inserted.length === 0) {
+            return yield* new AlreadySeeded();
+          }
+          yield* skills.save({ botId, ...CREATE_BOT_SKILL });
+        }),
+      },
+    )
+    .pipe(
+      Effect.as("done" as const),
+      Effect.catchTags({
+        AlreadySeeded: () => Effect.succeed("done" as const),
+        BotError: (error) =>
+          error.reason === "disabled-in-settings"
+            ? Effect.succeed("waiting" as const)
+            : Effect.fail(error),
+      }),
+    );
 });
 
-/** Runs beside boot: providers may still be loading, so a missing Claude instance retries. */
-export const seedChiefOfStaff = seedChiefOfStaffOnce().pipe(
-  Effect.retry({
-    while: Schema.is(NoClaudeInstanceYet),
-    schedule: Schedule.spaced("1 minute"),
-    times: 30,
+/** Runs beside boot: waits until Claude is ready and authenticated, then seeds atomically once. */
+export const seedChiefOfStaff = Effect.scoped(
+  Effect.gen(function* () {
+    const providers = yield* ProviderRegistry.ProviderRegistry;
+    const settings = yield* ServerSettings.ServerSettingsService;
+
+    const initial = yield* isSeeded().pipe(Effect.option);
+    if (Option.isSome(initial) && initial.value) return;
+
+    const wake = yield* Queue.sliding<void>(1);
+    const signal = Queue.offer(wake, undefined).pipe(Effect.asVoid);
+
+    const settingsChanges = yield* settings.subscribeChanges;
+    yield* Stream.runForEach(settingsChanges, () => signal).pipe(
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* Stream.runForEach(providers.streamChanges, () => signal).pipe(
+      Effect.forkScoped({ startImmediately: true }),
+    );
+
+    while (true) {
+      const outcome = yield* seedChiefOfStaffOnce().pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("seeding the Chief of Staff bot failed", { cause }).pipe(
+                Effect.as("retry" as const),
+              ),
+        ),
+      );
+      if (outcome === "done") return;
+      yield* Queue.take(wake).pipe(
+        Effect.timeoutOrElse({ duration: RECHECK_INTERVAL, orElse: () => Effect.void }),
+      );
+    }
   }),
+).pipe(
   Effect.catchCause((cause) =>
-    Effect.logWarning("seeding the Chief of Staff bot failed", { cause }),
+    Cause.hasInterruptsOnly(cause)
+      ? Effect.interrupt
+      : Effect.logWarning("seeding the Chief of Staff bot failed", { cause }),
   ),
 );

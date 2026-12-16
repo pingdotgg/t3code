@@ -143,11 +143,14 @@ const SCAN_LIMIT_MESSAGE = msg(
 export function WelcomePage({
   environmentId,
   onDone,
+  onCancel,
   reviewProjects = false,
   setupInstanceId,
 }: {
   readonly environmentId: EnvironmentId;
   readonly onDone: (projectRef?: ScopedProjectRef) => void | Promise<void>;
+  // Leaves without importing or finishing setup, such as back to Settings.
+  readonly onCancel?: (() => void) | undefined;
   readonly reviewProjects?: boolean;
   // An agent to start setting up on arrival, such as from a chat banner's Set up button.
   readonly setupInstanceId?: ProviderInstanceId | undefined;
@@ -299,6 +302,19 @@ export function WelcomePage({
     projectImport.setSelectedKeys(new Set(selected.map((candidate) => candidate.key)));
     void projectImport.runImport(selected);
   };
+  const cancelable = onCancel !== undefined;
+  const cancel = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+    if (isImporting || holdPageRef.current) return;
+    onCancel?.();
+  });
+  // On window so popups and the sign-in terminal, which handle Escape on document, go first.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for Escape anywhere on the page, including with nothing focused
+  useEffect(() => {
+    if (!cancelable) return;
+    window.addEventListener("keydown", cancel);
+    return () => window.removeEventListener("keydown", cancel);
+  }, [cancelable]);
 
   return (
     <SidebarInset
@@ -347,6 +363,11 @@ export function WelcomePage({
                 </span>
               )}
               <div className="flex items-center gap-3">
+                {onCancel === undefined ? null : (
+                  <InlineButton tone="muted" disabled={isImporting} onClick={onCancel}>
+                    <T context="verb, leaves without importing">Back</T>
+                  </InlineButton>
+                )}
                 {agentReady ? null : (
                   <InlineButton tone="muted" disabled={isImporting} onClick={start}>
                     <T>Start without an agent</T>
@@ -432,7 +453,7 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
           T3 Code collects pseudonymous product usage data to improve the app. To opt out, see the{" "}
           <a
             className="underline decoration-current/40 underline-offset-2 hover:text-muted-foreground"
-            href={PRIVACY_POLICY_URL}
+            href={PRIVACY_POLICY_URL ?? undefined}
             target="_blank"
             rel="noreferrer noopener"
           >
@@ -447,7 +468,7 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
             See the{" "}
             <a
               className="underline decoration-current/40 underline-offset-2 hover:text-muted-foreground"
-              href={PRIVACY_POLICY_URL}
+              href={PRIVACY_POLICY_URL ?? undefined}
               target="_blank"
               rel="noreferrer noopener"
             >
@@ -1211,25 +1232,29 @@ function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId
         <CollapsiblePanel>
           <div className="flex items-center gap-8 pt-2 pb-3 pl-8">
             <ol className="min-w-0 flex-1 space-y-5">
-              <PhoneStep step={1}>
-                <p className="text-sm text-foreground">
-                  <T>Scan with your phone to get the app.</T>
-                </p>
-              </PhoneStep>
-              <PhoneStep step={2}>
+              {MOBILE_APP_URL ? (
+                <PhoneStep step={1}>
+                  <p className="text-sm text-foreground">
+                    <T>Scan with your phone to get the app.</T>
+                  </p>
+                </PhoneStep>
+              ) : null}
+              <PhoneStep step={MOBILE_APP_URL ? 2 : 1}>
                 <PhoneConnectLink environmentId={environmentId} />
               </PhoneStep>
             </ol>
             {/* One code for both stores: the link opens the store that matches the phone. */}
-            <div className="shrink-0 rounded-lg bg-white p-1.5">
-              <QRCodeSvg
-                value={MOBILE_APP_URL}
-                size={124}
-                level="M"
-                marginSize={2}
-                title={gt`T3 Code app for iPhone and Android`}
-              />
-            </div>
+            {MOBILE_APP_URL ? (
+              <div className="shrink-0 rounded-lg bg-white p-1.5">
+                <QRCodeSvg
+                  value={MOBILE_APP_URL}
+                  size={124}
+                  level="M"
+                  marginSize={2}
+                  title={gt`T3 Code app for iPhone and Android`}
+                />
+              </div>
+            ) : null}
           </div>
         </CollapsiblePanel>
       </Collapsible>

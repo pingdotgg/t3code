@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import {
+  BotId,
   ForwardCompatibleArray,
   IsoDateTime,
   ProjectId,
@@ -14,8 +15,7 @@ import { ModelSelection } from "./modelSelection.ts";
 import { OrchestrationV2ThreadLaunchWorkspaceStrategy } from "./orchestrationV2.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 
-export const BotId = TrimmedNonEmptyString.pipe(Schema.brand("BotId"));
-export type BotId = typeof BotId.Type;
+export { BotId };
 
 export const BotKind = Schema.Literals(["personal", "team"]);
 export type BotKind = typeof BotKind.Type;
@@ -66,14 +66,88 @@ const ToolGlob = TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
 });
 
 /**
+ * How a Personal bot uses its owner's MCP gateway (Settings → MCP servers): `inherit` attaches every
+ * enabled server, later ones too, minus `exclude`. They act with the owner's credentials, so only
+ * owner-started turns and routines get them unless `shareWithOthers`. Deny globs still win.
+ */
+export const BotOwnerGateway = Schema.Struct({
+  inherit: Schema.Boolean,
+  exclude: Schema.Array(TrimmedNonEmptyString),
+  shareWithOthers: Schema.Boolean,
+  /** The owner turned down the one-time offer to turn `inherit` on for a bot made before it. */
+  offerDismissed: Schema.optionalKey(Schema.Boolean),
+});
+export type BotOwnerGateway = typeof BotOwnerGateway.Type;
+
+/** What a new bot gets: the gateway, for the owner's own turns and routines. */
+export const DEFAULT_BOT_OWNER_GATEWAY: BotOwnerGateway = {
+  inherit: true,
+  exclude: [],
+  shareWithOthers: false,
+};
+
+/**
+ * A bot made before the setting existed stores no `ownerGateway`. It keeps what it had: only its
+ * own `mcpServers`. Its owner is offered `DEFAULT_BOT_OWNER_GATEWAY` once (`Bot.ownerGatewayOffer`).
+ */
+export const LEGACY_BOT_OWNER_GATEWAY: BotOwnerGateway = {
+  inherit: false,
+  exclude: [],
+  shareWithOthers: false,
+};
+
+/**
+ * The allow glob that means full access: every tool a normal thread has, in turns its owner
+ * started and its routines. Anyone else's turn gets the policy's other allow globs, or
+ * `BOT_SHARED_ALLOW_GLOBS` when there are none. Deny globs, the hard nos and the tools no bot may
+ * call still apply.
+ */
+export const BOT_FULL_ACCESS_GLOB = "*";
+
+/** What a new bot may use: full access, which its owner is encouraged to narrow. */
+export const DEFAULT_BOT_ALLOW_GLOBS: ReadonlyArray<string> = [BOT_FULL_ACCESS_GLOB];
+
+/**
+ * What a new bot got before full access became the default, and what a full-access bot gives a
+ * turn its owner didn't start: files, its browser, its routines and its helper bots, but no shell.
+ */
+export const BOT_SHARED_ALLOW_GLOBS: ReadonlyArray<string> = [
+  "Read",
+  "Write",
+  "Edit",
+  "Glob",
+  "Grep",
+  "mcp__t3-code__preview_*",
+  "mcp__t3-code__orchestrator_capabilities",
+  "mcp__t3-code__delegate_task",
+  "mcp__t3-code__task_status",
+  "mcp__t3-code__task_cancel",
+  "mcp__t3-code__t3_bot_list",
+  "mcp__t3-code__t3_bot_create",
+  "mcp__t3-code__t3_bot_message",
+  "mcp__t3-code__bot_routines",
+];
+
+/**
+ * How a bot stands with the full-access default: made with it (`not-offered`), or its owner's
+ * answer to the one-time offer. Left out only on bots made before it, which are offered it once.
+ */
+export const BotFullAccessOffer = Schema.Literals(["not-offered", "accepted", "dismissed"]);
+export type BotFullAccessOffer = typeof BotFullAccessOffer.Type;
+
+/**
  * What a bot's turns may use. A tool runs only when an `allow` glob matches it and no `deny` glob
- * does, so a new tool is denied until a glob allows it. MCP servers outside `mcpServers` are not
- * attached at all.
+ * does; `BOT_FULL_ACCESS_GLOB` matches every tool. MCP servers outside `mcpServers`, and outside
+ * the owner's gateway when `ownerGateway` inherits it, are not attached at all.
  */
 export const BotToolPolicy = Schema.Struct({
   mcpServers: Schema.Array(TrimmedNonEmptyString),
   allow: Schema.Array(ToolGlob),
   deny: Schema.Array(ToolGlob),
+  /** Left out only on bots made before it existed, which means `LEGACY_BOT_OWNER_GATEWAY`. */
+  ownerGateway: Schema.optionalKey(BotOwnerGateway),
+  /** Stamped by the server; a save that leaves it out keeps the stored value. */
+  fullAccessOffer: Schema.optionalKey(BotFullAccessOffer),
 });
 export type BotToolPolicy = typeof BotToolPolicy.Type;
 
@@ -92,6 +166,11 @@ export const BotAsker = Schema.Struct({
   /** Set by Team Relay only after verifying the DM sender against the host's identity. */
   verifiedOwnerDm: Schema.optionalKey(Schema.Literal(true)),
   /**
+   * Set by the channel adapter when the upstream identity service reports guest (`true`) vs
+   * internal org-member (`false`) status. Omitted when unavailable.
+   */
+  guest: Schema.optionalKey(Schema.Boolean),
+  /**
    * Set by the server on a bot-channel asker only: the sending bot is a personal bot of the same
    * owner, and the turn it sent from was started by the owner, directly or through such bots.
    * Never read from message text.
@@ -99,6 +178,11 @@ export const BotAsker = Schema.Struct({
   ownerRooted: Schema.optionalKey(Schema.Literal(true)),
   /** Set by the server on a turn a routine or proactive check started rather than the owner. */
   automated: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * Set by the server only, when a team bot's access list names this verified asker as an
+   * operator, or they are the bot's owner over Team Relay. Never read from a channel's input.
+   */
+  operator: Schema.optionalKey(Schema.Literal(true)),
   email: Schema.optionalKey(TrimmedNonEmptyString),
   displayName: TrimmedNonEmptyString,
 });
@@ -151,6 +235,82 @@ export type BotGatewayInput = typeof BotGatewayInput.Type;
 
 const BOT_INSTRUCTIONS_MAX_LENGTH = 20_000;
 
+/** `user` gets the rules for anyone but the owner; `operator` gets the owner's, per turn. */
+export const BotAccessLevel = Schema.Literals(["user", "operator"]);
+export type BotAccessLevel = typeof BotAccessLevel.Type;
+
+export const BotAccessPerson = Schema.Struct({
+  /** Their Team Relay person id, as Messaging contacts give it. */
+  personId: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  displayName: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  level: BotAccessLevel,
+});
+export type BotAccessPerson = typeof BotAccessPerson.Type;
+
+export const BOT_ACCESS_MAX_PEOPLE = 100;
+
+/**
+ * How long an operator's answer lets their further writes on a team bot run without asking.
+ * `once` covers only the write asked about; `end-of-day` ends at midnight on the bot's host.
+ */
+export const BOT_WRITE_WINDOW_CHOICES = ["once", "15m", "1h", "4h", "end-of-day"] as const;
+export const BotWriteWindowChoice = Schema.Literals(BOT_WRITE_WINDOW_CHOICES);
+export type BotWriteWindowChoice = typeof BotWriteWindowChoice.Type;
+
+/** The longest window a team bot's owner lets operators open; `once` offers no window at all. */
+export const BotMaxWriteWindow = BotWriteWindowChoice;
+export type BotMaxWriteWindow = typeof BotMaxWriteWindow.Type;
+export const DEFAULT_BOT_MAX_WRITE_WINDOW: BotMaxWriteWindow = "4h";
+
+/**
+ * Who a team bot serves. `everyone` is any org member; `listed` is only `people`, and the owner.
+ * Everyone but the owner is asked before each write; `maxWriteWindow` caps how long an operator's
+ * answer may cover their further writes (left out means `DEFAULT_BOT_MAX_WRITE_WINDOW`).
+ */
+export const BotAccess = Schema.Struct({
+  mode: Schema.Literals(["everyone", "listed"]),
+  people: Schema.Array(BotAccessPerson).check(Schema.isMaxLength(BOT_ACCESS_MAX_PEOPLE)),
+  maxWriteWindow: Schema.optionalKey(BotMaxWriteWindow),
+});
+export type BotAccess = typeof BotAccess.Type;
+
+export const DEFAULT_BOT_ACCESS: BotAccess = {
+  mode: "everyone",
+  people: [],
+};
+
+/** An open write window: one operator's writes on one bot run without asking until `expiresAt`. */
+export const BotWriteGrant = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  botId: BotId,
+  personId: TrimmedNonEmptyString,
+  displayName: TrimmedNonEmptyString,
+  choice: BotWriteWindowChoice,
+  grantedAt: IsoDateTime,
+  expiresAt: IsoDateTime,
+});
+export type BotWriteGrant = typeof BotWriteGrant.Type;
+
+export const BotWriteGrantsInput = Schema.Struct({ botId: BotId });
+export type BotWriteGrantsInput = typeof BotWriteGrantsInput.Type;
+
+export const BotWriteGrantsResult = Schema.Struct({
+  grants: Schema.Array(BotWriteGrant),
+});
+export type BotWriteGrantsResult = typeof BotWriteGrantsResult.Type;
+
+export const BotEndWriteGrantInput = Schema.Struct({
+  botId: BotId,
+  grantId: TrimmedNonEmptyString,
+});
+export type BotEndWriteGrantInput = typeof BotEndWriteGrantInput.Type;
+
+export const BOT_FALLBACK_MODEL_SELECTIONS_MAX = 8;
+export const BotFallbackModelSelections = Schema.Array(ModelSelection).check(
+  Schema.isMaxLength(BOT_FALLBACK_MODEL_SELECTIONS_MAX),
+);
+export type BotFallbackModelSelections = typeof BotFallbackModelSelections.Type;
+
 export const Bot = Schema.Struct({
   id: BotId,
   name: TrimmedNonEmptyString,
@@ -164,11 +324,29 @@ export const Bot = Schema.Struct({
   /** Bumped whenever the instructions or tool policy change. */
   rulesRev: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
   modelSelection: ModelSelection,
+  /**
+   * Ordered providers to fail over to when the current one hits a limit. Left out means every
+   * other enabled provider instance, in settings order, on its default model.
+   */
+  fallbackModelSelections: Schema.optionalKey(BotFallbackModelSelections),
   runtimeMode: RuntimeMode,
   projectId: ProjectId,
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   toolPolicy: BotToolPolicy,
   gateway: Schema.optionalKey(BotGateway),
+  /** Team bots only; left out means `DEFAULT_BOT_ACCESS`. */
+  access: Schema.optionalKey(BotAccess),
+  /**
+   * Set by the server for a Personal bot made before `toolPolicy.ownerGateway` existed: its owner
+   * may turn the gateway on, or turn the offer down, once (`bots.answerOwnerGatewayOffer`).
+   */
+  ownerGatewayOffer: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Set by the server for a bot made before full access became the default, whose owner hasn't
+   * answered: they may give it full access, or turn the offer down, once
+   * (`bots.answerFullAccessOffer`).
+   */
+  fullAccessOffer: Schema.optionalKey(Schema.Boolean),
   wake: BotWake,
   enabled: Schema.Boolean,
   /** Most recent T3 Code conversation thread with this bot, if one exists. */
@@ -199,6 +377,8 @@ export const BotUpsertInput = Schema.Struct({
   avatarCharacter: Schema.optionalKey(Schema.NullOr(BotAvatarCharacter)),
   instructions: Bot.fields.instructions,
   modelSelection: ModelSelection,
+  /** Null restores the automatic fallback order. Omission preserves the stored list. */
+  fallbackModelSelections: Schema.optionalKey(Schema.NullOr(BotFallbackModelSelections)),
   /** The mode bot turns run in, still capped by the managed policy and the provider's supported modes. */
   runtimeMode: RuntimeMode,
   /** Omit to automatically provision this bot's dedicated brain folder under T3's managed bots root. */
@@ -207,6 +387,8 @@ export const BotUpsertInput = Schema.Struct({
   toolPolicy: BotToolPolicy,
   /** Null removes the gateway and its stored secret; left out keeps the stored one. */
   gateway: Schema.optionalKey(Schema.NullOr(BotGatewayInput)),
+  /** Team bots only. Left out keeps the stored access. */
+  access: Schema.optionalKey(BotAccess),
   wake: BotWake,
   enabled: Schema.Boolean,
 });
@@ -214,6 +396,20 @@ export type BotUpsertInput = typeof BotUpsertInput.Type;
 
 export const BotSetEnabledInput = Schema.Struct({ id: BotId, enabled: Schema.Boolean });
 export type BotSetEnabledInput = typeof BotSetEnabledInput.Type;
+
+/** The owner's answer to `Bot.ownerGatewayOffer`; either one ends the offer for that bot. */
+export const BotAnswerOwnerGatewayOfferInput = Schema.Struct({
+  id: BotId,
+  accept: Schema.Boolean,
+});
+export type BotAnswerOwnerGatewayOfferInput = typeof BotAnswerOwnerGatewayOfferInput.Type;
+
+/** The owner's answer to `Bot.fullAccessOffer`; either one ends the offer for that bot. */
+export const BotAnswerFullAccessOfferInput = Schema.Struct({
+  id: BotId,
+  accept: Schema.Boolean,
+});
+export type BotAnswerFullAccessOfferInput = typeof BotAnswerFullAccessOfferInput.Type;
 
 export const BotDeleteInput = Schema.Struct({ id: BotId });
 export type BotDeleteInput = typeof BotDeleteInput.Type;

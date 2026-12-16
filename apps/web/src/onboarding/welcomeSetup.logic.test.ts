@@ -237,6 +237,24 @@ describe("agentSetupSteps", () => {
     });
   });
 
+  it("asks for Antigravity's plan once the code is in", () => {
+    const choosing = running({
+      interaction: {
+        type: "choice",
+        id: "flow:plan",
+        prompt: "Select a plan for person@example.com:",
+        options: [
+          { id: "1", label: "Google AI Pro" },
+          { id: "2", label: "Gemini Enterprise" },
+        ],
+      },
+    });
+    expect(steps("signIn", choosing, NO_SETUP_MARKS)).toEqual({
+      kinds: ["install", "choosePlan"],
+      current: 1,
+    });
+  });
+
   it("has two steps when the page finishes the sign-in by itself", () => {
     expect(steps("signIn", browser(false), { opened: true })).toEqual({
       kinds: ["install", "openPage"],

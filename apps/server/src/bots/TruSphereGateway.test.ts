@@ -1,9 +1,11 @@
 import { assert, it } from "@effect/vitest";
+import { TeamRelayError, type TeamRelayStatus } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -19,9 +21,37 @@ const ISSUER = "https://api.trusphere.example.test";
 interface World {
   readonly sent: Array<{ url: string; body: string; headers: Record<string, string> }>;
   readonly secrets: Map<string, string>;
+  readonly logs: Array<string>;
   signedIn: boolean;
+  relayStatus: Effect.Effect<TeamRelayStatus, TeamRelayError>;
   reply: (n: number) => Response;
 }
+
+const connectedStatus = (email: string): Effect.Effect<TeamRelayStatus, TeamRelayError> =>
+  Effect.succeed({
+    url: "wss://relay.example.test",
+    pubkey: "a".repeat(64),
+    state: "connected",
+    identity: { personId: "p1", email, displayName: "O", orgRole: "member" },
+    detail: null,
+    permissions: null,
+    googleNonces: null,
+    complianceSession: null,
+  });
+
+const statusWithoutIdentity = (
+  state: "not-configured" | "unbound" | "unreachable",
+): Effect.Effect<TeamRelayStatus, TeamRelayError> =>
+  Effect.succeed({
+    url: state === "not-configured" ? null : "wss://relay.example.test",
+    pubkey: state === "not-configured" ? null : "a".repeat(64),
+    state,
+    identity: null,
+    detail: null,
+    permissions: null,
+    googleNonces: null,
+    complianceSession: null,
+  });
 
 /** TruSphere's `POST /api/v1/mcp-gateway/provision` reply (TSP-435). */
 const provisioned = (n: number, overrides: Record<string, unknown> = {}) =>
@@ -29,12 +59,12 @@ const provisioned = (n: number, overrides: Record<string, unknown> = {}) =>
     {
       success: true,
       data: {
-        botId: "bc_1",
-        clientId: "bc_1",
+        botId: `bc_${n}`,
+        clientId: `bc_${n}`,
         clientSecret: `secret-${n}`,
         kind: "personal",
         tokenUrl: `${ISSUER}/oauth/token`,
-        gatewayUrl: `${ISSUER}/mcp/gateway/bots/bc_1`,
+        gatewayUrl: `${ISSUER}/mcp/gateway/bots/bc_${n}`,
         grantType: "urn:ietf:params:oauth:grant-type:token-exchange",
         subjectTokenType: "urn:trusphere:params:oauth:token-type:asker-email",
         ...overrides,
@@ -46,7 +76,9 @@ const provisioned = (n: number, overrides: Record<string, unknown> = {}) =>
 const newWorld = (): World => ({
   sent: [],
   secrets: new Map(),
+  logs: [],
   signedIn: true,
+  relayStatus: connectedStatus("owner@example.test"),
   reply: (n) => provisioned(n),
 });
 
@@ -58,22 +90,27 @@ const harness = (world: World, truSphereUrl: string) =>
         Layer.succeed(
           KevBinding.KevBinding,
           KevBinding.KevBinding.of({
-            bind: () => Effect.void,
+            bind: () => Effect.succeed({ _tag: "bound", expiresAt: 0 }),
+            bindRelay: () => Effect.succeed({ _tag: "bound", expiresAt: 0 }),
+            needsRelayBind: Effect.succeed(false),
+            status: Effect.succeed({ state: "bound", expiresAt: 0, lastFailure: null }),
             forget: Effect.void,
+            authorizeRequest: () => Effect.succeedNone,
             authorize: ({ bot }) =>
               Effect.succeed(
                 world.signedIn
-                  ? Option.some({ authorization: "Nostr signed", "x-kev-binding": "b", bot })
+                  ? Option.some({
+                      authorization: "Nostr signed-binding-secret",
+                      "x-kev-binding": "kev-binding-token-secret",
+                      bot,
+                    })
                   : Option.none(),
               ),
           }),
         ),
-        // Only the relay identity's email is read here.
+        // Only the relay status and identity email are read here.
         Layer.succeed(TeamRelay.TeamRelay, {
-          status: Effect.succeed({
-            state: "connected",
-            identity: { personId: "p1", email: "owner@example.test", displayName: "O" },
-          }),
+          status: Effect.suspend(() => world.relayStatus),
         } as unknown as TeamRelay.TeamRelay["Service"]),
         Layer.succeed(ServerSecretStore.ServerSecretStore, {
           get: (name: string) =>
@@ -89,17 +126,26 @@ const harness = (world: World, truSphereUrl: string) =>
         Layer.succeed(
           HttpClient.HttpClient,
           HttpClient.make((request) =>
-            Effect.sync(() => {
-              const body = request.body._tag === "Uint8Array" ? request.body.body : undefined;
-              world.sent.push({
-                url: request.url,
-                body: body === undefined ? "" : new TextDecoder().decode(body),
-                headers: request.headers,
-              });
-              return HttpClientResponse.fromWeb(request, world.reply(world.sent.length));
+            Effect.try({
+              try: () => {
+                const body = request.body._tag === "Uint8Array" ? request.body.body : undefined;
+                world.sent.push({
+                  url: request.url,
+                  body: body === undefined ? "" : new TextDecoder().decode(body),
+                  headers: request.headers,
+                });
+                return HttpClientResponse.fromWeb(request, world.reply(world.sent.length));
+              },
+              catch: (cause) =>
+                new HttpClientError.HttpClientError({
+                  reason: new HttpClientError.TransportError({ request, cause }),
+                }),
             }),
           ),
         ),
+        Logger.layer([Logger.make((entry) => void world.logs.push(JSON.stringify(entry)))], {
+          mergeWithExisting: false,
+        }),
       ),
     ),
   );
@@ -149,8 +195,8 @@ it.layer(SqlitePersistence.layerMemory)("TruSphereGateway", (it) => {
       assert.lengthOf(world.sent, 1);
       const sent = world.sent[0]!;
       assert.strictEqual(sent.url, `${BASE}/api/v1/mcp-gateway/provision`);
-      assert.strictEqual(sent.headers["authorization"], "Nostr signed");
-      assert.strictEqual(sent.headers["x-kev-binding"], "b");
+      assert.strictEqual(sent.headers["authorization"], "Nostr signed-binding-secret");
+      assert.strictEqual(sent.headers["x-kev-binding"], "kev-binding-token-secret");
       // Each machine gets its own client: TruSphere rotates the secret of a client provisioned again.
       assert.deepStrictEqual(Object.keys(JSON.parse(sent.body)), ["deviceLabel"]);
       assert.deepStrictEqual(yield* client, [
@@ -223,6 +269,137 @@ it.layer(SqlitePersistence.layerMemory)("TruSphereGateway", (it) => {
       yield* sweep(world);
       assert.lengthOf(yield* client, 1);
       yield* sweep(world, "");
+      assert.lengthOf(yield* client, 0);
+      assert.strictEqual(world.secrets.size, 0);
+    }),
+  );
+
+  it.effect("reconciles account switches and repairs missing owner email safely", () =>
+    Effect.gen(function* () {
+      yield* seed([["bot:a", 1, null]]);
+      const sql = yield* SqlClient.SqlClient;
+      const world = newWorld();
+
+      yield* sweep(world);
+      assert.lengthOf(world.sent, 1);
+      assert.strictEqual((yield* client)[0]?.owner_email, "owner@example.test");
+      assert.strictEqual((yield* client)[0]?.client_id, "bc_1");
+
+      // Account switches to a different signed-in TruSphere user: re-provision for the new owner.
+      world.relayStatus = connectedStatus("new-owner@example.test");
+      yield* sweep(world);
+      assert.lengthOf(world.sent, 2);
+      assert.strictEqual((yield* client)[0]?.owner_email, "new-owner@example.test");
+      assert.strictEqual((yield* client)[0]?.client_id, "bc_2");
+      assert.strictEqual(world.secrets.get(TRUSPHERE_GATEWAY_SECRET), "secret-2");
+
+      // Case-insensitive match causes no churn.
+      world.relayStatus = connectedStatus("NEW-OWNER@Example.Test");
+      yield* sweep(world);
+      assert.lengthOf(world.sent, 2);
+
+      // Legacy or corrupted row with missing owner_email: temporary TruSphere outage keeps the
+      // row without destructive reset, and recovery repairs it via re-provisioning.
+      yield* sql`UPDATE trusphere_gateway_client SET owner_email = NULL`;
+      world.reply = () => Response.json({ error: "unavailable" }, { status: 503 });
+      yield* sweep(world);
+      assert.lengthOf(world.sent, 3);
+      assert.lengthOf(yield* client, 1);
+      assert.isNull((yield* client)[0]?.owner_email);
+      assert.strictEqual(world.secrets.get(TRUSPHERE_GATEWAY_SECRET), "secret-2");
+
+      world.reply = (n) => provisioned(n);
+      world.relayStatus = connectedStatus("new-owner@example.test");
+      yield* sweep(world);
+      assert.lengthOf(world.sent, 4);
+      assert.strictEqual((yield* client)[0]?.owner_email, "new-owner@example.test");
+      assert.strictEqual((yield* client)[0]?.client_id, "bc_4");
+      assert.strictEqual(world.secrets.get(TRUSPHERE_GATEWAY_SECRET), "secret-4");
+
+      // If another account signs in and provisioning fails, never retain the previous owner's client.
+      world.relayStatus = connectedStatus("third@example.test");
+      world.reply = () => Response.json({ success: false, code: "FORBIDDEN" }, { status: 403 });
+      yield* sweep(world);
+      assert.lengthOf(world.sent, 5);
+      assert.lengthOf(yield* client, 0);
+      assert.strictEqual(world.secrets.size, 0);
+    }),
+  );
+
+  it.effect(
+    "preserves the held client without churn during temporary relay outages, and drops on sign-out",
+    () =>
+      Effect.gen(function* () {
+        yield* seed([["bot:a", 1, null]]);
+        const world = newWorld();
+
+        // Do not provision an ownerless client while the relay is unreachable.
+        world.relayStatus = statusWithoutIdentity("unreachable");
+        yield* sweep(world);
+        assert.lengthOf(world.sent, 0);
+        assert.lengthOf(yield* client, 0);
+
+        // Connected: provision normally.
+        world.relayStatus = connectedStatus("owner@example.test");
+        yield* sweep(world);
+        assert.lengthOf(world.sent, 1);
+        assert.strictEqual(world.secrets.get(TRUSPHERE_GATEWAY_SECRET), "secret-1");
+
+        // Temporary relay outage (unreachable status or error): no destructive reset or rotation churn.
+        world.relayStatus = statusWithoutIdentity("unreachable");
+        yield* sweep(world);
+        world.relayStatus = Effect.fail(
+          new TeamRelayError({ reason: "unreachable", detail: "relay timeout" }),
+        );
+        yield* sweep(world);
+        assert.lengthOf(world.sent, 1);
+        assert.strictEqual((yield* client)[0]?.owner_email, "owner@example.test");
+        assert.strictEqual(world.secrets.get(TRUSPHERE_GATEWAY_SECRET), "secret-1");
+
+        // Relay recovers for the same owner: still zero churn.
+        world.relayStatus = connectedStatus("owner@example.test");
+        yield* sweep(world);
+        assert.lengthOf(world.sent, 1);
+
+        // Definitive sign-out (unbound): drop the previous owner's client and secret.
+        world.relayStatus = statusWithoutIdentity("unbound");
+        yield* sweep(world);
+        assert.lengthOf(world.sent, 1);
+        assert.lengthOf(yield* client, 0);
+        assert.strictEqual(world.secrets.size, 0);
+      }),
+  );
+
+  it.effect("never logs client secrets, binding headers, or emails on provision failures", () =>
+    Effect.gen(function* () {
+      yield* seed([["bot:a", 1, null]]);
+      const world = newWorld();
+
+      // Invalid reply carrying a clientSecret that fails Schema validation.
+      world.reply = (n) =>
+        provisioned(n, {
+          clientSecret: "super-secret-reply-value",
+          gatewayUrl: "http://evil.example.test/mcp/gateway/bots/bc_1",
+        });
+      yield* sweep(world);
+
+      // Non-2xx reply with secret-like body text.
+      world.reply = () =>
+        Response.json({ error: "refused", clientSecret: "refused-body-secret" }, { status: 500 });
+      yield* sweep(world);
+
+      // Transport failure carrying request headers (authorization and x-kev-binding).
+      world.reply = () => {
+        throw new Error("connect ECONNREFUSED");
+      };
+      yield* sweep(world);
+
+      const logged = world.logs.join("\n");
+      assert.notInclude(logged, "super-secret-reply-value");
+      assert.notInclude(logged, "refused-body-secret");
+      assert.notInclude(logged, "kev-binding-token-secret");
+      assert.notInclude(logged, "Nostr signed-binding-secret");
+      assert.notInclude(logged, "owner@example.test");
       assert.lengthOf(yield* client, 0);
       assert.strictEqual(world.secrets.size, 0);
     }),

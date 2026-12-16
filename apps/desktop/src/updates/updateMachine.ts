@@ -11,9 +11,10 @@ function nextStatusAfterDownloadFailure(
   return currentState.availableVersion ? "available" : "error";
 }
 
-// A mismatch describes only the check that found it.
+// A mismatch or a Work channel problem describes only the check that found it.
 function withoutTrackMismatch({
   trackMismatch: _trackMismatch,
+  workFeedProblem: _workFeedProblem,
   ...state
 }: DesktopUpdateState): DesktopUpdateState {
   return state;

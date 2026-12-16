@@ -1,17 +1,23 @@
 import {
   BOT_KILL_SWITCH_SYSTEMS,
   BotError,
+  BotSecretRequestError,
   type Bot,
   type BotId,
   type BotKillSwitchResult,
   type BotKillSwitchStep,
+  type BotSecretRequest,
+  type BotSecretRequestFailure,
+  EnvironmentAuthorizationError,
   RoutineImportError,
   WS_METHODS,
   type EnvironmentId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Atom, AtomRegistry } from "effect/reactivity";
+import { mSource, msg, type M } from "gt-i18n";
 
 import {
   createAtomCommandScheduler,
@@ -19,6 +25,7 @@ import {
   createEnvironmentRpcQueryAtomFamily,
 } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { errorDisplayMessage } from "../errors/translatable.ts";
 import * as Persistence from "../platform/persistence.ts";
 
 const isBotError = Schema.is(BotError);
@@ -68,6 +75,10 @@ export function createBotsEnvironmentAtoms<R, E>(
       registry.refresh(routineProposals({ environmentId, input: { botId: input.botId } }));
       registry.refresh(routines({ environmentId, input: { botId: input.botId } }));
     });
+  const writeGrants = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:write-grants",
+    tag: WS_METHODS.botsWriteGrants,
+  });
   const skills = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:bots:skills",
     tag: WS_METHODS.botSkillsList,
@@ -108,6 +119,17 @@ export function createBotsEnvironmentAtoms<R, E>(
     registry: AtomRegistry.AtomRegistry,
   ) =>
     Effect.sync(() => registry.refresh(skills({ environmentId, input: { botId: input.botId } })));
+  // One list per environment: answer and cancel name only the request, so this is what they refresh.
+  const secretRequests = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:secret-requests",
+    tag: WS_METHODS.botsSecretRequestList,
+    // Every mount refetches: Settings has no chat activity to refresh it.
+    staleTimeMs: 0,
+  });
+  const refreshSecretRequests = (
+    { environmentId }: { readonly environmentId: EnvironmentId },
+    registry: AtomRegistry.AtomRegistry,
+  ) => Effect.sync(() => registry.refresh(secretRequests({ environmentId, input: {} })));
   const serialPerEnvironment = {
     mode: "serial" as const,
     key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
@@ -145,12 +167,41 @@ export function createBotsEnvironmentAtoms<R, E>(
       concurrency: serialPerEnvironment,
       onSettled: ({ environmentId }, registry) => refreshList(environmentId, registry),
     }),
+    /** The owner's one-time answer to a bot's `ownerGatewayOffer`. */
+    answerOwnerGatewayOffer: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:answer-owner-gateway-offer",
+      tag: WS_METHODS.botsAnswerOwnerGatewayOffer,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: ({ environmentId }, registry) => refreshList(environmentId, registry),
+    }),
+    /** The owner's one-time answer to a bot's `fullAccessOffer`. */
+    answerFullAccessOffer: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:answer-full-access-offer",
+      tag: WS_METHODS.botsAnswerFullAccessOffer,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: ({ environmentId }, registry) => refreshList(environmentId, registry),
+    }),
     delete: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:delete",
       tag: WS_METHODS.botsDelete,
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
       onSettled: ({ environmentId }, registry) => refreshList(environmentId, registry),
+    }),
+    /** A team bot's open write windows: operators whose writes run without asking for now. */
+    writeGrants,
+    /** The owner ends an operator's write window now. */
+    endWriteGrant: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:end-write-grant",
+      tag: WS_METHODS.botsEndWriteGrant,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: ({ environmentId, input }, registry) =>
+        Effect.sync(() =>
+          registry.refresh(writeGrants({ environmentId, input: { botId: input.botId } })),
+        ),
     }),
     /** Routines a bot proposed from a turn its owner didn't start, waiting for the owner. */
     routineProposals,
@@ -246,6 +297,19 @@ export function createBotsEnvironmentAtoms<R, E>(
       tag: WS_METHODS.botsMessage,
       onSettled: ({ environmentId }, registry) => refreshList(environmentId, registry),
     }),
+    /** Every pending secret request the viewer may answer; read with `input: {}`. */
+    secretRequests,
+    /** The value goes only here, never to chat. Refreshes the list either way. */
+    answerSecretRequest: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:answer-secret-request",
+      tag: WS_METHODS.botsSecretRequestAnswer,
+      onSettled: refreshSecretRequests,
+    }),
+    cancelSecretRequest: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:cancel-secret-request",
+      tag: WS_METHODS.botsSecretRequestCancel,
+      onSettled: refreshSecretRequests,
+    }),
     /** The dry run of a routine import from another platform's export: changes nothing. */
     planRoutineImport: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:plan-routine-import",
@@ -329,4 +393,48 @@ export function botKillSwitchRows(result: BotKillSwitchResult): ReadonlyArray<Bo
 /** Done when nothing is pending or failed; a failed system keeps the sheet open with a retry. */
 export function botKillSwitchSettled(rows: ReadonlyArray<BotKillSwitchRow>): boolean {
   return rows.every((row) => row.status === "confirmed" || row.status === "not_applicable");
+}
+
+/**
+ * The pending requests a bot's card shows. Given a chat, only that chat's requests and those
+ * from servers that don't say which chat asked; without one (settings), all of the bot's.
+ */
+export function botSecretRequestsFor(
+  requests: ReadonlyArray<BotSecretRequest>,
+  scope: { readonly botId: BotId; readonly threadId?: ThreadId },
+): ReadonlyArray<BotSecretRequest> {
+  return requests.filter(
+    (request) =>
+      request.state === "pending" &&
+      request.botRef._tag === "local" &&
+      request.botRef.botId === scope.botId &&
+      (scope.threadId === undefined ||
+        request.threadId === undefined ||
+        request.threadId === scope.threadId),
+  );
+}
+
+const SECRET_REQUEST_REFUSALS = {
+  not_found: msg("There is no such secret request."),
+  not_yours: msg("This secret request is for someone else."),
+  already_fulfilled: msg("This secret request was already answered."),
+  cancelled: msg("This secret request was cancelled."),
+  expired: msg("This secret request expired. Ask the bot to request it again."),
+  revoked: msg("This secret request was revoked: its bot is off or gone."),
+} satisfies Record<BotSecretRequestFailure, string>;
+
+const isBotSecretRequestError = Schema.is(BotSecretRequestError);
+const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError);
+
+/**
+ * Why answering or cancelling failed. Only known server refusals are worded; anything else
+ * (a transport or encoding failure, which may carry the input) gets generic copy, so the typed
+ * value never reaches the screen.
+ */
+export function botSecretRequestFailure(failure: unknown, resolve: M = mSource): string {
+  if (isBotSecretRequestError(failure)) return resolve(SECRET_REQUEST_REFUSALS[failure.reason]);
+  if (isEnvironmentAuthorizationError(failure)) {
+    return errorDisplayMessage(failure, resolve) ?? failure.message;
+  }
+  return resolve(msg("Could not save the secret. Try again."));
 }

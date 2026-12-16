@@ -4,9 +4,9 @@ import {
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
-import { msg, T, useGT } from "gt-react";
+import { BACKGROUND_WORK_BLOCKS_SWITCH_CODE } from "@t3tools/shared/orchestrationV2ThreadError";
+import { getMessages, msg, T, useGT } from "gt-react";
 import { memo } from "react";
-import { m } from "../../i18n/messages";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { Alert, AlertAction, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
@@ -22,13 +22,19 @@ export function copyAdminRequest() {
     unavailableMessage: msg("Clipboard API is unavailable while copying admin request."),
     failureMessage: msg("Failed to copy admin request to the clipboard."),
   }).then(
-    () =>
+    async () => {
+      const m = await getMessages();
       toastManager.add({
         type: "success",
         title: m(msg("Request copied")),
         description: m(msg("Send it to your workspace admin.")),
+      });
+    },
+    async () =>
+      toastManager.add({
+        type: "error",
+        title: (await getMessages())(msg("Could not copy the request")),
       }),
-    () => toastManager.add({ type: "error", title: m(msg("Could not copy the request")) }),
   );
 }
 
@@ -84,16 +90,20 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
   onDismiss,
   errorClass,
   errorCode,
+  onStopAndSwitch,
 }: {
   error: string | null;
   errorClass?: OrchestrationV2ProviderFailureClass | null;
   errorCode?: string | null;
   onDismiss?: () => void;
+  /** Resends a turn the provider refused because the switch would stop background work. */
+  onStopAndSwitch?: (() => void) | null;
 }) {
   const gt = useGT();
   if (!error) return null;
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
+  const stopAndSwitch = errorCode === BACKGROUND_WORK_BLOCKS_SWITCH_CODE ? onStopAndSwitch : null;
   const variant = errorClass === "usage_limit" || chatGptLimit ? "warning" : "error";
   return (
     <div className="pointer-events-auto mx-auto w-fit max-w-[min(48rem,calc(100%-2rem))] pt-3">
@@ -119,7 +129,7 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
             <ExpandableText text={error} collapsedText={getThreadErrorBannerMessage(error)} />
           )}
         </AlertDescription>
-        {(chatGptLimit || onDismiss) && (
+        {(chatGptLimit || stopAndSwitch || onDismiss) && (
           <AlertAction>
             {workspaceLimit ? (
               <Button variant="default" size="sm" onClick={copyAdminRequest}>
@@ -127,6 +137,10 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
               </Button>
             ) : chatGptLimit ? (
               <ChatGptUsageButton variant="default" size="sm" />
+            ) : stopAndSwitch ? (
+              <Button variant="default" size="sm" onClick={stopAndSwitch}>
+                <T>Stop and switch</T>
+              </Button>
             ) : null}
             {onDismiss ? (
               <Button

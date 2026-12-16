@@ -219,8 +219,7 @@ export function WorkspaceSplitHost({
     });
   }, [background, defaultEnvironmentId, focusedTargetHref, routeHref, router]);
 
-  // Identify the first Code thread pane so it keeps its full ChatView header + right panel,
-  // while secondary Code panes render embedded with isolated focus.
+  // The first Code thread pane's right panel decides how many columns fit.
   const primaryCodePaneId =
     allPanes.find((pane) => paneCurrentTarget(pane)?.kind === "thread")?.id ?? null;
 

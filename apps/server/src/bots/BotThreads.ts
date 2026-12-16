@@ -13,6 +13,8 @@ import {
   type RunId,
   RuntimeMode,
   RuntimeRequestId,
+  TeamRelayError,
+  TeamRelayIdentity,
   ThreadId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -28,8 +30,99 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as TeamRelay from "../teamRelay/TeamRelay.ts";
 import { TEAM_RELAY_BOT_CHANNEL } from "../teamRelay/wakeProof.ts";
 import { isBrainPath } from "./BotWorkspace.ts";
+
+export type LiveTruSphereIdentityResult =
+  | { readonly status: "verified"; readonly identity: TeamRelayIdentity }
+  | { readonly status: "disconnected" | "not-signed-in" | "unreachable" };
+
+export type VerifiedOwnerDmFailure =
+  | "account-mismatch"
+  | "not-signed-in"
+  | "disconnected"
+  | "unreachable"
+  | "unverifiable";
+
+export type VerifiedOwnerDmStatus =
+  | { readonly status: "verified"; readonly identity: TeamRelayIdentity }
+  | { readonly status: VerifiedOwnerDmFailure };
+
+const decodeTeamRelayIdentity = Schema.decodeUnknownEffect(TeamRelayIdentity);
+const isTeamRelayError = Schema.is(TeamRelayError);
+
+interface TurnTruSphereLookupMemo {
+  relay: TeamRelay.TeamRelay["Service"] | undefined;
+  result: LiveTruSphereIdentityResult | undefined;
+}
+
+const CurrentTurnTruSphereLookupMemo = Context.Reference<TurnTruSphereLookupMemo | null>(
+  "t3/bots/BotThreads/CurrentTurnTruSphereLookupMemo",
+  { defaultValue: () => null },
+);
+
+/** Deduplicates `teamrelay.whoami` lookups within one turn start without caching across turns. */
+export const withTurnTruSphereLookupMemo = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  Effect.provideService(effect, CurrentTurnTruSphereLookupMemo, {
+    relay: undefined,
+    result: undefined,
+  });
+
+export const isVerifiedOwnerDmAsker = (asker: BotAsker | undefined): boolean =>
+  asker?.channel === TEAM_RELAY_BOT_CHANNEL && asker.verifiedOwnerDm === true;
+
+export const stripVerifiedOwnerDm = (asker: BotAsker): BotAsker => {
+  if (asker.verifiedOwnerDm !== true) return asker;
+  const { verifiedOwnerDm: _dropped, ...rest } = asker;
+  return rest;
+};
+
+// Resolve afresh per turn or tool call so account switches, sign-outs, renames and role changes apply immediately.
+export const fetchLiveTruSphereIdentity = Effect.fnUntraced(function* (
+  relay: Option.Option<TeamRelay.TeamRelay["Service"]>,
+): Effect.fn.Return<LiveTruSphereIdentityResult> {
+  if (Option.isNone(relay)) return { status: "disconnected" };
+  const memo = yield* CurrentTurnTruSphereLookupMemo;
+  if (memo !== null && memo.result !== undefined && memo.relay === relay.value) {
+    return memo.result;
+  }
+  const result = yield* relay.value.call("teamrelay.whoami", []).pipe(
+    Effect.flatMap(decodeTeamRelayIdentity),
+    Effect.map((identity): LiveTruSphereIdentityResult => ({ status: "verified", identity })),
+    Effect.timeout("2 seconds"),
+    Effect.catch((error): Effect.Effect<LiveTruSphereIdentityResult> => {
+      if (isTeamRelayError(error)) {
+        if (error.reason === "not-configured" || error.reason === "disabled") {
+          return Effect.succeed({ status: "disconnected" });
+        }
+        if (error.reason === "refused" && (error.status === 401 || error.status === 403)) {
+          return Effect.succeed({ status: "not-signed-in" });
+        }
+      }
+      return Effect.succeed({ status: "unreachable" });
+    }),
+  );
+  if (memo !== null) {
+    memo.relay = relay.value;
+    memo.result = result;
+  }
+  return result;
+});
+
+export const verifyOwnerDmIdentity = (
+  asker: BotAsker,
+  lookup: LiveTruSphereIdentityResult,
+): VerifiedOwnerDmStatus => {
+  if (asker.id.trim() === "") return { status: "unverifiable" };
+  if (lookup.status !== "verified") return { status: lookup.status };
+  const livePersonId = lookup.identity.personId.trim();
+  if (livePersonId === "") return { status: "unverifiable" };
+  if (livePersonId !== asker.id) return { status: "account-mismatch" };
+  return { status: "verified", identity: lookup.identity };
+};
 
 /** Whoever drives T3 Code's own UI: the environment's owner, on any of their paired devices. */
 export const T3_OWNER_ASKER: BotAsker = {
@@ -66,6 +159,16 @@ export const mayChangeRoutines = (kind: BotKind, asker: BotAsker) =>
 
 /** The routine and proactive askers: the owner's rights, marked as not asked by the owner. */
 export const AUTOMATED_OWNER_ASKER: BotAsker = { ...T3_OWNER_ASKER, automated: true };
+
+/**
+ * Whether a turn gets its owner's MCP gateway (Settings → MCP servers) by default. Those servers
+ * act with the owner's own credentials, so: a chain the owner started, or a routine or proactive
+ * check of the owner's bot. Anyone else, such as a stranger over Messaging, gets them only when the
+ * owner shares them through the bot's `ownerGateway.shareWithOthers`.
+ */
+export const ownerGatewayTurn = (asker: BotAsker) =>
+  ownerStarted(asker) ||
+  (asker.automated === true && asker.channel === BOT_T3_CHANNEL && asker.id === T3_OWNER_ASKER.id);
 
 type MessageSource = Pick<
   OrchestrationV2ConversationMessage,
@@ -248,6 +351,38 @@ export class BotThreads extends Context.Service<
   }
 >()("t3/bots/BotThreads") {}
 
+interface BotThreadsInternals {
+  readonly configureTeamRelay: (
+    relay: Option.Option<TeamRelay.TeamRelay["Service"]>,
+  ) => Effect.Effect<void>;
+  readonly storedAskerForMessage: (
+    threadId: ThreadId,
+    messageId: MessageId,
+  ) => Effect.Effect<BotAsker, BotThreadsReadError>;
+}
+
+// Stored off the service object so `Layer.mock(BotThreads)` proxies never throw on unknown keys.
+const botThreadsInternals = new WeakMap<BotThreads["Service"], BotThreadsInternals>();
+
+/** Binds the host's live TeamRelay option to a real BotThreads instance for central revalidation. */
+export const configureTeamRelay = (
+  service: BotThreads["Service"],
+  relay: Option.Option<TeamRelay.TeamRelay["Service"]>,
+): Effect.Effect<void> =>
+  botThreadsInternals.get(service)?.configureTeamRelay(relay) ?? Effect.void;
+
+/** Reads the raw stored asker without live Messaging revalidation; falls back to `askerForMessage` for mocks. */
+export const readStoredAskerForMessage = (
+  service: BotThreads["Service"],
+  threadId: ThreadId,
+  messageId: MessageId,
+): Effect.Effect<BotAsker, BotThreadsReadError> => {
+  const internal = botThreadsInternals.get(service);
+  return internal !== undefined
+    ? internal.storedAskerForMessage(threadId, messageId)
+    : service.askerForMessage(threadId, messageId);
+};
+
 interface BotPolicyRow {
   readonly channel: string;
   readonly conversation_key: string;
@@ -286,6 +421,9 @@ const effectiveToolPolicy = (
     ...(ownerChat ? ["AskUserQuestion"] : []),
   ],
   deny: stored.deny,
+  ...(kind === "personal" && stored.ownerGateway !== undefined
+    ? { ownerGateway: stored.ownerGateway }
+    : {}),
 });
 
 const managedGatewayOf = (row: BotPolicyRow): BotGatewaySettings | undefined =>
@@ -323,6 +461,30 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   const pathService = yield* Effect.serviceOption(Path.Path);
+  const buildRelay = yield* Effect.serviceOption(TeamRelay.TeamRelay);
+  let configuredRelay: Option.Option<Option.Option<TeamRelay.TeamRelay["Service"]>> = Option.isSome(
+    buildRelay,
+  )
+    ? Option.some(buildRelay)
+    : Option.none();
+  const configureTeamRelay = (relay: Option.Option<TeamRelay.TeamRelay["Service"]>) =>
+    Effect.sync(() => {
+      if (Option.isNone(configuredRelay) || Option.isSome(relay)) {
+        configuredRelay = Option.some(relay);
+      }
+    });
+  const revalidateAsker = Effect.fnUntraced(function* (
+    asker: BotAsker,
+  ): Effect.fn.Return<BotAsker> {
+    if (!isVerifiedOwnerDmAsker(asker)) return asker;
+    if (asker.id.trim() === "") return stripVerifiedOwnerDm(asker);
+    const callRelay = yield* Effect.serviceOption(TeamRelay.TeamRelay);
+    const activeRelay = Option.isSome(callRelay) ? Option.some(callRelay) : configuredRelay;
+    if (Option.isNone(activeRelay)) return asker;
+    const lookup = yield* fetchLiveTruSphereIdentity(activeRelay.value);
+    const verified = verifyOwnerDmIdentity(asker, lookup);
+    return verified.status === "verified" ? asker : stripVerifiedOwnerDm(asker);
+  });
   const brainPathOf = (workspaceStrategyJson: string | null) => {
     if (workspaceStrategyJson === null) return undefined;
     if (Option.isNone(serverConfig) || Option.isNone(pathService)) return undefined;
@@ -384,10 +546,8 @@ const make = Effect.gen(function* () {
       effect.pipe(Effect.mapError((cause) => new BotThreadsReadError({ threadId, cause }))),
   );
 
-  const askerForMessage: BotThreads["Service"]["askerForMessage"] = Effect.fn(
-    "BotThreads.askerForMessage",
-  )(
-    function* (threadId, messageId) {
+  const storedAskerForMessage = Effect.fn("BotThreads.storedAskerForMessage")(
+    function* (threadId: ThreadId, messageId: MessageId) {
       const rows = yield* sql<{ readonly asker_json: string }>`
         SELECT asker_json FROM bot_turn WHERE message_id = ${messageId} AND thread_id = ${threadId}
       `.pipe(NodeSqliteClient.readOnly);
@@ -397,6 +557,13 @@ const make = Effect.gen(function* () {
     (effect, threadId) =>
       effect.pipe(Effect.mapError((cause) => new BotThreadsReadError({ threadId, cause }))),
   );
+
+  const askerForMessage: BotThreads["Service"]["askerForMessage"] = Effect.fn(
+    "BotThreads.askerForMessage",
+  )(function* (threadId, messageId) {
+    const stored = yield* storedAskerForMessage(threadId, messageId);
+    return yield* revalidateAsker(stored);
+  });
 
   const wakeProofForMessage: BotThreads["Service"]["wakeProofForMessage"] = (threadId, messageId) =>
     sql<{ readonly wake_proof: string | null }>`
@@ -463,7 +630,7 @@ const make = Effect.gen(function* () {
         displayName: "Another agent",
       };
     } else if (continuesMessageId !== undefined) {
-      asker = yield* askerForMessage(threadId, continuesMessageId);
+      asker = yield* storedAskerForMessage(threadId, continuesMessageId);
       proof = yield* wakeProofForMessage(threadId, continuesMessageId);
     } else {
       asker = yield* latestAsker(threadId);
@@ -517,7 +684,7 @@ const make = Effect.gen(function* () {
     return true;
   });
 
-  return BotThreads.of({
+  const service = BotThreads.of({
     forThread,
     askerForRequest,
     askerForMessage,
@@ -528,6 +695,8 @@ const make = Effect.gen(function* () {
     revokeAnswer,
     authorizeAnswer,
   });
+  botThreadsInternals.set(service, { configureTeamRelay, storedAskerForMessage });
+  return service;
 });
 
 export const layer = Layer.effect(BotThreads, make);

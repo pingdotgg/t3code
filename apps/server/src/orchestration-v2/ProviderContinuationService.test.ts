@@ -26,11 +26,11 @@ import * as TestClock from "effect/testing/TestClock";
 
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const driver = ProviderDriverKind.make("codex");
 const instanceId = ProviderInstanceId.make("codex");
@@ -39,10 +39,10 @@ const projectId = ProjectId.make("project:provider-continuation");
 const threadId = ThreadId.make("thread:provider-continuation");
 const providerThreadId = ProviderThreadId.make("provider-thread:continuation");
 
-const idleAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+const idleAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
   instanceId,
   driver,
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: () => Effect.die("ProviderContinuationService tests do not run provider sessions."),
 };
@@ -532,6 +532,47 @@ describe("ProviderContinuationService", () => {
                       Effect.andThen(store.getThreadRecords(tid, sections, filter)),
                     )
                   : store.getThreadRecords(tid, sections, filter),
+            }),
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
+  );
+
+  it.effect("does not loop forever retrying a delegated completion for a missing thread", () =>
+    Effect.gen(function* () {
+      const missingThreadId = ThreadId.make("thread:missing-delegated-continuation");
+      let reads = 0;
+      const cleared = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+        yield* requests.offer({
+          threadId: missingThreadId,
+          providerThreadId,
+          driver,
+          detail: null,
+          delivery: "message_text",
+          clearIfCurrent: () => Deferred.succeed(cleared, undefined),
+          delegatedCompletion: {
+            parentRunId: RunId.make("run:missing-parent"),
+            generation: 1,
+            messageId: MessageId.make("message:missing-delegated"),
+          },
+        });
+        yield* Deferred.await(cleared);
+        yield* TestClock.adjust("1 hour");
+        yield* Effect.yieldNow;
+        assert.equal(reads, 1);
+      }).pipe(
+        Effect.provide(
+          harnessLayer("continuation-missing-delegated", {
+            wrapProjectionStore: (store) => ({
+              ...store,
+              getThreadRecords: (tid, sections, filter) => {
+                if (tid === missingThreadId) reads += 1;
+                return store.getThreadRecords(tid, sections, filter);
+              },
             }),
           }),
         ),

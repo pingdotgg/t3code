@@ -34,7 +34,7 @@ const BundleBrainFilePath = TrimmedNonEmptyString.check(
 );
 
 /**
- * TruSphere needs `provider` and `model`. `instanceId` is TruCode's own routing key; `provider` is
+ * TruSphere needs `provider` and `model`. `instanceId` is TruHub's own routing key; `provider` is
  * that instance's driver, so a bundle a newer host reads still names a known provider.
  */
 export const BotBundleModelSelection = Schema.Struct({
@@ -80,7 +80,7 @@ export type BotBundleSkill = typeof BotBundleSkill.Type;
 export const BotBundleRoutine = Schema.Struct({
   title: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
   prompt: TrimmedNonEmptyString.check(Schema.isMaxLength(20_000)),
-  /** A scheduled task's schedule, as TruCode stores it. */
+  /** A scheduled task's schedule, as TruHub stores it. */
   schedule: Schema.Record(Schema.String, Schema.Unknown).check(smallJson(4_000)),
   enabled: Schema.Boolean,
   costCapUsd: Schema.optionalKey(
@@ -103,7 +103,7 @@ export const BotBundle = Schema.Struct({
   exportedAt: Schema.optionalKey(IsoDateTime),
   source: Schema.optionalKey(
     Schema.Struct({
-      /** `trusphere`, or the TruCode host that exported it. */
+      /** `trusphere`, or the TruHub host that exported it. */
       host: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
       botId: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
       rulesRev: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),

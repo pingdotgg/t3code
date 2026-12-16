@@ -61,25 +61,30 @@ import {
   type RuntimeMode,
   type ScheduledTask,
   type ScheduledTaskUpsertInput,
+  scheduledTaskEffectiveSendMode,
   scheduledTaskThreadMode,
   type ServerProvider,
   type ServerProviderModel,
   ThreadId,
   isOrchestrationV2WorkActive,
+  isRuntimeModeAbove,
   latestProviderTurnForAttempt,
   orchestratorMcpThreadReadOnly,
   resolveProjectProviderInstanceEnabled,
   liveQuestionRequestIds,
   SECRET_REQUEST_UNSAVED_NOTE,
   BotAsker,
+  type BotToolPolicy,
   type OrchestrationV2AppThread,
   type ProviderInstanceId,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import {
@@ -93,15 +98,24 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as BotThreads from "../bots/BotThreads.ts";
-import { supportsBotToolPolicy } from "../bots/toolPolicy.ts";
+import { botsFolderRoot } from "../bots/BotWorkspace.ts";
+import {
+  botToolAllowed,
+  mcpToolName,
+  supportsBotToolPolicy,
+  T3_MCP_SERVER_NAME,
+} from "../bots/toolPolicy.ts";
+import * as ServerConfig from "../config.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -133,6 +147,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -145,6 +160,7 @@ import {
 } from "./McpInvocationContext.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
 import * as Metrics from "../observability/Metrics.ts";
+import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import {
   interactionModeRank,
   refuseAgentModePick,
@@ -155,19 +171,19 @@ import {
 } from "./delegatedTaskModes.ts";
 import {
   assertSendableThread,
+  DEFAULT_WAIT_TIMEOUT_MS,
+  MAX_WAIT_TIMEOUT_MS,
   assertTargetWithinLimits,
   isLiveCallerShell,
   readableDelegatedTaskId,
   threadNotFound,
+  validateThreadWaitTimeoutMs,
 } from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 
-// Return recoverable handles before common MCP client timeouts expire.
-const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
-const MAX_WAIT_TIMEOUT_MS = 45_000;
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_SECRET_REQUEST_TIMEOUT_MS = 60 * 60 * 1_000;
 const TASK_WAKE_EVENTS = [
@@ -182,7 +198,7 @@ const SECRET_REQUEST_STEER_DELIVERY_WAIT_MS = 500;
 const MAX_LISTED_TASKS = 10;
 const DEFAULT_THREAD_LIST_LIMIT = 10;
 const DEFAULT_THREAD_READ_LIMIT = 10;
-const DEFAULT_THREAD_RUN_LIMIT = 10;
+const DEFAULT_THREAD_RUN_LIMIT = 1;
 const DEFAULT_THREAD_ITEM_MAX_CHARS = 500;
 const THREAD_READ_TRUNCATED_NOTE =
   "Some items are cut off (`textTruncated`). For the rest, raise `maxCharsPerItem`, or read again with that `itemId` and `textOffset=nextTextOffset`.";
@@ -340,9 +356,15 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     projectId: task.projectId,
     boundThreadId: task.threadId,
     freshSession: scheduledTaskThreadMode(task) === "fresh_session",
+    // A fresh-session or new-thread task always queues; the stored mode returns with `continue`.
+    sendMode: scheduledTaskEffectiveSendMode(task),
     schedule: task.schedule,
     nextRunAt: task.nextRunAt,
-    lastRunStatus: task.lastRunStatus,
+    lastRunStatus:
+      task.lastRunStatus === "succeeded" && (task.lastRunQueued || task.lastRunInProgress)
+        ? "running"
+        : task.lastRunStatus,
+    ...(task.lastRunQueued ? { lastRunQueued: true } : {}),
     ...(task.webhook?.url == null || !mayRun || task.blockedByPolicy !== undefined
       ? {}
       : { webhookUrl: task.webhook.url }),
@@ -361,22 +383,31 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
 const FULL_CATALOG_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent", "muse"]);
 const LISTED_MODEL_LIMIT = 8;
 
+type ModelPreferences =
+  | { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> }
+  | undefined;
+
+/** The models the user has not hidden, in their chosen order. */
+function visibleModels(provider: ServerProvider, preferences: ModelPreferences) {
+  const order = preferences?.modelOrder ?? [];
+  const rank = new Map(order.map((slug, index) => [slug, index]));
+  const rankOf = (model: ServerProviderModel) => rank.get(model.slug) ?? order.length;
+  return provider.models
+    .filter((model) => model.isCustom || !preferences?.hiddenModels?.includes(model.slug))
+    .toSorted((a, b) => rankOf(a) - rankOf(b));
+}
+
 /**
  * Lists visible models, keeping pinned models and limiting large catalogs by default.
  * Whole provider words select the provider; partial words filter models when any match.
  */
 function listCapabilityModels(input: {
   readonly provider: ServerProvider;
-  readonly preferences:
-    | { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> }
-    | undefined;
+  readonly preferences: ModelPreferences;
   readonly isPinned: (model: ServerProviderModel) => boolean;
   readonly searchTerms: ReadonlyArray<string>;
 }) {
-  const rank = new Map(input.preferences?.modelOrder?.map((slug, index) => [slug, index]));
-  const visible = input.provider.models
-    .filter((model) => model.isCustom || !input.preferences?.hiddenModels?.includes(model.slug))
-    .toSorted((a, b) => (rank.get(a.slug) ?? rank.size) - (rank.get(b.slug) ?? rank.size));
+  const visible = visibleModels(input.provider, input.preferences);
   const { instanceId, driver, displayName } = input.provider;
   const providerText = `${instanceId} ${driver} ${displayName ?? ""}`
     .normalize("NFD")
@@ -1148,6 +1179,18 @@ function detailActiveRunId(
   );
 }
 
+function threadDetailPullRequests(
+  links: OrchestrationV2ThreadShell["pullRequests"],
+  firstPage: boolean,
+): Pick<OrchestratorMcpThreadDetail, "pullRequests" | "pullRequestCount" | "openPullRequestCount"> {
+  const summary = threadPullRequests(links, firstPage);
+  if ((summary.pullRequestCount ?? 0) === 0) return {};
+  if (!firstPage || (summary.openPullRequestCount ?? 0) === 0) {
+    return { pullRequestCount: summary.pullRequestCount };
+  }
+  return summary;
+}
+
 function threadDetail(
   scope: McpInvocationScope,
   projection: Pick<
@@ -1161,6 +1204,8 @@ function threadDetail(
   firstPage: boolean,
 ): OrchestratorMcpThreadDetail {
   const pendingQuestionRequestIds = liveQuestionRequestIds(projection);
+  const backgroundWork = threadBackgroundWork(shell);
+  const pendingBackgroundTasks = backgroundWork.pendingBackgroundTasks ?? [];
   return {
     threadId: projection.thread.id,
     projectId: projection.thread.projectId,
@@ -1176,7 +1221,7 @@ function threadDetail(
     runtimeMode: projection.thread.runtimeMode,
     interactionMode: projection.thread.interactionMode,
     linkedPullRequest: projection.thread.linkedPullRequest ?? null,
-    ...threadPullRequests(projection.thread.pullRequests, firstPage),
+    ...threadDetailPullRequests(projection.thread.pullRequests, firstPage),
     titleRegeneration:
       projection.thread.titleRegeneration === undefined ||
       projection.thread.titleRegeneration === null
@@ -1185,13 +1230,14 @@ function threadDetail(
             requestId: projection.thread.titleRegeneration.requestId,
             startedAt: DateTime.formatIso(projection.thread.titleRegeneration.startedAt),
           },
-    lastTitleRegeneration:
-      projection.thread.lastTitleRegeneration == null
-        ? null
-        : {
+    ...(projection.thread.lastTitleRegeneration == null
+      ? {}
+      : {
+          lastTitleRegeneration: {
             ...projection.thread.lastTitleRegeneration,
             completedAt: DateTime.formatIso(projection.thread.lastTitleRegeneration.completedAt),
           },
+        }),
     branch: projection.thread.branch,
     worktreePath: projection.thread.worktreePath,
     parentThreadId: projection.thread.lineage.parentThreadId,
@@ -1209,9 +1255,10 @@ function threadDetail(
     archived: projection.thread.archivedAt !== null,
     ...threadSettlement(projection.thread),
     ...threadSnooze(shell, nowMs),
-    pinned: shell.pinnedAt != null,
+    ...(shell.pinnedAt != null ? { pinned: true } : {}),
     ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
-    ...threadBackgroundWork(shell),
+    ...(backgroundWork.blockedOnThreadWait ? { blockedOnThreadWait: true } : {}),
+    ...(pendingBackgroundTasks.length === 0 ? {} : { pendingBackgroundTasks }),
     createdAt: DateTime.formatIso(projection.thread.createdAt),
     updatedAt: DateTime.formatIso(projection.thread.updatedAt),
   };
@@ -1230,13 +1277,14 @@ function threadRun(
   projection: Pick<OrchestrationV2ThreadProjection, "providerTurns">,
   run: OrchestrationV2Run,
 ): OrchestratorMcpThreadRun {
+  const executedModel = runExecutedModel(projection, run);
   return {
     runId: run.id,
     ordinal: run.ordinal,
     status: run.status,
     providerInstanceId: run.modelSelection.instanceId,
     model: run.modelSelection.model,
-    executedModel: runExecutedModel(projection, run),
+    ...(executedModel === null ? {} : { executedModel }),
     requestedAt: DateTime.formatIso(run.requestedAt),
     startedAt: run.startedAt === null ? null : DateTime.formatIso(run.startedAt),
     completedAt: run.completedAt === null ? null : DateTime.formatIso(run.completedAt),
@@ -1245,7 +1293,7 @@ function threadRun(
 
 function jsonText(value: unknown): string {
   try {
-    return JSON.stringify(value, null, 2);
+    return JSON.stringify(value);
   } catch {
     return String(value);
   }
@@ -1422,7 +1470,7 @@ function timelineItem(input: {
     title: input.row.item.title,
     text: text === null ? null : text.slice(offset, end),
     textTruncated,
-    nextTextOffset: textTruncated ? end : null,
+    ...(textTruncated ? { nextTextOffset: end } : {}),
     updatedAt: DateTime.formatIso(input.row.item.updatedAt),
   };
 }
@@ -1501,7 +1549,118 @@ function timelineItemsWithinBudget(
 
 const encodeBotAsker = Schema.encodeSync(Schema.fromJsonString(BotAsker));
 
+const BUILTIN_BOTS_ROOT_PATTERN = /(^|[\\/])(?:\.trucode|\.t3)[\\/]bots(?:[\\/]|$)/iu;
+const MAX_SYMLINK_HOPS = 16;
+
+// Helpers drop BotMemoryScope fencing (RuntimePolicy omits brainPath; ProviderTurnStartService skips
+// scopeTurn), so non-owner helpers cannot safely run when shell or file tools are allowed.
+const HELPER_UNRESTRICTED_SHELL_OR_FILE_TOOLS: ReadonlyArray<string> = [
+  "Bash",
+  "PowerShell",
+  "Shell",
+  "Terminal",
+  "Exec",
+  "Monitor",
+  "bash",
+  "powershell",
+  "shell",
+  "terminal",
+  "exec",
+  "Read",
+  "Write",
+  "Edit",
+  "MultiEdit",
+  "NotebookEdit",
+  "Glob",
+  "Grep",
+  "LSP",
+  "SendUserFile",
+  "EnterWorktree",
+  "ExitWorktree",
+  "read",
+  "write",
+  "edit",
+  "glob",
+  "grep",
+];
+const HELPER_WILDCARD_BUILTIN_PROBE = "__t3_unrestricted_builtin_probe__";
+
+const OWNER_BRAIN_DELEGATE_GUIDANCE =
+  "Bot helpers cannot run in a private brain workspace. Choose an ordinary project from t3_project_list and pass target.projectId.";
+const OWNER_BRAIN_CAPABILITIES_GUIDANCE =
+  "Bot helpers cannot run in a private brain workspace. Choose an ordinary project from t3_project_list and pass projectId (or target.projectId to delegate_task).";
+const OWNER_NO_SAFE_DEFAULT_DELEGATE_GUIDANCE =
+  "No safe default project workspace is available for this bot helper. Choose an ordinary project from t3_project_list and pass target.projectId.";
+const OWNER_NO_SAFE_DEFAULT_CAPABILITIES_GUIDANCE =
+  "No safe default project workspace is available for this bot helper. Choose an ordinary project from t3_project_list and pass projectId (or target.projectId to delegate_task).";
+const NON_OWNER_BRAIN_REFUSAL = "Bot helpers cannot run in a private brain workspace.";
+const NON_OWNER_NO_SAFE_DEFAULT_REFUSAL =
+  "Unable to verify a safe non-brain project workspace for this bot helper.";
+const NON_OWNER_HELPER_UNISOLATED_TOOLS_REFUSAL =
+  "Delegated helpers do not enforce per-asker memory fencing, so non-owner requests cannot delegate when the bot's tool policy allows shell or file tools.";
+
+const helperAllowsUnrestrictedShellOrFileTools = (policy: BotToolPolicy): boolean =>
+  botToolAllowed(policy, HELPER_WILDCARD_BUILTIN_PROBE) ||
+  HELPER_UNRESTRICTED_SHELL_OR_FILE_TOOLS.some((tool) => botToolAllowed(policy, tool));
+
+const isWithinRoot = (
+  path: Path.Path,
+  root: string,
+  candidate: string,
+  caseInsensitive: boolean,
+): boolean => {
+  const resolvedRoot = path.resolve(root);
+  const resolvedCandidate = path.resolve(candidate);
+  const left = caseInsensitive ? resolvedRoot.toLowerCase() : resolvedRoot;
+  const right = caseInsensitive ? resolvedCandidate.toLowerCase() : resolvedCandidate;
+  const relative = path.relative(left, right);
+  return (
+    relative === "" ||
+    (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep))
+  );
+};
+
+// Untraced helper under capabilities/delegateTask spans; follows symlinks including non-existent descendants.
+const resolveExistingRealPath = Effect.fnUntraced(function* (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  target: string,
+): Effect.fn.Return<
+  { readonly status: "resolved"; readonly path: string } | { readonly status: "loop" } | undefined
+> {
+  let ancestor = path.resolve(target);
+  const missing: Array<string> = [];
+  const visitedLinks = new Set<string>();
+  let hops = 0;
+  for (;;) {
+    const real = yield* fileSystem.realPath(ancestor).pipe(Effect.orElseSucceed(() => undefined));
+    if (real !== undefined) {
+      return {
+        status: "resolved",
+        path: missing.length === 0 ? real : path.join(real, ...missing.toReversed()),
+      };
+    }
+    const linkTarget = yield* fileSystem
+      .readLink(ancestor)
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (linkTarget !== undefined) {
+      if (visitedLinks.has(ancestor) || hops >= MAX_SYMLINK_HOPS) {
+        return { status: "loop" };
+      }
+      visitedLinks.add(ancestor);
+      hops += 1;
+      ancestor = path.resolve(path.dirname(ancestor), linkTarget);
+      continue;
+    }
+    const parent = path.dirname(ancestor);
+    if (parent === ancestor) return undefined;
+    missing.push(path.basename(ancestor));
+    ancestor = parent;
+  }
+});
+
 const make = Effect.gen(function* () {
+  const observe = yield* HistoryReads.HistoryReads;
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -1514,44 +1673,223 @@ const make = Effect.gen(function* () {
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
   const botThreads = yield* Effect.serviceOption(BotThreads.BotThreads);
   const sqlClient = yield* Effect.serviceOption(SqlClient.SqlClient);
+  const capturedServerConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const capturedPath = yield* Effect.serviceOption(Path.Path);
+  const capturedFileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const capturedPlatform = yield* Effect.serviceOption(HostProcess.Platform);
 
   const botFenceFailure = (cause: { readonly message: string }) =>
     failure("orchestration_error", `Unable to fence the bot's helper task: ${cause.message}`);
 
-  // A remote helper runs as an ordinary thread without the local bot's tool policy.
-  const botDelegation = Effect.fn("OrchestratorMcpService.botDelegation")(function* (input: {
-    readonly parent: {
-      readonly thread: Pick<OrchestrationV2AppThread, "id" | "lineage">;
+  // Untraced helper under capabilities/delegateTask spans.
+  const isPrivateBrainPath = Effect.fnUntraced(function* (
+    candidate: string,
+    botBrainPath: string | undefined,
+  ) {
+    const config = Option.isSome(capturedServerConfig)
+      ? capturedServerConfig
+      : yield* Effect.serviceOption(ServerConfig.ServerConfig);
+    const path = Option.isSome(capturedPath)
+      ? capturedPath
+      : yield* Effect.serviceOption(Path.Path);
+    const fileSystem = Option.isSome(capturedFileSystem)
+      ? capturedFileSystem
+      : yield* Effect.serviceOption(FileSystem.FileSystem);
+    const platform = Option.getOrUndefined(
+      Option.isSome(capturedPlatform)
+        ? capturedPlatform
+        : yield* Effect.serviceOption(HostProcess.Platform),
+    );
+    const lexicalCandidate = Option.isSome(path) ? path.value.resolve(candidate) : candidate;
+    if (BUILTIN_BOTS_ROOT_PATTERN.test(lexicalCandidate)) return true;
+    const roots: Array<string> = [];
+    if (Option.isSome(config) && Option.isSome(path)) {
+      roots.push(botsFolderRoot(config.value.baseDir, path.value));
+    }
+    if (botBrainPath !== undefined && botBrainPath.trim() !== "") {
+      roots.push(botBrainPath);
+    }
+    const caseInsensitive = platform === "darwin" || platform === "win32";
+    if (Option.isSome(path)) {
+      if (roots.some((root) => isWithinRoot(path.value, root, candidate, caseInsensitive))) {
+        return true;
+      }
+      if (Option.isSome(fileSystem)) {
+        const resolvedCandidate = yield* resolveExistingRealPath(
+          fileSystem.value,
+          path.value,
+          candidate,
+        );
+        if (resolvedCandidate?.status === "loop") return true;
+        if (resolvedCandidate !== undefined) {
+          if (BUILTIN_BOTS_ROOT_PATTERN.test(resolvedCandidate.path)) return true;
+          for (const root of roots) {
+            if (isWithinRoot(path.value, root, resolvedCandidate.path, caseInsensitive)) {
+              return true;
+            }
+            const resolvedRoot = yield* resolveExistingRealPath(fileSystem.value, path.value, root);
+            if (
+              resolvedRoot?.status === "resolved" &&
+              isWithinRoot(path.value, resolvedRoot.path, resolvedCandidate.path, caseInsensitive)
+            ) {
+              return true;
+            }
+          }
+        }
+      }
+      return false;
+    }
+    const normalize = (value: string) => {
+      const trimmed = value.replaceAll("\\", "/").replace(/\/+$/u, "");
+      return caseInsensitive ? trimmed.toLowerCase() : trimmed;
     };
-    readonly userMessageId: MessageId;
-    readonly targetInstanceId: ProviderInstanceId | null;
-  }) {
-    if (Option.isNone(botThreads)) return undefined;
-    const bot = yield* botThreads.value
-      .forThread(input.parent.thread.id)
-      .pipe(Effect.mapError(botFenceFailure));
-    if (bot === undefined) return undefined;
-    if (input.parent.thread.lineage.relationshipToParent === "subagent") {
+    const normCandidate = normalize(candidate);
+    return roots.some((root) => {
+      const normRoot = normalize(root);
+      return (
+        normRoot !== "" && (normCandidate === normRoot || normCandidate.startsWith(`${normRoot}/`))
+      );
+    });
+  });
+
+  const loadAuthorizedBotCaller = Effect.fn("OrchestratorMcpService.loadAuthorizedBotCaller")(
+    function* (input: {
+      readonly parent: {
+        readonly thread: Pick<OrchestrationV2AppThread, "id" | "lineage">;
+      };
+      readonly userMessageId: MessageId;
+      readonly scopeSubagent?: boolean;
+    }) {
+      if (Option.isNone(botThreads)) return undefined;
+      const bot = yield* botThreads.value
+        .forThread(input.parent.thread.id)
+        .pipe(Effect.mapError(botFenceFailure));
+      if (bot === undefined) return undefined;
+      if (!bot.enabled) return yield* failure("capability_denied", "This bot is disabled.");
+      if (
+        input.scopeSubagent === true ||
+        input.parent.thread.lineage.relationshipToParent === "subagent"
+      ) {
+        return yield* failure(
+          "capability_denied",
+          "A bot's helper sub-agent cannot delegate further sub-agents.",
+        );
+      }
+      if (!botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, "delegate_task"))) {
+        return yield* failure(
+          "capability_denied",
+          "This bot's tool policy does not allow delegate_task.",
+        );
+      }
+      const asker = yield* botThreads.value
+        .askerForMessage(input.parent.thread.id, input.userMessageId)
+        .pipe(Effect.mapError(botFenceFailure));
+      return {
+        bot,
+        asker,
+        ownerTurn: BotThreads.canRunUnfenced(bot.kind, asker),
+      };
+    },
+  );
+
+  const requireActiveProject = Effect.fn("OrchestratorMcpService.requireActiveProject")(function* (
+    projectId: ProjectId,
+  ) {
+    const project = yield* requireProject(projectId);
+    if (project.deletedAt != null || project.archivedAt != null) {
       return yield* failure(
-        "capability_denied",
-        "A bot's helper sub-agent cannot delegate further sub-agents.",
+        "invalid_request",
+        `Project ${projectId} is archived or deleted and cannot be targeted for delegation.`,
       );
     }
-    const asker = yield* botThreads.value
-      .askerForMessage(input.parent.thread.id, input.userMessageId)
-      .pipe(Effect.mapError(botFenceFailure));
-    const native =
-      input.targetInstanceId !== null &&
-      (yield* providerAdapters.get(input.targetInstanceId).pipe(
-        Effect.flatMap((adapter) => adapter.getCapabilities()),
-        Effect.map(supportsBotToolPolicy),
-        Effect.mapError(botFenceFailure),
-      ));
-    if (!native && !BotThreads.canRunUnfenced(bot.kind, asker)) {
-      return yield* failure("capability_denied", BotThreads.UNFENCED_BOT_REFUSAL);
-    }
-    return { botId: bot.botId, asker, runtimeMode: bot.runtimeMode };
+    return project;
   });
+
+  const resolveBotLocalWorkspace = Effect.fn("OrchestratorMcpService.resolveBotLocalWorkspace")(
+    function* (input: {
+      readonly bot: BotThreads.BotThreadPolicy;
+      readonly ownerTurn: boolean;
+      readonly parent: {
+        readonly thread: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">;
+      };
+      readonly requestedProjectId: ProjectId | undefined;
+      readonly mode: "capabilities" | "delegate";
+    }): Effect.fn.Return<
+      | {
+          readonly status: "ok";
+          readonly project: Effect.Success<ReturnType<typeof requireProject>> | undefined;
+          readonly cwd: string;
+        }
+      | {
+          readonly status: "blocked";
+          readonly message: string;
+        },
+      OrchestratorMcpFailure
+    > {
+      const brainMessage = input.ownerTurn
+        ? input.mode === "capabilities"
+          ? OWNER_BRAIN_CAPABILITIES_GUIDANCE
+          : OWNER_BRAIN_DELEGATE_GUIDANCE
+        : NON_OWNER_BRAIN_REFUSAL;
+      const noSafeDefaultMessage = input.ownerTurn
+        ? input.mode === "capabilities"
+          ? OWNER_NO_SAFE_DEFAULT_CAPABILITIES_GUIDANCE
+          : OWNER_NO_SAFE_DEFAULT_DELEGATE_GUIDANCE
+        : NON_OWNER_NO_SAFE_DEFAULT_REFUSAL;
+      const parentWorktree =
+        input.parent.thread.worktreePath !== null &&
+        input.parent.thread.worktreePath !== undefined &&
+        input.parent.thread.worktreePath.trim() !== ""
+          ? input.parent.thread.worktreePath
+          : undefined;
+
+      if (input.requestedProjectId !== undefined) {
+        const project = yield* requireActiveProject(input.requestedProjectId);
+        const crossProject = input.requestedProjectId !== input.parent.thread.projectId;
+        const projectIsBrain = yield* isPrivateBrainPath(
+          project.workspaceRoot,
+          input.bot.brainPath,
+        );
+        const inheritedWorktree = crossProject ? undefined : parentWorktree;
+        const worktreeIsBrain =
+          inheritedWorktree !== undefined &&
+          (yield* isPrivateBrainPath(inheritedWorktree, input.bot.brainPath));
+        if (projectIsBrain || worktreeIsBrain) {
+          return yield* failure("capability_denied", brainMessage);
+        }
+        const resolvedCwd = inheritedWorktree ?? project.workspaceRoot;
+        if (resolvedCwd.trim() === "") {
+          return yield* failure("capability_denied", noSafeDefaultMessage);
+        }
+        return { status: "ok", project, cwd: resolvedCwd };
+      }
+
+      const parentProject = yield* projects.getById(input.parent.thread.projectId).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+      );
+      const worktreeIsBrain =
+        parentWorktree !== undefined &&
+        (yield* isPrivateBrainPath(parentWorktree, input.bot.brainPath));
+      const projectIsBrain =
+        parentProject !== undefined &&
+        (yield* isPrivateBrainPath(parentProject.workspaceRoot, input.bot.brainPath));
+      if (worktreeIsBrain || projectIsBrain) {
+        return { status: "blocked", message: brainMessage };
+      }
+      if (
+        parentProject !== undefined &&
+        (parentProject.deletedAt != null || parentProject.archivedAt != null)
+      ) {
+        return { status: "blocked", message: noSafeDefaultMessage };
+      }
+      const resolvedCwd = parentWorktree ?? parentProject?.workspaceRoot;
+      if (resolvedCwd === undefined || resolvedCwd.trim() === "") {
+        return { status: "blocked", message: noSafeDefaultMessage };
+      }
+      return { status: "ok", project: parentProject, cwd: resolvedCwd };
+    },
+  );
 
   const recordBotFence = Effect.fn("OrchestratorMcpService.recordBotFence")(function* (input: {
     readonly botId: string;
@@ -1847,11 +2185,14 @@ const make = Effect.gen(function* () {
       }),
       threadManagement.getRunCount(shell.id),
     ]).pipe(Effect.mapError(threadManagementFailure));
-    const { providerTurns } = yield* threadManagement
-      .getProjectThreadRecords(input, ["providerTurns"], {
-        providerTurnAttemptIds: records.runs.flatMap((run) => run.activeAttemptId ?? []),
-      })
-      .pipe(Effect.mapError(threadManagementFailure));
+    const { providerTurns } =
+      records.runs.length === 0
+        ? { providerTurns: [] }
+        : yield* threadManagement
+            .getProjectThreadRecords(input, ["providerTurns"], {
+              providerTurnAttemptIds: records.runs.flatMap((run) => run.activeAttemptId ?? []),
+            })
+            .pipe(Effect.mapError(threadManagementFailure));
     const target = { ...records, providerTurns, contextTransfers: [] };
     return { parent, target, shell, runCount } as const;
   });
@@ -1869,12 +2210,12 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => undefined),
         );
 
-  const scanWorkspace = (instanceId: ServerProvider["instanceId"], cwd: string) =>
+  const scanWorkspace = (instanceId: ServerProvider["instanceId"], cwd: string, fresh = false) =>
     projects
       .workspaceScanDirectory(cwd)
       .pipe(
         Effect.flatMap((scanCwd) =>
-          providerRegistry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd }),
+          providerRegistry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd, fresh }),
         ),
       );
 
@@ -1925,6 +2266,29 @@ const make = Effect.gen(function* () {
       ),
     );
   };
+
+  /**
+   * The user's top starred model on this instance, else their top visible model. With every model
+   * hidden it falls back to the provider's first model, as before, rather than refusing the call.
+   */
+  const instanceDefaultModel = Effect.fn("OrchestratorMcpService.instanceDefaultModel")(function* (
+    provider: ServerProvider,
+  ) {
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+    );
+    const starred = new Set(
+      (settings.favorites ?? [])
+        .filter((favorite) => favorite.provider === provider.instanceId)
+        .map((favorite) => resolveModelFavoriteSlug([provider], favorite)),
+    );
+    const models = visibleModels(
+      provider,
+      settings.providerModelPreferences?.[provider.instanceId],
+    );
+    return (models.find((model) => starred.has(model.slug)) ?? models[0] ?? provider.models[0])
+      ?.slug;
+  });
 
   const resolveTarget = Effect.fn("OrchestratorMcpService.resolveTarget")(function* (input: {
     readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
@@ -2018,7 +2382,10 @@ const make = Effect.gen(function* () {
       requestedModel ??
       (instanceId === inheritedSelection.instanceId
         ? inheritedSelection.model
-        : provider.models[0]?.slug);
+        : input.skipProjectEnablementFilter === true
+          ? // A retry only replays its accepted command, so it resolves as before preferences.
+            provider.models[0]?.slug
+          : yield* instanceDefaultModel(provider));
     if (model === undefined) {
       return yield* failure(
         "model_unavailable",
@@ -2034,12 +2401,16 @@ const make = Effect.gen(function* () {
     }
     const advertised = advertisedModel(provider, model);
     const descriptors = (advertised ?? optionCatalogModel)?.capabilities?.optionDescriptors;
-    const requestedOptions = yield* validateModelOptions(
+    const validatedOptions = validateModelOptions(
       provider,
       model,
       input.target?.options,
       optionCatalogModel,
     );
+    // A retry only replays its accepted command; options it can no longer validate must not refuse it.
+    const requestedOptions = yield* input.skipAgentModeRefusal === true
+      ? validatedOptions.pipe(Effect.orElseSucceed(() => undefined))
+      : validatedOptions;
     if (input.skipAgentModeRefusal !== true) {
       yield* refuseAgentModePick({
         callerRuntimeMode: input.parent.thread.runtimeMode,
@@ -2358,6 +2729,7 @@ const make = Effect.gen(function* () {
           ),
         );
     }
+    if (resultRunIds.length > 0) observe?.("taskResultLookup", resultRecords.turnItems);
     return response;
   });
 
@@ -2494,13 +2866,14 @@ const make = Effect.gen(function* () {
       providerInstanceId: task.providerInstanceId,
       model: task.model,
       executedModel: task.executedModel ?? null,
+      options: task.modelSelection?.options ?? [],
       summary: task.result,
       resultContextTransferId: null,
       latestTerminalRunId: null,
       latestTerminalStatus: terminal
         ? (status as OrchestratorMcpDelegateTaskResult["latestTerminalStatus"])
         : null,
-      latestTerminalSummary: terminal ? task.result : null,
+      latestTerminalSummary: null,
       latestTerminalResultContextTransferId: null,
       // Its questions and approvals are answered in the environment it runs in.
       hasPendingQuestion: false,
@@ -2750,6 +3123,7 @@ const make = Effect.gen(function* () {
         modelSelection,
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
+        ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
         createdBy: "agent",
         creationSource: "mcp",
         ...(commandId === undefined ? {} : { commandId }),
@@ -2865,6 +3239,8 @@ const make = Effect.gen(function* () {
                   ? "new_thread"
                   : "continue",
           workspaceStrategy,
+          // Omitted keeps the stored mode, which may be one only Settings offers.
+          ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
           modelSelection: existing.modelSelection,
           runtimeMode: existing.runtimeMode,
           interactionMode: existing.interactionMode,
@@ -3089,55 +3465,357 @@ const make = Effect.gen(function* () {
 
     capabilities: Effect.fn("OrchestratorMcpService.capabilities")(function* (scope, input = {}) {
       const { parent, limits } = yield* loadCaller(scope, []);
-      const cwd = parent === undefined ? undefined : yield* parentWorkspaceCwd(parent);
+      const bot =
+        parent !== undefined && Option.isSome(botThreads)
+          ? yield* botThreads.value
+              .forThread(parent.thread.id)
+              .pipe(Effect.mapError(botFenceFailure))
+          : undefined;
+      const isBotHelper =
+        bot !== undefined &&
+        (scope.thread?.subagent === true ||
+          parent?.thread.lineage.relationshipToParent === "subagent");
+      const botDelegateAllowed =
+        bot !== undefined &&
+        botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, "delegate_task"));
+      let botIsOwnerTurn = false;
+      if (bot !== undefined && parent !== undefined && scope.thread !== undefined) {
+        const parentWithRuns = yield* loadCallerRecords(parent.thread.id, ["runs"]).pipe(
+          Effect.orElseSucceed(() => undefined),
+        );
+        const activeRun =
+          parentWithRuns === undefined
+            ? undefined
+            : (ThreadManagementService.latestActiveRun(parentWithRuns) ??
+              (yield* backgroundSubagentRun(scope as McpThreadInvocationScope, parent.thread.id)));
+        const runMatchesCaller =
+          activeRun !== undefined &&
+          (activeRun.providerInstanceId === undefined ||
+            activeRun.providerInstanceId === scope.thread.providerInstanceId);
+        const asker =
+          runMatchesCaller && Option.isSome(botThreads)
+            ? yield* botThreads.value
+                .askerForMessage(parent.thread.id, activeRun.userMessageId)
+                .pipe(Effect.orElseSucceed(() => undefined))
+            : undefined;
+        botIsOwnerTurn = BotThreads.canRunUnfenced(bot.kind, asker);
+      }
+      const crossProject =
+        parent !== undefined &&
+        input.projectId !== undefined &&
+        input.projectId !== parent.thread.projectId;
+      if (crossProject) {
+        if (bot === undefined) {
+          return yield* failure(
+            "invalid_request",
+            "Only a personal bot working for its owner can inspect or delegate into another local project.",
+          );
+        }
+        if (!bot.enabled) return yield* failure("capability_denied", "This bot is disabled.");
+        if (isBotHelper) {
+          return yield* failure(
+            "capability_denied",
+            "A bot's helper sub-agent cannot delegate to another project.",
+          );
+        }
+        if (!botIsOwnerTurn) {
+          return yield* failure(
+            "capability_denied",
+            "Only the owner of a personal bot can inspect or delegate into another local project.",
+          );
+        }
+      }
+      let destination: Effect.Success<ReturnType<typeof requireProject>> | undefined;
+      let cwd: string | undefined;
+      let implicitWorkspaceBlocker: string | undefined;
+      if (bot !== undefined && parent !== undefined) {
+        if (input.projectId !== undefined || (bot.enabled && !isBotHelper && botDelegateAllowed)) {
+          const workspaceCheck = yield* resolveBotLocalWorkspace({
+            bot,
+            ownerTurn: botIsOwnerTurn,
+            parent,
+            requestedProjectId: input.projectId,
+            mode: "capabilities",
+          });
+          if (workspaceCheck.status === "blocked") {
+            implicitWorkspaceBlocker = workspaceCheck.message;
+          } else {
+            destination = input.projectId !== undefined ? workspaceCheck.project : undefined;
+            cwd = workspaceCheck.cwd;
+          }
+        }
+      } else {
+        destination =
+          input.projectId !== undefined ? yield* requireActiveProject(input.projectId) : undefined;
+        cwd =
+          destination !== undefined
+            ? destination.workspaceRoot
+            : parent === undefined
+              ? undefined
+              : yield* parentWorkspaceCwd(parent);
+      }
+      const targetProjectId = destination?.id ?? parent?.thread.projectId;
+      const nonOwnerUnisolatedTools =
+        bot !== undefined &&
+        bot.enabled &&
+        !isBotHelper &&
+        botDelegateAllowed &&
+        !botIsOwnerTurn &&
+        helperAllowsUnrestrictedShellOrFileTools(bot.toolPolicy);
       const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
       const enabledForCaller = (provider: ServerProvider) =>
-        parent === undefined ||
-        resolveProjectProviderInstanceEnabled(
-          settings,
-          parent.thread.projectId,
-          provider.instanceId,
+        targetProjectId === undefined ||
+        resolveProjectProviderInstanceEnabled(settings, targetProjectId, provider.instanceId);
+      const gatewayConflict =
+        bot?.gateway !== undefined &&
+        targetProjectId !== undefined &&
+        Object.hasOwn(
+          settings.projectSettingsOverrides[targetProjectId]?.mcpServers ?? {},
+          bot.gateway.name,
         );
+      const enforcesBotPolicyByInstance = new Map<ProviderInstanceId, boolean>();
+      if (
+        bot !== undefined &&
+        bot.enabled &&
+        !isBotHelper &&
+        botDelegateAllowed &&
+        !botIsOwnerTurn
+      ) {
+        yield* Effect.forEach(
+          [...orchestrationCapableInstanceIds],
+          (instanceId) =>
+            providerAdapters.get(instanceId).pipe(
+              Effect.flatMap((adapter) => adapter.getCapabilities()),
+              Effect.map(supportsBotToolPolicy),
+              Effect.orElseSucceed(() => false),
+              Effect.tap((enforces) =>
+                Effect.sync(() => void enforcesBotPolicyByInstance.set(instanceId, enforces)),
+              ),
+            ),
+          { concurrency: "unbounded", discard: true },
+        );
+      }
+      const providerInstances = yield* Effect.serviceOption(
+        ProviderInstanceRegistry.ProviderInstanceRegistry,
+      );
+      if (input.refresh === true) {
+        yield* providerRegistry.invalidateModelCaches({ cwd, fresh: true });
+        yield* providerRegistry.refresh();
+        if (Option.isSome(providerInstances)) {
+          const refreshedProviders = yield* loadProviders;
+          const instances = yield* providerInstances.value.listInstances;
+          yield* Effect.forEach(
+            instances.filter(
+              (instance) =>
+                instance.refreshModels !== undefined &&
+                refreshedProviders.some(
+                  (provider) =>
+                    provider.instanceId === instance.instanceId &&
+                    provider.enabled &&
+                    provider.installed,
+                ),
+            ),
+            (instance) =>
+              (instance.refreshModels?.() ?? Effect.void).pipe(
+                Effect.ignore({ log: true }),
+                Effect.andThen(providerRegistry.refreshInstance(instance.instanceId)),
+              ),
+            { concurrency: "unbounded", discard: true },
+          );
+        }
+      }
       const cachedProviders = yield* loadProviders;
       // Periodic health checks need a client lease, so a headless or peer-driven host re-probes here.
-      const unhealthy = cachedProviders.filter(
-        (provider) =>
-          provider.enabled &&
-          provider.installed &&
-          (provider.status === "error" || provider.auth.status === "unauthenticated") &&
-          enabledForCaller(provider) &&
-          orchestrationCapableInstanceIds.has(provider.instanceId),
-      );
+      const unhealthy =
+        input.refresh === true
+          ? []
+          : cachedProviders.filter(
+              (provider) =>
+                provider.enabled &&
+                provider.installed &&
+                (provider.status === "error" || provider.auth.status === "unauthenticated") &&
+                enabledForCaller(provider) &&
+                orchestrationCapableInstanceIds.has(provider.instanceId),
+            );
       yield* Effect.forEach(
         unhealthy,
         (provider) => providerRegistry.refreshInstance(provider.instanceId),
         { concurrency: "unbounded", discard: true },
       );
       const machineProviders = unhealthy.length > 0 ? yield* loadProviders : cachedProviders;
-      const unscanned =
+      const toScan =
         cwd === undefined
           ? []
           : machineProviders.filter(
               (provider) =>
                 provider.enabled &&
-                !provider.workspaceSnapshots?.some((snapshot) => snapshot.cwd === cwd),
+                (input.refresh === true ||
+                  !provider.workspaceSnapshots?.some((snapshot) => snapshot.cwd === cwd)),
             );
-      if (cwd !== undefined && unscanned.length > 0) {
-        yield* Effect.forEach(unscanned, (provider) => scanWorkspace(provider.instanceId, cwd), {
-          concurrency: "unbounded",
-          discard: true,
-        });
+      if (cwd !== undefined && toScan.length > 0) {
+        if (input.refresh === true) {
+          // `fresh: true` drops sibling snapshots for `cwd`; run it once first so concurrent scans don't drop each other.
+          const [first, ...rest] = toScan;
+          if (first !== undefined) {
+            yield* scanWorkspace(first.instanceId, cwd, true);
+          }
+          if (rest.length > 0) {
+            yield* Effect.forEach(
+              rest,
+              (provider) => scanWorkspace(provider.instanceId, cwd, false),
+              {
+                concurrency: "unbounded",
+                discard: true,
+              },
+            );
+          }
+        } else {
+          yield* Effect.forEach(
+            toScan,
+            (provider) => scanWorkspace(provider.instanceId, cwd, false),
+            {
+              concurrency: "unbounded",
+              discard: true,
+            },
+          );
+        }
       }
       const providers = withWorkspaceModels(
-        unscanned.length > 0 ? yield* loadProviders : machineProviders,
+        toScan.length > 0 ? yield* loadProviders : machineProviders,
         cwd,
       );
       const inherited = parent?.thread.modelSelection;
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+      const mappedProviders = providers.map((provider) => {
+        // Snapshots list instances any project enables; delegate_task checks the target project.
+        const constraints = [
+          ...providerConstraints(
+            enabledForCaller(provider) ? provider : { ...provider, enabled: false },
+            orchestrationCapableInstanceIds.has(provider.instanceId),
+          ),
+        ];
+        if (bot !== undefined) {
+          if (!bot.enabled) {
+            constraints.push("This bot is disabled.");
+          } else if (isBotHelper) {
+            constraints.push("A bot's helper sub-agent cannot delegate further sub-agents.");
+          } else if (!botDelegateAllowed) {
+            constraints.push("This bot's tool policy does not allow delegate_task.");
+          } else {
+            if (implicitWorkspaceBlocker !== undefined) {
+              constraints.push(implicitWorkspaceBlocker);
+            }
+            if (nonOwnerUnisolatedTools) {
+              constraints.push(NON_OWNER_HELPER_UNISOLATED_TOOLS_REFUSAL);
+            }
+            if (gatewayConflict) {
+              constraints.push("This project's MCP server conflicts with the bot gateway.");
+            }
+            if (
+              !botIsOwnerTurn &&
+              orchestrationCapableInstanceIds.has(provider.instanceId) &&
+              enforcesBotPolicyByInstance.get(provider.instanceId) !== true
+            ) {
+              constraints.push(BotThreads.UNFENCED_BOT_REFUSAL);
+            }
+          }
+        }
+        const isFavorite = (model: ServerProviderModel) =>
+          (settings.favorites ?? []).some(
+            (favorite) =>
+              favorite.provider === provider.instanceId &&
+              resolveModelFavoriteSlug([provider], favorite) === model.slug,
+          );
+        const { listed, omitted } = listCapabilityModels({
+          provider,
+          preferences: settings.providerModelPreferences?.[provider.instanceId],
+          searchTerms,
+          isPinned: (model) =>
+            model.isCustom ||
+            (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
+            isFavorite(model),
+        });
+        return {
+          providerInstanceId: provider.instanceId,
+          driverKind: provider.driver,
+          displayName: provider.displayName ?? null,
+          models: listed.map((model) => {
+            const options = model.capabilities?.optionDescriptors ?? [];
+            return {
+              id: model.slug,
+              ...(model.name.toLowerCase() === model.slug.toLowerCase()
+                ? {}
+                : { label: model.name }),
+              ...(options.length === 0 ? {} : { options: options.map(capabilityModelOption) }),
+              ...(isFavorite(model) ? { favorite: true as const } : {}),
+            };
+          }),
+          ...(omitted === 0 ? {} : { omittedModels: omitted }),
+          ...(provider.supportedRuntimeModes === undefined ||
+          provider.supportedRuntimeModes.length === 0
+            ? {}
+            : { runtimeModes: [...provider.supportedRuntimeModes] }),
+          authStatus: provider.auth.status,
+          canRunChildTask: constraints.length === 0,
+          canRunCrossProviderChildTask: constraints.length === 0,
+          constraints,
+        };
+      });
+      const runtimeMode =
+        bot === undefined
+          ? limits.runtimeMode
+          : scope.runtimeModeCeiling !== undefined &&
+              isRuntimeModeAbove(bot.runtimeMode, scope.runtimeModeCeiling)
+            ? scope.runtimeModeCeiling
+            : bot.runtimeMode;
+      const features =
+        bot === undefined
+          ? {
+              appOwnedSubagents: true,
+              asyncPolling: true,
+              cancellation: true,
+              batchThreadCreation: true,
+              threadManagement: true,
+              incrementalThreadRead: true,
+              scheduledTasks: true,
+              maxBatchThreads: 20,
+            }
+          : {
+              appOwnedSubagents:
+                bot.enabled &&
+                !isBotHelper &&
+                botDelegateAllowed &&
+                implicitWorkspaceBlocker === undefined &&
+                !nonOwnerUnisolatedTools &&
+                !gatewayConflict &&
+                mappedProviders.some((provider) => provider.canRunChildTask),
+              asyncPolling:
+                bot.enabled &&
+                botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, "task_status")),
+              cancellation:
+                bot.enabled &&
+                botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, "task_cancel")),
+              batchThreadCreation: false,
+              threadManagement:
+                bot.enabled &&
+                (botToolAllowed(
+                  bot.toolPolicy,
+                  mcpToolName(T3_MCP_SERVER_NAME, "t3_thread_list"),
+                ) ||
+                  botToolAllowed(
+                    bot.toolPolicy,
+                    mcpToolName(T3_MCP_SERVER_NAME, "t3_thread_read"),
+                  )),
+              incrementalThreadRead:
+                bot.enabled &&
+                botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, "t3_thread_read")),
+              scheduledTasks: false,
+              maxBatchThreads: 0,
+            };
       return {
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
@@ -3150,63 +3828,10 @@ const make = Effect.gen(function* () {
               ?.models.find((model) => model.slug === inherited?.model)?.capabilities
               ?.optionDescriptors,
           ) ?? [],
-        runtimeMode: limits.runtimeMode,
+        runtimeMode,
         interactionMode: limits.interactionMode,
-        providers: providers.map((provider) => {
-          // Snapshots list instances any project enables; delegate_task checks the caller's project.
-          const constraints = providerConstraints(
-            enabledForCaller(provider) ? provider : { ...provider, enabled: false },
-            orchestrationCapableInstanceIds.has(provider.instanceId),
-          );
-          const isFavorite = (model: ServerProviderModel) =>
-            (settings.favorites ?? []).some(
-              (favorite) =>
-                favorite.provider === provider.instanceId && favorite.model === model.slug,
-            );
-          const { listed, omitted } = listCapabilityModels({
-            provider,
-            preferences: settings.providerModelPreferences?.[provider.instanceId],
-            searchTerms,
-            isPinned: (model) =>
-              model.isCustom ||
-              (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
-              isFavorite(model),
-          });
-          return {
-            providerInstanceId: provider.instanceId,
-            driverKind: provider.driver,
-            displayName: provider.displayName ?? null,
-            models: listed.map((model) => {
-              const options = model.capabilities?.optionDescriptors ?? [];
-              return {
-                id: model.slug,
-                ...(model.name.toLowerCase() === model.slug.toLowerCase()
-                  ? {}
-                  : { label: model.name }),
-                ...(options.length === 0 ? {} : { options: options.map(capabilityModelOption) }),
-                ...(isFavorite(model) ? { favorite: true as const } : {}),
-              };
-            }),
-            ...(omitted === 0 ? {} : { omittedModels: omitted }),
-            ...(provider.supportedRuntimeModes === undefined ||
-            provider.supportedRuntimeModes.length === 0
-              ? {}
-              : { runtimeModes: [...provider.supportedRuntimeModes] }),
-            canRunChildTask: constraints.length === 0,
-            canRunCrossProviderChildTask: constraints.length === 0,
-            constraints: [...constraints],
-          };
-        }),
-        features: {
-          appOwnedSubagents: true,
-          asyncPolling: true,
-          cancellation: true,
-          batchThreadCreation: true,
-          threadManagement: true,
-          incrementalThreadRead: true,
-          scheduledTasks: true,
-          maxBatchThreads: 20,
-        },
+        providers: mappedProviders,
+        features,
       };
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
@@ -3216,16 +3841,6 @@ const make = Effect.gen(function* () {
           ? undefined
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
-      if (
-        environmentId === undefined &&
-        input.target?.projectId !== undefined &&
-        input.target.projectId !== parent.thread.projectId
-      ) {
-        return yield* failure(
-          "invalid_request",
-          "A local task runs in this thread's project. Omit target.projectId, or pass target.environmentId to run it in that environment's project.",
-        );
-      }
       const parentRun =
         ThreadManagementService.latestActiveRun(parent) ??
         (yield* backgroundSubagentRun(scope, parent.thread.id));
@@ -3240,11 +3855,17 @@ const make = Effect.gen(function* () {
         );
       }
       if (input.target !== undefined && environmentId !== undefined) {
-        yield* botDelegation({
+        const remoteBot = yield* loadAuthorizedBotCaller({
           parent,
           userMessageId: parentRun.userMessageId,
-          targetInstanceId: null,
+          scopeSubagent: scope.thread.subagent === true,
         });
+        if (remoteBot !== undefined && !remoteBot.ownerTurn) {
+          return yield* failure(
+            "capability_denied",
+            "Only the owner of a personal bot can delegate to a linked machine.",
+          );
+        }
         // The task's child runs as an ordinary thread there; this thread keeps the task.
         const { taskId } = yield* remoteDelegation.delegate(scope, {
           ...input,
@@ -3255,6 +3876,85 @@ const make = Effect.gen(function* () {
           ? awaitTask(scope, taskId, taskId, input.timeoutMs)
           : readTask(scope, taskId, false, true);
       }
+      // A personal bot starts in its own brain project. Resolve an explicit destination
+      // only after verifying the original asker, even when the helper runs fenced.
+      const projectId = input.target?.projectId ?? parent.thread.projectId;
+      const crossProject = projectId !== parent.thread.projectId;
+      if (crossProject && scope.thread.subagent) {
+        return yield* failure("capability_denied", "A helper cannot delegate to another project.");
+      }
+      const callerBot = yield* loadAuthorizedBotCaller({
+        parent,
+        userMessageId: parentRun.userMessageId,
+        scopeSubagent: scope.thread.subagent === true,
+      });
+      if (crossProject && callerBot === undefined) {
+        return yield* failure(
+          "invalid_request",
+          "A local task runs in this thread's project. Omit target.projectId, or pass target.environmentId to run it in that environment's project. Only a personal bot working for its owner can delegate into another local project.",
+        );
+      }
+      let destination: Effect.Success<ReturnType<typeof requireProject>> | undefined;
+      let resolvedCwd: string | undefined;
+      if (callerBot !== undefined) {
+        if (crossProject && !callerBot.ownerTurn) {
+          return yield* failure(
+            "capability_denied",
+            "Only the owner of a personal bot can delegate into another local project.",
+          );
+        }
+        const workspaceCheck = yield* resolveBotLocalWorkspace({
+          bot: callerBot.bot,
+          ownerTurn: callerBot.ownerTurn,
+          parent,
+          requestedProjectId: input.target?.projectId,
+          mode: "delegate",
+        });
+        if (workspaceCheck.status === "blocked") {
+          return yield* failure("capability_denied", workspaceCheck.message);
+        }
+        if (callerBot.bot.gateway !== undefined) {
+          const settings = yield* serverSettings.getSettings.pipe(
+            Effect.mapError(() =>
+              failure("orchestration_error", "Unable to read server settings."),
+            ),
+          );
+          if (
+            Object.hasOwn(
+              settings.projectSettingsOverrides[projectId]?.mcpServers ?? {},
+              callerBot.bot.gateway.name,
+            )
+          ) {
+            return yield* failure(
+              "capability_denied",
+              "This project's MCP server conflicts with the bot gateway.",
+            );
+          }
+        }
+        if (
+          !callerBot.ownerTurn &&
+          helperAllowsUnrestrictedShellOrFileTools(callerBot.bot.toolPolicy)
+        ) {
+          return yield* failure("capability_denied", NON_OWNER_HELPER_UNISOLATED_TOOLS_REFUSAL);
+        }
+        destination = crossProject ? workspaceCheck.project : undefined;
+        resolvedCwd = workspaceCheck.cwd;
+      } else {
+        resolvedCwd = yield* parentWorkspaceCwd(parent);
+      }
+      const botRuntimeMode = callerBot?.bot.runtimeMode;
+      const workspace =
+        destination === undefined
+          ? botRuntimeMode === undefined
+            ? parent.thread
+            : { ...parent.thread, runtimeMode: botRuntimeMode }
+          : {
+              ...parent.thread,
+              projectId,
+              branch: null,
+              worktreePath: null,
+              ...(botRuntimeMode === undefined ? {} : { runtimeMode: botRuntimeMode }),
+            };
       const providers = yield* loadProviders;
       const key = yield* requestKey(input.clientRequestId);
       const commandId = stableCommandId({
@@ -3264,21 +3964,26 @@ const make = Effect.gen(function* () {
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
       const target = yield* resolveTargetRechecking({
-        parent,
+        parent: { thread: workspace },
         target: input.target,
         providers,
-        cwd: yield* parentWorkspaceCwd(parent),
+        cwd: resolvedCwd,
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
-      const bot = yield* botDelegation({
-        parent,
-        userMessageId: parentRun.userMessageId,
-        targetInstanceId: target.modelSelection.instanceId,
-      });
+      if (callerBot !== undefined && !callerBot.ownerTurn) {
+        const native = yield* providerAdapters.get(target.modelSelection.instanceId).pipe(
+          Effect.flatMap((adapter) => adapter.getCapabilities()),
+          Effect.map(supportsBotToolPolicy),
+          Effect.mapError(botFenceFailure),
+        );
+        if (!native) {
+          return yield* failure("capability_denied", BotThreads.UNFENCED_BOT_REFUSAL);
+        }
+      }
       // A bot's helper inherits the bot's own runtimeMode rather than the parent thread's stored mode.
       const runtimeMode = yield* resolveRuntimeMode(
-        bot === undefined ? parent.thread.runtimeMode : bot.runtimeMode,
+        callerBot === undefined ? parent.thread.runtimeMode : callerBot.bot.runtimeMode,
         input.runtimeMode,
         target,
       );
@@ -3290,12 +3995,12 @@ const make = Effect.gen(function* () {
       if (
         input.isolation === "worktree" &&
         !isRetryOfAcceptedDelegation &&
-        (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
+        (yield* threadLaunch.isNonGitProject(projectId))
       ) {
         const repositories = yield* threadLaunch
           .childWorktreeRepositories({
-            projectId: parent.thread.projectId,
-            parentWorktreePath: parent.thread.worktreePath,
+            projectId,
+            parentWorktreePath: workspace.worktreePath,
           })
           .pipe(
             Effect.mapError((error) =>
@@ -3309,14 +4014,14 @@ const make = Effect.gen(function* () {
         // parent's branch where it has it, and `HEAD` leaves it on its default branch.
         workspaceStrategy = {
           type: "worktree",
-          baseRef: parent.thread.branch ?? "HEAD",
+          baseRef: workspace.branch ?? "HEAD",
           ...(repositories === undefined ? {} : { repositories }),
         };
       } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
-        const project = yield* requireProject(parent.thread.projectId);
+        const project = destination ?? (yield* requireProject(projectId));
         const base = yield* gitDriver
           .resolveCommit({
-            cwd: parent.thread.worktreePath ?? project.workspaceRoot,
+            cwd: workspace.worktreePath ?? project.workspaceRoot,
             revision: "HEAD",
           })
           .pipe(
@@ -3327,7 +4032,7 @@ const make = Effect.gen(function* () {
         // Launch preparation creates the worktree from the project root, so a
         // parent checkout in another repository (such as a Git folder inside
         // Scratch) would hand it a commit it cannot find.
-        if (parent.thread.worktreePath !== null) {
+        if (workspace.worktreePath !== null) {
           yield* gitDriver
             .resolveCommit({ cwd: project.workspaceRoot, revision: base.commitSha })
             .pipe(
@@ -3341,7 +4046,7 @@ const make = Effect.gen(function* () {
         }
         // Other repositories in the project can only match a branch name, so name the
         // parent's branch when it still points at the parent's commit.
-        const branch = parent.thread.branch;
+        const branch = workspace.branch;
         const branchAtBase =
           branch !== null &&
           (yield* gitDriver
@@ -3358,8 +4063,8 @@ const make = Effect.gen(function* () {
       }
       const parentNodeId = parentRun.rootNodeId;
       // Unfenced helpers also need the bot's MCP server list and the original asker.
-      if (bot !== undefined) {
-        yield* recordBotFence({ botId: bot.botId, asker: bot.asker, commandId });
+      if (callerBot !== undefined) {
+        yield* recordBotFence({ botId: callerBot.bot.botId, asker: callerBot.asker, commandId });
       }
       // The command commits the child's preparing run, which only this call
       // prepares, so a caller that goes away must not stop it in between.
@@ -3370,7 +4075,9 @@ const make = Effect.gen(function* () {
           // receipt-replay exemption, so no separate assert runs here.
           const result = yield* threadManagement
             .dispatch({
-              type: "delegated_task.request",
+              ...(crossProject
+                ? { type: "delegated_task.project.request" as const, projectId }
+                : { type: "delegated_task.request" as const }),
               createdBy: "agent",
               creationSource: "mcp",
               commandId,
@@ -3456,6 +4163,12 @@ const make = Effect.gen(function* () {
       }
       const key = yield* requestKey(input.clientRequestId);
       const parentProjection = yield* loadThreadRecords(scope.thread.threadId, []);
+      const parentBot = Option.isSome(botThreads)
+        ? yield* botThreads.value
+            .forThread(scope.thread.threadId)
+            .pipe(Effect.orElseSucceed(() => undefined))
+        : undefined;
+      const parentRuntimeMode = parentBot?.runtimeMode ?? parentProjection.thread.runtimeMode;
       // Cancelling stops the child and every task under it, each a write to a
       // thread its user may have raised above the parent's modes since it was
       // delegated. All of them are checked before anything is stopped.
@@ -3466,7 +4179,7 @@ const make = Effect.gen(function* () {
           .getThreadShell(threadId)
           .pipe(Effect.mapError(threadManagementFailure));
         if (shell !== null && shell.deletedAt === null) {
-          yield* resolveRuntimeMode(parentProjection.thread.runtimeMode, shell.runtimeMode);
+          yield* resolveRuntimeMode(parentRuntimeMode, shell.runtimeMode);
           yield* resolveInteractionMode(
             parentProjection.thread.interactionMode,
             shell.interactionMode,
@@ -3894,34 +4607,24 @@ const make = Effect.gen(function* () {
       }
       const listFailure = (error: unknown) =>
         failure("orchestration_error", `Unable to list threads: ${errorMessage(error)}`);
-      const projectThreads = yield* threadManagement
-        .listProjectThreads({
-          projectId: projectId ?? undefined,
-          includeSubagents: input.includeSubagents !== false,
-        })
-        .pipe(Effect.mapError(listFailure));
-      const nowMs = yield* Clock.currentTimeMillis;
       // An empty list is no filter: clients that fill every optional field send `[]`.
       const statuses =
         input.statuses === undefined || input.statuses.length === 0
           ? null
           : new Set(input.statuses);
+      const projectThreads = yield* threadManagement
+        .listProjectThreads({
+          projectId: projectId ?? undefined,
+          includeSubagents: input.includeSubagents !== false,
+          // The index can rule out inactive threads. Shells still determine the exact status.
+          liveCandidatesOnly:
+            statuses !== null &&
+            [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status)),
+        })
+        .pipe(Effect.mapError(listFailure));
+      const nowMs = yield* Clock.currentTimeMillis;
       const titleContains = input.titleContains?.normalize("NFC").toLocaleLowerCase();
-      // A live status needs a source the index's mayBeLive covers, so a live-only filter
-      // skips building shells for every thread that cannot match.
-      const mayBeLiveIds =
-        statuses !== null &&
-        [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status))
-          ? new Set(
-              (yield* threadManagement
-                .listActiveShellIndex()
-                .pipe(Effect.mapError(listFailure))).flatMap((entry) =>
-                entry.mayBeLive ? [entry.id] : [],
-              ),
-            )
-          : null;
       const candidates = projectThreads
-        .filter((thread) => mayBeLiveIds === null || mayBeLiveIds.has(thread.id))
         .filter(
           (thread) =>
             input.settled === undefined || threadSettlement(thread).settled === input.settled,
@@ -3977,11 +4680,15 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadListResult;
     }),
     readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {
-      const runLimit = input.runLimit ?? DEFAULT_THREAD_RUN_LIMIT;
+      const requestedRunLimit =
+        input.runLimit ??
+        (input.itemId !== undefined || input.afterPosition !== undefined
+          ? 0
+          : DEFAULT_THREAD_RUN_LIMIT);
       const { parent, target, shell, runCount } = yield* loadReadableThread(
         scope,
         input.threadId,
-        runLimit,
+        requestedRunLimit,
       );
       const view = input.view ?? "messages";
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
@@ -4015,6 +4722,10 @@ const make = Effect.gen(function* () {
         { concurrency: 1 },
       );
       const messagesByThreadId = new Map(sourceMessages);
+      const firstPage =
+        input.afterPosition === undefined &&
+        input.itemId === undefined &&
+        (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems);
       const thread = threadDetail(
         scope,
         target,
@@ -4022,21 +4733,23 @@ const make = Effect.gen(function* () {
         timeline.totalItems,
         shell,
         yield* Clock.currentTimeMillis,
-        input.afterPosition === undefined &&
-          input.itemId === undefined &&
-          (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems),
+        firstPage,
       );
-      const recentRuns = target.runs
-        .toSorted((left, right) => right.ordinal - left.ordinal)
-        .slice(0, runLimit)
-        .map((run) => threadRun(target, run));
+      const effectiveRunLimit = input.runLimit ?? (firstPage ? DEFAULT_THREAD_RUN_LIMIT : 0);
+      const recentRuns =
+        effectiveRunLimit === 0
+          ? []
+          : target.runs
+              .toSorted((left, right) => right.ordinal - left.ordinal)
+              .slice(0, effectiveRunLimit)
+              .map((run) => threadRun(target, run));
       const { items, start } = timelineItemsWithinBudget(
         {
           thread,
           recentRuns,
           nextPosition: null,
           hasMore: false,
-          earlierPosition: null,
+          ...(timeline.hasEarlier ? { earlierPosition: 0 } : {}),
           note: THREAD_READ_TRUNCATED_NOTE,
         },
         timeline.items.map((row) => ({
@@ -4098,13 +4811,16 @@ const make = Effect.gen(function* () {
           }
         }
       }
+      const earlierPosition =
+        timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null;
+      if (!readPastEnd) observe?.(view === "messages" ? "agentMessages" : "agentActivity", page);
       return {
         thread,
         recentRuns,
         items,
         nextPosition: items.at(-1)?.position ?? null,
         hasMore: timeline.hasMore || (!newestFirst && items.length < timeline.items.length),
-        earlierPosition: timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null,
+        ...(earlierPosition === null ? {} : { earlierPosition }),
         ...(items.some((item) => item.textTruncated) ? { note: THREAD_READ_TRUNCATED_NOTE } : {}),
       } satisfies OrchestratorMcpThreadReadResult;
     }),
@@ -4170,15 +4886,18 @@ const make = Effect.gen(function* () {
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
       const { parent, target } = yield* loadScopedThread(scope, input.threadId, []);
+      // Older linked peers send 50 s wait slices and treat invalid_request as terminal.
+      const timeoutMs =
+        scope.client?.linked === true
+          ? Math.min(MAX_WAIT_TIMEOUT_MS, Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS))
+          : yield* validateThreadWaitTimeoutMs(input.timeoutMs);
       const result = yield* threadManagement
         .waitForThread({
           projectId: target.thread.projectId,
           threadId: input.threadId,
           ...(input.runId === undefined ? {} : { runId: input.runId }),
-          timeoutMs: Math.min(
-            MAX_WAIT_TIMEOUT_MS,
-            Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
-          ),
+          ...(scope.questionCursor !== undefined ? { questionCursor: scope.questionCursor } : {}),
+          timeoutMs,
           ...(input.untilDelegatedWorkSettled === true ? { untilDelegatedWorkSettled: true } : {}),
           ...(input.untilOutput === true ? { untilOutput: true } : {}),
         })
@@ -4218,6 +4937,9 @@ const make = Effect.gen(function* () {
         threadId: input.threadId,
         runId: result.run?.id ?? null,
         status,
+        ...(result.pendingQuestionRequestIds === undefined
+          ? {}
+          : { pendingQuestionRequestIds: result.pendingQuestionRequestIds }),
         timedOut: result.timedOut,
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
         ...(result.resultRun === undefined

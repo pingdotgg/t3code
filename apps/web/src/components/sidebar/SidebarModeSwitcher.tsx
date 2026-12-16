@@ -1,3 +1,8 @@
+import { useAtomValue } from "@effect/atom-react";
+import { useActiveBotRoute } from "../bots/botPresentation";
+import { Atom, AsyncResult } from "effect/reactivity";
+import { botsEnvironment } from "~/state/bots";
+import { environmentPresentations, environmentSummaries } from "~/state/presentation";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
@@ -14,6 +19,7 @@ import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailabilit
 import { unreadOf } from "../teamRelay/teamRelayChat.logic";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useExtensionModeLabel } from "../../extensions/ExtensionSidebar";
 import { APP_SECTIONS, type AppSection } from "./mainAppLocation";
 
 export interface SidebarModeSwitcherProps {
@@ -154,6 +160,24 @@ function MessagingSwitcherBadge({ hidden }: { readonly hidden: boolean }) {
   return null;
 }
 
+// Match the single owner conversation each bot row can open. Older chats,
+// relay conversations and routine work also appear in the shell snapshot.
+const emptyBotRows = Atom.make(new Map<string, string>());
+const botRowByThread = Atom.make((get) => {
+  const rows = new Map<string, string>();
+  const configs = get(environmentPresentations.serverConfigsAtom);
+  for (const environmentId of get(environmentSummaries.connectedEnvironmentIdsAtom)) {
+    if (!configs.get(environmentId)?.settings.botsEnabled) continue;
+    const result = get(botsEnvironment.list({ environmentId, input: {} }));
+    for (const bot of AsyncResult.getOrElse(result, () => null)?.bots ?? []) {
+      if (bot.latestThreadId !== undefined) {
+        rows.set(scopedThreadKey(scopeThreadRef(environmentId, bot.latestThreadId)), bot.id);
+      }
+    }
+  }
+  return rows;
+});
+
 function BotsSwitcherBadge({
   botThreads,
   activeThreadKey,
@@ -182,6 +206,9 @@ function BotsSwitcherBadge({
     messages,
   );
 
+  // Avoid populating the shared bot list cache before any chat exists.
+  const rows = useAtomValue(botThreads.length === 0 ? emptyBotRows : botRowByThread);
+  const activeBot = useActiveBotRoute();
   let hasAttention = (relayBots.data ?? []).some(
     (bot) => bot.kind === "team" && teamRelayBotState(bot) === "pending",
   );
@@ -189,6 +216,9 @@ function BotsSwitcherBadge({
 
   if (!hasAttention) {
     for (const shell of botThreads) {
+      const key = scopedThreadKey(scopeThreadRef(shell.environmentId, shell.id));
+      const botId = rows.get(key);
+      if (botId === undefined) continue;
       if (
         shell.hasPendingApprovals ||
         shell.hasPendingUserInput ||
@@ -198,18 +228,17 @@ function BotsSwitcherBadge({
         hasAttention = true;
         break;
       }
-      if (!hasUnread) {
-        const key = scopedThreadKey(scopeThreadRef(shell.environmentId, shell.id));
-        if (key !== activeThreadKey) {
-          const lastVisitedAt = resolveThreadLastVisitedAt(
-            shell.lastVisitedAt,
-            localLastVisitedAtById[key],
-          );
-          if (hasUnseenCompletion({ ...shell, lastVisitedAt })) {
-            hasUnread = true;
-          }
-        }
-      }
+      if (
+        hasUnread ||
+        key === activeThreadKey ||
+        (activeBot?.environmentId === shell.environmentId && activeBot.botId === botId)
+      )
+        continue;
+      const lastVisitedAt = resolveThreadLastVisitedAt(
+        shell.lastVisitedAt,
+        localLastVisitedAtById[key],
+      );
+      hasUnread = hasUnseenCompletion({ ...shell, lastVisitedAt });
     }
   }
 
@@ -254,6 +283,8 @@ export function SidebarModeSwitcher({
   const showCodeBar = openWorkspaceSections.has("code") && mode !== "code";
   const showMessagingBar = openWorkspaceSections.has("messaging") && mode !== "messaging";
   const showBotsBar = openWorkspaceSections.has("bots") && mode !== "bots";
+  const showExtensionBar = openWorkspaceSections.has("extension") && mode !== "extension";
+  const extensionMode = useExtensionModeLabel();
 
   return (
     <div
@@ -338,6 +369,29 @@ export function SidebarModeSwitcher({
           />
           <TooltipPopup side="bottom">{openInWorkspaceLabel}</TooltipPopup>
         </Tooltip>
+        {extensionMode === null ? null : (
+          <Tooltip disabled={!showExtensionBar}>
+            <TooltipTrigger
+              // Keep the toggle slot the group styles and tests rely on.
+              data-slot="toggle"
+              render={
+                <Toggle
+                  value="extension"
+                  className="min-w-0 flex-1"
+                  onMouseDown={preserveMainFocus}
+                  aria-description={showExtensionBar ? openInWorkspaceLabel : undefined}
+                  data-open-in-workspace={
+                    openWorkspaceSections.has("extension") ? "true" : undefined
+                  }
+                >
+                  <span className="truncate">{extensionMode}</span>
+                  {showExtensionBar ? <ActiveWorkspaceBar /> : null}
+                </Toggle>
+              }
+            />
+            <TooltipPopup side="bottom">{openInWorkspaceLabel}</TooltipPopup>
+          </Tooltip>
+        )}
       </ToggleGroup>
     </div>
   );

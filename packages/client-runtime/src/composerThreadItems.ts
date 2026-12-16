@@ -15,7 +15,7 @@ import { fileBasename } from "@t3tools/shared/path";
 import type { EnvironmentProject, EnvironmentThreadShell } from "./state/models.ts";
 import { isBotThreadId } from "./state/projects.ts";
 import { threadSearchSubject, type ThreadSearchShell } from "./state/threadSearch.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 const COMPOSER_BOT_RESULT_LIMIT = 8;
@@ -68,7 +68,7 @@ export function matchComposerBotItems(
     excludeThreadId: ThreadId | null;
     query: string;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ComposerBotItem[] {
   const query = foldSearchQuery(input.query);
   const ranked: Array<{ bot: ComposerBotCandidate; rank: number }> = [];
@@ -166,7 +166,7 @@ export function matchComposerThreadItems(
     /** Recency is measured against this time. */
     now: number;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ComposerThreadItem[] {
   const query = foldSearchQuery(input.query);
   if (query.length === 0) return [];
@@ -241,7 +241,7 @@ export function matchComposerEnvironmentItems(
     environmentId: EnvironmentId;
     query: string;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ComposerEnvironmentItem[] {
   const query = foldSearchQuery(input.query);
   if (query.length === 0) return [];

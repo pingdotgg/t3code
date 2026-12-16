@@ -1,9 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
@@ -13,9 +14,11 @@ import {
   BotError,
   BotId,
   DEFAULT_SERVER_SETTINGS,
+  MessageId,
   TeamRelayError,
   ThreadId,
   teamRelayConversationKey,
+  teamRelayForwardComment,
   type Bot,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
@@ -24,6 +27,7 @@ import {
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import type { BotWakeInput } from "../bots/BotService.ts";
+import { resolveBotTurnIdentity } from "../orchestration-v2/BotTurnIdentity.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
@@ -42,6 +46,7 @@ import {
   unwrapGiftWrap,
   type NostrEvent,
 } from "./nostr.ts";
+import { presenceDraft, receiptDraft, statusDraft, typingDraft } from "./presence.ts";
 import { openRelayConnection } from "./relayConnection.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as TeamRelay from "./TeamRelay.ts";
@@ -76,6 +81,7 @@ interface Person {
   readonly name: string;
   confidential: boolean;
   email?: string;
+  orgRole?: string;
 }
 
 interface Channel {
@@ -119,6 +125,10 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
   readonly unscopedSearch?: boolean;
   /** A third person, Carol. */
   readonly carol?: boolean;
+  /** Accepts presence and typing (relayed, never stored), read receipts and statuses (stored). */
+  readonly presence?: boolean;
+  /** A relay from before `teamrelay.listcontacts`: unknown method. */
+  readonly noContacts?: boolean;
 }) {
   const alice: Person = { id: "p-alice", name: "Alice", confidential: false };
   const bob: Person = { id: "p-bob", name: "Bob", confidential: false };
@@ -146,8 +156,15 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
   const shares = new Map<string, Map<string, Level>>();
   /** The thread argument of each `teamrelay.sharetargets` call ([] for a new thread). */
   const shareTargetCalls: Array<ReadonlyArray<unknown>> = [];
+  /** Signaled on every `teamrelay.whoami` attempt (`personId` or `"unsigned"`). */
+  const whoamiAttempts = yield* Queue.unbounded<string>();
   const events: Array<NostrEvent> = [];
+  /** Ephemeral events relayed, never stored, and kinds refused as unknown. */
+  const relayed: Array<NostrEvent> = [];
+  const refusedKinds: Array<number> = [];
   const hidden = new Set<string>();
+  /** Blossom blobs by sha256, with the groups each was uploaded for; a get needs one of them. */
+  const blobs = new Map<string, { bytes: Uint8Array; mime: string; groups: Set<string> }>();
   const conns = new Set<Conn>();
   const stored = yield* Queue.unbounded<NostrEvent>();
   const personOf = (pubkey: string) => people.get(pubkey);
@@ -157,7 +174,12 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
       : [...people].filter(([, p]) => p.id === personId).map(([k]) => k);
 
   const canRead = (pubkey: string, event: NostrEvent) => {
-    if (event.kind === KIND.profile) return true;
+    if (
+      event.kind === KIND.profile ||
+      event.kind === KIND.presence ||
+      event.kind === KIND.userStatus
+    )
+      return true;
     if (event.kind === KIND.appData) return event.pubkey === pubkey;
     if (bots.has(pubkey)) {
       const channel = channels.get(tagValue(event, "h") ?? "");
@@ -190,6 +212,7 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
     )
       return false;
     if (Array.isArray(filter.kinds) && !filter.kinds.includes(event.kind)) return false;
+    if (Array.isArray(filter.ids) && !filter.ids.includes(event.id)) return false;
     if (Array.isArray(filter.authors) && !filter.authors.includes(event.pubkey)) return false;
     if (typeof filter.since === "number" && event.created_at < filter.since) return false;
     if (typeof filter.until === "number" && event.created_at > filter.until) return false;
@@ -206,6 +229,17 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
     Effect.gen(function* () {
       events.push(event);
       yield* Queue.offer(stored, event);
+      for (const conn of conns) {
+        if (!conn.pubkey || !canRead(conn.pubkey, event)) continue;
+        for (const [id, filters] of conn.subs)
+          if (filters.some((f) => matches(f, event))) yield* send(conn, ["EVENT", id, event]);
+      }
+    });
+
+  /** Fans an ephemeral event out without keeping it, as NIP-01 says. */
+  const relay = (event: NostrEvent) =>
+    Effect.gen(function* () {
+      relayed.push(event);
       for (const conn of conns) {
         if (!conn.pubkey || !canRead(conn.pubkey, event)) continue;
         for (const [id, filters] of conn.subs)
@@ -281,6 +315,32 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
       if (event.pubkey !== conn.pubkey)
         return "restricted: publish only as the key you authenticated with";
       const groupId = tagValue(event, "h");
+      if (
+        event.kind === KIND.presence ||
+        event.kind === KIND.typing ||
+        event.kind === KIND.readReceipt ||
+        event.kind === KIND.userStatus
+      ) {
+        if (!options.presence) {
+          refusedKinds.push(event.kind);
+          return `restricted: kind ${event.kind} is not accepted`;
+        }
+        if (event.kind === KIND.userStatus) {
+          yield* store(event);
+          return null;
+        }
+        if (event.kind === KIND.presence) {
+          yield* relay(event);
+          return null;
+        }
+        const channel = channels.get(groupId ?? "");
+        const person = personOf(conn.pubkey!);
+        if (!channel || !person || !channel.members.has(person.id))
+          return "invalid: no such channel";
+        if (event.kind === KIND.typing) yield* relay(event);
+        else yield* store(event);
+        return null;
+      }
       if (event.kind === KIND.appData) {
         if (!options.appData || host || groupId || tagValue(event, "d") !== READ_CURSORS_D_TAG)
           return "invalid: events need an h tag naming the channel";
@@ -485,6 +545,45 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
       Effect.gen(function* () {
         const reply = (body: unknown, status = 200) =>
           HttpClientResponse.fromWeb(request, Response.json(body, { status }));
+        const path = new URL(request.url).pathname;
+        if (path === "/upload" || /^\/[0-9a-f]{64}$/.test(path)) {
+          const blossom = JSON.parse(
+            Buffer.from(
+              (request.headers["authorization"] ?? "").replace(/^Nostr /, ""),
+              "base64",
+            ).toString(),
+          ) as NostrEvent;
+          const person = personOf(blossom.pubkey);
+          const readable = (groupId: string) => {
+            const channel = channels.get(groupId);
+            return (
+              person !== undefined &&
+              channel !== undefined &&
+              (channel.members.has(person.id) || channel.kind === "public")
+            );
+          };
+          if (path === "/upload") {
+            const groupId = tagValue(blossom, "h") ?? "";
+            if (!person || !channels.get(groupId)?.members.has(person.id))
+              return reply({ error: "not a member" }, 403);
+            const bytes = request.body._tag === "Uint8Array" ? request.body.body : new Uint8Array();
+            const sha = tagValue(blossom, "x")!;
+            const blob = blobs.get(sha) ?? {
+              bytes,
+              mime: "application/octet-stream",
+              groups: new Set(),
+            };
+            blob.groups.add(groupId);
+            blobs.set(sha, blob);
+            return reply({ sha256: sha, size: bytes.length, url: `https://blossom.test/${sha}` });
+          }
+          const blob = blobs.get(path.slice(1));
+          if (!blob || ![...blob.groups].some(readable)) return reply({ error: "not found" }, 404);
+          return HttpClientResponse.fromWeb(
+            request,
+            new Response(blob.bytes, { headers: { "content-type": blob.mime } }),
+          );
+        }
         if (request.method === "GET") return reply({ pubkey: publicKeyOf(RELAY_KEY) });
         const auth = JSON.parse(
           Buffer.from(
@@ -515,13 +614,18 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
               personId: person.id,
               displayName: person.name,
               email: person.email,
+              ...(person.orgRole === undefined ? {} : { orgRole: person.orgRole }),
               pubkeys: keysOf(person.id),
             },
           });
         }
-        if (!caller) return reply({ error: "unknown key" }, 403);
+        if (!caller) {
+          if (method === "teamrelay.whoami") yield* Queue.offer(whoamiAttempts, "unsigned");
+          return reply({ error: "unknown key" }, 403);
+        }
         switch (method) {
           case "teamrelay.whoami":
+            yield* Queue.offer(whoamiAttempts, caller.id);
             return reply({
               result: {
                 personId: caller.id,
@@ -643,6 +747,16 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
               result: {
                 people: [
                   { id: "p-bob", email: "bob@x.test", displayName: "Bob", orgRole: "member" },
+                  ...([...people.values()].some((person) => person.id === "p-ext-guest")
+                    ? [
+                        {
+                          id: "p-ext-guest",
+                          email: "guest@x.test",
+                          displayName: "Taylor Guest",
+                          orgRole: "single_channel_guest",
+                        },
+                      ]
+                    : []),
                 ],
                 groups: [{ id: "g-1", name: "Design" }],
                 channels: [{ id: "c-1", groupId: "launch", name: "", kind: "public" }],
@@ -668,6 +782,44 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
                 })),
                 people: [...(forThread ?? [])].map(([personId, level]) => ({ personId, level })),
               },
+            });
+          }
+          case "teamrelay.listcontacts": {
+            if (options.noContacts) return reply({ error: `unknown method ${method}` }, 400);
+            const guest = caller.orgRole?.endsWith("_guest") === true;
+            const shares = (id: string) =>
+              [...channels.values()].some(
+                (c) => c.kind !== "t3_thread" && c.members.has(id) && c.members.has(caller.id),
+              );
+            const byId = new Map([...people.values()].map((p) => [p.id, p] as const));
+            return reply({
+              result: [...byId.values()]
+                .filter((p) => !guest || p.id === caller.id || shares(p.id))
+                .map((p) => ({
+                  id: p.id,
+                  displayName: p.name,
+                  orgRole: p.orgRole ?? "member",
+                  pubkeys: keysOf(p.id),
+                })),
+            });
+          }
+          case "teamrelay.listpeople": {
+            if (caller.orgRole !== "admin") return reply({ error: "admins only" }, 403);
+            const byId = new Map([...people.values()].map((p) => [p.id, p] as const));
+            return reply({
+              result: [...byId.values()].map((p) => ({
+                id: p.id,
+                email: p.email ?? `${p.id}@x.test`,
+                displayName: p.name,
+                orgRole: p.orgRole ?? "member",
+                status: "active",
+                guestExpiresAt: null,
+                keys: keysOf(p.id).map((pubkey) => ({
+                  pubkey,
+                  addedAt: "2026-01-01T00:00:00Z",
+                  revokedAt: null,
+                })),
+              })),
             });
           }
           default:
@@ -705,10 +857,14 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
   return {
     people,
     events,
+    blobs,
+    relayed,
+    refusedKinds,
     socket,
     http,
     next,
     shareTargetCalls,
+    whoamiAttempts,
     bots,
     addMember,
     approveBot,
@@ -719,6 +875,9 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
 });
 
 type FakeRelay = Effect.Success<ReturnType<typeof makeFakeRelay>>;
+
+/** Server settings the chat reads on each use, changed by tests between steps. */
+const chatSettings = { messagingReadReceipts: true, messagingDoNotDisturb: false };
 
 const makeLayer = (
   fake: FakeRelay,
@@ -731,10 +890,11 @@ const makeLayer = (
   const base = Layer.mergeAll(
     fake.http,
     Layer.mock(ServerSettingsService)({
-      getSettings: Effect.succeed({
+      getSettings: Effect.sync(() => ({
         ...DEFAULT_SERVER_SETTINGS,
+        ...chatSettings,
         teamRelayUrl: RELAY_URL,
-      }),
+      })),
     }),
     Layer.mock(ServerSecretStore.ServerSecretStore)({
       get: (name) => Effect.succeed(Option.fromNullishOr(secrets.get(name))),
@@ -778,6 +938,7 @@ const withRelay = <A, E>(
 ) =>
   Effect.gen(function* () {
     const fake = yield* makeFakeRelay(options);
+    Object.assign(chatSettings, { messagingReadReceipts: true, messagingDoNotDisturb: false });
     yield* TestClock.setTime(NOW * 1000);
     return yield* body(fake).pipe(Effect.scoped, Effect.provide(makeLayer(fake, orchestrator)));
   });
@@ -1170,6 +1331,79 @@ describe("TeamRelayChat", () => {
     );
   });
 
+  it.effect("lists someone who never opened Messaging, from the directory, and DMs them", () => {
+    return withRelay({ checkLevels: true }, (fake) =>
+      Effect.gen(function* () {
+        fake.people.set(CAROL, { id: "p-carol", name: "Carol", confidential: false });
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const overview = yield* chat.overview;
+        expect(fake.events.some((e) => e.kind === KIND.profile && e.pubkey === CAROL)).toBe(false);
+        expect(overview.people).toEqual(
+          expect.arrayContaining([
+            { pubkey: BOB, displayName: "Bob" },
+            { pubkey: CAROL, displayName: "Carol" },
+          ]),
+        );
+        const { groupId } = yield* chat.act({ _tag: "startDm", people: [CAROL] });
+        const dm = (yield* chat.overview).channels.find((c) => c.groupId === groupId);
+        expect(dm).toMatchObject({ kind: "dm", member: true });
+        expect([...dm!.members].sort()).toEqual([ALICE, CAROL].sort());
+      }),
+    );
+  });
+
+  it.effect("shows a guest only the people they share a channel with", () => {
+    return withRelay({ checkLevels: true }, (fake) =>
+      Effect.gen(function* () {
+        fake.people.set(CAROL, { id: "p-carol", name: "Carol", confidential: false });
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const { groupId } = yield* chat.act({ _tag: "createChannel", name: "Ops", private: true });
+        yield* fake.addMember(groupId!, "p-bob");
+        fake.people.get(ALICE)!.orgRole = "single_channel_guest";
+        const keys = (yield* chat.overview).people.map((p) => p.pubkey);
+        expect(keys).toContain(BOB);
+        expect(keys).not.toContain(CAROL);
+      }),
+    );
+  });
+
+  it.effect("lists a person with several keys once, though neither key published a profile", () => {
+    return withRelay({ checkLevels: true, laptops: true }, () =>
+      Effect.gen(function* () {
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const overview = yield* chat.overview;
+        expect(overview.people).toEqual(
+          expect.arrayContaining([
+            { pubkey: BOB, displayName: "Bob" },
+            { pubkey: BOB_LAPTOP, displayName: "Bob", sameAs: BOB },
+            { pubkey: ALICE_LAPTOP, displayName: "Alice", sameAs: ALICE },
+          ]),
+        );
+        const pickable = overview.people.filter(
+          (p) => p.pubkey !== overview.me && p.sameAs === undefined,
+        );
+        expect(pickable.filter((p) => p.displayName === "Bob")).toHaveLength(1);
+        const { groupId } = yield* chat.act({ _tag: "startDm", people: [BOB_LAPTOP] });
+        expect((yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId).toBe(groupId);
+      }),
+    );
+  });
+
+  it.effect("falls back to the Admin people list on a relay without listcontacts", () => {
+    return withRelay({ checkLevels: true, noContacts: true }, (fake) =>
+      Effect.gen(function* () {
+        fake.people.set(CAROL, { id: "p-carol", name: "Carol", confidential: false });
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        expect((yield* chat.overview).people.map((p) => p.pubkey)).not.toContain(CAROL);
+        fake.people.get(ALICE)!.orgRole = "admin";
+        expect((yield* chat.overview).people).toContainEqual({
+          pubkey: CAROL,
+          displayName: "Carol",
+        });
+      }),
+    );
+  });
+
   it.effect("gives each person's keys the picture from their own profile", () => {
     return withRelay({ checkLevels: true, laptops: true }, (fake) =>
       Effect.gen(function* () {
@@ -1298,6 +1532,198 @@ describe("TeamRelayChat", () => {
         }),
       );
     },
+  );
+
+  it.effect(
+    "forwards a message as a new one the forwarder signs, re-sharing its files or leaving them out",
+    () =>
+      withRelay({ checkLevels: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const launch = (yield* chat.act({ _tag: "createChannel", name: "Launch", private: true }))
+            .groupId!;
+          const uploaded = (yield* chat.act({
+            _tag: "upload",
+            groupId: launch,
+            name: "plan.txt",
+            mime: "text/plain",
+            dataBase64: Buffer.from("the plan").toString("base64"),
+          })).attachment!;
+          // A file the relay never stored for any group Alice can read: it can't be carried.
+          const missing = {
+            sha256: "f".repeat(64),
+            name: "gone.pdf",
+            mime: "application/pdf",
+            size: 3,
+          };
+          const original = (yield* chat.act({
+            _tag: "post",
+            groupId: launch,
+            content: "ship it\nfriday",
+            attachments: [uploaded, missing],
+          })).eventId!;
+          const dm = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+
+          const forwarded = yield* chat.act({
+            _tag: "forward",
+            sourceGroupId: launch,
+            eventId: original,
+            groupId: dm,
+            comment: "fyi",
+          });
+
+          const event = fake.events.find((e) => e.id === forwarded.eventId)!;
+          expect(event.pubkey).toBe(ALICE);
+          expect(tagValue(event, "h")).toBe(dm);
+          expect(tagValues(event, "p")).toEqual([]);
+          expect(event.tags.filter((t) => t[0] === "imeta").map((t) => t[1])).toEqual([
+            `x ${uploaded.sha256}`,
+          ]);
+          expect(fake.blobs.get(uploaded.sha256)?.groups).toEqual(new Set([launch, dm]));
+          // Clients without forwards read the comment and a quote of the original.
+          expect(event.content).toBe(
+            "fyi\n\n↪ Forwarded from Alice\n> ship it\n> friday\n> (1 file, 1 file not included)",
+          );
+          const [message] = (yield* chat.history({ conversation: { _tag: "group", groupId: dm } }))
+            .messages;
+          expect(teamRelayForwardComment(message!.content)).toBe("fyi");
+          // Bob isn't in the private channel, so the forward doesn't name it.
+          expect(message!.forwarded).toEqual({
+            id: original,
+            author: ALICE,
+            createdAt: NOW,
+            content: "ship it\nfriday",
+            source: { _tag: "other" },
+            origin: TeamRelayChat.forwardOrigin(launch, original),
+            omittedAttachments: 1,
+          });
+          expect(message!.attachments.map((a) => a.sha256)).toEqual([uploaded.sha256]);
+        }),
+      ),
+  );
+
+  it.effect(
+    "names a source only when the destination could read it, and keeps a forward's original",
+    () =>
+      withRelay({ checkLevels: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const general = (yield* chat.act({
+            _tag: "createChannel",
+            name: "General",
+            private: false,
+          })).groupId!;
+          yield* fake.addMember(general, "p-bob");
+          const bob = yield* bobConnection(fake);
+          const bobPost = signEvent(BOB_KEY, {
+            kind: KIND.chat,
+            created_at: NOW - 60,
+            tags: [["h", general]],
+            content: "numbers are in",
+          });
+          yield* bob.publish(bobPost);
+          const dm = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+          const first = yield* chat.act({
+            _tag: "forward",
+            sourceGroupId: general,
+            eventId: bobPost.id,
+            groupId: dm,
+          });
+          const ops = (yield* chat.act({ _tag: "createChannel", name: "Ops", private: true }))
+            .groupId!;
+          const again = yield* chat.act({
+            _tag: "forward",
+            sourceGroupId: dm,
+            eventId: first.eventId!,
+            groupId: ops,
+            comment: "look",
+          });
+          // The fake relay names a channel by its id.
+          const name = (yield* chat.overview).channels.find((c) => c.groupId === general)!.name;
+          const fromDm = (yield* chat.history({ conversation: { _tag: "group", groupId: dm } }))
+            .messages[0]!.forwarded;
+          expect(fromDm).toMatchObject({
+            author: BOB,
+            source: { _tag: "channel", name },
+          });
+          const twice = (yield* chat.history({ conversation: { _tag: "group", groupId: ops } }))
+            .messages[0]!;
+          expect(twice.id).toBe(again.eventId);
+          expect(twice.forwarded).toEqual({
+            id: bobPost.id,
+            author: BOB,
+            createdAt: NOW - 60,
+            content: "numbers are in",
+            source: { _tag: "channel", name },
+            origin: TeamRelayChat.forwardOrigin(general, bobPost.id),
+          });
+          expect(teamRelayForwardComment(twice.content)).toBe("look");
+
+          // A DM source says only that it was a DM.
+          const mine = (yield* chat.act({ _tag: "post", groupId: dm, content: "between us" }))
+            .eventId!;
+          yield* chat.act({ _tag: "forward", sourceGroupId: dm, eventId: mine, groupId: ops });
+          const fromPrivate = (yield* chat.history({
+            conversation: { _tag: "group", groupId: ops },
+          })).messages.at(-1)!;
+          expect(fromPrivate.forwarded?.source).toEqual({ _tag: "dm" });
+          expect(fromPrivate.content).toBe(
+            "↪ Forwarded from Alice in a direct message\n> between us",
+          );
+        }),
+      ),
+  );
+
+  it.effect(
+    "refuses a forward from a conversation it can't read or into one it can't post in",
+    () =>
+      withRelay({ checkLevels: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const bob = yield* bobConnection(fake);
+          const secret = signEvent(BOB_KEY, {
+            kind: KIND.groupCreate,
+            created_at: NOW - 10,
+            tags: [["h", "bob-secret"], ["name", "Secret"], ["private"]],
+            content: "",
+          });
+          yield* bob.publish(secret);
+          const hidden = signEvent(BOB_KEY, {
+            kind: KIND.chat,
+            created_at: NOW - 5,
+            tags: [["h", "bob-secret"]],
+            content: "not for Alice",
+          });
+          yield* bob.publish(hidden);
+          const open = signEvent(BOB_KEY, {
+            kind: KIND.groupCreate,
+            created_at: NOW - 10,
+            tags: [["h", "bob-open"], ["name", "Open"], ["public"]],
+            content: "",
+          });
+          yield* bob.publish(open);
+          const dm = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+          const mine = (yield* chat.act({ _tag: "post", groupId: dm, content: "hello" })).eventId!;
+
+          expect(
+            yield* Effect.flip(
+              chat.act({
+                _tag: "forward",
+                sourceGroupId: "bob-secret",
+                eventId: hidden.id,
+                groupId: dm,
+              }),
+            ),
+          ).toMatchObject({ reason: "refused", detail: "You can't see that message." });
+          // A public channel Alice hasn't joined is readable, but not hers to post in.
+          expect(
+            yield* Effect.flip(
+              chat.act({ _tag: "forward", sourceGroupId: dm, eventId: mine, groupId: "bob-open" }),
+            ),
+          ).toMatchObject({ reason: "refused", detail: "You can't post in that conversation." });
+          expect(fake.events.filter((e) => tagValue(e, "t3_forward") !== undefined)).toEqual([]);
+        }),
+      ),
   );
 
   it.effect("posts an agent's message as this person, labeled with the agent's thread", () => {
@@ -1468,6 +1894,237 @@ describe("TeamRelayChat", () => {
       }),
     );
   });
+});
+
+describe("TeamRelayChat presence, typing and receipts", () => {
+  /** Takes from `queue` until `wanted` arrives; heartbeats in between are skipped. */
+  const takeUntil = <A>(queue: Queue.Queue<A>, wanted: A) =>
+    Effect.gen(function* () {
+      while ((yield* Queue.take(queue)) !== wanted) {
+        // keep taking
+      }
+    });
+
+  it.effect(
+    "sends presence while a client is connected, away after ten idle minutes, offline when it leaves",
+    () =>
+      withRelay({ checkLevels: true, presence: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const bob = yield* bobConnection(fake);
+          const statuses = yield* Queue.unbounded<string>();
+          yield* bob.subscribe("presence", [{ kinds: [KIND.presence], limit: 0 }], (event) =>
+            event.pubkey === ALICE
+              ? Queue.offer(statuses, tagValue(event, "status") ?? "").pipe(Effect.asVoid)
+              : Effect.void,
+          );
+          const client = yield* Scope.make();
+          yield* chat
+            .subscribe({ conversation: null }, { present: true })
+            .pipe(Stream.runDrain, Effect.forkIn(client));
+          expect(yield* Queue.take(statuses)).toBe("online");
+          yield* TestClock.adjust("60 seconds");
+          // A heartbeat renews it before it expires.
+          expect(yield* Queue.take(statuses)).toBe("online");
+          const heartbeat = fake.relayed.findLast((e) => e.pubkey === ALICE)!;
+          expect(Number(tagValue(heartbeat, "expiration"))).toBe(NOW + 60 + 150);
+          yield* TestClock.adjust("540 seconds");
+          yield* takeUntil(statuses, "away");
+          yield* chat.act({ _tag: "reportActivity" });
+          expect(yield* Queue.take(statuses)).toBe("online");
+          chatSettings.messagingDoNotDisturb = true;
+          yield* chat.act({ _tag: "reportActivity" });
+          expect(yield* Queue.take(statuses)).toBe("dnd");
+          yield* Scope.close(client, Exit.void);
+          expect(yield* Queue.take(statuses)).toBe("offline");
+        }),
+      ),
+  );
+
+  it.effect(
+    "forwards others' presence, typing and receipts, and hides receipts while they're off",
+    () =>
+      withRelay({ checkLevels: true, presence: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const groupId = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+          const conversation = { _tag: "group" as const, groupId };
+          const key = teamRelayConversationKey(conversation);
+          const live = yield* Queue.unbounded<TeamRelayChatEvent>();
+          yield* chat.subscribe({ conversation }).pipe(
+            Stream.runForEach((event) =>
+              ["presence", "typing", "receipt"].includes(event._tag)
+                ? Queue.offer(live, event)
+                : Effect.void,
+            ),
+            Effect.forkScoped,
+          );
+          yield* chat.overview;
+          const bob = yield* bobConnection(fake);
+          const bobSends = (draft: Omit<NostrEvent, "id" | "sig" | "pubkey" | "created_at">) =>
+            bob.publish(signEvent(BOB_KEY, { ...draft, created_at: NOW }));
+          yield* bobSends(presenceDraft("online", NOW));
+          expect(yield* Queue.take(live)).toEqual({
+            _tag: "presence",
+            pubkey: BOB,
+            status: "online",
+            expiresIn: 150,
+          });
+          yield* bobSends(typingDraft(groupId, NOW));
+          expect(yield* Queue.take(live)).toEqual({
+            _tag: "typing",
+            key,
+            pubkey: BOB,
+            expiresIn: 6,
+          });
+          const read = { eventId: "a".repeat(64), at: NOW - 5 };
+          yield* bobSends(receiptDraft(groupId, read));
+          const receipt = { pubkey: BOB, ...read, readAt: NOW };
+          expect(yield* Queue.take(live)).toEqual({ _tag: "receipt", key, receipt });
+          expect((yield* chat.history({ conversation })).receipts).toEqual([receipt]);
+
+          // A client that subscribes later still learns who is around.
+          const first = yield* chat
+            .subscribe({ conversation: null })
+            .pipe(Stream.take(1), Stream.runCollect);
+          expect(first).toEqual([
+            { _tag: "presence", pubkey: BOB, status: "online", expiresIn: 150 },
+          ]);
+
+          chatSettings.messagingReadReceipts = false;
+          expect((yield* chat.history({ conversation })).receipts).toBeUndefined();
+          yield* bobSends(receiptDraft(groupId, { eventId: "b".repeat(64), at: NOW }));
+          yield* bobSends(typingDraft(groupId, NOW));
+          expect((yield* Queue.take(live))._tag).toBe("typing");
+        }),
+      ),
+  );
+
+  it.effect(
+    "publishes this person's status, forwards others' live and on subscribe, and drops cleared ones",
+    () =>
+      withRelay({ checkLevels: true, presence: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const bob = yield* bobConnection(fake);
+          const bobSends = (
+            draft: Omit<NostrEvent, "id" | "sig" | "pubkey" | "created_at">,
+            at = NOW,
+          ) => bob.publish(signEvent(BOB_KEY, { ...draft, created_at: at }));
+          const meeting = {
+            emoji: "🗓️",
+            text: "In a meeting",
+            expiresAt: "2025-12-06T06:46:40.000Z",
+            dnd: true,
+          };
+          // Stored before this server connects: a new subscription learns it first.
+          yield* bobSends(statusDraft(meeting), NOW - 10);
+          const live = yield* Queue.unbounded<TeamRelayChatEvent>();
+          yield* chat.subscribe({ conversation: null }).pipe(
+            Stream.runForEach((event) =>
+              event._tag === "status" ? Queue.offer(live, event) : Effect.void,
+            ),
+            Effect.forkScoped,
+          );
+          expect(yield* Queue.take(live)).toEqual({
+            _tag: "status",
+            pubkey: BOB,
+            status: meeting,
+            at: NOW - 10,
+          });
+
+          // Mine goes out as a NIP-38 status and reaches my own clients.
+          const lunch = { emoji: "🥪", text: "Lunch", expiresAt: null, dnd: false };
+          expect(yield* chat.publishStatus(lunch)).toBe(true);
+          const sent = fake.events.findLast(
+            (e) => e.kind === KIND.userStatus && e.pubkey === ALICE,
+          )!;
+          expect(sent.content).toBe("Lunch");
+          expect(tagValue(sent, "d")).toBe("general");
+          expect(tagValue(sent, "emoji")).toBe("🥪");
+          expect(yield* Queue.take(live)).toMatchObject({
+            _tag: "status",
+            pubkey: ALICE,
+            status: lunch,
+          });
+
+          // Bob clears his: an empty status reads as none, live and for later subscribers.
+          yield* bobSends(statusDraft(null), NOW + 5);
+          expect(yield* Queue.take(live)).toEqual({
+            _tag: "status",
+            pubkey: BOB,
+            status: null,
+            at: NOW + 5,
+          });
+          const later = yield* chat.subscribe({ conversation: null }).pipe(
+            Stream.filter((event) => event._tag === "status"),
+            Stream.take(1),
+            Stream.runCollect,
+          );
+          expect(later).toEqual([{ _tag: "status", pubkey: ALICE, status: lunch, at: NOW }]);
+        }),
+      ),
+  );
+
+  it.effect("stops publishing statuses after a relay refuses the kind", () =>
+    withRelay({ checkLevels: true }, (fake) =>
+      Effect.gen(function* () {
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const status = { emoji: null, text: "Heads down", expiresAt: null, dnd: false };
+        expect(yield* chat.publishStatus(status)).toBe(false);
+        expect(yield* chat.publishStatus(status)).toBe(false);
+        expect(fake.refusedKinds.filter((kind) => kind === KIND.userStatus)).toHaveLength(1);
+      }),
+    ),
+  );
+
+  it.effect("throttles typing and sends a receipt only when a channel's cursor moves forward", () =>
+    withRelay({ checkLevels: true, presence: true, appData: true }, (fake) =>
+      Effect.gen(function* () {
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const groupId = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+        const conversation = { _tag: "group" as const, groupId };
+        const typed = () => fake.relayed.filter((e) => e.kind === KIND.typing).length;
+        yield* chat.act({ _tag: "typing", groupId });
+        yield* chat.act({ _tag: "typing", groupId });
+        expect(typed()).toBe(1);
+        yield* TestClock.adjust("3 seconds");
+        yield* chat.act({ _tag: "typing", groupId });
+        expect(typed()).toBe(2);
+
+        const receipts = () =>
+          fake.events.filter((e) => e.kind === KIND.readReceipt).map((e) => tagValue(e, "e"));
+        const read = (eventId: string, at: number) =>
+          chat.act({ _tag: "setReadCursor", conversation, cursor: { eventId, at } });
+        yield* read("a".repeat(64), NOW);
+        yield* read("a".repeat(64), NOW);
+        yield* read("b".repeat(64), NOW - 10);
+        yield* chat.act({ _tag: "setReadCursor", conversation, cursor: null });
+        yield* chat.act({
+          _tag: "setReadCursor",
+          conversation: { _tag: "confidential", peer: BOB },
+          cursor: { eventId: "c".repeat(64), at: NOW + 1 },
+        });
+        expect(receipts()).toEqual(["a".repeat(64)]);
+        chatSettings.messagingReadReceipts = false;
+        yield* read("d".repeat(64), NOW + 2);
+        expect(receipts()).toEqual(["a".repeat(64)]);
+      }),
+    ),
+  );
+
+  it.effect("stops sending a kind once the relay refuses it, without failing the action", () =>
+    withRelay({ checkLevels: true }, (fake) =>
+      Effect.gen(function* () {
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const groupId = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+        expect(yield* chat.act({ _tag: "typing", groupId })).toEqual({});
+        yield* TestClock.adjust("3 seconds");
+        expect(yield* chat.act({ _tag: "typing", groupId })).toEqual({});
+        expect(fake.refusedKinds).toEqual([KIND.typing]);
+      }),
+    ),
+  );
 });
 
 describe("TeamRelayHost", () => {
@@ -1737,7 +2394,12 @@ describe("TeamRelayBots", () => {
   /** BotService's side, as the adapter sees it: wakes, and answers only from `turnAsker`. */
   const makeWaker = Effect.gen(function* () {
     const wakes = yield* Queue.unbounded<BotWakeInput>();
-    const answers: Array<{ readonly askerId: string; readonly decision: string }> = [];
+    const answers: Array<{
+      readonly askerId: string;
+      readonly decision: string;
+      readonly writeWindow?: string;
+    }> = [];
+    const endedWindows: Array<{ readonly askerId: string; readonly grantId: string }> = [];
     const turnAsker = { id: "p-bob" };
     /** The bots BotService has saved, as its `list` returns them. */
     const saved = new Map<string, Bot>();
@@ -1757,7 +2419,12 @@ describe("TeamRelayBots", () => {
       answerApproval: (input) =>
         input.asker.id === turnAsker.id
           ? Effect.sync(
-              () => void answers.push({ askerId: input.asker.id, decision: input.decision }),
+              () =>
+                void answers.push({
+                  askerId: input.asker.id,
+                  decision: input.decision,
+                  ...(input.writeWindow === undefined ? {} : { writeWindow: input.writeWindow }),
+                }),
             )
           : Effect.fail(
               new BotError({
@@ -1765,8 +2432,13 @@ describe("TeamRelayBots", () => {
                 message: "Only the person who asked can answer this request.",
               }),
             ),
+      endWriteGrant: (input) =>
+        Effect.sync(() => {
+          endedWindows.push({ askerId: input.asker?.id ?? "owner", grantId: input.grantId });
+          return { grants: [] };
+        }),
     };
-    return { wakes, answers, turnAsker, waker, saved, listing };
+    return { wakes, answers, endedWindows, turnAsker, waker, saved, listing };
   });
 
   const withBots = <A, E>(
@@ -2006,6 +2678,47 @@ describe("TeamRelayBots", () => {
     ),
   );
 
+  it.effect("a listed team bot answers someone it doesn't name once, politely, and logs each", () =>
+    withBots({ checkLevels: true }, ({ fake, waker, bots }) =>
+      Effect.gen(function* () {
+        const listed: Bot = {
+          ...bot("team"),
+          access: { mode: "listed", people: [] },
+        };
+        yield* save(bots, waker, listed);
+        const helper = botKeyOf(fake, "team");
+        fake.approveBot(helper);
+        yield* save(bots, waker, listed);
+        const bob = yield* bobConnection(fake);
+        yield* bob.publish(
+          signEvent(BOB_KEY, {
+            kind: KIND.groupCreate,
+            created_at: NOW,
+            tags: [["h", "launch"]],
+            content: "",
+          }),
+        );
+        yield* fake.addMember("launch", helper);
+        yield* post(fake, BOB_KEY, "launch", "@Helper merge upstream", [["p", helper]]);
+        yield* post(fake, BOB_KEY, "launch", "@Helper please?", [["p", helper]]);
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const { groupId } = yield* chat.act({ _tag: "startDm", people: [helper] });
+        yield* chat.act({ _tag: "post", groupId: groupId!, content: "sync now" });
+        // The owner is always an operator, listed or not.
+        expect(yield* Queue.take(waker.wakes)).toMatchObject({
+          asker: { id: "p-alice", verifiedOwnerDm: true },
+        });
+        expect(yield* Queue.size(waker.wakes)).toBe(0);
+        const refusals = fake.events.filter(
+          (event) => event.pubkey === helper && event.content.startsWith("Sorry, I only work"),
+        );
+        expect(refusals).toHaveLength(1);
+        const outcomes = (yield* auditOutcomes).map((row) => row.outcome);
+        expect(outcomes.filter((outcome) => outcome === "refused-not-listed")).toHaveLength(2);
+      }),
+    ),
+  );
+
   it.effect("a mention wakes a team bot, and its reply carries the root and a thread link", () =>
     withBots({ checkLevels: true }, ({ fake, waker, bots }) =>
       Effect.gen(function* () {
@@ -2073,7 +2786,8 @@ describe("TeamRelayBots", () => {
         expect(answer.tags).toContainEqual(["t3_thread", botThread]);
         expect(answer.tags).toContainEqual(["also", "channel"]);
 
-        // A relay that includes the email on resolvekey needs no directory lookup.
+        // A relay that includes email and role needs no directory lookup.
+        fake.people.get(BOB)!.orgRole = "member";
         fake.people.get(BOB)!.email = "current@x.test";
         // A broadcast in a known thread must not trigger the implicit follow-up wake.
         yield* post(fake, BOB_KEY, "launch", "@here", [
@@ -2120,6 +2834,7 @@ describe("TeamRelayBots", () => {
     fake: FakeRelay,
     waker: Effect.Success<typeof makeWaker>,
     bots: TeamRelayBots.TeamRelayBots["Service"],
+    writeWindows?: ReadonlyArray<"once" | "15m" | "1h" | "4h">,
   ) =>
     Effect.gen(function* () {
       yield* save(bots, waker, bot("team"));
@@ -2148,6 +2863,7 @@ describe("TeamRelayBots", () => {
         threadId,
         request: { id: "request-1", kind: "command" } as never,
         summary: 'mcp__ops__deploy: {"service":"web"}',
+        ...(writeWindows === undefined ? {} : { writeWindows }),
       });
       const question = yield* fake.next(
         (e) => e.kind === KIND.chat && e.pubkey === helper && tagValue(e, "approval") !== undefined,
@@ -2221,6 +2937,70 @@ describe("TeamRelayBots", () => {
     ),
   );
 
+  it.effect("offers an operator write windows; their pick and End now reach the bot", () =>
+    withBots({ checkLevels: true }, ({ fake, waker, bots }) =>
+      Effect.gen(function* () {
+        const { helper, threadId, botThread, question } = yield* askedApproval(fake, waker, bots, [
+          "once",
+          "15m",
+          "1h",
+        ]);
+        expect(question.tags).toContainEqual(["t3_write_windows", "once", "15m", "1h"]);
+        expect(question.content).toContain("Yes for a while");
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const conversation = { _tag: "group" as const, groupId: "launch" };
+        const asked = (yield* chat.history({ conversation })).messages.find(
+          (m) => m.id === question.id,
+        );
+        expect(asked?.approval?.writeWindows).toEqual(["once", "15m", "1h"]);
+
+        expect(
+          yield* answer(fake, BOB_KEY, botThread, "answer_approval", {
+            requestId: "request-1",
+            decision: "accept",
+            writeWindow: "1h",
+          }),
+        ).toMatchObject({ outcome: "done" });
+        expect(waker.answers).toEqual([
+          { askerId: "p-bob", decision: "accept", writeWindow: "1h" },
+        ]);
+
+        const grant = {
+          id: "ww_1",
+          botId: BotId.make("bot:helper"),
+          personId: "p-bob",
+          displayName: "Bob",
+          choice: "1h" as const,
+          grantedAt: "2026-12-15T12:00:00.000Z",
+          expiresAt: "2026-12-15T13:00:00.000Z",
+          askerKey: "team-relay:p-bob",
+          asker: { channel: "team-relay", id: "p-bob", displayName: "Bob" },
+          threadId,
+          requestId: "request-1",
+          expiresAtMillis: Date.parse("2026-12-15T13:00:00.000Z"),
+        };
+        yield* bots.channel.writeWindowChanged!({ _tag: "opened", grant });
+        const notice = yield* fake.next(
+          (e) => e.pubkey === helper && tagValue(e, "t3_write_window") !== undefined,
+        );
+        const opened = (yield* chat.history({ conversation })).messages.find(
+          (m) => m.id === notice.id,
+        );
+        expect(opened?.writeWindow).toEqual({
+          groupId: botThread,
+          grantId: "ww_1",
+          holders: [BOB],
+          expiresAt: Date.parse("2026-12-15T13:00:00.000Z") / 1000,
+        });
+
+        expect(
+          yield* answer(fake, BOB_KEY, botThread, "answer_approval", { endWriteWindow: "ww_1" }),
+        ).toMatchObject({ outcome: "done" });
+        expect(waker.endedWindows).toEqual([{ askerId: "p-bob", grantId: "ww_1" }]);
+      }),
+    ),
+  );
+
   it.effect("disabling stops wakes and replies, and prompt no longer answers in its thread", () =>
     // A relay that lets every action through: the host alone holds the line.
     withBots({ checkLevels: false }, ({ fake, waker, bots }) =>
@@ -2246,6 +3026,162 @@ describe("TeamRelayBots", () => {
         );
       }),
     ),
+  );
+
+  it.effect(
+    "propagates trustworthy guest status from team-relay wakes and avoids assuming membership when omitted",
+    () =>
+      withBots({ checkLevels: true }, ({ fake, waker, bots }) =>
+        Effect.gen(function* () {
+          yield* save(bots, waker, bot("team"));
+          const helper = botKeyOf(fake, "team");
+          fake.approveBot(helper);
+          const { gateway: _manual, ...noGatewayTeamBot } = bot("team");
+          yield* save(bots, waker, noGatewayTeamBot);
+
+          const guestKey = new Uint8Array(32).fill(11);
+          const guestPubkey = publicKeyOf(guestKey);
+          const unknownKey = new Uint8Array(32).fill(12);
+          const unknownPubkey = publicKeyOf(unknownKey);
+
+          fake.people.get(BOB)!.orgRole = "member";
+          fake.people.set(guestPubkey, {
+            id: "p-ext-guest",
+            name: "Taylor Guest",
+            confidential: false,
+            email: "guest@x.test",
+          });
+          fake.people.set(unknownPubkey, {
+            id: "p-unknown-role",
+            name: "Jordan Unspecified",
+            confidential: false,
+          });
+
+          const bob = yield* bobConnection(fake);
+          yield* bob.publish(
+            signEvent(BOB_KEY, {
+              kind: KIND.groupCreate,
+              created_at: NOW,
+              tags: [["h", "team-room"]],
+              content: "",
+            }),
+          );
+          yield* fake.addMember("team-room", helper);
+          yield* fake.addMember("team-room", "p-ext-guest");
+          yield* fake.addMember("team-room", "p-unknown-role");
+
+          // 1. Relay-reported guest on TEAM_RELAY_BOT_CHANNEL resolves to guest identity.
+          yield* post(fake, guestKey, "team-room", "@Helper help", [["p", helper]]);
+          const guestWake = yield* Queue.take(waker.wakes);
+          expect(guestWake.asker).toEqual({
+            channel: "team-relay",
+            id: "p-ext-guest",
+            guest: true,
+            displayName: "Taylor Guest",
+          });
+          const guestIdentity = yield* resolveBotTurnIdentity({
+            botKind: "team",
+            asker: guestWake.asker,
+            isHelper: false,
+            messageId: MessageId.make("msg-guest"),
+            relay: Option.none(),
+          });
+          expect(guestIdentity.role).toBe("guest");
+          expect(guestIdentity.trusphereGuest).toBe(true);
+          expect(guestIdentity.ownerGatewayEligible).toBe(false);
+          expect(guestIdentity.instruction).toContain(
+            'guest requester, display name "Taylor Guest"',
+          );
+          expect(guestIdentity.instruction).toContain(
+            "do not assume internal team membership or permissions",
+          );
+
+          // 2. Relay-reported org member on TEAM_RELAY_BOT_CHANNEL resolves as verified team member.
+          yield* post(fake, BOB_KEY, "team-room", "@Helper status", [["p", helper]]);
+          const memberWake = yield* Queue.take(waker.wakes);
+          expect(memberWake.asker).toEqual({
+            channel: "team-relay",
+            id: "p-bob",
+            guest: false,
+            displayName: "Bob",
+          });
+          const memberIdentity = yield* resolveBotTurnIdentity({
+            botKind: "team",
+            asker: memberWake.asker,
+            isHelper: false,
+            messageId: MessageId.make("msg-member"),
+            relay: Option.none(),
+          });
+          expect(memberIdentity.role).toBe("team");
+          expect(memberIdentity.trusphereGuest).toBe(false);
+          expect(memberIdentity.instruction).toContain(
+            'team channel requester, display name "Bob"',
+          );
+          expect(memberIdentity.instruction).not.toContain("could not verify whether");
+
+          // 3. When orgRole is omitted by the relay, guest is undefined and identity avoids assuming membership.
+          yield* post(fake, unknownKey, "team-room", "@Helper question", [["p", helper]]);
+          const unknownWake = yield* Queue.take(waker.wakes);
+          expect(unknownWake.asker).toEqual({
+            channel: "team-relay",
+            id: "p-unknown-role",
+            displayName: "Jordan Unspecified",
+          });
+          const unknownIdentity = yield* resolveBotTurnIdentity({
+            botKind: "team",
+            asker: unknownWake.asker,
+            isHelper: false,
+            messageId: MessageId.make("msg-unknown"),
+            relay: Option.none(),
+          });
+          expect(unknownIdentity.role).toBe("team");
+          expect(unknownIdentity.trusphereGuest).toBeUndefined();
+          expect(unknownIdentity.instruction).toContain(
+            "do not assume internal team membership or permissions",
+          );
+        }),
+      ),
+  );
+
+  it.effect(
+    "stops waking a personal bot over DM immediately after host sign-out or account change",
+    () =>
+      withBots({ checkLevels: true }, ({ fake, waker, bots }) =>
+        Effect.gen(function* () {
+          yield* save(bots, waker, bot("personal"));
+          const pal = botKeyOf(fake, "personal");
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const { groupId } = yield* chat.act({ _tag: "startDm", people: [pal] });
+          yield* chat.act({ _tag: "post", groupId: groupId!, content: "before sign-out" });
+          const firstWake = yield* Queue.take(waker.wakes);
+          expect(firstWake.asker.verifiedOwnerDm).toBe(true);
+
+          // Host signs out (unbound host key -> 403 on whoami) while Alice still posts from another device.
+          yield* Queue.takeAll(fake.whoamiAttempts);
+          const aliceRecord = fake.people.get(ALICE)!;
+          fake.people.set(ALICE_LAPTOP, aliceRecord);
+          fake.people.delete(ALICE);
+          yield* post(fake, ALICE_LAPTOP_KEY, groupId!, "after sign-out");
+          expect(yield* Queue.take(fake.whoamiAttempts)).toBe("unsigned");
+
+          // Host binds a different TruSphere account: Alice's old account can no longer wake the bot.
+          fake.people.set(ALICE, { id: "p-switched", name: "Switched Owner", confidential: false });
+          yield* fake.addMember(groupId!, "p-switched");
+          yield* post(fake, ALICE_LAPTOP_KEY, groupId!, "from old owner after switch");
+          expect(yield* Queue.take(fake.whoamiAttempts)).toBe("p-switched");
+
+          // Verify the new live owner can still wake, and neither stale DM woke the bot.
+          yield* post(fake, ALICE_KEY, groupId!, "from new owner");
+          const secondWake = yield* Queue.take(waker.wakes);
+          expect(secondWake.text).toBe("from new owner");
+          expect(secondWake.asker.id).toBe("p-switched");
+          expect(secondWake.asker.verifiedOwnerDm).toBe(true);
+          expect(yield* Queue.size(waker.wakes)).toBe(0);
+          const outcomes = (yield* auditOutcomes).map((row) => row.outcome);
+          expect(outcomes).toContain("refused-owner-unverified");
+          expect(outcomes).toContain("refused-not-owner");
+        }),
+      ),
   );
 });
 

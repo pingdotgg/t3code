@@ -130,8 +130,12 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botsList]: "bots",
   [WS_METHODS.botsUpsert]: "bots",
   [WS_METHODS.botsSetEnabled]: "bots",
+  [WS_METHODS.botsAnswerOwnerGatewayOffer]: "bots",
+  [WS_METHODS.botsAnswerFullAccessOffer]: "bots",
   [WS_METHODS.botsAuditList]: "bots",
   [WS_METHODS.botsKillSwitch]: "bots",
+  [WS_METHODS.botsWriteGrants]: "bots",
+  [WS_METHODS.botsEndWriteGrant]: "bots",
   [WS_METHODS.botsSecretRequestList]: "bots",
   [WS_METHODS.botsSecretRequestAnswer]: "bots",
   [WS_METHODS.botsSecretRequestCancel]: "bots",
@@ -159,6 +163,9 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botBehavioursSet]: "bots",
   [WS_METHODS.botsRunProactiveNow]: "bots",
   [WS_METHODS.scheduledTasksSubscribe]: "scheduledTasks",
+  [WS_METHODS.homeWidgetsSubscribe]: "homeWidgets",
+  [WS_METHODS.homeWidgetsDelete]: "homeWidgets",
+  [WS_METHODS.homeWidgetsApplyEdits]: "homeWidgets",
   [WS_METHODS.scheduledTasksUpsert]: "scheduledTasks",
   [WS_METHODS.scheduledTasksSetEnabled]: "scheduledTasks",
   [WS_METHODS.scheduledTasksDelete]: "scheduledTasks",
@@ -207,6 +214,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.pullRequestsLabelCandidates]: "pull-requests",
   [WS_METHODS.pullRequestsSetLabels]: "pull-requests",
   [WS_METHODS.issuesList]: "issues",
+  [WS_METHODS.issuesSummaries]: "issues",
   [WS_METHODS.issuesDetail]: "issues",
   [WS_METHODS.issuesComments]: "issues",
   [WS_METHODS.issuesTemplates]: "issues",
@@ -226,6 +234,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.teamRelayAdmin]: "server",
   [WS_METHODS.teamRelayRotateKey]: "server",
   [WS_METHODS.teamRelayStartTruSphereSignIn]: "server",
+  [WS_METHODS.teamRelayConnectTruSphere]: "server",
   [WS_METHODS.teamRelayCompleteTruSphereSignIn]: "server",
   [WS_METHODS.teamRelayCancelTruSphereSignIn]: "server",
   [WS_METHODS.teamRelayOrg]: "server",
@@ -237,10 +246,16 @@ const RPC_AGGREGATES = {
   [WS_METHODS.teamRelayChatSubscribe]: "server",
   [WS_METHODS.teamRelayChatAction]: "server",
   [WS_METHODS.teamRelayThreadSharing]: "server",
+  [WS_METHODS.teamRelayPeopleCandidates]: "server",
   [WS_METHODS.teamRelayThreadShareAction]: "server",
+  [WS_METHODS.teamRelayPersonCards]: "server",
+  [WS_METHODS.teamRelayPersonProfile]: "server",
+  [WS_METHODS.teamRelayMyProfile]: "server",
+  [WS_METHODS.teamRelayUpdateMyProfile]: "server",
   [WS_METHODS.sourceControlLookupRepository]: "source-control",
   [WS_METHODS.sourceControlCloneRepository]: "source-control",
   [WS_METHODS.sourceControlPublishRepository]: "source-control",
+  [WS_METHODS.sourceControlPublishHost]: "source-control",
   [WS_METHODS.sourceControlSignInStart]: "source-control",
   [WS_METHODS.sourceControlSignInWait]: "source-control",
   [WS_METHODS.sourceControlSignInCancel]: "source-control",
@@ -354,34 +369,50 @@ export class RpcInstrumentation extends RpcMiddleware.Service<RpcInstrumentation
   "t3/server/RpcInstrumentation",
 ) {}
 
-export const rpcInstrumentationLayer = Layer.succeed(RpcInstrumentation)((effect, { rpc }) => {
-  const method = rpc._tag;
-  const measured = effect.pipe(
-    withMetrics({ counter: rpcRequestsTotal, timer: rpcRequestDuration, attributes: { method } }),
-  );
+const MAX_USER_AGENT_LENGTH = 256;
 
-  if (RPC_METHODS_WITH_TRACING_DISABLED.has(method)) {
-    return measured.pipe(Effect.provideService(References.TracerEnabled, false));
-  }
-  // The ambient span is the socket's `GET /ws` request, open for the whole connection. Parenting
-  // every call to it grows one trace past the collector's per-trace limit, which then drops it.
-  return Effect.currentParentSpan.pipe(
-    Effect.option,
-    Effect.flatMap((connection) =>
-      measured.pipe(
-        Effect.withSpan(`${RPC_SPAN_PREFIX}.${method}`, {
-          root: true,
-          links: Option.match(connection, {
-            onNone: () => [],
-            onSome: (span) => [{ span, attributes: {} }],
+/** Built once per socket so every call's span names the client that sent it. */
+export const makeRpcInstrumentationLayer = (client: {
+  readonly userAgent: string | undefined;
+  readonly surface: string | undefined;
+}) => {
+  const connectionAttributes = {
+    ...DEFAULT_RPC_SPAN_ATTRIBUTES,
+    ...(client.userAgent
+      ? { "user_agent.original": client.userAgent.slice(0, MAX_USER_AGENT_LENGTH) }
+      : {}),
+    ...(client.surface === undefined ? {} : { "t3.client.surface": client.surface }),
+  };
+  return Layer.succeed(RpcInstrumentation)((effect, { rpc }) => {
+    const method = rpc._tag;
+    const measured = effect.pipe(
+      withMetrics({ counter: rpcRequestsTotal, timer: rpcRequestDuration, attributes: { method } }),
+    );
+
+    if (RPC_METHODS_WITH_TRACING_DISABLED.has(method)) {
+      return measured.pipe(Effect.provideService(References.TracerEnabled, false));
+    }
+    // The ambient span is the socket's `GET /ws` request, open for the whole connection. Parenting
+    // every call to it grows one trace past the collector's per-trace limit, which then drops it.
+    return Effect.currentParentSpan.pipe(
+      Effect.option,
+      Effect.flatMap((connection) =>
+        measured.pipe(
+          Effect.withSpan(`${RPC_SPAN_PREFIX}.${method}`, {
+            root: true,
+            links: Option.match(connection, {
+              onNone: () => [],
+              onSome: (span) => [{ span, attributes: {} }],
+            }),
+            attributes: {
+              ...connectionAttributes,
+              "rpc.method": method,
+              // Extension RPCs are not in the static table.
+              "rpc.aggregate": RPC_AGGREGATES[method as WsRpcMethod] ?? "extension",
+            },
           }),
-          attributes: {
-            ...DEFAULT_RPC_SPAN_ATTRIBUTES,
-            "rpc.method": method,
-            "rpc.aggregate": RPC_AGGREGATES[method as WsRpcMethod],
-          },
-        }),
+        ),
       ),
-    ),
-  );
-});
+    );
+  });
+};

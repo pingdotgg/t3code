@@ -16,6 +16,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { chooseOption, showAlert } from "../../ui/uikit.ts";
 import { queueComposerDraft } from "../thread/Composer.tsx";
+import { globalVoiceSession } from "../voice/voiceSession.ts";
 import {
   mergeSharedText,
   parseIncomingSharePayloads,
@@ -46,9 +47,11 @@ async function applyShareToTarget(
 ): Promise<void> {
   await waitForComposerDraftsLoaded().catch(() => undefined);
   const key = `${target.environmentId}:${target.threadId}`;
+  // The user did not include this share when they pressed Send. Keep it with the transcript for review.
+  globalVoiceSession.cancelPendingSend(key);
   if (share.text) {
     const merged = mergeSharedText(readComposerDraft(key).text, share.text);
-    queueComposerDraft(target, merged);
+    queueComposerDraft(target, merged, "append");
   }
   const { warnings } = await addSharedAttachmentFiles({
     key,

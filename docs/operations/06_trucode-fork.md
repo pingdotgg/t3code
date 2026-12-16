@@ -1,6 +1,6 @@
-# TruCode fork
+# TruHub fork
 
-TruCode is Truly Free's unofficial fork of the T3 Code source. It runs on the same machine as the official T3 Code without either install touching the other's state.
+TruHub is Truly Free's unofficial fork of the T3 Code source. It runs on the same machine as the official T3 Code without either install touching the other's state.
 
 ## What keeps the installs apart
 
@@ -10,23 +10,35 @@ The `T3CODE_*` environment variables keep their upstream names and still overrid
 
 Telemetry stays off unless `T3CODE_TELEMETRY_KEY` is set. Upstream's key would send the fork's events to T3's analytics. `collectsUsageData` in the identity hides the usage-data notice on the welcome screen; set it to true if the fork ever ships a key.
 
+### Named TruCode until 2026-12
+
+The product was called TruCode, and the ids above still are: renaming them would move every install's data and sign-ins. Only what people read changed to TruHub (`productName`, the desktop app's display name and bundle file name, artifact names, copy). Install ids stay: the home folder, Electron profile (`userDataDirName`, set before the app is ready, so the display name never picks the profile), bundle id, URL scheme, CLI, service label and release repository. The keychain item (macOS, `trucode Safe Storage`) and the Linux secret-store entry are named after the packaged app's package name, `serviceName`, so saved connections stay readable.
+
+An installed app updates in place: the macOS updater replaces the running bundle at its current path, so an app installed as `TruCode (Beta).app` keeps that file name and shows TruHub inside; the AppImage keeps its file name too. A fresh DMG install is `TruHub (Beta).app`; anyone who drags it in beside an old `TruCode (Beta).app` should delete the old one (they share the same data). The first update after the rename downloads the full zip once, because the updater looks for the old version's blockmap under the new file name.
+
 These are shared on purpose: provider CLI logins and settings (`~/.claude`, `~/.codex` and so on, which T3 reads but never writes), and repo-local files such as `t3.json` and `.t3/`.
 
-## The product name
+## Branding
 
-Upstream's copy says "T3 Code". Don't edit it: every edited string conflicts with the daily sync and needs new translations. The name is swapped when the app is built or shown instead, by `brandText` in the identity module:
+[TRADEMARK.md](../../TRADEMARK.md) asks a public fork to use its own names and marks, say plainly that it is unofficial, and name T3 Code only as factual attribution. The fork does that without editing upstream's copy, because every edited string conflicts with the daily sync:
 
-- The web app (and the desktop window, which runs it) is rewritten at build time by `apps/web/vite/installIdentityBranding.ts`. It runs after GT has hashed each message, so every language keeps its translations.
-- The desktop's own menus and dialogs go through `m` in `apps/desktop/src/i18n/messages.ts`, which renames what it returns. Plain strings in the desktop main process that skip `m`, mostly error text, still say T3 Code.
-- Server messages, the CLI and the mobile app's in-app copy are not renamed. The mobile app's store identity (name, bundle and package IDs, App Groups, Apple team, version) comes from the TruCode block in `apps/mobile/app.config.ts`.
+- **Names and links.** `brandText` in the identity module renames T3 Code to TruHub and T3 Connect to TruHub Connect, and points links to upstream's site (download, install scripts, docs, terms) at this repository. A build transform (`scripts/lib/install-identity-branding.ts`) runs it over every first-party module (not tests) of the web app, the server and the desktop app with an exact source map, after GT has hashed each message so translations still match. The desktop's own menus and dialogs also go through it at runtime, in `m` (`apps/desktop/src/i18n/messages.ts`).
+- **Links with no TruHub equivalent are hidden**: the privacy policy, and the phone app's store listings (`FORK_LINKS` in the identity module). TruHub has no hosted web app, so pairing links point at the server itself and prompt links open the desktop app (`forkHostedAppUrl`), unless a build sets `VITE_HOSTED_APP_URL`.
+- **The attribution line**, `FORK_ATTRIBUTION`, shows in Settings → App and is the only place the app names T3 Code.
+- **Marks.** The fork has no wordmark: the sidebar and standalone pages spell TruHub in the interface font, and `T3Wordmark` (web and mobile) draws the Truly Free mark. The DMG backgrounds use the same mark.
+- **The phone app** is TruHub. Its store identity comes from the TruHub block in `apps/mobile/app.config.ts`, which also renames the permission prompts and widget text. The in-app copy is not renamed yet.
+
+`vp run brand:check` fails when T3 Code, T3 Connect, a link to upstream's site, or the former name TruCode (install ids in lower case and `com.trulyfree.TruCode` excepted) reaches the built web app, server or desktop app; CI runs it after the desktop build. When it fails after a sync, route the copy through `brandText`, hide the link, or, for a functional endpoint, allow it in `findUpstreamBrandLeaks` with a reason. The check allows upstream's hosted app (`app.t3.codes`): copied thread links, outside MCP clients' thread links and T3 Connect sign-in still use it until TruHub hosts its own web app and builds set `VITE_HOSTED_APP_URL` and `T3CODE_HOSTED_APP_URL`.
+
+Files this fork replaces outright (README, the wordmark components, DMG backgrounds, icons) are marked `merge=ours` in `.gitattributes`; the sync workflow turns that driver on, so upstream's changes to them never conflict. Add a file there only when the fork owns all of it.
 
 ## App icon
 
-The production icons in `assets/prod/` (and the web copies in `apps/web/public/`) are the Truly Free mark on a blue tile, rendered from `apps/web/public/truly-free-mark.svg` and committed as files. The file names still say `t3-black` so the build scripts need no change. Don't run `vp run icons:export`: it rebuilds those files from upstream's Icon Composer project (`assets/prod/app-icon.icon`) and brings the T3 icon back. If the daily sync changes an icon file, keep ours.
+The production icons in `assets/prod/` (and the web copies in `apps/web/public/`) are the Truly Free mark on a blue tile, rendered from `apps/web/public/truly-free-mark.svg` and committed as files. The file names still say `t3-black` so the build scripts need no change. Don't run `vp run icons:export`: it rebuilds those files from upstream's Icon Composer project (`assets/prod/app-icon.icon`) and brings the T3 icon back. The daily sync keeps ours (see Branding).
 
 ## Bots by default
 
-TruCode turns bots on (`botsEnabled` defaults to true) and gives new bots every trigger and capability, routines included. On boot, once a Claude instance exists, `apps/server/src/bots/ForkDefaultBots.ts` creates a Chief of Staff bot with a `create-bot` skill. It is created once: a row in `fork_seeded_default` keeps it deleted if the user deletes it.
+TruHub turns bots on (`botsEnabled` defaults to true) and gives new bots every trigger and capability, routines included. On boot, once a Claude instance exists, `apps/server/src/bots/ForkDefaultBots.ts` creates a Chief of Staff bot with a `create-bot` skill. It is created once: a row in `fork_seeded_default` keeps it deleted if the user deletes it.
 
 ## Kev in front of proactive bots
 
@@ -65,6 +77,12 @@ A message an agent sends carries the tag `["t3_agent", environmentId, threadId]`
 
 Bots never get these tools, whatever their policy allows. They are hidden from bot threads, hard-denied in `bots/toolPolicy.ts`, and refused by the handler for a bot's threads and helpers. A bot has its own Messaging identity and must not read its owner's conversations or speak as them. When Messaging isn't set up or signed in, each tool returns a `capability_denied` error saying so.
 
+## Build-time extension
+
+A build can include one extension from outside this repository by setting `TRUCODE_EXTENSION_DIR`
+for the whole build (server, web and desktop). See [18_extension-slot.md](../internals/18_extension-slot.md)
+for what it may touch and what stays stable.
+
 ## Database migrations
 
 Upstream numbers its migrations one after another, and the migrator skips every id up to the highest one it has recorded. A fork migration that takes an upstream number silently drops upstream's migration with that number.
@@ -77,7 +95,7 @@ Upstream bans `Layer.mock`, `vi.mock` and `vi.doMock` in tests. The fork's bot s
 
 ## Releases
 
-TruCode releases are built, signed and published from the private TruSphere repo, never from this fork, so the Apple signing keys never sit in a public repository. Upstream's `release.yml` only runs in pingdotgg/t3code, and this fork holds no signing secrets.
+TruHub releases are built, signed and published from the private TruSphere repo, never from this fork, so the Apple signing keys never sit in a public repository. Upstream's `release.yml` only runs in pingdotgg/t3code, and this fork holds no signing secrets.
 
 Run **T3 Code desktop release** (`.github/workflows/t3code-desktop-release.yml` in Truly-Free-Inc/trusphere) from its `main`:
 
@@ -88,8 +106,19 @@ gh workflow run t3code-desktop-release.yml -R Truly-Free-Inc/trusphere -f ref=<f
 - It builds only a commit already on this fork's `main`, for Apple silicon and Intel. Then it signs and notarizes with Truly Free's Developer ID, and merges the two `latest-mac.yml` manifests.
 - It creates a **draft** release here through the Truly Free Releases GitHub App. Installed apps update only from published releases, so a person ships it by installing the draft's DMG and clicking **Publish**.
 - The version must be higher than the last published release, or installed apps will not update.
-- Signed builds set `T3CODE_MACOS_PASSKEYS=off`. Upstream's Clerk passkeys need their domains and an Associated Domains provisioning profile, which TruCode doesn't use.
+- Signed builds set `T3CODE_MACOS_PASSKEYS=off`. Upstream's Clerk passkeys need their domains and an Associated Domains provisioning profile, which TruHub doesn't use.
 - Signed builds also set `TRUCODE_TEAM_RELAY_URL` and `TRUCODE_TEAM_RELAY_TRUSPHERE_URL`, so Messaging (the Team Relay) is built in: always on, pointed at the org's relay and TruSphere sign-in, with no switch to turn it off. Builds without them, including dev, ask for the relay URL in Settings → Messaging.
+
+## Work updates
+
+A Work build (built with the private Work package through `TRUCODE_EXTENSION_DIR`) must never update from the public GitHub feed: the next public release would replace it with a build without Work. So any build with an extension is a Work build for updates, decided when the app is built, not at run time:
+
+- The packager writes `app-update.yml` with a generic feed on a host that never resolves (`WORK_BUILD_FEED_PLACEHOLDER` in `scripts/build-desktop-artifact.ts`), whatever `T3CODE_DESKTOP_UPDATE_REPOSITORY` says. The desktop bundle gets `__TRUCODE_WORK_UPDATES__` from the same variable (`apps/desktop/vite.config.ts`).
+- Before every check, the desktop asks its own server (`POST /api/trucode/work-updates/token`) for a feed token. The server gets it from TruSphere (`POST /api/v1/trucode/updates/token`) through the TruSphere binding, then the desktop sets the feed and an `Authorization` header. A download starting within two minutes of the token's expiry gets a new one. Administrator mirrors (`feedUrl` in the managed policy) are ignored, and the Nightly track is closed: both serve public builds.
+- With no TruSphere connection, with the `trucode.work.updates` flag off (TruSphere re-checks it on every request, so a 403 can also come from the feed), or when the channel fails, the check fails and Settings → Updates says why. A channel with nothing published yet (404 on the manifest) reads as up to date with a note. Nothing falls back to another feed.
+- TruSphere answers file requests with a 302 to a signed GCS URL. electron-updater's own executor drops `Authorization` on a cross-origin redirect, but its differential downloader follows the redirect with the header still attached, so Work builds always download the whole update, even though TruSphere serves the running version's blockmap. Turn differential downloads on only after checking on stage that the token never reaches the storage host. `apps/desktop/src/updates/workFeedRedirect.test.ts` pins the executor's behavior; recheck it when electron-updater changes.
+
+Installs from before this change (0.3.2 and earlier Work builds) still have the GitHub feed baked in. Install the first Work build that has this change by hand, from the TruSphere release run's artifacts; after that, updates come from the Work channel.
 
 ## Daily upstream sync
 

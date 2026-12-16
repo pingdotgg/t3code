@@ -164,7 +164,7 @@ export function TeamRelayChat({
       if (event.defaultPrevented || isCommandPaletteOpen()) return;
       const command = resolveShortcutCommand(event, keybindings, {
         matchCommand: (candidate) => MESSAGING_COMMANDS.has(candidate),
-        readContext: () => ({ terminalFocus: false, previewFocus: false }),
+        readContext: () => ({ terminalFocus: false, previewFocus: false, messagingFocus: true }),
       });
       if (command === null || !MESSAGING_COMMANDS.has(command)) return;
       event.preventDefault();

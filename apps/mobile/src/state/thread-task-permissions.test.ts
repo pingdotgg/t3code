@@ -100,7 +100,7 @@ vi.mock("gt-react-native", async (importOriginal) => {
     ...gt,
     useGT: () => sourceGT,
     useLocale: () => "en",
-    useMessages: () => gt.mFallback,
+    useMessages: () => gt.mSource,
   };
 });
 vi.mock("@t3tools/client-runtime/state/context-window", async (importOriginal) => ({

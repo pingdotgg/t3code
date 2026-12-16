@@ -16,7 +16,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
-/** The first-run focus, changed in place; it only picks where TruCode opens. */
+/** The first-run focus, changed in place; it only picks where TruHub opens. */
 export function WorkspaceFocusRow() {
   const gt = useGT();
   const messages = useMessages();
@@ -38,8 +38,8 @@ export function WorkspaceFocusRow() {
       {...setting("workspace-focus")}
       description={
         <T>
-          Picks where TruCode opens and what first run suggests. Code, Messaging and Bots stay in
-          the switcher whatever you pick.
+          Picks where TruHub opens and what first run suggests. Code, Messaging and Bots stay in the
+          switcher whatever you pick.
         </T>
       }
       control={

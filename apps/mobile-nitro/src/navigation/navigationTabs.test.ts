@@ -3,7 +3,6 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_NAVIGATION_TAB_CAPACITY,
   enabledNavigationTabs,
-  moveNavigationTab,
   NAVIGATION_TAB_ORDER,
   overflowNavigationTabs,
   resolveHiddenNavigationTabs,
@@ -35,26 +34,6 @@ describe("navigationTabs", () => {
       "bots",
       "pullRequests",
       "usage",
-    ]);
-  });
-
-  it("moves tabs within bounds", () => {
-    expect(moveNavigationTab(NAVIGATION_TAB_ORDER, "issues", 1)).toEqual([
-      "threads",
-      "issues",
-      "messaging",
-      "bots",
-      "pullRequests",
-      "usage",
-    ]);
-    expect(moveNavigationTab(NAVIGATION_TAB_ORDER, "threads", -5)).toEqual(NAVIGATION_TAB_ORDER);
-    expect(moveNavigationTab(NAVIGATION_TAB_ORDER, "threads", 99)).toEqual([
-      "messaging",
-      "bots",
-      "pullRequests",
-      "usage",
-      "issues",
-      "threads",
     ]);
   });
 

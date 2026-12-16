@@ -11,6 +11,7 @@ import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex, concatBytes, randomBytes } from "@noble/hashes/utils";
 import * as Schema from "effect/Schema";
 import {
+  BotWriteWindowChoice,
   TeamRelayReadCursor,
   type TeamRelayChannelRole,
   type TeamRelayChatSearchInput,
@@ -62,6 +63,17 @@ export const KIND = {
    * group roles. The relay doesn't accept it yet.
    */
   groupPins: 39010,
+  /** Ephemeral presence heartbeat (docs/operations/messaging-presence-and-receipts.md). */
+  presence: 20315,
+  /** Ephemeral: typing in one channel. */
+  typing: 20316,
+  /** A person's read position in one channel, replaceable per channel (`d` = group id). */
+  readReceipt: 31013,
+  /**
+   * NIP-38 user status (`d` = "general"): a person's custom status, replaced on every change and
+   * cleared by empty content. Emoji and Do Not Disturb ride in fork tags.
+   */
+  userStatus: 30315,
 } as const;
 
 const encoder = new TextEncoder();
@@ -415,6 +427,8 @@ export const ThreadActionPayload = Schema.fromJsonString(
     decision: Schema.optionalKey(Schema.Literals(["accept", "decline"])),
     /** With action `view`: the sender ends their own share (Messaging's Leave). */
     leave: Schema.optionalKey(Schema.Literal(true)),
+    writeWindow: Schema.optionalKey(BotWriteWindowChoice),
+    endWriteWindow: Schema.optionalKey(Schema.String),
   }),
 );
 
@@ -604,7 +618,7 @@ export const PRIVATE_STATE_D_TAGS = [
 
 /**
  * Version 2 private state: the inner JSON NIP-44-encrypted once per active device key of the
- * person, so each of their TruCode servers can read it. Revoked keys are dropped on the next
+ * person, so each of their TruHub servers can read it. Revoked keys are dropped on the next
  * write.
  */
 export const PrivateStateEnvelope = Schema.fromJsonString(

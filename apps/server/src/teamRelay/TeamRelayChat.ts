@@ -15,10 +15,14 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex, randomBytes } from "@noble/hashes/utils";
 import {
+  TEAM_RELAY_FORWARD_HEADER,
+  TEAM_RELAY_FORWARD_TAG,
   TEAM_RELAY_MAX_UPLOAD_BYTES,
   TeamRelayError,
+  TeamRelayForward,
   TeamRelayIdentity,
   TeamRelayThreadActivity,
   ThreadId,
@@ -34,11 +38,15 @@ import {
   type TeamRelayChatMessage,
   type TeamRelayChatOverview,
   type TeamRelayChatSubscribeInput,
+  type TeamRelayForwardSource,
+  type TeamRelayPersonStatus,
+  type TeamRelayPresenceStatus,
   type TeamRelayThreadActivityEntry,
   type TeamRelayThreadShareLevel,
 } from "@t3tools/contracts";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { agentTag, makeChatMessages } from "./chatMessages.ts";
 import {
   editMetadataTags,
@@ -62,6 +70,22 @@ import {
   type NostrEvent,
   type Rumor,
 } from "./nostr.ts";
+import {
+  makeThrottle,
+  newestReceipts,
+  parsePresence,
+  parseReceipt,
+  parseStatus,
+  parseTyping,
+  PRESENCE_HEARTBEAT_SECONDS,
+  presenceDraft,
+  presenceStatus,
+  receiptDraft,
+  statusDraft,
+  TYPING_THROTTLE_SECONDS,
+  typingDraft,
+} from "./presence.ts";
+import { loadDirectory, withDirectorySameAs, type DirectoryPerson } from "./directory.ts";
 import { openReadCursors } from "./readCursors.ts";
 import { DELETED_TOPIC, HOST_TOPIC, parseInvite, redeemTags } from "./threadInvites.ts";
 import { openRelayConnection, type RelayConnection } from "./relayConnection.ts";
@@ -75,8 +99,13 @@ export class TeamRelayChat extends Context.Service<
     readonly history: (
       input: TeamRelayChatHistoryInput,
     ) => Effect.Effect<TeamRelayChatHistory, TeamRelayError>;
+    /**
+     * Live events. `present` marks a person's client (not an agent's wait): while one is
+     * subscribed, this server sends the person's presence.
+     */
     readonly subscribe: (
       input: TeamRelayChatSubscribeInput,
+      options?: { readonly present?: boolean },
     ) => Stream.Stream<TeamRelayChatEvent, TeamRelayError>;
     readonly act: (
       action: TeamRelayChatAction,
@@ -88,6 +117,11 @@ export class TeamRelayChat extends Context.Service<
     readonly postAsAgent: (
       post: AgentPost,
     ) => Effect.Effect<{ readonly eventId: string; readonly createdAt: number }, TeamRelayError>;
+    /**
+     * Publishes this person's custom status (`null` clears it) so others' cards change live.
+     * False when the relay doesn't take status events yet; TruSphere still has it.
+     */
+    readonly publishStatus: (status: TeamRelayPersonStatus | null) => Effect.Effect<boolean>;
     /**
      * This person's relay session, for server-side work done as them (thread invites). Never
      * hand it to a client: it signs as this person.
@@ -117,6 +151,7 @@ const HOST_LOOKBACK_SECONDS = 15 * 60;
 /** NIP-59 backdates wraps up to two days, so a live wrap filter has to reach that far back. */
 const WRAP_LOOKBACK_SECONDS = 2 * 24 * 60 * 60 + 60;
 const CONFIDENTIAL_LOAD_LIMIT = 500;
+const STATUS_LOAD_LIMIT = 1000;
 const LIVE_KINDS = [
   KIND.chat,
   KIND.reaction,
@@ -126,12 +161,16 @@ const LIVE_KINDS = [
   KIND.groupMetadata,
   KIND.groupMembers,
   KIND.threadGrant,
+  KIND.presence,
+  KIND.typing,
+  KIND.readReceipt,
 ];
 
 const decodeIdentity = Schema.decodeUnknownEffect(TeamRelayIdentity);
 const decodeActivity = Schema.decodeOption(Schema.fromJsonString(TeamRelayThreadActivity));
 const encodeProfile = Schema.encodeSync(ProfileContent);
 const encodePayload = Schema.encodeSync(ThreadActionPayload);
+const encodeForward = Schema.encodeSync(Schema.fromJsonString(TeamRelayForward));
 
 const refused = (detail: string) => new TeamRelayError({ reason: "refused", detail });
 
@@ -143,6 +182,54 @@ const attachmentTag = (a: TeamRelayAttachment) => [
   `size ${a.size}`,
   `name ${a.name}`,
 ];
+
+/** Names a message's conversation only to someone who already knows its group id. */
+export const forwardOrigin = (groupId: string, eventId: string) =>
+  bytesToHex(sha256(new TextEncoder().encode(`${groupId}\n${eventId}`)));
+
+/**
+ * What the destination may learn about where a message came from. A channel is named only when
+ * it is public or everyone in the destination is already in it.
+ */
+const forwardSourceOf = (
+  source: TeamRelayChatChannel,
+  destination: TeamRelayChatChannel,
+): TeamRelayForwardSource =>
+  source.kind === "dm"
+    ? { _tag: "dm" }
+    : source.kind !== "t3_thread" &&
+        (source.kind === "public" ||
+          destination.members.every((member) => source.members.includes(member)))
+      ? { _tag: "channel", name: source.name }
+      : { _tag: "other" };
+
+/** The quote clients without forwards show: a header line, then the original as "> " lines. */
+const forwardText = (input: {
+  readonly comment: string;
+  readonly authorName: string;
+  readonly forward: TeamRelayForward;
+  readonly attached: number;
+}) => {
+  const { source, content, omittedAttachments } = input.forward;
+  const where =
+    source._tag === "dm"
+      ? " in a direct message"
+      : source._tag === "channel"
+        ? ` in #${source.name}`
+        : "";
+  const files = [
+    ...(input.attached > 0 ? [`${input.attached} file${input.attached === 1 ? "" : "s"}`] : []),
+    ...(omittedAttachments
+      ? [`${omittedAttachments} file${omittedAttachments === 1 ? "" : "s"} not included`]
+      : []),
+  ];
+  const quote = [
+    `${TEAM_RELAY_FORWARD_HEADER}${input.authorName}${where}`,
+    ...(content === "" ? [] : content.split("\n").map((line) => `> ${line}`)),
+    ...(files.length > 0 ? [`> (${files.join(", ")})`] : []),
+  ].join("\n");
+  return input.comment.trim() === "" ? quote : `${input.comment.trimEnd()}\n\n${quote}`;
+};
 
 const activityOf = (event: NostrEvent): TeamRelayThreadActivityEntry | null => {
   const activity = decodeActivity(event.content);
@@ -227,6 +314,31 @@ interface Session {
   confidentialLoaded: boolean;
   /** Each other key of a person with several, to the one key that stands for them (`me` for mine). */
   sameAs: ReadonlyMap<string, string>;
+  /** The org's people with their keys, as the last overview read them. */
+  directory: ReadonlyArray<DirectoryPerson>;
+  /** Live statuses by key, until each one's `expiresAt` (this server's clock, seconds). */
+  readonly presence: Map<string, Presence>;
+  /** Each key's newest custom status (kind 30315), `null` once cleared. */
+  readonly statuses: Map<string, HeldStatus>;
+  /** Kinds the relay refused as unknown: sent no more this session. */
+  readonly unsupported: Set<number>;
+  /** The message each channel's last receipt named. */
+  readonly receiptsSent: Map<string, string>;
+}
+
+interface Presence {
+  readonly status: TeamRelayPresenceStatus;
+  readonly expiresAt: number;
+}
+
+interface StatusEntry {
+  readonly status: TeamRelayPersonStatus | null;
+  readonly at: number;
+}
+
+interface HeldStatus extends StatusEntry {
+  /** The event it came from, so the relay echoing one back isn't news. */
+  readonly eventId: string;
 }
 
 const sameAsFrom = (members: Iterable<NostrEvent>, me: string) => {
@@ -263,18 +375,37 @@ interface LiveUpdate {
   readonly ping?: boolean;
   /** A confidential DM opened once on arrival, so every subscription agrees it is new. */
   readonly confidential?: { readonly entry: ConfidentialEntry; readonly isNew: boolean } | null;
+  /** A presence event as parsed on arrival. */
+  readonly presence?: { readonly pubkey: string } & Presence;
+  /** A custom status event as parsed on arrival. */
+  readonly status?: { readonly pubkey: string } & StatusEntry;
+  /** When a typing or receipt event arrived, in seconds. */
+  readonly receivedAt?: number;
 }
 
 const make = Effect.gen(function* () {
   const relay = yield* TeamRelay.TeamRelay;
+  const settings = yield* ServerSettings.ServerSettingsService;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const sockets = yield* TeamRelaySocket.TeamRelaySocket;
   const layerScope = yield* Effect.scope;
   const live = yield* PubSub.sliding<LiveUpdate>(1024);
   const lock = yield* Semaphore.make(1);
   let current: Session | null = null;
+  /** Clients subscribed for a person; presence is sent only while there is one. */
+  let present = 0;
+  let lastActiveAt: number | null = null;
+  let lastStatus: TeamRelayPresenceStatus | null = null;
+  const allowTyping = makeThrottle(TYPING_THROTTLE_SECONDS);
 
   const nowSeconds = Clock.currentTimeMillis.pipe(Effect.map((ms) => Math.floor(ms / 1000)));
+  const chatSettings = settings.getSettings.pipe(
+    Effect.map((current) => ({
+      receipts: current.messagingReadReceipts,
+      dnd: current.messagingDoNotDisturb,
+    })),
+    Effect.orElseSucceed(() => ({ receipts: true, dnd: false })),
+  );
 
   /**
    * Opens a wrap addressed to this person and keeps its message. `isNew` is false for one already
@@ -367,6 +498,11 @@ const make = Effect.gen(function* () {
           confidential: new Map(),
           confidentialLoaded: false,
           sameAs: new Map(),
+          directory: [],
+          presence: new Map(),
+          statuses: new Map(),
+          unsupported: new Set(),
+          receiptsSent: new Map(),
         };
         yield* connection.closed.pipe(
           Effect.andThen(Effect.sync(() => (created.open = false))),
@@ -385,8 +521,43 @@ const make = Effect.gen(function* () {
               since: now - WRAP_LOOKBACK_SECONDS,
               limit: CONFIDENTIAL_LOAD_LIMIT,
             },
+            // Stored and live: everyone's current status, then each change.
+            { kinds: [KIND.userStatus], "#d": ["general"], limit: STATUS_LOAD_LIMIT },
           ],
           (event) => {
+            if (event.kind === KIND.userStatus)
+              return nowSeconds.pipe(
+                Effect.flatMap((receivedAt) => {
+                  const update = parseStatus(event, receivedAt);
+                  const held = update && created.statuses.get(update.pubkey);
+                  if (
+                    update === null ||
+                    (held && (held.at > update.at || held.eventId === event.id))
+                  )
+                    return Effect.void;
+                  created.statuses.set(update.pubkey, { ...update, eventId: event.id });
+                  return PubSub.publish(live, { connection, event, status: update });
+                }),
+                Effect.asVoid,
+              );
+            if (event.kind === KIND.presence)
+              return nowSeconds.pipe(
+                Effect.flatMap((receivedAt) => {
+                  const update = parsePresence(event, receivedAt);
+                  if (update === null) return Effect.void;
+                  if (update.status === "offline") created.presence.delete(update.pubkey);
+                  else created.presence.set(update.pubkey, update);
+                  return PubSub.publish(live, { connection, event, presence: update });
+                }),
+                Effect.asVoid,
+              );
+            if (event.kind === KIND.typing || event.kind === KIND.readReceipt)
+              return nowSeconds.pipe(
+                Effect.flatMap((receivedAt) =>
+                  PubSub.publish(live, { connection, event, receivedAt }),
+                ),
+                Effect.asVoid,
+              );
             const groupId = tagValue(event, "h");
             if (groupId && (event.kind === KIND.chat || event.kind === KIND.deletion)) {
               created.counts.delete(groupId);
@@ -434,7 +605,11 @@ const make = Effect.gen(function* () {
 
   const loadSameAs = Effect.fn("TeamRelayChat.loadSameAs")(function* (s: Session) {
     const members = yield* s.connection.query([{ kinds: [KIND.groupMembers] }]);
-    s.sameAs = sameAsFrom(newestByD(members).values(), s.me);
+    s.sameAs = withDirectorySameAs(
+      sameAsFrom(newestByD(members).values(), s.me),
+      s.directory,
+      s.me,
+    );
   });
 
   const countUnread = Effect.fn("TeamRelayChat.countUnread")(function* (
@@ -494,31 +669,41 @@ const make = Effect.gen(function* () {
     const s = yield* session;
     const revision = s.revision;
     const now = yield* nowSeconds;
-    const [metadata, members, grants, profiles, recent, permissions, directory, hostBeats] =
-      yield* Effect.all(
-        [
-          s.connection.query([{ kinds: [KIND.groupMetadata] }]),
-          s.connection.query([{ kinds: [KIND.groupMembers] }]),
-          s.connection.query([{ kinds: [KIND.threadGrant], "#p": [s.me] }]),
-          s.connection.query([{ kinds: [KIND.profile] }]),
-          s.connection.query([{ kinds: [KIND.chat, KIND.threadActivity], limit: RECENT_LIMIT }]),
-          relay.myPermissions,
-          relay.bots.pipe(Effect.orElseSucceed(() => [])),
-          // Shared threads' host liveness and deletion (kind 4011 `host` activity).
-          s.connection
-            .query([
-              {
-                kinds: [KIND.threadActivity],
-                "#t": [HOST_TOPIC],
-                since: now - HOST_LOOKBACK_SECONDS,
-              },
-              { kinds: [KIND.threadActivity], "#t": [DELETED_TOPIC] },
-            ])
-            .pipe(Effect.orElseSucceed((): ReadonlyArray<NostrEvent> => [])),
-          loadConfidential(s),
-        ],
-        { concurrency: "unbounded" },
-      );
+    const [
+      metadata,
+      members,
+      grants,
+      profiles,
+      recent,
+      permissions,
+      botDirectory,
+      directory,
+      hostBeats,
+    ] = yield* Effect.all(
+      [
+        s.connection.query([{ kinds: [KIND.groupMetadata] }]),
+        s.connection.query([{ kinds: [KIND.groupMembers] }]),
+        s.connection.query([{ kinds: [KIND.threadGrant], "#p": [s.me] }]),
+        s.connection.query([{ kinds: [KIND.profile] }]),
+        s.connection.query([{ kinds: [KIND.chat, KIND.threadActivity], limit: RECENT_LIMIT }]),
+        relay.myPermissions,
+        relay.bots.pipe(Effect.orElseSucceed(() => [])),
+        loadDirectory(relay),
+        // Shared threads' host liveness and deletion (kind 4011 `host` activity).
+        s.connection
+          .query([
+            {
+              kinds: [KIND.threadActivity],
+              "#t": [HOST_TOPIC],
+              since: now - HOST_LOOKBACK_SECONDS,
+            },
+            { kinds: [KIND.threadActivity], "#t": [DELETED_TOPIC] },
+          ])
+          .pipe(Effect.orElseSucceed((): ReadonlyArray<NostrEvent> => [])),
+        loadConfidential(s),
+      ],
+      { concurrency: "unbounded" },
+    );
     const hosts = hostStatus(hostBeats, now);
     // Owned shared threads name their local thread in the host's create event (9007).
     const owned = [
@@ -544,7 +729,8 @@ const make = Effect.gen(function* () {
       if (h) lastActivity.set(h, Math.max(lastActivity.get(h) ?? 0, event.created_at));
     }
     const membersByGroup = newestByD(members);
-    s.sameAs = sameAsFrom(membersByGroup.values(), s.me);
+    s.directory = directory;
+    s.sameAs = withDirectorySameAs(sameAsFrom(membersByGroup.values(), s.me), directory, s.me);
     const sameAs = s.sameAs;
     const grantsByGroup = new Map<string, NostrEvent>();
     for (const grant of grants) {
@@ -619,12 +805,16 @@ const make = Effect.gen(function* () {
     // Approval can precede the first profile. The directory also includes pending, disabled
     // and personal bots visible to the owner or an admin, never channel invite targets.
     const teamBots = new Set<string>();
-    for (const bot of directory) {
+    for (const bot of botDirectory) {
       bots.add(bot.pubkey);
       if (bot.kind !== "team" || teamRelayBotState(bot) !== "live") continue;
       teamBots.add(bot.pubkey);
       if (!people.has(bot.pubkey)) people.set(bot.pubkey, bot.name);
     }
+    // Everyone in the org, including people who never opened Messaging; a profile's name wins.
+    for (const person of directory)
+      for (const pubkey of person.pubkeys)
+        if (!people.has(pubkey)) people.set(pubkey, person.displayName);
     return {
       me: s.me,
       confidentialMode: permissions.confidentialMode,
@@ -669,13 +859,21 @@ const make = Effect.gen(function* () {
       } satisfies TeamRelayChatHistory;
     }
     const groupId = input.conversation.groupId;
-    const [chat, activity] = yield* Effect.all(
+    // Receipts only matter beside the newest messages, and only while this person shares theirs.
+    const withReceipts =
+      input.before === undefined && input.cursor === undefined && (yield* chatSettings).receipts;
+    const [chat, activity, receiptEvents] = yield* Effect.all(
       [
         s.connection.query([{ kinds: [KIND.chat], "#h": [groupId], limit: PAGE, ...until }]),
         // Heartbeats share the kind; over-fetch so a quiet thread's page still has activity.
         s.connection.query([
           { kinds: [KIND.threadActivity], "#h": [groupId], limit: PAGE * 3, ...until },
         ]),
+        withReceipts
+          ? s.connection
+              .query([{ kinds: [KIND.readReceipt], "#h": [groupId] }])
+              .pipe(Effect.orElseSucceed(() => []))
+          : Effect.succeed([]),
       ],
       { concurrency: "unbounded" },
     );
@@ -691,17 +889,56 @@ const make = Effect.gen(function* () {
       messages,
       activity: shown.flatMap((event) => activityOf(event) ?? []),
       hasMore: chat.length >= PAGE || activity.length >= PAGE * 3 || shown.length >= PAGE,
+      ...(withReceipts
+        ? {
+            receipts: newestReceipts(receiptEvents).filter(
+              (receipt) => mainKey(s, receipt.pubkey) !== s.me,
+            ),
+          }
+        : {}),
     } satisfies TeamRelayChatHistory;
   });
 
   const toEvents = (
     input: TeamRelayChatSubscribeInput,
     s: Session,
-    { event, ping, messages, confidential }: LiveUpdate,
+    { event, ping, messages, confidential, presence, status, receivedAt }: LiveUpdate,
+    now: number,
+    receiptsOn: boolean,
   ): ReadonlyArray<TeamRelayChatEvent> => {
     if (!event) return [{ _tag: "overviewChanged" }];
+    if (status) return [{ _tag: "status", ...status }];
+    if (presence)
+      return [
+        {
+          _tag: "presence",
+          pubkey: presence.pubkey,
+          status: presence.status,
+          expiresIn: Math.max(0, presence.expiresAt - now),
+        },
+      ];
     const onScreen =
       input.conversation === null ? null : teamRelayConversationKey(input.conversation);
+    if (event.kind === KIND.typing || event.kind === KIND.readReceipt) {
+      const groupId = tagValue(event, "h");
+      const key = groupId ? teamRelayConversationKey({ _tag: "group", groupId }) : null;
+      if (key === null || key !== onScreen || mainKey(s, event.pubkey) === s.me) return [];
+      if (event.kind === KIND.typing) {
+        const typing = parseTyping(event, receivedAt ?? now);
+        return typing
+          ? [
+              {
+                _tag: "typing",
+                key,
+                pubkey: event.pubkey,
+                expiresIn: typing.expiresAt - (receivedAt ?? now),
+              },
+            ]
+          : [];
+      }
+      const receipt = receiptsOn ? parseReceipt(event) : null;
+      return receipt ? [{ _tag: "receipt", key, receipt }] : [];
+    }
     if (event.kind === KIND.giftWrap) {
       const remembered = confidential ?? null;
       if (!remembered) return [];
@@ -782,18 +1019,82 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const subscribe = (input: TeamRelayChatSubscribeInput) =>
+  /** The statuses that haven't lapsed, so a new subscription knows who is around. */
+  const presenceSnapshot = (s: Session) =>
+    Stream.fromEffect(nowSeconds).pipe(
+      Stream.flatMap((now) =>
+        Stream.fromIterable(
+          [...s.presence].flatMap(([pubkey, entry]): ReadonlyArray<TeamRelayChatEvent> =>
+            entry.expiresAt > now
+              ? [
+                  {
+                    _tag: "presence",
+                    pubkey,
+                    status: entry.status,
+                    expiresIn: entry.expiresAt - now,
+                  },
+                ]
+              : [],
+          ),
+        ),
+      ),
+    );
+
+  /** Current custom statuses; lapsed ones are left out (the relay may still hold them). */
+  const statusSnapshot = (s: Session) =>
+    Stream.fromEffect(nowSeconds).pipe(
+      Stream.flatMap((now) =>
+        Stream.fromIterable(
+          [...s.statuses].flatMap(([pubkey, entry]): ReadonlyArray<TeamRelayChatEvent> => {
+            const expires = entry.status?.expiresAt ? Date.parse(entry.status.expiresAt) : null;
+            if (entry.status === null || (expires !== null && expires <= now * 1000)) return [];
+            return [{ _tag: "status", pubkey, status: entry.status, at: entry.at }];
+          }),
+        ),
+      ),
+    );
+
+  const clientJoined = Effect.fn("TeamRelayChat.clientJoined")(function* (s: Session) {
+    present++;
+    lastActiveAt = yield* nowSeconds;
+    yield* sendPresence(s, false).pipe(Effect.forkIn(layerScope));
+  });
+
+  const clientLeft = Effect.fn("TeamRelayChat.clientLeft")(function* (s: Session) {
+    present = Math.max(0, present - 1);
+    if (present > 0 || lastStatus === null) return;
+    lastStatus = null;
+    yield* sendQuietly(s, presenceDraft("offline", yield* nowSeconds)).pipe(
+      Effect.forkIn(layerScope),
+    );
+  });
+
+  const subscribe = (
+    input: TeamRelayChatSubscribeInput,
+    options?: { readonly present?: boolean },
+  ) =>
     Stream.unwrap(
       session.pipe(
         Effect.map((s) =>
-          Stream.fromPubSub(live).pipe(
-            Stream.filter((item) => item.connection === s.connection),
-            Stream.mapEffect((item) =>
-              incomingOf(input, s, item).pipe(
-                Effect.map((incoming) => [...toEvents(input, s, item), ...incoming]),
+          Stream.concat(
+            Stream.concat(presenceSnapshot(s), statusSnapshot(s)),
+            Stream.fromPubSub(live).pipe(
+              Stream.filter((item) => item.connection === s.connection),
+              Stream.mapEffect((item) =>
+                Effect.all([incomingOf(input, s, item), nowSeconds, chatSettings]).pipe(
+                  Effect.map(([incoming, now, current]) => [
+                    ...toEvents(input, s, item, now, current.receipts),
+                    ...incoming,
+                  ]),
+                ),
               ),
+              Stream.flattenIterable,
             ),
-            Stream.flattenIterable,
+          ).pipe(
+            options?.present === true
+              ? (stream) =>
+                  stream.pipe(Stream.onStart(clientJoined(s)), Stream.ensuring(clientLeft(s)))
+              : (stream) => stream,
             // The relay connection closing ends the stream; the client resubscribes.
             Stream.interruptWhen(s.connection.closed),
             Stream.concat(
@@ -822,6 +1123,42 @@ const make = Effect.gen(function* () {
     return event;
   });
 
+  /**
+   * Presence, typing and receipts never fail what triggered them. A relay that doesn't know the
+   * kind yet refuses it as "not accepted"; this session then stops sending it.
+   */
+  const sendQuietly = (s: Session, draft: Parameters<typeof publishAs>[1]) =>
+    s.unsupported.has(draft.kind)
+      ? Effect.void
+      : publishAs(s, draft).pipe(
+          Effect.asVoid,
+          Effect.catch((error) =>
+            Effect.sync(() => {
+              if (error.reason === "refused" && /not accepted/.test(error.detail))
+                s.unsupported.add(draft.kind);
+            }),
+          ),
+        );
+
+  /** Sends this person's status: on a change, or on every heartbeat with `renew`. */
+  const sendPresence = Effect.fn("TeamRelayChat.sendPresence")(function* (
+    s: Session,
+    renew: boolean,
+  ) {
+    if (present === 0) return;
+    const now = yield* nowSeconds;
+    const status = presenceStatus({ dnd: (yield* chatSettings).dnd, lastActiveAt, now });
+    if (!renew && status === lastStatus) return;
+    lastStatus = status;
+    yield* sendQuietly(s, presenceDraft(status, now));
+  });
+
+  yield* Effect.suspend(() => (current?.open ? sendPresence(current, true) : Effect.void)).pipe(
+    Effect.delay(`${PRESENCE_HEARTBEAT_SECONDS} seconds`),
+    Effect.forever,
+    Effect.forkIn(layerScope),
+  );
+
   const act = Effect.fn("TeamRelayChat.act")(function* (action: TeamRelayChatAction) {
     const s = yield* session;
     switch (action._tag) {
@@ -841,6 +1178,88 @@ const make = Effect.gen(function* () {
           content: action.content,
         });
         return { eventId: event.id };
+      }
+      case "forward": {
+        const view = yield* overview;
+        const destination = view.channels.find((c) => c.groupId === action.groupId);
+        if (
+          !destination?.member ||
+          destination.archived === true ||
+          destination.kind === "t3_thread"
+        )
+          return yield* refused("You can't post in that conversation.");
+        const source = view.channels.find((c) => c.groupId === action.sourceGroupId);
+        const [original] = source
+          ? yield* s.connection.query([
+              { kinds: [KIND.chat], ids: [action.eventId], "#h": [source.groupId], limit: 1 },
+            ])
+          : [];
+        if (!source || !original) return yield* refused("You can't see that message.");
+        const [message] = yield* s.messages.project([original], false);
+        // Forwarding a forward passes on the original, not the middle copy or its comment.
+        const earlier = message!.forwarded;
+        const originGroup = earlier
+          ? view.channels.find((c) => forwardOrigin(c.groupId, earlier.id) === earlier.origin)
+          : source;
+        const where = originGroup
+          ? forwardSourceOf(originGroup, destination)
+          : earlier?.source._tag === "dm"
+            ? earlier.source
+            : ({ _tag: "other" } as const);
+        // Files live in group-scoped storage: each is fetched with this person's access and
+        // stored for the destination, or left out when that fails or it's too large to carry.
+        const attachments: Array<TeamRelayAttachment> = [];
+        let omitted = earlier?.omittedAttachments ?? 0;
+        for (const attachment of message!.attachments) {
+          if (source.groupId === destination.groupId) {
+            attachments.push(attachment);
+            continue;
+          }
+          const copied = yield* relay.blossomDownload(attachment.sha256).pipe(
+            Effect.flatMap((file) =>
+              file.bytes.length > TEAM_RELAY_MAX_UPLOAD_BYTES
+                ? Effect.succeed(false)
+                : relay
+                    .blossomUpload({
+                      groupId: destination.groupId,
+                      bytes: file.bytes,
+                      mime: attachment.mime,
+                    })
+                    .pipe(Effect.map((uploaded) => uploaded.sha256 === attachment.sha256)),
+            ),
+            Effect.orElseSucceed(() => false),
+          );
+          if (copied) attachments.push(attachment);
+          else omitted += 1;
+        }
+        const forward: TeamRelayForward = {
+          id: earlier?.id ?? message!.id,
+          author: earlier?.author ?? message!.author,
+          createdAt: earlier?.createdAt ?? message!.createdAt,
+          content: earlier?.content ?? message!.content,
+          source: where,
+          origin: earlier?.origin ?? forwardOrigin(source.groupId, message!.id),
+          ...(omitted > 0 ? { omittedAttachments: omitted } : {}),
+        };
+        const authorName =
+          view.people.find((person) => person.pubkey === forward.author)?.displayName ??
+          forward.author.slice(0, 8);
+        // No mention tags: a forward never wakes a bot or pings the people it quotes.
+        const event = yield* publishAs(s, {
+          kind: KIND.chat,
+          tags: [
+            ["h", destination.groupId],
+            [TEAM_RELAY_FORWARD_TAG, encodeForward(forward)],
+            ...attachments.map(attachmentTag),
+          ],
+          content: forwardText({
+            comment: action.comment ?? "",
+            authorName,
+            forward,
+            attached: attachments.length,
+          }),
+        });
+        return { groupId: destination.groupId, eventId: event.id };
       }
       case "edit": {
         const event = yield* publishAs(s, {
@@ -964,6 +1383,8 @@ const make = Effect.gen(function* () {
           ...(action.text === undefined ? {} : { text: action.text }),
           ...(action.requestId === undefined ? {} : { requestId: action.requestId }),
           ...(action.decision === undefined ? {} : { decision: action.decision }),
+          ...(action.writeWindow === undefined ? {} : { writeWindow: action.writeWindow }),
+          ...(action.endWriteWindow === undefined ? {} : { endWriteWindow: action.endWriteWindow }),
         };
         const event = yield* publishAs(s, {
           kind: KIND.threadAction,
@@ -995,8 +1416,34 @@ const make = Effect.gen(function* () {
         yield* publishAs(s, { ...draft, content: "" });
         return { groupId: action.groupId };
       }
-      case "setReadCursor":
-        yield* s.cursors.update(teamRelayConversationKey(action.conversation), action.cursor);
+      case "setReadCursor": {
+        const key = teamRelayConversationKey(action.conversation);
+        const previous = s.cursors.get(key);
+        yield* s.cursors.update(key, action.cursor);
+        const cursor = action.cursor;
+        const forward =
+          cursor !== null &&
+          (!previous ||
+            cursor.at > previous.at ||
+            (cursor.at === previous.at && cursor.eventId !== previous.eventId));
+        if (
+          forward &&
+          action.conversation._tag === "group" &&
+          s.receiptsSent.get(action.conversation.groupId) !== cursor.eventId &&
+          (yield* chatSettings).receipts
+        ) {
+          s.receiptsSent.set(action.conversation.groupId, cursor.eventId);
+          yield* sendQuietly(s, receiptDraft(action.conversation.groupId, cursor));
+        }
+        return {};
+      }
+      case "reportActivity":
+        lastActiveAt = yield* nowSeconds;
+        yield* sendPresence(s, false);
+        return {};
+      case "typing":
+        if (allowTyping(action.groupId, yield* nowSeconds))
+          yield* sendQuietly(s, typingDraft(action.groupId, yield* nowSeconds));
         return {};
       case "search": {
         if (action.search.query.length > 256)
@@ -1059,7 +1506,7 @@ const make = Effect.gen(function* () {
       case "restoreChannel":
       case "pin":
       case "fetchAround":
-        return yield* refused("This server can't do that yet. Update TruCode and try again.");
+        return yield* refused("This server can't do that yet. Update TruHub and try again.");
     }
   });
 
@@ -1074,6 +1521,36 @@ const make = Effect.gen(function* () {
     return { eventId: event.id, createdAt: event.created_at };
   });
 
+  const publishStatus = Effect.fn("TeamRelayChat.publishStatus")(
+    function* (status: TeamRelayPersonStatus | null) {
+      const s = yield* session;
+      const draft = statusDraft(status);
+      if (s.unsupported.has(draft.kind)) return false;
+      const published = yield* publishAs(s, draft).pipe(
+        Effect.map((event) => ({ event })),
+        Effect.catch((error) =>
+          Effect.sync(() => {
+            if (error.reason === "refused" && /not accepted/.test(error.detail))
+              s.unsupported.add(draft.kind);
+            return null;
+          }),
+        ),
+      );
+      if (published === null) return false;
+      // The relay may have echoed it back already.
+      if (s.statuses.get(s.me)?.eventId === published.event.id) return true;
+      const update = { pubkey: s.me, status, at: published.event.created_at };
+      s.statuses.set(s.me, { ...update, eventId: published.event.id });
+      yield* PubSub.publish(live, {
+        connection: s.connection,
+        event: published.event,
+        status: update,
+      });
+      return true;
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   const personSession = session.pipe(
     Effect.map((s): PersonSession => ({
       me: s.me,
@@ -1082,7 +1559,15 @@ const make = Effect.gen(function* () {
     })),
   );
 
-  return TeamRelayChat.of({ overview, history, subscribe, act, postAsAgent, personSession });
+  return TeamRelayChat.of({
+    overview,
+    history,
+    subscribe,
+    act,
+    postAsAgent,
+    publishStatus,
+    personSession,
+  });
 });
 
 export const layer = Layer.effect(TeamRelayChat, make);

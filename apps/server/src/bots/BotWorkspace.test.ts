@@ -59,7 +59,6 @@ it.effect("gives a bot its own seeded brain folder under the bots project", () =
         botId,
         name: "Café Helper!",
         kind: "team",
-        instructions: "  Triage the team's support inbox.\n",
       });
       assert.strictEqual(brain.projectId, botsProjectId);
       assert.strictEqual(brain.brainPath, path.join(baseDir, "bots", "cafe-helper-abcd5678"));
@@ -81,10 +80,16 @@ it.effect("gives a bot its own seeded brain folder under the bots project", () =
       );
       const agents = yield* fileSystem.readFileString(path.join(brain.brainPath, "AGENTS.md"));
       assert.isTrue(agents.startsWith("# Café Helper!\n"));
-      assert.include(agents, "You are Café Helper!, a team bot in T3 Code.");
-      assert.include(agents, "## Mission & Initial Context\n\nTriage the team's support inbox.\n");
+      assert.include(agents, "You are Café Helper!, a team bot in TruHub.");
+      assert.include(agents, "## Standing Mission & Working Preferences");
+      assert.include(agents, "Do not copy or duplicate the standing mission here");
       assert.include(agents, "## First-Time Onboarding");
+      assert.include(agents, "Truly Free (Truly Free Home)");
+      assert.include(agents, "never store mutable identity or account snapshots");
+      assert.notInclude(agents, "privateForOwner");
       assert.include(agents, "introduce yourself as Café Helper!");
+      const brainDoc = yield* fileSystem.readFileString(path.join(brain.brainPath, "BRAIN.md"));
+      assert.include(brainDoc, "mutable identity/profile snapshots");
       const unbriefed = yield* fileSystem.readFileString(
         path.join(
           (yield* workspace.ensureBrainFolder({
@@ -94,8 +99,8 @@ it.effect("gives a bot its own seeded brain folder under the bots project", () =
           "AGENTS.md",
         ),
       );
-      assert.include(unbriefed, "You are Scout, a personal bot in T3 Code.");
-      assert.include(unbriefed, "Your owner has not written standing instructions yet");
+      assert.include(unbriefed, "You are Scout, a personal bot in TruHub.");
+      assert.include(unbriefed, "confirmed working preferences");
     }),
   ),
 );
@@ -114,7 +119,6 @@ it.effect("keeps a renamed bot's folder and never overwrites what it wrote", () 
       const renamed = yield* workspace.ensureBrainFolder({
         botId,
         name: "Renamed",
-        instructions: "New standing instructions.",
         existingPath: first.brainPath,
       });
       assert.strictEqual(renamed.brainPath, first.brainPath);
@@ -278,3 +282,33 @@ it.effect("prunes expired scratch files but keeps its README and fresh files", (
     }),
   ),
 );
+
+it("describes only enabled ways to automate and delegate work", () => {
+  const all = BotWorkspace.operatingGuide(() => true, "personal");
+  assert.include(all, "bot_routines");
+  assert.include(all, "delegate_task");
+  assert.include(all, "privateForOwner=true");
+  assert.include(all, "Never transfer credentials");
+  const team = BotWorkspace.operatingGuide(() => true, "team");
+  assert.notInclude(team, "t3_environment_links");
+  const limited = BotWorkspace.operatingGuide(() => false, "personal");
+  assert.include(limited, "Truly Free");
+  assert.notInclude(limited, "delegate_task");
+  assert.notInclude(limited, "bot_routines");
+  assert.notInclude(limited, "t3_project_list");
+});
+
+it("adapts first-turn onboarding to known mission details without duplicating or storing live identity", () => {
+  const briefed = BotWorkspace.onboardingMessage("Sevro", { kind: "personal", hasMission: true });
+  assert.include(briefed, "introduce yourself warmly as Sevro");
+  assert.include(briefed, "do not ask what your role is");
+  assert.include(briefed, "Ask only for missing context or working preferences");
+  assert.include(briefed, "do not duplicate or overwrite it in brain files");
+  assert.include(briefed, "Never store live profiles");
+  assert.notInclude(briefed, "shared brain files");
+
+  const unbriefed = BotWorkspace.onboardingMessage("Scout", { kind: "team", hasMission: false });
+  assert.include(unbriefed, "has not written standing instructions yet");
+  assert.include(unbriefed, "Ask simply what they want you to focus on first");
+  assert.include(unbriefed, "Keep private requester details out of shared brain files");
+});

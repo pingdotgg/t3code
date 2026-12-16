@@ -30,6 +30,8 @@ import {
   AuthTerminalReadScope,
   type AuthEnvironmentScope,
   EnvironmentAuthorizationError,
+  EXTENSION_RPC_SCOPES,
+  isExtensionRpcMethod,
   RpcScopeAuthorization,
   WS_METHODS,
   WsRpcGroup,
@@ -146,6 +148,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.scheduledTasksSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.botsList]: AuthOrchestrationReadScope,
   [WS_METHODS.botsAuditList]: AuthOrchestrationReadScope,
+  [WS_METHODS.botsWriteGrants]: AuthOrchestrationReadScope,
   [WS_METHODS.botsSecretRequestList]: AuthOrchestrationReadScope,
   [WS_METHODS.botsBundleExport]: AuthOrchestrationReadScope,
   [WS_METHODS.botsRoutinesOverview]: AuthOrchestrationReadScope,
@@ -154,6 +157,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.botsBrainFileRead]: AuthOrchestrationReadScope,
   [WS_METHODS.botSkillsList]: AuthOrchestrationReadScope,
   [WS_METHODS.botSkillsGet]: AuthOrchestrationReadScope,
+  [WS_METHODS.homeWidgetsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsCounts]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsGet]: AuthOrchestrationReadScope,
@@ -176,6 +180,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.pullRequestsLinkedThreads]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsDetail]: AuthOrchestrationReadScope,
   [WS_METHODS.issuesList]: AuthOrchestrationReadScope,
+  [WS_METHODS.issuesSummaries]: AuthOrchestrationReadScope,
   [WS_METHODS.issuesDetail]: AuthOrchestrationReadScope,
   [WS_METHODS.issuesComments]: AuthOrchestrationReadScope,
   [WS_METHODS.issuesTemplates]: AuthOrchestrationReadScope,
@@ -190,6 +195,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.teamRelayAdmin]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayRotateKey]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayStartTruSphereSignIn]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayConnectTruSphere]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayCompleteTruSphereSignIn]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayCancelTruSphereSignIn]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayOrg]: AuthSettingsWriteScope,
@@ -201,7 +207,12 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.teamRelayChatSubscribe]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayChatAction]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayThreadSharing]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayPeopleCandidates]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayThreadShareAction]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayPersonCards]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayPersonProfile]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayMyProfile]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayUpdateMyProfile]: AuthSettingsWriteScope,
   [WS_METHODS.pullRequestsPreview]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsChecks]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsActivity]: AuthOrchestrationReadScope,
@@ -217,6 +228,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.pullRequestsReviewerCandidates]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsLabelCandidates]: AuthOrchestrationReadScope,
   [WS_METHODS.sourceControlLookupRepository]: AuthOrchestrationReadScope,
+  [WS_METHODS.sourceControlPublishHost]: AuthOrchestrationReadScope,
   [WS_METHODS.sourceControlAppAccess]: AuthOrchestrationReadScope,
   [WS_METHODS.sourceControlStarred]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeProjectClones]: AuthOrchestrationReadScope,
@@ -296,6 +308,8 @@ export const RPC_REQUIRED_SCOPES = {
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {
+  const extensionScope = EXTENSION_RPC_SCOPES[method];
+  if (isExtensionRpcMethod(method) && extensionScope !== undefined) return extensionScope;
   if (!Object.hasOwn(RPC_REQUIRED_SCOPES, method)) {
     throw new Error(`RPC method ${method} has no declared authorization scope.`);
   }

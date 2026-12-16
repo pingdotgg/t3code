@@ -34,11 +34,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { T3_OWNER_ASKER } from "./BotThreads.ts";
+import { botSecretNameRefusal } from "./botSecretEnvironment.ts";
 
 /** How long the owner has to open the card and answer it. */
 const SECRET_REQUEST_TTL_MINUTES = 30;
 
-const KEY_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
 const HOST_NAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 /**
@@ -102,6 +102,7 @@ interface RequestRow {
   readonly single_use: number;
   readonly state: string;
   readonly expires_at: string;
+  readonly thread_id: string | null;
   readonly bot_name: string | null;
   readonly bot_enabled: number | null;
 }
@@ -159,6 +160,7 @@ const make = Effect.gen(function* () {
       expiresAt: row.expires_at as BotSecretRequest["expiresAt"],
       singleUse: row.single_use === 1,
       state: row.state as BotSecretRequestState,
+      ...(row.thread_id === null ? {} : { threadId: row.thread_id as ThreadId }),
     };
     return request;
   });
@@ -236,13 +238,12 @@ const make = Effect.gen(function* () {
         return yield* new BotError({
           reason: "not-allowed",
           message:
-            "Only this bot's owner can give it secrets, from TruCode's secret card. Ask them in T3 Code; never ask anyone to paste a secret in a message.",
+            "Only this bot's owner can give it secrets, from TruHub's secret card. Ask them in T3 Code; never ask anyone to paste a secret in a message.",
           botId: input.botId,
         });
       }
-      if (!KEY_NAME.test(input.keyName)) {
-        return yield* invalid("keyName must be UPPER_SNAKE_CASE, such as GRAFANA_API_KEY.");
-      }
+      const nameRefusal = botSecretNameRefusal(input.keyName);
+      if (nameRefusal !== undefined) return yield* invalid(nameRefusal);
       const approvedHost = input.approvedHost.trim().toLowerCase();
       if (!HOST_NAME.test(approvedHost)) {
         return yield* invalid(

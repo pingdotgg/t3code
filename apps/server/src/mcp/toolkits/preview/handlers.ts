@@ -196,7 +196,7 @@ export const claimPreviewRecording = Effect.fn("PreviewToolkit.claimRecording")(
 const makeBotProfileOf = Effect.fn("PreviewToolkit.makeBotProfileOf")(function* () {
   const botThreads = yield* Effect.serviceOption(BotThreads.BotThreads);
   const serverBrowser = yield* Effect.serviceOption(ServerBrowser.ServerBrowser);
-  return Effect.fn("PreviewToolkit.botProfile")(function* () {
+  return Effect.fn("PreviewToolkit.botProfile")(function* (requestedId?: string) {
     if (Option.isNone(botThreads)) return undefined;
     const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
     const policy = yield* botThreads.value
@@ -209,6 +209,12 @@ const makeBotProfileOf = Effect.fn("PreviewToolkit.makeBotProfileOf")(function* 
       );
     if (policy === undefined) return undefined;
     const profile = ServerBrowser.botBrowserProfile(policy);
+    if (requestedId !== undefined && requestedId !== profile.id) {
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: "Bots can only use their own browser profile.",
+      });
+    }
     if (Option.isSome(serverBrowser)) {
       yield* serverBrowser.value.registerManagedProfile(profile);
     }
@@ -230,11 +236,8 @@ const makeHandlers = Effect.fn("PreviewToolkit.makeHandlers")(function* () {
     // Models often pass a dev server as both `url` and `target`; the target knows the environment.
     preview_open: McpToolAccess.actsAsCaller(({ target, url, ...input }) =>
       Effect.gen(function* () {
-        const profile = yield* botProfile();
-        const withProfile =
-          profile === undefined || input.profileId !== undefined
-            ? input
-            : { ...input, profileId: profile.id };
+        const profile = yield* botProfile(input.profileId);
+        const withProfile = profile === undefined ? input : { ...input, profileId: profile.id };
         const opened = yield* invokeTargeted<PreviewAutomationStatus>(
           "open",
           normalizePreviewOpenInput(

@@ -21,6 +21,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { BotEditorForm } from "../bots/BotEditorForm";
+import { BotSecretRequestCards } from "../bots/BotSecretRequestCards";
 import { botToDraft, EMPTY_BOT_DRAFT, type BotDraft } from "../bots/botEditor.logic";
 import { BotAvatar, buildBotRouteParams } from "../bots/botPresentation";
 import { Badge } from "../ui/badge";
@@ -219,6 +220,11 @@ function BotsSectionBody({ environmentId }: { readonly environmentId: Environmen
                 </Button>
               </div>
             ) : null}
+            <BotSecretRequestCards
+              environmentId={environmentId}
+              botId={bot.id}
+              className="mt-2 flex flex-col gap-2"
+            />
             {skillsOf === bot.id ? (
               <BotSkillsPanel
                 environmentId={environmentId}

@@ -15,6 +15,7 @@ import { usePreviewBridge } from "~/components/preview/usePreviewBridge";
 import { useThreadPreviewState } from "~/previewStateStore";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useViewportSize } from "~/hooks/useViewportSize";
+import { setMediaAudible } from "~/lib/documentActivity";
 import { cn } from "~/lib/utils";
 
 import {
@@ -115,7 +116,8 @@ export function HostedBrowserWebview(props: {
   );
   const recordingActive = useActiveBrowserRecordingTabIds().has(runtimeTabId);
   usePreviewBridge({ threadRef, tabId, runtimeTabId, serverDriven });
-  const viewerSize = useThreadPreviewState(threadRef).desktopByTabId[tabId]?.viewerSize ?? null;
+  const overlay = useThreadPreviewState(threadRef).desktopByTabId[tabId];
+  const viewerSize = overlay?.viewerSize ?? null;
 
   const serverColorScheme = serverRendering?.colorScheme;
   const serverZoomFactor = serverRendering?.zoomFactor;
@@ -152,6 +154,15 @@ export function HostedBrowserWebview(props: {
   const [recoverySrc, setRecoverySrc] = useState(initialSrc);
   const active = presentation.visible && presentation.rect !== null;
   const shown = active || pictureInPicture;
+  // PreviewManager automatically mutes hidden server tabs without changing the user's mute setting.
+  const audible =
+    overlay?.hasWebContents && overlay.audible && !overlay.audioMuted && (!serverDriven || shown);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Thread pop-outs mirror root attributes but don't host the browser guests.
+  useEffect(() => {
+    if (!audible) return;
+    setMediaAudible(runtimeTabId, true);
+    return () => setMediaAudible(runtimeTabId, false);
+  }, [audible, runtimeTabId]);
   const reportedShown = useEffectEvent(() => serverDriven && shown);
   const remountCrashedWebview = useEffectEvent(() => {
     setRecoverySrc(initialUrl ?? initialSrc);
@@ -334,6 +345,24 @@ export function HostedBrowserWebview(props: {
     withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, shown));
     return () => withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, false));
   }, [clientSettingsHydrated, runtimeTabId, serverDriven, shown]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a guest outside the panel, hidden or in picture-in-picture, enters the host's top layer on HTML fullscreen and covers the app, so the host exits it
+  useEffect(() => {
+    const webview = webviewRef.current;
+    if (active || !webview) return;
+    const exitGuestFullscreen = () => {
+      if (document.fullscreenElement === webview) void document.exitFullscreen().catch(() => {});
+    };
+    exitGuestFullscreen();
+    document.addEventListener("fullscreenchange", exitGuestFullscreen);
+    return () => document.removeEventListener("fullscreenchange", exitGuestFullscreen);
+  }, [
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The webview mounts once settings and config load, and remounts after a crash; the listener follows the element.
+    clientSettingsHydrated,
+    config,
+    active,
+    webviewGeneration,
+  ]);
 
   // Captures copy the guest's raster, which a scaled guest only keeps at full detail on request.
   const fullDetail = backgroundActivity || pictureInPicture || recordingActive;

@@ -8,7 +8,9 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -47,6 +49,8 @@ import {
   type TeamRelayTruSphereSignInComplete,
   type TeamRelayTruSphereSignInCompleted,
   type TeamRelayTruSphereSignInStart,
+  type TeamRelayTruSphereConnect,
+  type TruSphereBindingFailure,
 } from "@t3tools/contracts";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -63,6 +67,15 @@ const TRUSPHERE_CANCEL_PATH = "/api/v1/auth/relay/cancel";
 // TruSphere keeps its side of a sign-in for ten minutes too (team-relay docs/auth.md).
 const TRUSPHERE_SIGN_IN_MILLIS = 10 * 60_000;
 const MAX_PENDING_TRUSPHERE_SIGN_INS = 16;
+/** Automatic relay-trust binds wait this long after one fails; Connect doesn't wait. */
+const RELAY_TRUST_BACKOFF_MILLIS = 10 * 60_000;
+/** The relay's refusal codes for `teamrelay.attest` (relay-trust contract, section 2). */
+const ATTEST_CODE = /\bATTEST_[A-Z_]{1,40}\b/u;
+/** TruSphere's answers that mean relay trust is off there, so Connect uses Google instead. */
+const RELAY_TRUST_FALLBACK_CODES: ReadonlySet<string> = new Set([
+  "RELAY_TRUST_DISABLED",
+  "RELAY_TRUST_NOT_CONFIGURED",
+]);
 const encoder = new TextEncoder();
 const isTeamRelayError = Schema.is(TeamRelayError);
 
@@ -124,12 +137,27 @@ export class TeamRelay extends Context.Service<
     readonly cancelTruSphereSignIn: (
       input: TeamRelayTruSphereSignInCancel,
     ) => Effect.Effect<void, TeamRelayError>;
-    /** Binds with what TruSphere posted back for a started sign-in, or fails with why not. */
+    /**
+     * Binds with what TruSphere posted back for a started sign-in, or fails with why not. Says
+     * whether it signed in to the relay or only connected to TruSphere.
+     */
+    /** Which kind of sign-in `state` started, or null when this server doesn't know it. */
+    readonly truSphereSignInKind: (state: string) => Effect.Effect<"relay" | "trusphere" | null>;
+    /**
+     * The Connect to TruSphere button: binds with the relay vouching for this key, now.
+     * `connected: false` when relay trust isn't available and the Google sign-in should follow.
+     */
+    readonly connectTruSphere: Effect.Effect<TeamRelayTruSphereConnect, TeamRelayError>;
+    /**
+     * Binds with relay trust when the binding needs it, at most once per back-off after a
+     * failure. For startup and the periodic check; never fails.
+     */
+    readonly renewTruSphereRelayTrust: Effect.Effect<void>;
     readonly finishTruSphereSignIn: (form: {
       readonly state: string;
       readonly idToken?: string | undefined;
       readonly error?: string | undefined;
-    }) => Effect.Effect<void, TeamRelayError>;
+    }) => Effect.Effect<"relay" | "trusphere", TeamRelayError>;
     readonly org: Effect.Effect<TeamRelayOrg, TeamRelayError>;
     readonly holds: (
       clientSessionId: string,
@@ -446,7 +474,10 @@ const make = Effect.gen(function* () {
     string,
     {
       readonly pubkey: string;
-      readonly relayUrl: string;
+      /** Null only for a TruSphere-only sign-in started without a relay. */
+      readonly relayUrl: string | null;
+      /** Renews the TruSphere binding only and leaves the relay sign-in alone. */
+      readonly truSphereOnly: boolean;
       readonly expiresAt: number;
       /** `https_code`: TruSphere hands a code to the client instead of posting back here. */
       readonly remote: boolean;
@@ -671,7 +702,18 @@ const make = Effect.gen(function* () {
         });
       }),
     );
-  }).pipe(Effect.withSpan("TeamRelay.status"));
+  }).pipe(
+    Effect.flatMap((relayStatus) =>
+      Option.match(kevBinding, {
+        onNone: () => Effect.succeed(relayStatus),
+        onSome: (binding) =>
+          binding.status.pipe(
+            Effect.map((truSphereBinding) => ({ ...relayStatus, truSphereBinding })),
+          ),
+      }),
+    ),
+    Effect.withSpan("TeamRelay.status"),
+  );
 
   const requireUrl = relayUrl.pipe(
     Effect.filterOrFail(
@@ -696,6 +738,84 @@ const make = Effect.gen(function* () {
     );
   }).pipe(Effect.withSpan("TeamRelay.bots"));
 
+  /** One relay-trust bind at a time; startup, sign-in and Connect may all ask at once. */
+  const relayTrustLock = yield* Semaphore.make(1);
+  /** When an automatic or clicked relay-trust bind last failed; automatic ones wait it out. */
+  let relayTrustFailedAt: number | null = null;
+
+  /** The relay's refusal of `teamrelay.attest` as a binding failure; never a token. */
+  const attestFailure = (error: TeamRelayError): TruSphereBindingFailure => {
+    if (error.reason === "unreachable") return { reason: "unreachable", step: "relay" };
+    if (error.reason !== "refused") return { reason: "failed", step: "relay" };
+    const code = ATTEST_CODE.exec(error.detail)?.[0];
+    return {
+      reason: "refused",
+      step: "relay",
+      ...(error.status === undefined ? {} : { status: error.status }),
+      ...(code === undefined ? {} : { code }),
+    };
+  };
+
+  /**
+   * Asks the relay to vouch for this key to TruSphere (`teamrelay.attest`), then binds with it.
+   * Null when nothing was tried: no binding service or relay URL, the binding is fine, or an
+   * automatic try is still backing off.
+   */
+  const relayTrust = Effect.fn("TeamRelay.relayTrust")(
+    function* (options: { readonly force: boolean; readonly ignoreBackoff: boolean }) {
+      if (Option.isNone(kevBinding)) return null;
+      const binding = kevBinding.value;
+      const url = yield* relayUrl;
+      if (url === null) return null;
+      if (!options.force && !(yield* binding.needsRelayBind)) return null;
+      const now = yield* Clock.currentTimeMillis;
+      if (
+        !options.ignoreBackoff &&
+        relayTrustFailedAt !== null &&
+        now - relayTrustFailedAt < RELAY_TRUST_BACKOFF_MILLIS
+      )
+        return null;
+      const outcome = yield* binding.bindRelay((audience) =>
+        call(url, "teamrelay.attest", [audience]).pipe(
+          Effect.mapError((error) =>
+            isTeamRelayError(error)
+              ? attestFailure(error)
+              : { reason: "failed" as const, step: "relay" as const },
+          ),
+        ),
+      );
+      relayTrustFailedAt = outcome._tag === "bound" ? null : yield* Clock.currentTimeMillis;
+      return outcome;
+    },
+    (effect) => relayTrustLock.withPermits(1)(effect),
+  );
+
+  const renewTruSphereRelayTrust = relayTrust({ force: false, ignoreBackoff: false }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("renewing this server's TruSphere binding through the relay failed", {
+        cause,
+      }),
+    ),
+    Effect.asVoid,
+    Effect.withSpan("TeamRelay.renewTruSphereRelayTrust"),
+  );
+
+  const connectWithRelayTrust = Effect.gen(function* () {
+    const outcome = yield* relayTrust({ force: true, ignoreBackoff: true });
+    if (outcome === null) return { connected: false };
+    if (outcome._tag === "bound") return { connected: true };
+    const { failure } = outcome;
+    const fallback =
+      (failure.step === "relay" && failure.reason === "refused") ||
+      (failure.code !== undefined && RELAY_TRUST_FALLBACK_CODES.has(failure.code));
+    if (fallback) return { connected: false };
+    return yield* new TeamRelayError({
+      reason: failure.reason === "unreachable" ? "unreachable" : "refused",
+      detail: truSphereBindingFailureDetail(failure),
+      ...(failure.status === undefined ? {} : { status: failure.status }),
+    });
+  }).pipe(Effect.withSpan("TeamRelay.connectTruSphere"));
+
   /** POST /auth/google: the NIP-98 event is signed by the key being bound (team-relay docs/auth.md). */
   const bindGoogle = Effect.fn("TeamRelay.bindGoogle")(function* (url: string, idToken: string) {
     const key = yield* secretKey;
@@ -705,7 +825,36 @@ const make = Effect.gen(function* () {
     yield* post(endpoint, authorization, body, "application/json");
     // The same token binds this key for Kev through TruSphere; that never fails the sign-in.
     if (Option.isSome(kevBinding)) yield* kevBinding.value.bind(idToken);
+    // Signing in is a click, so relay trust tries now if that bind left no usable binding.
+    yield* relayTrust({ force: false, ignoreBackoff: true }).pipe(
+      Effect.ignoreCause({ log: true }),
+    );
   });
+
+  /** Binds for TruSphere alone, failing with the reason when TruSphere didn't bind. */
+  const connectTruSphere = Effect.fn("TeamRelay.connectTruSphere")(function* (idToken: string) {
+    if (Option.isNone(kevBinding))
+      return yield* new TeamRelayError({
+        reason: "failed",
+        detail: "This server can't connect to TruSphere.",
+      });
+    const outcome = yield* kevBinding.value.bind(idToken);
+    if (outcome._tag === "bound") return;
+    const { failure } = outcome;
+    return yield* new TeamRelayError({
+      reason: failure.reason === "unreachable" ? "unreachable" : "refused",
+      detail: truSphereBindingFailureDetail(failure),
+      ...(failure.status === undefined ? {} : { status: failure.status }),
+    });
+  });
+
+  const signedIn = (
+    entry: { readonly relayUrl: string | null; readonly truSphereOnly: boolean },
+    idToken: string,
+  ) =>
+    entry.truSphereOnly || entry.relayUrl === null
+      ? connectTruSphere(idToken)
+      : bindGoogle(entry.relayUrl, idToken);
 
   /** TruSphere's base URL from settings, or why there is none. */
   const truSphereBaseUrl = Effect.gen(function* () {
@@ -729,7 +878,13 @@ const make = Effect.gen(function* () {
   const startTruSphereSignIn = Effect.fn("TeamRelay.startTruSphereSignIn")(function* (
     input: TeamRelayTruSphereSignInStart,
   ) {
-    const url = yield* requireUrl;
+    const truSphereOnly = input.truSphereOnly === true;
+    if (truSphereOnly && Option.isNone(kevBinding))
+      return yield* new TeamRelayError({
+        reason: "failed",
+        detail: "This server can't connect to TruSphere.",
+      });
+    const url = truSphereOnly ? yield* relayUrl : yield* requireUrl;
     const base = yield* truSphereBaseUrl;
     const remote = input.transport === "https_code";
     if (remote && input.clientSessionId === undefined)
@@ -772,6 +927,7 @@ const make = Effect.gen(function* () {
     truSphereSignIns.set(state, {
       pubkey,
       relayUrl: url,
+      truSphereOnly,
       expiresAt: now + TRUSPHERE_SIGN_IN_MILLIS,
       remote,
       clientSessionId: input.clientSessionId ?? null,
@@ -876,7 +1032,7 @@ const make = Effect.gen(function* () {
         reason: "refused",
         detail: "This server's key changed after the sign-in started. Start it again.",
       });
-    yield* bindGoogle(entry.relayUrl, result.idToken);
+    yield* signedIn(entry, result.idToken);
     return { claims: result.claims };
   });
 
@@ -898,6 +1054,12 @@ const make = Effect.gen(function* () {
       );
     }).pipe(Effect.timeout("5 seconds"), Effect.ignore);
   });
+
+  const truSphereSignInKind = (state: string) =>
+    Effect.sync(() => {
+      const entry = truSphereSignIns.get(state);
+      return entry === undefined ? null : entry.truSphereOnly ? "trusphere" : "relay";
+    });
 
   const finishTruSphereSignIn = Effect.fn("TeamRelay.finishTruSphereSignIn")(function* (form: {
     readonly state: string;
@@ -923,7 +1085,8 @@ const make = Effect.gen(function* () {
         reason: "refused",
         detail: "This server's key changed after the sign-in started. Start it again in T3 Code.",
       });
-    yield* bindGoogle(entry.relayUrl, form.idToken);
+    yield* signedIn(entry, form.idToken);
+    return entry.truSphereOnly ? "trusphere" : "relay";
   });
 
   const admin = Effect.fn("TeamRelay.admin")(function* (
@@ -1243,6 +1406,9 @@ const make = Effect.gen(function* () {
     completeTruSphereSignIn,
     cancelTruSphereSignIn,
     finishTruSphereSignIn,
+    truSphereSignInKind,
+    connectTruSphere: connectWithRelayTrust,
+    renewTruSphereRelayTrust,
     org,
     holds,
     compliance,
@@ -1259,3 +1425,40 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(TeamRelay, make);
+
+/** How often the server checks whether its TruSphere binding needs relay trust. */
+const RELAY_TRUST_CHECK_EVERY = "10 minutes";
+
+/**
+ * Binds with relay trust at startup and renews it from then on. Bots never come here: they bind
+ * nothing of their own, and the relay refuses to vouch for bot keys anyway.
+ */
+export const layerRelayTrustRenewal = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const teamRelay = yield* TeamRelay;
+    yield* teamRelay.renewTruSphereRelayTrust.pipe(
+      Effect.repeat(Schedule.spaced(RELAY_TRUST_CHECK_EVERY)),
+      Effect.forkScoped,
+    );
+  }),
+);
+
+/** A bind failure in words a person can act on; codes are TruSphere's fixed tokens. */
+const truSphereBindingFailureDetail = (failure: TruSphereBindingFailure) => {
+  if (failure.step === "relay")
+    return failure.reason === "unreachable"
+      ? "Messaging couldn't be reached to vouch for this server. Try again."
+      : `Messaging wouldn't vouch for this server (${failure.code ?? `HTTP ${failure.status ?? "error"}`}).`;
+  switch (failure.reason) {
+    case "refused":
+      return `TruSphere refused the connection (${failure.code ?? `HTTP ${failure.status ?? "error"}`}).`;
+    case "unreachable":
+      return "TruSphere couldn't be reached. Try again.";
+    case "no-trusphere-url":
+      return "Set the TruSphere URL first.";
+    case "no-relay-key":
+      return "This server has no Messaging key yet. Set the relay URL first.";
+    case "failed":
+      return "Connecting to TruSphere failed. Try again.";
+  }
+};

@@ -3,9 +3,11 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   type Bot,
   type BotAsker,
+  BOT_SHARED_ALLOW_GLOBS,
   BotError,
   BotId,
   BrowserProfileId,
+  DEFAULT_BOT_ALLOW_GLOBS,
   EnvironmentId,
   MessageId,
   ProjectId,
@@ -22,6 +24,7 @@ import { McpSchema, McpServer } from "effect/ai";
 
 import * as BotSafety from "../../../bots/BotSafety.ts";
 import * as BotSecretRequests from "../../../bots/BotSecretRequests.ts";
+import * as BotSecretUse from "../../../bots/BotSecretUse.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import { botToolAllowed, mcpToolName, T3_MCP_SERVER_NAME } from "../../../bots/toolPolicy.ts";
@@ -36,8 +39,8 @@ import {
   BOT_LIST_TOOL,
   BOT_MESSAGE_OWNER_TOOL,
   BOT_MESSAGE_TOOL,
+  BOT_SECRETS_TOOL,
   BotFleetToolkit,
-  DEFAULT_BOT_ALLOW_TOOLS,
   MAX_BOT_HOPS,
   formatBotAskerId,
   layer as botFleetHandlersLayer,
@@ -66,7 +69,7 @@ const makeBot = (overrides: Partial<Bot> & { readonly id: BotId; readonly name: 
   runtimeMode: "auto",
   projectId: ProjectId.make("project:bots"),
   workspaceStrategy: { type: "existing_worktree", worktreePath: `/tmp/bots/${overrides.id}` },
-  toolPolicy: { mcpServers: [], allow: [...DEFAULT_BOT_ALLOW_TOOLS], deny: [] },
+  toolPolicy: { mcpServers: [], allow: [...DEFAULT_BOT_ALLOW_GLOBS], deny: [] },
   wake: { mentions: true, directMessages: true, routines: false },
   enabled: true,
   brainPath: `/tmp/bots/${overrides.id}`,
@@ -201,7 +204,8 @@ const callTool = (
     | typeof BOT_LIST_TOOL
     | typeof BOT_CREATE_TOOL
     | typeof BOT_MESSAGE_TOOL
-    | typeof BOT_MESSAGE_OWNER_TOOL,
+    | typeof BOT_MESSAGE_OWNER_TOOL
+    | typeof BOT_SECRETS_TOOL,
   input: Record<string, unknown>,
 ) =>
   Effect.gen(function* () {
@@ -227,7 +231,7 @@ const testClient = McpSchema.McpServerClient.of({
 });
 
 it("default allowTools permits every botFleet tool under toolPolicy", () => {
-  const policy = { mcpServers: [], allow: [...DEFAULT_BOT_ALLOW_TOOLS], deny: [] };
+  const policy = { mcpServers: [], allow: [...DEFAULT_BOT_ALLOW_GLOBS], deny: [] };
   for (const tool of [BOT_LIST_TOOL, BOT_CREATE_TOOL, BOT_MESSAGE_TOOL]) {
     expect(botToolAllowed(policy, mcpToolName(T3_MCP_SERVER_NAME, tool))).toBe(true);
   }
@@ -340,6 +344,7 @@ it.effect("McpServer hides botFleet tools while scope.bots is off and exposes th
         ),
         Layer.provide(Layer.mock(BotSafety.BotSafety)({})),
         Layer.provide(Layer.mock(BotSecretRequests.BotSecretRequests)({})),
+        Layer.provide(Layer.mock(BotSecretUse.BotSecretUse)({})),
       ),
     ),
   ),
@@ -402,7 +407,8 @@ it.effect(
       expect(saved.runtimeMode).toBe("full-access");
       expect(saved.enabled).toBe(true);
       expect(saved.wake).toEqual({ mentions: true, directMessages: true, routines: true });
-      expect(saved.toolPolicy.allow).toEqual([...DEFAULT_BOT_ALLOW_TOOLS]);
+      // A new bot gets full access; its owner narrows it in the bot's settings.
+      expect(saved.toolPolicy.allow).toEqual(["*"]);
       expect(saved.toolPolicy.deny).toEqual([]);
       expect(saved.toolPolicy.mcpServers).toEqual([]);
 
@@ -421,6 +427,65 @@ it.effect(
         },
       });
     }),
+);
+
+it.effect("t3_bot_create gives a narrowed bot's new bot its maker's access, not full access", () =>
+  Effect.gen(function* () {
+    const upserted: Array<BotUpsertInput> = [];
+    const narrowed = { mcpServers: [], allow: [...BOT_SHARED_ALLOW_GLOBS], deny: ["Edit"] };
+    const layer = handlersWith({
+      botThreads: {
+        threadBot: { [ALPHA_THREAD_ID]: { ...ALPHA_POLICY, toolPolicy: narrowed } },
+      },
+      botService: {
+        list: () => Effect.succeed({ bots: [{ ...BOT_ALPHA, toolPolicy: narrowed }] }),
+        upsert: (input) => {
+          upserted.push(input);
+          return Effect.succeed({
+            bot: makeBot({ id: BotId.make("bot:scout"), name: input.name }),
+          });
+        },
+      },
+    });
+    yield* callTool(BOT_CREATE_TOOL, { name: "Scout", instructions: "Help." }).pipe(
+      Effect.provide(layer),
+    );
+    expect(upserted[0]?.toolPolicy.allow).toEqual(BOT_SHARED_ALLOW_GLOBS);
+    expect(upserted[0]?.toolPolicy.deny).toEqual(["Edit"]);
+  }),
+);
+
+it.effect("t3_bot_create never makes a full-access bot for someone other than the owner", () =>
+  Effect.gen(function* () {
+    const upserted: Array<BotUpsertInput> = [];
+    const layer = handlersWith({
+      botThreads: {
+        threadBot: { [ALPHA_THREAD_ID]: ALPHA_POLICY },
+        asker: { channel: "team-relay", id: "visitor", displayName: "Visitor" },
+      },
+      botService: {
+        list: () => Effect.succeed({ bots: [BOT_ALPHA] }),
+        upsert: (input) => {
+          upserted.push(input);
+          return Effect.succeed({
+            bot: makeBot({ id: BotId.make("bot:scout"), name: input.name }),
+          });
+        },
+      },
+    });
+    // The maker has full access, but this turn isn't its owner's: the new bot gets what it gets.
+    yield* callTool(BOT_CREATE_TOOL, { name: "Scout", instructions: "Help." }).pipe(
+      Effect.provide(layer),
+    );
+    expect(upserted[0]?.toolPolicy.allow).toEqual(BOT_SHARED_ALLOW_GLOBS);
+    const refused = yield* callTool(BOT_CREATE_TOOL, {
+      name: "Scout",
+      instructions: "Help.",
+      allowTools: ["*"],
+    }).pipe(Effect.provide(layer));
+    expect(refused).toMatchObject({ code: "capability_denied" });
+    expect(upserted).toHaveLength(1);
+  }),
 );
 
 it.effect("t3_bot_create requires modelSelection when called from a non-bot thread", () =>
@@ -841,6 +906,50 @@ it.effect("t3_bot_message_owner refuses the main chat, deep hops, and non-bot th
     expect(subagent).toMatchObject({ code: "capability_denied" });
 
     expect(ownerWakes).toHaveLength(0);
+  }),
+);
+
+it.effect("bot_secrets lists a bot's saved secrets by name and host, in its own threads only", () =>
+  Effect.gen(function* () {
+    const secretUse = Layer.mock(BotSecretUse.BotSecretUse)({
+      saved: () =>
+        Effect.succeed([
+          {
+            keyName: "GITHUB_SYNC_TOKEN",
+            approvedHost: "github.com",
+            savedAt: "2026-12-15T00:00:00.000Z",
+          },
+        ]),
+    });
+    const from = (threadId: ThreadId) =>
+      callTool(BOT_SECRETS_TOOL, {}).pipe(
+        Effect.provide(
+          handlersWith({
+            scope: {
+              thread: {
+                threadId,
+                providerSessionId: "session:bot-fleet",
+                providerInstanceId: CLAUDE_INSTANCE,
+              },
+            },
+            botThreads: { threadBot: { [ALPHA_THREAD_ID]: ALPHA_POLICY } },
+          }).pipe(Layer.provideMerge(secretUse)),
+        ),
+      );
+    const listed = yield* from(ALPHA_THREAD_ID);
+    expect(listed).toEqual({
+      secrets: [
+        {
+          keyName: "GITHUB_SYNC_TOKEN",
+          approvedHost: "github.com",
+          savedAt: "2026-12-15T00:00:00.000Z",
+        },
+      ],
+    });
+    expect(yield* from(REGULAR_THREAD_ID)).toMatchObject({ code: "capability_denied" });
+    const tool = mcpToolName(T3_MCP_SERVER_NAME, BOT_SECRETS_TOOL);
+    expect(botToolAllowed({ mcpServers: [], allow: [], deny: [] }, tool)).toBe(true);
+    expect(botToolAllowed({ mcpServers: [], allow: ["*"], deny: [tool] }, tool)).toBe(false);
   }),
 );
 

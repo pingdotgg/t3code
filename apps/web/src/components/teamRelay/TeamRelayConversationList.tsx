@@ -1,3 +1,4 @@
+import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
 import {
   teamRelayConversationKey,
   type EnvironmentId,
@@ -39,12 +40,15 @@ import type { MessagingDialog } from "./messagingDialog";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { TeamRelayAvatar, TeamRelayGroupAvatar } from "./TeamRelayAvatar";
 import { distinctPeople, personKey, presenceOf } from "./teamRelayAvatar.logic";
+import { usePresenceClock } from "./TeamRelayPresence";
 import { channelTitle, displayName, unreadOf } from "./teamRelayChat.logic";
 import { conversationBadge } from "./teamRelayConversationList.logic";
 
 function dmIconForChannel(
   channel: TeamRelayChatChannel,
   overview: TeamRelayChatOverview,
+  presence: TeamRelayLiveState["presence"],
+  now: number,
 ): ReactNode {
   const me = personKey(overview.me, overview.people);
   const others = distinctPeople(channel.members, overview.people).filter((key) => key !== me);
@@ -58,7 +62,7 @@ function dmIconForChannel(
       people={overview.people}
       size={20}
       surface="sidebar"
-      presence={presenceOf(peer, overview.people)}
+      presence={presenceOf(peer, overview.people, presence, now)}
     />
   );
 }
@@ -105,6 +109,7 @@ export function TeamRelayConversationList({
   const live = useEnvironmentQuery(
     teamRelayEnvironment.chatLive({ environmentId, input: { conversation: selected } }),
   );
+  const presenceNow = usePresenceClock();
   const selectedKey = selected ? teamRelayConversationKey(selected) : null;
   const splitColumns = useSplitViewStore((state) => state.columns);
   const focusedPaneId = useSplitViewStore((state) => state.focusedPaneId);
@@ -155,6 +160,26 @@ export function TeamRelayConversationList({
       aria-label={gt`Conversations`}
       onKeyDown={moveFocus}
     >
+      {trimmedQuery !== "" ? (
+        <div className="border-b border-sidebar-border/60 pb-2">
+          <button
+            type="button"
+            data-conversation
+            data-sidebar-row="conv:search-all"
+            className="flex min-h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left text-sidebar-foreground text-xs outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            onClick={() => onDialog("search", { initialQuery: trimmedQuery })}
+          >
+            <SearchIcon aria-hidden className="size-3.5 shrink-0 text-(--sidebar-icon-color)" />
+            <span className="min-w-0 flex-1 truncate">
+              {gt`Search all messages for "${{ query: trimmedQuery }}"`}
+            </span>
+            <CornerDownLeftIcon
+              aria-hidden
+              className="size-3 shrink-0 text-sidebar-muted-foreground"
+            />
+          </button>
+        </div>
+      ) : null}
       {sections.map((section) => {
         const channels = visible.filter((channel) =>
           (section.kinds as ReadonlyArray<string>).includes(channel.kind),
@@ -213,7 +238,7 @@ export function TeamRelayConversationList({
                     direct={channel.kind === "dm"}
                     icon={
                       channel.kind === "dm" ? (
-                        dmIconForChannel(channel, overview)
+                        dmIconForChannel(channel, overview, live.data?.presence, presenceNow)
                       ) : channel.kind === "private" ? (
                         <LockIcon aria-hidden />
                       ) : (
@@ -287,26 +312,6 @@ export function TeamRelayConversationList({
             />
           </SidebarMenu>
         </ConversationSection>
-      ) : null}
-      {trimmedQuery !== "" ? (
-        <div className="border-t border-sidebar-border/60 pt-2">
-          <button
-            type="button"
-            data-conversation
-            data-sidebar-row="conv:search-all"
-            className="flex min-h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left text-sidebar-foreground text-xs outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-            onClick={() => onDialog("search", { initialQuery: trimmedQuery })}
-          >
-            <SearchIcon aria-hidden className="size-3.5 shrink-0 text-(--sidebar-icon-color)" />
-            <span className="min-w-0 flex-1 truncate">
-              {gt`Search all messages for "${{ query: trimmedQuery }}"`}
-            </span>
-            <CornerDownLeftIcon
-              aria-hidden
-              className="size-3 shrink-0 text-sidebar-muted-foreground"
-            />
-          </button>
-        </div>
       ) : null}
     </nav>
   );

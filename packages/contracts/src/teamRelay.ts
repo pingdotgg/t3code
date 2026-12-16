@@ -37,6 +37,41 @@ export const TeamRelayPermissions = Schema.Struct({
 });
 export type TeamRelayPermissions = typeof TeamRelayPermissions.Type;
 
+/**
+ * Why this server couldn't bind for TruSphere. `refused` carries TruSphere's HTTP status and its
+ * fixed error code; nothing here is ever a token.
+ */
+export const TruSphereBindingFailure = Schema.Struct({
+  reason: Schema.Literals(["refused", "unreachable", "no-trusphere-url", "no-relay-key", "failed"]),
+  status: Schema.optionalKey(Schema.Int),
+  code: Schema.optionalKey(Schema.String),
+  /** `relay`: the relay, asked to vouch for this key, refused or couldn't be reached. */
+  step: Schema.optionalKey(Schema.Literals(["relay"])),
+});
+export type TruSphereBindingFailure = typeof TruSphereBindingFailure.Type;
+
+/**
+ * This server's binding for TruSphere, which signed calls to it need. `key-changed` and
+ * `trusphere-changed`: a binding exists but for another relay key or TruSphere URL.
+ */
+export const TruSphereBindingStatus = Schema.Struct({
+  state: Schema.Literals(["bound", "not-bound", "expired", "key-changed", "trusphere-changed"]),
+  /** Epoch milliseconds; null without a binding. */
+  expiresAt: Schema.NullOr(Schema.Number),
+  /** The last bind attempt's failure since this server started; cleared by a bind that works. */
+  lastFailure: Schema.NullOr(TruSphereBindingFailure),
+  /** How the binding was made: a Google sign-in, or the relay vouching for this key. */
+  source: Schema.optionalKey(Schema.Literals(["google", "relay"])),
+});
+export type TruSphereBindingStatus = typeof TruSphereBindingStatus.Type;
+
+/**
+ * Connecting to TruSphere with the relay vouching for this key. `connected: false` means relay
+ * trust isn't available here, and the client goes on with the Google sign-in.
+ */
+export const TeamRelayTruSphereConnect = Schema.Struct({ connected: Schema.Boolean });
+export type TeamRelayTruSphereConnect = typeof TeamRelayTruSphereConnect.Type;
+
 export const TeamRelayStatus = Schema.Struct({
   url: Schema.NullOr(Schema.String),
   /** This server's key for the relay; null until a URL is set. */
@@ -68,6 +103,8 @@ export const TeamRelayStatus = Schema.Struct({
       clientSessionId: Schema.optionalKey(Schema.String),
     }),
   ),
+  /** Absent from servers without a TruSphere binding. */
+  truSphereBinding: Schema.optionalKey(TruSphereBindingStatus),
 });
 export type TeamRelayStatus = typeof TeamRelayStatus.Type;
 
@@ -81,6 +118,11 @@ export const TeamRelayTruSphereSignInStart = Schema.Struct({
   transport: Schema.optionalKey(Schema.Literals(["loopback", "https_code"])),
   /** Required for `https_code`: only this client can complete or cancel the sign-in. */
   clientSessionId: Schema.optionalKey(TruSphereClientSessionId),
+  /**
+   * Connects this server to TruSphere only: the sign-in renews the TruSphere binding and leaves
+   * the relay sign-in as it is.
+   */
+  truSphereOnly: Schema.optionalKey(Schema.Boolean),
 });
 export type TeamRelayTruSphereSignInStart = typeof TeamRelayTruSphereSignInStart.Type;
 
@@ -259,7 +301,7 @@ export type TeamRelayChannelKind = typeof TeamRelayChannelKind.Type;
 
 /**
  * A retention rule as the relay lists it, for display only. The org keeps everything forever,
- * so TruCode never writes a finite `keepDays`; a finite one is a legacy rule to supersede.
+ * so TruHub never writes a finite `keepDays`; a finite one is a legacy rule to supersede.
  * `target` is empty for the org.
  */
 export const TeamRelayRetentionPolicy = Schema.Struct({

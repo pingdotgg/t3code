@@ -18,10 +18,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
-import {
-  createPendingAttachmentId,
-  parseThreadSegmentFromAttachmentId,
-} from "../../../attachmentStore.ts";
+import { createPendingAttachmentId } from "../../../attachmentStore.ts";
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ServerBrowser from "../../../preview/ServerBrowser.ts";
@@ -109,7 +106,7 @@ it.effect("preview_open navigates the opened tab to a dev server in one tool cal
   }).pipe(withPreviewScope),
 );
 
-it.effect("preview_open opens a bot thread in the bot's own profile unless it names one", () =>
+it.effect("preview_open opens a bot thread in the bot's own profile and denies overrides", () =>
   Effect.gen(function* () {
     const scope = yield* McpInvocationContext.McpInvocationContext;
     const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
@@ -178,14 +175,16 @@ it.effect("preview_open opens a bot thread in the bot's own profile unless it na
         .handle("preview_open", { open: false, ...input })
         .pipe(Stream.unwrap, Stream.runCollect);
     yield* open({});
-    yield* open({ profileId: "default" });
+    expect(yield* open({ profileId: "default" }).pipe(Effect.flip)).toMatchObject({
+      code: "capability_denied",
+    });
     botThread = false;
     yield* open({});
     expect(requests.map(({ input }) => (input as { profileId?: string }).profileId)).toEqual([
       "bot-12345678",
-      "default",
       undefined,
     ]);
+    expect(registered).toHaveLength(1);
     expect(registered[0]).toEqual({
       id: "bot-12345678",
       name: "Bot: Researcher",
@@ -237,48 +236,35 @@ describe("claimPreviewRecording", () => {
     ),
   );
 
-  it.effect.each([5])(
-    "claims only a complete uploaded recording (reported bytes: %s)",
-    (sizeBytes) =>
-      Effect.gen(function* () {
-        const config = yield* ServerConfig.ServerConfig;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const uploadedAttachmentId = createPendingAttachmentId(".webm");
-        const pendingPath = path.join(config.attachmentsDir, `${uploadedAttachmentId}.webm`);
-        yield* fileSystem.makeDirectory(config.attachmentsDir, { recursive: true });
-        yield* fileSystem.writeFileString(pendingPath, "video!");
-        const response = {
-          id: "desktop-recording",
-          tabId: "tab-1",
-          path: "/desktop/recording.webm",
-          mimeType: "video/webm",
-          sizeBytes,
-          createdAt: "2026-09-07T00:00:00.000Z",
-          uploadedAttachmentId,
-        };
-        const result = yield* claimPreviewRecording(ThreadId.make("thread-1"), response).pipe(
-          Effect.result,
-        );
-        if (sizeBytes === 6) {
-          expect(result._tag).toBe("Success");
-          if (result._tag !== "Success") return;
-          expect(result.success.path).not.toBe(response.path);
-          expect(parseThreadSegmentFromAttachmentId(result.success.id)).toBe("thread-1");
-          expect(yield* fileSystem.readFileString(result.success.path)).toBe("video!");
-          expect(yield* fileSystem.exists(pendingPath)).toBe(false);
-        } else {
-          expect(result._tag).toBe("Failure");
-          if (result._tag !== "Failure") return;
-          expect(result.failure._tag).toBe("PreviewAutomationRecordingTransferError");
-          expect(yield* fileSystem.exists(pendingPath)).toBe(true);
-        }
-      }).pipe(
-        Effect.provide(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3-preview-recording-" }).pipe(
-            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-          ),
+  it.effect("rejects an incomplete uploaded recording and keeps the pending file", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const uploadedAttachmentId = createPendingAttachmentId(".webm");
+      const pendingPath = path.join(config.attachmentsDir, `${uploadedAttachmentId}.webm`);
+      yield* fileSystem.makeDirectory(config.attachmentsDir, { recursive: true });
+      yield* fileSystem.writeFileString(pendingPath, "video!");
+      const response = {
+        id: "desktop-recording",
+        tabId: "tab-1",
+        path: "/desktop/recording.webm",
+        mimeType: "video/webm",
+        sizeBytes: 5,
+        createdAt: "2026-09-07T00:00:00.000Z",
+        uploadedAttachmentId,
+      };
+      const failure = yield* claimPreviewRecording(ThreadId.make("thread-1"), response).pipe(
+        Effect.flip,
+      );
+      expect(failure._tag).toBe("PreviewAutomationRecordingTransferError");
+      expect(yield* fileSystem.exists(pendingPath)).toBe(true);
+    }).pipe(
+      Effect.provide(
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-preview-recording-" }).pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
       ),
+    ),
   );
 });

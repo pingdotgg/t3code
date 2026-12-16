@@ -7,6 +7,8 @@ import baseConfig from "../../vite.config.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version.ts";
 import { teamRelayBuildDefines } from "../../scripts/lib/team-relay-build-defaults.ts";
+import { extensionSlotPlugin } from "../../scripts/lib/extension-slot.ts";
+import { installIdentityBrandingTransform } from "../../scripts/lib/install-identity-branding.ts";
 import rootPackageJson from "../../package.json" with { type: "json" };
 import packageJson from "./package.json" with { type: "json" };
 import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.ts";
@@ -21,6 +23,10 @@ import {
 export { shouldBundleCliDependency };
 
 const repoEnv = loadRepoEnv();
+// The build-time extension, when TRUCODE_EXTENSION_DIR names one; tests resolve it the same way.
+const extensionSlot = extensionSlotPlugin({
+  hostImporter: NodePath.join(import.meta.dirname, "src/bin.ts"),
+});
 const serverManifestPath = NodePath.join(import.meta.dirname, "package.json");
 // The desktop packager passes APP_VERSION; it can equal the manifest at a commit tagged otherwise.
 const buildVersion =
@@ -80,6 +86,7 @@ const { run: _rootRunConfig, ...basePackageConfig } = baseConfig;
 export default mergeConfig(
   { ...basePackageConfig, test: baseTestConfig },
   defineConfig({
+    plugins: [extensionSlot],
     run: {
       tasks: {
         build: {
@@ -91,6 +98,8 @@ export default mergeConfig(
     },
     pack: {
       plugins: [
+        extensionSlot,
+        installIdentityBrandingTransform(),
         {
           // Every server module reads its version from this manifest import.
           name: "t3code:build-version",

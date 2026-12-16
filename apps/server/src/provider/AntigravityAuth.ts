@@ -24,6 +24,7 @@ import {
   antigravityLoginResponse,
   parseAntigravityAuthorizationUrl,
   type AntigravityAuthorizationUrl,
+  type AntigravityPlanChoice,
 } from "./antigravityAuthSupport.ts";
 import {
   forwardAntigravityCallback,
@@ -56,6 +57,7 @@ interface AuthSnapshot {
   readonly ownerSessionId: string | null;
   readonly state: ProviderAuthState;
   readonly codeLogin?: boolean;
+  readonly planChoice?: AntigravityPlanChoice | undefined;
 }
 
 interface AuthFlow {
@@ -68,6 +70,8 @@ interface AuthFlow {
   callbackSent: boolean;
   codeLogin: boolean;
   submitCode: ((response: string) => Effect.Effect<void>) | undefined;
+  /** The plans `agy login` listed and is waiting on; answered through `respond`. */
+  planChoice: AntigravityPlanChoice | undefined;
   fiber: Fiber.Fiber<void> | undefined;
   forwarding: Fiber.Fiber<void, ProviderSetupError> | undefined;
 }
@@ -87,8 +91,12 @@ export interface AntigravityAuth {
   readonly onSignedInElsewhere: Effect.Effect<void>;
 }
 
-/** `agy acp --login`: it prints a Google link and reads the code the Antigravity page shows. */
+/**
+ * `agy login --no-browser` (or `agy acp --login` before 1.5.29): it prints a Google link, reads the
+ * code the Antigravity page shows, then `agy login` asks which plan to use.
+ */
 export interface AntigravityCodeLogin {
+  /** Writes one line to the CLI: the sign-in code, then the plan number. */
   readonly submit: (response: string) => Effect.Effect<void>;
   /** Succeeds once the runtime has stored the sign-in. */
   readonly completed: Effect.Effect<void, ProviderSetupError>;
@@ -116,12 +124,15 @@ export interface AntigravityAuthOptions<
   /** Undefined when the runtime signs in through ACP `authenticate` and T3's browser helper. */
   readonly codeLogin?: (input: {
     readonly onAuthorizationUrl: (url: string) => Effect.Effect<void, AcpErrors.AcpError>;
+    readonly onPlanChoice: (choice: AntigravityPlanChoice) => Effect.Effect<void>;
   }) => Effect.Effect<
     AntigravityCodeLogin | undefined,
     AcpErrors.AcpError | ProviderSetupError,
     Scope.Scope
   >;
 }
+
+const planInteractionId = (flowId: string) => `${flowId}:plan`;
 
 function visibleSnapshot(snapshot: AuthSnapshot, ownerSessionId: string): ProviderAuthState {
   if (snapshot.ownerSessionId === null || snapshot.ownerSessionId === ownerSessionId) {
@@ -216,6 +227,7 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
       ownerSessionId: flow.ownerSessionId,
       state,
       codeLogin: flow.codeLogin,
+      planChoice: flow.planChoice,
     });
   };
   const stopOwnedProcesses = Effect.suspend(() =>
@@ -279,6 +291,7 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
         activeFlow = undefined;
         operation = "idle";
         flow.pending = undefined;
+        flow.planChoice = undefined;
         yield* publishFlow(flow, {
           ...flow.state,
           phase: Exit.isSuccess(result) ? "succeeded" : "failed",
@@ -322,6 +335,20 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
       ),
     );
 
+  const receivePlanChoice = (flow: AuthFlow, choice: AntigravityPlanChoice) =>
+    lock.withPermits(1)(
+      Effect.gen(function* () {
+        if (activeFlow !== flow || operation !== "auth") return;
+        flow.planChoice = choice;
+        yield* publishFlow(flow, {
+          ...flow.state,
+          phase: "waiting",
+          authorizationUrl: null,
+          message: "Choose the Antigravity plan for this account.",
+        });
+      }),
+    );
+
   const publishStartingHint = (flow: AuthFlow, delayMs: number, message: string) =>
     Effect.sleep(delayMs).pipe(
       Effect.andThen(
@@ -343,6 +370,7 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
           const login = yield* (
             options.codeLogin?.({
               onAuthorizationUrl: (url) => receiveAuthorizationUrl(flow, url, "code"),
+              onPlanChoice: (choice) => receivePlanChoice(flow, choice),
             }) ?? Effect.undefined
           );
           if (login === undefined) return false;
@@ -408,6 +436,7 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
             activeFlow = undefined;
             operation = "cancel";
             flow.pending = undefined;
+            flow.planChoice = undefined;
             yield* publishFlow(flow, {
               ...flow.state,
               phase,
@@ -481,6 +510,7 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
               callbackSent: false,
               codeLogin: false,
               submitCode: undefined,
+              planChoice: undefined,
               fiber: undefined,
               forwarding: undefined,
             };
@@ -546,6 +576,29 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
       return yield* lock.withPermits(1)(
         Effect.gen(function* () {
           const flow = yield* requireFlow(ownerSessionId, input.flowId, "respond");
+          if (input.response.type === "choice") {
+            const choice = flow.planChoice;
+            const response = input.response;
+            const plan =
+              choice !== undefined && input.interactionId === planInteractionId(flow.id)
+                ? choice.plans.find((option) => String(option.number) === response.optionId)
+                : undefined;
+            if (choice === undefined || !flow.submitCode) {
+              return yield* setupError("respond", "Antigravity is not waiting for a plan choice.");
+            }
+            if (plan === undefined) {
+              return yield* setupError("respond", "Choose one of the listed plans.");
+            }
+            flow.planChoice = undefined;
+            yield* flow.submitCode(String(plan.number));
+            yield* publishFlow(flow, {
+              ...flow.state,
+              phase: "verifying",
+              authorizationUrl: null,
+              message: `Switching to ${plan.label}.`,
+            });
+            return flow.state;
+          }
           if (!flow.pending || !flow.submitCode || flow.callbackSent) {
             return yield* setupError(
               "respond",
@@ -669,27 +722,37 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
             ...state,
             credentialOwner: "provider" as const,
             interaction:
-              state.phase === "waiting" && state.authorizationUrl && state.flowId
-                ? value.codeLogin
-                  ? {
-                      type: "credentials" as const,
-                      id: state.flowId,
-                      fields: [
-                        {
-                          name: LOGIN_CODE_FIELD,
-                          label: "Code from the Antigravity page",
-                          secret: false,
-                        },
-                      ],
-                    }
-                  : {
-                      type: "browser" as const,
-                      id: state.flowId,
-                      url: state.authorizationUrl,
-                      requiresConsent: false,
-                      acceptsCallback: true,
-                    }
-                : null,
+              state.phase === "waiting" && value.planChoice && state.flowId
+                ? {
+                    type: "choice" as const,
+                    id: planInteractionId(state.flowId),
+                    prompt: `Select a plan for ${value.planChoice.account}:`,
+                    options: value.planChoice.plans.map((plan) => ({
+                      id: String(plan.number),
+                      label: plan.label,
+                    })),
+                  }
+                : state.phase === "waiting" && state.authorizationUrl && state.flowId
+                  ? value.codeLogin
+                    ? {
+                        type: "credentials" as const,
+                        id: state.flowId,
+                        fields: [
+                          {
+                            name: LOGIN_CODE_FIELD,
+                            label: "Code from the Antigravity page",
+                            secret: false,
+                          },
+                        ],
+                      }
+                    : {
+                        type: "browser" as const,
+                        id: state.flowId,
+                        url: state.authorizationUrl,
+                        requiresConsent: false,
+                        acceptsCallback: true,
+                      }
+                  : null,
           };
         }),
         Stream.interruptWhen(Deferred.await(closed)),

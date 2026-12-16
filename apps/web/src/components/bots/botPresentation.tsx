@@ -1,3 +1,4 @@
+import { useMatches } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   Bot,
@@ -175,4 +176,23 @@ const BOT_DRAWER_SECTIONS: ReadonlySet<unknown> = new Set<BotDrawerSection>([
 
 export function parseBotDrawerSection(value: unknown): BotDrawerSection | null {
   return BOT_DRAWER_SECTIONS.has(value) ? (value as BotDrawerSection) : null;
+}
+
+export function useActiveBotRoute() {
+  return useMatches({
+    select: (matches) => {
+      for (let index = matches.length - 1; index >= 0; index -= 1) {
+        const params = matches[index]?.params as
+          | { readonly environmentId?: string; readonly botId?: string }
+          | undefined;
+        if (params?.environmentId && params.botId) {
+          return {
+            environmentId: params.environmentId as EnvironmentId,
+            botId: params.botId as BotId,
+          };
+        }
+      }
+      return null;
+    },
+  });
 }

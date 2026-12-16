@@ -21,12 +21,22 @@ export const signHttpAuth = (
   u: string,
   body: Uint8Array,
   createdAt: number,
+) => signHttpRequest(secretKey, { u, method: "POST", body }, createdAt);
+
+/**
+ * A signed NIP-98 event for one request. `u` is the exact URL sent, query included. A request
+ * without a body carries no `payload` tag.
+ */
+export const signHttpRequest = (
+  secretKey: Uint8Array,
+  request: { readonly u: string; readonly method: string; readonly body: Uint8Array | undefined },
+  createdAt: number,
 ) => {
   const pubkey = bytesToHex(schnorr.getPublicKey(secretKey));
   const tags = [
-    ["u", u],
-    ["method", "POST"],
-    ["payload", bytesToHex(sha256(body))],
+    ["u", request.u],
+    ["method", request.method],
+    ...(request.body === undefined ? [] : [["payload", bytesToHex(sha256(request.body))]]),
     ["nonce", bytesToHex(randomBytes(16))],
   ];
   const id = bytesToHex(

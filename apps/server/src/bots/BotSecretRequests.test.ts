@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { type BotAsker, BotId } from "@t3tools/contracts";
+import { type BotAsker, BotId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -55,11 +55,15 @@ const seedBot = (enabled = true) =>
     `;
   });
 
-const ask = (asker: BotAsker = T3_OWNER_ASKER, overrides: { approvedHost?: string } = {}) =>
+const ask = (
+  asker: BotAsker = T3_OWNER_ASKER,
+  overrides: { approvedHost?: string; threadId?: ThreadId } = {},
+) =>
   Effect.flatMap(BotSecretRequests.BotSecretRequests, (requests) =>
     requests.create({
       botId: BOT,
       asker,
+      ...(overrides.threadId === undefined ? {} : { threadId: overrides.threadId }),
       keyName: "GRAFANA_API_KEY",
       serviceTitle: "Grafana",
       approvedHost: overrides.approvedHost ?? "grafana.example.com",
@@ -82,7 +86,14 @@ describe("BotSecretRequests", () => {
     const h = harness();
     return Effect.gen(function* () {
       yield* seedBot();
-      const request = yield* ask(T3_OWNER_ASKER, { approvedHost: "Grafana.Example.com" });
+      const threadId = ThreadId.make("thread-bot-chat");
+      const request = yield* ask(T3_OWNER_ASKER, {
+        approvedHost: "Grafana.Example.com",
+        threadId,
+      });
+      // The app shows the card in the chat that asked.
+      assert.strictEqual(request.threadId, threadId);
+      assert.isUndefined((yield* ask()).threadId);
       assert.match(request.requestId, /^bsr_[0-9a-f]{32}$/);
       assert.strictEqual(request.actorPersonId, OWNER);
       const environmentId = yield* (yield* ServerEnvironment.ServerEnvironmentIdentity)

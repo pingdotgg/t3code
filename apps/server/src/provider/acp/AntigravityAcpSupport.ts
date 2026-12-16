@@ -5,8 +5,10 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ProviderSendTurnInput,
   type RuntimeMode,
+  type ServerProviderAuthPlan,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { FetchHttpClient, HttpBody, HttpClient, HttpClientResponse } from "effect/http";
@@ -63,6 +65,8 @@ export interface AntigravityAcpRuntimeInput extends Omit<
   readonly clientCapabilities?: AcpSessionRuntime.AcpSessionRuntimeOptions["clientCapabilities"];
   /** Conversational sessions only; helpers and probes leave the system prompt untouched. */
   readonly sessionSystemPromptAppend?: string;
+  /** Client MCP servers whose tools the model sees directly instead of via `call_mcp_tool`. */
+  readonly eagerMcpServers?: ReadonlyArray<string>;
   readonly authMethod?: AntigravityAuthMethod;
   /** Servers the profile's own config already loads; agy keeps a session copy as `<name>_<hash>`. */
   readonly profileMcpNames?: ReadonlyArray<string>;
@@ -85,6 +89,16 @@ function compareVersions(left: ReadonlyArray<number>, right: ReadonlyArray<numbe
 export const OPEN_MODEL_ACCESS_RELEASE = [1, 5, 1] as const;
 // `agy acp` 1.5.0 steers a running turn with the next prompt; the 1.4 harness queues it.
 const PROMPT_STEERING_RELEASE = [1, 5, 0] as const;
+// `agy` 1.5.26 lazy-loads client MCP servers via `call_mcp_tool` unless `_meta` names them eager.
+const EAGER_MCP_SERVERS_RELEASE = [1, 5, 26] as const;
+// `agy` 1.5.30 expands a leading `~` in the user's skills.json; older runtimes keep it relative.
+const SKILLS_CONFIG_HOME_RELEASE = [1, 5, 30] as const;
+
+/** False for an unknown version, so an unverified runtime keeps the older resolution. */
+export const antigravityExpandsSkillsConfigHome = (version: string | null | undefined) => {
+  const parsed = parseAntigravityVersion(version);
+  return parsed !== undefined && compareVersions(parsed, SKILLS_CONFIG_HOME_RELEASE) >= 0;
+};
 
 export const antigravitySteersWithPrompt = (
   initializeResult: EffectAcpSchema.InitializeResponse,
@@ -98,6 +112,62 @@ export const antigravityServesT3Code = (version: string) => {
   const parsed = parseAntigravityVersion(version);
   return parsed === undefined || compareVersions(parsed, OPEN_MODEL_ACCESS_RELEASE) >= 0;
 };
+
+// `agy login` arrived in 1.5.29. Unlike `agy acp --login`, which keeps the consumer OAuth scopes
+// and commits the personal plan (`authMethod=consumer`), it runs the unified sign-in and asks
+// which plan to use, Gemini Enterprise included.
+const UNIFIED_LOGIN_RELEASE = [1, 5, 29] as const;
+
+/** Whether Google sign-in should run `agy login --no-browser`. An unknown version counts as new. */
+export const antigravityUsesUnifiedLogin = (version: string | null | undefined) => {
+  const parsed = parseAntigravityVersion(version);
+  return parsed === undefined || compareVersions(parsed, UNIFIED_LOGIN_RELEASE) >= 0;
+};
+
+const businessTierPattern = /enterprise|business|gcp|workspace|paygo|standard|team/i;
+const individualTierPattern =
+  /free|individual|personal|consumer|g1|google one|\bpro\b|ultra|plus|legacy/i;
+
+function tierText(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim().slice(0, 256) : undefined;
+}
+
+/**
+ * The plan the runtime reports as `_meta.antigravity.tier` (it advertises
+ * `agentCapabilities._meta.antigravity.tier`). The runtime fills it from its saved token's
+ * `userTier` and `tierDisplayName`.
+ */
+export function antigravityPlanFromMeta(meta: unknown): ServerProviderAuthPlan | undefined {
+  if (!Predicate.isObject(meta) || !Predicate.isObject(meta.antigravity)) return undefined;
+  const tier = meta.antigravity.tier;
+  if (!Predicate.isObject(tier)) return undefined;
+  const id = tierText(tier.userTier) ?? tierText(tier.tierId) ?? tierText(tier.id);
+  const name =
+    tierText(tier.tierDisplayName) ?? tierText(tier.displayName) ?? tierText(tier.name) ?? id;
+  if (name === undefined) return undefined;
+  const text = `${id ?? ""} ${name}`;
+  return {
+    name,
+    kind: businessTierPattern.test(text)
+      ? "business"
+      : individualTierPattern.test(text)
+        ? "individual"
+        : "unknown",
+  };
+}
+
+/** The plan from a session start: the `authenticate` reply first, then `session/new`. */
+export function antigravityPlanFromStart(
+  started: Pick<
+    AcpSessionRuntime.AcpSessionRuntimeStartResult,
+    "authenticateResult" | "sessionSetupResult"
+  >,
+): ServerProviderAuthPlan | undefined {
+  return (
+    antigravityPlanFromMeta(started.authenticateResult?._meta) ??
+    antigravityPlanFromMeta(started.sessionSetupResult._meta)
+  );
+}
 
 export const antigravityAppendsSystemPrompt = (
   initializeResult: EffectAcpSchema.InitializeResponse,
@@ -113,10 +183,20 @@ export const antigravityAppendsSystemPrompt = (
 export function antigravitySessionMeta(
   initializeResult: EffectAcpSchema.InitializeResponse,
   systemPromptAppend?: string,
+  eagerMcpServers: ReadonlyArray<string> = [],
 ): EffectAcpSchema.NewSessionRequest["_meta"] | undefined {
-  return systemPromptAppend !== undefined && antigravityAppendsSystemPrompt(initializeResult)
-    ? { antigravity: { systemPrompt: { append: systemPromptAppend } } }
-    : undefined;
+  const version = parseAntigravityVersion(initializeResult.agentInfo?.version);
+  const antigravity = {
+    ...(systemPromptAppend !== undefined && antigravityAppendsSystemPrompt(initializeResult)
+      ? { systemPrompt: { append: systemPromptAppend } }
+      : {}),
+    ...(eagerMcpServers.length > 0 &&
+    version !== undefined &&
+    compareVersions(version, EAGER_MCP_SERVERS_RELEASE) >= 0
+      ? { eagerMcpServers: [...eagerMcpServers] }
+      : {}),
+  };
+  return Object.keys(antigravity).length > 0 ? { antigravity } : undefined;
 }
 
 export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(function* (
@@ -169,7 +249,11 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       acceptsUnadvertisedHttpMcp: true,
       clientInfo: { name: "t3-code", title: "T3 Code", version: packageJson.version },
       sessionMeta: (initializeResult) =>
-        antigravitySessionMeta(initializeResult, input.sessionSystemPromptAppend),
+        antigravitySessionMeta(
+          initializeResult,
+          input.sessionSystemPromptAppend,
+          input.eagerMcpServers,
+        ),
       clientCapabilities: {
         ...input.clientCapabilities,
         // Advertising writes swaps the agent's diff edits for whole-file client_edit_file.
@@ -698,9 +782,10 @@ export const readAntigravityProfileMcpNames = Effect.fn("readAntigravityProfileM
     const names = yield* readEnabledMcpNames(path.join(configDirectory, "mcp_config.json"));
 
     const pluginsDirectory = path.join(configDirectory, "plugins");
-    const plugins = yield* fs
-      .readDirectory(pluginsDirectory)
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    const plugins = yield* fs.readDirectoryEntries(pluginsDirectory).pipe(
+      Effect.map(directoryCandidateNames),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    );
     if (plugins.length === 0) return names;
     const preferences = yield* fs
       .readFileString(path.join(configDirectory, "config.json"))
