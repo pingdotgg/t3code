@@ -523,6 +523,17 @@ export interface UpdateEverythingRun {
   readonly machines: ReadonlyArray<UpdateRunMachine>;
 }
 
+export function machineProviderFailure(
+  outcomes: readonly ProviderUpdateRunOutcome[],
+  resolve: MessageResolver = mSource,
+): string | null {
+  const failed = outcomes.find((outcome) => outcome.status === "failed");
+  if (failed) return failed.line;
+  return outcomes.some((outcome) => outcome.status === "interrupted")
+    ? resolve(msg("Provider update interrupted"))
+    : null;
+}
+
 export function finishMachineProviders(
   machine: UpdateRunMachine,
   failure: string | null,

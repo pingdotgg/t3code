@@ -1,4 +1,8 @@
-import { EnvironmentId, type ServerSelfUpdateCapability } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  type ServerSelfUpdateCapability,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -7,6 +11,8 @@ import {
   collectServerUpdateTargets,
   describeUpdateCapsule,
   finishMachineProviders,
+  machineProviderFailure,
+  resolveUpdateRunMachineStatus,
   resolveFleetTargetVersion,
   resolveRestoredRetry,
   runUpdateEverything,
@@ -343,7 +349,13 @@ it("settles provider-only rows independently and keeps pending server work visib
     result: "done",
     updatesProviders: false,
   });
-  expect(finishMachineProviders(row, "offline")).toMatchObject({
+  const failure = machineProviderFailure([
+    { status: "failed", line: "offline" },
+    { status: "updated", driver: ProviderDriverKind.make("codex"), message: null },
+    { status: "interrupted" },
+  ]);
+  expect(machineProviderFailure([{ status: "interrupted" }])).toBe("Provider update interrupted");
+  expect(finishMachineProviders(row, failure)).toMatchObject({
     result: "failed",
     failure: "offline",
   });
@@ -354,7 +366,9 @@ it("settles provider-only rows independently and keeps pending server work visib
     desktopAppUpdate: false,
     targetVersion: "0.1.12",
   };
-  expect(finishMachineProviders({ ...row, server }, "offline")).toMatchObject({
+  const pending = finishMachineProviders({ ...row, server }, failure);
+  expect(resolveUpdateRunMachineStatus(pending, "providers", { status: "idle" })).toBe("waiting");
+  expect(pending).toMatchObject({
     result: null,
     updatesProviders: false,
     providerFailure: "offline",

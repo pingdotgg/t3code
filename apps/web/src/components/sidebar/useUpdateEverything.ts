@@ -1,4 +1,4 @@
-import { getMessages, msg, useMessages } from "gt-react";
+import { getMessages, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionErrorText } from "@t3tools/client-runtime/connection";
 import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
@@ -14,7 +14,10 @@ import { npmReleaseAtom } from "~/state/npmRelease";
 import { environmentUpdateStatesAtom, serverEnvironment } from "~/state/server";
 import { environmentSessionStatesAtom } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { getProviderUpdateRunOutcome } from "../ProviderUpdateLaunchNotification.logic";
+import {
+  getProviderUpdateRunOutcome,
+  type ProviderUpdateRunOutcome,
+} from "../ProviderUpdateLaunchNotification.logic";
 import { useProviderUpdates } from "../ProviderUpdatesAction";
 import { canUpdateServer, type ServerUpdateOutcome, useServerUpdate } from "../ServerUpdateAction";
 import {
@@ -26,6 +29,7 @@ import {
   collectUpdateEverythingResult,
   describeUpdateEverything,
   finishMachineProviders,
+  machineProviderFailure,
   resolveFleetTargetVersion,
   runUpdateEverything,
   type UpdateRunMachine,
@@ -178,28 +182,22 @@ export function useUpdateEverything(
         restartAt: null,
         machines: Array.from(machinesById.values()),
       }));
-      const providerFailures = new Map<UpdateRunMachine["environmentId"], string>();
+      const providerResults = new Map<
+        UpdateRunMachine["environmentId"],
+        { outcomes: ProviderUpdateRunOutcome[]; failure: string | null }
+      >();
       const finishedServers: Array<{ label: string; outcome: ServerUpdateOutcome }> = [];
       try {
         const outcome = await runUpdateEverything({
           prepareLocal: () =>
             downloadLocal ? downloadLocal(reportLocalError) : Promise.resolve(localVersion),
           updateProviders: async () => {
-            const runs = await providers.updateAll({
+            await providers.updateAll({
               quiet: true,
               onMachineFinished(environmentId, completed) {
-                for (const run of completed) {
-                  const outcome = getProviderUpdateRunOutcome(run, resolve);
-                  if (outcome.status !== "updated") {
-                    providerFailures.set(
-                      environmentId,
-                      outcome.status === "failed"
-                        ? outcome.line
-                        : resolve(msg("Provider update interrupted")),
-                    );
-                  }
-                }
-                const failure = providerFailures.get(environmentId) ?? null;
+                const batch = completed.map((run) => getProviderUpdateRunOutcome(run, resolve));
+                const failure = machineProviderFailure(batch, resolve);
+                providerResults.set(environmentId, { outcomes: batch, failure });
                 setUpdateEverythingRun(
                   (run) =>
                     run && {
@@ -224,7 +222,9 @@ export function useUpdateEverything(
                   ),
                 },
             );
-            return runs.map((run) => getProviderUpdateRunOutcome(run, resolve));
+            return providers.machines.flatMap(
+              ({ environmentId }) => providerResults.get(environmentId)?.outcomes ?? [],
+            );
           },
           ...(providers.machines.length > 0
             ? {
@@ -250,14 +250,13 @@ export function useUpdateEverything(
             const runs = servers.map(async (server) => {
               await staged.get(server.environmentId);
               const serverOutcome = await updateServer(server, { quiet: true });
+              const providerFailure = providerResults.get(server.environmentId)?.failure ?? null;
               settleUpdateRunMachine(
                 server.environmentId,
-                serverOutcome.status === "failed"
-                  ? serverOutcome.message
-                  : (providerFailures.get(server.environmentId) ?? null),
+                serverOutcome.status === "failed" ? serverOutcome.message : providerFailure,
                 {
                   serverUpdated: serverOutcome.status !== "failed",
-                  providerFailure: providerFailures.get(server.environmentId) ?? null,
+                  providerFailure,
                 },
               );
               const finished = { label: server.serverLabel, outcome: serverOutcome };
