@@ -120,6 +120,7 @@ describe("Pipeline schema", () => {
       const objects = yield* sql<{ readonly name: string; readonly sql: string }>`
         SELECT name, sql FROM sqlite_schema
         WHERE name LIKE 'linear_agent%' OR name LIKE 'idx_linear_agent%' OR name LIKE 'pipeline%'
+          OR name LIKE 'jira_agent%' OR name LIKE 'idx_jira_agent%'
         ORDER BY name
       `;
       const [head] = yield* sql<{ readonly id: number }>`
@@ -133,12 +134,18 @@ describe("Pipeline schema", () => {
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           yield* sql`DROP TABLE linear_agent_installs`;
+          // Takes its indexes with it.
+          yield* sql`DROP TABLE jira_agent_sessions`;
           yield* sql`ALTER TABLE pipelines DROP COLUMN prompt_optional`;
           yield* sql`ALTER TABLE pipelines DROP COLUMN default_prompt`;
         }),
       );
 
       const repaired = yield* open(forkSchema);
+      assert.include(
+        created.objects.map((object) => object.name),
+        "idx_jira_agent_sessions_issue",
+      );
       assert.deepStrictEqual(repaired.objects, created.objects);
       assert.deepStrictEqual(repaired.columns, created.columns);
       assert.include(repaired.columns, "prompt_optional");

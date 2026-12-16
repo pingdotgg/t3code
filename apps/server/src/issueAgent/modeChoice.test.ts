@@ -84,5 +84,15 @@ describe("chooseMode", () => {
       }),
       { kind: "chat" },
     );
+    // Linear passes no normaliser: its labels still match pipeline names exactly.
+    assert.deepStrictEqual(
+      chooseMode({
+        labels: ["j4:pipeline/qa-pipe"],
+        text: "",
+        pipelines: slugged,
+        defaultPipelineId: null,
+      }),
+      { kind: "unknown", name: "qa-pipe" },
+    );
   });
 });

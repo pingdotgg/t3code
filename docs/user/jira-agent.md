@@ -141,8 +141,8 @@ comment author, or the person who changed the assignment or label. In order:
 1. A [managed policy](managed-policy.md) may block the agent.
 2. The master switch must be on for new work. Answers, follow-ups and stops on running work still
    count while it is off.
-3. The issue's project must have a route. An issue in a project with no route at all is ignored
-   without a comment, since another agent account may handle it; a disabled route refuses.
+3. The issue's project must have a route that is turned on. Issues in other projects are ignored
+   without a comment, since another agent account may handle them.
 4. The person must be among the route's allowed people, if you set any. Changes Jira credits to
    nobody, to an app (such as an automation rule) or to a Service Management portal customer are
    always refused.
@@ -186,14 +186,15 @@ busy, the session waits and says so until capacity frees up. See [Host capacity]
 - On Data Center, change history comes from the issue itself and is capped, so a very busy issue
   can drop old changes between polls.
 - Comment-only starts need a webhook, as above.
+- If an issue with running work is deleted or hidden from the account, its work stops without a
+  comment.
 - The host needs a public address for the webhook only. Polling needs none.
 
 ## Security
 
 - Off by default; a master switch turns it on and off without losing the setup.
 - Only routed projects, and where you set them, allowed people can start work.
-- Webhooks are verified with the secret path token, and the signature when a secret is set. Anything
-  else is refused.
+- Webhooks are verified with the secret path token and the signature. Anything else is refused.
 - Organizations can disable it with `limits.jiraAgent: false` in a
   [managed policy](managed-policy.md); the webhook then answers 403. It is also unavailable when a
   managed policy turns off public access or webhook tasks.

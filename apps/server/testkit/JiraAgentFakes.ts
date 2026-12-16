@@ -60,6 +60,12 @@ export interface FakeState {
   readonly addCommentFailures: IssueTrackerError[];
   /** The next `addComment` keeps the comment and then reports a failure, as a lost answer does. */
   loseNextAnswer: boolean;
+  /** What `transition` fails with; it succeeds while null. */
+  transitionFailure: IssueTrackerError | null;
+  /** The host's domain events, for a test that runs the mirror's own loop. */
+  hostEvents: Stream.Stream<JiraAgentHost.HostEvent>;
+  /** Emissions of one pipeline run's changes, keyed by run id. */
+  runChanges: Map<string, Stream.Stream<void>>;
 }
 
 const person = { accountId: "user-1", displayName: "Ada" } as never;
@@ -99,6 +105,9 @@ export const makeState = (): FakeState => ({
   comments: [],
   addCommentFailures: [],
   loseNextAnswer: false,
+  transitionFailure: null,
+  hostEvents: Stream.empty,
+  runChanges: new Map(),
 });
 
 export const texts = (state: FakeState) =>
@@ -125,10 +134,13 @@ export const jiraApiLayer = (state: FakeState) => {
           description: "Login fails on Safari",
         },
       } as unknown as JiraIssue),
-    transition: (key: string, id: string) => {
-      record("api.transition", { key, id });
-      return Effect.void;
-    },
+    transition: (key: string, id: string) =>
+      Effect.suspend(() => {
+        record("api.transition", { key, id });
+        return state.transitionFailure === null
+          ? Effect.void
+          : Effect.fail(state.transitionFailure);
+      }),
     addComment: (
       key: string,
       body: unknown,
@@ -262,8 +274,8 @@ export const makeLayers = (state: FakeState) => {
         ? Effect.fail(new JiraAgentHost.JiraAgentHostError({ message: "no such run" }))
         : Effect.succeed(run);
     },
-    events: Stream.empty,
-    runChanges: () => Stream.empty,
+    events: Stream.suspend(() => state.hostEvents),
+    runChanges: (runId) => Stream.suspend(() => state.runChanges.get(runId) ?? Stream.empty),
   });
 
   return {

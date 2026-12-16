@@ -191,16 +191,23 @@ it.live("keeps the queue in order: nothing goes out behind a row that is not due
 
 it.live("parks the queue on a rate limit until retryAt", () => {
   const state = makeState();
-  const retryAt = 1;
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    state.addCommentFailures.push(fail("addComment", "rate-limited", "slow down", { retryAt }));
-  }
   return run(state, (outbox, store) =>
     Effect.gen(function* () {
+      const retryAt = (yield* Clock.currentTimeMillis) + 120_000;
+      // The site limiter retries a 429 three times itself; the fourth reaches the outbox. No
+      // failure is left after it, so a retry before retryAt would post the comment.
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        state.addCommentFailures.push(
+          fail("addComment", "rate-limited", "slow down", { retryAt: 1 }),
+        );
+      }
+      state.addCommentFailures.push(fail("addComment", "rate-limited", "slow down", { retryAt }));
       yield* outbox.comment(SESSION, infoSpec("Hello"));
       yield* outbox.drain;
+      yield* outbox.drain;
       assert.strictEqual(state.comments.length, 0);
-      assert.isAtLeast((yield* store.headOfOutbox(SESSION))?.nextAttemptAt ?? 0, retryAt);
+      assert.strictEqual(state.addCommentFailures.length, 0);
+      assert.strictEqual((yield* store.headOfOutbox(SESSION))?.nextAttemptAt, retryAt);
     }),
   );
 });

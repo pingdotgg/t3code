@@ -1,7 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import * as TestClock from "effect/testing/TestClock";
 import type { IssueTrackerCredential } from "@t3tools/source-control-core/server/IssueTracker";
 import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
 
@@ -312,13 +314,18 @@ describe("JiraApi agent calls", () => {
   it.effect("recent comments are newest first with properties", () =>
     Effect.gen(function* () {
       const { api, requests } = fakeJira({
-        "GET /rest/api/3/issue/ENG-1/comment": () => ({ comments: [comment(2, "b")], total: 2 }),
+        "GET /rest/api/3/issue/ENG-1/comment": () => ({
+          comments: [comment(2, "b", { properties: [{ key: "j4.outboxId", value: "out_7" }] })],
+          total: 2,
+        }),
       });
       const jira = yield* api;
       const recent = yield* jira.getRecentComments("ENG-1", 5);
       expect(recent.map((c) => c.id)).toEqual(["2"]);
+      expect(recent[0]?.properties["j4.outboxId"]).toBe("out_7");
       expect(requests[0]?.query.get("orderBy")).toBe("-created");
       expect(requests[0]?.query.get("maxResults")).toBe("5");
+      expect(requests[0]?.query.get("expand")).toBe("properties");
     }),
   );
 
@@ -542,9 +549,10 @@ describe("JiraApi agent calls", () => {
       const jira = yield* api;
       const unauthorized = yield* Effect.flip(jira.getAgentIssue("ENG-1"));
       expect(JiraApi.isUnauthorized(unauthorized)).toBe(true);
+      yield* TestClock.adjust("1 minute");
       const limited = yield* Effect.flip(jira.getAgentIssue("ENG-2"));
       expect(limited.reason).toBe("rate-limited");
-      expect(limited.retryAt).toBeGreaterThan(0);
+      expect(limited.retryAt).toBe((yield* Clock.currentTimeMillis) + 5_000);
       expect(JiraApi.isUnauthorized(limited)).toBe(false);
     }),
   );
