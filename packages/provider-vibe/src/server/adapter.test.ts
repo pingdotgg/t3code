@@ -1257,47 +1257,54 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
     }),
   );
 
-  it.effect("answers a registered child session's approval through that session", () =>
-    Effect.gen(function* () {
-      const vibe = yield* openFakeVibe((method) =>
-        method === "session/resume" ? sessionReply({ childSessions: [] }) : undefined,
-      );
-      yield* vibe.turnStarted("parent-turn");
-      yield* vibe.notify("session/childSessionUpdated", {
-        childSession: { id: "child-session", status: { type: "blocked" } },
-      });
-      yield* vibe.send(
-        callbackCall(100, {
-          callback: approval("child-approval", {
-            sessionId: "child-session",
-            turnId: "child-turn",
+  it.effect.each(["accepted", "already closed"] as const)(
+    "answers a registered child session's approval through that session (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        const vibe = yield* openFakeVibe((method) => {
+          if (method === "callback/result" && mode === "already closed")
+            return { error: { code: "callback_closed", message: "Callback closed" } };
+          return method === "session/resume" ? sessionReply({ childSessions: [] }) : undefined;
+        });
+        yield* vibe.turnStarted("parent-turn");
+        yield* vibe.notify("session/childSessionUpdated", {
+          childSession: { id: "child-session", status: { type: "blocked" } },
+        });
+        yield* vibe.send(
+          callbackCall(100, {
+            callback: approval("child-approval", {
+              sessionId: "child-session",
+              turnId: "child-turn",
+            }),
           }),
-        }),
-      );
-      expect((yield* Queue.take(vibe.responses))["result"]).toEqual({
-        callbackId: "child-approval",
-        accepted: true,
-      });
-      const { runtimeRequest } = yield* vibe.takeEvent("runtime_request.updated");
-      expect(runtimeRequest.providerTurnId).toBeNull();
-      yield* vibe.notify("turn/completed", { turn: { id: "parent-turn" } });
-      yield* vibe.takeEvent("turn.terminal");
-      yield* vibe.runtime.respondToRuntimeRequest({
-        requestId: runtimeRequest.id,
-        decision: "accept",
-      });
-      expect(yield* vibe.takeRequest("callback/result")).toMatchObject({
-        sessionId: "child-session",
-        result: {
+        );
+        expect((yield* Queue.take(vibe.responses))["result"]).toEqual({
           callbackId: "child-approval",
-          output: { type: "approval", decision: { type: "approve" } },
-        },
-      });
-      expect(yield* vibe.runtime.hasPendingBackgroundWork!).toBe(true);
-      expect(vibe.runtime.backgroundTasksEndWithProcess).toBe(true);
-      yield* vibe.runtime.resumeThread({ providerThread: vibe.providerThread });
-      expect(yield* vibe.runtime.hasPendingBackgroundWork!).toBe(false);
-    }),
+          accepted: true,
+        });
+        const { runtimeRequest } = yield* vibe.takeEvent("runtime_request.updated");
+        expect(runtimeRequest.providerTurnId).toBeNull();
+        yield* vibe.notify("turn/completed", { turn: { id: "parent-turn" } });
+        yield* vibe.takeEvent("turn.terminal");
+        yield* vibe.runtime.respondToRuntimeRequest({
+          requestId: runtimeRequest.id,
+          decision: "accept",
+        });
+        expect(yield* vibe.takeRequest("callback/result")).toMatchObject({
+          sessionId: "child-session",
+          result: {
+            callbackId: "child-approval",
+            output: { type: "approval", decision: { type: "approve" } },
+          },
+        });
+        expect((yield* vibe.takeEvent("runtime_request.updated")).runtimeRequest.status).toBe(
+          mode === "accepted" ? "resolved" : "cancelled",
+        );
+        expect(yield* vibe.runtime.hasPendingBackgroundWork!).toBe(true);
+        expect(vibe.runtime.backgroundTasksEndWithProcess).toBe(true);
+        yield* vibe.runtime.resumeThread({ providerThread: vibe.providerThread });
+        expect(yield* vibe.runtime.hasPendingBackgroundWork!).toBe(false);
+      }),
   );
 
   it.effect.skipIf(!symlinksSupported)(
@@ -1864,6 +1871,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
     "applied before disconnect",
     "malformed reply",
     "applied before internal error",
+    "applied before internal error, live read fails",
   ] as const)("reconciles a rewind with a lost reply (%s)", (mode) =>
     Effect.gen(function* () {
       const history = [
@@ -1871,6 +1879,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
         { id: "checkpoint-rewind-earlier", type: "checkpoint", kind: "rewind" },
         userMessage("anchor", "removed", "Remove this"),
       ];
+      const liveReadFails = mode === "applied before internal error, live read fails";
       const answered = mode === "malformed reply" || mode === "applied before internal error";
       let rewinds = 0;
       let initializations = 0;
@@ -1878,6 +1887,8 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
         if (method === "initialize") initializations++;
         if (method === "session/history/list") {
           // A child that swallowed the rewind answers nothing more.
+          if (rewinds === initializations && liveReadFails)
+            return { error: { code: "internal_error", message: "History unavailable" } };
           if (rewinds === initializations && !answered) return { noReply: true };
           return { result: { items: history } };
         }
@@ -1885,7 +1896,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           rewinds++;
           if (mode !== "unapplied") history.pop();
           if (mode === "malformed reply") return { result: {} };
-          if (mode === "applied before internal error")
+          if (mode === "applied before internal error" || liveReadFails)
             return { error: { code: "internal_error", message: "Could not read the new state" } };
           return mode === "applied before disconnect" ? { disconnect: true } : { noReply: true };
         }

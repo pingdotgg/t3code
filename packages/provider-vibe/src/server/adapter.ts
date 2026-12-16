@@ -257,6 +257,9 @@ const isTurnTerminalNotification = (method: string) =>
 const unconfirmedRequest = (cause: VibeAppServerError.VibeAppServerError) =>
   cause._tag !== "VibeAppServerRequestError" || cause.code === "terminated";
 
+const isCallbackClosed = (cause: VibeAppServerError.VibeAppServerError) =>
+  cause._tag === "VibeAppServerRequestError" && cause.code === "callback_closed";
+
 const isOpenHistoryEntry = (entry: Record<string, unknown>) =>
   entry["type"] === "effect"
     ? !vibeEffectSettled(entry)
@@ -1046,7 +1049,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
         return yield* new VibeAppServerError.VibeAppServerRequestError({
           method,
           code: "method_not_found",
-          detail: `Unsupported vibe-app-server request: ${method}`,
+          detail: "Unsupported vibe-app-server request.",
         });
       }
       const callback = vibeCallback(params);
@@ -1068,11 +1071,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
             })
             .pipe(
               Effect.asVoid,
-              Effect.catchIf(
-                (cause) =>
-                  cause._tag === "VibeAppServerRequestError" && cause.code === "callback_closed",
-                () => Effect.void,
-              ),
+              Effect.catchIf(isCallbackClosed, () => Effect.void),
               Effect.timeoutOption("2 seconds"),
               Effect.map(Option.isSome),
               Effect.orElseSucceed(() => false),
@@ -1732,7 +1731,10 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
           Effect.onError(() => {
             return Effect.gen(function* () {
               if (connection.attachedSessionId !== undefined) {
-                for (const event of adoption.notifications) yield* Effect.ignore(event.replay);
+                // A committed adoption has already replayed its buffer.
+                if (state.adoptingThread) {
+                  for (const event of adoption.notifications) yield* Effect.ignore(event.replay);
+                }
                 state.adoptingThread = undefined;
                 return;
               }
@@ -2192,14 +2194,20 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
             : vibeApprovalResult(decision, responseInput.feedback);
         pending.responding = true;
         yield* Effect.gen(function* () {
-          yield* connection.client
+          const closed = yield* connection.client
             .callbackResult({
               sessionId,
               callbackId,
               result: output,
             })
-            .pipe(Effect.timeout("15 seconds"), Effect.mapError(protocolError));
+            .pipe(
+              Effect.as(false),
+              Effect.catchIf(isCallbackClosed, () => Effect.succeed(true)),
+              Effect.timeout("15 seconds"),
+              Effect.mapError(protocolError),
+            );
           const resolvedAt = yield* DateTime.now;
+          if (closed) return yield* cancelCallback(responseInput.requestId, resolvedAt);
           yield* emit({
             type: "turn_item.updated",
             driver: VIBE_PROVIDER,
@@ -2380,7 +2388,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
         let retainedHistory = historyEntries.slice(0, anchor);
         if (rewind !== undefined && Option.isNone(nativeState)) {
           // A missing or malformed acknowledgement does not tell us whether Vibe removed the anchor.
-          const lostReply =
+          const unanswered =
             rewind._tag === "Failure"
               ? unconfirmedRequest(rewind.failure)
                 ? protocolError(rewind.failure)
@@ -2388,16 +2396,18 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
               : Option.isNone(rewind.success)
                 ? adapterError("Vibe did not answer the rewind in time.")
                 : undefined;
-          if (lostReply) yield* retireConnection(connection);
-          const recovery = yield* (
-            lostReply
-              ? Effect.scoped(
-                  spawnClient().pipe(
-                    Effect.flatMap((client) => readAllHistoryEntries(nativeSessionId, client)),
-                  ),
-                )
-              : readAllHistoryEntries(nativeSessionId)
+          const liveRead = yield* (
+            unanswered ? Effect.fail(unanswered) : readAllHistoryEntries(nativeSessionId)
           ).pipe(Effect.result);
+          const connectionLost = liveRead._tag === "Failure" ? liveRead.failure : undefined;
+          if (connectionLost) yield* retireConnection(connection);
+          const recovery = connectionLost
+            ? yield* Effect.scoped(
+                spawnClient().pipe(
+                  Effect.flatMap((client) => readAllHistoryEntries(nativeSessionId, client)),
+                ),
+              ).pipe(Effect.result)
+            : liveRead;
           // Vibe 3.2 leaves a `checkpoint` entry where it cut the history.
           const actual =
             recovery._tag === "Success"
@@ -2420,7 +2430,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
             return yield* rollbackError(failure);
           }
           retainedHistory = actual;
-          if (lostReply) yield* Deferred.fail(termination, lostReply);
+          if (connectionLost) yield* Deferred.fail(termination, connectionLost);
         }
         if (nativeSessionId === sessionIdOf()) {
           if (nextInput >= 0) {

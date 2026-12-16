@@ -514,7 +514,7 @@ export const withVibeAppServerClient = Effect.fn("VibeAppServerSupport.withVibeA
           new VibeError.VibeAppServerRequestError({
             method,
             code: "method_not_found",
-            detail: `Unsupported vibe-app-server request: ${method}`,
+            detail: "Unsupported vibe-app-server request.",
           }),
         );
       }
