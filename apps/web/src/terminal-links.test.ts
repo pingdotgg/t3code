@@ -254,6 +254,16 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks("In file included from notes.md:3,", undefined, true)).toEqual([]);
   });
 
+  it("opens the source of a gdb frame at its line", () => {
+    expect(extractTerminalLinks("#1  0x0000555555555154 in main () at m.c:6")).toEqual([
+      { kind: "path", text: "m.c:6", start: 37, end: 42 },
+    ]);
+  });
+
+  it("leaves a bare name after an at that is not a gdb frame unlinked", () => {
+    expect(extractTerminalLinks("failed at notes.md:3")).toEqual([]);
+  });
+
   it("opens the script of a GNU sed error at its line", () => {
     expect(extractTerminalLinks("sed: file fix.sed line 2: unterminated `s' command")).toEqual([
       { kind: "path", text: "fix.sed:2", start: 10, end: 17 },
