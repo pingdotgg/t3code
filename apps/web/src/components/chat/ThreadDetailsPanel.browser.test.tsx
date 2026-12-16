@@ -101,6 +101,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
           pullRequests: state.pullRequests,
           issues: state.issues,
         }) as never,
+  useThreadIssueLinks: (() => state.issues) as never,
   useServerConfigs: (() =>
     new Map(
       state.configLoaded
