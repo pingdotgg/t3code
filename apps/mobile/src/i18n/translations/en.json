@@ -14170,5 +14170,6 @@
   ],
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
   "184a922d82984a2b": "These skill instructions would make the message too long to send. Shorten the draft or choose a shorter skill.",
-  "3b84ab16e97d274c": "Not sent: newer messages were sent to this thread after this one was queued. Review this message before sending it."
+  "3b84ab16e97d274c": "Not sent: newer messages were sent to this thread after this one was queued. Review this message before sending it.",
+  "5d67239bc09d8af4": "Not sent: newer messages were sent to this thread after this command was queued. Run it again if you still want it."
 }

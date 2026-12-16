@@ -14403,5 +14403,6 @@
   ],
   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
   "184a922d82984a2b": "Estas instrucciones de la habilidad harían que el mensaje fuera demasiado largo para enviarlo. Acorta el borrador o elige una habilidad más corta.",
-  "3b84ab16e97d274c": "Not sent: newer messages were sent to this thread after this one was queued. Review this message before sending it."
+  "3b84ab16e97d274c": "No enviado: se enviaron mensajes más recientes a este hilo después de poner este en cola. Revisa este mensaje antes de enviarlo.",
+  "5d67239bc09d8af4": "No enviado: se enviaron mensajes más recientes a este hilo después de poner este comando en cola. Vuelve a ejecutarlo si aún lo quieres."
 }

@@ -15524,5 +15524,6 @@
   ],
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "184a922d82984a2b": "Te instrukcje umiejętności sprawiłyby, że wiadomość byłaby zbyt długa do wysłania. Skróć wersję roboczą lub wybierz krótszą umiejętność.",
-  "3b84ab16e97d274c": "Not sent: newer messages were sent to this thread after this one was queued. Review this message before sending it."
+  "3b84ab16e97d274c": "Nie wysłano: po dodaniu tej wiadomości do kolejki w tym wątku pojawiły się nowsze wiadomości. Sprawdź tę wiadomość przed wysłaniem.",
+  "5d67239bc09d8af4": "Nie wysłano: po dodaniu tego polecenia do kolejki w tym wątku pojawiły się nowsze wiadomości. Uruchom je ponownie, jeśli nadal chcesz je wykonać."
 }

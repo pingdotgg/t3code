@@ -108,6 +108,7 @@ function makeFullThreadShell(
     latestVisibleMessage: null,
     latestUserMessageAt: null,
     latestUserAuthoredMessageAt: null,
+    latestUserAuthoredMessageId: null,
     hasActionableProposedPlan: false,
     pendingBackgroundTasks: [],
     providerInstanceHistory: [],

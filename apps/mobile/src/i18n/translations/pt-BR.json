@@ -14387,5 +14387,6 @@
   ],
   "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
   "184a922d82984a2b": "Essas instruções da habilidade deixariam a mensagem longa demais para enviar. Encurte o rascunho ou escolha uma habilidade mais curta.",
-  "3b84ab16e97d274c": "Not sent: newer messages were sent to this thread after this one was queued. Review this message before sending it."
+  "3b84ab16e97d274c": "Não enviada: mensagens mais recentes foram enviadas neste tópico depois que esta foi colocada na fila. Revise esta mensagem antes de enviá-la.",
+  "5d67239bc09d8af4": "Não enviado: mensagens mais recentes foram enviadas neste tópico depois que este comando foi colocado na fila. Execute-o novamente se ainda quiser."
 }

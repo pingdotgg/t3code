@@ -13196,5 +13196,6 @@
   ],
   "1d39176684bf17b3": "无法插入技能说明。请选择完整且可读的本地技能文件。",
   "184a922d82984a2b": "插入这些技能说明会使消息过长而无法发送。请缩短草稿或选择更短的技能。",
-  "3b84ab16e97d274c": "Not sent: newer messages were sent to this thread after this one was queued. Review this message before sending it."
+  "3b84ab16e97d274c": "未发送：此消息加入队列后，该线程中已有更新的消息发送。发送前请先检查此消息。",
+  "5d67239bc09d8af4": "未发送：此命令加入队列后，该线程中已有更新的消息发送。如果仍需要，请重新运行。"
 }

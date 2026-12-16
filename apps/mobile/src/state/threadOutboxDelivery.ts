@@ -74,6 +74,7 @@ import {
   queuedThreadMessageSuperseded,
   resolveThreadOutboxDeliveryAction,
   resolveThreadOutboxDispatchStep,
+  supersededQueuedMessageNotice,
   resolveThreadOutboxFailureAction,
   resolveQueuedThreadSettings,
   shouldRetryThreadOutboxDelivery,
@@ -216,7 +217,12 @@ function queuedMessageSuperseded(
       thread.latestUserAuthoredMessageAt !== undefined
         ? thread.latestUserAuthoredMessageAt
         : thread.latestUserMessageAt,
-    latestUserMessageId: latestVisible?.role === "user" ? latestVisible.id : undefined,
+    latestUserMessageId:
+      thread.latestUserAuthoredMessageId !== undefined
+        ? thread.latestUserAuthoredMessageId
+        : latestVisible?.role === "user"
+          ? latestVisible.id
+          : undefined,
     ownMessageIds,
   });
 }
@@ -1032,33 +1038,31 @@ export function createThreadOutboxDelivery(): {
       settings,
       currentConfig.providers,
     );
-    // A newer message may have landed while settings and attachments were in flight.
-    const liveThread =
-      findThread(
-        appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
-        persistedMessage,
-      ) ?? thread;
-    const persistedThreadKey = scopedThreadKey(
-      persistedMessage.environmentId,
-      persistedMessage.threadId,
-    );
-    const persistedThreadQueue =
-      appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom)[persistedThreadKey] ??
-      [];
-    if (
-      queuedMessageSuperseded(
+    // A newer message may have landed while settings and attachments were in flight (or during compaction).
+    const isSupersededOnLiveThread = () => {
+      const liveThread =
+        findThread(
+          appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+          persistedMessage,
+        ) ?? thread;
+      const persistedThreadKey = scopedThreadKey(
+        persistedMessage.environmentId,
+        persistedMessage.threadId,
+      );
+      const persistedThreadQueue =
+        appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom)[
+          persistedThreadKey
+        ] ?? [];
+      return queuedMessageSuperseded(
         persistedMessage,
         liveThread,
         ownMessageIdsFor(persistedThreadKey, persistedThreadQueue),
-      )
-    ) {
+      );
+    };
+    if (isSupersededOnLiveThread()) {
       return yield* restoreQueuedMessage(
         persistedMessage,
-        m(
-          msg(
-            "Not sent: newer messages were sent to this thread after this one was queued. Review this message before sending it.",
-          ),
-        ),
+        supersededQueuedMessageNotice(m, persistedMessage.restoreToDraft),
       );
     }
     if (queuedMessage.compactBeforeSend === true) {
@@ -1097,6 +1101,12 @@ export function createThreadOutboxDelivery(): {
         return yield* restoreQueuedMessage(persistedMessage, compactionFailure.message);
       }
       if (!isQueuedMessagePayloadCurrent(persistedMessage, deliveryRevision)) return;
+      if (isSupersededOnLiveThread()) {
+        return yield* restoreQueuedMessage(
+          persistedMessage,
+          supersededQueuedMessageNotice(m, persistedMessage.restoreToDraft),
+        );
+      }
     }
     if (!hasAccess()) return;
     const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
@@ -1486,6 +1496,7 @@ export function createThreadOutboxDelivery(): {
     }
     const dispatchStep = resolveThreadOutboxDispatchStep({
       deliveryAction,
+      restoreToDraft: nextQueuedMessage.restoreToDraft,
       fileAttachments: nextQueuedMessage.attachments.filter(
         (attachment) => attachment.type === "file",
       ),

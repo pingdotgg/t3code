@@ -215,20 +215,30 @@ export type ThreadOutboxDispatchStep =
   | { readonly step: "restore"; readonly reason: (m: M) => string }
   | { readonly step: "send" };
 
+export function supersededQueuedMessageNotice(m: M, restoreToDraft?: boolean): string {
+  return restoreToDraft === false
+    ? m(
+        msg(
+          "Not sent: newer messages were sent to this thread after this command was queued. Run it again if you still want it.",
+        ),
+      )
+    : m(
+        msg(
+          "Not sent: newer messages were sent to this thread after this one was queued. Review this message before sending it.",
+        ),
+      );
+}
+
 export function resolveThreadOutboxDispatchStep(input: {
   readonly deliveryAction: ThreadOutboxDeliveryAction;
+  readonly restoreToDraft?: boolean;
   readonly fileAttachments: ReadonlyArray<{ readonly name: string; readonly sizeBytes: number }>;
   readonly serverConfig: { readonly maxFileUploadBytes: number | undefined } | null;
 }): ThreadOutboxDispatchStep {
   if (input.deliveryAction === "restore") {
     return {
       step: "restore",
-      reason: (m) =>
-        m(
-          msg(
-            "Not sent: newer messages were sent to this thread after this one was queued. Review this message before sending it.",
-          ),
-        ),
+      reason: (m) => supersededQueuedMessageNotice(m, input.restoreToDraft),
     };
   }
   if (input.deliveryAction !== "send") {

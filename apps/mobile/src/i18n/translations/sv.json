@@ -14256,5 +14256,6 @@
   ],
   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
   "184a922d82984a2b": "Färdighetens instruktioner skulle göra meddelandet för långt att skicka. Korta ner utkastet eller välj en kortare färdighet.",
-  "3b84ab16e97d274c": "Not sent: newer messages were sent to this thread after this one was queued. Review this message before sending it."
+  "3b84ab16e97d274c": "Inte skickat: nyare meddelanden skickades till den här tråden efter att det här lades i kö. Granska meddelandet innan du skickar det.",
+  "5d67239bc09d8af4": "Inte skickat: nyare meddelanden skickades till den här tråden efter att det här kommandot lades i kö. Kör det igen om du fortfarande vill."
 }

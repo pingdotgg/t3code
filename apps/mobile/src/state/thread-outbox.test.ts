@@ -473,6 +473,15 @@ describe("thread outbox", () => {
     expect(superseded.step === "restore" && superseded.reason(mSource)).toBe(
       "Not sent: newer messages were sent to this thread after this one was queued. Review this message before sending it.",
     );
+    const supersededCommand = resolveThreadOutboxDispatchStep({
+      deliveryAction: "restore",
+      restoreToDraft: false,
+      fileAttachments: [],
+      serverConfig: null,
+    });
+    expect(supersededCommand.step === "restore" && supersededCommand.reason(mSource)).toBe(
+      "Not sent: newer messages were sent to this thread after this command was queued. Run it again if you still want it.",
+    );
   });
 
   it("only removes a missing-thread message after shell synchronization is live", () => {

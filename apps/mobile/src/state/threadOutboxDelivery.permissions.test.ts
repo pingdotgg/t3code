@@ -186,6 +186,7 @@ import { appAtomRegistry } from "./atom-registry";
 import { buildPendingNewTasks } from "./pending-new-tasks-model";
 import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
 import { environmentSession } from "./session";
+import { threadComposerErrorsAtom } from "./thread-composer-error";
 import { dispatchingQueuedMessageIdsAtom, editingQueuedMessageIdsAtom } from "./use-thread-outbox";
 
 const sendingMessageIds = () => Object.keys(appAtomRegistry.get(dispatchingQueuedMessageIdsAtom));
@@ -479,8 +480,9 @@ describe("superseded queued messages", () => {
       {
         ...state.thread,
         latestUserAuthoredMessageAt: "2026-09-05T02:00:00.000Z",
+        latestUserAuthoredMessageId: first.messageId,
         source: {
-          latestVisibleMessage: { id: first.messageId, role: "user", text: "first" },
+          latestVisibleMessage: null,
         },
       },
     ]);
@@ -535,6 +537,44 @@ describe("superseded queued messages", () => {
     expect(state.start).toHaveBeenCalledOnce();
     expect(remaining()).toEqual([]);
     expect(state.draftText).toBe("Keep this draft separate");
+  });
+
+  it("restores instead of sending if another client sends during compactBeforeSend", async () => {
+    setOperateGrant("secondary", true);
+    state.start.mockImplementationOnce(async () => {
+      // Simulate another client sending a user message while /compact is in flight.
+      appAtomRegistry.set(state.threadShells, [
+        {
+          ...state.thread,
+          latestUserAuthoredMessageAt: "2026-09-05T01:00:00.000Z",
+          latestUserAuthoredMessageId: MessageId.make("other-client"),
+        },
+      ]);
+      return AsyncResult.success({});
+    });
+    await state.manager.enqueue(message({ compactBeforeSend: true }));
+    await runDrain();
+
+    // Only the /compact turn was started; the queued message itself was restored to the draft.
+    expect(state.start).toHaveBeenCalledOnce();
+    expect(remaining()).toEqual([]);
+    expect(state.draftText).toBe("Keep this draft separate\nKeep this queued");
+  });
+
+  it("shows a command-specific notice when a standalone command is superseded", async () => {
+    setOperateGrant("secondary", true);
+    appAtomRegistry.set(state.threadShells, [
+      { ...state.thread, latestUserAuthoredMessageAt: "2026-09-05T01:00:00.000Z" },
+    ]);
+    await state.manager.enqueue(message({ text: "/goal clear", restoreToDraft: false }));
+    await runDrain();
+
+    expect(state.start).not.toHaveBeenCalled();
+    expect(remaining()).toEqual([]);
+    expect(state.draftText).toBe("Keep this draft separate");
+    expect(appAtomRegistry.get(threadComposerErrorsAtom)["secondary:thread"]?.message).toBe(
+      "Not sent: newer messages were sent to this thread after this command was queued. Run it again if you still want it.",
+    );
   });
 });
 

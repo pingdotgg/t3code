@@ -14448,5 +14448,6 @@
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "184a922d82984a2b": "Ces instructions de la compétence rendraient le message trop long pour être envoyé. Raccourcissez le brouillon ou choisissez une compétence plus courte.",
-  "3b84ab16e97d274c": "Not sent: newer messages were sent to this thread after this one was queued. Review this message before sending it."
+  "3b84ab16e97d274c": "Non envoyé : de nouveaux messages ont été envoyés dans ce fil après la mise en file de celui-ci. Relisez ce message avant de l’envoyer.",
+  "5d67239bc09d8af4": "Non envoyé : de nouveaux messages ont été envoyés dans ce fil après la mise en file de cette commande. Relancez-la si vous le souhaitez toujours."
 }
