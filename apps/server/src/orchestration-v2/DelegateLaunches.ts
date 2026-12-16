@@ -404,20 +404,18 @@ const make = Effect.gen(function* () {
     if (binding.owner === "t3")
       return { key: shared, provider: cached ?? (yield* instance.snapshot.getSnapshot) };
     // The driver can confirm a new login before registry enrichment finishes.
-    let provider = yield* instance.snapshot.getSnapshot;
+    const provider = yield* instance.snapshot.getSnapshot;
+    const known = knownAccounts.get(instance);
     let { auth } = provider;
     // A failed probe omits the auth type. Keep the last known override for
     // this instance so a missing API key classification cannot bypass a retry.
     if (auth.status === "unknown" && !auth.type && !auth.endpoint) {
-      const known = knownAccounts.get(instance);
-      if (known) return { key: known, provider: cached ?? provider };
-      // Startup recovery precedes the first CLI probe. The registry can
-      // already have the cached auth classification for this instance.
-      provider =
-        cached ??
-        (providers && (yield* providers.getProviders).find((p) => p.instanceId === id)) ??
-        provider;
-      auth = provider.auth;
+      if (known) return { key: known, provider };
+      // Cached auth can route a startup check, but cannot confirm who sent a live retry.
+      auth =
+        cached?.auth ??
+        (providers && (yield* providers.getProviders).find((p) => p.instanceId === id)?.auth) ??
+        auth;
     }
     const key =
       !auth.endpoint &&
@@ -428,6 +426,18 @@ const make = Effect.gen(function* () {
       (auth.status === "unknown" || auth.email || auth.workspaceId || auth.profileId)
         ? shared
         : individual;
+    const previous = known && known !== key ? accounts.get(known) : undefined;
+    if (previous && !previous.login) {
+      // First discovery can move this instance between API key and subscription queues.
+      const account = accountFor(key);
+      if (previous.quota?.candidateUntil !== undefined) account.quota ??= previous.quota;
+      if (
+        account.pressure.phase === "healthy" ||
+        (previous.pressure.phase === "recovering" &&
+          previous.pressure.blockedUntil > account.pressure.blockedUntil)
+      )
+        account.pressure = previous.pressure;
+    }
     knownAccounts.set(instance, key);
     return { key, provider };
   });
