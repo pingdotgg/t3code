@@ -17,6 +17,8 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as CloudflareApiPause from "../../src/environments/CloudflareApiPause.ts";
@@ -131,17 +133,68 @@ export const advance = (by: Duration.Input): Runner.StoryStep =>
 export const cron = (): Runner.StoryStep =>
   step("cron", "run scheduled cron jobs", (state) => state.ctx.runCron().pipe(Effect.orDie));
 
-export const reap = (expected?: Record<string, unknown>): Runner.StoryStep =>
+/**
+ * Runs one reaper sweep. While a Cloudflare operation is slowed, the clock advances only when every
+ * call in flight waits on it, and the step fails if calls are still in flight after `within`.
+ */
+export const reap = (
+  expected?: Record<string, unknown>,
+  options?: { readonly within?: Duration.Input },
+): Runner.StoryStep =>
   step(
     "reap",
     expected === undefined ? "sweep managed tunnels" : `sweep → ${Match.summarize(expected)}`,
     (state) =>
       Effect.gen(function* () {
-        const result = yield* state.ctx
+        const sweep = state.ctx
           .run(
             Effect.flatMap(ManagedEndpointReaper.ManagedEndpointReaper, (reaper) => reaper.sweep),
           )
           .pipe(Effect.orDie);
+        const slow = state.ctx.cloudflare.slowTunnelOp;
+        let result: ManagedEndpointReaper.ManagedEndpointSweepResult;
+        if (slow === undefined) {
+          result = yield* sweep;
+        } else {
+          let done = false;
+          const fiber = yield* Effect.forkChild(
+            sweep.pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  done = true;
+                  Queue.offerUnsafe(slow.changes, undefined);
+                }),
+              ),
+            ),
+          );
+          const limitMs =
+            options?.within === undefined
+              ? Number.POSITIVE_INFINITY
+              : Duration.toMillis(Duration.fromInputUnsafe(options.within));
+          let elapsedMs = 0;
+          while (true) {
+            while (!done && (slow.inFlight === 0 || slow.inFlight !== slow.waiting)) {
+              yield* Queue.take(slow.changes);
+            }
+            if (done || elapsedMs >= limitMs) break;
+            const step = yield* TestClock.testClockWith((clock) =>
+              Effect.sync(() => {
+                const now = clock.currentTimeMillisUnsafe();
+                return Math.max(0, (clock.stateUnsafe().sleeps[0]?.[0] ?? now) - now);
+              }),
+            );
+            yield* TestClock.adjust(step);
+            elapsedMs += step;
+          }
+          if (!done) {
+            yield* Fiber.interrupt(fiber);
+            return yield* Runner.failStep({
+              label: "reaper sweep",
+              message: `sweep was still waiting on Cloudflare after ${elapsedMs / 1000}s`,
+            });
+          }
+          result = yield* Fiber.join(fiber);
+        }
         state.lastSweep = result;
         if (expected !== undefined && !Match.partial(expected, result)) {
           return yield* Runner.failStep({
@@ -1177,6 +1230,20 @@ export const Cloudflare = {
             );
           }
           return undefined;
+        };
+      }),
+    ),
+
+  /** Makes every later call of `op` take `delay` of clock time, as Cloudflare does under load. */
+  slowTunnelOp: (op: string, delay: Duration.Input): Runner.StoryStep =>
+    step("cloudflare", `slow ${op} by ${String(delay)}`, (state) =>
+      Effect.gen(function* () {
+        state.ctx.cloudflare.slowTunnelOp = {
+          op,
+          delay,
+          inFlight: 0,
+          waiting: 0,
+          changes: yield* Queue.unbounded<void>(),
         };
       }),
     ),
