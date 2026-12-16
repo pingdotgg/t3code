@@ -105,6 +105,16 @@ export function AppRouteModal({
         ) {
           return eventDetails.cancel();
         }
+        if (
+          eventDetails.reason === "escape-key" &&
+          target instanceof HTMLInputElement &&
+          target.value === "" &&
+          target.getAttribute("role") === "searchbox"
+        ) {
+          eventDetails.cancel();
+          popupRef.current?.focus({ preventScroll: true });
+          return;
+        }
         // Closing unmounts a focused field without a blur, so commit-on-blur rows would
         // drop what was typed. Blur first so they commit.
         blurFocusedWithin(popupRef.current);
