@@ -692,7 +692,7 @@ export const make = Effect.gen(function* () {
   // a fresh table, with loadRates keeping RATES_REFRESH_FLOOR_MS between attempts.
   const checkedUnlistedModels = new Set<string>();
   const refreshForUnlistedModels = Effect.fn("UsageService.refreshForUnlistedModels")(function* (
-    models: ReadonlySet<string>,
+    models: Iterable<string>,
   ) {
     const unlisted = [...models].filter(
       (model) => !checkedUnlistedModels.has(model) && isUnlistedModel(rates, model),
@@ -2537,13 +2537,13 @@ export const make = Effect.gen(function* () {
     const modelAliases = resolveModelAliases(settings.usageModelAliases);
     const price = () =>
       priceThreadTurns(
-        { rates, priceOverrides, modelAliases, usageByDriver, rateModelFor: rateModelResolver },
+        { rates, priceOverrides, modelAliases, usageByDriver, rateModel: rateModelResolver },
         turns,
       );
     const currentRates = rates;
     const result = price();
     if (result.unpricedModels.length > 0) {
-      yield* refreshForUnlistedModels(new Set(result.unpricedModels));
+      yield* refreshForUnlistedModels(result.unpricedModels);
     }
     return currentRates === rates ? result : price();
   });

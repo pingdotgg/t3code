@@ -3,7 +3,7 @@ import { EMPTY_TOTALS, type ProviderUsageReader } from "@t3tools/provider-core/s
 import type { Mutable } from "effect/Types";
 
 import type { ProjectionTurnUsage } from "../orchestration-v2/ProjectionStore.ts";
-import { applyModelAlias } from "./usageAggregation.ts";
+import { addTokenTotals, applyModelAlias } from "./usageAggregation.ts";
 import {
   addCategoryCost,
   costByCategory,
@@ -20,7 +20,7 @@ interface ThreadCostPricing {
     string,
     Pick<ProviderUsageReader<unknown, never>, "provider" | "turnModel" | "rateModel">
   >;
-  readonly rateModelFor?: (provider: string, model: string) => string | undefined;
+  readonly rateModel?: (provider: string, model: string) => string | undefined;
 }
 
 /**
@@ -38,6 +38,24 @@ export function priceThreadTurns(
   let turnsWithoutUsage = 0;
   let unpricedTokens = 0;
   const unpricedModels = new Set<string>();
+
+  function resolvePrice(driver: string | null, model: string) {
+    const reader = driver === null ? undefined : pricing.usageByDriver.get(driver);
+    const identity = reader?.turnModel?.(model) ?? { model };
+    const rateModel = identity.rateModel ?? reader?.rateModel?.(identity.model);
+    const record = applyModelAlias(
+      {
+        provider: reader?.provider ?? "unknown",
+        model: identity.model,
+        ...(rateModel === undefined ? {} : { rateModel }),
+      },
+      pricing,
+    );
+    const rate =
+      pricing.priceOverrides.get(record.model.trim()) ?? recordRate(pricing.rates, record);
+    return { driver, model, name: record.model, rate };
+  }
+  let last: ReturnType<typeof resolvePrice> | undefined;
 
   for (const turn of turns) {
     const usage = turn.turnTokenUsage;
@@ -73,11 +91,7 @@ export function priceThreadTurns(
       outputTokens,
       reasoningTokens: Math.min(usage.reasoningTokens ?? 0, outputTokens),
     };
-    totals.uncachedInputTokens += turnTotals.uncachedInputTokens;
-    totals.cachedInputTokens += turnTotals.cachedInputTokens;
-    totals.cacheCreationTokens += turnTotals.cacheCreationTokens;
-    totals.outputTokens += turnTotals.outputTokens;
-    totals.reasoningTokens += turnTotals.reasoningTokens;
+    addTokenTotals(totals, turnTotals);
 
     const reported = usage.models ?? [];
     // Tokens of a turn that ran several models are not split by model, so its price is a guess.
@@ -92,24 +106,13 @@ export function priceThreadTurns(
       unpricedTokens += inputTokens + outputTokens;
       continue;
     }
-    const reader = turn.driver === null ? undefined : pricing.usageByDriver.get(turn.driver);
-    const identity = reader?.turnModel?.(model) ?? { model };
-    const rateModel = identity.rateModel ?? reader?.rateModel?.(identity.model);
-    const record = applyModelAlias(
-      {
-        provider: reader?.provider ?? "unknown",
-        model: identity.model,
-        ...(rateModel === undefined ? {} : { rateModel }),
-      },
-      pricing.modelAliases,
-      pricing.rates,
-      pricing.rateModelFor,
-    );
-    const rate =
-      pricing.priceOverrides.get(record.model.trim()) ?? recordRate(pricing.rates, record);
+    if (last?.model !== model || last.driver !== turn.driver) {
+      last = resolvePrice(turn.driver, model);
+    }
+    const { rate } = last;
     if (rate === null) {
       unpricedTokens += inputTokens + outputTokens;
-      unpricedModels.add(record.model);
+      unpricedModels.add(last.name);
       continue;
     }
     // Usage is summed per turn, so a context tier would price every request in it at the tier's

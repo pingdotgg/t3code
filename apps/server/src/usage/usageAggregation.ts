@@ -9,7 +9,7 @@ import type {
   UsageTokenTotals,
 } from "@t3tools/contracts";
 
-import { EMPTY_TOTALS, type UsageRecord } from "@t3tools/provider-core/server/usage";
+import { EMPTY_TOTALS, totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
 import {
   addCategoryCost,
   lookupRate,
@@ -137,15 +137,19 @@ export function applyModelAlias<
   Priced extends Pick<UsageRecord, "model" | "rateModel"> & { readonly provider: string },
 >(
   record: Priced,
-  aliases: ReadonlyMap<string, string> | undefined,
-  rates: RateTable,
-  rateModelFor: ((provider: Priced["provider"], model: string) => string | undefined) | undefined,
+  options: {
+    readonly modelAliases?: ReadonlyMap<string, string>;
+    readonly rates: RateTable;
+    readonly rateModel?: (provider: Priced["provider"], model: string) => string | undefined;
+  },
 ) {
-  const model = aliases?.get(record.model);
+  const model = options.modelAliases?.get(record.model);
   if (model === undefined) return record;
   const { rateModel: _rateModel, ...rest } = record;
   const rateModel =
-    lookupRate(rates, model) === null ? rateModelFor?.(record.provider, model) : undefined;
+    lookupRate(options.rates, model) === null
+      ? options.rateModel?.(record.provider, model)
+      : undefined;
   return rateModel === undefined ? { ...rest, model } : { ...rest, model, rateModel };
 }
 
@@ -234,7 +238,7 @@ export function preAggregateFileRecords(
     if (day === null) continue;
     rawDays.add(day);
     if (!keepsUsageRecord(options.modelFilter, input)) continue;
-    const record = applyModelAlias(input, options.modelAliases, options.rates, options.rateModel);
+    const record = applyModelAlias(input, options);
     const key = `${day}\u0000${record.provider}\u0000${record.model}`;
     let entry = buckets.get(key);
     if (entry === undefined) {
@@ -289,6 +293,14 @@ export function makeUsageDayFormatter(timeZone: string): (timestampMs: number) =
   return makeDayFormatter(timeZone);
 }
 
+export function addTokenTotals(totals: MutableBucket["totals"], add: UsageTokenTotals) {
+  totals.uncachedInputTokens += add.uncachedInputTokens;
+  totals.cachedInputTokens += add.cachedInputTokens;
+  totals.cacheCreationTokens += add.cacheCreationTokens;
+  totals.outputTokens += add.outputTokens;
+  totals.reasoningTokens += add.reasoningTokens;
+}
+
 function accumulateRecord(
   bucket: MutableBucket,
   record: UsageRecord,
@@ -297,12 +309,7 @@ function accumulateRecord(
 ): void {
   const priced = priceUsageWithCacheSavings(rates, record, priceOverrides);
 
-  const totals = bucket.totals;
-  totals.uncachedInputTokens += record.totals.uncachedInputTokens;
-  totals.cachedInputTokens += record.totals.cachedInputTokens;
-  totals.cacheCreationTokens += record.totals.cacheCreationTokens;
-  totals.outputTokens += record.totals.outputTokens;
-  totals.reasoningTokens += record.totals.reasoningTokens;
+  addTokenTotals(bucket.totals, record.totals);
   bucket.costUsd += priced.costUsd;
   bucket.categoryCostUsd = addCategoryCost(bucket.categoryCostUsd, priced.categoryCostUsd);
   if (record.speed === "fast") bucket.fastCostUsd += priced.costUsd;
@@ -312,11 +319,7 @@ function accumulateRecord(
   bucket.records += 1;
   if (priced.costSource === "unpriced") {
     bucket.unpricedRecords += 1;
-    bucket.unpricedTokens +=
-      record.totals.uncachedInputTokens +
-      record.totals.cachedInputTokens +
-      record.totals.cacheCreationTokens +
-      record.totals.outputTokens;
+    bucket.unpricedTokens += totalTokens(record.totals);
   }
   if (priced.costSource === "providerReported") bucket.providerReportedRecords += 1;
 }
@@ -443,7 +446,7 @@ export class UsageAggregator {
 
   add(input: UsageRecord, sourcePath?: string): boolean {
     if (!keepsUsageRecord(this.#options.modelFilter, input)) return false;
-    const record = this.#mapModel(input);
+    const record = applyModelAlias(input, this.#options);
     if (record.dedupeKey !== null) {
       const held = this.#seen.get(record.dedupeKey);
       if (held !== undefined) {
@@ -479,12 +482,7 @@ export class UsageAggregator {
       return false;
     }
     const bucket = this.#bucketFor(entry.day, -1, entry.provider, entry.model, sourcePath ?? "");
-    const totals = bucket.totals;
-    totals.uncachedInputTokens += entry.totals.uncachedInputTokens;
-    totals.cachedInputTokens += entry.totals.cachedInputTokens;
-    totals.cacheCreationTokens += entry.totals.cacheCreationTokens;
-    totals.outputTokens += entry.totals.outputTokens;
-    totals.reasoningTokens += entry.totals.reasoningTokens;
+    addTokenTotals(bucket.totals, entry.totals);
     bucket.costUsd += entry.costUsd;
     bucket.categoryCostUsd = addCategoryCost(bucket.categoryCostUsd, entry.categoryCostUsd);
     bucket.fastCostUsd += entry.fastCostUsd;
@@ -526,15 +524,6 @@ export class UsageAggregator {
 
   #accumulate(bucket: MutableBucket, record: UsageRecord): void {
     accumulateRecord(bucket, record, this.#options.rates, this.#options.priceOverrides);
-  }
-
-  #mapModel(record: UsageRecord): UsageRecord {
-    return applyModelAlias(
-      record,
-      this.#options.modelAliases,
-      this.#options.rates,
-      this.#options.rateModel,
-    );
   }
 
   // Time-ordered records usually reuse the previous bucket; avoid rebuilding its key.
