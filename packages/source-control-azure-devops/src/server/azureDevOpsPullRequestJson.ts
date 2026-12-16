@@ -394,8 +394,19 @@ type RawPolicyEvaluation = typeof RawPolicyEvaluationSchema.Type;
 
 const BUILD_POLICY_TYPE = "0609b952-1397-4640-95ec-e00a01b2c241";
 const STATUS_POLICY_TYPE = "cbdc66da-9728-4af8-aada-9a5a32e4a226";
-// Other policy types wait on people or restrict pushes, so they would read as checks that never end.
 const CHECK_POLICY_TYPES = new Set([BUILD_POLICY_TYPE, STATUS_POLICY_TYPE]);
+// Policies that wait on people block the merge, so they show only while unmet. Policies that
+// restrict pushes stay out: they would read as checks that never end.
+const MINIMUM_REVIEWERS_POLICY_TYPE = "fa4e907d-c16b-4a4c-9dfa-4906e5d171dd";
+const REQUIRED_REVIEWERS_POLICY_TYPE = "fd2167ab-b0be-447a-8ec8-39368250530e";
+const COMMENT_POLICY_TYPE = "c6a1889d-b943-4856-b76f-9e46bb6b0df2";
+const WORK_ITEM_POLICY_TYPE = "40e92b44-2fe1-4dd6-b3d8-74a9c21d0c6e";
+const PEOPLE_POLICY_TYPES = new Set([
+  MINIMUM_REVIEWERS_POLICY_TYPE,
+  REQUIRED_REVIEWERS_POLICY_TYPE,
+  COMMENT_POLICY_TYPE,
+  WORK_ITEM_POLICY_TYPE,
+]);
 
 /** Azure reports `queued` for a build that will never start on its own, so name those apart. */
 function toPolicyCheckProgress(
@@ -436,14 +447,30 @@ function toPolicyCheckUrl(raw: RawPolicyEvaluation): string | null {
     : `${projectUrl}/_build/results?buildId=${buildId}`;
 }
 
+function toPeoplePolicyCheck(raw: RawPolicyEvaluation): PullRequestCheck | null {
+  const { configuration } = raw;
+  const typeId = configuration.type.id.toLowerCase();
+  if (configuration.isBlocking !== true || !PEOPLE_POLICY_TYPES.has(typeId)) return null;
+  const evaluation = raw.status.trim().toLowerCase();
+  if (evaluation === "approved" || evaluation === "notapplicable") return null;
+  const rejected = evaluation === "rejected" || evaluation === "broken";
+  return {
+    name:
+      trimmed(configuration.type.displayName) ??
+      trimmed(configuration.settings?.displayName) ??
+      "Policy",
+    status: rejected ? "failure" : "action-required",
+    description: rejected ? "Rejected on Azure DevOps." : "Waiting on Azure DevOps.",
+    url: null,
+    required: true,
+  };
+}
+
 function toPolicyCheck(raw: RawPolicyEvaluation, isDraft: boolean): PullRequestCheck | null {
   const { configuration, context } = raw;
-  if (
-    !CHECK_POLICY_TYPES.has(configuration.type.id.toLowerCase()) ||
-    configuration.isEnabled === false ||
-    configuration.isDeleted === true
-  ) {
-    return null;
+  if (configuration.isEnabled === false || configuration.isDeleted === true) return null;
+  if (!CHECK_POLICY_TYPES.has(configuration.type.id.toLowerCase())) {
+    return toPeoplePolicyCheck(raw);
   }
   // A build Azure holds back on a draft stays out, as nothing would ever finish it.
   if (isDraft && raw.status.trim().toLowerCase() === "queued" && context?.buildId == null) {

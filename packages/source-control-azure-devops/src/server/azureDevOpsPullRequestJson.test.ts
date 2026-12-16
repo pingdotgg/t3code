@@ -311,6 +311,27 @@ describe("decodePolicyChecksJson", () => {
     expect(decodeOne(evaluation(status, { buildId: 21959 }))?.status).toBe(expected);
   });
 
+  it("shows a blocking reviewer policy only while it is unmet", () => {
+    const reviewers = (status: string, configuration: Record<string, unknown> = {}) =>
+      evaluation(
+        status,
+        null,
+        {},
+        {
+          type: { id: "fd2167ab-b0be-447a-8ec8-39368250530e", displayName: "Required reviewers" },
+          ...configuration,
+        },
+      );
+    expect(decodeOne(reviewers("queued"))).toMatchObject({
+      name: "Required reviewers",
+      status: "action-required",
+      required: true,
+    });
+    expect(decodeOne(reviewers("rejected"))?.status).toBe("failure");
+    expect(decodeOne(reviewers("approved"))).toBeUndefined();
+    expect(decodeOne(reviewers("queued", { isBlocking: false }))).toBeUndefined();
+  });
+
   it("links a build to its results page, in the project the policy belongs to", () => {
     expect(decodeOne(evaluation("running", { buildId: 21959 }))).toEqual({
       name: "PR validation",
@@ -350,8 +371,12 @@ describe("decodePolicyChecksJson", () => {
 
   it.each([
     {
-      name: "a review gate, which waits on people",
-      configuration: { type: { id: "fa4e907d-c16b-4a4c-9dfa-4906e5d171dd" } },
+      name: "a merge strategy policy",
+      configuration: { type: { id: "fa4e907d-c16b-4a4c-9dfa-4916e5d171ab" } },
+    },
+    {
+      name: "a policy that restricts pushes",
+      configuration: { type: { id: "fd2167ab-0000-0000-0000-000000000000" } },
     },
   ])("leaves out $name but still counts the row for paging", ({ configuration }) => {
     const row = evaluation("queued", null, {}, configuration);
