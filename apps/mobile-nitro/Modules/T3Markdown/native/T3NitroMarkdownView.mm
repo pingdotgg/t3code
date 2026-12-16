@@ -1,5 +1,6 @@
 #import "T3NitroMarkdownView.h"
 
+#import "ENRMAccessibilityLabels.h"
 #import "ENRMBlockSlotRevealController.h"
 #import "ENRMBlockSlotSegmentView.h"
 #import "ENRMBlockquoteContainerView.h"
@@ -566,6 +567,18 @@ static NSString *T3DocumentCacheKey(NSString *markdown, NSString *linksJSON)
 // link then never reached textTapped:, and UIKit acted on the link by itself.
 static NSString *const T3TextTapRecognizerName = @"T3MarkdownTextTap";
 
+// Enriched Markdown builds VoiceOver row labels from this template, including tables in quotes.
+static ENRMAccessibilityLabels *T3MarkdownAccessibilityLabels()
+{
+  static ENRMAccessibilityLabels *labels;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    labels = [[ENRMAccessibilityLabels alloc] init];
+    labels.tableRow = @"{content}";
+  });
+  return labels;
+}
+
 static void T3BindTextTapRecognizer(EnrichedMarkdownInternalText *view, id target, SEL action)
 {
   for (UIGestureRecognizer *recognizer in view.textView.gestureRecognizers) {
@@ -803,6 +816,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     if (table.config != _config) {
       table.config = _config;
     }
+    table.accessibilityLabels = T3MarkdownAccessibilityLabels();
     table.dynamicProps = _dynamicBlockProps;
     table.onLinkPress = ^(NSString *url) { [weakSelf emitLinkPress:url]; };
     table.onImagePress = ^(NSString *url, NSString *altText) { [weakSelf emitImagePress:url]; };
@@ -821,6 +835,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     if (quote.config != _config) {
       quote.config = _config;
     }
+    quote.accessibilityLabels = T3MarkdownAccessibilityLabels();
     quote.dynamicProps = _dynamicBlockProps;
     quote.onLinkPress = ^(NSString *url) { [weakSelf emitLinkPress:url]; };
     quote.onImagePress = ^(NSString *url, NSString *altText) { [weakSelf emitImagePress:url]; };

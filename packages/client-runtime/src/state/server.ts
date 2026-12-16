@@ -1018,13 +1018,13 @@ function applyServerLifecycleEvent(
   }
 }
 
-export function resolveServerWelcomeState(
+function resolveServerWelcomeState(
   state: EnvironmentServerWelcomeState,
 ): ServerLifecycleWelcomePayload | null {
   return state.currentSession === state.welcomeSession ? state.welcome : null;
 }
 
-export const makeEnvironmentServerWelcomeState = Effect.fn("EnvironmentServerLifecycleState.make")(
+const makeEnvironmentServerWelcomeState = Effect.fn("EnvironmentServerLifecycleState.make")(
   function* () {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const initialSession = Option.getOrNull(yield* SubscriptionRef.get(supervisor.session));
@@ -2254,6 +2254,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
     }),
+    homeWidgetsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:home-widgets:live",
+      tag: WS_METHODS.homeWidgetsSubscribe,
+    }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
@@ -2610,6 +2614,18 @@ export function createServerEnvironmentAtoms<R, E>(
     setScheduledTaskEnabled: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:set-enabled",
       tag: WS_METHODS.scheduledTasksSetEnabled,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    applyHomeWidgetEdits: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:home-widget:apply-edits",
+      tag: WS_METHODS.homeWidgetsApplyEdits,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    deleteHomeWidget: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:home-widget:delete",
+      tag: WS_METHODS.homeWidgetsDelete,
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),

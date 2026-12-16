@@ -1449,10 +1449,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           Fiber.await(probe).pipe(
             Effect.map((exit) => ({ _tag: "ProbeCompleted" as const, exit })),
           ),
-          // A foreground probe alone tolerates a missed deadline. Stalled
-          // application work with a backup takes the normal request path,
-          // including its single deadline, without sending a second probe.
-          (isForegroundProbe(next) && !tryBackup && !silentSocket && (yield* canFailOver)
+          // A frame can cancel a handover while the probe is still pending.
+          // Watch for new work whenever no socket check is running, without
+          // starting a second probe or competing with a resume replacement.
+          (!silentSocket && !replacementDue && !replacement && (yield* canFailOver)
             ? Effect.raceFirst(takeSignal, requestUnanswered)
             : takeSignal
           ).pipe(Effect.map((signal) => ({ _tag: "Signal" as const, signal }))),

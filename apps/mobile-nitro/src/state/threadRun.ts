@@ -75,7 +75,7 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
     interruptibleRunId: threadRuntimeHasInterruptibleRun(runtime)
       ? (runtime?.activeRunId ?? null)
       : null,
-    canSteer: workflow?.canPromoteToSteer === true && !runStopRequested(projection, activeRunId),
+    canSteer: canSteerRun(projection, workflow, activeRunId),
     canResume: canResumeThread(
       projection,
       deriveResumableRunId(projection, runtime),
@@ -83,6 +83,27 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
     ),
     queuedCount,
   };
+}
+
+function canSteerRun(
+  projection: Parameters<typeof runStopRequested>[0],
+  workflow: { readonly canPromoteToSteer: boolean } | null | undefined,
+  activeRunId: RunId | null,
+) {
+  return workflow?.canPromoteToSteer === true && !runStopRequested(projection, activeRunId);
+}
+
+/** `useThreadRunControls().canSteer` outside React, for sends that bypass the composer. */
+export function readThreadCanSteer(ref: ThreadRef): boolean {
+  const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
+  if (thread === null) return false;
+  const runtime = deriveThreadRuntime(thread.projection);
+  const activeRunId = threadRuntimeIsActive(runtime) ? (runtime?.activeRunId ?? null) : null;
+  return canSteerRun(
+    thread.projection,
+    appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(ref)),
+    activeRunId,
+  );
 }
 
 /** Arms the iOS Live Activity for work just started on `ref`, titled from its shell and project. */

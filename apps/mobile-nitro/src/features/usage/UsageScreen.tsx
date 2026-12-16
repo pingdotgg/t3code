@@ -23,10 +23,10 @@ import {
   type MergedUsage,
 } from "@t3tools/shared/usageMerge";
 import { msg, part, plural, type Msg } from "gt-i18n";
-import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
 import { useNavigation } from "nitro-ui-navigation";
-import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
@@ -87,7 +87,6 @@ function useIsFocused(): boolean {
 export function UsageScreen() {
   const theme = useTheme();
   const m = useMessages();
-  const viewOptions = VIEW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
   const windowOptions = WINDOW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
   const insets = useSafeArea("left", "right", "bottom");
   const [view, setView] = useState<UsageView>("limits");
@@ -102,13 +101,14 @@ export function UsageScreen() {
   const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
     () => new Set(),
   );
+  const showingLimits = view === "limits";
   const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
     window,
     selectedEnvironmentIds,
     hiddenProviders,
+    !showingLimits,
   );
   const isFocused = useIsFocused();
-  const showingLimits = view === "limits";
   const limits = useRefreshLimits(selectedEnvironmentIds, isFocused && showingLimits);
   const sourceMessages = usageSourceMessages(
     selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
@@ -228,17 +228,36 @@ export function UsageScreen() {
       </Text>,
     );
 
-  add("view", <SegmentedControl options={viewOptions} selected={view} onSelect={setView} />);
-
-  if (showingLimits) {
-    add(
-      "limits",
+  const viewBlock = useMemo(
+    () => (
+      <SegmentedControl
+        options={VIEW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }))}
+        selected={view}
+        onSelect={setView}
+      />
+    ),
+    [m, view],
+  );
+  const failedLabelsKey = limits.failedLabels.join("\0");
+  const stableFailedLabels = useMemo(
+    () => (failedLabelsKey === "" ? [] : failedLabelsKey.split("\0")),
+    [failedLabelsKey],
+  );
+  const limitsBlock = useMemo(
+    () => (
       <UsageLimitsSection
         now={limits.now}
-        failedLabels={limits.failedLabels}
+        failedLabels={stableFailedLabels}
         selectedEnvironmentIds={selectedEnvironmentIds}
-      />,
-    );
+      />
+    ),
+    [limits.now, stableFailedLabels, selectedEnvironmentIds],
+  );
+
+  add("view", viewBlock);
+
+  if (showingLimits) {
+    add("limits", limitsBlock);
   } else {
     add(
       "window",
@@ -344,9 +363,21 @@ export function UsageScreen() {
     }
   }
 
-  const [rows] = useState(() => createListDataSource<Blocks>());
-  // The native List owns its rows outside React.
+  const [rows] = useState(
+    () =>
+      new ListDataSource<Blocks>({
+        isContentEqualByType: { block: (left, right) => left.data.node === right.data.node },
+      }),
+  );
+  // The native List owns its rows outside React; skip republishing when keys and nodes are unchanged.
   useEffect(() => {
+    const changed =
+      rows.itemCount !== blocks.length ||
+      blocks.some((block, index) => {
+        const previous = rows.getItem(index);
+        return previous.key !== block.key || previous.data.node !== block.node;
+      });
+    if (!changed) return;
     rows.replaceData(
       blocks.map((block) => ({ type: "block", key: block.key, data: { node: block.node } })),
     );
