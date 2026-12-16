@@ -41,29 +41,41 @@ import * as UsageLimitSources from "./UsageLimitSources.ts";
 
 const encodeConfigEvent = Schema.encodeSync(ServerConfigStreamEvent);
 
-const layerBackgroundPolicy = Layer.succeed(
-  BackgroundPolicy.BackgroundPolicy,
-  BackgroundPolicy.BackgroundPolicy.of({
-    reportClientActivity: () => Effect.void,
-    removeRpcClient: () => Effect.void,
-    snapshot: Effect.die("unused background policy snapshot"),
-    shouldRunScopeWork: () => Effect.succeed(false),
-    shouldRunOpportunisticWork: Effect.succeed(false),
-    shouldRunHostWork: Effect.succeed(false),
-  }),
-);
+const TEST_EPOCH = DateTime.makeUnsafe("1970-01-01T00:00:00.000Z");
 
-const layerBackgroundPolicyAlwaysRun = Layer.succeed(
-  BackgroundPolicy.BackgroundPolicy,
-  BackgroundPolicy.BackgroundPolicy.of({
-    reportClientActivity: () => Effect.void,
-    removeRpcClient: () => Effect.void,
-    snapshot: Effect.die("unused background policy snapshot"),
-    shouldRunScopeWork: () => Effect.succeed(true),
-    shouldRunOpportunisticWork: Effect.succeed(true),
-    shouldRunHostWork: Effect.succeed(true),
-  }),
-);
+const makeBackgroundPolicyLayer = (allowRun: boolean) =>
+  Layer.succeed(
+    BackgroundPolicy.BackgroundPolicy,
+    BackgroundPolicy.BackgroundPolicy.of({
+      reportClientActivity: () => Effect.void,
+      removeRpcClient: () => Effect.void,
+      snapshot: Effect.succeed({
+        hostPower: {
+          source: "unknown",
+          idle: "unknown",
+          idleSeconds: null,
+          locked: "unknown",
+          suspended: false,
+          onBattery: "unknown",
+          lowPowerMode: "unknown",
+          thermalState: "unknown",
+          stale: true,
+          updatedAt: TEST_EPOCH,
+        },
+        leases: [],
+        activeForegroundLeaseCount: 0,
+        activeScopeKeys: [],
+        shouldRunOpportunisticWork: allowRun,
+        updatedAt: TEST_EPOCH,
+      }),
+      shouldRunScopeWork: () => Effect.succeed(allowRun),
+      shouldRunOpportunisticWork: Effect.succeed(allowRun),
+      shouldRunHostWork: Effect.succeed(allowRun),
+    }),
+  );
+
+const layerBackgroundPolicy = makeBackgroundPolicyLayer(false);
+const layerBackgroundPolicyAlwaysRun = makeBackgroundPolicyLayer(true);
 
 const layerSettingsOverrides = (
   overrides: Partial<ServerSettings.ServerSettingsService["Service"]>,

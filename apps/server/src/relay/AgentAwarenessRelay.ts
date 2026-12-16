@@ -56,6 +56,7 @@ import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import {
+  AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
   isAgentActivityPublishingEnabledValue,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
@@ -232,7 +233,6 @@ function waitIdentity(
   return agentAwarenessPublishIdentity({ ...state, projectTitle: "" }, subagentRequest);
 }
 
-const AGENT_ACTIVITY_PENDING_REMOVALS_SECRET = "cloud-agent-activity-pending-removals";
 const PendingRemovalsJson = Schema.fromJsonString(Schema.Array(ThreadId));
 const decodePendingRemovals = Schema.decodeUnknownOption(PendingRemovalsJson);
 const encodePendingRemovals = Schema.encodeEffect(PendingRemovalsJson);

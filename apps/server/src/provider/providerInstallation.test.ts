@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -18,12 +19,15 @@ import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Stream from "effect/Stream";
+import * as HttpClient from "effect/http/HttpClient";
 
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import * as ClaudeInstallation from "./ClaudeInstallation.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
+import * as ModelManifest from "./ModelManifest.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ProviderInstallation from "./providerInstallation.ts";
@@ -118,6 +122,16 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
       }),
     ),
   ).pipe(Layer.provide(baseSettings));
+  const installationInfra = Layer.mergeAll(
+    ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-install-route-test-" }),
+    ModelManifest.layerTest,
+    Layer.succeed(HostProcess.Environment, {}),
+    Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make(() => Effect.die("Installation routing tests must not make HTTP requests.")),
+    ),
+    NodeCrypto.layer,
+  );
   const dependencies = Layer.mergeAll(
     layerSettings,
     Layer.succeed(
@@ -204,111 +218,114 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
           Stream.succeed({ ...state, driver: ProviderDriverKind.make(vendorDriver) }),
       }),
     ),
-    Layer.succeed(
+    Layer.effect(
       CodexInstallation.CodexInstallation,
-      CodexInstallation.CodexInstallation.of({
-        managedDirectory: "/unused-managed-codex",
-        resolve: (source, binaryPath, environment) =>
-          source === "managed" || input.missingLocalRuntime
-            ? Effect.fail(
-                new CodexInstallation.CodexInstallationError({
-                  operation: "resolve",
-                  detail: source === "managed" ? "No managed runtime" : "Local runtime not found",
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const base = yield* CodexInstallation.makeCodexInstallation({ baseDir: config.baseDir });
+        return CodexInstallation.CodexInstallation.of({
+          ...base,
+          managedDirectory: "/unused-managed-codex",
+          resolve: (source, binaryPath, environment) =>
+            source === "managed" || input.missingLocalRuntime
+              ? Effect.fail(
+                  new CodexInstallation.CodexInstallationError({
+                    operation: "resolve",
+                    detail: source === "managed" ? "No managed runtime" : "Local runtime not found",
+                  }),
+                )
+              : Effect.succeed({
+                  source: "local" as const,
+                  version: "0.169.0",
+                  executablePath:
+                    binaryPath === "instance-codex"
+                      ? `${environment?.PATH}/instance-codex`
+                      : (binaryPath ?? "/custom/codex"),
+                  managedVersionDirectory: null,
                 }),
-              )
-            : Effect.succeed({
-                source: "local" as const,
-                version: "0.169.0",
-                executablePath:
-                  binaryPath === "instance-codex"
-                    ? `${environment?.PATH}/instance-codex`
-                    : (binaryPath ?? "/custom/codex"),
-                managedVersionDirectory: null,
-              }),
-        acquire: () => Effect.die("unused"),
-        compatibility: () => Effect.undefined,
-        startManaged: Effect.sync(() => {
-          calls.push("codex-start");
-          return { ...state, driver: ProviderDriverKind.make("codex") };
-        }),
-        start: Effect.sync(() => {
-          calls.push("codex-start");
-          return { ...state, driver: ProviderDriverKind.make("codex") };
-        }),
-        cancel: () =>
-          Effect.sync(() => {
-            calls.push("codex-cancel");
+          compatibility: () => Effect.undefined,
+          startManaged: Effect.sync(() => {
+            calls.push("codex-start");
             return { ...state, driver: ProviderDriverKind.make("codex") };
           }),
-        state: Effect.succeed({
-          ...state,
-          driver: ProviderDriverKind.make("codex"),
-          source: "managed",
-          phase: "downloading",
-          operationId: "managed-install",
-          downloadedBytes: 16,
-          totalBytes: 32,
-        }),
-        changes: Stream.succeed({
-          ...state,
-          driver: ProviderDriverKind.make("codex"),
-          source: "local",
-          installedVersion: "0.169.0",
-          executablePath: "/path/codex",
-        }),
-        checkForUpdate: Effect.void,
-        remove: (paths) =>
-          Effect.sync(() => {
-            protectedPaths = paths ?? [];
-            calls.push("codex-remove");
+          start: Effect.sync(() => {
+            calls.push("codex-start");
+            return { ...state, driver: ProviderDriverKind.make("codex") };
           }),
+          cancel: () =>
+            Effect.sync(() => {
+              calls.push("codex-cancel");
+              return { ...state, driver: ProviderDriverKind.make("codex") };
+            }),
+          state: Effect.succeed({
+            ...state,
+            driver: ProviderDriverKind.make("codex"),
+            source: "managed",
+            phase: "downloading",
+            operationId: "managed-install",
+            downloadedBytes: 16,
+            totalBytes: 32,
+          }),
+          changes: Stream.succeed({
+            ...state,
+            driver: ProviderDriverKind.make("codex"),
+            source: "local",
+            installedVersion: "0.169.0",
+            executablePath: "/path/codex",
+          }),
+          checkForUpdate: Effect.void,
+          remove: (paths) =>
+            Effect.sync(() => {
+              protectedPaths = paths ?? [];
+              calls.push("codex-remove");
+            }),
+        });
       }),
-    ),
-    Layer.succeed(
+    ).pipe(Layer.provide(installationInfra)),
+    Layer.effect(
       AntigravityInstallation.AntigravityInstallation,
-      AntigravityInstallation.AntigravityInstallation.of({
-        managedDirectory: "/unused-managed-runtime",
-        supported: true,
-        resolve: () => Effect.die("unused"),
-        acquire: () => Effect.die("unused"),
-        compatibility: () => Effect.undefined,
-        latestVersion: Effect.succeed(null),
-        latestVersionChanges: Stream.succeed(null),
-        checkForUpdate: Effect.void,
-        fetchChannelVersion: Effect.succeed(null),
-        invalidateUpdateCheck: Effect.void,
-        start: Effect.sync(() => {
-          calls.push("start");
-          return { ...state, operationId: "install-1", phase: "downloading" as const };
-        }),
-        cancel: () =>
-          Effect.sync(() => {
-            calls.push("cancel");
-            return state;
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const base = yield* AntigravityInstallation.makeAntigravityInstallation({
+          baseDir: config.baseDir,
+          updateChecksEnabled: Effect.succeed(false),
+        });
+        return AntigravityInstallation.AntigravityInstallation.of({
+          ...base,
+          supported: true,
+          start: Effect.sync(() => {
+            calls.push("start");
+            return { ...state, operationId: "install-1", phase: "downloading" as const };
           }),
-        state: Effect.succeed({ ...state, canRemove: input.managedRuntime ?? false }),
-        resolveCompatiblePath: () =>
-          Effect.succeed(
-            input.agyOnPath
-              ? {
-                  executablePath: "/usr/local/bin/agy",
-                  source: "path" as const,
-                  version: "1.0.0",
-                  managedVersionDirectory: null,
-                }
-              : null,
+          cancel: () =>
+            Effect.sync(() => {
+              calls.push("cancel");
+              return state;
+            }),
+          state: Effect.succeed({ ...state, canRemove: input.managedRuntime ?? false }),
+          resolveCompatiblePath: () =>
+            Effect.succeed(
+              input.agyOnPath
+                ? {
+                    executablePath: "/usr/local/bin/agy",
+                    source: "path" as const,
+                    version: "1.0.0",
+                    managedVersionDirectory: null,
+                  }
+                : null,
+            ),
+          // Ends after its last state is handled, so `observed` marks the end of the service's watch.
+          changes: Stream.fromIterable(input.installStates ?? [state]).pipe(
+            Stream.ensuring(Deferred.succeed(observed, undefined)),
           ),
-        // Ends after its last state is handled, so `observed` marks the end of the service's watch.
-        changes: Stream.fromIterable(input.installStates ?? [state]).pipe(
-          Stream.ensuring(Deferred.succeed(observed, undefined)),
-        ),
-        remove: (paths) =>
-          Effect.sync(() => {
-            protectedPaths = paths ?? [];
-            calls.push("remove");
-          }),
+          remove: (paths) =>
+            Effect.sync(() => {
+              protectedPaths = paths ?? [];
+              calls.push("remove");
+            }),
+        });
       }),
-    ),
+    ).pipe(Layer.provide(installationInfra)),
   );
   const context = yield* Layer.build(ProviderInstallation.layer.pipe(Layer.provide(dependencies)));
   const router = yield* Effect.service(ProviderInstallation.ProviderInstallation).pipe(

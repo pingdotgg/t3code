@@ -411,7 +411,8 @@ it.effect("serves a tab's download only to an authorized session", () =>
       resolveHandoff: () => Effect.succeed(false),
       listBackends: () => Effect.succeed({ backends: [], defaultBackendId: null }),
       probeChromiumCdp: () => Effect.succeed({ ok: false, error: "unused" }),
-      attachViewer: () => Effect.die("unused"),
+      attachViewer: () =>
+        Effect.fail(new ServerBrowser.ServerBrowserLaunchError({ cause: "unused" })),
     });
     const { auth, handler } = yield* makeWebHandler(browser);
     const serve = (scopes: ReadonlyArray<AuthEnvironmentScope>, url: string) =>
@@ -460,7 +461,8 @@ it.effect("passes uploaded files to the page's open picker and needs operate sco
       resolveHandoff: () => Effect.succeed(false),
       listBackends: () => Effect.succeed({ backends: [], defaultBackendId: null }),
       probeChromiumCdp: () => Effect.succeed({ ok: false, error: "unused" }),
-      attachViewer: () => Effect.die("unused"),
+      attachViewer: () =>
+        Effect.fail(new ServerBrowser.ServerBrowserLaunchError({ cause: "unused" })),
     });
     const { auth, handler } = yield* makeWebHandler(browser);
     const upload = (

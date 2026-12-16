@@ -13,6 +13,7 @@ import * as GitManager from "./GitManager.ts";
 import * as GitWorkflowService from "./GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
 
 const unexpectedGitManager = (method: string) => () =>
   Effect.die(new Error(`Unexpected call to GitManager.${method}`));
@@ -67,18 +68,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
         Effect.provide(
           GitWorkflowService.layer.pipe(
             Layer.provide(
-              Layer.succeed(
+              Layer.effect(
                 VcsDriverRegistry.VcsDriverRegistry,
-                VcsDriverRegistry.VcsDriverRegistry.of({
-                  detect: () =>
-                    Effect.sync(() => {
-                      detections += 1;
-                      return null;
-                    }),
-                  get: () => Effect.die(new Error("Unexpected call to VcsDriverRegistry.get")),
-                  resolve: () =>
-                    Effect.die(new Error("Unexpected call to VcsDriverRegistry.resolve")),
-                }),
+                Effect.map(VcsDriverRegistry.VcsDriverRegistry, (real) =>
+                  VcsDriverRegistry.VcsDriverRegistry.of({
+                    ...real,
+                    detect: () =>
+                      Effect.sync(() => {
+                        detections += 1;
+                        return null;
+                      }),
+                  }),
+                ),
+              ).pipe(
+                Layer.provide(VcsDriverRegistry.layer),
+                Layer.provide(VcsProjectConfig.layer),
+                Layer.provide(VcsProcess.layer),
+                Layer.provide(
+                  ServerConfig.layerTest(process.cwd(), { prefix: "t3-status-missing-" }),
+                ),
               ),
             ),
             Layer.provide(layerUnusedGitManager),

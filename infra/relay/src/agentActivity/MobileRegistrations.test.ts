@@ -15,20 +15,14 @@ import * as AgentActivityRows from "./AgentActivityRows.ts";
 import * as DeliveryAttempts from "./DeliveryAttempts.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as LiveActivities from "./LiveActivities.ts";
+import * as RelayDb from "../db.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as AgentActivityPublisher from "./AgentActivityPublisher.ts";
+import * as WebCrypto from "../WebCrypto.ts";
+import * as FcmAssertionSigner from "./FcmAssertionSigner.ts";
+import * as FcmClient from "./FcmClient.ts";
 import * as FcmDeliveries from "./FcmDeliveries.ts";
-
-const layerPublisher = AgentActivityPublisher.layer.pipe(
-  Layer.provide(
-    Layer.succeed(FcmDeliveries.FcmDeliveries, {
-      wake: () => Effect.die("unexpected private wake"),
-      replayForDevice: () => Effect.die("unexpected Android replay"),
-      enqueue: () => Effect.succeed(null),
-      process: () => Effect.void,
-    }),
-  ),
-);
+import * as FcmDeliveryQueueSender from "./FcmDeliveryQueueSender.ts";
 import * as ApnsDeliveries from "./ApnsDeliveries.ts";
 import * as ApnsClient from "./ApnsClient.ts";
 import * as ApnsProviderTokens from "./ApnsProviderTokens.ts";
@@ -164,6 +158,44 @@ function layerRegistrationReplay(input: {
   readonly liveActivities: LiveActivities.LiveActivities["Service"];
   readonly queuedJobs: Array<SignedApnsDeliveryJob>;
 }) {
+  const dependencies = Layer.mergeAll(
+    Layer.succeed(Devices.Devices, input.devices),
+    Layer.succeed(AgentActivityRows.AgentActivityRows, makeAgentActivityRows()),
+    Layer.succeed(EnvironmentLinks.EnvironmentLinks, makeEnvironmentLinks()),
+    Layer.succeed(LiveActivities.LiveActivities, input.liveActivities),
+    Layer.succeed(DeliveryAttempts.DeliveryAttempts, makeDeliveryAttempts()),
+    RelayConfiguration.layer(config),
+    Layer.succeed(ApnsDeliveryQueue.ApnsDeliveryQueueSender, {
+      send: (body) =>
+        Effect.sync(() => {
+          input.queuedJobs.push(body);
+        }),
+    }),
+    Layer.succeed(FcmDeliveryQueueSender.FcmDeliveryQueueSender, {
+      send: () => Effect.void,
+    }),
+    Layer.succeed(RelayDb.RelayDb, {} as RelayDb.RelayDb["Service"]),
+  ).pipe(Layer.provideMerge(FetchHttpClient.layer));
+
+  const layerPublisher = AgentActivityPublisher.layer.pipe(
+    Layer.provide(
+      FcmDeliveries.layer.pipe(
+        Layer.provide(
+          FcmClient.layer.pipe(
+            Layer.provide(
+              FcmAssertionSigner.layer.pipe(
+                Layer.provide(
+                  Layer.succeed(WebCrypto.WebCrypto, { subtle: globalThis.crypto.subtle }),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Layer.provide(dependencies),
+      ),
+    ),
+  );
+
   return MobileRegistrations.layer.pipe(
     Layer.provide(layerPublisher),
     Layer.provide(
@@ -173,23 +205,7 @@ function layerRegistrationReplay(input: {
     ),
     Layer.provide(ApnsDeliveryQueue.layer.pipe(Layer.provide(NodeCryptoLayer.layer))),
     Layer.provide(NodeCryptoLayer.layerMac),
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.succeed(Devices.Devices, input.devices),
-        Layer.succeed(AgentActivityRows.AgentActivityRows, makeAgentActivityRows()),
-        Layer.succeed(EnvironmentLinks.EnvironmentLinks, makeEnvironmentLinks()),
-        Layer.succeed(LiveActivities.LiveActivities, input.liveActivities),
-        Layer.succeed(DeliveryAttempts.DeliveryAttempts, makeDeliveryAttempts()),
-        RelayConfiguration.layer(config),
-        Layer.succeed(ApnsDeliveryQueue.ApnsDeliveryQueueSender, {
-          send: (body) =>
-            Effect.sync(() => {
-              input.queuedJobs.push(body);
-            }),
-        }),
-      ),
-    ),
-    Layer.provide(FetchHttpClient.layer),
+    Layer.provide(dependencies),
   );
 }
 

@@ -574,11 +574,7 @@ it.effect(
             sessionsForThread: () => Effect.succeed([]),
             closeRetired: () => Effect.void,
           } as unknown as DeviceService.DeviceService["Service"]),
-          Layer.succeed(PortScanner.PortDiscovery, {
-            scan: () => Effect.succeed([]),
-            trackAgent: () => () => undefined,
-            stopThreadServers: () => Effect.void,
-          } as unknown as PortScanner.PortDiscovery["Service"]),
+          PortScanner.layerTest,
           Layer.succeed(TerminalManager.TerminalManager, {
             closeOnSettle: () => Effect.void,
             hasActiveSubprocess: () => Effect.succeed(false),

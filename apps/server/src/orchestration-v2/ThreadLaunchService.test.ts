@@ -3,6 +3,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import {
   CommandId,
   MessageId,
@@ -28,9 +30,15 @@ import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
+import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
+import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -40,6 +48,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import {
   approveLayoutCommands,
   layerTaskFoldersWithGit,
@@ -48,11 +57,21 @@ import {
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EventSink from "./EventSink.ts";
+import * as EventStore from "./EventStore.ts";
+import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import * as ThreadViewers from "./ThreadViewers.ts";
+import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+
+const baseTestTextGeneration = TextGenerationOperations.fromRunner("Test", () =>
+  Effect.die("unused"),
+);
 
 const projectId = ProjectId.make("project:launch-test");
 const modelSelection = {
@@ -147,6 +166,70 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
   const layerThreadManagement = Layer.fresh(ThreadManagement.layer).pipe(
     Layer.provide(Layer.mergeAll(layerOrchestrator, layerServerSettings, layerReceipts)),
   );
+  const layerWorkspacePaths = WorkspacePaths.layer.pipe(
+    Layer.provideMerge(T3ProjectFileLoader.layer),
+    Layer.provideMerge(layerServerSettings),
+    Layer.provideMerge(layerConfig),
+    Layer.provideMerge(layerNode),
+  );
+  const layerProjectSupport = Layer.mergeAll(
+    EventStore.layer,
+    ProjectStore.layer,
+    TurnItemPositionStore.layer,
+    layerReceipts,
+    layerOutbox,
+    layerProjections,
+    ThreadViewers.layer,
+    RepositoryIdentityResolver.layer,
+    ProjectFaviconResolver.layer,
+    IdAllocator.layer,
+  ).pipe(
+    Layer.provideMerge(layerWorkspacePaths),
+    Layer.provideMerge(layerDb),
+    Layer.provideMerge(layerNode),
+  );
+  const layerProjectEventSink = EventSink.layerFromStores.pipe(
+    Layer.provideMerge(layerProjectSupport),
+  );
+  const layerRealProjects = ProjectService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerProjectEventSink,
+        ProjectEnrichmentService.layer.pipe(Layer.provide(layerProjectEventSink)),
+        LegacyV1ThreadImporter.layer.pipe(Layer.provide(layerProjectEventSink)),
+        layerConfig,
+        layerServerSettings,
+      ),
+    ),
+  );
+  const layerProjects = Layer.effect(
+    ProjectService.ProjectService,
+    Effect.map(ProjectService.ProjectService, (real) =>
+      ProjectService.ProjectService.of({
+        ...real,
+        getById: (id) => Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
+        getByWorkspaceRoot: () => Effect.succeedSome(project),
+      }),
+    ),
+  ).pipe(Layer.provide(layerRealProjects));
+  const layerSourceControlRepos = SourceControlRepositoryService.layer.pipe(
+    Layer.provide(
+      Layer.effect(
+        SourceControlProviderRegistry.SourceControlProviderRegistry,
+        SourceControlProviderRegistry.makeWithProviders([]),
+      ).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            layerVcsDriverRegistry,
+            TestSourceControlHost.layer(),
+            layerConfig,
+            layerNode,
+          ),
+        ),
+      ),
+    ),
+    Layer.provide(Layer.mergeAll(layerGit, layerConfig, layerNode)),
+  );
   const layerWorktreeSetup = WorktreeSetupTracker.layer;
   const layerExternal = Layer.mergeAll(
     layerWorktreeSetup,
@@ -154,66 +237,43 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
     layerGitWorkflow,
     layerCheckpointStore,
     layerTerminalManager,
-    layerServerSettings,
     ProviderRegistry.layerEmpty,
-    Layer.succeed(ProjectCloneTracker.ProjectCloneTracker, {
-      start: () => Effect.die("unused"),
-      cancel: () => Effect.succeed(false),
-      retry: () => Effect.succeed(false),
-      discard: () => Effect.void,
-      get: () => Effect.succeed(null),
-      stream: Stream.empty,
-    }),
-    Layer.succeed(ProjectService.ProjectService, {
-      create: () => Effect.die("unused"),
-      bootstrap: () => Effect.die("unused"),
-      update: () => Effect.die("unused"),
-      finishClone: () => Effect.die("unused"),
-      delete: () => Effect.die("unused"),
-      listPage: () => Effect.die("unused"),
-      getById: (id) => Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
-      getByWorkspaceRoot: () => Effect.succeedSome(project),
-      workspaceScanDirectory: () => Effect.die("unused"),
-      inspectFolders: () => Effect.die("unused"),
-      importFolders: () => Effect.die("unused"),
-      snapshot: Effect.die("unused"),
-      getShell: () => Effect.die("unused"),
-      listShells: () => Effect.die("unused"),
-      topologyRevision: Effect.succeed(0),
-    }),
+    ProjectCloneTracker.layer.pipe(Layer.provide(layerSourceControlRepos)),
+    layerProjects,
     Layer.succeed(ProjectSetupScriptRunner.ProjectSetupScriptRunner, {
       runForThread: (input) => {
         setupCalls.push(input);
         return options.runSetup?.(input) ?? Effect.succeed({ status: "no-script" as const });
       },
     }),
-    Layer.succeed(TextGeneration.TextGeneration, {
-      generateTranscriptionPostProcessing: () => Effect.die("unused"),
-      generateCommitMessage: () => Effect.die("unused"),
-      generatePrContent: () => Effect.die("unused"),
-      generateReviewGuide: () => Effect.die("unused"),
-      generateWorkItemDraft: () => Effect.die("unused"),
-      generatePredictedMessage: () => Effect.die("unused"),
-      generateThreadTitle: () => Effect.succeed({ title: "Generated title" }),
-      generateBranchName:
-        options.generateBranchName ?? (() => Effect.succeed({ branch: "generated-branch" })),
-    }),
+    Layer.succeed(
+      TextGeneration.TextGeneration,
+      TextGeneration.TextGeneration.of({
+        ...baseTestTextGeneration,
+        generateThreadTitle: () => Effect.succeed({ title: "Generated title" }),
+        generateBranchName:
+          options.generateBranchName ?? (() => Effect.succeed({ branch: "generated-branch" })),
+      }),
+    ),
     options.taskFolders ??
       layerTaskFoldersWithGit({
         workspaceRoot: options.workspaceRoot,
         trackedFolders: [],
         thread: null,
       }).pipe(Layer.provide(layerGit), Layer.orDie),
-    Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
-      scratchRoot: Effect.succeedNone,
-      settledScratchRoot: Effect.succeedNone,
-      ensureScratchProject: Effect.die("unused"),
-      isScratchProject: () => Effect.succeed(false),
-      folderForThread: () => Effect.succeedNone,
-      namedProjectsRoot: "/projects",
-      createNamedProject: () => Effect.die("unused"),
-    }),
-  );
+    ManagedProjectFolders.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerConfig,
+          layerProjects,
+          layerWorkspacePaths,
+          layerGit,
+          layerGitWorkflow,
+          layerNode,
+        ),
+      ),
+    ),
+  ).pipe(Layer.provideMerge(layerServerSettings));
   const layerLaunch = ThreadLaunch.layer.pipe(
     Layer.provide(
       Layer.mergeAll(

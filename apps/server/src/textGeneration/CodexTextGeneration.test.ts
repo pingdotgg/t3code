@@ -28,6 +28,11 @@ import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
 
 import * as ServerConfig from "../config.ts";
 import { makeProcessProbe, processProbeSource } from "../testUtils/processProbe.ts";
@@ -474,6 +479,10 @@ const makeStaticSnapshot = (snapshot: ServerProvider): ManagedServerProvider => 
   applyUsageLimits: () => Effect.void,
 });
 
+const baseTestTextGeneration = TextGenerationOperations.fromRunner("Test", () =>
+  Effect.die("unused"),
+);
+
 const makeUnusedOrchestrationAdapter = (
   instanceId: ProviderInstanceId,
   driver: ProviderDriverKind,
@@ -481,8 +490,8 @@ const makeUnusedOrchestrationAdapter = (
   ProviderAdapter.ProviderAdapter.of({
     instanceId,
     driver,
-    getCapabilities: () => Effect.die("unused"),
-    planSelectionTransition: () => Effect.die("unused"),
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+    planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: () => Effect.die("unused"),
   });
 
@@ -499,16 +508,22 @@ const layerProviderInstanceRegistry = (instances: ReadonlyArray<ProviderInstance
     ),
   ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty));
 
-const layerUnusedSourceControlRegistry = Layer.succeed(
+const layerUnusedSourceControlRegistry = Layer.effect(
   SourceControlProviderRegistry.SourceControlProviderRegistry,
-  SourceControlProviderRegistry.SourceControlProviderRegistry.of({
-    resolveLink: () => Effect.die("unused"),
-    resolveRepositoryContext: () => Effect.die("unused"),
-    get: () => Effect.die("unused"),
-    resolveHandle: () => Effect.die("unused"),
-    resolve: () => Effect.die("unused"),
-    discover: Effect.succeed([]),
-  }),
+  SourceControlProviderRegistry.makeWithProviders([]),
+).pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      VcsDriverRegistry.layer.pipe(
+        Layer.provide(VcsProcess.layer),
+        Layer.provide(VcsProjectConfig.layer),
+      ),
+      TestSourceControlHost.layer(),
+    ),
+  ),
+  Layer.provide(ServerSettings.layerTest()),
+  Layer.provide(layerCodexTextGenerationTest),
+  Layer.provide(NodeCrypto.layerSecureRandom),
 );
 
 const PREFLIGHT_PRIMARY_STATES = [
@@ -596,17 +611,12 @@ it.effect.each(
         snapshot: makeStaticSnapshot(snapshot),
         orchestrationAdapter: makeUnusedOrchestrationAdapter(instanceId, driver),
         textGeneration: TextGeneration.TextGeneration.of({
-          generateWorkItemDraft: () => Effect.die("unused"),
+          ...baseTestTextGeneration,
           generatePredictedMessage: (input) =>
             Effect.sync(() => {
               calls.push(input.modelSelection);
               return { text: "Generated prediction" };
             }),
-          generateCommitMessage: () => Effect.die("unused"),
-          generatePrContent: () => Effect.die("unused"),
-          generateBranchName: () => Effect.die("unused"),
-          generateReviewGuide: () => Effect.die("unused"),
-          generateTranscriptionPostProcessing: () => Effect.die("unused"),
           generateThreadTitle: (input) =>
             Effect.sync(() => {
               calls.push(input.modelSelection);
@@ -722,13 +732,7 @@ it.effect.each(["openrouter", "opencode"] as const)(
         orchestrationAdapter: makeUnusedOrchestrationAdapter(claude, driver),
         investigatesCheckout: true,
         textGeneration: TextGeneration.TextGeneration.of({
-          generateCommitMessage: () => Effect.die("unused"),
-          generatePrContent: () => Effect.die("unused"),
-          generateBranchName: () => Effect.die("unused"),
-          generateThreadTitle: () => Effect.die("unused"),
-          generateTranscriptionPostProcessing: () => Effect.die("unused"),
-          generateWorkItemDraft: () => Effect.die("unused"),
-          generatePredictedMessage: () => Effect.die("unused"),
+          ...baseTestTextGeneration,
           generateReviewGuide: (input) =>
             Effect.sync(() => {
               calls.push(input.modelSelection);

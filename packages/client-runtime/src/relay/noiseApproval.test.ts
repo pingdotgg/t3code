@@ -1,10 +1,49 @@
 import { expect, it } from "@effect/vitest";
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
+import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Socket from "effect/socket/Socket";
+import { layerSigner, type DpopProofKey } from "./dpopProof.ts";
 import { ManagedRelayDpopSigner } from "./managedRelay.ts";
 import { openNoiseRpc, readNoisePin, verifyNoiseApproval } from "./noiseApproval.ts";
+
+const unusedDpopSignerLayer = layerSigner({
+  keyStore: "indexed-db",
+  loadOrCreateKey: Effect.die("Unexpected device key access"),
+}).pipe(Layer.provide(Digest.layerWebCrypto), Layer.provide(SecureRandom.layerWebCrypto));
+
+const testProofKey: DpopProofKey = {
+  publicJwk: {
+    kty: "EC",
+    crv: "P-256",
+    x: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    y: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  },
+  sign: () => Effect.succeed(new Uint8Array(64)),
+};
+
+const deviceProofSignerLayer = Layer.effect(
+  ManagedRelayDpopSigner,
+  Effect.map(ManagedRelayDpopSigner, (real) =>
+    ManagedRelayDpopSigner.of({
+      ...real,
+      thumbprint: Effect.die("Unexpected pending code"),
+      createProof: () => Effect.succeed("device-proof"),
+    }),
+  ),
+).pipe(
+  Layer.provide(
+    layerSigner({
+      keyStore: "indexed-db",
+      loadOrCreateKey: Effect.succeed(testProofKey),
+    }),
+  ),
+  Layer.provide(Digest.layerWebCrypto),
+  Layer.provide(SecureRandom.layerWebCrypto),
+);
 
 const key = new Uint8Array(32).fill(3);
 const pinText = Base64Url.encode(key);
@@ -65,10 +104,7 @@ it.effect(
             opened.push(url);
             return socket;
           }),
-          Effect.provideService(ManagedRelayDpopSigner, {
-            thumbprint: Effect.die("Unexpected device key access"),
-            createProof: () => Effect.die("Unexpected signing request"),
-          }),
+          Effect.provide(unusedDpopSignerLayer),
           Effect.flip,
         );
 
@@ -182,10 +218,7 @@ it.effect("refuses an approval-only host and closes the peer before returning th
       }),
     }).pipe(
       Effect.provideService(Socket.WebSocketConstructor, () => raw),
-      Effect.provideService(ManagedRelayDpopSigner, {
-        thumbprint: Effect.die("Unexpected pending code"),
-        createProof: () => Effect.succeed("device-proof"),
-      }),
+      Effect.provide(deviceProofSignerLayer),
       Effect.flip,
     );
     expect(error).toMatchObject({ _tag: "NoiseApprovalError" });
@@ -251,10 +284,7 @@ it.effect("hands the first queued RPC record and the live peer to the session sc
     }).pipe(
       Effect.scoped,
       Effect.provideService(Socket.WebSocketConstructor, () => raw),
-      Effect.provideService(ManagedRelayDpopSigner, {
-        thumbprint: Effect.die("Unexpected pending code"),
-        createProof: () => Effect.succeed("device-proof"),
-      }),
+      Effect.provide(deviceProofSignerLayer),
     );
     expect(released).toBe(true);
   }),

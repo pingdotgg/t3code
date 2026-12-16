@@ -76,6 +76,7 @@ import type {
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as ServerConfig from "../config.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -1207,16 +1208,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               ),
             ),
             Layer.provide(
-              Layer.succeed(
-                BackgroundPolicy.BackgroundPolicy,
-                BackgroundPolicy.BackgroundPolicy.of({
-                  reportClientActivity: () => Effect.void,
-                  removeRpcClient: () => Effect.void,
-                  snapshot: Effect.die(new Error("Unexpected call to BackgroundPolicy.snapshot")),
-                  shouldRunScopeWork: () => Effect.succeed(true),
-                  shouldRunOpportunisticWork: Effect.succeed(true),
-                  shouldRunHostWork: Effect.succeed(true),
-                }),
+              BackgroundPolicy.layer.pipe(
+                Layer.provide(
+                  Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make()),
+                ),
+                Layer.provide(ServerSettings.layerTest()),
               ),
             ),
           ),

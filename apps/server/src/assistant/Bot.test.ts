@@ -10674,11 +10674,7 @@ function makeReactorBaseHarness(input: {
             : { getThreadRecords: input.getThreadRecords }),
         }),
       ),
-      Layer.provide(
-        Layer.mock(ServerSettings.ServerSettingsService)({
-          getSettings: Effect.succeed(input.settings),
-        }),
-      ),
+      Layer.provide(ServerSettings.layerTest(input.settings)),
       Layer.provide(
         Layer.mock(ServerEnvironment.ServerEnvironment)({
           getEnvironmentId: Effect.succeed(ENV_ID),
@@ -11150,7 +11146,16 @@ describe("BotWatchReactor supervision lane policy", () => {
             start: () => Effect.void,
             probeOnce: () => Effect.void,
             handleThreadMilestone: () => Effect.void,
-            getSnapshot: () => Effect.die("unused"),
+            getSnapshot: () =>
+              Effect.succeed({
+                enabled: true,
+                tier1IntervalSeconds: PositiveInt.make(45),
+                botTarget: null,
+                targets: [],
+                logs: [],
+                updatedAt: NOW_ISO,
+                tier2Enabled: false,
+              }),
             performAction: () => Effect.die("unused"),
             isCircuitOpen: (threadId) => Effect.succeed(isBotLaneThreadId(threadId)),
             isMuted: () => Effect.succeed(false),
@@ -15644,7 +15649,16 @@ describe("Bot inbox stale lifecycle and live titles", () => {
             start: () => Effect.void,
             probeOnce: () => Effect.void,
             handleThreadMilestone: () => Effect.void,
-            getSnapshot: () => Effect.die("unused"),
+            getSnapshot: () =>
+              Effect.succeed({
+                enabled: true,
+                tier1IntervalSeconds: PositiveInt.make(45),
+                botTarget: null,
+                targets: [],
+                logs: [],
+                updatedAt: NOW_ISO,
+                tier2Enabled: false,
+              }),
             performAction: () => Effect.die("unused"),
             isCircuitOpen: (threadId) => Effect.succeed(isBotLaneThreadId(threadId)),
             isMuted: () => Effect.succeed(false),

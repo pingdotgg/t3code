@@ -30,6 +30,7 @@ import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
+import * as NativeTelemetryClient from "../../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -197,14 +198,21 @@ const layerEnvironment = (
           capabilities: new Set(["orchestration" as const]),
           issuedAt: 0,
         }),
-        Layer.succeed(
-          HostResources.HostResources,
-          HostResources.HostResources.of({
-            read: overrides.hostRead ?? Effect.die("unused"),
-            pressure: Stream.empty,
-            readPressure: overrides.hostReadPressure ?? Effect.die("unused"),
-          }),
-        ),
+        (overrides.hostRead === undefined && overrides.hostReadPressure === undefined
+          ? HostResources.layer
+          : Layer.effect(
+              HostResources.HostResources,
+              Effect.map(HostResources.HostResources, (real) =>
+                HostResources.HostResources.of({
+                  ...real,
+                  ...(overrides.hostRead === undefined ? {} : { read: overrides.hostRead }),
+                  ...(overrides.hostReadPressure === undefined
+                    ? {}
+                    : { readPressure: overrides.hostReadPressure }),
+                }),
+              ),
+            ).pipe(Layer.provide(HostResources.layer))
+        ).pipe(Layer.provide(NativeTelemetryClient.layerTest()), Layer.provide(layerSignIn)),
       ),
     ),
   );

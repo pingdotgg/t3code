@@ -16,10 +16,13 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
+import * as ServerConfig from "../config.ts";
 import { ServerBrowser } from "../preview/ServerBrowser.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { UsageLimitSources } from "../usage/UsageLimitSources.ts";
+import * as UsageLimitSourcesLayer from "../usage/UsageLimitSources.ts";
 import * as MeituanOidcLogin from "./MeituanOidcLoginService.ts";
 import {
   MEITUAN_OIDC_AUDIENCE_CATPAW,
@@ -715,23 +718,29 @@ it.effect(
         }),
       );
 
-      const usageSourcesLayer = Layer.succeed(
-        UsageLimitSources,
-        UsageLimitSources.of({
-          current: Effect.succeed([]),
-          streamChanges: Stream.empty,
-          refresh: Effect.void,
-          refreshSource: () => Effect.void,
-          consumeResetCredit: () => Effect.die("unused"),
-        }),
+      const settingsLayer = ServerSettings.ServerSettingsService.layerTest({
+        meituanIntegrationEnabled: true,
+      });
+
+      const usageSourcesLayer = UsageLimitSourcesLayer.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            oidcLayer,
+            settingsLayer,
+            BackgroundPolicy.layer.pipe(
+              Layer.provide(
+                Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make()),
+              ),
+              Layer.provide(settingsLayer),
+            ),
+            ServerConfig.layerTest(process.cwd(), { prefix: "t3-meituan-oidc-" }),
+            FetchHttpClient.layer,
+          ),
+        ),
+        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       );
 
-      const depsLayer = Layer.mergeAll(
-        oidcLayer,
-        browserLayer,
-        ServerSettings.ServerSettingsService.layerTest({ meituanIntegrationEnabled: true }),
-        usageSourcesLayer,
-      );
+      const depsLayer = Layer.mergeAll(oidcLayer, browserLayer, settingsLayer, usageSourcesLayer);
 
       yield* Effect.gen(function* () {
         const login = yield* MeituanOidcLogin.MeituanOidcLoginService;

@@ -46,6 +46,10 @@ import {
 import { workspaceFixture, workspaceThreadFixture } from "../../../../testkit/workspaceFixtures.ts";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as GitManager from "../../../git/GitManager.ts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as ServerConfig from "../../../config.ts";
+import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../../../vcs/VcsProcess.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import { emptyProjection } from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -174,17 +178,21 @@ interface HarnessOptions {
 
 const NO_GUIDE: PullRequestReviewGuideResult = { guide: null, run: null, currentHeadSha: "head-1" };
 
-const layerBaseSupport = McpToolkitSupport.makeMcpTestBaseLayer({
-  prefix: "t3-mcp-prs-",
-  name: "mcp-pull-requests",
-  environmentDescriptor: {
-    environmentId: EnvironmentId.make("environment-1"),
-    label: "Test",
-    platform: { os: "linux", arch: "x64" },
-    serverVersion: "0.0.0",
-    capabilities: { repositoryIdentity: false },
-  },
-});
+const layerBaseSupport = WorkspaceFolders.layer.pipe(
+  Layer.provideMerge(
+    McpToolkitSupport.makeMcpTestBaseLayer({
+      prefix: "t3-mcp-prs-",
+      name: "mcp-pull-requests",
+      environmentDescriptor: {
+        environmentId: EnvironmentId.make("environment-1"),
+        label: "Test",
+        platform: { os: "linux", arch: "x64" },
+        serverVersion: "0.0.0",
+        capabilities: { repositoryIdentity: false },
+      },
+    }),
+  ),
+);
 
 const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   options: HarnessOptions = {},
@@ -192,6 +200,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   const realProjects = yield* ProjectService.ProjectService;
   const realOrchestrator = yield* Orchestrator.OrchestratorV2;
   const realThreads = yield* ThreadManagement.ThreadManagementService;
+  const realWorkspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
   const guideRequests = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
   const thread = options.thread ?? makeThread([]);
@@ -257,15 +266,23 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
     FileSystem.FileSystem,
     FileSystem.makeNoop({ realPath: Effect.succeed }),
   );
-  const layerRepositoryResolver = Layer.succeed(
+  const layerRepositoryResolver = Layer.effect(
     WorkspaceRepositoryResolver.WorkspaceRepositoryResolver,
-    WorkspaceRepositoryResolver.WorkspaceRepositoryResolver.of({
-      inspect: () => Effect.die("unused"),
-      inspectIfRepository: () => Effect.die("unused"),
-      verify: () => Effect.void,
-      verifyRepository: () => Effect.die("unused"),
-      resolve: () => Effect.die("unused"),
-    }),
+    Effect.map(WorkspaceRepositoryResolver.WorkspaceRepositoryResolver, (real) =>
+      WorkspaceRepositoryResolver.WorkspaceRepositoryResolver.of({
+        ...real,
+        verify: () => Effect.void,
+      }),
+    ),
+  ).pipe(
+    Layer.provide(WorkspaceRepositoryResolver.layer),
+    Layer.provide(GitVcsDriver.layer),
+    Layer.provide(VcsProcess.layer),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-pr-handlers-" })),
+    Layer.provide(NodeCrypto.layer),
+    Layer.provide(NodeServices.layer),
+    Layer.provide(layerNoopFileSystem),
+    Layer.provide(NodePath.layer),
   );
   const layerWorkspaceAccess = WorkspaceAccess.layer.pipe(
     Layer.provide(layerThreads),
@@ -364,6 +381,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
     Layer.succeed(
       WorkspaceFolders.WorkspaceFolders,
       WorkspaceFolders.WorkspaceFolders.of({
+        ...realWorkspaceFolders,
         forThread: () =>
           Effect.succeed({
             folders: (project.trackedFolders ?? []).map((folder) => ({
@@ -373,9 +391,6 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
             })),
             extraRoots: [],
           }),
-        submodules: () => Effect.succeed([]),
-        list: () => Effect.die("unused"),
-        scan: () => Effect.die("unused"),
       }),
     ),
     NodeServices.layer,

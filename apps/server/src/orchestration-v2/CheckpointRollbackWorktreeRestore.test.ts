@@ -47,12 +47,20 @@ import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EventSink from "./EventSink.ts";
+import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
+import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
+import { layerThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 
 const runGit = (cwd: string, args: ReadonlyArray<string>) =>
   ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
@@ -175,28 +183,47 @@ const makeRollbackHarness = Effect.fn("makeRollbackHarness")(function* (options:
     ),
   ).pipe(Layer.provide(layerRealCheckpoints));
 
-  const layerWorktreeRestore = Layer.succeed(
-    ThreadWorktreeRestore,
-    ThreadWorktreeRestore.of({
-      restore: () => Effect.die("unused restore"),
-      restoreLeased: () => Effect.die("unused restoreLeased"),
-      takeRecreated: (recordedThreadId, takeOptions) =>
-        Effect.sync(() => {
-          if (takeOptions?.action === "record") {
-            assert.deepEqual(
-              {
-                threadId: recordedThreadId,
-                projectId: takeOptions.projectId,
-                worktreePath: takeOptions.worktreePath,
-              },
-              { threadId, projectId, worktreePath },
-            );
-            calls.push("recreated");
-          }
-          return undefined;
-        }),
-    }),
+  const layerWorkspacePaths = WorkspacePaths.layer.pipe(
+    Layer.provideMerge(T3ProjectFileLoader.layer),
+    Layer.provideMerge(layerPlatform),
   );
+  const layerProjectSupport = Layer.mergeAll(
+    RepositoryIdentityResolver.layer,
+    ProjectFaviconResolver.layer,
+    LegacyV1ThreadImporter.layer,
+  ).pipe(Layer.provideMerge(layerWorkspacePaths), Layer.provideMerge(layerStores));
+  const layerProjects = ProjectService.layer.pipe(
+    Layer.provideMerge(ProjectEnrichmentService.layer),
+    Layer.provideMerge(layerProjectSupport),
+    Layer.provideMerge(layerTaskFolders),
+  );
+  const layerRealWorktreeRestore = layerThreadWorktreeRestore.pipe(
+    Layer.provideMerge(layerProjects),
+    Layer.provideMerge(layerObservedGitWorkflow),
+  );
+  const layerWorktreeRestore = Layer.effect(
+    ThreadWorktreeRestore,
+    Effect.map(ThreadWorktreeRestore, (real) =>
+      ThreadWorktreeRestore.of({
+        ...real,
+        takeRecreated: (recordedThreadId, takeOptions) =>
+          Effect.sync(() => {
+            if (takeOptions?.action === "record") {
+              assert.deepEqual(
+                {
+                  threadId: recordedThreadId,
+                  projectId: takeOptions.projectId,
+                  worktreePath: takeOptions.worktreePath,
+                },
+                { threadId, projectId, worktreePath },
+              );
+              calls.push("recreated");
+            }
+            return undefined;
+          }),
+      }),
+    ),
+  ).pipe(Layer.provide(layerRealWorktreeRestore));
 
   const layerSessions = Layer.succeed(
     ProviderSessionManager.ProviderSessionManagerV2,

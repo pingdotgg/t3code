@@ -1494,18 +1494,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           Effect.provide(
             Layer.succeed(
               AntigravityInstallation.AntigravityInstallation,
-              AntigravityInstallation.AntigravityInstallation.of({
-                managedDirectory: config.stateDir,
-                supported: true,
-                state: Effect.succeed(noManagedRuntime),
-                changes: Stream.make(noManagedRuntime),
-                latestVersion: Effect.succeed(null),
-                latestVersionChanges: Stream.make(null),
-                fetchChannelVersion: Effect.succeed(null),
-                invalidateUpdateCheck: Effect.void,
-                checkForUpdate: Effect.void,
-                compatibility: () => Effect.undefined,
-                resolveCompatiblePath: () => Effect.succeed(null),
+              makeTestInstallation(config.stateDir, {
                 resolve: () =>
                   Effect.succeed({
                     executablePath: "/mock/agy",
@@ -1513,10 +1502,6 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
                     version: "1.5.22",
                     managedVersionDirectory: null,
                   }),
-                acquire: () => Effect.die("unused"),
-                start: Effect.die("unused"),
-                cancel: () => Effect.die("unused"),
-                remove: () => Effect.die("unused"),
               }),
             ),
           ),

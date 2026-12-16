@@ -1,4 +1,6 @@
 import { assert, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ThreadId, type OrchestrationV2ServerCommand } from "@t3tools/contracts";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as DateTime from "effect/DateTime";
@@ -8,8 +10,16 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
+import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -18,76 +28,6 @@ import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-
-function makeGitWorkflowLayer(branch: string) {
-  const unused = () => Effect.die("Unused GitWorkflowService call in WorktreeBranchSync.test.ts");
-  return Layer.succeed(
-    GitWorkflowService.GitWorkflowService,
-    GitWorkflowService.GitWorkflowService.of({
-      repositoryRoot: unused,
-      hasCommit: unused,
-      hasRefNamed: unused,
-      status: unused,
-      localStatus: unused,
-      currentBranch: () => Effect.succeed(branch),
-      upstreamDivergence: unused,
-      remoteStatus: unused,
-      invalidateLocalStatus: () => Effect.void,
-      invalidateRemoteStatus: () => Effect.void,
-      readStatusRefreshRefs: unused,
-      readStatusPoll: unused,
-      readRefSnapshot: unused,
-      invalidateStatus: () => Effect.void,
-      headPath: () => Effect.succeed(null),
-      pullCurrentBranch: unused,
-      autoPullDefaultBranch: unused,
-      runStackedAction: unused,
-      resolvePullRequest: unused,
-      preparePullRequestThread: unused,
-      listRefs: unused,
-      createWorktree: unused,
-      updateWorktreeSubmodules: unused,
-      listLocalBranchNames: unused,
-      fetchRemote: unused,
-      remoteExists: unused,
-      remoteBranchExists: unused,
-      resolvePrimaryRemoteName: unused,
-      resolvePublishedBranchRef: unused,
-      resolveRemoteTrackingCommit: unused,
-      resolveWorktreeBaseRemote: unused,
-      fetchWorktreeBaseCommit: unused,
-      resolveDefaultBranchName: unused,
-      removeWorktree: unused,
-      pruneWorktrees: unused,
-      deleteLocalBranch: unused,
-      createRef: unused,
-      switchRef: unused,
-      renameBranch: unused,
-      prepareTaskBranch: unused,
-      resolveCommit: unused,
-    }),
-  );
-}
-
-function makeVcsBroadcasterLayer(
-  branchChanges: Stream.Stream<{ readonly cwd: string; readonly refName: string | null }>,
-) {
-  const unused = () => Effect.die("Unused VcsStatusBroadcaster call in WorktreeBranchSync.test.ts");
-  return Layer.succeed(
-    VcsStatusBroadcaster.VcsStatusBroadcaster,
-    VcsStatusBroadcaster.VcsStatusBroadcaster.of({
-      streamBranchStatus: () => Stream.empty,
-      refreshBranchStatus: unused,
-      streamBranchChanges: branchChanges,
-      getStatus: unused,
-      refreshLocalStatus: unused,
-      refreshAfterCheckout: () => Effect.void,
-      refreshStatus: unused,
-      refreshPullRequestStatus: unused,
-      streamStatus: () => Stream.empty,
-    }),
-  );
-}
 
 it.effect(
   "reconciles shared worktree branches without changing root checkouts or detached HEADs",
@@ -136,13 +76,6 @@ it.effect(
         FileSystem.layerNoop({
           realPath: (path) => Effect.succeed(path === "/link/worktree" ? "/worktree" : path),
         }),
-        makeVcsBroadcasterLayer(
-          Stream.fromIterable([null, "t3/bfc349ae", "union"]).pipe(
-            Stream.map((refName) => ({ cwd: "/worktree", refName })),
-            Stream.ensuring(Deferred.succeed(reconciled, undefined)),
-          ),
-        ),
-        makeGitWorkflowLayer("union"),
       );
 
       yield* Effect.gen(function* () {
@@ -178,7 +111,15 @@ it.effect(
           events: seeded.map((thread) => threadCreatedEvent(`seed:${thread.id}`, thread, now)),
         });
 
-        yield* Layer.build(WorktreeBranchSync.layer);
+        yield* Layer.build(
+          WorktreeBranchSync.layerWith({
+            currentBranch: () => Effect.succeed("union"),
+            branchChanges: Stream.fromIterable([null, "t3/bfc349ae", "union"]).pipe(
+              Stream.map((refName) => ({ cwd: "/worktree", refName })),
+              Stream.ensuring(Deferred.succeed(reconciled, undefined)),
+            ),
+          }),
+        );
         yield* Deferred.await(reconciled);
         yield* quiescence.awaitIdle;
         assert.deepEqual(
@@ -200,4 +141,39 @@ it.effect(
         );
       }).pipe(Effect.provide(layer));
     }),
+);
+
+it.effect("wires WorktreeBranchSync.layer over VcsStatusBroadcaster and GitWorkflowService", () =>
+  Effect.gen(function* () {
+    const databaseLayer = SqlitePersistence.layerMemory;
+    const baseRuntime = ProviderReplayHarness.layerWithRegistry(
+      { name: "worktree-branch-sync-default-layer" },
+      ProviderAdapterRegistry.layerFromAdapters([]),
+      { databaseLayer, runEffectWorker: false },
+    );
+    const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-wbs-layer-" }).pipe(
+      Layer.provideMerge(NodeServices.layer),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+    const layerSettings = ServerSettings.layerTest();
+    const vcsSupport = Layer.mergeAll(VcsDriverRegistry.layer, GitVcsDriver.layer).pipe(
+      Layer.provideMerge(Layer.mergeAll(VcsProcess.layer, VcsProjectConfig.layer)),
+      Layer.provideMerge(layerConfig),
+    );
+    const gitWorkflow = GitWorkflowService.layerGitOnly.pipe(Layer.provideMerge(vcsSupport));
+    const backgroundPolicy = BackgroundPolicy.layer.pipe(
+      Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+      Layer.provideMerge(layerSettings),
+    );
+    const broadcaster = VcsStatusBroadcaster.layer.pipe(
+      Layer.provideMerge(Layer.mergeAll(gitWorkflow, backgroundPolicy, baseRuntime)),
+    );
+    yield* Layer.build(
+      WorktreeBranchSync.layer.pipe(
+        Layer.provideMerge(broadcaster),
+        Layer.provideMerge(gitWorkflow),
+        Layer.provideMerge(baseRuntime),
+      ),
+    );
+  }).pipe(Effect.scoped),
 );

@@ -106,12 +106,12 @@ const browserSessionLayer = (session: Session) =>
   Layer.succeed(
     BrowserSession.BrowserSession,
     BrowserSession.BrowserSession.of({
-      getPartition: () => Effect.die("getPartition must not be reached"),
+      getPartition: () => Effect.succeed("persist:t3code-preview-test"),
       isPartition: () => false,
       getSession: () => Effect.succeed(session),
-      clearCookies: () => Effect.die("clearCookies must not be reached"),
-      cookiesCleared: () => Effect.die("cookiesCleared must not be reached"),
-      clearCache: () => Effect.die("clearCache must not be reached"),
+      clearCookies: () => Effect.void,
+      cookiesCleared: () => Effect.void,
+      clearCache: () => Effect.void,
     }),
   );
 

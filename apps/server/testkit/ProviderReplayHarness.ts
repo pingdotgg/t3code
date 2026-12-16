@@ -13,6 +13,7 @@ import type {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
@@ -24,22 +25,27 @@ import type { SqlError } from "effect/sql/SqlError";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../src/config.ts";
 import * as McpSessionRegistryTestkit from "../src/mcp/McpSessionRegistry.testkit.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
 import * as PreviewAgentActivity from "../src/preview/PreviewAgentActivity.ts";
+import * as ProcessRunner from "../src/processRunner.ts";
 import * as ProjectSetupScriptRunner from "../src/project/ProjectSetupScriptRunner.ts";
 import * as WorktreeSetupTracker from "../src/project/WorktreeSetupTracker.ts";
+import * as ProviderInstallationGate from "../src/provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistryMock from "../src/provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
+import * as SourceControlProviderRegistry from "../src/sourceControl/SourceControlProviderRegistry.ts";
 import * as TerminalManager from "../src/terminal/Manager.ts";
 import * as TextGeneration from "../src/textGeneration/TextGeneration.ts";
 import * as VcsDriverRegistry from "../src/vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../src/vcs/VcsProcess.ts";
 import { ThreadWorktreeRestore } from "../src/workspace/ThreadWorktreeRestore.ts";
+import { layerThreadWorktreeRestore } from "../src/workspace/restoreMissingWorktree.ts";
 import * as EffectOutbox from "../src/orchestration-v2/EffectOutbox.ts";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
@@ -363,12 +369,73 @@ export function layerWithRegistry<Error>(
     CommandOutputRecorder.layer.pipe(
       Layer.provide(Layer.merge(RuntimeLayer.layerEventSink, ProjectionStore.layer)),
     ),
-    Layer.mock(TextGeneration.TextGeneration)(options.textGeneration ?? {}),
-    Layer.mock(ThreadWorktreeRestore)({
-      restore: () => Effect.void,
-      restoreLeased: () => Effect.void,
-      takeRecreated: options.worktreeSetup?.takeRecreated ?? (() => Effect.undefined),
-    }),
+    (options.textGeneration === undefined
+      ? TextGeneration.layer
+      : Layer.effect(
+          TextGeneration.TextGeneration,
+          Effect.map(TextGeneration.TextGeneration, (real) =>
+            TextGeneration.TextGeneration.of({ ...real, ...options.textGeneration }),
+          ),
+        ).pipe(Layer.provide(TextGeneration.layer))
+    ).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ProviderInstanceRegistry.layerEmpty,
+          Layer.effect(
+            SourceControlProviderRegistry.SourceControlProviderRegistry,
+            SourceControlProviderRegistry.makeWithProviders([]),
+          ).pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                VcsDriverRegistry.layer.pipe(Layer.provide(VcsProcess.layer)),
+                TestSourceControlHost.layer(),
+              ),
+            ),
+          ),
+          ProviderInstallationGate.layer,
+          FetchHttpClient.layer,
+        ),
+      ),
+    ),
+  );
+  const layerWorktreeRestore =
+    options.worktreeSetup?.takeRecreated === undefined
+      ? layerThreadWorktreeRestore
+      : Layer.effect(
+          ThreadWorktreeRestore,
+          Effect.map(ThreadWorktreeRestore, (real) =>
+            ThreadWorktreeRestore.of({
+              ...real,
+              takeRecreated: options.worktreeSetup!.takeRecreated!,
+            }),
+          ),
+        ).pipe(Layer.provide(layerThreadWorktreeRestore));
+  const layerTerminalManager = Layer.effect(
+    TerminalManager.TerminalManager,
+    Effect.flatMap(ServerConfig.ServerConfig, (config) =>
+      TerminalManager.makeWithOptions({
+        logsDir: config.terminalLogsDir,
+        ptyAdapter: { spawn: () => Effect.die("unused pty") },
+      }),
+    ),
+  ).pipe(Layer.provide(ProcessRunner.layer));
+  const layerReplaySupport = Layer.mergeAll(
+    options.providerInstances === undefined
+      ? ProviderInstanceRegistry.layerEmpty
+      : Layer.effect(
+          ProviderInstanceRegistry.ProviderInstanceRegistry,
+          Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) =>
+            ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+              ...empty,
+              ...options.providerInstances,
+            }),
+          ),
+        ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+    ProviderRegistryMock.layer(options.providers),
+    layerMcpProviderSessions,
+    McpSessionRegistryTestkit.layer,
+    layerServerSettings,
+    layerServerConfig,
   );
   const layerReplayRuntime = Layer.mergeAll(
     RuntimeLayer.layerCore,
@@ -379,6 +446,7 @@ export function layerWithRegistry<Error>(
     ThreadCommandExecutor.layer,
     WorktreeSetupTracker.layer,
   ).pipe(
+    Layer.provideMerge(layerWorktreeRestore),
     Layer.provideMerge(layerLeaves),
     Layer.provide(
       CheckpointStore.layer.pipe(
@@ -387,29 +455,17 @@ export function layerWithRegistry<Error>(
       ),
     ),
     Layer.provide(
-      Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
-        runForThread: options.worktreeSetup?.run ?? (() => Effect.succeed({ status: "no-script" })),
-      }),
-    ),
-    Layer.provide(ProviderTurnStartServiceTestkit.layer),
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)(
-          options.providerInstances ?? { getInstance: () => Effect.undefined },
-        ),
-        ProviderRegistryMock.layer(options.providers),
-        Layer.mock(TerminalManager.TerminalManager)({
-          listMetadata: Effect.succeed([]),
-          subscribeMetadata: (listener) =>
-            listener({ type: "snapshot", terminals: [] }).pipe(Effect.as(() => {})),
-          closeOnSettle: () => Effect.void,
+      Layer.succeed(
+        ProjectSetupScriptRunner.ProjectSetupScriptRunner,
+        ProjectSetupScriptRunner.ProjectSetupScriptRunner.of({
+          runForThread:
+            options.worktreeSetup?.run ?? (() => Effect.succeed({ status: "no-script" as const })),
         }),
-        layerMcpProviderSessions,
-        McpSessionRegistryTestkit.layer,
-        layerServerSettings,
-        layerServerConfig,
       ),
     ),
+    Layer.provide(ProviderTurnStartServiceTestkit.layer),
+    Layer.provide(layerTerminalManager),
+    Layer.provide(layerReplaySupport),
     Layer.provide(options.databaseLayer ?? SqlitePersistence.layerMemory),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );

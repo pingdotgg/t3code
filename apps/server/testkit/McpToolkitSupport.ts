@@ -46,6 +46,8 @@ import * as RepositoryIdentityResolver from "../src/project/RepositoryIdentityRe
 import * as T3ProjectFileLoader from "../src/project/T3ProjectFileLoader.ts";
 import * as WorktreeSetupTracker from "../src/project/WorktreeSetupTracker.ts";
 import * as DocumentText from "../src/provider/DocumentText.ts";
+import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegistry.ts";
+import * as ProviderInstallationGate from "../src/provider/ProviderInstallationGate.ts";
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../src/scheduledTasks/ScheduledTaskService.ts";
 import * as Scheduler from "../src/scheduling/Scheduler.ts";
@@ -71,20 +73,6 @@ import * as SkillManager from "../src/skills/SkillManager.ts";
 import * as SkillPackages from "../src/skills/SkillPackages.ts";
 import * as BranchIssueService from "../src/sourceControl/BranchIssueService.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
-
-const layerUnusedTextGeneration = Layer.succeed(
-  TextGeneration.TextGeneration,
-  TextGeneration.TextGeneration.of({
-    generateCommitMessage: () => Effect.die("unused text generation"),
-    generatePrContent: () => Effect.die("unused text generation"),
-    generateBranchName: () => Effect.die("unused text generation"),
-    generateThreadTitle: () => Effect.die("unused text generation"),
-    generateReviewGuide: () => Effect.die("unused text generation"),
-    generateWorkItemDraft: () => Effect.die("unused text generation"),
-    generatePredictedMessage: () => Effect.die("unused text generation"),
-    generateTranscriptionPostProcessing: () => Effect.die("unused text generation"),
-  }),
-);
 
 const layerTerminalManager = Layer.effect(
   TerminalManager.TerminalManager,
@@ -112,7 +100,6 @@ const layerFoundation = Layer.mergeAll(
   LayoutCommandApprovals.layer,
   ProviderRegistry.layerEmpty,
   ProviderAdapterRegistry.layerFromAdapters([]),
-  layerUnusedTextGeneration,
   PendingUploadOwners.layer,
   ThreadSearch.layer,
   ThreadImportService.layer,
@@ -155,6 +142,11 @@ const layerWorkspaceServices = Layer.mergeAll(
   ProjectService.layer,
   SourceControlRepositoryService.layer,
   BranchIssueService.layer,
+  TextGeneration.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(ProviderInstanceRegistry.layerEmpty, ProviderInstallationGate.layer),
+    ),
+  ),
   Layer.fresh(TaskFolders.layer),
 ).pipe(Layer.provideMerge(layerProjectAndGit));
 
