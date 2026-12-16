@@ -546,6 +546,7 @@ describe("CloudManagedEndpointRuntime", () => {
       expect(fixture.spawned).toHaveLength(2);
 
       yield* TestClock.adjust(Duration.millis(600));
+      expect(yield* Queue.take(fixture.started)).toBe(2);
       expect(fixture.spawned).toHaveLength(3);
     }),
   );
