@@ -948,6 +948,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   const hidden = () => state.skip || state.deleted || state.hiddenText;
   // A table cell's lines share its column, so the row stays on one line.
   const lineBreak = () => (state.inTable ? " " : "<br>");
+  // Only \cell emits a column separator inside a table.
+  const textCharacter = (value: string) => (state.inTable && value === "\t" ? " " : value);
   const encoded = new Uint8Array(bytes.byteLength);
   let encodedLength = 0;
   const decodeBytes = () => {
@@ -995,7 +997,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     else if (fallback > 0) fallback--;
     else if (!hidden()) {
       startParagraph();
-      encoded[encodedLength++] = value;
+      encoded[encodedLength++] = state.inTable && value === 9 ? 32 : value;
     }
   };
   const nestedTablePropertiesHeader = /[\r\n]*\\\*[\r\n]*\\nesttableprops(?![A-Za-z])/y;
@@ -1228,7 +1230,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         const code = arg < 0 ? arg + 65536 : arg;
         // Chromium does not break lines at Unicode line and paragraph separators.
         if (code !== 0x2028 && code !== 0x2029)
-          emit((state.listText && RTF_LIST_BULLETS.get(code)) || String.fromCharCode(code));
+          emit(
+            (state.listText && RTF_LIST_BULLETS.get(code)) ||
+              textCharacter(String.fromCharCode(code)),
+          );
         else if (!hidden()) {
           flush();
           startParagraph();
@@ -1273,7 +1278,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         endParagraph();
       } else {
         const character = RTF_CHARACTERS.get(word!);
-        if (character) emit(character);
+        if (character) emit(textCharacter(character));
       }
     } else if (char !== "\r" && char !== "\n" && char) emitByte(char.charCodeAt(0));
   }
