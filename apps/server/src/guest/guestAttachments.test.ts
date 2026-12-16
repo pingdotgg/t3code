@@ -24,27 +24,16 @@ describe("guest host images", () => {
 });
 
 describe("classifyGuestUploads", () => {
-  const jpegHeader = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
-
-  it("accepts a guest JPEG labelled image/jpeg as an image", () => {
-    expect(
-      classifyGuestUploads([
-        { name: "photo.jpg", contentType: "image/jpeg", sizeBytes: 4, header: jpegHeader },
-      ]),
-    ).toEqual({
-      ok: true,
-      attachments: [{ type: "image", name: "photo.jpg", mimeType: "image/jpeg", sizeBytes: 4 }],
-    });
-  });
-
-  it("accepts a guest JPEG labelled image/jpg as image/jpeg", () => {
-    expect(
-      classifyGuestUploads([
-        { name: "photo.jpg", contentType: "image/jpg", sizeBytes: 4, header: jpegHeader },
-      ]),
-    ).toEqual({
-      ok: true,
-      attachments: [{ type: "image", name: "photo.jpg", mimeType: "image/jpeg", sizeBytes: 4 }],
-    });
-  });
+  it.each(["image/jpeg", "image/jpg"])(
+    "records a JPEG labelled %s as image/jpeg",
+    (contentType) => {
+      const header = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+      expect(
+        classifyGuestUploads([{ name: "photo.jpg", contentType, sizeBytes: 4, header }]),
+      ).toEqual({
+        ok: true,
+        attachments: [{ type: "image", name: "photo.jpg", mimeType: "image/jpeg", sizeBytes: 4 }],
+      });
+    },
+  );
 });
