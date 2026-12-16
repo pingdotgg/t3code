@@ -1,6 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect.Crypto has no synchronous sha256 for token lookups.
 import * as NodeCrypto from "node:crypto";
-import { and, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, lt } from "drizzle-orm";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -155,6 +155,22 @@ const make = Effect.gen(function* () {
         .limit(1)
         .pipe(persistenceError("authorize"));
       if (revoked) return yield* new WidgetRefreshUnauthorized();
+      // Devices.pruneTokenless keys on updatedAt, and a polling-only widget never re-registers.
+      const renewBefore = DateTime.formatIso(DateTime.subtract(yield* DateTime.now, { days: 1 }));
+      if (device.updatedAt < renewBefore) {
+        yield* db
+          .update(relayMobileDevices)
+          .set({ updatedAt: DateTime.formatIso(yield* DateTime.now) })
+          .where(
+            and(
+              eq(relayMobileDevices.userId, device.userId),
+              eq(relayMobileDevices.deviceId, device.deviceId),
+              eq(relayMobileDevices.widgetAccessTokenHash, tokenHash),
+              lt(relayMobileDevices.updatedAt, renewBefore),
+            ),
+          )
+          .pipe(persistenceError("renew-device"));
+      }
       if (
         pushToken !== undefined &&
         pushToken !== device.widgetPushToken &&
