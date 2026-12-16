@@ -181,7 +181,12 @@ function reconcileQuota(
   for (const provider of reports) {
     const { auth, usageLimits } = provider;
     if (hold.auth && checkedAt(provider) > hold.at && loginChanged(hold.auth, auth)) return;
-    if (!usageLimits?.windows.length || Date.parse(usageLimits.checkedAt) <= hold.at) continue;
+    if (!usageLimits || Date.parse(usageLimits.checkedAt) <= hold.at) continue;
+    const budget =
+      typeof model === "object" &&
+      provider.driver === "opencode" &&
+      usageLimits.credentialFingerprint;
+    if (!budget && !usageLimits.windows.length) continue;
     const confirmed = !provider.partial && !usageLimits.unavailable;
     const window =
       model === undefined
@@ -191,8 +196,8 @@ function reconcileQuota(
               ? !windowLimitsModel(candidate, null) && windowLimitsModel(candidate, model)
               : candidate.id === model.id,
           );
-    // Only a matching allowance can lift a gateway's model cooldown.
-    if (model !== undefined && !window) continue;
+    // A Console workspace lists all its budgets. A gateway cooldown needs an explicit refill.
+    if (model !== undefined && !window && !budget) continue;
     if (confirmed) confirmedAt = Date.parse(usageLimits.checkedAt);
     const reset = Date.parse(window?.resetsAt ?? "");
     if (!window || window.usedPercent < 100 || reset <= now) {
@@ -370,6 +375,11 @@ const make = Effect.gen(function* () {
       if (report.driver === "opencode" && usageLimits?.windows.length) {
         // A Console budget can cover several upstreams, or selected models on each.
         const pools = new Map<string, ServerProviderUsageWindow[]>();
+        // A workspace switch can remove coverage for an entire upstream.
+        for (const [pool, account] of accounts) {
+          if (account.modelResets.size && (pool === key || pool.startsWith(`${key}\0`)))
+            pools.set(pool, []);
+        }
         for (const window of usageLimits.windows) {
           for (const pool of openCodePools(report.instanceId, window)) {
             const windows = pools.get(pool) ?? [];
@@ -414,8 +424,7 @@ const make = Effect.gen(function* () {
   ) => {
     const { modelResets } = account;
     for (const [key, hold] of modelResets) {
-      // A later probe can identify the weekly allowance shared by several model versions.
-      if (typeof hold.model === "string") since = Math.min(since, hold.at);
+      since = Math.min(since, hold.at);
       const next = reconcileQuota(hold, reports, now);
       if (next) modelResets.set(key, next);
       else {

@@ -157,20 +157,21 @@ export function resolveUsageLimitsAfterProbe(input: {
   readonly probed: ServerProviderUsageLimits | undefined;
 }): ServerProviderUsageLimits | undefined {
   const { published, probed } = input;
-  if (probed?.unavailable?.reason === "probeFailed" && published && !published.unavailable) {
-    return published;
-  }
+  if (!published) return probed;
+  const previous = probes.get(published.windows);
   if (
-    published &&
+    published.unavailable &&
+    (published.unavailable.reason !== "probeFailed" || previous === undefined)
+  )
+    return probed;
+  if (probed?.unavailable?.reason === "probeFailed") return published;
+  if (
     probed &&
-    (!published.unavailable ||
-      (published.unavailable.reason === "probeFailed" && probes.has(published.windows))) &&
     !probed.unavailable &&
     !probed.needsUsageAccess &&
     Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
   ) {
     // A tick during a probe only supersedes the windows it updated.
-    const previous = probes.get(published.windows);
     if (
       previous !== undefined &&
       (!previous || previous.unavailable || previous.checkedAt < probed.checkedAt)
