@@ -130,7 +130,7 @@ export function TeamRelayComposer({
   readonly onEscape?: (() => void) | undefined;
   /** Called on each edit that leaves text; the caller throttles what it sends. */
   readonly onTyping?: (() => void) | undefined;
-  /** "Invite to TruCode thread…" in the + menu; `disabled` says why it can't be used here. */
+  /** "Invite to TruHub thread…" in the + menu; `disabled` says why it can't be used here. */
   readonly invite?: { readonly onInvite: () => void; readonly disabled?: string } | undefined;
 }) {
   const gt = useGT();
@@ -555,7 +555,7 @@ export function TeamRelayComposer({
                               type="button"
                               size="icon"
                               variant="ghost-muted"
-                              aria-label={gt`Add files or a TruCode thread`}
+                              aria-label={gt`Add files or a TruHub thread`}
                             />
                           }
                         >
@@ -575,7 +575,7 @@ export function TeamRelayComposer({
                             onClick={invite.onInvite}
                           >
                             <span className="grid">
-                              <T>Invite to TruCode thread…</T>
+                              <T>Invite to TruHub thread…</T>
                               {invite.disabled ? (
                                 <span className="text-muted-foreground text-xs">
                                   {invite.disabled}

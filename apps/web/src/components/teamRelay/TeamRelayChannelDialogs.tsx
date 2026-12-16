@@ -607,8 +607,8 @@ export function TeamRelayChannelInfoDialog({
                 {channel.threadDeleted
                   ? gt`The owner deleted this thread.`
                   : channel.hostOnline
-                    ? gt`The owner's TruCode is online.`
-                    : gt`The owner's TruCode is offline.`}
+                    ? gt`The owner's TruHub is online.`
+                    : gt`The owner's TruHub is offline.`}
               </p>
               <Button
                 variant="ghost-destructive"
