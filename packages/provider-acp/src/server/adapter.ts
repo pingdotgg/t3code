@@ -1632,8 +1632,13 @@ function acpToolCallDiffs(content: unknown) {
   });
 }
 
-function acpDiffOperation(diff: Record<string, unknown> | undefined) {
-  if (typeof diff?.path !== "string" || typeof diff.newText !== "string" || diff.patch)
+function acpDiffOperation(diff: Record<string, unknown> | undefined, fileName: string) {
+  if (
+    typeof diff?.path !== "string" ||
+    diff.path.trim() !== fileName ||
+    typeof diff.newText !== "string" ||
+    diff.patch
+  )
     return undefined;
   // ACP v1 omits oldText or sends null for a new file. An empty string is an existing file.
   return diff.oldText === null || diff.oldText === undefined ? "create" : "edit";
@@ -2544,21 +2549,22 @@ function buildAcpStandardToolTurnItem(input: {
       const diffs = acpToolCallDiffs(toolCall.data.content);
       const diff = diffs.length === 1 ? diffs[0] : undefined;
       const snippet = acpToolCallSnippetEdit(diff);
+      const fileName = path ?? nonEmptyText(diff?.path, toolCall.title ?? "File change");
       const singleTarget =
         diffs.length <= 1 &&
         Array.isArray(toolCall.changedPaths) &&
-        toolCall.changedPaths.length === 1;
-      const operation =
-        toolCall.kind === "edit"
-          ? acpDiffOperation(diff)
-          : singleTarget
-            ? toolCall.kind
-            : undefined;
+        toolCall.changedPaths.length === 1 &&
+        toolCall.changedPaths[0]?.trim() === fileName;
+      const operation = !singleTarget
+        ? undefined
+        : toolCall.kind === "edit"
+          ? acpDiffOperation(diff, fileName)
+          : toolCall.kind;
       const unpreviewable = acpToolCallDiffUnpreviewable(toolCall.data.content);
       return {
         ...base,
         type: "file_change",
-        fileName: path ?? nonEmptyText(diff?.path, toolCall.title ?? "File change"),
+        fileName,
         ...(operation === undefined ? {} : { operation }),
         ...(snippet ?? (unpreviewable || diffText === undefined ? {} : { diffStr: diffText })),
       };
