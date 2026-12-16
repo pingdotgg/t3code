@@ -60,6 +60,8 @@ import {
   getOrCreateComposerDraftPayloads,
 } from "./components/chat/composerDraftHistoryCache";
 import { createMemoryStorage } from "./lib/storage";
+import { EMPTY_LAYOUT } from "./splitView/splitLayout";
+import { useSplitViewStore } from "./splitView/splitViewStore";
 
 import {
   COMPOSER_DRAFT_STORAGE_KEY,
@@ -963,6 +965,26 @@ describe("composerDraftStore project draft thread mapping", () => {
     } finally {
       URL.revokeObjectURL = originalRevokeObjectUrl;
     }
+  });
+
+  it("keeps an empty draft that a split pane shows when the project opens another", () => {
+    const store = useComposerDraftStore.getState();
+    const logicalKey = scopedProjectKey(projectRef);
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    useSplitViewStore
+      .getState()
+      .openAt({ single: { kind: "draft", draftId }, side: "right" }, null);
+    onTestFinished(() => {
+      useSplitViewStore.setState({ layout: EMPTY_LAYOUT });
+    });
+
+    store.setLogicalProjectDraftThreadId(logicalKey, projectRef, otherDraftId, {
+      threadId: otherThreadId,
+    });
+
+    const next = useComposerDraftStore.getState();
+    expect(next.getDraftSession(draftId)).not.toBeNull();
+    expect(next.getDraftSessionByLogicalProjectKey(logicalKey)?.draftId).toBe(otherDraftId);
   });
 
   it("keeps a group draft apart from the project's ordinary draft, through a reload", () => {

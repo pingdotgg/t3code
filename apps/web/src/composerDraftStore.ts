@@ -66,6 +66,8 @@ import type {
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { readThreadPreviewState } from "./previewStateStore";
+import { findPaneByTarget } from "./splitView/splitLayout";
+import { useSplitViewStore } from "./splitView/splitViewStore";
 import {
   readInstanceCustomModels,
   resolveAppModelSelection,
@@ -1779,6 +1781,11 @@ function draftThreadHasOpenPreview(draftThread: DraftThreadState | undefined): b
   return Object.keys(readThreadPreviewState(ref).sessions).length > 0;
 }
 
+function isDraftShownInSplit(draftId: string): boolean {
+  const target = { kind: "draft", draftId: DraftId.make(draftId) } as const;
+  return findPaneByTarget(useSplitViewStore.getState().layout, target) !== null;
+}
+
 function isComposerThreadKeyInUse(mappings: Record<string, string>, threadKey: string): boolean {
   return Object.values(mappings).includes(threadKey);
 }
@@ -2509,7 +2516,8 @@ export function partializeComposerDraftStoreState(
           isDraftThreadPromoting(draftThread) ||
           composerDraftHasUserContent(state.draftsByThreadKey[threadKey]) ||
           state.sendingDraftsByThreadKey[threadKey] !== undefined ||
-          draftThreadHasOpenPreview(draftThread),
+          draftThreadHasOpenPreview(draftThread) ||
+          isDraftShownInSplit(threadKey),
       )
       .map(([threadKey]) => threadKey),
   );
@@ -3182,7 +3190,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               !composerDraftHasUserContent(
                 state.draftsByThreadKey[previousThreadKeyForLogicalProject],
               ) &&
-              !draftThreadHasOpenPreview(previousDraftThread)
+              !draftThreadHasOpenPreview(previousDraftThread) &&
+              !isDraftShownInSplit(previousThreadKeyForLogicalProject)
             ) {
               delete nextDraftThreadsByThreadKey[previousThreadKeyForLogicalProject];
               if (state.draftsByThreadKey[previousThreadKeyForLogicalProject] !== undefined) {

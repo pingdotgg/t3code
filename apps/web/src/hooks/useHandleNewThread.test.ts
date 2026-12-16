@@ -340,6 +340,18 @@ describe("useNewThreadHandler", () => {
       "Read the playbook. ",
     );
   });
+
+  it("opens a new draft when asked for a fresh one, beside the empty draft that is open", async () => {
+    testState.reset(null);
+    testState.openEmptyDraft("draft-open");
+
+    const opened = await useNewThreadHandler()(
+      { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+      { fresh: true },
+    );
+
+    expect(opened?.draftId).not.toBe("draft-open");
+  });
 });
 
 describe("useNewThreadHandler with a thread group", () => {

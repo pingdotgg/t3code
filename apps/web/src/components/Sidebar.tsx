@@ -3695,7 +3695,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const createSplitNewThread = async () => {
     let created: { draftId: DraftId } | null = null;
     const record: typeof handleNewThread = async (projectRef, options) => {
-      const result = await handleNewThread(projectRef, options);
+      const result = await handleNewThread(projectRef, { ...options, fresh: true });
       created = result;
       return result;
     };
