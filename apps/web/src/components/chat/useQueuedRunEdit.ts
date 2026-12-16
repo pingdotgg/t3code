@@ -138,16 +138,19 @@ async function submitQueuedRunEdit(input: {
   const uploadFiles = async (files: ReadonlyArray<ComposerFileAttachment>) => {
     const validateFiles = () => {
       const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId) ?? null;
-      const reason = fileAttachmentCapabilityBlockReason({
-        files,
-        environmentId,
-        attachmentUploadsCapabilityKnown: config !== null,
-        supportsAttachmentUploads: config !== null,
-        maxFileAttachmentBytes: environmentFileAttachmentBytes(
-          config,
-          readPreparedConnection(environmentId),
-        ),
-      });
+      const reason = fileAttachmentCapabilityBlockReason(
+        {
+          files,
+          environmentId,
+          attachmentUploadsCapabilityKnown: config !== null,
+          supportsAttachmentUploads: config !== null,
+          maxFileAttachmentBytes: environmentFileAttachmentBytes(
+            config,
+            readPreparedConnection(environmentId),
+          ),
+        },
+        m,
+      );
       if (reason !== null) throw new Error(reason);
     };
     validateFiles();

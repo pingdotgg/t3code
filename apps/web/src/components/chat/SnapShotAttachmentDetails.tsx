@@ -14,7 +14,7 @@ import {
   showAnchoredCopyErrorToast,
 } from "../ui/anchoredCopyToast";
 import { HighlightedTokens } from "./HighlightedTokens";
-import { mSource } from "gt-react";
+import { useMessages } from "gt-react";
 
 export const SNAP_SHOT_ATTACHMENT_FRAME_CLASS =
   "relative h-28 w-52 max-w-full overflow-hidden rounded-lg border border-border/80";
@@ -85,6 +85,7 @@ export function SnapShotCopyButton({
   side?: "top" | "right" | "bottom" | "left";
 }) {
   const t = useUiTranslation();
+  const m = useMessages();
   const ref = useRef<HTMLButtonElement>(null);
   const [copied, setCopied] = useState(false);
 
@@ -107,7 +108,7 @@ export function SnapShotCopyButton({
                   showAnchoredCopyErrorToast(
                     ref,
                     error instanceof Error ? error : new Error(String(error)),
-                    mSource,
+                    m,
                   ),
               );
             }}

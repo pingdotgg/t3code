@@ -18,6 +18,7 @@ import { AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { useGT, useMessages, plural, part, n } from "gt-react";
+import { useUiTranslation } from "../../hooks/useUiTranslation";
 import {
   AppWindowIcon,
   ArrowUpDownIcon,
@@ -1380,6 +1381,7 @@ const FleetScene = memo(function FleetScene({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const t = useUiTranslation();
   const [hover, setHover] = useState<FleetFocus | null>(null);
   const [roving, setRoving] = useState(FLEET_CLIENT_NODE_ID);
   const [linkDrag, setLinkDrag] = useState<LinkDrag | null>(null);
@@ -2163,7 +2165,7 @@ const FleetScene = memo(function FleetScene({
         const spoken =
           node.phase === "connected"
             ? status
-            : gt`${{ status: environment ? savedBackendStatus(environment, m).text : status }}. Links unknown`;
+            : gt`${{ status: environment ? savedBackendStatus(environment, t, m).text : status }}. Links unknown`;
         const dimmed = !node.enabled || node.phase === "unsupported";
         const handle = layout.handles.get(node.id);
         const over = linkDrag?.overId === node.id;

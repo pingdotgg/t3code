@@ -541,11 +541,13 @@ function ArchivedThreadRow({
   ) => void;
 }) {
   const t = useUiTranslation();
+  const m = useMessages();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const canOperate = useEnvironmentScope(row.environmentId, AuthOrchestrationOperateScope);
   const archivedTooltip = formatChatTimestampTooltip(
     row.archivedAt ?? row.createdAt,
     timestampFormat,
+    m,
   );
   const timestampTooltip =
     row.archivedAt !== null && archivedTooltip.length > 0

@@ -213,6 +213,7 @@ export function useThreadActionMenu(input: {
         ...(shortcutLabel ? { shortcutLabel } : {}),
       },
       t,
+      m,
     );
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
@@ -239,6 +240,7 @@ export function useThreadActionMenu(input: {
                 action.slice("snooze:".length),
                 timestampFormat,
                 threadRef.environmentId,
+                m,
               );
         if (!preset || snoozeAndAdvance(threadRef, preset)) return;
         const result = await snoozeThread(threadRef, preset.snoozedUntil);
@@ -274,7 +276,7 @@ export function useThreadActionMenu(input: {
           return;
         case "popout":
           if (!wasPoppedOut) {
-            popOutThread(threadRef);
+            popOutThread(threadRef, m);
             return;
           }
           closeThreadPopout(threadRef);

@@ -148,7 +148,7 @@ export default function LargeTextViewer(props: {
           copyPending.current?.resolve(result.text);
           copyPending.current = null;
         } else if (result.type === "error") {
-          copyPending.current?.reject(new Error(previewFailureText(result)));
+          copyPending.current?.reject(new Error(previewFailureText(result, m)));
           copyPending.current = null;
           if (result.operation !== "copy") setError(result);
         } else if (result.type === "meta") {

@@ -195,7 +195,7 @@ export default function BinaryViewer(props: {
       if (result.type === "password") setIncorrectPassword(result.incorrect);
       else if (result.type === "error") {
         setDownloadTooLarge(result.code === "document-too-large" ? result : null);
-        setError(previewFailureText(result));
+        setError(previewFailureText(result, m));
       } else if (result.type === "archive") {
         setArchive(result);
         if (result.sizeBytes !== undefined) setSizeBytes(result.sizeBytes);

@@ -123,6 +123,7 @@ export function SidebarUpdateCapsule({
             restoredRetry === null ? [] : [[machine.environmentId, restoredRetry] as const],
           ),
         ),
+        m,
       );
     } else dismissSettledUpdateRunMachines();
   };

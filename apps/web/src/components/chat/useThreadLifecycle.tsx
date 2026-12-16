@@ -783,7 +783,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         return false;
       if (event.repeat) return;
       if (returnToMainWindow) returnToMainWindow();
-      else popOutThread(activeThreadRef);
+      else popOutThread(activeThreadRef, m);
     },
     "thread.regenerateTitle": ({ event }) => {
       if (eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)

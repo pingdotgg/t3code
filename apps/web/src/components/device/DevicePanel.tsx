@@ -44,7 +44,7 @@ import {
 import { DeviceWorkspace } from "./DeviceWorkspace";
 import { trackUserDeviceOpen } from "../preview/agentOpenedPreviews";
 import { PreviewPanelShell, type PreviewPanelMode } from "../preview/PreviewPanelShell";
-import { mSource } from "gt-react";
+import { useMessages } from "gt-react";
 
 const deviceKey = (device: Pick<DeviceSummary, "hostId" | "id">) =>
   `${device.hostId}\u0000${device.id}`;
@@ -57,6 +57,7 @@ export function DevicePanel(props: {
   readonly onDismissSetup: () => void;
 }) {
   const t = useUiTranslation();
+  const m = useMessages();
   const { environmentId, threadId } = props.threadRef;
   const { state, loaded, error: stateError, refresh: refreshState } = useDeviceState(environmentId);
   const list = useAtomCommand(deviceEnvironment.list, { reportFailure: false });
@@ -156,8 +157,7 @@ export function DevicePanel(props: {
       untrack();
       stopWatchingPicker();
     });
-    if (result._tag === "Failure")
-      settleOperation(formatEnvironmentQueryError(result.cause, mSource));
+    if (result._tag === "Failure") settleOperation(formatEnvironmentQueryError(result.cause, m));
     else {
       // The server opened the device for the starting thread, so its tab opens there.
       if (!pickerClosed) {
@@ -190,8 +190,7 @@ export function DevicePanel(props: {
       ),
     );
     const failure = results.find((result) => result._tag === "Failure");
-    if (failure?._tag === "Failure")
-      setStopError(formatEnvironmentQueryError(failure.cause, mSource));
+    if (failure?._tag === "Failure") setStopError(formatEnvironmentQueryError(failure.cause, m));
   };
 
   const floatActive = () => {
@@ -229,8 +228,7 @@ export function DevicePanel(props: {
         shutdown: powerOff,
       },
     }).then((result) => {
-      if (result._tag === "Failure")
-        settleOperation(formatEnvironmentQueryError(result.cause, mSource));
+      if (result._tag === "Failure") settleOperation(formatEnvironmentQueryError(result.cause, m));
       else closeSurface();
     });
   };

@@ -180,6 +180,8 @@ export function useUpdateEverything(
                 settleUpdateRunMachine(
                   machine.environmentId,
                   providerFailures.get(machine.environmentId) ?? null,
+                  undefined,
+                  resolve,
                 );
               }
             }
@@ -227,6 +229,7 @@ export function useUpdateEverything(
                   serverOutcome,
                   providerFailure: providerFailures.get(server.environmentId) ?? null,
                 },
+                resolve,
               );
               const finished = { label: server.serverLabel, outcome: serverOutcome };
               finishedServers.push(finished);

@@ -13,7 +13,7 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
-import { msg, useGT, type M, mSource } from "gt-react";
+import { msg, useGT, useMessages, type M } from "gt-react";
 import { CheckIcon, ExternalLinkIcon, CopyIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -102,6 +102,7 @@ export function SourceControlAppSignInSettings({
 }) {
   const t = useUiTranslation();
   const gt = useGT();
+  const m = useMessages();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const expiryTime = (expiresAt: number) =>
     formatShortTimestamp(new Date(expiresAt).toISOString(), timestampFormat);
@@ -135,7 +136,7 @@ export function SourceControlAppSignInSettings({
     const input = { provider: definition.kind, host };
     const started = await start({ environmentId, input });
     if (started._tag !== "Success") {
-      setState({ status: "failed", message: failureMessage(started.cause, mSource) });
+      setState({ status: "failed", message: failureMessage(started.cause, m) });
       return;
     }
     const prompt = started.value;
@@ -146,7 +147,7 @@ export function SourceControlAppSignInSettings({
       if (current.status !== "waiting" || current.prompt !== prompt) return current;
       return finished._tag === "Success"
         ? { status: "idle" }
-        : { status: "failed", message: failureMessage(finished.cause, mSource) };
+        : { status: "failed", message: failureMessage(finished.cause, m) };
     });
     if (finished._tag === "Success") onChanged();
   };

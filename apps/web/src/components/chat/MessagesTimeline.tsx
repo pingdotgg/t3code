@@ -1,4 +1,4 @@
-import { useGT, useMessages, mSource } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
 import {
@@ -484,6 +484,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   historyControls,
 }: MessagesTimelineProps) {
   const t = useUiTranslation();
+  const m = useMessages();
   const windowsHost =
     useAtomValue(serverEnvironment.configValueAtom(activeThreadEnvironmentId))?.environment.platform
       .os === "windows";
@@ -658,7 +659,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           toolCallVisibility,
           revealedMessageId,
         },
-        mSource,
+        m,
       )
     : null;
   const activeFindRunId =
@@ -706,7 +707,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           toolCallVisibility,
           revealedMessageId,
         },
-        mSource,
+        m,
       )
     ).get(citedEntry.id);
     setCitationExpandedFor(citationRequest.key);

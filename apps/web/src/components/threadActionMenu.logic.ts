@@ -573,6 +573,7 @@ const MAX_BRANCH_MENU_LABEL_LENGTH = 23;
 export function buildThreadActionMenuItems(
   state: ThreadActionMenuState,
   t: UiTranslator = translateUi.bind(null, "en"),
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   const items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     // The way back leads a popped-out thread's menu.
@@ -636,7 +637,7 @@ export function buildThreadActionMenuItems(
         ]
       : []),
     ...(state.grouped !== undefined
-      ? buildGroupMenuItems({ grouped: state.grouped, groups: state.groups ?? [] })
+      ? buildGroupMenuItems({ grouped: state.grouped, groups: state.groups ?? [] }, resolve)
       : []),
     {
       id: "rename",

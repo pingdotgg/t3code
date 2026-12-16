@@ -23,7 +23,7 @@ import {
 } from "./ConnectionsSettings.logic";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import { SettingsSection } from "./settingsLayout";
-import { mSource, type M } from "gt-react";
+import { useMessages, type M } from "gt-react";
 
 function reportFailure(
   t: UiTranslator,
@@ -60,6 +60,7 @@ export function ConnectDeviceApprovalSettings({
   readonly requestRevoke: (title: string, revoke: () => Promise<void>) => void;
 }) {
   const t = useUiTranslation();
+  const m = useMessages();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const approve = useAtomCommand(authEnvironment.approveConnectDevice, { reportFailure: false });
   const deny = useAtomCommand(authEnvironment.revokePairingLink, { reportFailure: false });
@@ -103,7 +104,7 @@ export function ConnectDeviceApprovalSettings({
                         t,
                         t("Could not deny the device"),
                         await deny({ environmentId, input: { id: request.id } }),
-                        mSource,
+                        m,
                       ),
                     )
                   }
@@ -119,7 +120,7 @@ export function ConnectDeviceApprovalSettings({
                         t,
                         t("Could not approve the device"),
                         await approve({ environmentId, input: { pairingLinkId: request.id } }),
-                        mSource,
+                        m,
                       ),
                     )
                   }
@@ -168,7 +169,7 @@ export function ConnectDeviceApprovalSettings({
                               environmentId,
                               input: { proofKeyThumbprint: device.proofKeyThumbprint },
                             }),
-                            mSource,
+                            m,
                           ),
                         ),
                     )

@@ -100,6 +100,7 @@ export function retryFailedUpdateRunServers(
     options: { readonly quiet: boolean },
   ) => Promise<ServerUpdateOutcome>,
   restored: ReadonlyMap<EnvironmentId, RestoredRetry> = new Map(),
+  m: M = mSource,
 ): void {
   const failed = (appAtomRegistry.get(updateEverythingRunAtom)?.machines ?? []).flatMap(
     (machine) => {
@@ -126,9 +127,14 @@ export function retryFailedUpdateRunServers(
         targetVersion,
       )
     ) {
-      settleUpdateRunMachine(environmentId, providerFailure, {
-        serverOutcome: { status: "updated" },
-      });
+      settleUpdateRunMachine(
+        environmentId,
+        providerFailure,
+        {
+          serverOutcome: { status: "updated" },
+        },
+        m,
+      );
     } else if (target !== "current") {
       pending.push({ target, providerFailure });
     }
@@ -150,7 +156,7 @@ export function retryFailedUpdateRunServers(
   });
   for (const { target, providerFailure } of pending) {
     void update(target, { quiet: true }).then((outcome) =>
-      settleUpdateRunMachine(target.environmentId, providerFailure, { serverOutcome: outcome }),
+      settleUpdateRunMachine(target.environmentId, providerFailure, { serverOutcome: outcome }, m),
     );
   }
 }
@@ -361,7 +367,7 @@ function followHandedOffServers(
       });
       appAtomRegistry.set(stateAtom, { status: "idle" });
       releaseState();
-      settleUpdateRunMachine(server.environmentId, failure);
+      settleUpdateRunMachine(server.environmentId, failure, undefined, m);
       if (failure === null) updatedServers += 1;
       else failures.push(m(msg`${{ machine: server.label }}: ${{ failure }}`));
       remaining -= 1;
