@@ -23,10 +23,7 @@ restarts never depend on npm cache eviction or a moving tag.
    as the stopped database. A failed check falls back to an offline copy. Never overwrite a
    published snapshot on retry. Files outside SQLite (such as attachments) are outside rollback.
 3. Start the new runtime as a trial. It must finish migrations, acquire fallible dependencies, bind
-   HTTP, and hold long-running roots at the activation gate before reporting `prepared`. The
-   launcher extends the wait on database or WAL changes and, on Linux, large reads by the trial.
-   A single index build can scan the entire history before its first write. A busy loop can
-   look the same, so each trial gets at most four hours.
+   HTTP, and hold long-running roots at the activation gate before reporting `prepared`.
 4. Only after the launcher commits the new version durably and replies `committed` may the child
    release activation gates and accept work. A failed or timed-out trial stops and restores the
    snapshot before booting the old version. Keep that snapshot through service restarts in case

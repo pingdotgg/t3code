@@ -52,10 +52,11 @@ const HANDOFF_DELAY_MS = 2_000;
 // The client stops listening after 30s. Leave time to persist the selection and send acceptance.
 const UPDATE_REPLY_TIMEOUT_MS = 30_000;
 const UPDATE_SELECTION_BUDGET_MS = UPDATE_REPLY_TIMEOUT_MS - 5_000;
-// A rollback erases completed migrations. Give a trial another window while the database is busy.
+/**
+ * Migrations count toward it and can scale with the database: tens of GB on a cold page cache
+ * take minutes. A missed window rolls back the database, so the next attempt pays the same cost.
+ */
 const PREPARED_TIMEOUT_MS = 30 * 60_000;
-// A busy loop can look like progress. Bound the outage even if every probe sees activity.
-const MAX_TRIAL_MS = 4 * 60 * 60_000;
 const TERMINATE_GRACE_MS = 5_000;
 // Keep SQLite startup and journaling from turning a full filesystem into a restart loop.
 const MIN_SERVICE_START_FREE_BYTES = 64 * 1024 ** 2;
@@ -443,23 +444,11 @@ const CLONED_BACKUP_HEADROOM_FRACTION = 0.1;
 // While the online backup holds its snapshot, the live WAL and its copy can each reach the server's 128 MiB gate.
 const ONLINE_BACKUP_WAL_HEADROOM_BYTES = 2 * 128 * 1024 ** 2;
 
-// A single CREATE INDEX can spend the whole window reading and sorting before writing any WAL
-// frames. Linux counts worker reads (including cache hits) in the process total.
-async function trialReadBytes(pid: number | undefined) {
-  // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
-  if (process.platform !== "linux" || pid === undefined) return 0;
-  const io = await NodeFSP.readFile(`/proc/${pid}/io`, "utf8").catch(() => "");
-  return Number(/^rchar:\s*(\d+)/m.exec(io)?.[1] ?? 0);
-}
-
-async function statDatabaseFiles(
-  dbPath: string,
-  suffixes: ReadonlyArray<(typeof DB_FILE_SUFFIXES)[number]> = DB_FILE_SUFFIXES,
-): Promise<ReadonlyArray<NodeFS.Stats>> {
+async function statDatabaseFiles(dbPath: string): Promise<ReadonlyArray<NodeFS.Stats>> {
   const stats: Array<NodeFS.Stats> = [];
   // SQLite keeps -wal and -shm beside the resolved file, not beside a symlink to it.
   const resolved = await NodeFSP.realpath(dbPath);
-  for (const suffix of suffixes) {
+  for (const suffix of DB_FILE_SUFFIXES) {
     const stat = await NodeFSP.stat(`${resolved}${suffix}`).catch((cause: unknown) => {
       if (suffix !== "" && (cause as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       throw cause;
@@ -467,12 +456,6 @@ async function statDatabaseFiles(
     if (stat !== undefined) stats.push(stat);
   }
   return stats;
-}
-
-async function databaseWrites(dbPath: string) {
-  // Readers alone change -shm.
-  const files = await statDatabaseFiles(dbPath, ["", "-wal"]);
-  return files.map((file) => `${file.size}:${file.mtimeMs}`).join(",");
 }
 
 // cp -c silently copies across volumes; require one device matching the APFS system volume's filesystem type.
@@ -1488,10 +1471,6 @@ export class Launcher {
       childVersion: version,
       ...(update === undefined ? {} : { update }),
     };
-    const writes =
-      role === "trial" && update?.status === "pending"
-        ? await databaseWrites(update.dbPath).catch(() => undefined)
-        : undefined;
     const spawnArguments = runtimeSpawnArguments(paths);
     const appendStdout = this.#output === undefined && isRegularFile(1);
     const appendStderr = this.#output === undefined && isRegularFile(2);
@@ -1535,22 +1514,12 @@ export class Launcher {
       this.#enqueue(() => this.#handleExit(managed, code, signal)),
     );
 
-    if (role === "trial") this.#waitForPrepared(managed, writes, 0, MAX_TRIAL_MS);
-  }
-
-  #waitForPrepared(
-    child: ManagedChild,
-    writes: string | undefined,
-    readBytes: number,
-    remainingMs: number,
-  ): void {
-    this.#timer = setTimeout(
-      () =>
-        this.#enqueue(() =>
-          this.#handlePreparedTimeout(child, writes, readBytes, remainingMs - PREPARED_TIMEOUT_MS),
-        ),
-      PREPARED_TIMEOUT_MS,
-    );
+    if (role === "trial") {
+      this.#timer = setTimeout(
+        () => this.#enqueue(() => this.#handlePreparedTimeout(managed)),
+        PREPARED_TIMEOUT_MS,
+      );
+    }
   }
 
   async #handleMessage(
@@ -1736,33 +1705,12 @@ export class Launcher {
     }
   }
 
-  async #handlePreparedTimeout(
-    child: ManagedChild,
-    writes: string | undefined,
-    readBytes: number,
-    remainingMs: number,
-  ): Promise<void> {
+  async #handlePreparedTimeout(child: ManagedChild): Promise<void> {
     const pending = this.#state.update;
     if (this.#child !== child || child.role !== "trial" || pending?.status !== "pending") {
       return;
     }
     this.#timer = undefined;
-    const [currentWrites, currentReadBytes] = await Promise.all([
-      databaseWrites(pending.dbPath).catch(() => undefined),
-      trialReadBytes(child.process.pid),
-    ]);
-    if (this.#stopRequested) return;
-    // Ignore small reads from logging, IPC and routine startup work.
-    const active =
-      (currentWrites !== undefined && writes !== undefined && currentWrites !== writes) ||
-      currentReadBytes - readBytes >= 64 * 1024 ** 2;
-    if (active && remainingMs > 0) {
-      this.#log(
-        "[service-launcher] Detected database activity or a large read. Waiting another 30 minutes for the trial.\n",
-      );
-      this.#waitForPrepared(child, currentWrites, currentReadBytes, remainingMs);
-      return;
-    }
     await this.#returnToPrevious(pending, "rolled-back", "prepared-timeout", child);
   }
 
