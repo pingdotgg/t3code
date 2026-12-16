@@ -145,7 +145,8 @@ interface Job {
   readonly model: string | undefined;
   account: Account;
   readonly attemptId: RunAttemptId;
-  readonly capacity: number;
+  readonly slot: LaunchSlot;
+  readonly order: number | undefined;
   readonly ready: Deferred.Deferred<void>;
 }
 interface QuotaHold {
@@ -250,6 +251,7 @@ interface Account {
   pressure: Pressure;
   readonly modelResets: Map<string, QuotaHold>;
   readonly pending: Map<ThreadId, Set<Job>>;
+  requeued?: boolean;
   readonly launches: Map<
     RunAttemptId,
     { launchedAt: number; acceptedAt?: number; phase: "granted" | "starting" | "stale" }
@@ -274,6 +276,7 @@ function enqueue(parent: ThreadId, job: Job) {
   const jobs = pending.get(parent);
   if (jobs) jobs.add(job);
   else pending.set(parent, new Set([job]));
+  if (job.order !== undefined) job.account.requeued = true;
   return job;
 }
 
@@ -307,13 +310,19 @@ function modelBlocked({ modelResets }: Account, model: string | undefined) {
 }
 
 function nextJob(account: Account) {
-  const { pending } = account;
-  for (const [parent, jobs] of pending) {
+  let selected: { parent: ThreadId; jobs: Set<Job>; job: Job } | undefined;
+  let requeued = false;
+  for (const [parent, jobs] of account.pending) {
     for (const job of jobs) {
+      if (job.order !== undefined) requeued = true;
+      if (selected && (job.order ?? Infinity) >= (selected.job.order ?? Infinity)) continue;
       if (modelBlocked(account, job.model)) continue;
-      return { parent, jobs, job };
+      if (!account.requeued) return { parent, jobs, job };
+      selected = { parent, jobs, job };
     }
   }
+  account.requeued = requeued;
+  return selected;
 }
 
 export class DelegateLaunches extends Context.Service<
@@ -588,8 +597,10 @@ const make = Effect.gen(function* () {
       Effect.forkScoped,
     );
 
-  // There is one wakeup for the earliest eligible launch. Rotate both accounts
-  // and parents after each grant, leaving FIFO order within a parent's batch.
+  // The worker keeps its slot across checkout retries. Replay rejected grants
+  // in their original order without spending another turn in the parent rotation.
+  const granted = new WeakMap<LaunchSlot, { attemptId: RunAttemptId; order: number }>();
+  let sequence = 0;
   const dispatch = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     let deadline = Infinity;
@@ -666,10 +677,13 @@ const make = Effect.gen(function* () {
       if (!selected) continue;
       const { parent, jobs, job } = selected;
       const local = starting.get(account) ?? 0;
-      if (occupied >= job.capacity || local >= job.capacity) continue;
+      if (occupied >= job.slot.capacity || local >= job.slot.capacity) continue;
       jobs.delete(job);
-      pending.delete(parent);
-      if (jobs.size) pending.set(parent, jobs);
+      if (job.order === undefined) {
+        granted.set(job.slot, { attemptId: job.attemptId, order: ++sequence });
+        pending.delete(parent);
+        if (jobs.size) pending.set(parent, jobs);
+      } else if (!jobs.size) pending.delete(parent);
       accounts.delete(key);
       accounts.set(key, account);
       occupied++;
@@ -691,12 +705,13 @@ const make = Effect.gen(function* () {
       function* (instanceId, parent, attemptId, slot, model) {
         const ready = yield* Deferred.make<void>();
         const { key, provider } = yield* accountKey(instanceId);
-        const capacity = slot.capacity;
         const job = yield* Effect.acquireRelease(
           Effect.sync(() => {
             const account = accountFor(launchKey(key, model));
             if (provider) updateLogin(account, provider);
-            return enqueue(parent, { instanceId, model, account, attemptId, capacity, ready });
+            const previous = granted.get(slot);
+            const order = previous?.attemptId === attemptId ? previous.order : undefined;
+            return enqueue(parent, { instanceId, model, account, attemptId, slot, ready, order });
           }),
           (job) =>
             Effect.gen(function* () {
