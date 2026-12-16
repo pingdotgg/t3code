@@ -65,7 +65,10 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
-import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
+import {
+  antigravityToolMayChangeOutlivingSubagents,
+  normalizeAntigravitySessionUpdate,
+} from "../../provider/acp/AntigravityProtocol.ts";
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
@@ -600,7 +603,10 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
   const awaitPromptSettled = () =>
     agy.harness.awaitEventOf(
       "turn_item.updated",
-      (e) => e.turnItem.type === "assistant_message" && e.turnItem.status === "completed",
+      (e) =>
+        e.turnItem.threadId === agy.threadId &&
+        e.turnItem.type === "assistant_message" &&
+        e.turnItem.status === "completed",
       "prompt settled",
     );
 
@@ -2243,8 +2249,10 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       if (!duringPrompt) {
         yield* TestClock.adjust("10 minutes");
         yield* report;
+        yield* Queue.clear(agy.scheduledFinalizes);
         yield* agy.send(u.msg("The researcher found it."));
         yield* agy.send(AGY_USAGE);
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
         yield* TestClock.adjust("3 seconds");
       }
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
@@ -2304,8 +2312,10 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           tStep(5, "PLANNER_RESPONSE", "Updated README.md and verified all tests pass."),
         ]);
         yield* profile.writeJson(SESSION_ID, "messages", "report.json", { sender: "child-1" });
+        yield* Queue.clear(agy.scheduledFinalizes);
         yield* agy.send(u.msg("The researcher finished."));
         yield* agy.send(AGY_USAGE);
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
         yield* TestClock.adjust("3 seconds");
         yield* turn.awaitTerminal();
 
@@ -2486,8 +2496,10 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           content: "[swarm] new board message #1",
         });
         yield* profile.writeMembers("worker-1", "mentions");
+        yield* Queue.clear(agy.scheduledFinalizes);
         yield* agy.send(u.msg("Round 1 summary."));
         yield* agy.send(AGY_USAGE);
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
         yield* TestClock.adjust("3 seconds");
         yield* turn1.awaitTerminal();
         assert.equal(agy.harness.subagents().at(-1)?.status, "idle");
@@ -2513,8 +2525,11 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* agy.harness.awaitEventOf("message.updated", (e) =>
           e.message.text.includes("Waiting on @author for round 2."),
         );
-        const reactivated = agy.harness.eventsOf("subagent.updated").at(-1)?.subagent;
-        assert.deepEqual([reactivated?.status, reactivated?.runId], ["running", turn2.runId]);
+        const reactivated = (yield* agy.harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.runId === turn2.runId && e.subagent.status === "running",
+        )).subagent;
+        assert.deepEqual([reactivated.status, reactivated.runId], ["running", turn2.runId]);
 
         yield* agy.harness.awaitEventOf(
           "turn_item.updated",
@@ -2737,6 +2752,344 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         assert.deepEqual(
           [authorFinal()?.status, authorFinal()?.result],
           ["idle", "Round 2 done after prompt settlement."],
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  // Slow outliving-subagent disk scans must not block permissions, session updates, or Stop.
+  it.effect(
+    "does not block permissions, updates, or Stop while outliving-subagent reconciliation reads disk",
+    () =>
+      Effect.gen(function* () {
+        let gateReads = false;
+        let reportAtWork = true;
+        let discoverStaleChild = false;
+        let promptCount = 0;
+        let activeReads = 0;
+        let maxConcurrentReads = 0;
+        let readEntered = yield* Deferred.make<void>();
+        let releaseRead = yield* Deferred.make<void>();
+        const readCompleted = yield* Queue.unbounded<number>();
+        let readCount = 0;
+        const armReadGate = Effect.gen(function* () {
+          readEntered = yield* Deferred.make<void>();
+          releaseRead = yield* Deferred.make<void>();
+          gateReads = true;
+        });
+
+        const agy = yield* openAgyHarness({
+          runtimeMode: "full-access",
+          runtime: {
+            onPrompt: Effect.fn("reconcileOffPermit.onPrompt")(
+              function* (_payload, _promptOptions, ctrl) {
+                promptCount += 1;
+                if (promptCount === 1) {
+                  yield* ctrl.emitSessionUpdate(
+                    normalizeAntigravitySessionUpdate({
+                      sessionId: SESSION_ID,
+                      update: swarmAddTool(
+                        "call_swarm_slow",
+                        "worker",
+                        "Slow scan test",
+                        "completed",
+                        "worker-1",
+                      ),
+                    }).update,
+                  );
+                }
+                return END_TURN;
+              },
+            ),
+          },
+          flavorOverrides: {
+            outlivingSubagentsAtWork: () =>
+              Effect.sync(() =>
+                discoverStaleChild
+                  ? [
+                      {
+                        nativeTaskId: "call_stale_after_stop",
+                        childSessionId: "worker-stale",
+                        prompt: "Stale child",
+                        title: "Stale",
+                        parked: false,
+                      },
+                    ]
+                  : [],
+              ),
+            toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
+            subagentsOutlivingPrompt: ({ nativeTaskIds }) =>
+              Effect.gen(function* () {
+                activeReads += 1;
+                maxConcurrentReads = Math.max(maxConcurrentReads, activeReads);
+                const snapshotAtWork = reportAtWork;
+                if (gateReads) {
+                  gateReads = false;
+                  yield* Deferred.succeed(readEntered, undefined);
+                  yield* Deferred.await(releaseRead);
+                }
+                const seq = ++readCount;
+                yield* Queue.offer(readCompleted, seq);
+                return {
+                  atWork: snapshotAtWork ? nativeTaskIds : [],
+                  parked: [],
+                  ended: [],
+                };
+              }).pipe(
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    activeReads -= 1;
+                  }),
+                ),
+              ),
+          },
+        });
+
+        const turn = yield* agy.thread.startTurn("start worker");
+        yield* Queue.take(agy.promptSettledWithBackgroundWork);
+        assert.equal(agy.harness.subagents().at(-1)?.status, "running");
+
+        // A stale idle read started before a mid-read wake must not mark the running child idle.
+        yield* Queue.clear(readCompleted);
+        yield* armReadGate;
+        reportAtWork = false;
+        yield* agy.send(AGY_USAGE);
+        yield* Deferred.await(readEntered);
+
+        // Permissions, session updates, and a mid-read wake must complete while the read is blocked.
+        const permission = yield* agy.controller().requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: {
+            toolCallId: "call_subagent_cmd",
+            kind: "execute",
+            title: "git status",
+            status: "pending",
+          },
+          options: [
+            { optionId: "allow", name: "Allow", kind: "allow_once" },
+            { optionId: "deny", name: "Deny", kind: "reject_once" },
+          ],
+        });
+        assert.deepEqual(permission, {
+          outcome: { outcome: "selected", optionId: "allow" },
+        });
+        reportAtWork = true;
+        yield* agy.send(
+          u.tc("call_post_wake", "Run post_message", "other", "completed", {
+            text: "@worker keep going",
+          }),
+        );
+        yield* agy.send(u.msg("Progress while disk read is blocked."));
+        yield* agy.harness.awaitEventOf("message.updated", (e) =>
+          e.message.text.includes("Progress while disk read is blocked."),
+        );
+
+        // Releasing the stale idle read must leave the worker running through the trailing read.
+        yield* Deferred.succeed(releaseRead, undefined);
+        yield* Queue.take(readCompleted);
+        yield* Queue.take(readCompleted);
+        assert.equal(agy.harness.subagents().at(-1)?.status, "running");
+        assert.isFalse(
+          agy.harness.eventsOf("subagent.updated").some((e) => e.subagent.status === "idle"),
+        );
+
+        // Now let the worker finish and close the reopened reply so deferred finalize runs.
+        reportAtWork = false;
+        yield* Queue.clear(agy.scheduledFinalizes);
+        yield* agy.send(AGY_USAGE);
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.equal(agy.harness.subagents().at(-1)?.status, "idle");
+        assert.equal(maxConcurrentReads, 1);
+
+        // Startup and prompt-settlement roster reads must not block explicit Stop or suppress restart.
+        reportAtWork = true;
+        discoverStaleChild = true;
+        yield* armReadGate;
+        yield* Queue.clear(agy.promptCallbacks);
+        const turn2 = yield* agy.thread.startTurn("start worker 2");
+        yield* Deferred.await(readEntered);
+        yield* turn2.interrupt({ requestRuntimeRestart: true });
+        assert.equal((yield* turn2.awaitTerminal()).status, "interrupted");
+
+        yield* Queue.clear(readCompleted);
+        yield* Deferred.succeed(releaseRead, undefined);
+        yield* Queue.take(readCompleted);
+        yield* Queue.take(agy.promptCallbacks);
+        discoverStaleChild = false;
+        // Drain the event collector through a subsequent turn so any stale event would be visible.
+        const turn3 = yield* agy.thread.turn("after stop");
+        assert.equal(turn3.terminal.status, "completed");
+        assert.equal(agy.spawnCount(), 2);
+        assert.isFalse(
+          agy.harness
+            .eventsOf("subagent.updated")
+            .some((e) => e.subagent.nativeTaskRef?.nativeId === "call_stale_after_stop"),
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "stops a worker mid-step while its transcript read is slow and settles its open items",
+    () =>
+      Effect.gen(function* () {
+        const readEntered = yield* Deferred.make<void>();
+        const releaseReads = yield* Deferred.make<void>();
+        let slowReads = false;
+        const agy = yield* openAgyHarness({
+          runtimeMode: "full-access",
+          runtime: {
+            onPrompt: Effect.fn("slowTranscript.onPrompt")(function* (_payload, _options, ctrl) {
+              yield* ctrl.emitSessionUpdate(
+                normalizeAntigravitySessionUpdate({
+                  sessionId: SESSION_ID,
+                  update: swarmAddTool("call_w", "worker-w", "w", "completed", "worker-w"),
+                }).update,
+              );
+              return yield* Effect.never;
+            }),
+          },
+          flavorOverrides: {
+            outlivingSubagentsAtWork: () => Effect.succeed([]),
+            subagentsOutlivingPrompt: ({ nativeTaskIds }) =>
+              Effect.succeed({ atWork: nativeTaskIds, parked: [], ended: [] }),
+            readSubagentTranscript: () =>
+              Effect.gen(function* () {
+                if (slowReads) {
+                  yield* Deferred.succeed(readEntered, undefined);
+                  yield* Deferred.await(releaseReads);
+                }
+                // The worker is mid-step: still thinking, and a command has no result yet.
+                return {
+                  entries: [
+                    { kind: "reasoning", itemId: "w-think", text: "Planning", status: "running" },
+                    {
+                      kind: "tool",
+                      itemId: "w-cmd",
+                      toolCall: {
+                        toolCallId: "w-cmd",
+                        kind: "execute",
+                        title: "run_command",
+                        status: "inProgress",
+                        command: "sleep 2",
+                        data: {},
+                      },
+                    },
+                  ],
+                  model: undefined,
+                };
+              }),
+          },
+        });
+        const turn = yield* agy.thread.startTurn("start");
+        yield* agy.harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "running");
+        yield* TestClock.adjust("1 second");
+        const isOpenItem = (id: string) => id.includes("w-think") || id.includes("w-cmd");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.id.includes("w-cmd") && e.turnItem.status === "running",
+        );
+        slowReads = true;
+        yield* TestClock.adjust("5 seconds");
+        yield* Deferred.await(readEntered);
+
+        // Every transcript read stays blocked; Stop must not wait on any of them.
+        yield* turn.interrupt({ requestRuntimeRestart: true });
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        const lastStatus = new Map<string, string>();
+        for (const e of agy.harness.eventsOf("turn_item.updated")) {
+          if (isOpenItem(e.turnItem.id)) lastStatus.set(e.turnItem.id, e.turnItem.status);
+        }
+        assert.equal(lastStatus.size, 2);
+        assert.notInclude([...lastStatus.values()], "running");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect.each(["a parked-worker poll", "a tool change"] as const)(
+    "wakes a worker the settlement scan found at work when %s overlaps it",
+    (overlap) =>
+      Effect.gen(function* () {
+        const settleReadEntered = yield* Deferred.make<void>();
+        const releaseSettleRead = yield* Deferred.make<void>();
+        const startupRead = yield* Deferred.make<void>();
+        let phase: "first" | "startup" | "settle" | "after" = "first";
+        const agy = yield* openAgyHarness({
+          runtimeMode: "full-access",
+          runtime: {
+            onPrompt: Effect.fn("parkedOverlap.onPrompt")(function* (_payload, _options, ctrl) {
+              if (phase === "first") {
+                for (const [id, name] of [
+                  ["call_a", "worker-a"],
+                  ["call_b", "worker-b"],
+                ] as const) {
+                  yield* ctrl.emitSessionUpdate(
+                    normalizeAntigravitySessionUpdate({
+                      sessionId: SESSION_ID,
+                      update: swarmAddTool(id, name, name, "completed", name),
+                    }).update,
+                  );
+                }
+                return END_TURN;
+              }
+              yield* Deferred.await(startupRead);
+              phase = "settle";
+              return END_TURN;
+            }),
+          },
+          flavorOverrides: {
+            outlivingSubagentsAtWork: () => Effect.succeed([]),
+            subagentsOutlivingPrompt: ({ parkedChildrenOnly }) =>
+              Effect.gen(function* () {
+                if (parkedChildrenOnly === true) {
+                  return { atWork: [], parked: [], ended: ["call_a"] };
+                }
+                if (phase === "startup") yield* Deferred.succeed(startupRead, undefined);
+                if (phase === "after") return { atWork: ["call_b"], parked: ["call_a"], ended: [] };
+                if (phase !== "settle") {
+                  return { atWork: [], parked: ["call_a"], ended: [] };
+                }
+                phase = "after";
+                // B picked up a new instruction since the last scan.
+                yield* Deferred.succeed(settleReadEntered, undefined);
+                yield* Deferred.await(releaseSettleRead);
+                return { atWork: ["call_b"], parked: ["call_a"], ended: [] };
+              }),
+            toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
+          },
+        });
+        const statusOf = (nativeId: string) =>
+          agy.harness.subagents().find((subagent) => subagent.nativeTaskRef?.nativeId === nativeId);
+
+        const turn1 = yield* agy.thread.startTurn("start workers");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+        assert.deepInclude(statusOf("call_a"), { status: "idle", parked: true });
+        assert.equal(statusOf("call_b")?.status, "idle");
+
+        phase = "startup";
+        yield* Queue.clear(agy.promptSettledWithBackgroundWork);
+        yield* agy.thread.startTurn("continue");
+        yield* Deferred.await(settleReadEntered);
+        if (overlap === "a parked-worker poll") {
+          // The parked-only poll reports A killed while the settlement scan is still reading.
+          yield* agy.pollParkedSubagents;
+          yield* agy.harness.awaitEventOf(
+            "subagent.updated",
+            (e) => e.subagent.nativeTaskRef?.nativeId === "call_a" && e.subagent.parked !== true,
+          );
+        } else {
+          yield* agy.send(
+            u.tc("call_post", "Run post_message", "other", "completed", { text: "@worker-b go" }),
+          );
+          yield* agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.id.includes("call_post") && e.turnItem.status === "completed",
+          );
+        }
+        yield* Deferred.succeed(releaseSettleRead, undefined);
+        yield* Queue.take(agy.promptSettledWithBackgroundWork);
+        yield* agy.harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.nativeTaskRef?.nativeId === "call_b" && e.subagent.status === "running",
         );
       }).pipe(Effect.provide(layerSession)),
   );
