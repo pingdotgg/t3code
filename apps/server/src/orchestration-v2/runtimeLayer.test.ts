@@ -5564,7 +5564,7 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
         }),
     );
 
-    it.effect("rejects Send now on a queued run whose instance the project turned off", () =>
+    it.effect("rejects Send now when the project turned off the current provider", () =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const events = yield* EventSink.EventSinkV2;
@@ -5604,7 +5604,7 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
           messageId: MessageId.make(`${threadId}:message:queued`),
           text: "Queued",
           attachments: [],
-          modelSelection: { instanceId: alternateInstanceId, model: "gpt-5.5" },
+          modelSelection,
           dispatchMode: { type: "queue_after_active" },
         });
 
@@ -5622,9 +5622,23 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
               occurredAt: now,
               payload: { ...activeRun, status: "interrupted", completedAt: now },
             },
+            {
+              id: EventId.make(`${threadId}:queue-held`),
+              type: "run.updated",
+              threadId,
+              runId: queuedRun.id,
+              occurredAt: now,
+              payload: { ...queuedRun, queueHeld: true },
+            },
           ],
         });
 
+        yield* orchestrator.dispatch({
+          type: "thread.model-selection.set",
+          commandId: CommandId.make(`${threadId}:switch`),
+          threadId,
+          modelSelection: { instanceId: alternateInstanceId, model: "gpt-5.5" },
+        });
         const rejected = yield* orchestrator
           .dispatch({
             type: "queued-run.start",

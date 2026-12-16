@@ -68,7 +68,11 @@ describe("Spec: Queue and Holds", () => {
     );
   });
 
-  it.effect.each(["the reset passes", "the user resumes"] as const)(
+  it.effect.each([
+    "the reset passes",
+    "the user resumes",
+    "the user sends on the current provider",
+  ] as const)(
     "holds a limited provider's queue through another provider's turn until %s",
     (release) => {
       const story = Story.make({
@@ -80,6 +84,8 @@ describe("Spec: Queue and Holds", () => {
         },
       });
       const t1 = Thread.ref(`limit-switch-${release}`);
+      const sendOnCurrent = release === "the user sends on the current provider";
+      const destination = sendOnCurrent ? story.providers.codex_alt : story.providers.codex;
       return story(
         Story.when(Thread.create(t1, { modelSelection: codexModel })),
         Story.when(Thread.send(t1, "limited")),
@@ -107,13 +113,15 @@ describe("Spec: Queue and Holds", () => {
 
         ...(release === "the reset passes"
           ? [Story.advance("61 minutes"), Story.resumeQueuedRuns()]
-          : [
-              Story.when(Thread.resumeQueue(t1)),
-              Story.call(story.providers.codex_alt.unloadThread, { threadId: t1 }),
-              Story.succeed(story.providers.codex_alt.unloadThread),
-            ]),
-        Story.call(story.providers.codex.startTurn, { threadId: t1, text: /queued-codex/ }),
-        Story.succeed(story.providers.codex.startTurn),
+          : sendOnCurrent
+            ? [Story.when(Thread.startQueued(t1))]
+            : [
+                Story.when(Thread.resumeQueue(t1)),
+                Story.call(story.providers.codex_alt.unloadThread, { threadId: t1 }),
+                Story.succeed(story.providers.codex_alt.unloadThread),
+              ]),
+        Story.call(destination.startTurn, { threadId: t1, text: /queued-codex/ }),
+        Story.succeed(destination.startTurn),
         Story.emit(Provider.turnRunning(t1)),
         Story.emit(Provider.turnCompleted(t1)),
         Story.runs(t1, ["failed", "completed", "completed"]),
@@ -178,6 +186,28 @@ describe("Spec: Queue and Holds", () => {
           assert.deepEqual(p.runs[1]?.modelSelection, altModel);
           assert.equal(p.thread.providerInstanceId, altModel.instanceId);
         }),
+      );
+    },
+  );
+
+  it.effect(
+    "rejects Send now before releasing a goal control unsupported by the current provider",
+    () => {
+      const story = Story.make({
+        name: "queue-goal-provider",
+        defaultModel: claudeModel,
+        providers: { claude: { driver: "claudeAgent" }, codex: { driver: "codex" } },
+      });
+      const t1 = Thread.ref("queued-goal");
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(Thread.queue(t1, "/goal pause", { modelSelection: codexModel })),
+        Story.when(Thread.stop(t1)),
+        Story.turnInterrupts(t1),
+        Story.when(Thread.startQueued(t1)),
+        Story.rejected("OrchestratorDispatchError", /Claude goals cannot be paused/),
+        Story.runs(t1, ["interrupted", "queued:held"]),
+        Story.projection(t1, (p) => assert.deepEqual(p.runs[1]?.modelSelection, codexModel)),
       );
     },
   );

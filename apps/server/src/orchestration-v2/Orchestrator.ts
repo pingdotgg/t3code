@@ -18495,6 +18495,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const projection = { thread, runs, messages };
         const selectedRunId = command.type === "queued-run.start" ? command.runId : undefined;
         const selectedRun = queued.find((run) => run.id === selectedRunId);
+        let nextInstanceId = thread.modelSelection.instanceId;
         if (selectedRunId !== undefined) {
           const selectedMessage = projection.messages.find(
             (message) => message.id === selectedRun?.userMessageId,
@@ -18512,12 +18513,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               cause: "A queued user message can only be sent now while the thread is stopped.",
             });
           }
+          yield* ensureGoalCommandSupported(command, selectedMessage, nextInstanceId);
+        } else {
+          const nextRun = queuedRunsInDeliveryOrder(projection)[0];
+          if (nextRun) nextInstanceId = queuedRunModelSelection(projection, nextRun).instanceId;
         }
-        const nextRun = selectedRun ?? queuedRunsInDeliveryOrder(projection)[0];
-        const nextInstanceId =
-          nextRun === undefined
-            ? projection.thread.providerInstanceId
-            : queuedRunModelSelection(projection, nextRun).instanceId;
         // A manual start only honors a usage limit on the latest executed run.
         const latest = latestExecutedRun(runs);
         if (latest?.status === "failed" && latest.providerInstanceId === nextInstanceId) {
@@ -18580,6 +18580,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ];
         for (const run of queued) {
           const position = messageOrder.indexOf(run);
+          const selection =
+            run === selectedRun && run.providerInstanceId !== nextInstanceId
+              ? thread.modelSelection
+              : run.modelSelection;
           yield* emit(
             events,
             command,
@@ -18587,10 +18591,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             type: "run.updated",
             threadId: command.threadId,
             runId: run.id,
-            providerInstanceId: run.providerInstanceId,
+            providerInstanceId: selection.instanceId,
             occurredAt: now,
             payload: {
               ...run,
+              modelSelection: selection,
+              providerInstanceId: selection.instanceId,
               queueHeld: false,
               ...(position === -1 ? {} : { queuePosition: position + 1 }),
             },
