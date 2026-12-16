@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  HTML_RENDER_UNFITTED,
+  type HtmlRenderFit,
+  htmlRenderFitReport,
+  htmlRenderFitSettle,
   htmlRenderFrameHeight,
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
@@ -27,6 +31,46 @@ describe("htmlRenderFrameHeight", () => {
       [1143, 1144, 1145, 1300].map((width) => htmlRenderFrameHeight(responsive, width)),
     ).toEqual([700, 250, 250, 250]);
   });
+});
+
+describe("htmlRenderFitReport", () => {
+  // A host at 60Hz: `page` answers each frame with the height it reports for the frame's height.
+  function run(page: (frame: number, tick: number) => number, ticks: number, start = 600) {
+    let fit: HtmlRenderFit = htmlRenderFitReport(HTML_RENDER_UNFITTED, start, 0);
+    let reported = start;
+    for (let tick = 1; tick <= ticks; tick++) {
+      const now = tick * 16;
+      const settleAt = fit.held?.settleAt;
+      if (settleAt !== undefined && settleAt <= now) fit = htmlRenderFitSettle(fit, settleAt);
+      const height = page(fit.height!, tick);
+      if (height !== reported) fit = htmlRenderFitReport(fit, (reported = height), now);
+    }
+    return fit;
+  }
+
+  it.each([
+    ["grows with its frame", (frame: number) => frame + 36],
+    ["flips with its frame", (frame: number) => (frame > 650 ? 500 : 700)],
+    [
+      "grows with its frame and flips on its own",
+      (frame: number, tick: number) => frame + (tick % 2 === 0 ? 36 : -4),
+    ],
+  ])("stops following a page that %s", (_name, page) => {
+    const fit = run(page, 600);
+    expect(fit.height).toBeLessThan(2000);
+    expect(fit.height).toBe(run(page, 300).height);
+    // A remounted frame opens at that height and gets the same report again.
+    expect(htmlRenderFitReport(fit, page(fit.height!, 600), 60_000).height).toBe(fit.height);
+  });
+
+  it.each([9, 20, 21, 22, 45, 120])(
+    "follows a %i-frame accelerating transition to its end and back",
+    (frames) => {
+      const eased = (tick: number) => Math.ceil(600 * Math.min(1, tick / frames) ** 2);
+      expect(run((_frame, tick) => 200 + eased(tick), frames + 60, 200).height).toBe(800);
+      expect(run((_frame, tick) => 800 - eased(tick), frames + 60, 800).height).toBe(200);
+    },
+  );
 });
 
 describe("injectHtmlRenderBootstrap", () => {

@@ -287,6 +287,79 @@ export const HTML_RENDER_THEME_GUIDE = [
   "The base sheet sets background, text, and font.",
 ].join(" ");
 
+// Reports closer together than this are one run: an animation, or a page and its frame resizing each other.
+const FIT_RUN_GAP_MS = 100;
+// Longer than the frames of a short transition, so only a long one is ever held for a frame.
+const FIT_RUN_LENGTH = 20;
+const FIT_SETTLE_MS = 150;
+
+/** What a frame that follows its page's height reports has seen so far. */
+export interface HtmlRenderFit {
+  /** The page height the frame is fitted to. */
+  readonly height?: number;
+  readonly at: number;
+  readonly run: number;
+  /** Set once a held report was fitted after the page went quiet, to see whether the page answers. */
+  readonly probing?: boolean;
+  /**
+   * A report the frame did not follow, and the height before it. With `settleAt` the page gets
+   * the report once it has been quiet until then; without it the page answered a fit like that.
+   */
+  readonly held?: { readonly report: number; readonly from: number; readonly settleAt?: number };
+}
+
+export const HTML_RENDER_UNFITTED: HtmlRenderFit = { at: 0, run: 0 };
+
+/**
+ * A page sized from its window and a frame that fits it resize each other without end, which looks
+ * like an animation while the frame follows. So a long run of reports is held: an animation moves
+ * on the same way and is followed again; a page that stops with its frame is fitted once more
+ * (`htmlRenderFitSettle`), and held for good if it answers that fit too.
+ */
+export function htmlRenderFitReport(
+  fit: HtmlRenderFit,
+  report: number,
+  now: number,
+): HtmlRenderFit {
+  const { held } = fit;
+  if (held !== undefined) {
+    if (report === held.report) return fit;
+    if (Math.sign(report - held.report) === Math.sign(held.report - held.from)) {
+      return { height: report, at: now, run: 0 };
+    }
+    return {
+      ...fit,
+      at: now,
+      held: {
+        report,
+        from: held.report,
+        ...(held.settleAt === undefined ? {} : { settleAt: now + FIT_SETTLE_MS }),
+      },
+    };
+  }
+  if (report === fit.height) return fit;
+  const quick = now - fit.at < FIT_RUN_GAP_MS;
+  const run = quick ? fit.run + 1 : 1;
+  if (fit.height !== undefined && quick && (fit.probing || run > FIT_RUN_LENGTH)) {
+    return {
+      ...fit,
+      at: now,
+      held: {
+        report,
+        from: fit.height,
+        ...(fit.probing ? {} : { settleAt: now + FIT_SETTLE_MS }),
+      },
+    };
+  }
+  return { height: report, at: now, run };
+}
+
+/** Call at `held.settleAt`: the page was quiet since, so the frame takes the held report. */
+export function htmlRenderFitSettle(fit: HtmlRenderFit, now: number): HtmlRenderFit {
+  if (fit.held?.settleAt === undefined) return fit;
+  return { height: fit.held.report, at: now, run: 0, probing: true };
+}
+
 export const HTML_RENDER_LAYOUT_GUIDE = [
   `Frame width is reply width (${HTML_RENDER_COLUMN_WIDTH}px desktop, ~360px phones), on the thread background.`,
   "Leave html, body, and the outer element with no background color, no outer card, border, banner title, or side padding. This wins over any rule that sets a page background.",

@@ -12,6 +12,7 @@ import { useEffect, useState } from "react";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
+import { useHtmlRenderFit } from "~/hooks/useHtmlRenderFit";
 
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
@@ -21,19 +22,6 @@ import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const MIN_URL_LIFE_MS = 5 * 60_000;
-const MAX_MEASURED_CONTENT_HEIGHTS = 200;
-
-// The height each render's page last reported, so a remounted frame opens at it before its page loads.
-const measuredContentHeights = new Map<string, number>();
-
-function rememberContentHeight(attachmentId: string, height: number) {
-  measuredContentHeights.delete(attachmentId);
-  measuredContentHeights.set(attachmentId, height);
-  if (measuredContentHeights.size > MAX_MEASURED_CONTENT_HEIGHTS) {
-    const oldest = measuredContentHeights.keys().next().value;
-    if (oldest !== undefined) measuredContentHeights.delete(oldest);
-  }
-}
 
 export function HtmlRenderFrame(props: {
   readonly environmentId: EnvironmentId;
@@ -51,9 +39,7 @@ export function HtmlRenderFrame(props: {
     });
   };
   // Client fonts can exceed the server-measured height and cause nested scrolling.
-  const [contentHeight, setContentHeight] = useState(() =>
-    measuredContentHeights.get(attachmentId),
-  );
+  const [contentHeight, onContentHeight] = useHtmlRenderFit(attachmentId);
   const height = htmlRenderFrameHeight(props.htmlRender, width, contentHeight);
   const fileName = htmlRenderFileName(title);
   const resource = {
@@ -94,10 +80,7 @@ export function HtmlRenderFrame(props: {
             threadRef={props.threadRef}
             className="block size-full"
             containScroll
-            onContentHeight={(height) => {
-              rememberContentHeight(attachmentId, height);
-              setContentHeight(height);
-            }}
+            onContentHeight={onContentHeight}
             onFullscreenChange={onFullscreenChange}
           />
           <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">

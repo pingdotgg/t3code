@@ -12,6 +12,7 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { useHtmlRenderFit } from "~/hooks/useHtmlRenderFit";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { observeResize } from "~/lib/observeResize";
 
@@ -33,7 +34,7 @@ export function GuestHtmlRender({
   const boxRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
-  const [contentHeight, setContentHeight] = useState<number>();
+  const [contentHeight, onContentHeight] = useHtmlRenderFit();
   // The theme rides in the fragment for the first paint; later changes are posted. The page sits
   // inline among the shared messages, so its scrollIntoView calls are contained.
   const [src] = useState(
@@ -60,7 +61,7 @@ export function GuestHtmlRender({
       if (frame === null || event.source !== frame.contentWindow) return;
       const height = readHtmlRenderContentHeight(event.data);
       if (height !== undefined) {
-        setContentHeight(height);
+        onContentHeight(height);
         return;
       }
       // Only while the reader is using this frame, so a page cannot open links on its own.
@@ -77,7 +78,7 @@ export function GuestHtmlRender({
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, []);
+  }, [onContentHeight]);
 
   return (
     <div

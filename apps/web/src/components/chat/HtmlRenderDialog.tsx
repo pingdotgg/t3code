@@ -8,6 +8,7 @@ import { useGT } from "gt-react";
 import { MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
+import { useHtmlRenderFit } from "~/hooks/useHtmlRenderFit";
 import { observeResize } from "~/lib/observeResize";
 import { textDirection } from "~/textDirection";
 
@@ -34,7 +35,7 @@ export function HtmlRenderDialog(props: {
       if (entry) setWidth(Math.round(entry.contentRect.width));
     });
   };
-  const [contentHeight, setContentHeight] = useState<number>();
+  const [contentHeight, onContentHeight] = useHtmlRenderFit();
   // Zoom divides the page's layout width, so the page reflows to fill the card
   // at every level, and the frame is as tall as the page so only the card scrolls.
   const height = htmlRenderFrameHeight(props.htmlRender, width / zoom, contentHeight);
@@ -69,7 +70,7 @@ export function HtmlRenderDialog(props: {
                   title={title}
                   threadRef={props.threadRef}
                   className="block size-full outline-none"
-                  onContentHeight={setContentHeight}
+                  onContentHeight={onContentHeight}
                   onUnhandledEscape={props.onClose}
                 />
               </div>
