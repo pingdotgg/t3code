@@ -477,7 +477,7 @@ export function makeCopilotSdkEventTranslator() {
   };
 }
 
-const withoutT3Instructions = (prompt: string) =>
+export const withoutT3Instructions = (prompt: string) =>
   prompt.replace(/^<t3_code_instructions>[\s\S]*?<\/t3_code_instructions>\s*/, "");
 
 /** History leaves out streaming deltas, so a replay renders each complete message instead. */
@@ -710,14 +710,15 @@ export function copilotApprovalPresentation(
     ...presentation,
     prompt: [
       escalation.requestSandboxPermissive === true
-        ? "Run with the sandbox's file and process limits lifted. Network limits stay."
+        ? "Run with the sandbox's file and process limits lifted."
         : "Run outside the sandbox.",
-      ...(reason === undefined ? [] : [reason]),
       "",
       presentation.prompt ??
         stringField(escalation, "fileName") ??
         stringField(escalation, "path") ??
         request.kind,
+      // Copilot's explanation can fill the card on its own, so what will run comes first.
+      ...(reason === undefined ? [] : ["", reason]),
     ].join("\n"),
   };
 }

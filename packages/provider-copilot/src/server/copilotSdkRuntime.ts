@@ -56,6 +56,7 @@ import {
   copilotSdkPrompt,
   copilotSessionApproval,
   copilotSlashCommand,
+  withoutT3Instructions,
   mcpSignInNotice,
   copilotContextTiers,
   currentAutoTier,
@@ -1413,7 +1414,9 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
             undefined,
         );
       }
-      outgoing = { ...message, prompt: result.prompt, displayPrompt: result.displayPrompt };
+      // Copilot's own `displayPrompt` puts the arguments on the command's line.
+      const displayPrompt = withoutT3Instructions(message.prompt).trim();
+      outgoing = { ...message, prompt: result.prompt, displayPrompt };
     }
     const done = yield* Deferred.make<AcpSchema.PromptResponse, AcpErrors.AcpError>();
     const messageId = yield* Deferred.make<string | undefined>();

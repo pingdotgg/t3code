@@ -41,8 +41,8 @@ says what it covers and for how long: in **Supervised** until the session is reo
 until the turn ends. Send `/reset-allowed-tools` to clear those answers sooner. It is not offered for
 commands that write to a file with `>` or run several things at once.
 
-**Decline** refuses one action and Copilot carries on without it. Type a reason in the composer first
-and Copilot reads it. **Cancel** stops the turn.
+**Decline** refuses one action and Copilot carries on without it. To decline with a reason, send it
+from the composer instead. **Cancel** stops the turn.
 
 In **Supervised**, commands Copilot marks as read-only, such as `ls` or `git status`, can
 run without asking. Stored **Auto-accept edits** selections fall back to **Supervised**.
