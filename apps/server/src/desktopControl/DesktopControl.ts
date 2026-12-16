@@ -48,6 +48,8 @@ const HelperMark = Schema.Struct({
   width: Schema.optional(Schema.Number),
   height: Schema.optional(Schema.Number),
   text: Schema.optional(Schema.String),
+  color: Schema.optional(Schema.String),
+  background: Schema.optional(Schema.String),
 });
 const StopReason = Schema.Literals(["escape", "button", "shortcut"]);
 export type StopReason = typeof StopReason.Type;
@@ -101,6 +103,8 @@ export type HelperStep =
       readonly width?: number;
       readonly height?: number;
       readonly text?: string;
+      readonly color?: string;
+      readonly background?: string;
     };
 
 /** The macOS boundary: everything that touches the real screen, pointer or keyboard. */
@@ -304,6 +308,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           ...(mark.width === undefined ? {} : { width: Math.round(mark.width * scale) }),
           ...(mark.height === undefined ? {} : { height: Math.round(mark.height * scale) }),
           ...(mark.text === undefined ? {} : { text: mark.text }),
+          ...(mark.color === undefined ? {} : { color: mark.color }),
+          ...(mark.background === undefined ? {} : { background: mark.background }),
         },
       ];
     });
@@ -381,6 +387,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         }
         case "ink": {
           const ink = command.ink;
+          const paint = {
+            ...(ink.color === undefined ? {} : { color: ink.color }),
+            ...(ink.background === undefined ? {} : { background: ink.background }),
+          };
           switch (ink.shape) {
             case "point":
               return {
@@ -388,21 +398,30 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
                 shape: "point",
                 points: [toGlobal(ink.at)],
                 ...(ink.text === undefined ? {} : { text: ink.text }),
+                ...paint,
               };
             case "text":
-              return { kind: "ink", shape: "text", points: [toGlobal(ink.at)], text: ink.text };
+              return {
+                kind: "ink",
+                shape: "text",
+                points: [toGlobal(ink.at)],
+                text: ink.text,
+                ...paint,
+              };
             case "circle":
               return {
                 kind: "ink",
                 shape: "circle",
                 points: [toGlobal(ink.at)],
                 radius: toPoints(ink.radius),
+                ...paint,
               };
             case "arrow":
               return {
                 kind: "ink",
                 shape: "arrow",
                 points: [toGlobal(ink.from), toGlobal(ink.to)],
+                ...paint,
               };
             case "highlight":
               return {
@@ -411,6 +430,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
                 points: [toGlobal(ink.at)],
                 width: toPoints(ink.width),
                 height: toPoints(ink.height),
+                ...paint,
               };
           }
         }

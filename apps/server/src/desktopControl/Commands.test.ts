@@ -57,6 +57,74 @@ describe("parseCommands", () => {
     ]);
   });
 
+  it("takes a colour on any mark, by name or hex, and a box colour for words", () => {
+    const result = parseCommands(
+      [
+        "circle 100 100 40 red",
+        "arrow 1 2 3 4 #0F0",
+        "highlight 10 20 300 40 #ff8800",
+        "point 10 20 Indigo",
+        'point 10 20 "Save" pink on white',
+        'text 5 6 "Hi" on yellow',
+        'text 5 6 "say \\"hi\\"" navy on #FFFFFF',
+      ].join("\n"),
+      bounds,
+    );
+    expect(result.ok && result.lines.map((line) => line.command)).toEqual([
+      {
+        kind: "ink",
+        ink: { shape: "circle", at: { x: 100, y: 100 }, radius: 40, color: "#ff3b30" },
+      },
+      {
+        kind: "ink",
+        ink: { shape: "arrow", from: { x: 1, y: 2 }, to: { x: 3, y: 4 }, color: "#00ff00" },
+      },
+      {
+        kind: "ink",
+        ink: { shape: "highlight", at: { x: 10, y: 20 }, width: 300, height: 40, color: "#ff8800" },
+      },
+      {
+        kind: "ink",
+        ink: { shape: "point", at: { x: 10, y: 20 }, text: undefined, color: "#4655e8" },
+      },
+      {
+        kind: "ink",
+        ink: {
+          shape: "point",
+          at: { x: 10, y: 20 },
+          text: "Save",
+          color: "#ff6fae",
+          background: "#ffffff",
+        },
+      },
+      {
+        kind: "ink",
+        ink: { shape: "text", at: { x: 5, y: 6 }, text: "Hi", background: "#ffcc00" },
+      },
+      {
+        kind: "ink",
+        ink: {
+          shape: "text",
+          at: { x: 5, y: 6 },
+          text: 'say "hi"',
+          color: "#1f3a93",
+          background: "#ffffff",
+        },
+      },
+    ]);
+    for (const bad of [
+      "circle 1 1 5 chartreuse-ish",
+      "circle 1 1 5 #12345",
+      "circle 1 1 5 red on white",
+      "arrow 1 2 3 4 red blue",
+      'text 5 6 "Hi" on',
+      'text 5 6 "Hi"red',
+      "point 10 20 on red",
+    ]) {
+      expect(parseCommands(bad, bounds).ok, bad).toBe(false);
+    }
+  });
+
   it("rejects the whole batch at the first bad line, by its line number", () => {
     expect(parseCommands("click 1 1\n\nclick 1000 5\nclick 2 2", bounds)).toEqual({
       ok: false,

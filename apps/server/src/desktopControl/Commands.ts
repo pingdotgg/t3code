@@ -30,18 +30,27 @@ export type DesktopCommand =
   | { readonly kind: "ink"; readonly ink: Ink }
   | { readonly kind: "clear"; readonly id: number | undefined };
 
+/** `#rrggbb`. Unset means the default: indigo ink, and white text on an indigo box. */
+export interface InkColours {
+  readonly color?: string | undefined;
+  /** Text and labels only: the box behind the words. */
+  readonly background?: string | undefined;
+}
+
 /** A mark drawn on the overlay, in screenshot pixels until the service maps it to points. */
-export type Ink =
-  | { readonly shape: "point"; readonly at: Point; readonly text: string | undefined }
-  | { readonly shape: "text"; readonly at: Point; readonly text: string }
-  | { readonly shape: "circle"; readonly at: Point; readonly radius: number }
-  | { readonly shape: "arrow"; readonly from: Point; readonly to: Point }
-  | {
-      readonly shape: "highlight";
-      readonly at: Point;
-      readonly width: number;
-      readonly height: number;
-    };
+export type Ink = InkColours &
+  (
+    | { readonly shape: "point"; readonly at: Point; readonly text: string | undefined }
+    | { readonly shape: "text"; readonly at: Point; readonly text: string }
+    | { readonly shape: "circle"; readonly at: Point; readonly radius: number }
+    | { readonly shape: "arrow"; readonly from: Point; readonly to: Point }
+    | {
+        readonly shape: "highlight";
+        readonly at: Point;
+        readonly width: number;
+        readonly height: number;
+      }
+  );
 
 export interface ParsedLine {
   readonly line: string;
@@ -53,6 +62,71 @@ export type ParseResult =
   | { readonly ok: false; readonly line: number; readonly reason: string };
 
 const DEFAULT_SCROLL = 5;
+
+const NAMED_COLOURS: Readonly<Record<string, string>> = {
+  black: "#000000",
+  white: "#ffffff",
+  gray: "#8e8e93",
+  grey: "#8e8e93",
+  red: "#ff3b30",
+  orange: "#ff9500",
+  yellow: "#ffcc00",
+  gold: "#ffd700",
+  green: "#34c759",
+  lime: "#a4e400",
+  teal: "#30b0c7",
+  cyan: "#32ade6",
+  blue: "#007aff",
+  navy: "#1f3a93",
+  indigo: "#4655e8",
+  purple: "#af52de",
+  violet: "#8e5cf7",
+  magenta: "#ff2d92",
+  pink: "#ff6fae",
+  brown: "#a2845e",
+};
+
+function colour(token: string): string | undefined {
+  const name = NAMED_COLOURS[token.toLowerCase()];
+  if (name !== undefined) return name;
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(token)?.[1]?.toLowerCase();
+  if (hex === undefined) return undefined;
+  return hex.length === 3 ? `#${[...hex].map((c) => c + c).join("")}` : `#${hex}`;
+}
+
+const COLOUR_HINT = `a colour is a name (${Object.keys(NAMED_COLOURS).join(", ")}) or a hex such as #4655e8`;
+
+/** What follows a mark's numbers and words: `[COLOUR]`, and for words `[on COLOUR]` too. */
+function colours(tail: ReadonlyArray<string>, verb: string, words: boolean): InkColours | string {
+  const on = tail.findIndex((token) => token.toLowerCase() === "on");
+  const fore = on === -1 ? tail : tail.slice(0, on);
+  const back = on === -1 ? [] : tail.slice(on + 1);
+  if (on !== -1 && !words) return `${verb} takes one colour, not "on".`;
+  if (fore.length > 1 || (on !== -1 && back.length !== 1)) {
+    return words
+      ? `${verb} ends with an optional COLOUR and an optional "on COLOUR", such as red on white.`
+      : `${verb} ends with one optional colour.`;
+  }
+  const color = fore[0] === undefined ? undefined : colour(fore[0]);
+  if (fore[0] !== undefined && color === undefined)
+    return `unknown colour "${fore[0]}"; ${COLOUR_HINT}.`;
+  const background = back[0] === undefined ? undefined : colour(back[0]);
+  if (back[0] !== undefined && background === undefined)
+    return `unknown colour "${back[0]}"; ${COLOUR_HINT}.`;
+  return { color, background };
+}
+
+/** A leading JSON string and the tokens after it. */
+function leadingString(rest: string): { text: string; tail: ReadonlyArray<string> } | undefined {
+  const match = /^"(?:[^"\\]|\\.)*"/.exec(rest);
+  if (match === null) return undefined;
+  const text = quoted(match[0]);
+  if (text === undefined) return undefined;
+  const after = rest.slice(match[0].length);
+  if (after !== "" && !/^\s/.test(after)) return undefined;
+  const trimmed = after.trim();
+  return { text, tail: trimmed === "" ? [] : trimmed.split(/\s+/) };
+}
 
 // macOS virtual key codes for the ANSI layout; CoreGraphics names keys by position, not by letter.
 const KEY_CODES: Readonly<Record<string, number>> = {
@@ -304,41 +378,55 @@ function parseLine(line: string, bounds: Bounds): DesktopCommand | string {
       const match = /^(\S+)\s+(\S+)(?:\s+(.+))?$/.exec(rest);
       const at = match ? point([match[1]!, match[2]!], 0, bounds) : `${verb} takes X Y first.`;
       if (typeof at === "string") return at;
-      const label = match?.[3] === undefined ? undefined : quoted(match[3]);
-      if (match?.[3] !== undefined && label === undefined) {
+      const after = match?.[3];
+      const words = after?.startsWith('"') ? leadingString(after) : undefined;
+      if (after?.startsWith('"') && words === undefined) {
         return `${verb}'s words must be one JSON string, such as ${verb} 10 20 "Save".`;
       }
-      if (verb === "point") return { kind: "ink", ink: { shape: "point", at, text: label } };
-      if (!label) return 'text takes X Y and a JSON string, such as text 10 20 "Click here".';
-      return { kind: "ink", ink: { shape: "text", at, text: label } };
+      const tail = words?.tail ?? (after === undefined ? [] : after.split(/\s+/));
+      if (verb === "text" && !words?.text) {
+        return 'text takes X Y and a JSON string, such as text 10 20 "Click here".';
+      }
+      if (verb === "point" && words === undefined && tail.some((t) => t.toLowerCase() === "on")) {
+        return 'point takes "on COLOUR" only after its label.';
+      }
+      const paint = colours(tail, verb, words !== undefined);
+      if (typeof paint === "string") return paint;
+      if (verb === "point") {
+        return { kind: "ink", ink: { shape: "point", at, text: words?.text, ...paint } };
+      }
+      return { kind: "ink", ink: { shape: "text", at, text: words!.text, ...paint } };
     }
     case "circle": {
-      const wrong = exactly(3);
-      if (wrong) return wrong;
+      if (tokens.length < 3) return exactly(3)!;
       const at = point(tokens, 0, bounds);
       if (typeof at === "string") return at;
       const radius = Number(tokens[2]);
       if (!Number.isFinite(radius) || radius <= 0) return "circle radius must be above 0.";
-      return { kind: "ink", ink: { shape: "circle", at, radius } };
+      const paint = colours(tokens.slice(3), verb, false);
+      if (typeof paint === "string") return paint;
+      return { kind: "ink", ink: { shape: "circle", at, radius, ...paint } };
     }
     case "arrow": {
-      const wrong = exactly(4);
-      if (wrong) return wrong;
+      if (tokens.length < 4) return exactly(4)!;
       const from = point(tokens, 0, bounds);
       if (typeof from === "string") return from;
       const to = point(tokens, 2, bounds);
       if (typeof to === "string") return to;
-      return { kind: "ink", ink: { shape: "arrow", from, to } };
+      const paint = colours(tokens.slice(4), verb, false);
+      if (typeof paint === "string") return paint;
+      return { kind: "ink", ink: { shape: "arrow", from, to, ...paint } };
     }
     case "highlight": {
-      const wrong = exactly(4);
-      if (wrong) return wrong;
+      if (tokens.length < 4) return exactly(4)!;
       const at = point(tokens, 0, bounds);
       if (typeof at === "string") return at;
       const width = Number(tokens[2]);
       const height = Number(tokens[3]);
       if (!(width > 0) || !(height > 0)) return "highlight width and height must be above 0.";
-      return { kind: "ink", ink: { shape: "highlight", at, width, height } };
+      const paint = colours(tokens.slice(4), verb, false);
+      if (typeof paint === "string") return paint;
+      return { kind: "ink", ink: { shape: "highlight", at, width, height, ...paint } };
     }
     case "clear": {
       if (tokens.length === 0) return { kind: "clear", id: undefined };

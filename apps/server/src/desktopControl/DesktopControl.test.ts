@@ -85,12 +85,17 @@ describe("DesktopControl", () => {
       ]);
 
       const result = yield* desktop.act(
-        { display: 1, commands: 'click 0 0\nopen "Nope"\ncircle 784 328 20' },
+        { display: 1, commands: 'click 0 0\nopen "Nope"\ncircle 784 328 20 teal' },
         thread,
       );
       const [click, , circle] = sent[0]!;
       expect(click!.kind === "click" && click!.at.x).toBeCloseTo(-3440 + 0.5 / (1568 / 3440));
-      expect(circle).toMatchObject({ kind: "ink", shape: "circle", radius: 20 / (1568 / 3440) });
+      expect(circle).toMatchObject({
+        kind: "ink",
+        shape: "circle",
+        radius: 20 / (1568 / 3440),
+        color: "#30b0c7",
+      });
       expect(result.results.map((r) => r.status)).toEqual(["done", "failed", "skipped"]);
       expect(result.results[1]!.detail).toContain("No app by that name");
     }).pipe(Effect.provide(layer));

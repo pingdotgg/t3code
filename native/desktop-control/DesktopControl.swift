@@ -320,6 +320,9 @@ struct Mark {
   let radius: Double
   let size: CGSize
   let text: String?
+  /// "#rrggbb" as asked for; nil is the default.
+  let color: String?
+  let background: String?
 
   var json: [String: Any] {
     var out: [String: Any] = [
@@ -328,11 +331,28 @@ struct Mark {
     if shape == "circle" { out["radius"] = radius }
     if shape == "highlight" { out["width"] = size.width; out["height"] = size.height }
     if let text { out["text"] = text }
+    if let color { out["color"] = color }
+    if let background { out["background"] = background }
     return out
   }
 }
 
-let inkColor = NSColor(srgbRed: 1, green: 0.27, blue: 0.42, alpha: 1)
+// TruHub indigo, #4655e8.
+let inkColor = NSColor(srgbRed: 0x46 / 255, green: 0x55 / 255, blue: 0xE8 / 255, alpha: 1)
+
+func color(hex: String?) -> NSColor? {
+  guard let hex, hex.hasPrefix("#"), hex.count == 7, let value = UInt32(hex.dropFirst(), radix: 16) else { return nil }
+  return NSColor(
+    srgbRed: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
+    blue: CGFloat(value & 0xFF) / 255, alpha: 1)
+}
+
+/// Black or white, whichever reads better on `background`.
+func contrasting(_ background: NSColor) -> NSColor {
+  guard let c = background.usingColorSpace(.sRGB) else { return .white }
+  let luminance = 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent
+  return luminance > 0.6 ? .black : .white
+}
 
 func overlayPanel(frame: NSRect, levelOffset: Int) -> NSPanel {
   let panel = NSPanel(
@@ -358,8 +378,9 @@ final class InkView: NSView {
   private func local(_ p: CGPoint) -> NSPoint { NSPoint(x: p.x - origin.x, y: p.y - origin.y) }
 
   private func draw(_ mark: Mark) {
-    inkColor.setStroke()
-    inkColor.setFill()
+    let ink = color(hex: mark.color) ?? inkColor
+    ink.setStroke()
+    ink.setFill()
     switch mark.shape {
     case "circle":
       let c = local(mark.points[0])
@@ -384,7 +405,7 @@ final class InkView: NSView {
     case "highlight":
       let o = local(mark.points[0])
       let rect = NSRect(origin: o, size: mark.size)
-      inkColor.withAlphaComponent(0.18).setFill()
+      ink.withAlphaComponent(0.18).setFill()
       NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
       let border = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
       border.lineWidth = 3
@@ -395,24 +416,43 @@ final class InkView: NSView {
       let ring = NSBezierPath(ovalIn: NSRect(x: c.x - 14, y: c.y - 14, width: 28, height: 28))
       ring.lineWidth = 3
       ring.stroke()
-      if let text = mark.text { label(text, at: NSPoint(x: c.x + 18, y: c.y - 14)) }
+      if let text = mark.text {
+        let box = color(hex: mark.background) ?? ink
+        label(text, at: NSPoint(x: c.x + 18, y: c.y - 14), box: box, words: contrasting(box))
+      }
     case "text":
-      if let text = mark.text { label(text, at: local(mark.points[0])) }
+      guard let text = mark.text else { break }
+      let box = color(hex: mark.background)
+      let words = color(hex: mark.color)
+      switch (words, box) {
+      case (nil, nil): label(text, at: local(mark.points[0]))
+      case (let words?, nil): label(text, at: local(mark.points[0]), box: nil, words: words)
+      case (_, let box?): label(text, at: local(mark.points[0]), box: box, words: words ?? contrasting(box))
+      }
     default:
       break
     }
   }
 }
 
-func label(_ text: String, at topLeft: NSPoint) {
+/// Words in a box; with no box, an outline in the opposite tone keeps them readable on anything.
+func label(_ text: String, at topLeft: NSPoint, box: NSColor? = inkColor, words: NSColor = .white) {
   let attributes: [NSAttributedString.Key: Any] = [
-    .font: NSFont.boldSystemFont(ofSize: 15), .foregroundColor: NSColor.white,
+    .font: NSFont.boldSystemFont(ofSize: 15), .foregroundColor: words,
   ]
   let size = (text as NSString).size(withAttributes: attributes)
-  let box = NSRect(x: topLeft.x, y: topLeft.y, width: size.width + 16, height: size.height + 8)
-  inkColor.setFill()
-  NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
-  (text as NSString).draw(at: NSPoint(x: box.minX + 8, y: box.minY + 4), withAttributes: attributes)
+  let rect = NSRect(x: topLeft.x, y: topLeft.y, width: size.width + 16, height: size.height + 8)
+  if let box {
+    box.setFill()
+    NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
+  } else {
+    // Outline first, then the words on top, so the stroke never eats into the letters.
+    var outline = attributes
+    outline[.strokeColor] = contrasting(words)
+    outline[.strokeWidth] = 6
+    (text as NSString).draw(at: NSPoint(x: rect.minX + 8, y: rect.minY + 4), withAttributes: outline)
+  }
+  (text as NSString).draw(at: NSPoint(x: rect.minX + 8, y: rect.minY + 4), withAttributes: attributes)
 }
 
 final class CursorView: NSView {
@@ -461,8 +501,13 @@ final class Overlay {
     if let cursorTip { placeCursor(at: cursorTip) }
   }
 
-  func add(shape: String, points: [CGPoint], radius: Double, size: CGSize, text: String?) -> Int {
-    let mark = Mark(id: nextId, shape: shape, points: points, radius: radius, size: size, text: text)
+  func add(
+    shape: String, points: [CGPoint], radius: Double, size: CGSize, text: String?, color: String?,
+    background: String?
+  ) -> Int {
+    let mark = Mark(
+      id: nextId, shape: shape, points: points, radius: radius, size: size, text: text, color: color,
+      background: background)
     nextId += 1
     marks.append(mark)
     redrawInk()
@@ -848,7 +893,8 @@ func run(step: [String: Any]) throws -> [String: Any] {
       overlay.add(
         shape: step["shape"] as? String ?? "", points: points, radius: step["radius"] as? Double ?? 0,
         size: CGSize(width: step["width"] as? Double ?? 0, height: step["height"] as? Double ?? 0),
-        text: step["text"] as? String)
+        text: step["text"] as? String, color: step["color"] as? String,
+        background: step["background"] as? String)
     }
     return done(id)
   case "clear":
