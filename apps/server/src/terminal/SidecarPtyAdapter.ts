@@ -81,6 +81,8 @@ interface LiveSession {
   // Per session and streaming: a frame can end inside a multi-byte character.
   decode: (bytes: Uint8Array) => string;
   dataCallbacks: Array<(data: string) => void>;
+  // Output that arrives with the Spawned frame precedes any subscriber; the first one replays it.
+  pendingOutput: Array<string> | null;
   exitCallbacks: Array<(event: PtyAdapter.PtyExitEvent) => void>;
   exitEvent: PtyAdapter.PtyExitEvent | null;
 }
@@ -163,7 +165,8 @@ class SidecarConnection {
         const session = this.sessions.get(id);
         if (session) {
           const text = session.decode(frame.payload.subarray(4));
-          for (const callback of session.dataCallbacks) callback(text);
+          if (session.pendingOutput !== null) session.pendingOutput.push(text);
+          else for (const callback of session.dataCallbacks) callback(text);
         }
       } else if (frame.type === FrameType.Exit) {
         const view = new DataView(frame.payload.buffer, frame.payload.byteOffset);
@@ -300,6 +303,7 @@ const make = Effect.sync(() => {
               return (bytes: Uint8Array) => decoder.decode(bytes, { stream: true });
             })(),
             dataCallbacks: [],
+            pendingOutput: [],
             exitCallbacks: [],
             exitEvent: null,
           };
@@ -311,6 +315,11 @@ const make = Effect.sync(() => {
             kill: (signal) => connection.kill(id, signal),
             onData: (callback) => {
               session.dataCallbacks.push(callback);
+              const pending = session.pendingOutput;
+              if (pending !== null) {
+                session.pendingOutput = null;
+                for (const text of pending) callback(text);
+              }
               return () => {
                 const index = session.dataCallbacks.indexOf(callback);
                 if (index >= 0) session.dataCallbacks.splice(index, 1);
