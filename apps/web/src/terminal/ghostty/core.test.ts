@@ -428,6 +428,17 @@ describe("GhosttyTerminalCore snapshots", () => {
     expect(replies.join("")).toMatch(/^\x1b\]11;rgb:ffff\/ffff\/ffff(\x07|\x1b\\)$/);
   });
 
+  it("pastes Windows CRLF clipboard text as one Enter per line", async () => {
+    const core = await createCore();
+    expect(core.encodePaste("echo one \\\r\n  two\r\n")).toBe("echo one \\\r  two\r");
+  });
+
+  it("bracket-pastes Windows CRLF clipboard text with one line break per line", async () => {
+    const core = await createCore();
+    core.write("\x1b[?2004h");
+    expect(core.encodePaste("echo one \\\r\n  two")).toBe("\x1b[200~echo one \\\n  two\x1b[201~");
+  });
+
   it("recovers a lagging renderer once from bounded output and resumes appending", async () => {
     const [core, reference] = await Promise.all([createCore(), createCore()]);
     let state = createSession("\x1b[31mold");
