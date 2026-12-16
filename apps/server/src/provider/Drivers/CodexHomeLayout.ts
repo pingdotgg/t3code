@@ -633,28 +633,31 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
       effectiveHomePath,
     });
   });
-  const outcome = yield* Effect.exit(materializeLinks);
-  const persisted = yield* Effect.exit(
-    writeOwnedLinks({
-      fileSystem,
-      sharedHomePath: layout.sharedHomePath,
-      effectiveHomePath,
-      previous: previousOwned,
-      next: nextOwned,
-    }),
-  );
-  if (Exit.isFailure(persisted)) {
-    // Links created by this call that cannot be recorded would stay untracked for good, so
-    // remove them; the next setup recreates and records them.
-    yield* Effect.forEach(
-      createdNow,
-      (entryName) => fileSystem.remove(path.join(effectiveHomePath, entryName)).pipe(Effect.ignore),
-      { discard: true },
+  // Runs on success, failure and interruption alike, so every link created by this call is
+  // either recorded as owned or removed. A setup error keeps precedence over a write error.
+  const persistOwnership = Effect.gen(function* () {
+    const persisted = yield* Effect.exit(
+      writeOwnedLinks({
+        fileSystem,
+        sharedHomePath: layout.sharedHomePath,
+        effectiveHomePath,
+        previous: previousOwned,
+        next: nextOwned,
+      }),
     );
-  }
-  // The setup's own failure wins; a persistence failure is otherwise reported, not swallowed.
-  yield* outcome;
-  yield* persisted;
+    if (Exit.isFailure(persisted)) {
+      // Links that cannot be recorded would stay untracked for good, so remove them; the next
+      // setup recreates and records them.
+      yield* Effect.forEach(
+        createdNow,
+        (entryName) =>
+          fileSystem.remove(path.join(effectiveHomePath, entryName)).pipe(Effect.ignore),
+        { discard: true },
+      );
+      return yield* persisted;
+    }
+  });
+  yield* materializeLinks.pipe(Effect.onExit(() => Effect.uninterruptible(persistOwnership)));
 });
 
 export function codexContinuationIdentity(layout: CodexHomeLayout) {
