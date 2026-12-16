@@ -32,7 +32,7 @@ export const WorkItemToolkit = Toolkit.make(
     ...shared,
     dependencies: [...dependencies, DeliveryAutomation.DeliveryAutomationService],
     description:
-      "Issue side chats only: metadata reads fields; create links its result; recover links an uncertain URL. Never blindly retry; code stays read-only.",
+      "Issue side chats only: metadata reads fields; create links result; recover links uncertain URL. Never blindly retry; code stays read-only.",
     parameters: WorkItemIssueInput,
     success: WorkItemIssueResult,
   })
@@ -41,14 +41,14 @@ export const WorkItemToolkit = Toolkit.make(
   Tool.make("work_item_link_issue", {
     ...shared,
     description:
-      "Link an existing issue using its canonical URL and current expectedVersion. Keep source conversations; never duplicate the task.",
+      "Link an existing issue by canonical URL and expectedVersion. Keep source chats; never duplicate tasks.",
     parameters: WorkItemCommandInput.members[10].mapFields(Struct.omit(["type"])),
     success: WorkItemMutationResult,
   }).annotate(Tool.Destructive, true),
   Tool.make("work_item_associate_issue", {
     ...shared,
     description:
-      "Associate only the calling conversation's delivery goal, not references. Reuse its issue record across conversations; never duplicate issue cards.",
+      "Associate this chat's delivery goal only (not references). Reuse its record; never duplicate cards.",
     parameters: Schema.Struct({
       issue: BranchIssueRef,
       threadId: Schema.optional(ThreadId),
@@ -59,35 +59,34 @@ export const WorkItemToolkit = Toolkit.make(
   Tool.make("work_item_update_delivery_scope", {
     ...shared,
     description:
-      "Record ALL required PRs and changed services/targets. A service revision is its delivery PR URL from MCM. Updates invalidate confirmation. Explicitly exclude replaced PRs; ask about uncertain ownership or coverage.",
+      "Record all required PRs and changed services (revision = MCM delivery PR URL). Invalidates confirmation; exclude replaced PRs; ask if uncertain.",
     parameters: WorkItemCommandInput.members[11].mapFields(Struct.omit(["type"])),
     success: WorkItemMutationResult,
   }).annotate(Tool.Destructive, true),
   Tool.make("work_item_confirm_delivery_scope", {
     ...shared,
     description:
-      "Confirm only the complete, current scope with ALL required PRs and services; ask about uncertainty. T3 tracks merges, prepares MCM plans after all PRs merge, and closes the issue only after its platform's delivery condition.",
+      "Confirm complete scope with all required PRs/services; ask if uncertain. T3 tracks merges, prepares MCM plans, and closes only when delivered.",
     parameters: WorkItemCommandInput.members[12].mapFields(Struct.omit(["type"])),
     success: WorkItemMutationResult,
   }).annotate(Tool.Destructive, true),
   Tool.make("work_item_report_release", {
     ...shared,
     description:
-      "Link MCM plan IDs. T3 verifies service, environment and delivery PR; reporting never proves deployment success. Reuse plans after uncertain replies. Creating a plan does not authorize submission, approval or execution.",
+      "Link MCM plan IDs (verified for service/env/PR; not deployment proof). Reuse plans on uncertain replies; does not authorize submit/approve/run.",
     parameters: WorkItemCommandInput.members[13].mapFields(Struct.omit(["type"])),
     success: WorkItemMutationResult,
   }).annotate(Tool.Destructive, true),
   Tool.make("work_item_report_delivery_exception", {
     ...shared,
     description:
-      "Report verified rollback, reversal or missing delivery for the user. Reopening an issue requires user confirmation.",
+      "Report verified rollback, reversal or missing delivery. Reopening needs confirmation.",
     parameters: WorkItemCommandInput.members[14].mapFields(Struct.omit(["type"])),
     success: WorkItemMutationResult,
   }).annotate(Tool.Destructive, true),
   Tool.make("work_item_list", {
     ...shared,
-    description:
-      "List project tasks and agent executions; projectId defaults to the caller's project.",
+    description: "List project tasks and executions; defaults to caller's project.",
     parameters: WorkItemListInput.mapFields(Struct.omit(["issueUrls"])),
     success: WorkItemListResult,
   }).annotate(Tool.Readonly, true),
@@ -103,21 +102,21 @@ export const WorkItemToolkit = Toolkit.make(
   Tool.make("work_item_create", {
     ...shared,
     description:
-      "Create a project task with the user's goal, constraints and criteria, without starting an agent. Reuse commandId after a lost reply.",
+      "Create a task with goal, constraints and criteria without starting agents. Reuse commandId after lost replies.",
     parameters: create.mapFields(Struct.omit(["type"])),
     success: WorkItemMutationResult,
   }).annotate(Tool.Destructive, true),
   Tool.make("work_item_update", {
     ...shared,
     description:
-      "Use expectedVersion to edit future executions; running agents retain their snapshot. Preserve user scope.",
+      "Edit future executions with expectedVersion; running agents keep their snapshot. Preserve scope.",
     parameters: update.mapFields(Struct.omit(["type"])),
     success: WorkItemMutationResult,
   }).annotate(Tool.Destructive, true),
   Tool.make("work_item_start", {
     ...shared,
     description:
-      "Start only requested participants with the current specRevision. Each gets its own thread/checkout; providers/models may run concurrently. Retry with the same commandId.",
+      "Start requested participants with current specRevision (own thread/checkout; concurrent). Retry with same commandId.",
     parameters: start.mapFields(({ type: _type, participants: _participants, ...fields }) => ({
       ...fields,
       participants: Schema.Array(
@@ -131,14 +130,14 @@ export const WorkItemToolkit = Toolkit.make(
   Tool.make("work_item_stop", {
     ...shared,
     description:
-      "Stop executionId, or all this task's executions if omitted. Leave other tasks and unselected peers running.",
+      "Stop executionId, or all executions of this task if omitted; keep others running.",
     parameters: stop.mapFields(Struct.omit(["type"])),
     success: WorkItemMutationResult,
   }).annotate(Tool.Destructive, true),
   Tool.make("work_item_report", {
     ...shared,
     description:
-      "Report progress, evidence and unresolved issues for your own execution and specRevision. Reporting does not accept the task.",
+      "Report progress, evidence and open issues for your execution and specRevision. Does not accept the task.",
     parameters: report.mapFields(Struct.omit(["type"])),
     success: WorkItemMutationResult,
   })
@@ -147,7 +146,7 @@ export const WorkItemToolkit = Toolkit.make(
   Tool.make("work_item_submit", {
     ...shared,
     description:
-      "Submit your execution for user selection/review while peers continue. Finished runs, plans and claimed tests do not mean user acceptance.",
+      "Submit your execution for user review while peers continue. Finished runs/tests don't imply acceptance.",
     parameters: report.mapFields(Struct.omit(["type", "submitted"])),
     success: WorkItemMutationResult,
   })

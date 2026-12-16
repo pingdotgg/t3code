@@ -132,7 +132,15 @@
     "cdfa6b3191": "纯 Windows 路径渲染：长 Markdown 预览中内联 Windows 路径保持代码，本 fork 已退役原生 Windows",
     "34e59d77a9": "纯 Windows 路径渲染：聊天中的裸 Windows 文件路径转为链接，本 fork 已退役原生 Windows",
     "aaf30df482": "Windows 高对比度主题面板标签：本 fork 已退役原生 Windows",
-    "2939698ab1": "Claude PowerShell 调用记录：本 fork 已退役原生 Windows"
+    "2939698ab1": "Claude PowerShell 调用记录：本 fork 已退役原生 Windows",
+    "28218e1b04": "语音录音直传支持音频的模型：阶段二评审决议跳过",
+    "05abe46250": "移动端录音直传与语音播放器跟进修复：依赖已跳过的 28218e1b04",
+    "79b50ac5c9": "移动端长按快门录制带声视频：阶段二评审决议跳过（含 expo-camera patch）",
+    "985671cf74": "Labs 首次免责弹窗：阶段二评审决议跳过",
+    "b41e5d67f2": "营销页顶栏跳转 app.t3.codes 链接：阶段二评审决议跳过",
+    "b51b43fd19": "Alchemy 升级至 2.0.0-beta.88 与 .repos 刷新：阶段二评审决议跳过（保持 infra/relay 不变）",
+    "e081e5a9ac": "已由上游 8a6dda0df6 回退（#54605）：跳过",
+    "8a6dda0df6": "回退 #54605（e081e5a9ac）：成对跳过"
   },
   "optionalCommits": {
     "49f8de130a": "Windows 内联路径解析：本 fork 已退役原生 Windows",

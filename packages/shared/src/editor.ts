@@ -12,16 +12,6 @@ import { isCommandAvailable, resolveCommandPath, resolveCommandPaths } from "./s
 
 type Editor = (typeof EDITORS)[number];
 
-// The nearest Zed folder identifies the channel, even below a user named zedpreview.
-const isPrereleaseZedPath = (filePath: string) => {
-  const install = filePath
-    .split(/[\\/]/)
-    .slice(0, -1)
-    .findLast((folder) => folder.toLowerCase().includes("zed"))
-    ?.toLowerCase();
-  return install !== undefined && (install.includes("nightly") || install.includes("preview"));
-};
-
 const installNames: Partial<Record<Editor["id"], ReadonlyArray<string>>> = {
   vscode: ["Visual Studio Code"],
   "vscode-insiders": ["Visual Studio Code - Insiders"],
@@ -93,21 +83,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand", {
   // killed probe leaves the archive behind. A launcher in the IDE's install layout is not run.
   const isWsl =
     platform === "linux" && (env.WSL_DISTRO_NAME !== undefined || env.WSL_INTEROP !== undefined);
-  if (platform === "win32" && editor.id === "zed") {
-    const isStable = (resolved: string) => !isPrereleaseZedPath(resolved);
-    let firstCommand: string | undefined;
-    for (const command of editor.commands) {
-      const matches = yield* resolveCommandPaths(command, { env, until: isStable });
-      const stable = matches.find(isStable);
-      // Bypass PATH only when stable is behind a prerelease install.
-      if (stable !== undefined) {
-        const isFirst = firstCommand === undefined && stable === matches[0];
-        return Option.some({ command: isFirst ? command : stable, baseArgs });
-      }
-      if (firstCommand === undefined && matches.length > 0) firstCommand = command;
-    }
-    if (firstCommand !== undefined) return Option.some({ command: firstCommand, baseArgs });
-  } else if (!preferBundle && !preferZeditor && !probeCursor) {
+  if (!preferBundle && !preferZeditor && !probeCursor) {
     for (const command of editor.commands) {
       // Launch the uncached match that was classified, so a newer PATH entry cannot swap it.
       if (editor.id === "kiro") {

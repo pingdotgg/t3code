@@ -10163,7 +10163,7 @@ describe("ClaudeAdapter fork customizations", () => {
         ? options.systemPrompt.append
         : undefined;
     assert.isString(append);
-    assert.include(append ?? "", "Use `delegate_task` for subagents (never native subagent tools)");
+    assert.include(append ?? "", "Use `delegate_task` for subagents (never native tools)");
     assert.notInclude(append ?? "", "use your native tool");
     if (typeof options.settings === "object" && options.settings !== null) {
       assert.isUndefined(options.settings.env?.CLAUDE_CODE_SUBAGENT_MODEL);

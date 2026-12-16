@@ -47,17 +47,6 @@ export class RelayDeviceIdentity extends Context.Service<
 >()("@t3tools/client-runtime/platform/capabilities/RelayDeviceIdentity") {}
 
 /**
- * A random id this client keeps across launches. Environments it connects to
- * record its hash, so two environments opened from one device share an owner
- * in analytics even when nobody is signed in.
- */
-export class AnalyticsDevice extends Context.Reference<{
-  readonly id: Effect.Effect<Option.Option<string>>;
-}>("@t3tools/client-runtime/platform/capabilities/AnalyticsDevice", {
-  defaultValue: () => ({ id: Effect.succeedNone }),
-}) {}
-
-/**
  * The client's timeline draws history gaps. A thread whose newest turn is too long to load
  * then opens with that turn's prompt, a gap, and its latest rows.
  */

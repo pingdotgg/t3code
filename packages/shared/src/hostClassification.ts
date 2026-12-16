@@ -98,8 +98,6 @@ export const isBenchmarkIpv4Host = (host: string): boolean => {
   return parts !== null && parts[0] === 198 && parts[1]! >= 18 && parts[1]! <= 19;
 };
 
-export const isBenchmarkingAddressHost = isBenchmarkIpv4Host;
-
 export const isPrivateNetworkHost = (host: string): boolean => {
   const normalized = normalizeHostname(host);
   if (
