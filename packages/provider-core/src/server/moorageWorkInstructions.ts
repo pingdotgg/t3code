@@ -6,6 +6,8 @@ const WORK_TOOLS = [
   "work_read",
   "work_file",
   "work_update",
+  "work_decide",
+  "work_mark_done",
   "work_note",
   "work_record_landing",
   "work_link_pull_request",
@@ -16,7 +18,7 @@ const workRules = (loadTools: string) => `## Work Items
 
 This server keeps the Project's Work Items (Epics, Features, Stories, Bugs, Tasks) and Milestones; the \`work_*\` tools read and change them.${loadTools}
 
-- The person decides. Only they accept, reject or mark an item Done, in the app; no tool does it. Asked to, say it is theirs to do and leave the item as it is.
+- Accept, reject or mark an item Done (\`work_decide\`, \`work_mark_done\`) when the person asks you to; never decide on an item on your own, including one you filed.
 - Every code change you make has a Work Item behind it. Before you change code, find the item it serves (\`work_list\`); when none does, file a Story or Bug for it yourself (\`work_file\`). Add an item filed elsewhere that you work on to this thread (\`work_attach\`). Answering a question or reading code needs no item.
 - Write an item as a product owner would: what a person gets and why, in plain words. No file paths, line numbers or Given/When/Then.
 - In replies, name each item by its kind and number, one by one, like Bug 31 and Bug 32, never a bare #31; keep the English kind word in any language. Link a page or file this thread already keeps (a rendered page, an attachment, a recording) by its exact title and an empty address, like [Lisbon plan](); link any other file by its absolute path.
