@@ -554,22 +554,24 @@ const PI_SKILL_BLOCK =
 // an image has only optional [Image ...] hints. Stop at the first non-attachment.
 function piFilesEnd(text: string): number {
   const file = /<file name="([^"\r\n]+)">(?=\n|\[Image[: ]|<\/file>)/y;
-  const tag = /^[ \t]*<file(?:[ \t][^<>\n]*)?>|<\/file>/gm;
+  const tag = /(?:^[ \t]*)?<file(?:\s[^<>]*)?>|<\/file>/gm;
   let end = 0;
   while (true) {
     file.lastIndex = end;
     const path = file.exec(text)?.[1];
     if (!path || !isAbsolutePath(path)) return end;
 
-    // The attachment is unescaped. Balance nested XML without counting a literal
-    // `<file>` in the middle of a command or a line of source.
+    // Pi embeds raw file contents. Count inline tags in markup like `<root><file>`,
+    // but don't treat `mycmd <file>` in plain text as an unclosed element.
     const multiline = text[file.lastIndex] === "\n";
+    const markup = text.slice(file.lastIndex).trimStart().startsWith("<");
     tag.lastIndex = file.lastIndex;
     let depth = 1;
     while (depth > 0) {
       const match = tag.exec(text);
       if (!match) return end;
       if (match[0] !== "</file>") {
+        if (!markup && text[match.index - 1] !== "\n") continue;
         if (!match[0].endsWith("/>")) depth++;
       } else if (depth > 1 || !multiline || text[match.index - 1] === "\n") {
         depth--;
