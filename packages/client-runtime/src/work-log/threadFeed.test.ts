@@ -1326,16 +1326,17 @@ describe("buildThreadFeed", () => {
       ].map((item, position) => projected(item, position)),
     );
 
-    expect(
-      deriveThreadFeedPresentation(feed, null, new Set()).map((entry) =>
-        entry.type === "message" ? entry.id : entry.type,
-      ),
-    ).toEqual(["message-user", "run-fold", "message-steer", "run-fold", "message-assistant"]);
-    const foldRunId = messageFoldRunId(
-      feed,
-      "message-progress",
-      deriveThreadFeedPresentation(feed, null, new Set()),
-    );
+    const presented = deriveThreadFeedPresentation(feed, null, new Set());
+    expect(presented.map((entry) => (entry.type === "message" ? entry.id : entry.type))).toEqual([
+      "message-user",
+      "run-fold",
+      "message-steer",
+      "run-fold",
+      "message-assistant",
+    ]);
+    expect(presented[1]).toMatchObject({ label: "Worked for 3s" });
+    expect(presented[3]).toMatchObject({ label: "Continued for 5s" });
+    const foldRunId = messageFoldRunId(feed, "message-progress", presented);
     expect(
       deriveThreadFeedPresentation(feed, null, new Set([foldRunId!])).map((entry) =>
         entry.type === "message" ? entry.id : entry.type,

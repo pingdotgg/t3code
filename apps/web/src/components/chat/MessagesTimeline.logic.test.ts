@@ -531,7 +531,7 @@ describe("deriveMessagesTimelineRows", () => {
     }
   });
 
-  it("splits a settled turn's work at each steer and keeps the total time on top", () => {
+  it("splits a settled turn's work and elapsed time at each steer", () => {
     const runId = RunId.make("steered-run");
     const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
     const message = (
@@ -567,6 +567,8 @@ describe("deriveMessagesTimelineRows", () => {
           work("work-before-steer", 4),
           message("steer", 10, "user", "steer"),
           work("work-after-steer", 15),
+          message("second-steer", 18, "user", "steer"),
+          work("work-after-second-steer", 21),
           message("final", 30, "assistant"),
           {
             kind: "event",
@@ -589,17 +591,21 @@ describe("deriveMessagesTimelineRows", () => {
       });
 
     const segmentKey = RunId.make(`${runId}:steer:steer`);
+    const secondSegmentKey = RunId.make(`${runId}:steer:second-steer`);
     const collapsed = rows(new Set());
     expect(collapsed.map((row) => row.id)).toEqual([
       "prompt",
       `turn-fold:${runId}`,
       "steer",
       `turn-fold:${segmentKey}`,
+      "second-steer",
+      `turn-fold:${secondSegmentKey}`,
       "final",
       "late-subagent",
     ]);
-    expect(collapsed[1]).toMatchObject({ label: "Worked for 30s" });
-    expect(collapsed[3]).toMatchObject({ label: "Continued for 20s", createdAt: time(10) });
+    expect(collapsed[1]).toMatchObject({ label: "Worked for 10s" });
+    expect(collapsed[3]).toMatchObject({ label: "Continued for 8s", createdAt: time(10) });
+    expect(collapsed[5]).toMatchObject({ label: "Continued for 12s", createdAt: time(18) });
 
     expect(rows(new Set([segmentKey])).map((row) => row.id)).toEqual([
       "prompt",
@@ -607,6 +613,8 @@ describe("deriveMessagesTimelineRows", () => {
       "steer",
       `turn-fold:${segmentKey}`,
       "work-after-steer",
+      "second-steer",
+      `turn-fold:${secondSegmentKey}`,
       "final",
       "late-subagent",
     ]);

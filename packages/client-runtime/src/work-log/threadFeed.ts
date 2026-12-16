@@ -1742,23 +1742,26 @@ function deriveThreadFeedRunFolds(
           !(entry.type === "activity-group" && isContextCompactionActivityGroup(entry)),
       );
     if (!hidesNonCompactionWork(group.entries)) continue;
-    const latestRunMatches = latestRun?.runId === runId;
+    const matchingRun = latestRun?.runId === runId ? latestRun : null;
     const lastEntryEnd = feedEntryEnd(lastEntry);
-    const elapsedMs =
-      latestRunMatches && latestRun.startedAt && latestRun.completedAt
-        ? computeElapsedMs(latestRun.startedAt, latestRun.completedAt)
-        : computeElapsedMs(
+    const [turnStart, turnEnd] =
+      matchingRun?.startedAt && matchingRun.completedAt
+        ? [matchingRun.startedAt, matchingRun.completedAt]
+        : [
             group.startBoundary ?? firstEntry.createdAt,
             maxIsoTimestamp(
               terminalEntry?.type === "message" ? terminalEntry.message.updatedAt : null,
               lastEntryEnd,
             ) ?? lastEntryEnd,
-          );
-    const duration = elapsedMs === null ? null : formatDuration(elapsedMs, resolve);
+          ];
     const interrupted =
-      stopped ||
-      (latestRunMatches &&
-        (latestRun.status === "interrupted" || latestRun.status === "cancelled"));
+      stopped || matchingRun?.status === "interrupted" || matchingRun?.status === "cancelled";
+    const firstSteer = group.steerSegments[0];
+    const elapsedMs = computeElapsedMs(
+      turnStart,
+      interrupted ? turnEnd : (firstSteer?.steer.createdAt ?? turnEnd),
+    );
+    const duration = elapsedMs === null ? null : formatDuration(elapsedMs, resolve);
     const label = interrupted
       ? duration
         ? resolve(msg`You stopped after ${{ duration }}`)
@@ -1766,20 +1769,16 @@ function deriveThreadFeedRunFolds(
       : duration
         ? resolve(msg`Worked for ${{ duration }}`)
         : resolve(msg("Worked"));
-    // The top row keeps the whole turn's time. Work after a steer folds under
-    // its own row below that steer, keyed apart so each segment opens alone.
     const segments = [
       {
         runId,
-        entries: group.entries.slice(0, group.steerSegments[0]?.startIndex),
+        entries: group.entries.slice(0, firstSteer?.startIndex),
         label,
       },
       ...group.steerSegments.map(({ startIndex, steer }, index) => {
-        const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
-        const segmentMs = computeElapsedMs(
-          steer.createdAt,
-          entries.map(feedEntryEnd).reduce<string | null>(maxIsoTimestamp, null) ?? steer.createdAt,
-        );
+        const nextSteer = group.steerSegments[index + 1];
+        const entries = group.entries.slice(startIndex, nextSteer?.startIndex);
+        const segmentMs = computeElapsedMs(steer.createdAt, nextSteer?.steer.createdAt ?? turnEnd);
         return {
           runId: steerFoldRunId(runId, steer.id),
           entries,
