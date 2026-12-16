@@ -18,6 +18,7 @@ const COMBINING_MARKS = /\p{M}/gu;
 const COMBINING_ACCENTS = /[\u0300-\u036f]/g;
 // A decomposed accent ("e\u0301") stays in folded text; a query is folded composed, without it.
 const COMBINING_ACCENT = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\ufe20-\ufe2f]/;
+const KANA_VOICING_MARK = /[\u3099\u309a]/;
 const COMBINING_ACCENT_ALL = new RegExp(COMBINING_ACCENT.source, "g");
 // Emoji and other symbols can be searched for, so they start words too.
 const SYMBOL = /\p{So}/u;
@@ -184,7 +185,11 @@ function foldSearchField(source: string): SearchField {
     }
     index += character.length;
   }
-  return { text: foldInPlace(source), wordStarts, accented: COMBINING_ACCENT.test(source) };
+  return {
+    text: foldInPlace(source),
+    wordStarts,
+    accented: COMBINING_ACCENT.test(source) || KANA_VOICING_MARK.test(source),
+  };
 }
 
 function prepareSearchField(source: string): SearchField {
@@ -398,8 +403,11 @@ function matchToken(
  */
 function matchJoinedWords(field: SearchField, token: string): TokenMatch | null {
   const prefixEnd = (at: number, end: number, text: string) => {
+    // Skipped marks only lengthen a match, so a longer prefix cannot fit; checking first
+    // keeps a long query from being walked against every word of a decomposed title.
+    if (text.length > end - at) return -1;
     if (!field.accented) {
-      return text.length <= end - at && field.text.startsWith(text, at) ? at + text.length : -1;
+      return field.text.startsWith(text, at) ? at + text.length : -1;
     }
     const matchEnd = wordEndAt(field.text, text, at);
     return matchEnd !== -1 && matchEnd <= end ? matchEnd : -1;
@@ -551,6 +559,17 @@ function wordEndAt(text: string, word: string, at: number): number {
     if (word[index] !== text[end]) return -1;
     if (!COMBINING_ACCENT.test(text[end]!)) afterLetter = ALPHANUMERIC.test(text[end]!);
     end++;
+    // The query composes "ト\u3099" to "ド" before folding. Consume the mark only
+    // for pairs that actually compose, keeping the highlight in source offsets. A mark
+    // the query holds next is its own: halfwidth "ｶ" folds to "カ" but never composed.
+    if (
+      end < text.length &&
+      KANA_VOICING_MARK.test(text[end]!) &&
+      word[index + 1] !== text[end] &&
+      text.slice(end - 1, end + 1).normalize("NFC").length === 1
+    ) {
+      end++;
+    }
   }
   return afterLetter ? skipAccents(text, end) : end;
 }
