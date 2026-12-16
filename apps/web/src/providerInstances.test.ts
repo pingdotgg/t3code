@@ -14,6 +14,7 @@ import {
   getDefaultProviderInstanceModel,
   isProviderInstancePickerReady,
   resolveDefaultProviderModelSelection,
+  resolveProviderInstanceInitials,
   resolveSelectableProviderInstance,
   shouldShowInstanceBadge,
 } from "./providerInstances";
@@ -649,5 +650,38 @@ describe("provider icon metadata", () => {
     expect(restoredEntry?.acpRegistryAgentId).toBe("swe-agent");
     expect(restoredEntry?.acpRegistryIconUrl).toBe(iconUrl);
     expect(restoredEntry?.enabled).toBe(true);
+  });
+});
+
+describe("resolveProviderInstanceInitials", () => {
+  const acpInstance = (instanceId: string, displayName: string) =>
+    provider({ provider: ProviderDriverKind.make("acpRegistry"), instanceId, displayName });
+
+  it("tells same-logo siblings apart by the words that differ", () => {
+    const entries = deriveProviderInstanceEntries([
+      acpInstance("acpRegistry_owen", "Job Harness · Owen"),
+      acpInstance("acpRegistry_angel", "Job Harness · Angel"),
+    ]);
+
+    expect(entries.map((entry) => resolveProviderInstanceInitials(entry, entries))).toEqual([
+      "OW",
+      "AN",
+    ]);
+  });
+
+  it("gives two groups of colliding siblings different pairs", () => {
+    const entries = deriveProviderInstanceEntries([
+      acpInstance("acpRegistry_job_owen", "Job Harness · Owen"),
+      acpInstance("acpRegistry_job_angel", "Job Harness · Angel"),
+      acpInstance("acpRegistry_build_owen", "Build Harness · Owen"),
+      acpInstance("acpRegistry_build_angel", "Build Harness · Angel"),
+    ]);
+
+    expect(entries.map((entry) => resolveProviderInstanceInitials(entry, entries))).toEqual([
+      "OW",
+      "AN",
+      "BO",
+      "BA",
+    ]);
   });
 });
