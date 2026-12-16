@@ -234,7 +234,7 @@ describe("project action editor removed elsewhere", () => {
     await show([build("bun run build:prod")]);
     (page.getByRole("button", { name: "Save changes" }).element() as HTMLElement).click();
 
-    await expect.element(page.getByText("Script not found.")).toBeVisible();
+    await expect.element(page.getByRole("alert").getByText("Script not found.")).toBeVisible();
     expect(onSubmit).not.toHaveBeenCalled();
   });
 });
