@@ -3,6 +3,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable } from "@t3tools/shared/nodeRuntime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 <<<<<<< HEAD
 import { rawAsset } from "../rawAsset.ts";
@@ -29,7 +30,6 @@ const quoteShell = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "
 /** agent-device 0.22.0's flags that take a value, so the launcher can find the command past them. */
 const VALUE_FLAGS: ReadonlyArray<string> = [
   "--activity",
-  "--all",
   "--android-device-allowlist",
   "--app",
   "--app-url",
@@ -74,7 +74,6 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--hold-ms",
   "--host",
   "--image-tag",
-  "--in-app",
   "--include",
   "--interval-ms",
   "--ios-simulator-device-set",
@@ -165,7 +164,6 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--steps",
   "--steps-file",
   "--surface",
-  "--system",
   "--target",
   "--target-app",
   "--template",
@@ -199,32 +197,59 @@ const launcherSource = (node: string, entryPath: string, targetsDir: string) =>
     }),
   );
 
+const writeFileAtomic = Effect.fn("AgentDeviceShim.writeFileAtomic")(function* (
+  file: string,
+  content: string,
+  mode?: number,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  const existing = yield* fs.readFileString(file).pipe(Effect.option);
+  if (Option.isSome(existing) && existing.value === content) {
+    if (platform !== "win32" && mode !== undefined) {
+      const info = yield* fs.lstat(file).pipe(Effect.option);
+      if (Option.isSome(info) && (info.value.mode & 0o777) !== mode) {
+        yield* fs.chmod(file, mode);
+      }
+    }
+    return;
+  }
+  const temporary = yield* fs.makeTempFile({
+    directory: path.dirname(file),
+    prefix: `.${path.basename(file)}-`,
+  });
+  yield* Effect.gen(function* () {
+    yield* fs.writeFileString(temporary, content);
+    if (platform !== "win32" && mode !== undefined) yield* fs.chmod(temporary, mode);
+    yield* fs.rename(temporary, file);
+  }).pipe(Effect.ensuring(fs.remove(temporary, { force: true }).pipe(Effect.ignore)));
+});
+
 /** Writes the shared launcher into `dir` and returns the executable agents run. */
 const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (input: {
   readonly stateDir: string;
   readonly dir: string;
   readonly entryPath: string;
 }) {
-  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const node = yield* resolveNodeExecutable("Device automation");
   yield* ensureDeviceDirectory(input.stateDir, input.dir);
   const launcherPath = path.join(input.dir, "agent-device-launcher.mjs");
-  yield* fs.writeFileString(
+  yield* writeFileAtomic(
     launcherPath,
     launcherSource(node, input.entryPath, path.join(input.stateDir, TARGETS_DIR)),
   );
   if (platform === "win32") {
     const script = `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nif not exist "${node}" (echo ${STALE_RUNTIME} 1>&2 & exit /b 1)\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"${node}" "${launcherPath}" %*\r\n`;
     const scriptPath = path.join(input.dir, "agent-device.cmd");
-    yield* fs.writeFileString(scriptPath, script);
+    yield* writeFileAtomic(scriptPath, script);
     return scriptPath;
   }
   const script = `#!/bin/sh\n[ -x ${quoteShell(node)} ] || { echo ${quoteShell(STALE_RUNTIME)} >&2; exit 1; }\nexport ELECTRON_RUN_AS_NODE=1\nexec ${quoteShell(node)} ${quoteShell(launcherPath)} "$@"\n`;
   const scriptPath = path.join(input.dir, "agent-device");
-  yield* fs.writeFileString(scriptPath, script);
-  yield* fs.chmod(scriptPath, 0o755);
+  yield* writeFileAtomic(scriptPath, script, 0o755);
   return scriptPath;
 });
 
@@ -260,15 +285,12 @@ export const bindAgentDeviceLauncher = Effect.fn("AgentDeviceShim.bind")(functio
       description: "Invalid agent-device target id",
     });
   }
-  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const platform = yield* HostProcess.Platform;
   const targetsDir = path.join(input.stateDir, TARGETS_DIR);
   yield* ensureDeviceDirectory(input.stateDir, targetsDir);
   const targetFile = path.join(targetsDir, `${input.session}.json`);
   const content = yield* encodeTarget({ targetArgs: input.targetArgs }).pipe(Effect.orDie);
-  yield* fs.writeFileString(targetFile, content);
-  if (platform !== "win32") yield* fs.chmod(targetFile, 0o600);
+  yield* writeFileAtomic(targetFile, content, 0o600);
   return yield* writeLauncher({
     stateDir: input.stateDir,
     dir: path.join(input.stateDir, SHIM_DIR),
