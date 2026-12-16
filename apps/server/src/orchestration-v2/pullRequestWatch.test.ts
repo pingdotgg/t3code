@@ -727,6 +727,29 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(report.next, botAuthored, comments).changes, []);
   });
 
+  it("replaces a legacy Bitbucket cursor once and leaves later votes actionable", () => {
+    const vote: PullRequestComment = {
+      ...remark("agent-user", "2026-10-02T12:05:00Z", ""),
+      id: "7:user:1:approved",
+      legacyVoteId: "7:agent-user",
+      kind: "review",
+      path: null,
+      reviewState: "approved",
+    };
+    const legacy = watch({ remarksThrough: vote.createdAt, remarkIds: ["other", "7:agent-user"] });
+    const migrated = evaluatePullRequestWatch(legacy, detail(), [vote]);
+    assert.deepEqual(migrated.changes, []);
+    assert.deepEqual(migrated.next.remarkIds, ["other", vote.id]);
+    const sameTick = { ...vote, id: "7:user:2:approved" };
+    assert.deepEqual(evaluatePullRequestWatch(migrated.next, detail(), [sameTick]).changes, [
+      { kind: "remarks", remarks: [sameTick] },
+    ]);
+    const newer = { ...sameTick, createdAt: "2026-10-02T12:05:01Z" };
+    assert.deepEqual(evaluatePullRequestWatch(legacy, detail(), [newer]).changes, [
+      { kind: "remarks", remarks: [newer] },
+    ]);
+  });
+
   it("skips an attributed Bitbucket approval but reports the next vote by the same person", () => {
     const vote: PullRequestComment = {
       ...remark("agent-user", "2026-10-02T12:05:00Z", ""),

@@ -238,6 +238,7 @@ function toReviews(
     return [
       {
         id: `${raw.id}:${trimmed(participant.user?.uuid) ?? author.login}:${votedAt.replace(/\+00:00$/, "Z")}:${reviewState}`,
+        legacyVoteId: `${raw.id}:${author.login}`,
         kind: "review",
         author,
         body: "",

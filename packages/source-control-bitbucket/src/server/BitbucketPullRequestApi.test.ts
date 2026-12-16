@@ -1,5 +1,7 @@
 import { afterEach, assert, expect, it, vi } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
@@ -109,8 +111,54 @@ layer("BitbucketPullRequestApi.layer", (it) => {
         const second = (yield* api.getPullRequest(target)).reviews[0]!;
         assert.isTrue(first.agentVote);
         assert.equal(first.body, "");
+        assert.equal(first.legacyVoteId, "7:octocat");
         assert.notEqual(first.id, second.id);
         assert.isUndefined(second.agentVote);
+      }),
+  );
+
+  it.effect(
+    "attributes a delayed vote snapshot after another vote and an unreadable response",
+    () =>
+      Effect.gen(function* () {
+        const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
+        const target = { repository: "acme/web", number: 17 };
+        const submit = () =>
+          api.submitReview({
+            ...target,
+            fromAgent: true,
+            verdict: "approve",
+            body: "",
+            comments: [],
+          });
+        const first = { user: octocat, approved: true, participated_on: "2026-06-17T10:00:00Z" };
+        const second = { ...first, participated_on: "2026-06-17T11:00:00Z" };
+        const captured = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const snapshot = response(pullRequestJson({ id: target.number, participants: [first] }));
+        mockedRequest
+          .mockReturnValueOnce(Effect.succeed(response(JSON.stringify(first))))
+          .mockReturnValueOnce(
+            Deferred.succeed(captured, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as(snapshot),
+            ),
+          )
+          .mockReturnValueOnce(Effect.succeed(response(JSON.stringify(second))))
+          .mockReturnValueOnce(Effect.succeed(response("{}")))
+          .mockReturnValueOnce(
+            Effect.succeed(
+              response(pullRequestJson({ id: target.number, participants: [second] })),
+            ),
+          );
+        yield* submit();
+        const delayed = yield* api.getPullRequest(target).pipe(Effect.forkChild());
+        yield* Deferred.await(captured);
+        yield* submit();
+        yield* Deferred.succeed(release, undefined);
+        assert.isTrue((yield* Fiber.join(delayed)).reviews[0]?.agentVote);
+        yield* submit();
+        assert.isTrue((yield* api.getPullRequest(target)).reviews[0]?.agentVote);
       }),
   );
 

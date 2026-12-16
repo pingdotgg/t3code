@@ -237,9 +237,15 @@ export function evaluatePullRequestWatch(
   const through = Date.parse(watch.remarksThrough);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
   // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
+  const boundaryIds = new Set(watch.remarkIds);
   const unseen = (remarks ?? []).filter((remark) => {
     const at = Date.parse(activeAt(remark));
-    return at > through || (at === through && !watch.remarkIds.includes(remark.id));
+    if (at !== through) return at > through;
+    // Consume the account alias only once. Subsequent votes at this timestamp have distinct IDs.
+    if (remark.legacyVoteId !== undefined && boundaryIds.delete(remark.legacyVoteId)) {
+      boundaryIds.add(remark.id);
+    }
+    return !boundaryIds.has(remark.id);
   });
   // Only trust the marker on the signed-in account's reviews. Remember the host ID
   // so editing away the marker cannot turn that same review into new feedback.
@@ -261,7 +267,7 @@ export function evaluatePullRequestWatch(
   const atLatest = read.filter((remark) => Date.parse(activeAt(remark)) === latest);
   const remarksThrough = latest === through ? watch.remarksThrough : activeAt(atLatest[0]!);
   const remarkIds = [
-    ...(latest === through ? watch.remarkIds : []),
+    ...(latest === through ? boundaryIds : []),
     ...atLatest.map((remark) => remark.id),
   ];
 

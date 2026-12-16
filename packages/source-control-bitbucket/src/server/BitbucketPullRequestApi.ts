@@ -370,6 +370,9 @@ function bitbucketReviewPosition(
   }
 }
 
+// A GET can return an earlier participant snapshot after a later vote has completed.
+const RECENT_AGENT_VOTES_PER_PR = 16;
+
 /** @public */
 export const make = Effect.gen(function* () {
   const bitbucket = yield* BitbucketApi.BitbucketApi;
@@ -377,7 +380,7 @@ export const make = Effect.gen(function* () {
   // the accepted vote before the POST returns must wait for its participant ID.
   const agentVotes = yield* Cache.make({
     capacity: 1024,
-    lookup: (_pullRequest: string) => SynchronizedRef.make<string | null>(null),
+    lookup: (_pullRequest: string) => SynchronizedRef.make<ReadonlyArray<string>>([]),
   });
 
   const withRepository = <A>(
@@ -635,15 +638,15 @@ export const make = Effect.gen(function* () {
                 `${path}/pullrequests/${input.number}`,
               );
               if (Option.isNone(vote)) return pull;
-              const id = yield* SynchronizedRef.modify(
+              const ids = yield* SynchronizedRef.modify(
                 vote.value,
                 (current) => [current, current] as const,
               );
-              if (id === null) return pull;
+              if (ids.length === 0) return pull;
               return {
                 ...pull,
                 reviews: pull.reviews.map((review) =>
-                  review.id === id ? { ...review, agentVote: true } : review,
+                  ids.includes(review.id) ? { ...review, agentVote: true } : review,
                 ),
               };
             }),
@@ -923,8 +926,17 @@ export const make = Effect.gen(function* () {
           });
           if (!input.fromAgent) return yield* Effect.asVoid(submit);
           const vote = yield* Cache.get(agentVotes, pullRequest);
-          yield* SynchronizedRef.updateEffect(vote, () =>
-            submit.pipe(Effect.map((response) => submittedVoteId(input.number, response.body))),
+          yield* SynchronizedRef.updateEffect(vote, (recent) =>
+            submit.pipe(
+              Effect.map((response) => {
+                const id = submittedVoteId(input.number, response.body);
+                if (id === null) return recent;
+                return [id, ...recent.filter((previous) => previous !== id)].slice(
+                  0,
+                  RECENT_AGENT_VOTES_PER_PR,
+                );
+              }),
+            ),
           );
         }),
       );

@@ -165,6 +165,8 @@ export const PullRequestComment = Schema.Struct({
   reviewState: Schema.NullOr(Schema.String),
   /** Host-confirmed agent vote on a forge that stores no review body. */
   agentVote: Schema.optional(Schema.Boolean),
+  /** Previous account-only Bitbucket ID, used to upgrade a saved watch cursor. */
+  legacyVoteId: Schema.optional(TrimmedNonEmptyString),
   reactions: Schema.optional(Schema.Array(PullRequestReaction)),
   canEdit: Schema.optional(Schema.Boolean),
 });
