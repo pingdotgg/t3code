@@ -103,6 +103,8 @@ describe("HtmlRenderDocument", () => {
     await userEvent.tab();
     await expect.element(page.getByRole("button", { name: "Close" })).toHaveFocus();
     (inlineFrame as HTMLElement).focus();
+    await userEvent.click(page.getByRole("dialog").getByText("Report"));
+    await expect.element(frame).toHaveFocus();
 
     await userEvent.keyboard("{Escape}");
     await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("Preview handled Escape"));

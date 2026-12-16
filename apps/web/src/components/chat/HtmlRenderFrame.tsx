@@ -122,12 +122,8 @@ export function HtmlRenderFrame(props: {
   const openButtonRef = useRef<HTMLButtonElement>(null);
   const inheritedPortalContainer = usePortalContainer();
   const nativeTitlebarHeight = useNativeTitlebarHeight();
-  const collapse = () => {
-    if (expandedView === null) return;
-    // The page reports its height only when it changes, so restore the one it had inline.
-    setContentHeight(expandedView.inlineContentHeight);
-    setExpandedView(null);
-  };
+  // The latest height stays: the page reports again only if the inline width changes it.
+  const collapse = () => setExpandedView(null);
   // The box is in the top layer exactly while the close button is mounted, so
   // every way out of full screen, an unmount included, also leaves the top layer.
   // The page's scrollIntoView is contained to its frame, which full screen fits to the page, so the
@@ -189,6 +185,17 @@ export function HtmlRenderFrame(props: {
             }
             onClick={(event) => {
               if (event.target === event.currentTarget) collapse();
+            }}
+            onMouseDown={(event) => {
+              // A click on the title or the card's edge would drop focus to the body, where Escape reaches nothing.
+              const target = event.target as Element;
+              if (
+                expanded &&
+                target.closest('[role="dialog"]') === event.currentTarget &&
+                target.closest("button, iframe") === null
+              ) {
+                event.preventDefault();
+              }
             }}
             onKeyDown={(event) => {
               // A viewer the page opened above this one takes its own Escape.
