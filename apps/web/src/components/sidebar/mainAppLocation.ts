@@ -73,8 +73,10 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
       if (key) appModalEntryKeys.push(key);
       return;
     }
-    // Settings can open /welcome (project import), which is never a page to return to.
-    if (isShellLessPage(pathname) || /^\/welcome\/?$/.test(pathname)) return;
+    if (isShellLessPage(pathname)) return;
+    // Welcome opened from Settings (project import) returns to Settings, so it is not a page to
+    // close Settings to; keep the page Settings opened over.
+    if (appModalEntryKeys.length > 0 && /^\/welcome\/?$/.test(pathname)) return;
     appModalEntryKeys = [];
     const href = withoutAssistantCitationHash(router.state.location.href);
     appModalReturnHref = href;
