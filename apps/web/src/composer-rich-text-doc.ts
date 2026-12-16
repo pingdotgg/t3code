@@ -669,6 +669,7 @@ function listNormalizationPlugin(isComposing: () => boolean) {
     key,
     state: {
       init: () => new Set<number>(),
+      // Each state owns its copy because appendTransaction rewrites it in place.
       apply(tr, value) {
         const next = tr.getMeta(key) as Set<number> | undefined;
         return new Set(next ?? value);
@@ -701,11 +702,8 @@ function listNormalizationPlugin(isComposing: () => boolean) {
       if (prior.size === 0 && !transactions.some((tr) => tr.docChanged)) return null;
       const changes = combineTransactionSteps(oldState.doc, [...transactions]);
       for (const pos of prior) {
-        if (pos < 0 || pos > oldState.doc.content.size) continue;
         const mapped = changes.mapping.mapResult(pos, 1);
-        if (!mapped.deleted && mapped.pos >= 0 && mapped.pos <= state.doc.content.size) {
-          pending.add(mapped.pos);
-        }
+        if (!mapped.deleted) pending.add(mapped.pos);
       }
       for (const { newRange } of getChangedRanges(changes)) {
         state.doc.nodesBetween(newRange.from, newRange.to, (node, pos) => {
@@ -723,7 +721,7 @@ function listNormalizationPlugin(isComposing: () => boolean) {
       const tr = state.tr;
       for (const pos of [...pending].sort((a, b) => b - a)) {
         pending.delete(pos);
-        if (pos < 0 || pos > state.doc.content.size || state.doc.resolve(pos).depth !== 0) continue;
+        if (state.doc.resolve(pos).depth !== 0) continue;
         const node = state.doc.nodeAt(pos);
         if (node?.type.name !== "paragraph") continue;
         const text = paragraphText(node);
@@ -786,9 +784,7 @@ function listNormalizationPlugin(isComposing: () => boolean) {
       const mapped = new Set(
         [...pending].flatMap((pos) => {
           const result = tr.mapping.mapResult(pos, 1);
-          return result.deleted || result.pos < 0 || result.pos > tr.doc.content.size
-            ? []
-            : [result.pos];
+          return result.deleted ? [] : [result.pos];
         }),
       );
       return tr.setMeta(key, mapped);

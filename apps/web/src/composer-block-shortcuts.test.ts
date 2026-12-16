@@ -213,7 +213,7 @@ describe("composer list normalization", () => {
     expect(editor.state.doc.textContent).toBe(marker);
   });
 
-  it("drops pending positions from an earlier EditorState when view.updateState replaces the document", () => {
+  it("forgets pending list positions when the editor switches to another draft", () => {
     const editor = createEditor("12345678901234567\n");
     editor.view.dispatch(editor.state.tr.insertText("-"));
     editor.view.updateState(
