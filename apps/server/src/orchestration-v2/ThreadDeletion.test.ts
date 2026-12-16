@@ -185,6 +185,7 @@ it.effect("cancels active work without reviving a run while disposing delegated 
     const plan = yield* planThreadDeletion({
       command,
       projection,
+      rootProviderThreads: [],
       attachmentIds: projection.messages.flatMap((message) =>
         message.attachments.map((attachment) => attachment.id),
       ),
@@ -272,6 +273,7 @@ it.effect("queues provider and resource cleanup and preserves an earlier deletio
     const plan = yield* planThreadDeletion({
       command,
       projection,
+      rootProviderThreads: [],
       attachmentIds: projection.messages.flatMap((message) =>
         message.attachments.map((attachment) => attachment.id),
       ),
@@ -333,6 +335,7 @@ it.effect("ends the running provider turn of a run it cancels", () =>
       command,
       projection,
       attachmentIds: [],
+      rootProviderThreads: [],
       now: deletedAt,
       idAllocator: yield* IdAllocator.IdAllocatorV2,
     });

@@ -297,24 +297,104 @@ const antigravityProviderInstance = {
   },
 } satisfies ProviderInstance;
 
+const nativeSessionReleases: Array<string> = [];
+let providerThreadWrites = 0;
+// Publishes the thread's own provider thread, as a provider start does once its session opens.
+const writeRootProviderThread = Effect.fn("test.writeRootProviderThread")(function* (input: {
+  readonly threadId: ThreadId;
+  readonly instance: ProviderInstance;
+  readonly nativeId: string | null;
+}) {
+  const eventSink = yield* EventSink.EventSinkV2;
+  const now = yield* DateTime.now;
+  const { threadId, instance, nativeId } = input;
+  yield* eventSink.write({
+    events: [
+      {
+        id: EventId.make(`native-sessions-provider-thread:${threadId}:${++providerThreadWrites}`),
+        type: "provider-thread.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: ProviderThreadId.make(`native-sessions-provider-thread:${threadId}`),
+          appThreadId: threadId,
+          ownerNodeId: null,
+          driver: instance.driverKind,
+          providerInstanceId: instance.instanceId,
+          providerSessionId: null,
+          nativeThreadRef:
+            nativeId === null
+              ? null
+              : { driver: instance.driverKind, nativeId, strength: "strong" },
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          pendingBackgroundTasks: [],
+        },
+      },
+    ],
+  });
+});
+const makeAcpProviderInstance = (name: string, advertised: boolean): ProviderInstance => {
+  const instanceId = ProviderInstanceId.make(name);
+  const acpDriver = ProviderDriverKind.make("acpRegistry");
+  const record =
+    (action: string) =>
+    ({ cwd, sessionId }: { readonly cwd: string; readonly sessionId: string }) =>
+      Effect.sync(() => {
+        nativeSessionReleases.push(`${action} ${name} ${sessionId} ${cwd}`);
+      });
+  return {
+    ...providerInstance,
+    instanceId,
+    driverKind: acpDriver,
+    continuationIdentity: { driverKind: acpDriver, continuationKey: `acp:${name}` },
+    displayName: name,
+    snapshot: {
+      getSnapshot: Effect.succeed({
+        nativeSessions: {
+          canList: true,
+          canLoad: true,
+          canResume: false,
+          canDelete: advertised,
+        },
+      }),
+    } as unknown as ProviderInstance["snapshot"],
+    orchestrationAdapter: { ...orchestrationAdapter, instanceId, driver: acpDriver },
+    acpSessionManagement: {
+      listSessions: () => Effect.die("unused"),
+      logout: () => Effect.die("unused"),
+      deleteSession: record("delete"),
+      listProviders: () => Effect.die("unused"),
+      setProvider: () => Effect.die("unused"),
+      disableProvider: () => Effect.die("unused"),
+    },
+  };
+};
+const acpDeletingInstance = makeAcpProviderInstance("acp_deleting_test", true);
+const acpPlainInstance = makeAcpProviderInstance("acp_plain_test", false);
+
+const testProviderInstances = [
+  providerInstance,
+  alternateProviderInstance,
+  claudeProviderInstance,
+  antigravityProviderInstance,
+];
 const layerTestProviderInstanceRegistry = Layer.merge(
   ModelManifest.layerTest,
   Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
     getInstance: (instanceId) =>
       Effect.succeed(
-        [
-          providerInstance,
-          alternateProviderInstance,
-          claudeProviderInstance,
-          antigravityProviderInstance,
-        ].find((instance) => instanceId === instance.instanceId),
+        [...testProviderInstances, acpDeletingInstance, acpPlainInstance].find(
+          (instance) => instanceId === instance.instanceId,
+        ),
       ),
-    listInstances: Effect.succeed([
-      providerInstance,
-      alternateProviderInstance,
-      claudeProviderInstance,
-      antigravityProviderInstance,
-    ]),
+    listInstances: Effect.succeed(testProviderInstances),
     listUnavailable: Effect.succeed([]),
     streamChanges: Stream.empty,
     subscribeChanges: Effect.never,
@@ -543,7 +623,7 @@ const layerProjectDeletionTest = Layer.mergeAll(
   Layer.provide(layerCheckpointStoreTest),
   // Exposed so tests can reach the attachments directory that resource cleanup removes from.
   Layer.provideMerge(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provideMerge(layerPlatformTest),
 );
@@ -748,6 +828,187 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         assert.deepEqual(yield* devices.sessionsForThread(threadId), []);
         assert.deepEqual(yield* devices.sessionsForThread(otherThreadId), otherSessions);
         assert.isTrue((yield* devices.state).devices[0]?.booted);
+      }),
+  );
+
+  it.effect.each([
+    {
+      instance: acpDeletingInstance,
+      released: [
+        "delete acp_deleting_test native-acp_deleting_test /work/native-sessions/acp_deleting_test",
+      ],
+    },
+    { instance: acpPlainInstance, released: [] },
+  ])(
+    "deleting a thread deletes its native ACP session ($instance.instanceId)",
+    ({ instance, released }) =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const name = instance.instanceId;
+        const projectId = ProjectId.make(`native-sessions-project:${name}`);
+        const threadId = ThreadId.make(`native-sessions-thread:${name}`);
+        yield* projects.create({
+          commandId: CommandId.make(`native-sessions-create-project:${name}`),
+          projectId,
+          title: "Native sessions",
+          workspaceRoot: `/work/native-sessions/${name}`,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`native-sessions-create:${name}`),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId,
+          title: "Native session owner",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* writeRootProviderThread({ threadId, instance, nativeId: `native-${name}` });
+
+        yield* orchestrator.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make(`native-sessions-thread.delete:${name}`),
+          threadId,
+        });
+        yield* worker.drain();
+
+        assert.deepEqual(
+          nativeSessionReleases.filter((entry) => entry.includes(` ${name} `)),
+          released,
+        );
+      }),
+  );
+
+  it.effect(
+    "a native session a pending start publishes after thread deletion is still deleted once",
+    () =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const projectId = ProjectId.make("late-native-session-project");
+        const threadId = ThreadId.make("late-native-session-thread");
+        const nativeId = "late-native-session";
+        yield* projects.create({
+          commandId: CommandId.make("late-native-session-create-project"),
+          projectId,
+          title: "Late native session",
+          workspaceRoot: "/work/late-native-session",
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("late-native-session-create"),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId,
+          title: "Late native session owner",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        const instance = acpDeletingInstance;
+        yield* writeRootProviderThread({ threadId, instance, nativeId: null });
+        yield* orchestrator.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make("late-native-session-delete"),
+          threadId,
+        });
+        yield* worker.drain();
+        const released = () => nativeSessionReleases.filter((entry) => entry.includes(nativeId));
+        assert.deepEqual(released(), []);
+
+        yield* writeRootProviderThread({ threadId, instance, nativeId });
+        yield* worker.drain();
+        yield* writeRootProviderThread({ threadId, instance, nativeId });
+        yield* worker.drain();
+
+        assert.deepEqual(released(), [
+          `delete ${instance.instanceId} ${nativeId} /work/late-native-session`,
+        ]);
+      }),
+  );
+
+  it.effect(
+    "project deletion releases native sessions before clearing the override that enables them",
+    () =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const serverSettings = yield* ServerSettings.ServerSettingsService;
+        const projectId = ProjectId.make("override-native-session-project");
+        const threadId = ThreadId.make("override-native-session-thread");
+        const nativeId = "override-native-session";
+        const instance = acpDeletingInstance;
+        yield* projects.create({
+          commandId: CommandId.make("override-native-session-create-project"),
+          projectId,
+          title: "Project-enabled provider",
+          workspaceRoot: "/work/override-native-session",
+        });
+        yield* serverSettings.updateSettings({
+          projectSettingsOverrides: {
+            [projectId]: { providerInstances: { [instance.instanceId]: { enabled: true } } },
+          },
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("override-native-session-create"),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId,
+          title: "Native session owner",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* writeRootProviderThread({ threadId, instance, nativeId });
+        const updateSettings = serverSettings.updateSettings;
+        const settingsSpy = vi.spyOn(serverSettings, "updateSettings").mockImplementation((patch) =>
+          Effect.sync(() => {
+            if (patch.projectSettingsOverrides?.[projectId] !== undefined) {
+              nativeSessionReleases.push(`clear overrides ${projectId}`);
+            }
+          }).pipe(Effect.andThen(updateSettings(patch))),
+        );
+        yield* Effect.gen(function* () {
+          const deleteFiber = yield* projects
+            .delete({
+              commandId: CommandId.make("override-native-session-delete"),
+              projectId,
+              force: true,
+            })
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          // The thread deletion that queues the release has committed.
+          yield* eventSink
+            .stream({ threadId, eventType: "thread.deleted" })
+            .pipe(Stream.take(1), Stream.runDrain);
+          yield* worker.drain();
+          yield* Fiber.join(deleteFiber);
+        }).pipe(Effect.ensuring(Effect.sync(() => settingsSpy.mockRestore())));
+
+        assert.deepEqual(
+          nativeSessionReleases.filter(
+            (entry) => entry.includes(nativeId) || entry.includes(projectId),
+          ),
+          [
+            `delete ${instance.instanceId} ${nativeId} /work/override-native-session`,
+            `clear overrides ${projectId}`,
+          ],
+        );
       }),
   );
 

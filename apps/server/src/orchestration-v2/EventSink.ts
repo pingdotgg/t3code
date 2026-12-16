@@ -38,6 +38,7 @@ import { replayAndBufferProjectedLiveEvents } from "./LiveStreamBudget.ts";
 import type { UnsequencedProjectEvent } from "../persistence/OrchestrationEventStore.ts";
 import { projectStoredEventForWire } from "./WireProjection.ts";
 import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
+import { planNativeSessionRelease } from "./NativeSessionRelease.ts";
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -287,6 +288,8 @@ export interface EventSinkV2Shape {
   readonly readByCommandId: (input: {
     readonly commandId: CommandId;
   }) => Stream.Stream<OrchestrationV2StoredEvent, EventSinkV2Error>;
+  /** Waits until an effect this sink queued has finished; an unknown id returns at once. */
+  readonly awaitEffectSettled: (effectId: string) => Effect.Effect<void, EventSinkV2Error>;
 }
 
 /**
@@ -406,11 +409,16 @@ const layerBase: Layer.Layer<
     // Recorded before publication, so an interrupted publish cannot lose a committed outcome.
     const publishStoredEvents = (
       events: ReadonlyArray<OrchestrationV2StoredEvent>,
-      outcomes: ReadonlyArray<RunOutcome>,
+      applied: AppliedEvents,
     ) =>
       runOutcomes
-        .record(outcomes)
+        .record(applied.outcomes)
         .pipe(
+          Effect.andThen(
+            applied.releaseCount > 0
+              ? effectOutbox.notifyAvailable(["housekeeping"], applied.releaseCount)
+              : Effect.void,
+          ),
           Effect.andThen(eventStore.publishCommitted(events)),
           Effect.andThen(publishLiveEvents(events)),
         );
@@ -623,12 +631,69 @@ const layerBase: Layer.Layer<
       );
     };
 
+    // Thread deletion releases the native sessions it can see. A start still pending
+    // then publishes its native id later; release that session when it is published.
+    // Reads the projection before these events apply, on the transaction's connection.
+    const planLateNativeSessionReleases = Effect.fnUntraced(function* (
+      storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
+    ) {
+      const releases: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
+      for (const { event } of storedEvents) {
+        if (event.type !== "provider-thread.updated") continue;
+        const providerThread = event.payload;
+        const nativeId = providerThread.nativeThreadRef?.nativeId;
+        const appThreadId = providerThread.appThreadId;
+        if (!nativeId || appThreadId === null || providerThread.ownerNodeId !== null) continue;
+        const rows = yield* sql<{
+          readonly project_id: ProjectId;
+          readonly stored_native_id: string | null;
+        }>`
+          SELECT
+            thread.project_id,
+            (
+              SELECT json_extract(provider_thread.payload_json, '$.nativeThreadRef.nativeId')
+              FROM orchestration_v2_projection_provider_threads AS provider_thread
+              WHERE provider_thread.provider_thread_id = ${providerThread.id}
+            ) AS stored_native_id
+          FROM orchestration_v2_projection_threads AS thread
+          WHERE thread.thread_id = ${appThreadId}
+            AND thread.deleted_at IS NOT NULL
+        `;
+        const thread = rows[0];
+        if (thread === undefined || thread.stored_native_id === nativeId) continue;
+        releases.push(
+          ...planNativeSessionRelease({
+            commandId: CommandId.make(
+              `server:native-session-release:${providerThread.id}:${nativeId}`,
+            ),
+            threadId: appThreadId,
+            projectId: thread.project_id,
+            providerThreads: [providerThread],
+          }),
+        );
+      }
+      return releases;
+    });
+
+    interface AppliedEvents {
+      readonly outcomes: ReadonlyArray<RunOutcome>;
+      /** Release effects queued in this transaction; publication wakes their worker. */
+      readonly releaseCount: number;
+    }
+
+    const noneApplied: AppliedEvents = { outcomes: [], releaseCount: 0 };
+
     const applyStoredEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
-      Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
+      Effect.fnUntraced(function* (
+        storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
+      ): Effect.fn.Return<AppliedEvents, unknown> {
+        const releases = yield* planLateNativeSessionReleases(storedEvents);
         yield* projectionStore.applyStoredEvents(storedEvents);
+        yield* effectOutbox.enqueue(releases);
         // Read lineage here, on the connection this transaction holds; see makeRunOutcomeRecorder.
-        return yield* runOutcomes.prepare(storedEvents);
+        const outcomes = yield* runOutcomes.prepare(storedEvents);
+        return { outcomes, releaseCount: releases.length };
       });
 
     // The enclosing write or commit span already traces this per-event projection merge.
@@ -727,7 +792,7 @@ const layerBase: Layer.Layer<
           ),
         (events: ReadonlyArray<ProgressResult>) => {
           const committed = events.filter((event) => event !== undefined && "sequence" in event);
-          return committed.length > 0 ? publishStoredEvents(committed, []) : Effect.void;
+          return committed.length > 0 ? publishStoredEvents(committed, noneApplied) : Effect.void;
         },
       );
 
@@ -831,9 +896,9 @@ const layerBase: Layer.Layer<
             input.events.length === 1 &&
             (yield* projectionStore.isNodeStored(event.payload))
           )
-            return { committed: [], outcomes: [] };
+            return { committed: [], outcomes: noneApplied };
           if (input.onlyIf !== undefined && !(yield* input.onlyIf)) {
-            return { committed: [], outcomes: [] };
+            return { committed: [], outcomes: noneApplied };
           }
           // Check ownership in the same transaction that claims the native session.
           const imported = input.unlessNativeThreadOwned;
@@ -851,7 +916,7 @@ const layerBase: Layer.Layer<
                 ) = ${imported.nativeThreadRef.nativeId}
               LIMIT 1
             `;
-            if (owners.length > 0) return { committed: [], outcomes: [] };
+            if (owners.length > 0) return { committed: [], outcomes: noneApplied };
           }
           // Checkpoint capture can finish after a cohort writer reads its parent run.
           // Merge in this transaction so the event log and projection keep that completion.
@@ -1726,6 +1791,10 @@ const layerBase: Layer.Layer<
               }),
           ),
         ),
+      awaitEffectSettled: (effectId) =>
+        effectOutbox
+          .awaitSettled(effectId)
+          .pipe(Effect.mapError((cause) => new EventSinkStreamError({ cause }))),
       latestSequence: (input) =>
         eventStore.latestSequence(input).pipe(
           Effect.mapError(

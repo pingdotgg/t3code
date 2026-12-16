@@ -18830,6 +18830,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             planThreadDeletion({
               command: deletion,
               projection,
+              rootProviderThreads: yield* projectionStore
+                .getRootProviderThreads(deletion.threadId)
+                .pipe(mapDispatchError(command)),
               attachmentIds: yield* projectionStore
                 .getThreadAttachmentIds(deletion.threadId)
                 .pipe(mapDispatchError(command)),

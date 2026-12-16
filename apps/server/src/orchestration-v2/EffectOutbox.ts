@@ -7,6 +7,8 @@ import {
   NodeId,
   NonNegativeInt,
   OrchestrationV2ProviderThread,
+  ProjectId,
+  ProviderInstanceId,
   ProviderSessionId,
   RunAttemptId,
   ProviderApprovalDecision,
@@ -144,6 +146,13 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("delegated-tasks.stop"),
     reason: Schema.optional(Schema.String),
   }),
+  Schema.Struct({
+    type: Schema.Literal("provider-native-sessions.release"),
+    projectId: ProjectId,
+    sessions: Schema.Array(
+      Schema.Struct({ providerInstanceId: ProviderInstanceId, nativeThreadId: Schema.String }),
+    ),
+  }),
 ]);
 export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.Type;
 
@@ -159,6 +168,7 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "thread-content.purge",
   "thread-title.generate",
   "delegated-tasks.stop",
+  "provider-native-sessions.release",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
 export const PROCESS_BOUND_EFFECT_TYPES = [
@@ -194,6 +204,7 @@ const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLa
   "preview.cleanup": "housekeeping",
   "attachment.cleanup": "housekeeping",
   "thread-content.purge": "housekeeping",
+  "provider-native-sessions.release": "housekeeping",
 };
 
 const EFFECT_TYPES_BY_LANE: Record<
