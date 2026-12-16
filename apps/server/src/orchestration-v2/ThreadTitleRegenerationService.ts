@@ -20,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -194,6 +195,34 @@ const make = Effect.gen(function* () {
                 message: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
                 attachments: message.attachments,
               };
+        if (
+          !context.message.trim() &&
+          context.attachments.some((attachment) => /^audio\//i.test(attachment.mimeType))
+        ) {
+          // Replay also covers replies committed before the title worker claimed the request.
+          const reply = yield* threads
+            .streamStoredEventsFrom({ threadId: input.threadId, eventType: "message.updated" })
+            .pipe(
+              Stream.map(({ event }) =>
+                event.type === "message.updated" ? event.payload : undefined,
+              ),
+              Stream.dropWhile((candidate) => candidate?.id !== messageId),
+              Stream.filter(
+                (candidate) =>
+                  candidate?.role === "assistant" &&
+                  !candidate.streaming &&
+                  !!candidate.text.trim(),
+              ),
+              Stream.runHead,
+            );
+          const assistant = Option.getOrUndefined(reply);
+          if (!assistant) return { status: "unchanged" as const };
+          const current = yield* threads.getThreadRecords(input.threadId, []);
+          if (current.thread.titleRegeneration?.requestId !== input.requestId) {
+            return { status: "stale" as const };
+          }
+          context = formatThreadTitleContext([assistant]);
+        }
       } else {
         context = formatThreadTitleContext(
           projection.messages.filter((message) => !message.streaming),

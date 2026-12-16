@@ -1,3 +1,4 @@
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { assert, describe, it, vi } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -303,6 +304,69 @@ function forkSeededSource(prefix: string, sideChat = false, rollbackPriorRun = t
 }
 
 describe("ThreadTitleRegenerationService", () => {
+  it.effect("waits for assistant context before titling an audio-only opener", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({ command: "audio-create", thread: "audio" });
+        yield* dispatchUserMessage({
+          command: "audio",
+          threadId,
+          text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+          attachments: [
+            {
+              type: "file",
+              id: "clip",
+              name: "recording.wav",
+              mimeType: "audio/wav",
+              sizeBytes: 42,
+            },
+          ],
+        });
+        const requestId = yield* armRegeneration({ command: "audio-title", threadId });
+        const fiber = yield* Effect.forkChild(
+          service.execute({
+            threadId,
+            requestId,
+            kind: { type: "initial", messageId: MessageId.make("audio:message") },
+          }),
+        );
+        yield* TestClock.adjust("1 second");
+        assert.equal(harness.generateThreadTitle.mock.calls.length, 0);
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const { messages } = yield* threads.getThreadRecords(threadId, ["messages"]);
+        const opener = messages[0];
+        assert.isDefined(opener);
+        const sink = yield* EventSink.EventSinkV2;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("audio-reply"),
+              type: "message.updated",
+              threadId,
+              runId: opener.runId ?? undefined,
+              occurredAt: yield* DateTime.now,
+              payload: {
+                ...opener,
+                id: MessageId.make("audio-reply"),
+                role: "assistant",
+                text: "I’ll fix the login timeout.",
+                attachments: [],
+              },
+            },
+          ],
+        });
+        yield* Fiber.join(fiber);
+        assert.equal(harness.generateThreadTitle.mock.calls.length, 1);
+        assert.include(
+          harness.generateThreadTitle.mock.calls[0]?.[0]?.message ?? "",
+          "login timeout",
+        );
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
   it.effect("keeps a title set before the first message unless it is a placeholder", () =>
     Effect.gen(function* () {
       const seed = "work on this and pr to dev";
