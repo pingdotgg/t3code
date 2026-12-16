@@ -20862,6 +20862,7 @@
   "635dac88b4f0e978": ["Cancelar o download de ", ["name"]],
   "0387aace40c65bee": ["Parar de usar seu arquivo ", ["name"], "; o arquivo continua no disco"],
   "d810ec7c6078968a": ["Excluir ", ["name"]],
+  "929573e3cfc82ae9": "Só é possível baixar ou alterar um modelo por vez. Aguarde a conclusão do atual e tente novamente.",
   "07eef13e9bd59a25": "Adicione palavras separadas por vírgulas",
   "79bd76f73cb78738": ["Adicionar uma palavra ou frase ao ", ["label"]],
   "77c7740b0f77268b": ["Alias de ", ["term"]],
