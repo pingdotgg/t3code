@@ -433,12 +433,22 @@ it.effect("Enter sends what the editor shows, even when its last edits arrive la
 
 it.effect("a software keyboard's Enter leaves the newline to the editor, as apps/web", () =>
   Effect.gen(function* () {
+    // Only a touch device's primary pointer is coarse; a computer's dictation and macro tools
+    // also send an empty `code`, and there Enter sends.
+    yield* TestMediaQueries.set("(pointer: coarse)", true);
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("Ship"));
     // Android resizes the layout viewport too, so only the empty `code` marks the soft key.
     yield* play.keydown(HtmlLocator.label("Message"), "Enter");
     yield* play.expectIgnored();
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/threads/thread-1" },
+        Layer.merge(ComposerApiFixtures.makeMemory({}), TestMediaQueries.layer),
+      ),
+    ),
+  ),
 );
 
 /** This device sends its audio to the thread's environment, as Settings → Voice chooses. */
