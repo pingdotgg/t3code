@@ -21,6 +21,7 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme, type Theme } from "../../ui/theme.ts";
 import { renameThreadGroup, ungroupThreadGroup } from "./threadGroupActions.ts";
 import { SCREEN_ROW_EDGE_INSET } from "./ThreadListRow.tsx";
+import { SPACING_STEP } from "./ThreadRowLines.tsx";
 
 const SHELF_LABELS = {
   working: msg({ context: "thread list section" })`Working`,
@@ -30,7 +31,9 @@ const SHELF_LABELS = {
 
 // apps/mobile's sidebar pane: an 8 pt list gutter plus 0.75 rem (10.5 pt) of row padding.
 const SIDEBAR_EDGE_INSET = 18.5;
-export const SHELF_MIN_HEIGHT = 32;
+// apps/mobile's `px-5`, where the shelf and show-more rows start on a phone.
+const SCREEN_EDGE_INSET = 5 * SPACING_STEP;
+export const SHELF_MIN_HEIGHT = 8 * SPACING_STEP;
 
 /** apps/mobile's ThreadListShelfHeader: a label, the shelf's count, and a disclosure chevron. */
 export function ShelfHeader(props: {
@@ -50,10 +53,10 @@ export function ShelfHeader(props: {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 8,
+        gap: 2 * SPACING_STEP,
         minHeight: SHELF_MIN_HEIGHT,
-        paddingLeft: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : SCREEN_ROW_EDGE_INSET,
-        paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : SCREEN_ROW_EDGE_INSET,
+        paddingLeft: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : SCREEN_EDGE_INSET,
+        paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : SCREEN_EDGE_INSET,
       }}
     >
       <Text
@@ -86,9 +89,17 @@ const GROUP_HEADER_MIN_HEIGHT = Platform.OS === "android" ? 48 : 44;
 const GROUP_CHEVRON_LAYOUT = { width: 20, alignItems: "flex-start" as const };
 const GROUP_TITLE_LAYOUT = { flex: 1 } as const;
 const GROUP_DOT_LAYOUT = { width: 6, height: 6 } as const;
-const GROUP_WAKE_LAYOUT = { flexDirection: "row" as const, alignItems: "center" as const, gap: 4 };
-const GROUP_PR_LAYOUT = { flexDirection: "row" as const, alignItems: "center" as const, gap: 2 };
-const GROUP_COUNT_LAYOUT = { minWidth: 12 } as const;
+const GROUP_WAKE_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: SPACING_STEP,
+};
+const GROUP_PR_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 0.5 * SPACING_STEP,
+};
+const GROUP_COUNT_LAYOUT = { minWidth: 3 * SPACING_STEP } as const;
 const GROUP_OVERFLOW_LAYOUT = {
   width: GROUP_HEADER_MIN_HEIGHT,
   height: GROUP_HEADER_MIN_HEIGHT,
@@ -99,8 +110,8 @@ const GROUP_PRESSABLE_LAYOUT = {
   minHeight: GROUP_HEADER_MIN_HEIGHT,
   flexDirection: "row" as const,
   alignItems: "center" as const,
-  gap: 8,
-  paddingRight: 4,
+  gap: 2 * SPACING_STEP,
+  paddingRight: SPACING_STEP,
 };
 
 /** apps/mobile's ThreadListGroupHeader: toggles a group's rows, and long press or ⋯ edits it. */
@@ -156,9 +167,9 @@ export function ThreadGroupHeader(props: {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        marginTop: 4,
+        marginTop: SPACING_STEP,
         paddingLeft: sidebarPane ? 20 : SCREEN_ROW_EDGE_INSET,
-        paddingRight: sidebarPane ? 12 : 4,
+        paddingRight: sidebarPane ? 12 : SPACING_STEP,
       }}
     >
       <ContextMenu items={contextMenuItems} onSelect={handleMenuAction} layout={GROUP_TITLE_LAYOUT}>
@@ -246,20 +257,20 @@ export function ProjectFolderHeader(props: {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        marginTop: 8,
-        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET : SCREEN_ROW_EDGE_INSET,
-        paddingRight: sidebarPane ? 10 : 12,
+        marginTop: 2 * SPACING_STEP,
+        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET : SCREEN_EDGE_INSET,
+        paddingRight: sidebarPane ? 10 : 3 * SPACING_STEP,
       }}
     >
       <Pressable
         onPress={props.onToggle}
         layout={{
           flex: 1,
-          minHeight: 40,
+          minHeight: 10 * SPACING_STEP,
           flexDirection: "row",
           alignItems: "center",
-          gap: 8,
-          paddingRight: 8,
+          gap: 2 * SPACING_STEP,
+          paddingRight: 2 * SPACING_STEP,
         }}
       >
         <ProjectFavicon
@@ -296,14 +307,24 @@ export function ProjectFolderHeader(props: {
       {props.onNewThread === undefined ? null : (
         <Pressable
           onPress={props.onNewThread}
-          layout={{ width: 32, height: 40, alignItems: "center", justifyContent: "center" }}
+          layout={{
+            width: 8 * SPACING_STEP,
+            height: 10 * SPACING_STEP,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
         >
           <Icon name="plus" size={14} color={mutedColor} />
         </Pressable>
       )}
       <Pressable
         onPress={props.onToggle}
-        layout={{ width: 28, height: 40, alignItems: "center", justifyContent: "center" }}
+        layout={{
+          width: 7 * SPACING_STEP,
+          height: 10 * SPACING_STEP,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
       >
         <Icon
           name={props.collapsed ? "chevron.right" : "chevron.down"}
@@ -314,6 +335,9 @@ export function ProjectFolderHeader(props: {
     </View>
   );
 }
+
+// apps/mobile's `pl-[45px]`, under its folder rows' titles.
+const FOLDER_MORE_EDGE_INSET = Platform.OS === "android" ? 45 : 48;
 
 export function ProjectFolderMoreRow(props: {
   readonly hiddenCount: number;
@@ -331,10 +355,10 @@ export function ProjectFolderMoreRow(props: {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 8,
-        minHeight: 36,
-        paddingLeft: (sidebarPane ? SIDEBAR_EDGE_INSET : SCREEN_ROW_EDGE_INSET) + 28,
-        paddingRight: sidebarPane ? SIDEBAR_EDGE_INSET : SCREEN_ROW_EDGE_INSET,
+        gap: 2 * SPACING_STEP,
+        minHeight: 9 * SPACING_STEP,
+        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET + 28 : FOLDER_MORE_EDGE_INSET,
+        paddingRight: sidebarPane ? SIDEBAR_EDGE_INSET : SCREEN_EDGE_INSET,
       }}
     >
       <Icon name={count === 0 ? "chevron.up" : "chevron.down"} size={13} color={color} />
@@ -369,10 +393,10 @@ export function ShowMoreRow(props: {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 10,
-        minHeight: 36,
-        paddingLeft: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : SCREEN_ROW_EDGE_INSET,
-        paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : SCREEN_ROW_EDGE_INSET,
+        gap: 2.5 * SPACING_STEP,
+        minHeight: 9 * SPACING_STEP,
+        paddingLeft: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : SCREEN_EDGE_INSET,
+        paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : SCREEN_EDGE_INSET,
       }}
     >
       <Icon name="chevron.down" size={14} color={color} />

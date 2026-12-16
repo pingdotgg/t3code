@@ -24,6 +24,11 @@ import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.
 const TITLE_LINE_HEIGHT = 23;
 const METADATA_LINE_HEIGHT = 17;
 const PROJECT_ICON_SIZE = 20;
+/**
+ * One step of apps/mobile's spacing scale. Its rem is 14 pt, so a step is 3.5 pt and `gap-2` is
+ * 7 pt. Android follows it. iOS keeps the 4 pt these rows were ported with until it is measured.
+ */
+export const SPACING_STEP = Platform.OS === "android" ? 3.5 : 4;
 
 const MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
   server: "server.rack",
@@ -42,8 +47,8 @@ function makeLineLayout(isTitleLine: boolean, first: boolean, inset: boolean) {
   return {
     flexDirection: "row" as const,
     alignItems: isTitleLine ? ("flex-start" as const) : ("center" as const),
-    gap: 8,
-    marginTop: first ? 0 : 4,
+    gap: 2 * SPACING_STEP,
+    marginTop: first ? 0 : SPACING_STEP,
     // A kept line holds its height even when it has nothing to show.
     minHeight: isTitleLine ? TITLE_LINE_HEIGHT : METADATA_LINE_HEIGHT,
     paddingLeft: inset ? PROJECT_ICON_SIZE + 8 : 0,
@@ -63,10 +68,10 @@ function lineLayout(isTitleLine: boolean, first: boolean, inset: boolean) {
 const TITLE_TRAILING_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
-  gap: 6,
+  gap: 1.5 * SPACING_STEP,
   minHeight: TITLE_LINE_HEIGHT,
-  // apps/mobile's 17 pt label line sits 1 pt above the title line's center.
-  paddingBottom: 2,
+  // On iOS apps/mobile's 17 pt label line sits 1 pt above the title line's center.
+  paddingBottom: Platform.OS === "ios" ? 2 : 0,
 };
 // UIKit puts a tall line's extra leading above its text and apps/mobile splits it, so the title
 // drew 2 pt lower than there. The margins cancel, so the row keeps its height.
@@ -75,20 +80,20 @@ export const TITLE_TEXT_LAYOUT =
 const METADATA_TRAILING_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
-  gap: 6,
+  gap: 1.5 * SPACING_STEP,
   minHeight: METADATA_LINE_HEIGHT,
 };
 const INLINE_ROW_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
-  gap: 4,
+  gap: SPACING_STEP,
 };
 const PROVIDER_ROW_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
 };
 const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
-const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
+const PROVIDER_NAME_LAYOUT = { marginLeft: 1.5 * SPACING_STEP, maxWidth: 140 } as const;
 const FLEX_GROW_LAYOUT = { flex: 1 } as const;
 const FLEX_SHRINK_LAYOUT = { flexShrink: 1 } as const;
 const FLEX_NONE_LAYOUT = { flexShrink: 0 } as const;
@@ -104,12 +109,12 @@ const TITLE_LINE_NONE_LAYOUT = {
   justifyContent: "center",
 } as const;
 // The title keeps room for a few letters beside badges that do not shrink.
-const TITLE_GROW_LAYOUT = { flex: 1, minWidth: 48 } as const;
-const TITLE_SHRINK_LAYOUT = { flexShrink: 1, minWidth: 48 } as const;
+const TITLE_GROW_LAYOUT = { flex: 1, minWidth: 12 * SPACING_STEP } as const;
+const TITLE_SHRINK_LAYOUT = { flexShrink: 1, minWidth: 12 * SPACING_STEP } as const;
 const BADGE_PRESSABLE_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
-  gap: 4,
+  gap: SPACING_STEP,
   marginTop: -10,
   marginBottom: -10,
   marginLeft: -10,

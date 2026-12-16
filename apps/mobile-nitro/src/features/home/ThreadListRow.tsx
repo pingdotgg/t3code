@@ -99,6 +99,7 @@ import { threadPrBadge } from "./threadPrBadge.ts";
 import { rememberActiveThreadSearch } from "./threadSearchHistory.ts";
 import {
   HighlightedTitle,
+  SPACING_STEP,
   renderThreadRowToken,
   searchTitleParts,
   ThreadRowLines,
@@ -114,33 +115,46 @@ const TITLE_INSET = PROJECT_ICON_SIZE + 8;
 
 // apps/mobile's sidebar pane (thread-list-row-appearance) draws rows as rounded cards inset 8 pt
 // from the column's edges, with no dividers. Its Android file draws every row that way, 2 pt
-// apart, and pads a screen row 0.75 by 0.625 rem (10.5 by 8.75 pt).
+// apart, and pads a screen row `px-3` where iOS pads `px-5`.
 const CARD_ROWS_EVERYWHERE = Platform.OS === "android";
-export const CARD_CONTAINER_LAYOUT = CARD_ROWS_EVERYWHERE
-  ? { paddingLeft: 10.5, paddingRight: 10.5, paddingTop: 8.75, paddingBottom: 8.75 }
-  : { paddingLeft: 20, paddingRight: 20, paddingTop: 10, paddingBottom: 10 };
+const CARD_PADDING_X = (CARD_ROWS_EVERYWHERE ? 3 : 5) * SPACING_STEP;
+export const CARD_CONTAINER_LAYOUT = {
+  paddingLeft: CARD_PADDING_X,
+  paddingRight: CARD_PADDING_X,
+  paddingTop: 2.5 * SPACING_STEP,
+  paddingBottom: 2.5 * SPACING_STEP,
+};
 const SLIM_CONTAINER_LAYOUT = {
   minHeight: 44,
   flexDirection: "row" as const,
   alignItems: "center" as const,
-  gap: 8,
+  gap: 2 * SPACING_STEP,
   paddingLeft: CARD_CONTAINER_LAYOUT.paddingLeft,
   paddingRight: CARD_CONTAINER_LAYOUT.paddingRight,
   paddingTop: 8,
   paddingBottom: 8,
 };
 const CARD_ROW_RADIUS = CARD_ROWS_EVERYWHERE ? 20 : 12;
-const CARD_ROW_FRAME = {
-  layout: CARD_ROWS_EVERYWHERE
-    ? { marginLeft: 8, marginRight: 8, marginTop: 2, marginBottom: 2 }
-    : { marginLeft: 8, marginRight: 8 },
-  // The swipe view clips only while a swipe is open; this rounds that clip.
-  style: { cornerRadius: CARD_ROW_RADIUS },
+// The swipe view clips only while a swipe is open; this rounds that clip.
+const CARD_ROW_SWIPE_STYLE = { cornerRadius: CARD_ROW_RADIUS } as const;
+const GROUPED_CARD_ROW_FRAME = {
+  layout: { marginLeft: 8, marginRight: 8 },
+  style: CARD_ROW_SWIPE_STYLE,
 } as const;
+const CARD_ROW_FRAME = CARD_ROWS_EVERYWHERE
+  ? ({
+      layout: { marginLeft: 8, marginRight: 8, marginTop: 2, marginBottom: 2 },
+      style: CARD_ROW_SWIPE_STYLE,
+    } as const)
+  : GROUPED_CARD_ROW_FRAME;
 
-/** The margins and swipe clip of a row drawn as a card; a full-bleed row takes neither. */
-export function cardRowFrame(sidebarPane: boolean) {
-  return sidebarPane || CARD_ROWS_EVERYWHERE ? CARD_ROW_FRAME : undefined;
+/**
+ * The margins and swipe clip of a row drawn as a card; a full-bleed row takes neither. A grouped
+ * row touches its neighbours, so the group's connector runs unbroken.
+ */
+export function cardRowFrame(sidebarPane: boolean, grouped = false) {
+  if (!sidebarPane && !CARD_ROWS_EVERYWHERE) return undefined;
+  return grouped ? GROUPED_CARD_ROW_FRAME : CARD_ROW_FRAME;
 }
 
 /** How far a screen row's content sits from the list's edge, for the headers between rows. */
@@ -164,7 +178,7 @@ const SIDEBAR_GROUP_CARD_CONTAINER_LAYOUT = {
   minHeight: GROUP_ROW_MIN_HEIGHT,
   justifyContent: "center" as const,
 };
-const GROUP_CONTENT_LAYOUT = { paddingLeft: TITLE_INSET } as const;
+const GROUP_CONTENT_LAYOUT = { paddingLeft: PROJECT_ICON_SIZE + 2 * SPACING_STEP } as const;
 const GROUP_RAIL_ELBOW_WIDTH = 8;
 const GROUP_RAIL_RADIUS = 4;
 const GROUP_RAIL_STROKE = 1;
@@ -218,44 +232,49 @@ const FOLDER_ROW_LAYOUT = {
   minHeight: 38,
   paddingTop: 6,
   paddingBottom: 6,
-  paddingLeft: CARD_CONTAINER_LAYOUT.paddingLeft + TITLE_INSET,
+  // Both platforms start a folder row's title 45 pt from the list's edge in apps/mobile.
+  paddingLeft: CARD_ROWS_EVERYWHERE ? 37 : 48,
 } as const;
 const SIDEBAR_FOLDER_ROW_LAYOUT = {
   ...FOLDER_ROW_LAYOUT,
   paddingLeft: 38.5,
   paddingRight: 10.5,
 } as const;
-const TOP_ROW_LAYOUT = { flexDirection: "row" as const, alignItems: "flex-start" as const, gap: 8 };
+const TOP_ROW_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "flex-start" as const,
+  gap: 2 * SPACING_STEP,
+};
 const PROJECT_ICON_WRAP_LAYOUT = { height: TITLE_LINE_HEIGHT, justifyContent: "center" as const };
 const FLEX_ONE_LAYOUT = { flex: 1 } as const;
 const CARD_TITLE_LAYOUT = { ...FLEX_ONE_LAYOUT, ...TITLE_TEXT_LAYOUT };
 const STATUS_CLUSTER_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
-  gap: 6,
+  gap: 1.5 * SPACING_STEP,
   minHeight: TITLE_LINE_HEIGHT,
-  // apps/mobile's 17 pt label line sits 1 pt above the title line's center.
-  paddingBottom: 2,
+  // On iOS apps/mobile's 17 pt label line sits 1 pt above the title line's center.
+  paddingBottom: Platform.OS === "ios" ? 2 : 0,
 };
 const ROW_CENTER_LAYOUT = { flexDirection: "row" as const, alignItems: "center" as const };
 const PROVIDER_CLUSTER_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
-  marginLeft: 8,
+  marginLeft: 2 * SPACING_STEP,
 };
-const MARGIN_LEFT_4_LAYOUT = { marginLeft: 4 } as const;
+const MARGIN_LEFT_4_LAYOUT = { marginLeft: SPACING_STEP } as const;
 const COLLAPSED_LAYOUT = { width: 0, height: 0 } as const;
 const ENV_ROW_LAYOUT = {
   flex: 1,
   flexDirection: "row" as const,
   alignItems: "center" as const,
-  gap: 4,
+  gap: SPACING_STEP,
 };
 const FLEX_SHRINK_ONE_LAYOUT = { flexShrink: 1 } as const;
 const PR_PRESSABLE_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
-  gap: 4,
+  gap: SPACING_STEP,
   marginTop: -10,
   marginBottom: -10,
   marginRight: -10,
@@ -263,26 +282,26 @@ const PR_PRESSABLE_LAYOUT = {
   padding: 10,
 };
 const SUB_ROW_INSET_LAYOUT = {
-  marginTop: 4,
+  marginTop: SPACING_STEP,
   flexDirection: "row" as const,
   alignItems: "center" as const,
   paddingLeft: TITLE_INSET,
 };
 const SUB_ROW_FLUSH_LAYOUT = {
-  marginTop: 4,
+  marginTop: SPACING_STEP,
   flexDirection: "row" as const,
   alignItems: "center" as const,
   paddingLeft: 0,
 };
-const SEARCH_INSET_LAYOUT = { marginTop: 4, paddingLeft: TITLE_INSET } as const;
-const SEARCH_FLUSH_LAYOUT = { marginTop: 4, paddingLeft: 0 } as const;
+const SEARCH_INSET_LAYOUT = { marginTop: SPACING_STEP, paddingLeft: TITLE_INSET } as const;
+const SEARCH_FLUSH_LAYOUT = { marginTop: SPACING_STEP, paddingLeft: 0 } as const;
 const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
-const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
+const PROVIDER_NAME_LAYOUT = { marginLeft: 1.5 * SPACING_STEP, maxWidth: 140 } as const;
 const DIVIDER_LAYOUT = { height: 1, marginLeft: 20 } as const;
 const SELECTION_WRAP_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "flex-start" as const,
-  gap: 12,
+  gap: 3 * SPACING_STEP,
 };
 const SELECTION_CHECKBOX_WRAP_LAYOUT = {
   height: TITLE_LINE_HEIGHT,
@@ -311,7 +330,7 @@ const SLIM_ICON_OPACITY = 0.4;
 const SLIM_WAKE_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
-  gap: 4,
+  gap: SPACING_STEP,
 };
 
 /** A row's text and icon colors on its surface. */
@@ -1858,7 +1877,7 @@ function ThreadListRowView(props: ThreadRowData) {
     : rowSelected
       ? rowStyles.selectedBg
       : rowStyles.screenBg;
-  const frame = cardRowFrame(sidebarPane);
+  const frame = cardRowFrame(sidebarPane, grouped);
   const rowContent = (
     <>
       {grouped ? (
