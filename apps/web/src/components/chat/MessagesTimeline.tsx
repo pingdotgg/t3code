@@ -982,10 +982,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
       onAnchored: (target) => setHeldOpeningTarget({ identity: listIdentityKey, target }),
       onAligned: () => {
         setAlignedThreadKey(listIdentityKey);
-        // A short page already at the end emits no scroll event to clear the saved reading state.
-        if (missingUpdateRow && !findOpenAtOpening && resolveTimelineIsAtEnd(list.getState())) {
-          reportEnd(true);
-        }
+        // The fallback can reach the end without a scroll event. Replace the missing target
+        // before another visit or update reads it.
+        if (!missingUpdateRow || findOpenAtOpening) return;
+        const state = list.getState();
+        if (!resolveTimelineIsAtEnd(state)) return;
+        const anchor = resolveWorkGroupScrollAnchor(state);
+        if (anchor) rememberTimelinePosition(listIdentityKey, { ...anchor, atEnd: true }, true);
+        reportEnd(true);
       },
       onPositioned: setPositionedThreadKey,
     });
