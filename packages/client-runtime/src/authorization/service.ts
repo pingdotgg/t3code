@@ -1058,6 +1058,12 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           yield* tokenLock.withPermits(1)(
             removeRejectedToken(input.expectedEnvironmentId, input.accessToken),
           );
+          if (recoverableStaleToken) {
+            return yield* new ConnectionTransientError({
+              reason: "transport",
+              detail: "Cached environment authorization was stale and evicted for retry.",
+            });
+          }
         } else if (recoverableStaleToken) {
           // Renew once and propagate any blocked renewal error so preflight reports refused.
           yield* directDpopToken(input.directConnection, input.accessToken);
