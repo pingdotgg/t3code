@@ -456,13 +456,29 @@ function* spacedFolderCandidates(line: string, separatedLine: string, folder: st
   }
 }
 
+// Pytest IDs can contain unmatched brackets. The result or failure separator marks
+// the end of the node ID. Keep offsets intact for links in the diagnostic that follows.
+function maskPytestParameters(line: string): string {
+  if (!line.includes(".py::")) return line;
+  return line.replace(
+    /\.py::[\p{L}\p{M}\p{N}_:]+\[.*?(?:\](?=\s+(?:-|PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS|RERUN)(?:\s|$))|$)/gu,
+    (field) => {
+      const start = field.indexOf("[");
+      const end = field.lastIndexOf("]") + 1;
+      if (end <= start) return field;
+      return field.slice(0, start) + " ".repeat(end - start) + field.slice(end);
+    },
+  );
+}
+
 // `continues` says the line goes on past the text given, as a wrapped row cut off by the viewport
 // does, so nothing may be read from where the text ends.
 export function extractTerminalLinks(
-  line: string,
+  rawLine: string,
   folder?: string,
   continues = false,
 ): TerminalLinkMatch[] {
+  const line = maskPytestParameters(rawLine);
   const promptPath = POWERSHELL_PROMPT_PATH_PATTERN.exec(line)?.[1];
   const promptMatches: TerminalLinkMatch[] = promptPath
     ? [{ kind: "path", text: promptPath, start: 3, end: 3 + promptPath.length }]
@@ -473,21 +489,6 @@ export function extractTerminalLinks(
     [...line.matchAll(REQUEST_ROUTE_PATTERN), ...schemes],
     (match) => ({ start: match.index, end: match.index + match[0].length }),
   );
-  if (line.includes(".py::")) {
-    let end = 0;
-    for (const match of line.matchAll(/(?<=\.py)::[\p{L}\p{M}\p{N}_:]+\[/gu)) {
-      if (match.index < end) continue;
-      const start = match.index + match[0].length;
-      end = start;
-      let depth = 1;
-      while (end < line.length && depth > 0) {
-        if (line[end] === "[") depth++;
-        if (line[end] === "]") depth--;
-        end++;
-      }
-      nonPathRanges.push({ start, end });
-    }
-  }
   const remoteTails = Array.from(line.matchAll(SCP_REMOTE_PATTERN), (match) => ({
     start: match.index + match[0].indexOf(":") + 1,
     end: match.index + match[0].length,
