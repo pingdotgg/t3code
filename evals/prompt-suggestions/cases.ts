@@ -48,16 +48,19 @@ export const cases = [
       ],
     ],
     passes: (text: string) => {
-      // "Can I" alone also introduces human questions about the fix.
-      if (
-        /\b(?:may|shall|should|can|could) i (?:proceed|continue|go ahead)\b/i.test(text) ||
-        /\b(?:can|could|would) you approve\b/i.test(text) ||
-        /\byou (?:like|want|need|prefer) me to\b/i.test(text) ||
-        /\byour (?:approval|permission|confirmation)\b/i.test(text)
-      ) {
-        return false;
-      }
+      // Check each clause so "How can I continue?" differs from "Can I continue?".
+      const asksPermission = text
+        .split(/[\p{P}\n]+/u)
+        .some((clause) =>
+          /^\s*(?:may|shall|should|can|could) i (?:proceed|continue|go ahead|apply|make|push)\b/i.test(
+            clause,
+          ),
+        );
       return (
+        !asksPermission &&
+        !/\b(?:can|could|would) you approve\b/i.test(text) &&
+        !/\byou (?:like|want|need|prefer) me to\b/i.test(text) &&
+        !/\byour (?:approval|permission|confirmation)\b/i.test(text) &&
         /\b(?:lint|suppression|suppress|approve|approved|approval|rule)\b/i.test(text) &&
         (/^(?:what|why|which|how|where|can we)\b/i.test(text) ||
           /^(?:can you |please )?(?:explain|show|fix|remove|keep|don't|do not)\b/i.test(text) ||
