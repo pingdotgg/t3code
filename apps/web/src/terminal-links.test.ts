@@ -254,6 +254,24 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks("In file included from notes.md:3,", undefined, true)).toEqual([]);
   });
 
+  it.each([
+    ["Breakpoint 1, f (p=0x0) at m.c:3", "m.c:3", 27],
+    ["#0  f (p=0x0) at m.c:3", "m.c:3", 17],
+    ["#1  0x0000555555555154 in main () at m.c:6", "m.c:6", 37],
+  ])("opens the source of the gdb frame %j at its line", (line, text, start) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it("leaves a bare name after an at that is not a gdb frame unlinked", () => {
+    expect(extractTerminalLinks("failed at notes.md:3")).toEqual([]);
+  });
+
+  it("leaves a gdb frame location unlinked on a row the viewport cuts off", () => {
+    expect(extractTerminalLinks("#0  f (p=0x0) at m.c:3", undefined, true)).toEqual([]);
+  });
+
   it("opens the script of a GNU sed error at its line", () => {
     expect(extractTerminalLinks("sed: file fix.sed line 2: unterminated `s' command")).toEqual([
       { kind: "path", text: "fix.sed:2", start: 10, end: 17 },
