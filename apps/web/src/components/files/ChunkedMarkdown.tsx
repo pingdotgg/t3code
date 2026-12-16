@@ -576,17 +576,22 @@ export function ChunkedMarkdown(props: {
     };
     const meta = '<meta charset="utf-8">';
     const pieces: ReturnType<typeof serializeMarkdownHtml>[] = [];
+    // Local footnote definitions must not become visible in adjacent pieces.
+    const canBatch = (chunk: MarkdownChunk) =>
+      props.footnotes !== undefined || !chunk.text.includes("[^");
     let length = meta.length;
     for (let i = 0; i < chunks.length;) {
       if (performance.now() > deadline) return;
       const start = i;
       const chunk = chunks[i++]!;
       let size = chunk.text.length;
+      const batch = props.definitions && canBatch(chunk);
       // Amortize the shared definitions over a bounded batch instead of parsing them per row.
       while (
-        props.definitions &&
+        batch &&
         i < chunks.length &&
-        size + 1 + chunks[i]!.text.length <= LARGE_MARKDOWN_CHUNK_MAX_CHARS
+        size + 1 + chunks[i]!.text.length <= LARGE_MARKDOWN_CHUNK_MAX_CHARS &&
+        canBatch(chunks[i]!)
       ) {
         size += 1 + chunks[i++]!.text.length;
       }
@@ -611,10 +616,12 @@ export function ChunkedMarkdown(props: {
       if (typeof piece === "string") html += piece;
       else {
         if (performance.now() > deadline) return;
-        html += piece.render();
+        const rendered = piece.render(MAX_RICH_COPY_CHARS - html.length);
+        if (rendered === null) return;
+        html += rendered;
       }
     }
-    if (performance.now() > deadline) return;
+    if (html.length > MAX_RICH_COPY_CHARS || performance.now() > deadline) return;
     clipboard.setData("text/html", html);
   };
   const positionKey = previewPositionKey(

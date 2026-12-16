@@ -11,6 +11,7 @@ import {
   collectMarkdownIds,
   createHeadingIdAssigner,
   decodeMarkdownFragmentId,
+  legacyMarkdownFragmentId,
   SANITIZED_FRAGMENT_PREFIX,
 } from "../components/chat/markdownFragments";
 
@@ -26,7 +27,8 @@ export function markdownHtmlSerializer(
   // Without shared footnotes the preview checks the local heading first.
   const anchors = hasDocumentFootnotes ? reserved : targets;
   const addHeadingIds = createHeadingIdAssigner(targets);
-  const prefixed: Array<() => void> = [];
+  const aliases = new Map<string, string>();
+  const pending: Array<() => number | null> = [];
   const references = new Map<number, number>();
   const localIds = new Set<string>();
   let section = 0;
@@ -74,7 +76,7 @@ export function markdownHtmlSerializer(
       node.tagName === "a" && node.children[0]?.type === "text" ? node.children[0] : null;
     if (props.dataFootnoteRef !== undefined && !/^[1-9]\d*$/.test(label?.value ?? "")) {
       node.tagName = "span";
-      node.properties = {};
+      node.properties = props.id ? { id: props.id } : {};
     } else if (props.dataFootnoteRef !== undefined && label) {
       const number = numbers[Number(label.value) - 1] ?? Number(label.value);
       const count = (references.get(number) ?? 0) + 1;
@@ -102,19 +104,26 @@ export function markdownHtmlSerializer(
       props.href = isFootnote
         ? `#${SANITIZED_FRAGMENT_PREFIX}${target}`
         : `#${SANITIZED_FRAGMENT_PREFIX}${href.slice(1)}`;
-      if (localIds.has(props.href.slice(1))) props.href += `:part-${section}`;
-      // A legacy link may already contain the prefix. Prefer an authored slug with that spelling.
-      if (
-        href.startsWith(`#${SANITIZED_FRAGMENT_PREFIX}`) &&
-        props.dataFootnoteRef === undefined &&
-        props.dataFootnoteBackref === undefined
-      ) {
-        prefixed.push(() => {
-          if (targets.has(id) && !targets.has(target)) props.href = href;
+      const local = localIds.has(props.href.slice(1));
+      if (local) props.href += `:part-${section}`;
+      // An exact heading in a later piece wins over a local note or legacy alias.
+      if (!targets.has(target) && !(hasDocumentFootnotes && isFootnote)) {
+        const fallback = props.href;
+        pending.push(() => {
+          let resolved = fallback;
+          if (targets.has(target)) resolved = `#${SANITIZED_FRAGMENT_PREFIX}${href.slice(1)}`;
+          else if (!local) resolved = aliases.get(legacyMarkdownFragmentId(id)) ?? fallback;
+          if (resolved === fallback) return null;
+          props.href = resolved;
+          return resolved.length - fallback.length;
         });
       }
     }
-    if (typeof props.id === "string" && localIds.has(props.id)) props.id += `:part-${section}`;
+    if (typeof props.id === "string") {
+      const alias = legacyMarkdownFragmentId(props.id);
+      if (localIds.has(props.id)) props.id += `:part-${section}`;
+      if (alias && !aliases.has(alias)) aliases.set(alias, `#${encodeURIComponent(props.id)}`);
+    }
     if (node.tagName === "input" && props.type === "checkbox") {
       node.tagName = "span";
       node.properties = props.id ? { id: props.id } : {};
@@ -155,13 +164,21 @@ export function markdownHtmlSerializer(
     addHeadingIds(tree);
     for (const child of tree.children) visit(child, numbers);
     const html = toHtml(tree);
-    if (!prefixed.length) return html;
-    const links = prefixed.splice(0);
+    if (!pending.length) return html;
+    const links = pending.splice(0);
     return {
       length: html.length,
-      render: () => {
-        for (const resolve of links) resolve();
-        return toHtml(tree);
+      render: (remaining: number) => {
+        let changed = false;
+        let length = html.length;
+        for (const resolve of links) {
+          const delta = resolve();
+          if (delta === null) continue;
+          changed = true;
+          length += delta;
+          if (length > remaining) return null;
+        }
+        return changed ? toHtml(tree) : html;
       },
     };
   };
