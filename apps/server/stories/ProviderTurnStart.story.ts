@@ -13,6 +13,29 @@ describe("Spec: Provider turn startup", () => {
     providers: { codex: { supportsResumeTurn: true } },
   });
 
+  it.effect("stops retrying when the provider database is full", () => {
+    const thread = Thread.ref("storage-full");
+    return Story.make({
+      name: "provider-storage-full",
+      providers: { codex: { driver: "codex", scriptEnsureThread: true } },
+    })(
+      Story.when(Thread.create(thread), Thread.send(thread, "Start work")),
+      Story.call(Provider.ensureThread, { threadId: thread }),
+      Story.fail(
+        Provider.ensureThread,
+        Provider.ensureThreadError(new Error("SQLITE_FULL: database is full, secret=private")),
+      ),
+      Story.runs(thread, ["failed"]),
+      Story.advance("30 seconds"),
+      Story.projection(thread, ({ turnItems }) => {
+        const failure = turnItems.findLast((item) => item.type === "error")?.failure;
+        assert.equal(failure?.code, "provider_storage_full");
+        assert.isFalse(failure?.retryable);
+        assert.notInclude(failure?.message ?? "", "secret=private");
+      }),
+    );
+  });
+
   it.effect.each([true, false])(
     "continues the original request with native acceptance = %s",
     (accepted) => {
