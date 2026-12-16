@@ -894,15 +894,24 @@ export const resolveCodexAppServerArgs = Effect.fn("resolveCodexAppServerArgs")(
 // binary open, and Windows refuses to overwrite or delete a running executable.
 const CODEX_SKILLS_HELPER_IDLE_TTL = "30 seconds";
 
+interface CodexHelperLaunch {
+  readonly binaryPath: string;
+  readonly homePath?: string | undefined;
+  readonly launchArgs?: string | undefined;
+  readonly environment: NodeJS.ProcessEnv;
+}
+
 /** Reuses one app-server per launch identity; each read runs on the warm process. */
-export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(function* () {
+export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(function* (options?: {
+  /** Holds the binary while its helper runs; `retire` closes that helper once it is idle. */
+  readonly holdBinary?: (
+    binaryPath: string,
+    retire: Effect.Effect<void>,
+  ) => Effect.Effect<void, CodexErrors.CodexAppServerSpawnError, Scope.Scope>;
+}) {
   const helpers = yield* RcMap.make({
-    lookup: Effect.fn("CodexAppServerHelper.open")(function* (launch: {
-      readonly binaryPath: string;
-      readonly homePath?: string | undefined;
-      readonly launchArgs?: string | undefined;
-      readonly environment: NodeJS.ProcessEnv;
-    }) {
+    lookup: Effect.fn("CodexAppServerHelper.open")(function* (launch: CodexHelperLaunch) {
+      if (options?.holdBinary) yield* options.holdBinary(launch.binaryPath, retire(launch));
       const { client } = yield* withCodexAppServerClient({ ...launch, cwd: process.cwd() });
       // Plugin sync can finish after skills/list. Codex reports no cwd, so invalidate each
       // workspace read on this process once, even if several notifications arrive together.
@@ -916,6 +925,8 @@ export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(fu
     }),
     idleTimeToLive: CODEX_SKILLS_HELPER_IDLE_TTL,
   });
+  const retire = (launch: CodexHelperLaunch): Effect.Effect<void> =>
+    RcMap.invalidate(helpers, launch);
   const invalidateAll = Effect.gen(function* () {
     const keys = Array.from(yield* RcMap.keys(helpers));
     yield* Effect.forEach(keys, (key) => RcMap.invalidate(helpers, key), { discard: true });

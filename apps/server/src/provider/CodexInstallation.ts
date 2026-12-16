@@ -147,7 +147,10 @@ export interface CodexExecutable {
 interface CodexInstallationService {
   readonly managedDirectory: string;
   readonly resolve: () => Effect.Effect<CodexExecutable, CodexInstallationError>;
-  readonly acquire: () => Effect.Effect<CodexExecutable, CodexInstallationError, Scope.Scope>;
+  /** `retire` lets an idle holder close its process before removal or pruning needs the files. */
+  readonly acquire: (
+    retire?: Effect.Effect<void>,
+  ) => Effect.Effect<CodexExecutable, CodexInstallationError, Scope.Scope>;
   readonly compatibility: (
     version: string,
   ) => Effect.Effect<ServerProviderCompatibilityAdvisory | undefined>;
@@ -215,6 +218,13 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   const gate = yield* Semaphore.make(1);
   const updateCheckGate = yield* Semaphore.make(1);
   const leases = new Map<string, number>();
+  const retirements = new Map<Effect.Effect<void>, string>();
+  const retireLeases = (keys: (key: string) => boolean) =>
+    Effect.forEach(
+      Array.from(retirements).filter(([, key]) => keys(key)),
+      ([retire]) => retire,
+      { discard: true },
+    );
   let running: { readonly operationId: string; readonly fiber: Fiber.Fiber<void> } | undefined;
   let upstream: CodexReleaseAsset | null = null;
   let upstreamCheckedAt: number | null = null;
@@ -394,7 +404,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       wrapFailure("resolve", "Codex is not installed in T3 Code. Install it to continue."),
     ),
   );
-  const acquire = Effect.fn("CodexInstallation.acquire")(function* () {
+  const acquire = Effect.fn("CodexInstallation.acquire")(function* (retire?: Effect.Effect<void>) {
     return yield* Effect.acquireRelease(
       gate.withPermit(
         resolve().pipe(
@@ -402,12 +412,14 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
             Effect.sync(() => {
               const key = executable.managedVersionDirectory ?? executable.executablePath;
               leases.set(key, (leases.get(key) ?? 0) + 1);
+              if (retire) retirements.set(retire, key);
             }),
           ),
         ),
       ),
       (executable) =>
         Effect.sync(() => {
+          if (retire) retirements.delete(retire);
           const key = executable.managedVersionDirectory ?? executable.executablePath;
           const remaining = (leases.get(key) ?? 1) - 1;
           if (remaining > 0) leases.set(key, remaining);
@@ -587,6 +599,8 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   // resolving, so the next start or update finishes the cleanup.
   const pruneInactiveReleases = Effect.gen(function* () {
     const active = yield* readRecord(activePath, ActiveRelease);
+    const activeDirectory = path.join(managedDirectory, active.version);
+    yield* retireLeases((key) => key !== activeDirectory);
     for (const entry of yield* fs.readDirectory(managedDirectory)) {
       if (
         entry === active.version ||
@@ -907,6 +921,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     function* (protectedBinaryPaths: ReadonlyArray<string> = []) {
       yield* gate.withPermit(
         Effect.gen(function* () {
+          yield* retireLeases(() => true);
           if (isRunning(yield* SubscriptionRef.get(state)) || leases.size > 0) {
             return yield* installationError(
               "remove",

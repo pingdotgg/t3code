@@ -23,6 +23,7 @@ import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneratio
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { chatGptModels } from "../CodexChatGptModels.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
+import * as CodexErrors from "effect-codex-app-server/errors";
 import { CodexInstallationError, type CodexExecutable } from "../CodexInstallation.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
@@ -326,10 +327,23 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         }),
     ),
   );
-  // The skills helper outlives one probe, so it retires with each sign-in change and update.
-  const codexHelper = yield* makeCodexAppServerHelper().pipe(
-    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-  );
+  // The skills helper outlives one probe, so it holds its own lease on the managed binary;
+  // removal and pruning retire it while idle, and each sign-in change retires it too.
+  const codexHelper = yield* makeCodexAppServerHelper({
+    holdBinary: (binaryPath, retire) =>
+      installation.acquire(retire).pipe(
+        Effect.filterOrFail(
+          (executable) => executable.executablePath === binaryPath,
+          () =>
+            new CodexInstallationError({
+              operation: "resolve",
+              detail: "Managed Codex changed while starting its skills helper.",
+            }),
+        ),
+        Effect.mapError((cause) => new CodexErrors.CodexAppServerSpawnError({ cause })),
+        Effect.asVoid,
+      ),
+  }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
   const probeSkills = yield* makeCodexSkillsProbe(codexHelper).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
   );
@@ -351,12 +365,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         previous.version === next.version && previous.installedVersion === next.installedVersion,
     ),
     Stream.drop(1),
-    Stream.runForEach(() =>
-      codexHelper.invalidateAll.pipe(
-        Effect.andThen(snapshot.refresh),
-        Effect.ignoreCause({ log: true }),
-      ),
-    ),
+    Stream.runForEach(() => snapshot.refresh.pipe(Effect.ignoreCause({ log: true }))),
     Effect.forkScoped,
   );
   const resolveRuntime = runtime.auth.controller.withAccess!(runtime.resolve);
