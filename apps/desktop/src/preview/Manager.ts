@@ -1845,6 +1845,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         }
         yield* Ref.set(mainWindowRef, Option.some(window));
         currentMainWindow = window;
+        if (hostPlatform === "linux") installDisplayMediaRequestHandler(window.webContents.session);
         frameCaptureWindowOpen = true;
         window.once("closed", () => {
           if (currentMainWindow !== window) return;
@@ -3534,6 +3535,14 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     if (displayMediaHandlerSessions.has(session)) return;
     displayMediaHandlerSessions.add(session);
     session.setDisplayMediaRequestHandler((request, callback) => {
+      // Minimap audio sync. Recordings never request audio, and embedded pages share this session.
+      if (request.audioRequested) {
+        const { frame } = request;
+        const appFrameId = currentMainWindow?.webContents.mainFrame.frameTreeNodeId;
+        const allowed = hostPlatform === "linux" && frame?.frameTreeNodeId === appFrameId;
+        callback(frame && allowed ? { video: frame, audio: "loopback" } : {});
+        return;
+      }
       const armed = pendingRecording;
       if (!armed) {
         callback({});

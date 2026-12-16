@@ -25,7 +25,6 @@ function setMinimapAudioSync(enabled: boolean) {
   unsaved =
     readLocalStorageValue(key, isElectron, Schema.Boolean) === enabled ? undefined : enabled;
   for (const listener of unsavedListeners) listener();
-  if (!enabled) session?.controller.abort();
 }
 
 export function useMinimapAudioSync() {
@@ -41,9 +40,6 @@ interface Session {
   requesting: boolean;
 }
 let session: Session | undefined;
-// On Wayland each desktop capture request can open a screen-share portal picker that no
-// rejection reports when dismissed, so keep the stream until sync is turned off.
-const keepWhileIdle = () => window.desktopBridge?.isWaylandSession?.() ?? false;
 
 // Compare each band to its recent energy so drums and quieter transients both register.
 // Never connect to the destination: the system is already playing this audio.
@@ -60,7 +56,6 @@ function observeBeats(context: AudioContext, stream: MediaStream) {
     .slice(1)
     .map((end, i) => ({ start: edges[i] ?? 1, end, peak: 0, mean: 0, level: 0 }));
   const timer = setInterval(() => {
-    if (rails.size === 0) return;
     analyser.getFloatFrequencyData(bins);
     for (const band of bands) {
       let power = 0;
@@ -97,17 +92,29 @@ async function syncSystemAudio(current: Session, stop: () => void) {
   // Electron requires a desktop video track alongside loopback audio. Never request a
   // microphone or a camera. Drop video before inspecting or processing the stream.
   const desktop = { chromeMediaSource: "desktop" };
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { mandatory: desktop },
-    video: { mandatory: { ...desktop, maxFrameRate: 1 } },
-  } as MediaStreamConstraints);
+  // On Wayland, desktop video opens the screen picker on every request, so on Linux the
+  // desktop app answers getDisplayMedia with this window as the video and no picker shows.
+  // Voice processing would filter music out.
+  const stream = await (window.desktopBridge?.getClientPlatform() === "linux"
+    ? navigator.mediaDevices.getDisplayMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+        video: { frameRate: 1 },
+      })
+    : navigator.mediaDevices.getUserMedia({
+        audio: { mandatory: desktop },
+        video: { mandatory: { ...desktop, maxFrameRate: 1 } },
+      } as MediaStreamConstraints));
   for (const video of stream.getVideoTracks()) video.stop();
   current.requesting = false;
   // A system permission dialog can briefly blur the window. Share the pending
-  // request across refocus. Outside Wayland, never keep a stream once the rail has gone away.
-  if (rails.size === 0 && !keepWhileIdle()) current.controller.abort();
+  // request across refocus, but never keep a stream if the rail has gone away.
+  if (rails.size === 0) current.controller.abort();
   const [track] = stream.getAudioTracks();
-  if (signal.aborted || track?.label !== "System Audio" || track.readyState !== "live") {
+  if (
+    signal.aborted ||
+    track?.label.toLowerCase() !== "system audio" ||
+    track.readyState !== "live"
+  ) {
     for (const audio of stream.getAudioTracks()) audio.stop();
     throw new Error("System audio unavailable");
   }
@@ -125,8 +132,7 @@ export function setMinimapAudioActive(rail: HTMLElement, active: boolean) {
     if (!rails.delete(rail)) return;
     rail.removeAttribute("data-system-audio");
     for (let i = 0; i < 6; i++) rail.style.removeProperty(`--beat-${i}`);
-    if (rails.size === 0 && session && !session.requesting && !keepWhileIdle())
-      session.controller.abort();
+    if (rails.size === 0 && session && !session.requesting) session.controller.abort();
     return;
   }
   rails.add(rail);
