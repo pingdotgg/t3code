@@ -7,6 +7,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { searchableMessageSegments, searchablePlanSegments } from "@t3tools/shared/threadFindText";
 import {
   countThreadSearchOccurrences,
   findThreadSearchOccurrences,
@@ -105,44 +106,14 @@ function textKey(
   });
 }
 
-type ThreadFindTextModule = typeof import("@t3tools/shared/threadFindText");
-
-let threadFindTextModule: ThreadFindTextModule | undefined;
-let threadFindTextModulePromise: Promise<ThreadFindTextModule> | undefined;
-
-const loadThreadFindText = Effect.suspend(() =>
-  threadFindTextModule !== undefined
-    ? Effect.succeed(threadFindTextModule)
-    : Effect.promise(
-        () =>
-          (threadFindTextModulePromise ??= import("@t3tools/shared/threadFindText").then(
-            (mod) => {
-              threadFindTextModule = mod;
-              return mod;
-            },
-            (error) => {
-              threadFindTextModulePromise = undefined;
-              throw error;
-            },
-          )),
-      ),
-);
-
 function parseText(
-  threadFindText: ThreadFindTextModule,
   key: TextKey,
   windowsDrivePaths: boolean,
   homeDirectory: string,
 ): readonly string[] {
   return key.role === "plan"
-    ? threadFindText.searchablePlanSegments(
-        key.text,
-        key.cwd,
-        key.theme,
-        windowsDrivePaths,
-        homeDirectory,
-      )
-    : (threadFindText.searchableMessageSegments(
+    ? searchablePlanSegments(key.text, key.cwd, key.theme, windowsDrivePaths, homeDirectory)
+    : (searchableMessageSegments(
         {
           role: key.role,
           text: key.text,
@@ -380,9 +351,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     Cache.make({
       capacity,
       lookup: (key: TextKey) =>
-        Effect.zipWith(windowsDrivePaths, loadThreadFindText, (drivePaths, threadFindText) =>
-          parseText(threadFindText, key, drivePaths, homeDirectory),
-        ),
+        Effect.map(windowsDrivePaths, (drivePaths) => parseText(key, drivePaths, homeDirectory)),
     });
   // Text keys are message content, so entries never go stale. Cache TTL only expires on access
   // and would keep the last searched threads forever. Each search borrows this for its whole

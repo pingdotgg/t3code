@@ -21,6 +21,7 @@ import {
   AuthSessionId,
   CALM_HOST_PRESSURE,
   CLIENT_CAPABILITIES_QUERY_PARAM,
+  ClientActivityClientId,
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
@@ -109,6 +110,11 @@ import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
+import * as DesktopTelemetryReceiver from "./resourceTelemetry/DesktopTelemetryReceiver.ts";
+import * as NativeTelemetryClient from "./resourceTelemetry/NativeTelemetryClient.ts";
+import * as ResourceAttribution from "./resourceTelemetry/ResourceAttribution.ts";
+import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
+import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import { SECRET_REDACTED } from "./settingsSecrets.ts";
 import {
   applyThreadStreamItem,
@@ -1782,6 +1788,11 @@ it.live(
         scopes: [AuthOrchestrationReadScope, AuthAccessReadScope],
       };
       const observedAuthAccessSessionIds: Array<AuthSessionId> = [];
+      const observedActivitySessions: Array<AuthSessionId> = [];
+      const updatedSecretReference = {
+        provider: SecretProviderId.make("personal"),
+        reference: "op://Private/OpenAI/rotated-key",
+      } as const;
 
       const services = Layer.mergeAll(
         overrideService(EnvironmentAuth.EnvironmentAuth, {
@@ -1864,8 +1875,35 @@ it.live(
             profileReporter: Effect.succeed(() => Effect.void),
           }),
         ),
-        BackgroundPolicy.layer.pipe(
-          Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+        ServerLifecycleEvents.layer,
+        ResourceTelemetry.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              NativeTelemetryClient.layerTest(),
+              DesktopTelemetryReceiver.layerTest(),
+              ResourceAttribution.layer,
+            ),
+          ),
+        ),
+        Layer.effect(
+          BackgroundPolicy.BackgroundPolicy,
+          Effect.map(BackgroundPolicy.BackgroundPolicy, (base) =>
+            BackgroundPolicy.BackgroundPolicy.of({
+              ...base,
+              reportClientActivity: (sessionId, rpcClientId, input) =>
+                Effect.sync(() => {
+                  observedActivitySessions.push(sessionId);
+                }).pipe(Effect.andThen(base.reportClientActivity(sessionId, rpcClientId, input))),
+            }),
+          ),
+        ).pipe(
+          Layer.provide(
+            BackgroundPolicy.layer.pipe(
+              Layer.provide(
+                Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make()),
+              ),
+            ),
+          ),
         ),
         AnalyticsService.layer.pipe(
           Layer.provide(
@@ -1879,10 +1917,16 @@ it.live(
         ),
       ).pipe(Layer.provideMerge(Layer.fresh(layerConfigSources)));
 
-      const singletonGroup = Ws.ServerConfigWsRpcGroup.merge(Ws.AuthAccessWsRpcGroup);
+      const singletonGroup = Ws.ServerConfigWsRpcGroup.merge(Ws.AuthAccessWsRpcGroup).merge(
+        Ws.ServerLifecycleAndTelemetryWsRpcGroup,
+      );
       const route = Ws.makeSingletonWsLayer(
         singletonGroup,
-        Layer.mergeAll(Ws.layerServerConfigWsRpc(), Ws.layerAuthAccessWsRpc()),
+        Layer.mergeAll(
+          Ws.layerServerConfigWsRpc(),
+          Ws.layerAuthAccessWsRpc(),
+          Ws.layerServerLifecycleAndTelemetryWsRpc(),
+        ),
       );
       const context = yield* Layer.build(
         HttpRouter.serve(route, { disableListenLog: true }).pipe(
@@ -1892,10 +1936,11 @@ it.live(
               port: 0,
             }),
           ),
-          Layer.provide(services),
+          Layer.provideMerge(services),
         ),
       );
       const server = Context.get(context, HttpServer.HttpServer);
+      const settingsService = Context.get(context, ServerSettings.ServerSettingsService);
       const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
 
       const connectClient = (url: string, headers: Readonly<Record<string, string>>) =>
@@ -1935,28 +1980,93 @@ it.live(
           ),
         );
 
-      const [
-        configA,
-        configB,
-        settingsA,
-        settingsB,
-        configEventA,
-        configEventB,
-        authEventA,
-        authEventB,
-      ] = yield* Effect.all(
+      const snapshotReadyA = yield* Deferred.make<void>();
+      const snapshotReadyB = yield* Deferred.make<void>();
+      const watchConfigUntilSettingsUpdate = <E, R>(
+        stream: Stream.Stream<ServerConfigStreamEvent, E, R>,
+        ready: Deferred.Deferred<void>,
+      ) =>
+        Effect.gen(function* () {
+          let snapshot: Extract<ServerConfigStreamEvent, { readonly type: "snapshot" }> | undefined;
+          let settingsUpdated:
+            | Extract<ServerConfigStreamEvent, { readonly type: "settingsUpdated" }>
+            | undefined;
+          yield* stream.pipe(
+            Stream.tap((event) =>
+              Effect.sync(() => {
+                if (event.type === "snapshot" && snapshot === undefined) {
+                  snapshot = event;
+                } else if (event.type === "settingsUpdated") {
+                  settingsUpdated = event;
+                }
+              }).pipe(
+                Effect.andThen(
+                  event.type === "snapshot" ? Deferred.succeed(ready, undefined) : Effect.void,
+                ),
+              ),
+            ),
+            Stream.takeUntil((event) => event.type === "settingsUpdated"),
+            Stream.runDrain,
+          );
+          return { snapshot: snapshot!, settingsUpdated: settingsUpdated! };
+        });
+
+      const [configWatchA, configWatchB] = yield* Effect.all([
+        Effect.forkScoped(
+          watchConfigUntilSettingsUpdate(
+            clientA[WS_METHODS.subscribeServerConfig]({}),
+            snapshotReadyA,
+          ),
+        ),
+        Effect.forkScoped(
+          watchConfigUntilSettingsUpdate(
+            clientB[WS_METHODS.subscribeServerConfig]({}),
+            snapshotReadyB,
+          ),
+        ),
+      ]);
+
+      const [configA, configB, settingsA, settingsB, authEventA, authEventB] = yield* Effect.all(
         [
           clientA[WS_METHODS.serverGetConfig]({}),
           clientB[WS_METHODS.serverGetConfig]({}),
           clientA[WS_METHODS.serverGetSettings]({}),
           clientB[WS_METHODS.serverGetSettings]({}),
-          firstStreamItem(clientA[WS_METHODS.subscribeServerConfig]({})),
-          firstStreamItem(clientB[WS_METHODS.subscribeServerConfig]({})),
           firstStreamItem(clientA[WS_METHODS.subscribeAuthAccess]({})),
           firstStreamItem(clientB[WS_METHODS.subscribeAuthAccess]({})),
+          clientA[WS_METHODS.serverReportClientActivity]({
+            clientId: ClientActivityClientId.make("client-a"),
+            clientKind: "web",
+            visible: true,
+            focused: true,
+            recentlyInteracted: true,
+            scopes: [{ type: "server-config" }],
+            observedAt: TEST_DEFAULT_DATE,
+          }),
+          clientB[WS_METHODS.serverReportClientActivity]({
+            clientId: ClientActivityClientId.make("client-b"),
+            clientKind: "web",
+            visible: true,
+            focused: true,
+            recentlyInteracted: true,
+            scopes: [{ type: "server-config" }],
+            observedAt: TEST_DEFAULT_DATE,
+          }),
+          Deferred.await(snapshotReadyA),
+          Deferred.await(snapshotReadyB),
         ],
         { concurrency: "unbounded" },
       );
+
+      yield* settingsService.updateSettings({
+        cloudSpeechCredentials: {
+          openai: updatedSecretReference,
+        },
+      });
+      const [
+        { snapshot: configEventA, settingsUpdated: settingsUpdateA },
+        { snapshot: configEventB, settingsUpdated: settingsUpdateB },
+      ] = yield* Effect.all([Fiber.join(configWatchA), Fiber.join(configWatchB)]);
 
       // Client A: AuthProvidersManageScope + secretReferences + direct loopback route
       assert.deepEqual(configA.providers[0]?.mcpStartupFailures, [expectedMcpFailure]);
@@ -2000,6 +2110,12 @@ it.live(
         );
       }
 
+      assert.deepEqual(
+        settingsUpdateA.payload.settings.cloudSpeechCredentials.openai,
+        updatedSecretReference,
+      );
+      assert.equal(settingsUpdateB.payload.settings.cloudSpeechCredentials.openai, SECRET_REDACTED);
+
       assert.equal(authEventA.type, "snapshot");
       assert.equal(authEventB.type, "snapshot");
       if (authEventA.type === "snapshot" && authEventB.type === "snapshot") {
@@ -2008,6 +2124,10 @@ it.live(
       }
       assert.deepEqual(
         new Set(observedAuthAccessSessionIds),
+        new Set([sessionA.sessionId, sessionB.sessionId]),
+      );
+      assert.deepEqual(
+        new Set(observedActivitySessions),
         new Set([sessionA.sessionId, sessionB.sessionId]),
       );
     }).pipe(Effect.scoped),
