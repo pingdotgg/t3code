@@ -14919,17 +14919,17 @@
   "c8b252c8b044533a": "Yığını birleştir",
   "fcb59aa57586e96b": "Yığını rebase et",
   "ea95b748abde863c": [
-    null,
+    "Yığın #",
     {
       "i": 1,
       "v": "v"
     },
-    null,
+    " görüntüle, katman ",
     {
       "i": 2,
       "v": "v"
     },
-    null,
+    " / ",
     {
       "i": 3,
       "v": "v"
