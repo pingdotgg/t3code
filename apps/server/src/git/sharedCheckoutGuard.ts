@@ -108,13 +108,17 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
   const threadPaths = [...new Set([...checkoutPaths, ...taskProjectPaths.flat()])];
   // Archiving does not stop a run, so archived threads can still be working. Each lookup fails
   // open on its own, so one failure keeps what the others found.
-  const snapshots = yield* threadManagement.getShellSnapshot().pipe(
+  const snapshots = yield* threadManagement.getShellSnapshot({ activityCandidatesOnly: true }).pipe(
     Effect.map((snapshot) => [snapshot]),
     Effect.catch(() =>
       Effect.forEach(
         [
-          ...threadPaths.map((worktreePath) => threadManagement.getShellSnapshot({ worktreePath })),
-          ...[...projectIds].map((projectId) => threadManagement.getShellSnapshot({ projectId })),
+          ...threadPaths.map((worktreePath) =>
+            threadManagement.getShellSnapshot({ worktreePath, activityCandidatesOnly: true }),
+          ),
+          ...[...projectIds].map((projectId) =>
+            threadManagement.getShellSnapshot({ projectId, activityCandidatesOnly: true }),
+          ),
         ],
         (snapshot) =>
           snapshot.pipe(Effect.orElseSucceed(() => ({ threads: [], archivedThreads: [] }))),

@@ -14,6 +14,7 @@ import {
 import type { UsageTokenTotals } from "@t3tools/contracts";
 
 import * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
+import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import * as ServerConfig from "../../config.ts";
 import { resolveCodexHomeLayout } from "./CodexHomeLayout.ts";
 
@@ -568,7 +569,23 @@ export const codexUsageReader: ProviderUsageReader<
     const path = yield* Path.Path;
     if (codexConnectionMode(config) === "byok") {
       const { stateDir } = yield* ServerConfig.ServerConfig;
-      return [{ dir: path.join(stateDir, "providers", "codex", instanceId, "byok", "sessions") }];
+      const byokSessionsDir = path.join(
+        stateDir,
+        "providers",
+        "codex",
+        instanceId,
+        "byok",
+        "sessions",
+      );
+      return [
+        {
+          dir: byokSessionsDir,
+          transcriptDirs: [
+            byokSessionsDir,
+            CodexSampleUsage.instanceDirectory(path, stateDir, instanceId),
+          ],
+        },
+      ];
     }
     const environmentHome = environment.CODEX_HOME?.trim();
     const layout = yield* resolveCodexHomeLayout(
@@ -576,6 +593,20 @@ export const codexUsageReader: ProviderUsageReader<
         ? { ...config, homePath: environmentHome }
         : config,
     );
-    return [{ dir: path.resolve(layout.sharedHomePath, "sessions") }];
+    const sessionsDir = path.resolve(layout.sharedHomePath, "sessions");
+    return [
+      {
+        dir: sessionsDir,
+        transcriptDirs: [
+          sessionsDir,
+          path.resolve(layout.sharedHomePath, "archived_sessions"),
+          CodexSampleUsage.instanceDirectory(
+            path,
+            (yield* ServerConfig.ServerConfig).stateDir,
+            instanceId,
+          ),
+        ],
+      },
+    ];
   }),
 };

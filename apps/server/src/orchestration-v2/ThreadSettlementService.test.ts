@@ -32,6 +32,7 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -657,6 +658,31 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
               ),
           ),
         ),
+      getShellSnapshot: (readOptions) => {
+        if (options.projections?.getShellSnapshot) {
+          return options.projections.getShellSnapshot(readOptions);
+        }
+        const worktreePath = readOptions?.worktreePath;
+        const worktreeKey =
+          worktreePath === undefined ? undefined : normalizeProjectPathForComparison(worktreePath);
+        const matching = (options.currentThreads ?? []).filter(
+          (candidate) =>
+            worktreeKey === undefined ||
+            (candidate.worktreePath !== null &&
+              normalizeProjectPathForComparison(candidate.worktreePath) === worktreeKey) ||
+            (candidate.workspace?.resources.some(
+              (resource) =>
+                normalizeProjectPathForComparison(resource.checkoutRoot) === worktreeKey,
+            ) ??
+              false),
+        );
+        return Effect.succeed({
+          schemaVersion: 1,
+          snapshotSequence: 0,
+          threads: matching.filter((candidate) => candidate.archivedAt === null) as never,
+          archivedThreads: matching.filter((candidate) => candidate.archivedAt !== null) as never,
+        });
+      },
       getThread: (threadId) => {
         if (options.projections) return options.projections.getThread(threadId);
         const thread = options.currentThreads?.find((candidate) => candidate.id === threadId);
@@ -781,6 +807,7 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
     ),
   );
 
+  const persistedSettledAt = new Map<ThreadId, string>();
   return {
     activation,
     settings,
@@ -799,7 +826,31 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
     stoppedServers,
     scriptRuns,
     observedEvents,
-    publishEvent: (event: OrchestrationV2DomainEvent) => PubSub.publish(domainEvents, event),
+    publishEvent: (event: OrchestrationV2DomainEvent) =>
+      Effect.gen(function* () {
+        if (
+          options.projections === undefined &&
+          event.type === "thread.settled" &&
+          (event.payload.workspace !== undefined
+            ? event.payload.workspace.resources.some((resource) => resource.ownership === "managed")
+            : event.payload.worktreePath !== null) &&
+          event.payload.settledAt !== null
+        ) {
+          const iso = DateTime.formatIso(event.payload.settledAt);
+          if (persistedSettledAt.get(event.threadId) !== iso) {
+            persistedSettledAt.set(event.threadId, iso);
+            const maybeSql = yield* Effect.serviceOption(SqlClient.SqlClient);
+            if (Option.isSome(maybeSql)) {
+              yield* maybeSql.value`
+                INSERT INTO pending_settle_scripts (thread_id, settled_at)
+                VALUES (${event.threadId}, ${iso})
+                ON CONFLICT (thread_id) DO UPDATE SET settled_at = excluded.settled_at
+              `.pipe(Effect.orDie);
+            }
+          }
+        }
+        return yield* PubSub.publish(domainEvents, event);
+      }),
     updateSettings,
     publishRefresh: PubSub.publish(pullRequestRefreshes, 1),
     publishMerge: PubSub.publish(mergedPullRequests, {
@@ -2178,7 +2229,9 @@ describe("ThreadSettlementServiceV2 terminals", () => {
           };
           const fixture = yield* makeHarness({
             snapshot: makeSnapshot([]),
-            currentThreads: [shared, missing, worktree, group, parent],
+            currentThreads: sharesPrimary
+              ? [shared, missing, worktree, group, parent]
+              : [shared, missing, worktree, group],
             existingWorktreePaths: [
               "/worktrees/thread",
               "/worktrees/frontend",
@@ -2718,6 +2771,188 @@ describe("ThreadSettlementServiceV2 terminals", () => {
       }).pipe(Effect.provide(fixture.layer));
     }),
   );
+
+  it.effect(
+    "clears held settle scripts once covered and preserves unwritten multi-repo targets across holds",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const frontendPath = "/worktrees/multi-frontend";
+          const backendPath = "/worktrees/multi-backend";
+          const retryFrontendPath = "/worktrees/retry-frontend";
+          const retryBackendPath = "/worktrees/retry-backend";
+          const makeWorkspace = (revisionId: string, primaryPath: string, secondaryPath: string) =>
+            decodeWorkspace({
+              id: revisionId,
+              projectId: "project-1",
+              sourceProjectVersion: 1,
+              previousRevisionId: null,
+              primaryRootId: "frontend",
+              mode: "isolated",
+              createdAt: "2026-06-10T12:00:00.000Z",
+              resources: [
+                { name: "frontend", checkoutRoot: primaryPath },
+                { name: "backend", checkoutRoot: secondaryPath },
+              ].map(({ name, checkoutRoot }) => ({
+                id: name,
+                storeId: name,
+                name,
+                checkoutRoot,
+                identity: {
+                  checkoutRoot,
+                  gitDir: `/git/${name}`,
+                  commonDir: `/git/${name}`,
+                  gitDirIdentity: name,
+                  commonDirIdentity: name,
+                },
+                ownership: "managed" as const,
+                generation: 1,
+              })),
+              bindings: [
+                { name: "frontend", checkoutRoot: primaryPath },
+                { name: "backend", checkoutRoot: secondaryPath },
+              ].map(({ name, checkoutRoot }) => ({
+                rootId: name,
+                alias: name,
+                description: "",
+                accessIntent: "write" as const,
+                resourceId: name,
+                relativeSubpath: "",
+                sourcePathAtBind: `/source/${name}`,
+                executionPath: checkoutRoot,
+                launchBaseRef: null,
+                launchBaseCommit: null,
+                launchBranch: null,
+              })),
+            });
+          const heldPeer = appThread("held-peer", "settled", frontendPath);
+          const secondaryHolder = appThread("secondary-holder", "active", backendPath);
+          const multiThread = {
+            ...appThread("multi-owner", "settled", frontendPath),
+            workspace: yield* makeWorkspace("multi-hold-revision", frontendPath, backendPath),
+          };
+          const retrySecondaryHolder = appThread(
+            "retry-secondary-holder",
+            "active",
+            retryBackendPath,
+          );
+          const unwrittenMulti = {
+            ...appThread("multi-unwritten", "settled", retryFrontendPath),
+            workspace: yield* makeWorkspace(
+              "multi-unwritten-revision",
+              retryFrontendPath,
+              retryBackendPath,
+            ),
+          };
+          const currentThreads: OrchestrationV2AppThread[] = [
+            heldPeer,
+            { ...multiThread, settledOverride: "active", settledAt: null },
+            secondaryHolder,
+            unwrittenMulti,
+            retrySecondaryHolder,
+          ];
+          let retryFrontendAttempts = 0;
+          let frontendExistsChecks = 0;
+          const fixture = yield* makeHarness({
+            snapshot: makeSnapshot([]),
+            currentThreads,
+            existingWorktreePaths: [frontendPath, backendPath, retryFrontendPath, retryBackendPath],
+            onExists: (targetPath) =>
+              Effect.sync(() => {
+                if (targetPath === frontendPath) frontendExistsChecks += 1;
+              }),
+            onScriptRun: (input) =>
+              Effect.sync(() => {
+                if (input.worktreePath === retryFrontendPath) {
+                  retryFrontendAttempts += 1;
+                  return {
+                    status: "started" as const,
+                    scriptId: "teardown",
+                    scriptName: "Teardown",
+                    scriptCommand: "echo teardown",
+                    cwd: input.worktreePath,
+                    async: false,
+                    terminalId: `term-fe-${retryFrontendAttempts}`,
+                    commandWritten: Effect.succeed(retryFrontendAttempts > 1),
+                  };
+                }
+                return { status: "no-script" as const };
+              }),
+          });
+
+          yield* Effect.gen(function* () {
+            const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+            const pending = yield* PendingSettleScripts.PendingSettleScripts;
+            yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+
+            // heldPeer settles while multiThread is still open in frontendPath -> held.
+            yield* fixture.publishEvent(settledEvent(heldPeer));
+            yield* service.drain;
+            assert.isTrue(pending.has(heldPeer.id));
+
+            // multiThread settles: frontendPath runs & immediately covers heldPeer even though backendPath is held.
+            currentThreads[1] = multiThread;
+            yield* fixture.publishEvent(settledEvent(multiThread));
+            const firstFrontend = yield* Queue.take(fixture.scriptRuns);
+            assert.strictEqual(firstFrontend.threadId, multiThread.id);
+            assert.strictEqual(firstFrontend.worktreePath, frontendPath);
+            yield* service.drain;
+            assert.isTrue(pending.has(multiThread.id));
+            assert.isFalse(pending.has(heldPeer.id));
+
+            // Subsequent metadata-updated must not resurrect covered heldPeer.
+            const checksBefore = frontendExistsChecks;
+            yield* fixture.publishEvent({
+              type: "thread.metadata-updated",
+              id: EventId.make("event:meta:after-cover"),
+              threadId: multiThread.id,
+              occurredAt: DateTime.makeUnsafe(NOW),
+              payload: { ...multiThread, title: "renamed" },
+            });
+            yield* service.drain;
+            assert.strictEqual(frontendExistsChecks, checksBefore);
+
+            // secondaryHolder settles -> backendPath runs (frontendPath is not re-run).
+            currentThreads[2] = {
+              ...secondaryHolder,
+              settledOverride: "settled",
+              settledAt: DateTime.makeUnsafe(NOW),
+            };
+            yield* fixture.publishEvent(settledEvent(currentThreads[2]));
+            const backendRun = yield* Queue.take(fixture.scriptRuns);
+            assert.strictEqual(backendRun.worktreePath, backendPath);
+            yield* service.drain;
+            assert.isFalse(pending.has(multiThread.id));
+
+            // unwrittenMulti fails commandWritten on retryFrontendPath and is held on retryBackendPath;
+            // retrying after retrySecondaryHolder settles must re-run retryFrontendPath and run retryBackendPath.
+            yield* fixture.publishEvent(settledEvent(unwrittenMulti));
+            const failedPrimary = yield* Queue.take(fixture.scriptRuns);
+            assert.strictEqual(failedPrimary.threadId, unwrittenMulti.id);
+            assert.strictEqual(failedPrimary.worktreePath, retryFrontendPath);
+            yield* service.drain;
+            assert.isTrue(pending.has(unwrittenMulti.id));
+
+            currentThreads[4] = {
+              ...retrySecondaryHolder,
+              settledOverride: "settled",
+              settledAt: DateTime.makeUnsafe(NOW),
+            };
+            yield* fixture.publishEvent(settledEvent(currentThreads[4]));
+            const retriedRuns = [
+              yield* Queue.take(fixture.scriptRuns),
+              yield* Queue.take(fixture.scriptRuns),
+            ];
+            assert.deepStrictEqual(retriedRuns.map((run) => run.worktreePath).toSorted(), [
+              retryBackendPath,
+              retryFrontendPath,
+            ]);
+            yield* service.drain;
+            assert.isFalse(pending.has(unwrittenMulti.id));
+          }).pipe(Effect.provide(fixture.layer));
+        }),
+      ),
+  );
 });
 
 describe("isSnoozed", () => {
@@ -2774,5 +3009,31 @@ describe("isSnoozed", () => {
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({ ...input, pullRequest: null }),
     ).toBeNull();
+  });
+});
+
+describe("worktreeUsedByOtherThread", () => {
+  it("waits for the last open thread in the worktree, not for children of a thread there", () => {
+    const settling = ThreadId.make("thread-1");
+    const sibling = (id: string, overrides: Partial<SettlementShell> = {}) =>
+      shell({ id: ThreadId.make(id), ...overrides });
+    const childOf = (parentThreadId: ThreadId) =>
+      sibling("child", {
+        lineage: { rootThreadId: parentThreadId, parentThreadId, relationshipToParent: "subagent" },
+      });
+    const used = (
+      others: ReadonlyArray<SettlementShell>,
+      archivedThreads: ReadonlyArray<SettlementShell> = [],
+    ) =>
+      ThreadSettlementService.worktreeUsedByOtherThread(settling, {
+        threads: [shell(), ...others],
+        archivedThreads,
+      });
+
+    expect(used([sibling("open")])).toBe(true);
+    expect(used([sibling("settled", { settledOverride: "settled" })])).toBe(false);
+    expect(used([childOf(settling)])).toBe(false);
+    const archivedParent = sibling("archived-parent", { archivedAt: at(-1) });
+    expect(used([childOf(archivedParent.id)], [archivedParent])).toBe(false);
   });
 });

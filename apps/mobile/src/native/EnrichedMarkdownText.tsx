@@ -53,7 +53,6 @@ import { writeCopiedSelectionComposerContext } from "./selectionCopyComposerCont
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import type { HighlightScheme } from "../lib/highlights";
 import {
-  ENRICHED_INLINE_FILE_LINK_REGEX,
   enrichedTextLinkRegex,
   enrichedModelDetails,
   enrichedModelReference,
@@ -62,6 +61,7 @@ import {
   restoreLeadingSlashSkillLinks,
   rewriteLeadingSlashSkillForMarkdown,
 } from "../lib/enrichedLinkPresentation";
+import { inlineCodeFileLinkRegexFor } from "@t3tools/shared/markdownLinks";
 
 function enrichedStyle(
   style: SelectableMarkdownTextProps["textStyle"],
@@ -481,7 +481,7 @@ function EnrichedMarkdownSegments(props: {
 export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const t = useUiTranslation();
 
-  const { renderImage, resolveImageSource, fileEmbedLabel } = props;
+  const { renderImage, resolveImageSource, fileEmbedLabel, windowsDrivePaths } = props;
   const gt = useGT();
   const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
   const mathEnabled = mathRenderingEnabled && !props.userMessage;
@@ -526,24 +526,20 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     [props.markdown, props.skills, props.userMessage],
   );
   const { markdown, fileHrefs } = useMemo(() => {
+    const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
     if (!fileEmbedLabel) {
       return {
-        markdown: markdownWithTextDirection(
-          markdownForNativeRendering(markdownSource, ENRICHED_INLINE_FILE_LINK_REGEX),
-        ),
+        markdown: markdownWithTextDirection(markdownForNativeRendering(markdownSource, fileLink)),
         fileHrefs: new Set<string>(),
       };
     }
-    const content = markdownWithInlineFileLinks(
-      markdownForNativeParsing(markdownSource),
-      ENRICHED_INLINE_FILE_LINK_REGEX,
-    );
+    const content = markdownWithInlineFileLinks(markdownForNativeParsing(markdownSource), fileLink);
     const files = markdownWithFileEmbeds(content, fileEmbedLabel);
     return {
       ...files,
       markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown)),
     };
-  }, [markdownSource, fileEmbedLabel]);
+  }, [markdownSource, fileEmbedLabel, windowsDrivePaths]);
   const textLinkRegex = useMemo(
     () => enrichedTextLinkRegex(props.skills, props.models),
     [props.skills, props.models],

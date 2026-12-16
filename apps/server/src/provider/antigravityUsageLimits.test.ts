@@ -56,10 +56,13 @@ const USAGE_OUTPUT = {
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
+const writeLoginLog = `echo 'I1213 18:43:30.899282       1 server_oauth.go:314] applyAuthResult: email=person@x.com, authMethod=consumer, quotaProject=' > "$2"`;
+
 const makeFixture = Effect.fn("AntigravityUsageTest.makeFixture")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
+  readonly unified?: boolean;
   readonly tokenContent?: string;
   readonly authMethod?: "oauth-personal" | "oauth-business";
   readonly platform?: NodeJS.Platform;
@@ -76,6 +79,14 @@ const makeFixture = Effect.fn("AntigravityUsageTest.makeFixture")(function* (inp
   if (input.signedIn !== false) {
     yield* fs.makeDirectory(path.dirname(tokenPath), { recursive: true });
     yield* fs.writeFileString(tokenPath, input.tokenContent ?? "instance-token");
+  }
+  if (input.unified) {
+    yield* fs.makeDirectory(path.dirname(tokenPath), { recursive: true });
+    yield* fs.writeFileString(`${tokenPath}-unified-session`, "");
+    yield* fs.writeFileString(
+      `${tokenPath}-unified`,
+      JSON.stringify({ id_token_email: "active@example.com" }),
+    );
   }
   const executablePath = path.join(root, "agy");
   yield* fs.writeFileString(executablePath, `#!/bin/sh\n${input.script}\n`);
@@ -112,14 +123,19 @@ describe("Antigravity usage limits", () => {
         if (yield* HostProcess.isWindows) return;
         const fixture = yield* makeFixture({
           script: [
-            `[ "$1 $2" = "usage --json" ] || exit 9`,
+            `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
             `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = instance-token ] || exit 8`,
             `[ ! -e "$HOME/Library/Keychains" ] || exit 7`,
+            writeLoginLog,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
         });
         const { usageLimits: limits, email } = yield* fixture.probe;
-        expect(email).toBeUndefined();
+        expect(email).toBe("person@x.com");
+        expect(yield* fixture.accountEmail).toBe("person@x.com");
+        // Neither credential includes an email. Replacing it invalidates the CLI's last address.
+        yield* fixture.fs.writeFileString(fixture.tokenPath, "another-token");
+        expect(yield* fixture.accountEmail).toBeUndefined();
         expect(limits.unavailable).toBeUndefined();
         expect(limits.windows).toEqual([
           {
@@ -146,6 +162,45 @@ describe("Antigravity usage limits", () => {
             windowDurationMins: 300,
           },
         ]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("discards an in-flight reading when an email-less token is replaced", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const fixture = yield* makeFixture({
+          script: [
+            'if grep -q instance-token "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"; then',
+            '  echo replacement > "$(dirname "$0")/profile/antigravity-acp/antigravity-oauth-token"',
+            `  printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+            "else",
+            "  echo 'Please sign in' >&2; exit 1",
+            "fi",
+          ].join("\n"),
+        });
+        const { usageLimits } = yield* fixture.probe;
+        expect(usageLimits.windows).toEqual([]);
+        expect(usageLimits.unavailable?.message).toContain("Sign in");
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("uses the active unified sign-in even when the old account is still on disk", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const fixture = yield* makeFixture({
+          unified: true,
+          version: "1.5.30",
+          script: [
+            `token="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"`,
+            `[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = 1 ] || exit 1`,
+            `[ -f "$token-unified-session" ] && [ ! -e "$token" ] || exit 1`,
+            `grep -q 'active@example.com' "$token-unified" || exit 1`,
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        });
+        const { usageLimits } = yield* fixture.probe;
+        expect(usageLimits.windows).toHaveLength(3);
+        expect(yield* fixture.accountEmail).toBe("active@example.com");
       }).pipe(Effect.scoped),
     );
 
@@ -248,7 +303,7 @@ describe("Antigravity usage limits", () => {
         expect(fromEnterprise.email).toBe("bob@corp.example");
         expect(fromEnterprise.usageLimits.credentialFingerprint).toBeUndefined();
 
-        // A stale cli.log left in usage-home from an earlier run is removed before probing.
+        // Stale cli.log left in legacy usage-home from an earlier build does not leak into a fresh probe.
         const staleFixture = yield* makeFixture({
           signedIn: false,
           platform: "darwin",
@@ -349,12 +404,13 @@ describe("Antigravity usage limits", () => {
           platform: "darwin",
           hasKeychainCredential: true,
           script: [
-            `[ "$1 $2" = "usage --json" ] || exit 9`,
+            `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
             `if [ -f "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" ]; then`,
             `  [ ! -e "$HOME/Library/Keychains" ] || exit 7`,
             `  [ -n "$SSH_CONNECTION" ] || exit 6`,
             `else`,
             `  [ -L "$HOME/Library/Keychains" ] || exit 8`,
+            `  [ "$(readlink "$HOME/Library/Keychains")" = "$(dirname "$0")/home/Library/Keychains" ] || exit 4`,
             `  [ -z "$SSH_CONNECTION" ] || exit 5`,
             `fi`,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
@@ -363,24 +419,22 @@ describe("Antigravity usage limits", () => {
         const { usageLimits: limits } = yield* fixture.probe;
         expect(limits.unavailable).toBeUndefined();
         expect(limits.windows).toHaveLength(3);
-        expect(yield* fixture.fs.readLink(fixture.usageKeychainsLink)).toBe(
-          fixture.userKeychainsDir,
-        );
+        expect(yield* fixture.fs.exists(fixture.userKeychainsDir)).toBe(true);
 
-        // Once a file token appears, the next probe removes the keychain link so file isolation wins.
+        // Once a file token appears, the next probe uses the file without linking Keychains.
         yield* fixture.fs.makeDirectory(fixture.path.dirname(fixture.tokenPath), {
           recursive: true,
         });
         yield* fixture.fs.writeFileString(fixture.tokenPath, "instance-token");
         const { usageLimits: fromFile } = yield* fixture.probe;
         expect(fromFile.unavailable).toBeUndefined();
-        expect(yield* fixture.fs.exists(fixture.usageKeychainsLink)).toBe(false);
         expect(yield* fixture.fs.exists(fixture.userKeychainsDir)).toBe(true);
 
-        // Sign-out cleanup removes both the copied token and any keychain link without touching the target.
-        yield* fixture.fs.remove(fixture.tokenPath);
-        yield* fixture.probe;
-        expect(yield* fixture.fs.exists(fixture.usageKeychainsLink)).toBe(true);
+        // Sign-out cleanup removes any legacy copy and keychain link without touching the target.
+        yield* fixture.fs.makeDirectory(fixture.path.dirname(fixture.usageKeychainsLink), {
+          recursive: true,
+        });
+        yield* fixture.fs.symlink(fixture.userKeychainsDir, fixture.usageKeychainsLink);
         yield* fixture.clear;
         expect(yield* fixture.fs.exists(fixture.usageKeychainsLink)).toBe(false);
         expect(yield* fixture.fs.exists(fixture.userKeychainsDir)).toBe(true);
@@ -397,7 +451,7 @@ describe("Antigravity usage limits", () => {
             authMethod: "oauth-business",
             platform: "linux",
             script: [
-              `[ "$1 $2" = "usage --json" ] || exit 9`,
+              `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
               `[ -z "$SSH_CONNECTION" ] || exit 8`,
               `[ -z "$AGY_ACP_FORCE_FILE_STORAGE" ] || exit 7`,
               `[ ! -e "$HOME/Library/Keychains" ] || exit 6`,

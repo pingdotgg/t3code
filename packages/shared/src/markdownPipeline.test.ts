@@ -731,3 +731,10 @@ it("links each of two absolute paths joined by punctuation without a space", () 
     expect(links(`${first}${separator}${second}`)).toEqual([first, second]);
   }
 });
+
+it("parses long runs of closing brackets without quadratic slowdown", () => {
+  const processor = unified().use(remarkParse).use(remarkGfm);
+  const markdown = `See [note](${"]".repeat(20_000)})`;
+  const tree = processor.runSync(processor.parse(markdown), markdown) as Root;
+  expect(tree.type).toBe("root");
+});

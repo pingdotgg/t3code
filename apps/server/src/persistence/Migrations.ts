@@ -176,6 +176,15 @@ import Migration0156 from "./Migrations/156_ScheduledTaskGateScript.ts";
 import Migration0157 from "./Migrations/157_RefreshLinkLabelSearchText.ts";
 import Migration0158 from "./Migrations/158_DropUnusedNodeAndTurnItemIndexes.ts";
 import Migration0159 from "./Migrations/159_MeituanExternalStatusCache.ts";
+import Migration0160 from "./Migrations/160_EffectClaimIndex.ts";
+import Migration0161 from "./Migrations/161_ActiveShellIndexDelegatedFrom.ts";
+import Migration0162 from "./Migrations/162_TurnItemFoldPlanningIndexes.ts";
+import Migration0163 from "./Migrations/163_LimitRecoveryWakeIndex.ts";
+import Migration0164 from "./Migrations/164_PendingHandoffIndex.ts";
+import Migration0165 from "./Migrations/165_ThreadWorktreeLookupIndex.ts";
+import Migration0166 from "./Migrations/166_IssueThreadIndex.ts";
+import Migration0167 from "./Migrations/167_SubagentResultTransferIndex.ts";
+import Migration0168 from "./Migrations/168_WorkflowStepThreadIndex.ts";
 
 const outboxPruneMigration = [140, "EffectOutboxPruneIndex", Migration0140] as const;
 
@@ -340,6 +349,15 @@ const migrationEntries = [
   [157, "RefreshLinkLabelSearchText", Migration0157],
   [158, "DropUnusedNodeAndTurnItemIndexes", Migration0158],
   [159, "MeituanExternalStatusCache", Migration0159],
+  [160, "EffectClaimIndex", Migration0160],
+  [161, "ActiveShellIndexDelegatedFrom", Migration0161],
+  [162, "TurnItemFoldPlanningIndexes", Migration0162],
+  [163, "LimitRecoveryWakeIndex", Migration0163],
+  [164, "PendingHandoffIndex", Migration0164],
+  [165, "ThreadWorktreeLookupIndex", Migration0165],
+  [166, "IssueThreadIndex", Migration0166],
+  [167, "SubagentResultTransferIndex", Migration0167],
+  [168, "WorkflowStepThreadIndex", Migration0168],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

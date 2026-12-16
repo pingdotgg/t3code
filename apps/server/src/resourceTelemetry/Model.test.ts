@@ -3,15 +3,20 @@ import {
   type DesktopHostTelemetrySnapshot,
   type ResourceMonitorProcessSample,
   type ResourceMonitorSnapshotEvent,
+  ResourceTelemetryAggregate,
+  ResourceTelemetryProcess,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import { emptyTelemetryCounters, mergeProcesses, type MergeProcessesResult } from "./Model.ts";
 
 const SERVER_PID = 100;
 const BASE_TIME_MS = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-06-17T12:00:00.000Z"));
+const encodeProcess = Schema.encodeSync(ResourceTelemetryProcess);
+const encodeAggregate = Schema.encodeSync(ResourceTelemetryAggregate);
 
 function processSample(
   input: Partial<ResourceMonitorProcessSample> &
@@ -288,5 +293,26 @@ describe("resource telemetry process model", () => {
     expect(second.groups.backend.cpuTimeMs).toBe(250);
     expect(second.groups.backend.ioReadBytes).toBe(2_000);
     expect(second.groups.backend.ioWriteBytes).toBe(3_000);
+  });
+
+  it("rounds fractional estimated CPU time to contract integers", () => {
+    const server = [processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 1_000 })];
+    const browser = [
+      electronMetric({ pid: 300, creationTimeMs: 10_000, type: "Browser", cpuPercent: 2.5 }),
+    ];
+    const first = merge({
+      native: nativeSnapshot(BASE_TIME_MS, server),
+      desktop: desktopSnapshot(BASE_TIME_MS, browser),
+    });
+    const second = merge({
+      previous: first,
+      native: nativeSnapshot(BASE_TIME_MS + 1_001, server, 2),
+      desktop: desktopSnapshot(BASE_TIME_MS + 1_001, browser),
+    });
+
+    const electronProcess = second.processes.find((process) => process.identity.pid === 300);
+    if (!electronProcess) throw new Error("expected synthetic Electron process");
+    expect(encodeProcess(electronProcess).cpuTimeMs).toBe(25);
+    expect(encodeAggregate(second.groups.electron).cpuTimeMs).toBe(25);
   });
 });
