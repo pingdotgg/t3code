@@ -9,6 +9,7 @@ import {
   type OrchestrationV2TurnItem,
   ProjectId,
   ProviderDriverKind,
+  ProviderSessionId,
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
@@ -37,6 +38,7 @@ import * as EventSink from "./EventSink.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
@@ -60,6 +62,7 @@ const makeLayer = (options?: {
   readonly worktreeRestore?: Layer.Layer<ThreadWorktreeRestore>;
   readonly agentScope?: Layer.Layer<never>;
   readonly runEffectWorker?: boolean;
+  readonly sessionRuntime?: Partial<ProviderAdapter.ProviderAdapterSessionRuntime>;
 }) => {
   const layerDb = SqlitePersistence.layerMemory;
   const layerSettings = ServerSettings.layerTest(options?.settings);
@@ -75,14 +78,27 @@ const makeLayer = (options?: {
     },
   );
   const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDb));
+  const sessionRuntime = options?.sessionRuntime;
+  const layerSessions =
+    sessionRuntime === undefined
+      ? Layer.empty
+      : Layer.effect(
+          ProviderSessionManager.ProviderSessionManagerV2,
+          Effect.map(ProviderSessionManager.ProviderSessionManagerV2, (sessions) => ({
+            ...sessions,
+            get: () =>
+              Effect.succeedSome(sessionRuntime as ProviderAdapter.ProviderAdapterSessionRuntime),
+          })),
+        ).pipe(Layer.provide(layerCore));
   const layerMgmt = Layer.fresh(ThreadManagementService.layerWithLegacyImporter).pipe(
     Layer.provide(
       options?.worktreeRestore === undefined
-        ? Layer.mergeAll(layerCore, layerReceipts, layerSettings)
+        ? Layer.mergeAll(layerCore, layerReceipts, layerSettings, layerSessions)
         : Layer.mergeAll(
             layerCore,
             layerReceipts,
             layerSettings,
+            layerSessions,
             LegacyV1ThreadImporter.layer.pipe(Layer.provide(Layer.mergeAll(layerCore, layerDb))),
             options.worktreeRestore,
           ),
@@ -623,3 +639,82 @@ it.effect("item, timeline and transcript reads carry a running command's live ou
     }),
   );
 });
+
+it.effect(
+  "a background wait that times out on a busy session says so and that retrying is safe",
+  () => {
+    const projectId = ProjectId.make("project:thread-management:busy-wait");
+    const threadId = ThreadId.make("thread:thread-management:busy-wait");
+    const providerThreadId = ProviderThreadId.make("provider-thread:thread-management:busy-wait");
+    // Claude marks the wait under its SDK message lock, which a busy session can hold for longer.
+    const layer = makeLayer({ sessionRuntime: { awaitBackgroundTasks: () => Effect.never } });
+
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const now = yield* DateTime.now;
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("busy-wait:create"),
+        threadId,
+        projectId,
+        title: "Busy wait",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("busy-wait:provider-thread"),
+            type: "provider-thread.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: providerThreadId,
+              driver,
+              providerInstanceId: codexInstanceId,
+              providerSessionId: ProviderSessionId.make("provider-session:busy-wait"),
+              appThreadId: threadId,
+              ownerNodeId: null,
+              nativeThreadRef: null,
+              nativeConversationHeadRef: null,
+              status: "active",
+              firstRunOrdinal: 1,
+              lastRunOrdinal: 1,
+              handoffIds: [],
+              forkedFrom: null,
+              pendingBackgroundTasks: [],
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+          {
+            id: EventId.make("busy-wait:thread-active-provider"),
+            type: "thread.provider-switched",
+            threadId,
+            occurredAt: now,
+            payload: { ...thread, activeProviderThreadId: providerThreadId },
+          },
+        ],
+      });
+
+      const waiting = yield* threads
+        .awaitBackgroundTasks({ threadId, taskIds: ["task-1"], awaited: true })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("16 seconds");
+      const error = yield* Fiber.join(waiting);
+
+      expect(error.reason).not.toBe("failed");
+      expect(error.message).toMatch(/timed out/i);
+      expect(error.message).toMatch(/retry/i);
+    }).pipe(Effect.provide(layer));
+  },
+);
