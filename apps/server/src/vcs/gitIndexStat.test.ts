@@ -17,8 +17,6 @@ import {
 
 const BOM_FILENAME = "\uFEFFnotes.txt";
 
-const BOM_FILENAME = "\uFEFFnotes.txt";
-
 const git = (cwd: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv = {}) =>
   NodeChildProcess.execFileSync("git", args, {
     cwd,

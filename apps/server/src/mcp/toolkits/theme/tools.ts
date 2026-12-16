@@ -12,6 +12,7 @@ import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandE
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 
 const Appearance = Schema.Literals(["light", "dark", "system"]);
+const SidebarRowLayout = Schema.Record(Schema.String, Schema.Array(Schema.String));
 
 const shared = {
   failure: OrchestratorMcpFailure,
@@ -35,6 +36,7 @@ const ThemeReadTool = Tool.make("t3_theme_read", {
   }),
   success: Schema.Struct({
     current: DefaultThemePreference,
+    sidebarRowLayout: SidebarRowLayout,
     builtIn: Schema.Array(Schema.String),
     published: Schema.Array(
       Schema.Struct({
@@ -60,6 +62,7 @@ const ThemeSetTool = Tool.make("t3_theme_set", {
     themeId: Schema.optionalKey(EnvironmentThemeId),
     theme: Schema.optionalKey(EnvironmentThemeFile),
     appearance: Schema.optionalKey(Appearance),
+    sidebarRowLayout: Schema.optionalKey(SidebarRowLayout),
   }),
   success: Schema.Struct({
     themeId: Schema.optionalKey(EnvironmentThemeId),

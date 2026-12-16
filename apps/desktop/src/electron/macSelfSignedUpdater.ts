@@ -602,7 +602,7 @@ function getUpdaterState(updater: object): MacUpdaterState {
   return state;
 }
 
-function resolveMacUpdaterMode(
+export function resolveMacUpdaterMode(
   updater: MacUpdaterInternals,
   deps: MacSelfSignedDependencies = {},
 ): Promise<MacUpdaterMode> {

@@ -121,7 +121,7 @@ describe("desktop app control server", () => {
       yield* Effect.promise(async () => {
         const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-app-reclaim-test-"));
         const target = makeTarget(NodePath.join(root, "userdata"), platform, userId);
-        const server = await startOkServer(target, userId);
+        const server = await startOkServer(target, userId, platform);
 
         await NodeFSP.unlink(target.address);
         await server.reclaim();

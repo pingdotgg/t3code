@@ -118,7 +118,7 @@ import * as SessionStore from "./auth/SessionStore.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
-import { rpcInstrumentationLayer } from "./observability/RpcInstrumentation.ts";
+import { makeRpcInstrumentationLayer } from "./observability/RpcInstrumentation.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
@@ -2208,7 +2208,7 @@ it.effect("access changes made while the snapshot loads reach the client after i
       Effect.provide(
         Ws.layerAuthAccessWsRpc(AuthSessionId.make("current")).pipe(
           Layer.merge(RpcAuthorization.layer([AuthAccessReadScope])),
-          Layer.merge(rpcInstrumentationLayer),
+          Layer.merge(makeRpcInstrumentationLayer({ userAgent: undefined, surface: undefined })),
           Layer.provide(
             Layer.mergeAll(
               overrideService(EnvironmentAuth.EnvironmentAuth, {
@@ -4102,7 +4102,7 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
       Layer.mergeAll(
         Ws.layerOrchestrationReadWsRpc,
         RpcAuthorization.layer(scopes),
-        rpcInstrumentationLayer,
+        makeRpcInstrumentationLayer({ userAgent: undefined, surface: undefined }),
       ),
     ),
     Effect.provideService(RpcServer.Protocol, protocol),

@@ -1914,11 +1914,12 @@ const make = Effect.gen(function* () {
   >();
   const viewerFlights = yield* Cache.makeWith(
     (key: string): Effect.Effect<ResolvedViewer> => {
-      const [host, kind, origin, roots, inferred] = JSON.parse(key) as [
+      const [host, kind, origin, roots, inferred, allowPaused] = JSON.parse(key) as [
         string,
         SourceControlProviderKind,
         string,
         ReadonlyArray<string>,
+        boolean,
         boolean,
       ];
       return registry.get(kind).pipe(
@@ -1927,7 +1928,7 @@ const make = Effect.gen(function* () {
             return Effect.die(new Error(`Missing pull request provider: ${kind}`));
           }
           const api = withRateLimitBackoff(registered, host, rateLimits, {
-            viewerAllowsPause: true,
+            viewerAllowsPause: allowPaused,
             origin,
             inferredOrigin: inferred ? true : undefined,
           });
@@ -1995,14 +1996,16 @@ const make = Effect.gen(function* () {
           // Include deduplicated checkouts too; one unreadable worktree must not mark the whole host signed out.
           const roots =
             viewerRoots.get(source) ?? candidates.map(({ project }) => project.workspaceRoot);
+          const allowPaused = options?.allowPaused === true;
           const key = JSON.stringify([
             host,
             kind,
             origin,
             [...new Set(roots)].sort(),
             inferredOrigin === true,
+            allowPaused,
           ]);
-          if (options?.allowPaused === true) return Cache.get(viewerFlights, key);
+          if (allowPaused) return Cache.get(viewerFlights, key);
           // Check pauses outside the shared lookup so background reads cannot spawn repeated failing CLIs and extend the pause.
           return rateLimits
             .check(pullRequestRateLimitKey(kind, host, inferredOrigin ? undefined : origin))

@@ -1730,12 +1730,6 @@ export const make = Effect.gen(function* () {
       );
       return rows[0];
     }),
-    runExists: Effect.fn("WorkflowStore.runExists")(function* (runId) {
-      const rows = yield* sql`SELECT 1 FROM workflow_runs WHERE run_id = ${runId}`.pipe(
-        Effect.orDie,
-      );
-      return rows.length > 0;
-    }),
     runSeen: Effect.fn("WorkflowStore.runSeen")(function* (workflow, key) {
       const rows = yield* sql`
         SELECT 1 FROM workflow_runs WHERE workflow = ${workflow} AND idempotency_key = ${key}

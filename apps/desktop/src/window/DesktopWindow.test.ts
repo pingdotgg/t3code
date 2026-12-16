@@ -474,6 +474,9 @@ const makeSplashScenario = (createOutcomes: readonly (Electron.BrowserWindow | n
           layerDesktopServerExposure,
           DesktopState.layer,
           layerElectronApp,
+          Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor)({
+            onSimpleEvent: () => Effect.void,
+          }),
           layerElectronMenu,
           Layer.succeed(ElectronShell.ElectronShell, {
             openExternal: () => Effect.succeed(true),
@@ -1464,7 +1467,7 @@ describe("DesktopWindow", () => {
 
           yield* Ref.set(state.databaseMigrationProgress, { current: 2, total: 7 });
           yield* TestClock.adjust("1 second");
-          assert.include(splashHtml(), "Upgrading database (2 of 7)");
+          assert.include(splashHtml(), "Finishing update · step 2 of 7");
 
           const readyExit = yield* Effect.exit(
             desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773")),
@@ -1475,11 +1478,11 @@ describe("DesktopWindow", () => {
 
           yield* Ref.set(state.databaseMigrationProgress, { current: 3, total: 7 });
           yield* TestClock.adjust("1 second");
-          assert.include(splashHtml(), "Upgrading database (3 of 7)");
+          assert.include(splashHtml(), "Finishing update · step 3 of 7");
           yield* Ref.set(state.databaseMigrationProgress, null);
           yield* TestClock.adjust("1 second");
           assert.include(splashHtml(), "Connecting to local backend…");
-          assert.notInclude(splashHtml(), "Upgrading database");
+          assert.notInclude(splashHtml(), "Finishing update");
 
           yield* desktopWindow.activate;
           assert.equal(yield* Ref.get(scenario.createCalls), 3);

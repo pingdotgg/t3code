@@ -1,5 +1,4 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -83,7 +82,6 @@ const select = (scenario: Scenario) => {
     return Effect.succeed(output(listening(scenario.windowsPorts ?? [])));
   };
   const layer = Layer.mergeAll(
-    Layer.succeed(HostProcess.Platform, "linux"),
     Layer.succeed(NetService.NetService, net),
     Layer.succeed(ProcessRunner.ProcessRunner, { run }),
     FileSystem.layerNoop({

@@ -324,7 +324,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
             Layer.mergeAll(
               layerServeConfig("0.0.0.0"),
               Layer.succeed(HostProcess.Platform, "linux"),
-              Layer.succeed(DirectEndpoints.NetworkInterfaces, () => currentInterfaces),
+              Layer.succeed(HostProcess.NetworkInterfaces, () => currentInterfaces),
               Layer.succeed(
                 FileSystem.FileSystem,
                 FileSystem.makeNoop({

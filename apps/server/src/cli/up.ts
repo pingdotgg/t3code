@@ -50,18 +50,6 @@ export const UpConnectHooks = Context.Reference<{
   }),
 });
 
-export const UpConnectHooks = Context.Reference<{
-  readonly hasCloudPublicConfig: boolean;
-  readonly linkEnvironmentForConnect: typeof linkEnvironmentForConnect;
-  readonly disconnectCloud: typeof disconnectCloud;
-}>("@t3tools/server/cli/up/UpConnectHooks", {
-  defaultValue: () => ({
-    hasCloudPublicConfig,
-    linkEnvironmentForConnect,
-    disconnectCloud,
-  }),
-});
-
 type Route = "connect" | "lan";
 type Routes = Readonly<Record<Route, boolean>>;
 

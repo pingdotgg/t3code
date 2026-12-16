@@ -1,8 +1,5 @@
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
-import {
-  classifyCodexManagedError,
-  isCodexRejectedAudioInput,
-} from "../provider/CodexManagedErrors.ts";
+import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -40,6 +37,7 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Struct from "effect/Struct";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../config.ts";
@@ -87,6 +85,7 @@ import {
 import {
   deliverContextHandoffs,
   isSlashCommandMessage,
+  scheduledResponseContext,
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
@@ -382,7 +381,7 @@ const nativeSessionMissesKeptTurns = (
   if (newest === undefined) return false;
   // Inherited fork history is kept even when every local run was rolled back.
   const keepsHistory =
-    (projection.thread.forkedFrom?.type === "run" && projection.thread.lineage.sideChat !== true) ||
+    projection.thread.forkedFrom?.type === "run" ||
     accepted.some((attempt) => {
       const source = runsById.get(attempt.runId);
       return (
@@ -1038,19 +1037,21 @@ export const layer: Layer.Layer<
       const slashCommandMessageIds = new Set(
         projection.messages.filter(isSlashCommandMessage).map((candidate) => candidate.id),
       );
-      const keptAcceptedRunsAfter = (ordinal: number) => {
-        const deliveredRunIds = new Set(
+      let deliveredRuns: ReadonlySet<RunId> | undefined;
+      const deliveredRunIds = () =>
+        (deliveredRuns ??= new Set(
           projection.attempts
             .filter((attempt) => deliveredAttemptIds.has(attempt.id))
             .map((attempt) => attempt.runId),
-        );
+        ));
+      const keptAcceptedRunsAfter = (ordinal: number) => {
         return projection.runs.filter(
           (source) =>
             source.providerThreadId === run.providerThreadId &&
             source.ordinal > ordinal &&
             source.ordinal < run.ordinal &&
             source.status !== "rolled_back" &&
-            (source.status === "completed" || deliveredRunIds.has(source.id)),
+            (source.status === "completed" || deliveredRunIds().has(source.id)),
         );
       };
       // A retry delta carries later refused prompts. An accepted prompt and its reply need the full recovery history.
@@ -1127,14 +1128,15 @@ export const layer: Layer.Layer<
           (handoff.transferId == null || !subagentResultTransfers.has(handoff.transferId)) &&
           isPendingForRun(handoff),
       );
-      // Carried forward until a provider turn accepts them, also after a provider switch. A fresh
+      // Carried forward until a provider turn accepts them, and re-sent when a fresh native
+      // session rebuilds full history (provider switch, resume recovery, or rewind). A fresh
       // session starts without them, and an unscheduled fresh run retires them. A schedule's fresh
       // run is a side conversation, so the thread's next turn still gets them.
-      const carriedSideChatHandoffs = projection.contextHandoffs.filter(
-        (handoff) =>
-          isSideChatHandoff(handoff) &&
-          handoff.delivery === undefined &&
-          isPendingForRun(handoff, true),
+      const activeSideChatHandoffs = projection.contextHandoffs.filter(
+        (handoff) => isSideChatHandoff(handoff) && handoff.status === "ready",
+      );
+      const carriedSideChatHandoffs = activeSideChatHandoffs.filter(
+        (handoff) => handoff.delivery === undefined && isPendingForRun(handoff, true),
       );
       const sideChatHandoff = run.freshContext === true ? undefined : carriedSideChatHandoffs[0];
       const nativeForkTransfer = projection.contextTransfers.find(
@@ -1159,7 +1161,7 @@ export const layer: Layer.Layer<
         });
       }
       if (
-        carriedSideChatHandoffs.length > 0 &&
+        activeSideChatHandoffs.length > 0 &&
         run.freshContext === true &&
         !isScheduledFreshRun(run, projection.turnItems)
       ) {
@@ -1169,7 +1171,7 @@ export const layer: Layer.Layer<
           runId,
           activeAttemptId: attempt.id,
           expectedStatus: "starting",
-          events: yield* Effect.forEach(carriedSideChatHandoffs, (handoff) =>
+          events: yield* Effect.forEach(activeSideChatHandoffs, (handoff) =>
             Effect.map(idAllocator.allocate.event({ threadId: projection.thread.id }), (id) => ({
               id,
               type: "context-handoff.updated" as const,
@@ -1916,6 +1918,74 @@ export const layer: Layer.Layer<
             : `\n\n${outputInstructions(run.outputSchema)}`;
         // Part of the user text, so every way a turn starts carries it, after the user's own words.
         const userText = `${promptText}${outputSchemaInstructions}`;
+        // A scheduled side session can leave the last visible answer outside the conversation we resume.
+        const followUp = resumeSource ?? run;
+        // An undelivered send stays in the retry handoff until a prompt reaches the provider.
+        const earlierRuns = projection.runs.filter((source) => source.ordinal < followUp.ordinal);
+        let firstSend = followUp;
+        let previous = earlierRuns.pop();
+        while (
+          previous !== undefined &&
+          previous.ordinal === firstSend.ordinal - 1 &&
+          previous.status === "failed" &&
+          !previous.freshContext &&
+          previous.providerThreadId === providerThread.id &&
+          !deliveredRunIds().has(previous.id)
+        ) {
+          firstSend = previous;
+          previous = earlierRuns.pop();
+        }
+        const eligibleReply = (reply: typeof providerMessage) =>
+          reply.createdBy === "user" &&
+          reply.scheduledTaskId === undefined &&
+          reply.notification === undefined &&
+          !reply.context?.records.some((record) => record.kind === "response") &&
+          !isSlashCommandMessage(reply);
+        let scheduledContext = "";
+        if (
+          previous?.freshContext === true &&
+          previous.ordinal === firstSend.ordinal - 1 &&
+          previous.status === "completed" &&
+          previous.providerThreadId !== providerThread.id &&
+          previous.completedAt !== null &&
+          DateTime.isGreaterThanOrEqualTo(firstSend.requestedAt, previous.completedAt) &&
+          !run.freshContext &&
+          !followUp.freshContext &&
+          (!manualResume ||
+            (unsentResumeMessage !== undefined && !deliveredRunIds().has(followUp.id))) &&
+          attempt.reason !== "steering_restart" &&
+          eligibleReply(providerMessage)
+        ) {
+          // Let read failures stop the turn. Sending a bare confirmation could approve an older offer.
+          const { turnItems } = yield* projectionStore.getThreadRecords(
+            input.threadId,
+            ["turnItems"],
+            {
+              turnItemRunIds: [previous.id],
+              turnItemTypes: ["user_message", "assistant_message"],
+            },
+          );
+          const original =
+            firstSend === followUp
+              ? providerMessage
+              : yield* projectionStore.getRunMessage(input.threadId, firstSend.id);
+          if (original && eligibleReply(original) && isScheduledFreshRun(previous, turnItems)) {
+            const answer = turnItems.findLast(
+              (item) =>
+                item.type === "assistant_message" &&
+                item.providerThreadId === previous.providerThreadId,
+            );
+            if (
+              answer?.type === "assistant_message" &&
+              answer.status === "completed" &&
+              !answer.streaming &&
+              answer.phase !== "commentary" &&
+              answer.phase !== "partial_answer"
+            ) {
+              scheduledContext = scheduledResponseContext(answer.text);
+            }
+          }
+        }
         // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
         const noteContinuation = isRestartNoteContinuation(
           run,
@@ -1953,7 +2023,7 @@ export const layer: Layer.Layer<
                   { subagentRunIds: stoppedRunIds },
                 )).subagents,
               });
-        const restartNote = [
+        const turnContext = [
           !compactionMessageIds().has(run.userMessageId) &&
           previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
             ? SERVER_FAILURE_INTERRUPT_NOTE
@@ -1962,6 +2032,7 @@ export const layer: Layer.Layer<
             ? ""
             : restartCancelledBackgroundWorkNote(restartCancelledWork),
           stoppedTasks.length === 0 ? "" : stoppedDelegatedTasksNote(stoppedTasks),
+          scheduledContext,
         ]
           .filter((part) => part !== "")
           .join("\n\n");
@@ -2120,7 +2191,7 @@ export const layer: Layer.Layer<
               return handoffBudget({
                 tokenCap,
                 modelContextWindow,
-                userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
+                userText: turnContext === "" ? userText : `${turnContext}\n\n${userText}`,
                 attachments: promptAttachments,
                 providerThread: budgetProviderThread,
                 nativeContextEstimate:
@@ -2666,8 +2737,7 @@ export const layer: Layer.Layer<
                 item.nodeId === previous.rootNodeId &&
                 (item.failure.code === "invalid_encrypted_content" ||
                   classifyCodexManagedError(item.failure.message)?.code ===
-                    "invalid_encrypted_content" ||
-                  isCodexRejectedAudioInput(item.failure)),
+                    "invalid_encrypted_content"),
             );
           });
           const rejectedHistory = yield* readRejectedHistory;
@@ -2941,12 +3011,29 @@ export const layer: Layer.Layer<
           budget,
         } = handoffContext;
         const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
+        const sideChatHandoffForThread = (targetThread: OrchestrationV2ProviderThread) => {
+          if (run.freshContext === true) return undefined;
+          if (sideChatHandoff !== undefined) return sideChatHandoff;
+          if (contextBoundary > 0) return undefined;
+          const hasFullSummary = effectiveHandoffs.some(
+            (handoff) => handoff.strategy === "full_thread_summary",
+          );
+          // Native IDs are only unique within one provider thread.
+          const deliveredToTarget = (handoff: OrchestrationV2ContextHandoff) =>
+            handoff.toProviderThreadId === targetThread.id &&
+            handoff.delivery !== undefined &&
+            handoff.delivery.nativeThreadId === targetThread.nativeThreadRef?.nativeId;
+          return activeSideChatHandoffs.find(
+            (handoff) =>
+              (hasFullSummary || isForkHistoryOfRewoundRun(handoff)) && !deliveredToTarget(handoff),
+          );
+        };
         const carriesPendingContext =
           effectiveHandoffs.length > 0 ||
           retryHandoff.handoffs.length > 0 ||
           retryHandoff.attachments.length > 0 ||
-          sideChatHandoff !== undefined ||
-          restartNote !== "" ||
+          sideChatHandoffForThread(loadedProviderThread) !== undefined ||
+          turnContext !== "" ||
           noteContinuation;
         // Pending context turns the resume into a prompted turn, which needs no native resume.
         if (
@@ -3218,11 +3305,25 @@ export const layer: Layer.Layer<
             });
             if (!(yield* isCurrentAttemptInStatus("running"))) return;
             const start = compact ? session.compactThread! : session.startTurn;
+            const activeSideChatHandoff = sideChatHandoffForThread(targetThread);
+            const pendingSideChatHandoff =
+              activeSideChatHandoff === undefined
+                ? undefined
+                : {
+                    ...Struct.omit(activeSideChatHandoff, ["delivery"]),
+                    targetRunId: run.id,
+                    toProviderThreadId: targetThread.id,
+                  };
+            // A handoff an earlier session took goes back to pending until this session takes it.
+            const redeliveredSideChatHandoff =
+              activeSideChatHandoff?.delivery === undefined ? undefined : pendingSideChatHandoff;
+            const deferSideChatContext =
+              activeSideChatHandoff !== undefined && (compact || slashCommand);
             // Like history, the side chat context waits for a turn that sends a prompt.
             const sideChatContext =
-              sideChatHandoff === undefined || compact || slashCommand
+              activeSideChatHandoff === undefined || deferSideChatContext
                 ? ""
-                : sideChatHandoff.summaryText;
+                : activeSideChatHandoff.summaryText;
             // Record inline handoffs before startTurn so an immediate dropped terminal can restore them.
             inlineDeliveredHandoffs = [
               ...delivery.inlineHandoffs.map((handoff) =>
@@ -3230,9 +3331,9 @@ export const layer: Layer.Layer<
                   ? { ...handoff, status: "superseded" as const }
                   : handoff,
               ),
-              ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
+              ...(pendingSideChatHandoff === undefined ? [] : [pendingSideChatHandoff]),
             ];
-            const context = [delivery.context, sideChatContext, restartNote]
+            const context = [delivery.context, sideChatContext, turnContext]
               .filter((part) => part !== "")
               .join("\n\n");
             const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -3286,7 +3387,15 @@ export const layer: Layer.Layer<
               // Clear pending handoff markers for refused prompts so the next turn retains the native session.
               Effect.tapError((error) =>
                 refusedBeforePrompt(error) || nativeSessionLoadFailed(error)
-                  ? delivery.unsent.pipe(
+                  ? Effect.all(
+                      [
+                        delivery.unsent,
+                        ...(redeliveredSideChatHandoff === undefined
+                          ? []
+                          : [persistHandoff(redeliveredSideChatHandoff)]),
+                      ],
+                      { discard: true },
+                    ).pipe(
                       Effect.catchCause(() =>
                         Effect.logWarning("Failed to restore unsent context handoffs", {
                           runId: run.id,
@@ -3304,22 +3413,24 @@ export const layer: Layer.Layer<
                 yield* Effect.forEach(
                   [
                     delivery.delivered,
-                    ...(sideChatContext === "" ||
-                    sideChatHandoff === undefined ||
-                    nativeThreadId == null
-                      ? []
-                      : [
-                          persistHandoff({
-                            ...sideChatHandoff,
-                            toProviderThreadId: targetThread.id,
-                            delivery: {
-                              nativeThreadId,
-                              status: "inline" as const,
-                              runId: run.id,
-                              itemIds: [],
-                            },
-                          }),
-                        ]),
+                    ...(deferSideChatContext && redeliveredSideChatHandoff !== undefined
+                      ? [persistHandoff(redeliveredSideChatHandoff)]
+                      : sideChatContext === "" ||
+                          activeSideChatHandoff === undefined ||
+                          nativeThreadId == null
+                        ? []
+                        : [
+                            persistHandoff({
+                              ...activeSideChatHandoff,
+                              toProviderThreadId: targetThread.id,
+                              delivery: {
+                                nativeThreadId,
+                                status: "inline" as const,
+                                runId: run.id,
+                                itemIds: [],
+                              },
+                            }),
+                          ]),
                   ],
                   (record) =>
                     record.pipe(

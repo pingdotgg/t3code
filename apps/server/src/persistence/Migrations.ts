@@ -7,9 +7,9 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 import {
-  DATABASE_MIGRATION_PROGRESS_MESSAGE,
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
+  formatDatabaseMigrationProgress,
 } from "@t3tools/shared/databaseMigrationLog";
 import {
   reconciledV2PreviewHistory,
@@ -185,6 +185,7 @@ import Migration0165 from "./Migrations/165_ThreadWorktreeLookupIndex.ts";
 import Migration0166 from "./Migrations/166_IssueThreadIndex.ts";
 import Migration0167 from "./Migrations/167_SubagentResultTransferIndex.ts";
 import Migration0168 from "./Migrations/168_WorkflowStepThreadIndex.ts";
+import Migration0169 from "./Migrations/169_ScheduledTaskSendMode.ts";
 
 const outboxPruneMigration = [140, "EffectOutboxPruneIndex", Migration0140] as const;
 
@@ -358,9 +359,15 @@ const migrationEntries = [
   [166, "IssueThreadIndex", Migration0166],
   [167, "SubagentResultTransferIndex", Migration0167],
   [168, "WorkflowStepThreadIndex", Migration0168],
+  [169, "ScheduledTaskSendMode", Migration0169],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
+
+// Tag migrations that rebuild large indexes so desktop startup waits patiently before warning.
+const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
+  60, 62, 64, 66, 68, 69, 72, 92, 93, 99, 108, 151, 154,
+]);
 
 const makeMigrationLoader = (throughId?: number) =>
   Migrator.fromRecord(
@@ -532,13 +539,16 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   ];
   yield* Effect.gen(function* () {
     for (const [index, [id, name]] of pending.entries()) {
+      const step = {
+        current: index + 1,
+        total: pending.length,
+        ...(LONG_MIGRATION_IDS.has(id) ? { long: true } : {}),
+      };
       if (Option.isSome(progress)) {
-        yield* Ref.set(progress.value.current, { current: index + 1, total: pending.length });
+        yield* Ref.set(progress.value.current, step);
       }
       if (latestRecordedId > 0) {
-        yield* Effect.log(
-          `${DATABASE_MIGRATION_PROGRESS_MESSAGE} (${index + 1} of ${pending.length})`,
-        ).pipe(
+        yield* Effect.log(formatDatabaseMigrationProgress(step)).pipe(
           Effect.annotateLogs({
             migration: `${id}_${name}`,
             progress: `${index + 1} of ${pending.length}`,

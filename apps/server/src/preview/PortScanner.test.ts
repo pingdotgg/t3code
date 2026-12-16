@@ -220,6 +220,7 @@ effectIt.effect(
 
     return Effect.gen(function* () {
       const scanner = yield* ownedScanner([1234]);
+      yield* scanner.subscribe({ configuredUrls: [], initialSnapshot: [] }, () => Effect.void);
       yield* scanner.retain;
       expect(lsofRuns).toBe(1);
 
