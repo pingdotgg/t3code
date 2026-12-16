@@ -3456,6 +3456,28 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
         threadPlan.join("\n"),
       );
     }
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.group', json_object('id', 'review', 'name', 'Review'))
+      WHERE thread_id IN (${id("root")}, ${id("archived-child")})`;
+    const group = traceSqlStatements();
+    const grouped = yield* store
+      .getShellSnapshot({ location: "active", unsettledOnly: true, groupId: "review" })
+      .pipe(Effect.withTracer(group.tracer));
+    assert.deepEqual(
+      grouped.threads.map((thread) => thread.id),
+      [id("root")],
+    );
+    const plan = yield* queryPlan(
+      group.statements.find((query) => query.includes("AS latest_run_stop_requested")),
+    );
+    assert.isTrue(
+      plan.some(
+        (detail) =>
+          detail.includes("orchestration_v2_projection_threads_active_group_idx") &&
+          detail.includes("<expr>=?"),
+      ),
+      plan.join("\n"),
+    );
     // A fork keeps its deleted source's root, so the deleted root still names the live tree.
     yield* store.apply({
       id: EventId.make("event:family:root-deleted"),
