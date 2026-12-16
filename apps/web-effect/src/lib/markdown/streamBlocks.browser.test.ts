@@ -37,6 +37,7 @@ describe("splitMarkdownBlocks", () => {
     "Hi <center>x\n\nb</center> c",
     '## `foo`\n\nSee <a id="foo">x</a>\n\n[foo](#foo)',
     "If x < y, continue.\n\nSelect this paragraph.\n\n```html\n<div>\n\n</div>\n```\n\nDone.",
+    "## Review\n\nIntro\n\n- one\n- two\n-  \n\n- three\n-\n---",
   ])("renders each block as the whole text renders it, at every streamed prefix: %j", (text) => {
     for (let end = 0; end <= text.length; end++) {
       const source = text.slice(0, end);
@@ -58,6 +59,8 @@ const STEPS = [
   INTRO,
   `${INTRO}Steps.\n\n- Review`,
   `${INTRO}Steps.\n\n- Review settings.\n`,
+  // A dash under a dash item could underline it as a heading, until it reads as the next item.
+  `${INTRO}Steps.\n\n- Review settings.\n-`,
   `${INTRO}Steps.\n\n- Review settings.\n- Ship it.\n\n\`\`\`ts\nconst done = true;\n\`\`\`\n\nDone.`,
 ];
 
@@ -122,14 +125,11 @@ it.live("a streamed reply keeps its finished blocks drawn, so a selection in the
         Effect.promise(async () => {
           const button = container.querySelector<HTMLButtonElement>(`[data-step='${step}']`);
           if (button === null) throw new Error("no stream button");
+          const before = drawn("whole");
           button.click();
-          // Both have drawn this step once the whole one ends in its last word, as markup.
-          const last = (STEPS[step] ?? "").trim().split(/\s/).at(-1) ?? "";
+          // The whole text has drawn this step once its markup changes.
           await expect
-            .poll(() => {
-              const whole = container.querySelector("[data-kind='whole'] .t3-chat-markdown");
-              return whole?.querySelector("h2") != null && whole.textContent?.includes(last);
-            })
+            .poll(() => drawn("whole") !== before && drawn("whole")?.includes("<h2"))
             .toBe(true);
           await expect.poll(() => drawn("streamed")).toBe(drawn("whole"));
         });
