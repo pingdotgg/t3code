@@ -2842,6 +2842,10 @@ describe("merged local branch cleanup", () => {
               const commit = (yield* fixture.command(fixture.repo, [
                 "--git-dir",
                 remote,
+                "-c",
+                "user.name=Cleanup test",
+                "-c",
+                "user.email=cleanup@example.test",
                 "commit-tree",
                 "refs/heads/main^{tree}",
                 "-p",
