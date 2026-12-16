@@ -98,6 +98,7 @@ import {
 } from "./botPresentation";
 import { BotHubDrawer } from "./BotHubDrawer";
 import { BotFullAccessOffer } from "./BotFullAccessOffer";
+import { BotConfigureTruHubOffer } from "./BotConfigureTruHub";
 import { BotOwnerGatewayOffer } from "./BotOwnerGatewayOffer";
 import { BotSecretRequestCards } from "./BotSecretRequestCards";
 import { BotRoutineProposals } from "./BotRoutineProposals";
@@ -869,6 +870,12 @@ function BotChatCanvas({
           canOperate={canOperate}
           className="mx-auto w-full max-w-3xl px-4 pt-3"
         />
+        <BotConfigureTruHubOffer
+          environmentId={environmentId}
+          bot={bot}
+          canOperate={canOperate}
+          className="mx-auto w-full max-w-3xl px-4 pt-3"
+        />
         {activeThreadId === bot.latestThreadId ? (
           <BotRoutineProposals environmentId={environmentId} bot={bot} refreshKey={latestRunId} />
         ) : null}
@@ -906,6 +913,12 @@ function BotChatCanvas({
         className="mx-auto w-full max-w-3xl px-4 pt-3"
       />
       <BotOwnerGatewayOffer
+        environmentId={environmentId}
+        bot={bot}
+        canOperate={canOperate}
+        className="mx-auto w-full max-w-3xl px-4 pt-3"
+      />
+      <BotConfigureTruHubOffer
         environmentId={environmentId}
         bot={bot}
         canOperate={canOperate}

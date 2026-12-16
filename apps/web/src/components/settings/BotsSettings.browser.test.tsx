@@ -77,6 +77,7 @@ const state = vi.hoisted(() => ({
   setEnabled: vi.fn(),
   answerOffer: vi.fn(),
   answerFullAccess: vi.fn(),
+  answerConfigureTruHub: vi.fn(),
   remove: vi.fn(),
   message: vi.fn(),
   navigate: vi.fn(),
@@ -97,6 +98,10 @@ vi.mock("../../state/bots", () => ({
     setEnabled: { run: state.setEnabled, permissionAtom: () => allowed },
     answerOwnerGatewayOffer: { run: state.answerOffer, permissionAtom: () => allowed },
     answerFullAccessOffer: { run: state.answerFullAccess, permissionAtom: () => allowed },
+    answerConfigureTruHubOffer: {
+      run: state.answerConfigureTruHub,
+      permissionAtom: () => allowed,
+    },
     delete: { run: state.remove, permissionAtom: () => allowed },
     message: { run: state.message, permissionAtom: () => allowed },
     skills: () => "skills",
@@ -201,6 +206,7 @@ function setup() {
   state.setEnabled.mockReset().mockResolvedValue(success({ bot }));
   state.answerOffer.mockReset();
   state.answerFullAccess.mockReset();
+  state.answerConfigureTruHub.mockReset();
   state.remove.mockReset().mockResolvedValue(success({ id: bot.id }));
   state.message.mockReset();
   state.navigate.mockReset();
@@ -297,10 +303,11 @@ describe("BotsSection", () => {
       runtimeMode: "full-access",
       toolPolicy: {
         mcpServers: [],
-        // A new bot gets full access, and its owner's MCP gateway.
+        // A new personal bot gets full access, its owner's MCP gateway, and may set up TruHub.
         allow: ["*"],
         deny: [],
         ownerGateway: { inherit: true, exclude: [], shareWithOthers: false },
+        configureTruHub: { enabled: true },
       },
       wake: { mentions: true, directMessages: true, routines: true },
       enabled: true,
@@ -751,6 +758,106 @@ describe("BotsSection", () => {
       setup();
       state.bots = [legacyBot];
       state.answerOffer.mockResolvedValue({
+        _tag: "Failure",
+        cause: Cause.fail(new BotError({ reason: "failed", message: "Could not save the bot." })),
+      });
+      await using _ = await render(<BotsSection />);
+      await openAbilities();
+      await userEvent.click(offer().getByRole("button", { name: "Turn on" }));
+      await expect.element(offer().getByText("Could not save the bot.")).toBeVisible();
+      await expect.element(offer().getByRole("button", { name: "Turn on" })).toBeVisible();
+    });
+  });
+
+  describe("set-up-TruHub offer for a bot made before the setting", () => {
+    // The server marks a Personal bot whose stored policy has no configureTruHub.
+    const legacyBot: Bot = { ...personalBot, configureTruHubOffer: true };
+    const answered = (accept: boolean): Bot => {
+      const { configureTruHubOffer: _offer, ...rest } = legacyBot;
+      return {
+        ...rest,
+        toolPolicy: {
+          ...legacyBot.toolPolicy,
+          configureTruHub: accept ? { enabled: true } : { enabled: false, offerDismissed: true },
+        },
+      };
+    };
+    const offer = () => page.getByRole("region", { name: "Change TruHub offer" });
+    const theSwitch = () => page.getByRole("switch", { name: "Can set up TruHub for me" });
+    const openAbilities = async () => {
+      await userEvent.click(page.getByRole("button", { name: "Edit Scribe" }));
+      await userEvent.click(page.getByRole("button", { name: "What it can use" }));
+    };
+
+    it("turns it on when accepted, the draft follows, and the offer stays gone", async () => {
+      setup();
+      state.bots = [legacyBot];
+      state.answerConfigureTruHub.mockImplementation(async () => {
+        state.bots = [answered(true)];
+        return success({ bot: answered(true) });
+      });
+      {
+        await using _ = await render(<BotsSection />);
+        await openAbilities();
+        await expect.element(theSwitch()).not.toBeChecked();
+        await userEvent.click(offer().getByRole("button", { name: "Turn on" }));
+        expect(state.answerConfigureTruHub).toHaveBeenCalledWith({
+          environmentId,
+          input: { id: legacyBot.id, accept: true },
+        });
+        await expect.element(offer()).not.toBeInTheDocument();
+        await expect.element(theSwitch()).toBeChecked();
+        await userEvent.click(page.getByRole("button", { name: "Save" }));
+        expect(state.upsert.mock.calls[0]?.[0].input.toolPolicy.configureTruHub).toStrictEqual({
+          enabled: true,
+        });
+      }
+      await using _ = await render(<BotsSection />);
+      await openAbilities();
+      await expect.element(offer()).not.toBeInTheDocument();
+    });
+
+    it("stays off once the owner says no, and the switch still works later", async () => {
+      setup();
+      state.bots = [legacyBot];
+      state.answerConfigureTruHub.mockImplementation(async () => {
+        state.bots = [answered(false)];
+        return success({ bot: answered(false) });
+      });
+      {
+        await using _ = await render(<BotsSection />);
+        await openAbilities();
+        await userEvent.click(offer().getByRole("button", { name: "No thanks" }));
+        expect(state.answerConfigureTruHub).toHaveBeenCalledWith({
+          environmentId,
+          input: { id: legacyBot.id, accept: false },
+        });
+        await expect.element(offer()).not.toBeInTheDocument();
+      }
+      await using _ = await render(<BotsSection />);
+      await openAbilities();
+      await expect.element(offer()).not.toBeInTheDocument();
+      await expect.element(theSwitch()).not.toBeChecked();
+      await userEvent.click(theSwitch());
+      await userEvent.click(page.getByRole("button", { name: "Save" }));
+      expect(state.upsert.mock.calls[0]?.[0].input.toolPolicy.configureTruHub).toStrictEqual({
+        enabled: true,
+      });
+    });
+
+    it("waits behind the gateway offer, so only one card shows at a time", async () => {
+      setup();
+      state.bots = [{ ...legacyBot, ownerGatewayOffer: true }];
+      await using _ = await render(<BotsSection />);
+      await openAbilities();
+      await expect.element(page.getByRole("region", { name: "MCP gateway offer" })).toBeVisible();
+      await expect.element(offer()).not.toBeInTheDocument();
+    });
+
+    it("keeps the offer when the answer fails, and says why", async () => {
+      setup();
+      state.bots = [legacyBot];
+      state.answerConfigureTruHub.mockResolvedValue({
         _tag: "Failure",
         cause: Cause.fail(new BotError({ reason: "failed", message: "Could not save the bot." })),
       });

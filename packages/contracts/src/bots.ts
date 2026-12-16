@@ -97,6 +97,26 @@ export const LEGACY_BOT_OWNER_GATEWAY: BotOwnerGateway = {
 };
 
 /**
+ * Whether a Personal bot may change TruHub's settings, connections, bots and keybindings for its
+ * owner, on the owner's own turns and routines only. Every change is audited and can be undone.
+ */
+export const BotConfigureTruHub = Schema.Struct({
+  enabled: Schema.Boolean,
+  /** The owner turned down the one-time offer to turn it on for a bot made before it. */
+  offerDismissed: Schema.optionalKey(Schema.Boolean),
+});
+export type BotConfigureTruHub = typeof BotConfigureTruHub.Type;
+
+/** What a new bot gets. */
+export const DEFAULT_BOT_CONFIGURE_TRUHUB: BotConfigureTruHub = { enabled: true };
+
+/**
+ * A bot made before the ability existed stores no `configureTruHub` and keeps none. Its owner is
+ * offered `DEFAULT_BOT_CONFIGURE_TRUHUB` once (`Bot.configureTruHubOffer`).
+ */
+export const LEGACY_BOT_CONFIGURE_TRUHUB: BotConfigureTruHub = { enabled: false };
+
+/**
  * The allow glob that means full access: every tool a normal thread has, in turns its owner
  * started and its routines. Anyone else's turn gets the policy's other allow globs, or
  * `BOT_SHARED_ALLOW_GLOBS` when there are none. Deny globs, the hard nos and the tools no bot may
@@ -148,6 +168,8 @@ export const BotToolPolicy = Schema.Struct({
   ownerGateway: Schema.optionalKey(BotOwnerGateway),
   /** Stamped by the server; a save that leaves it out keeps the stored value. */
   fullAccessOffer: Schema.optionalKey(BotFullAccessOffer),
+  /** Left out only on bots made before it existed, which means `LEGACY_BOT_CONFIGURE_TRUHUB`. */
+  configureTruHub: Schema.optionalKey(BotConfigureTruHub),
 });
 export type BotToolPolicy = typeof BotToolPolicy.Type;
 
@@ -347,6 +369,11 @@ export const Bot = Schema.Struct({
    * (`bots.answerFullAccessOffer`).
    */
   fullAccessOffer: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Set by the server for a Personal bot made before `toolPolicy.configureTruHub` existed: its owner
+   * may turn it on, or turn the offer down, once (`bots.answerConfigureTruHubOffer`).
+   */
+  configureTruHubOffer: Schema.optionalKey(Schema.Boolean),
   wake: BotWake,
   enabled: Schema.Boolean,
   /** Most recent T3 Code conversation thread with this bot, if one exists. */
@@ -410,6 +437,13 @@ export const BotAnswerFullAccessOfferInput = Schema.Struct({
   accept: Schema.Boolean,
 });
 export type BotAnswerFullAccessOfferInput = typeof BotAnswerFullAccessOfferInput.Type;
+
+/** The owner's answer to `Bot.configureTruHubOffer`; either one ends the offer for that bot. */
+export const BotAnswerConfigureTruHubOfferInput = Schema.Struct({
+  id: BotId,
+  accept: Schema.Boolean,
+});
+export type BotAnswerConfigureTruHubOfferInput = typeof BotAnswerConfigureTruHubOfferInput.Type;
 
 export const BotDeleteInput = Schema.Struct({ id: BotId });
 export type BotDeleteInput = typeof BotDeleteInput.Type;
@@ -614,7 +648,17 @@ export type BotBrainFileWriteResult = typeof BotBrainFileWriteResult.Type;
 
 /** What a `bot_audit` row records. Older and newer servers may write kinds not listed here. */
 export const BotAuditKind = Schema.Union([
-  Schema.Literals(["wake", "tool", "approval", "admin", "reply", "gateway", "kill_switch", "gate"]),
+  Schema.Literals([
+    "wake",
+    "tool",
+    "approval",
+    "admin",
+    "reply",
+    "gateway",
+    "kill_switch",
+    "gate",
+    "config",
+  ]),
   Schema.String,
 ]);
 export type BotAuditKind = typeof BotAuditKind.Type;
@@ -649,6 +693,31 @@ export const BotAuditListResult = Schema.Struct({
   hasMore: Schema.Boolean,
 });
 export type BotAuditListResult = typeof BotAuditListResult.Type;
+
+/** What a bot changed in TruHub for its owner. */
+export const BotConfigArea = Schema.Literals([
+  "settings",
+  "mcp-server",
+  "connection",
+  "bot",
+  "keybinding",
+  "environment-link",
+]);
+export type BotConfigArea = typeof BotConfigArea.Type;
+
+/** Undoes one change a bot made, through the same path the change took. */
+export const BotUndoConfigChangeInput = Schema.Struct({
+  botId: BotId,
+  changeId: TrimmedNonEmptyString,
+});
+export type BotUndoConfigChangeInput = typeof BotUndoConfigChangeInput.Type;
+
+export const BotUndoConfigChangeResult = Schema.Struct({
+  changeId: TrimmedNonEmptyString,
+  /** What could not be put back, such as a secret value the change replaced. */
+  notRestored: Schema.Array(Schema.String),
+});
+export type BotUndoConfigChangeResult = typeof BotUndoConfigChangeResult.Type;
 
 /**
  * Stops a bot everywhere at once: disables it, pauses its routines, revokes its Slack token and

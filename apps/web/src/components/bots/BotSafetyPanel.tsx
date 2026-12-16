@@ -59,6 +59,7 @@ const AUDIT_KIND_LABELS: Record<string, string | Msg> = {
   gateway: msg({ context: "bot audit kind" })`Gateway`,
   kill_switch: msg({ context: "bot audit kind" })`Kill switch`,
   gate: msg({ context: "bot audit kind" })`Kev check`,
+  config: msg({ context: "bot audit kind" })`Changed TruHub`,
 };
 
 const SYSTEM_LABELS: Record<string, string | Msg> = {

@@ -143,6 +143,7 @@ import {
   WS_METHODS,
   WsRpcGroup,
   isExtensionRpcMethod,
+  requiredScopesForServerSettingsPatch,
 } from "@t3tools/contracts";
 import {
   HttpRouter,
@@ -173,6 +174,7 @@ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Bots from "./bots/BotService.ts";
 import * as RoutineImportService from "./bots/routineImport/RoutineImportService.ts";
 import * as BotRoutines from "./bots/BotRoutines.ts";
+import * as BotConfigChanges from "./bots/BotConfigChanges.ts";
 import * as BotSafety from "./bots/BotSafety.ts";
 import * as BotSecretRequests from "./bots/BotSecretRequests.ts";
 import * as BotBundles from "./bots/BotBundles.ts";
@@ -3384,6 +3386,7 @@ const layerWsRpc = (
         const routineImport = yield* RoutineImportService.RoutineImportService;
         const botRoutines = yield* BotRoutines.BotRoutines;
         const botSafety = yield* BotSafety.BotSafety;
+        const botConfigChanges = yield* BotConfigChanges.BotConfigChanges;
         const botSecretRequests = yield* BotSecretRequests.BotSecretRequests;
         const botBundles = yield* BotBundles.BotBundles;
         const botSkills = yield* BotSkills.BotSkills;
@@ -4035,6 +4038,17 @@ const layerWsRpc = (
           [WS_METHODS.botsSetEnabled]: (input) => bots.setEnabled(input),
           [WS_METHODS.botsAnswerOwnerGatewayOffer]: (input) => bots.answerOwnerGatewayOffer(input),
           [WS_METHODS.botsAnswerFullAccessOffer]: (input) => bots.answerFullAccessOffer(input),
+          [WS_METHODS.botsAnswerConfigureTruHubOffer]: (input) =>
+            bots.answerConfigureTruHubOffer(input),
+          // Undo restores only what this client could have saved in Settings itself.
+          [WS_METHODS.botsUndoConfigChange]: (input) =>
+            botConfigChanges.undo(input, (patch) =>
+              Effect.forEach(
+                requiredScopesForServerSettingsPatch(patch),
+                (scope) => authorizeEffect(scope, Effect.void),
+                { discard: true },
+              ),
+            ),
           [WS_METHODS.botsAuditList]: (input) => botSafety.auditList(input),
           [WS_METHODS.botsKillSwitch]: (input) => botSafety.killSwitch(input),
           // This host's app is its owner's, so its secret card answers as the owner.
@@ -5276,6 +5290,7 @@ export const layer = Layer.unwrap(
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const routineImport = yield* RoutineImportService.RoutineImportService;
     const botSafety = yield* BotSafety.BotSafety;
+    const botConfigChanges = yield* BotConfigChanges.BotConfigChanges;
     const botSecretRequests = yield* BotSecretRequests.BotSecretRequests;
     const botBundles = yield* BotBundles.BotBundles;
     // server.ts provides it; tests that serve this layer alone run without an extension.
@@ -5330,6 +5345,7 @@ export const layer = Layer.unwrap(
                   Layer.succeed(TeamRelayThreadInvites.TeamRelayThreadInvites, teamRelayInvites),
                   Layer.succeed(RoutineImportService.RoutineImportService, routineImport),
                   Layer.succeed(BotSafety.BotSafety, botSafety),
+                  Layer.succeed(BotConfigChanges.BotConfigChanges, botConfigChanges),
                   Layer.succeed(BotSecretRequests.BotSecretRequests, botSecretRequests),
                   Layer.succeed(BotBundles.BotBundles, botBundles),
                   Layer.succeed(ServerExtensionHost.ServerExtensionHost, extensionHost),

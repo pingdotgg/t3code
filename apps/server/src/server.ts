@@ -93,6 +93,7 @@ import * as TeamRelayHttp from "./teamRelay/http.ts";
 import * as TeamRelayBots from "./teamRelay/TeamRelayBots.ts";
 import * as SlackBots from "./slack/SlackBots.ts";
 import * as BotSafety from "./bots/BotSafety.ts";
+import * as BotConfigChanges from "./bots/BotConfigChanges.ts";
 import * as BotSecretRequests from "./bots/BotSecretRequests.ts";
 import * as BotSecretUse from "./bots/BotSecretUse.ts";
 import * as BotBundles from "./bots/BotBundles.ts";
@@ -1157,6 +1158,10 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(
     Layer.mergeAll(
       BotSafety.layer,
+      // Its change notices go into the bot's thread, as sign-in notices do.
+      BotConfigChanges.layer.pipe(
+        Layer.provide(Layer.mergeAll(RuntimeLayer.layerEventSink, IdAllocator.layer)),
+      ),
       BotSecretRequests.layer,
       // bot_secrets lists them; the same instance as turn start's, by layer memoization.
       BotSecretUse.layer,

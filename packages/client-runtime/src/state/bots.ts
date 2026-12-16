@@ -175,6 +175,22 @@ export function createBotsEnvironmentAtoms<R, E>(
       concurrency: serialPerEnvironment,
       onSettled: ({ environmentId }, registry) => refreshList(environmentId, registry),
     }),
+    /** The owner's one-time answer to a bot's `configureTruHubOffer`. */
+    answerConfigureTruHubOffer: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:answer-configure-truhub-offer",
+      tag: WS_METHODS.botsAnswerConfigureTruHubOffer,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: ({ environmentId }, registry) => refreshList(environmentId, registry),
+    }),
+    /** Puts back what one of a bot's TruHub changes replaced. */
+    undoConfigChange: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:undo-config-change",
+      tag: WS_METHODS.botsUndoConfigChange,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: ({ environmentId }, registry) => refreshList(environmentId, registry),
+    }),
     /** The owner's one-time answer to a bot's `fullAccessOffer`. */
     answerFullAccessOffer: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:answer-full-access-offer",

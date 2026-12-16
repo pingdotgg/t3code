@@ -29,10 +29,13 @@ import {
   type BotSetEnabledInput,
   type BotAnswerFullAccessOfferInput,
   type BotAnswerOwnerGatewayOfferInput,
+  type BotAnswerConfigureTruHubOfferInput,
   BOT_FULL_ACCESS_GLOB,
   type BotOwnerGateway,
   type BotToolPolicy,
+  DEFAULT_BOT_CONFIGURE_TRUHUB,
   DEFAULT_BOT_OWNER_GATEWAY,
+  LEGACY_BOT_CONFIGURE_TRUHUB,
   LEGACY_BOT_OWNER_GATEWAY,
   type BotUpsertInput,
   type BotWakeResult,
@@ -196,6 +199,10 @@ export class BotService extends Context.Service<
     readonly answerOwnerGatewayOffer: (
       input: BotAnswerOwnerGatewayOfferInput,
     ) => Effect.Effect<BotMutationResult, BotError>;
+    /** The owner lets a bot made before it configure TruHub, or turns the offer down for good. */
+    readonly answerConfigureTruHubOffer: (
+      input: BotAnswerConfigureTruHubOfferInput,
+    ) => Effect.Effect<BotMutationResult, BotError>;
     /** The owner gives a bot made before the full-access default full access, or turns it down. */
     readonly answerFullAccessOffer: (
       input: BotAnswerFullAccessOfferInput,
@@ -314,6 +321,10 @@ const LOCAL_OWNER = "owner";
 /** A Personal bot made before `ownerGateway` existed, whose owner hasn't answered the offer. */
 const offersOwnerGateway = (bot: Bot) =>
   bot.kind === "personal" && bot.toolPolicy.ownerGateway === undefined;
+
+/** A Personal bot made before `configureTruHub` existed, whose owner hasn't answered the offer. */
+const offersConfigureTruHub = (bot: Bot) =>
+  bot.kind === "personal" && bot.toolPolicy.configureTruHub === undefined;
 
 /** A bot made before full access was the default, without it, whose owner hasn't answered. */
 const offersFullAccess = (bot: Bot) =>
@@ -550,6 +561,7 @@ const make = Effect.gen(function* () {
       ...bot,
       ...(offersOwnerGateway(bot) ? { ownerGatewayOffer: true } : {}),
       ...(offersFullAccess(bot) ? { fullAccessOffer: true } : {}),
+      ...(offersConfigureTruHub(bot) ? { configureTruHubOffer: true } : {}),
     };
   });
 
@@ -724,10 +736,19 @@ const make = Effect.gen(function* () {
     const fullAccessOffer =
       input.toolPolicy.fullAccessOffer ??
       (existing === undefined ? ("not-offered" as const) : existing.toolPolicy.fullAccessOffer);
+    // A new Personal bot may configure TruHub for its owner; an older one waits for the offer.
+    const configureTruHub =
+      input.toolPolicy.configureTruHub ??
+      (existing === undefined
+        ? input.kind === "personal"
+          ? DEFAULT_BOT_CONFIGURE_TRUHUB
+          : undefined
+        : existing.toolPolicy.configureTruHub);
     const toolPolicy: BotToolPolicy = {
       ...input.toolPolicy,
       ...(ownerGateway === undefined ? {} : { ownerGateway }),
       ...(fullAccessOffer === undefined ? {} : { fullAccessOffer }),
+      ...(configureTruHub === undefined ? {} : { configureTruHub }),
     };
     const toolPolicyJson = yield* encodeJson(toolPolicy).pipe(
       Effect.mapError((cause) => fail("invalid", "The tool policy is not valid.", id, cause)),
@@ -994,6 +1015,20 @@ const make = Effect.gen(function* () {
       ? DEFAULT_BOT_OWNER_GATEWAY
       : { ...LEGACY_BOT_OWNER_GATEWAY, offerDismissed: true };
     return yield* saveToolPolicy(bot, { ...bot.toolPolicy, ownerGateway });
+  });
+
+  const answerConfigureTruHubOffer: BotService["Service"]["answerConfigureTruHubOffer"] = Effect.fn(
+    "BotService.answerConfigureTruHubOffer",
+  )(function* (input) {
+    yield* requireEnabledInSettings;
+    const bot = yield* getBot(input.id);
+    if (!offersConfigureTruHub(bot)) return { bot };
+    return yield* saveToolPolicy(bot, {
+      ...bot.toolPolicy,
+      configureTruHub: input.accept
+        ? DEFAULT_BOT_CONFIGURE_TRUHUB
+        : { ...LEGACY_BOT_CONFIGURE_TRUHUB, offerDismissed: true },
+    });
   });
 
   const answerFullAccessOffer: BotService["Service"]["answerFullAccessOffer"] = Effect.fn(
@@ -2285,6 +2320,7 @@ const make = Effect.gen(function* () {
     upsert,
     setEnabled,
     answerOwnerGatewayOffer,
+    answerConfigureTruHubOffer,
     answerFullAccessOffer,
     delete: remove,
     wake,

@@ -46,6 +46,7 @@ import { summarizeBotCapabilities } from "./botGuardrails.logic";
 import { BotGatewayAbilities } from "./BotGatewayAbilities";
 import { BotAccessList } from "./BotAccessList";
 import { BotWriteGrants } from "./BotWriteWindows";
+import { BotConfigureTruHub } from "./BotConfigureTruHub";
 import { BotOwnerGateway } from "./BotOwnerGateway";
 import {
   BotApprovalPolicySelect,
@@ -373,6 +374,13 @@ function Abilities({
         set={set}
         canOperate={canOperate}
         gatewayServers={ownerGateway.ownerGatewayServers}
+      />
+      <BotConfigureTruHub
+        environmentId={ownerGateway.environmentId}
+        savedBot={ownerGateway.savedBot}
+        draft={draft}
+        set={set}
+        canOperate={canOperate}
       />
     </Section>
   );

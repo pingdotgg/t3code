@@ -424,6 +424,9 @@ const effectiveToolPolicy = (
   ...(kind === "personal" && stored.ownerGateway !== undefined
     ? { ownerGateway: stored.ownerGateway }
     : {}),
+  ...(kind === "personal" && stored.configureTruHub !== undefined
+    ? { configureTruHub: stored.configureTruHub }
+    : {}),
 });
 
 const managedGatewayOf = (row: BotPolicyRow): BotGatewaySettings | undefined =>

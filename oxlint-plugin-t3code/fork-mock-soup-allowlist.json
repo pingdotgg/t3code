@@ -9,6 +9,8 @@
   "apps/server/src/bots/ForkDefaultBots.test.ts",
   "apps/server/src/bots/routineImport/RoutineImportService.test.ts",
   "apps/server/src/cli/botConnect.test.ts",
+  "apps/server/src/mcp/McpToolAccess.testkit.ts",
+  "apps/server/src/mcp/toolkits/botConfigure/handlers.test.ts",
   "apps/server/src/mcp/toolkits/botFleet/handlers.test.ts",
   "apps/server/src/orchestration-v2/RuntimePolicy.bots.test.ts",
   "apps/server/src/routineTriggers/BotMailbox.test.ts",

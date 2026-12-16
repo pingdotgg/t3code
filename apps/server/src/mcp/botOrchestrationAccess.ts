@@ -375,7 +375,7 @@ type BotPersonalOwnerAccess =
  * Verifies that a bot caller is an enabled, top-level personal bot running an active turn
  * requested directly by its owner (never a guest, sibling bot, team bot, or helper subagent).
  */
-const resolveBotPersonalOwnerAccess = Effect.fnUntraced(function* (
+export const resolveBotPersonalOwnerAccess = Effect.fnUntraced(function* (
   scope: McpInvocationScope,
 ): Effect.fn.Return<BotPersonalOwnerAccess> {
   const caller = scope.thread;
