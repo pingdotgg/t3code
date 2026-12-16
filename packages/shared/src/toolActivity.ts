@@ -1,13 +1,22 @@
 import type { OrchestrationV2Notification, ToolLifecycleItemType } from "@t3tools/contracts";
 
+// The single-command summary written by backgroundWorkNotification, including optional exit code.
+export function commandNotificationLabel(
+  notification: Pick<OrchestrationV2Notification, "source" | "summary">,
+) {
+  if (notification.source.kind !== "command") return undefined;
+  const match =
+    /^(Command "(.+))(" (?:finished|failed|was stopped|updated)(?: \(exit -?\d+\))?)$/u.exec(
+      notification.summary,
+    );
+  return match ? { label: match[1]!, command: match[2]!, suffix: match[3]! } : undefined;
+}
+
 export function truncatedCommandNotificationPrefix(
   notification: Pick<OrchestrationV2Notification, "source" | "summary">,
 ): string | undefined {
-  if (notification.source.kind !== "command") return undefined;
-  // Match the single-command summary written by backgroundWorkNotification.
-  return /^Command "(.+)…" (?:finished|failed|was stopped|updated)(?: \(exit -?\d+\))?$/u.exec(
-    notification.summary,
-  )?.[1];
+  const command = commandNotificationLabel(notification)?.command;
+  return command?.endsWith("…") && command.length > 1 ? command.slice(0, -1) : undefined;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
