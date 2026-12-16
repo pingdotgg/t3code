@@ -1,5 +1,7 @@
 import {
+  ProjectId,
   resolveEnvironmentMachineKind,
+  resolveReportedProviderEnabled,
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ServerConfig,
@@ -9,26 +11,59 @@ import { Atom } from "effect/reactivity";
 
 import { acpRegistryAgentIdFromConfig } from "./providerInstanceDisplay.ts";
 
+/**
+ * `enabled` is the server's snapshot, which keeps an instance running while any project uses it.
+ * `machineEnabled` follows machine settings, and `enabledByProjectId` holds the projects that
+ * enable or disable the instance for themselves: together they say what a project's picker offers.
+ */
 export type ThreadListProvider = Pick<
   ServerProvider,
   "instanceId" | "driver" | "enabled" | "displayName" | "accentColor" | "iconUrl"
-> & { readonly acpRegistryAgentId?: string | undefined };
+> & {
+  readonly acpRegistryAgentId?: string | undefined;
+  readonly machineEnabled?: boolean | undefined;
+  readonly enabledByProjectId?: Readonly<Record<string, boolean>> | undefined;
+};
 
 function threadListProviders(config: ServerConfig): ReadonlyArray<ThreadListProvider> {
-  return config.providers.map(
-    ({ instanceId, driver, enabled, displayName, accentColor, iconUrl }) => ({
+  const { settings } = config;
+  return config.providers.map((provider) => {
+    const { instanceId, driver } = provider;
+    let enabledByProjectId: Record<string, boolean> | undefined;
+    for (const [projectId, overrides] of Object.entries(settings.projectSettingsOverrides)) {
+      if (overrides.providerInstances?.[instanceId]?.enabled === undefined) continue;
+      enabledByProjectId ??= {};
+      enabledByProjectId[projectId] = resolveReportedProviderEnabled(
+        settings,
+        ProjectId.make(projectId),
+        provider,
+      );
+    }
+    return {
       instanceId,
       driver,
-      enabled,
-      displayName,
-      accentColor,
-      iconUrl,
+      enabled: provider.enabled,
+      displayName: provider.displayName,
+      accentColor: provider.accentColor,
+      iconUrl: provider.iconUrl,
       acpRegistryAgentId:
         driver === "acpRegistry"
-          ? acpRegistryAgentIdFromConfig(config.settings.providerInstances[instanceId]?.config)
+          ? acpRegistryAgentIdFromConfig(settings.providerInstances[instanceId]?.config)
           : undefined,
-    }),
-  );
+      machineEnabled: resolveReportedProviderEnabled(settings, null, provider),
+      enabledByProjectId,
+    };
+  });
+}
+
+function sameEnabledByProjectId(
+  left: ThreadListProvider["enabledByProjectId"],
+  right: ThreadListProvider["enabledByProjectId"],
+) {
+  if (left === right) return true;
+  if (left === undefined || right === undefined) return false;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
 }
 
 interface ListEnvironment {
@@ -55,7 +90,9 @@ function sameProviders(
         provider.displayName === other.displayName &&
         provider.accentColor === other.accentColor &&
         provider.iconUrl === other.iconUrl &&
-        provider.acpRegistryAgentId === other.acpRegistryAgentId
+        provider.acpRegistryAgentId === other.acpRegistryAgentId &&
+        provider.machineEnabled === other.machineEnabled &&
+        sameEnabledByProjectId(provider.enabledByProjectId, other.enabledByProjectId)
       );
     })
   );

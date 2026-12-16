@@ -3,7 +3,9 @@ import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
+import type { EnvironmentThreadShell } from "./models.ts";
 import { createThreadListEnvironmentsAtom } from "./threadListEnvironments.ts";
+import { createThreadRowProviderInstanceResolver } from "./threadProviderInstance.ts";
 
 function makeConfig(
   options: {
@@ -19,6 +21,11 @@ function makeConfig(
     readonly machine?: "laptop" | "desktop" | "server";
     readonly threadAutoSettleOptOut?: boolean;
     readonly snoozePresets?: ReadonlyArray<SnoozePresetSetting> | undefined;
+    readonly providerInstances?: Record<string, { readonly driver: string; enabled: boolean }>;
+    readonly projectSettingsOverrides?: Record<
+      string,
+      { readonly providerInstances: Record<string, { readonly enabled: boolean }> }
+    >;
   } = {},
 ): ServerConfig {
   return {
@@ -32,8 +39,11 @@ function makeConfig(
           : { threadAutoSettleOptOut: options.threadAutoSettleOptOut },
       platform: { machine: options.machine ?? "laptop" },
     },
-    settings:
-      options.snoozePresets === undefined ? {} : { snoozePresets: [...options.snoozePresets] },
+    settings: {
+      providerInstances: options.providerInstances ?? {},
+      projectSettingsOverrides: options.projectSettingsOverrides ?? {},
+      ...(options.snoozePresets === undefined ? {} : { snoozePresets: [...options.snoozePresets] }),
+    },
   } as unknown as ServerConfig;
 }
 
@@ -352,6 +362,56 @@ describe("createThreadListEnvironmentsAtom", () => {
       expect(afterRemove.providersByEnvironmentId.has(hostA)).toBe(false);
       expect(afterRemove.machineByEnvironmentId.has(hostA)).toBe(false);
       expect(afterRemove.snoozePresetsByEnvironmentId.has(hostA)).toBe(false);
+    } finally {
+      registry.dispose();
+    }
+  });
+
+  it("resolves a row's badge letters from the accounts its project enables", () => {
+    const names = { work: "Claude Work", web: "Claude Web", west: "Client West" };
+    const environmentId = EnvironmentId.make("env");
+    const environmentsAtom = createThreadListEnvironmentsAtom(
+      Atom.make<ReadonlyMap<EnvironmentId, ServerConfig>>(
+        new Map([
+          [
+            environmentId,
+            makeConfig({
+              providers: Object.entries(names).map(([instanceId, displayName]) => ({
+                instanceId,
+                driver: "claudeAgent",
+                displayName,
+              })),
+              providerInstances: Object.fromEntries(
+                Object.keys(names).map((id) => [id, { driver: "claudeAgent", enabled: true }]),
+              ),
+              projectSettingsOverrides: {
+                "project-a": { providerInstances: { west: { enabled: false } } },
+              },
+            }),
+          ],
+        ]),
+      ),
+      Atom.make<ReadonlyArray<EnvironmentId>>([environmentId]),
+    );
+    const registry = AtomRegistry.make();
+    registry.mount(environmentsAtom);
+    try {
+      const resolve = createThreadRowProviderInstanceResolver(
+        registry.get(environmentsAtom).providersByEnvironmentId,
+      );
+      const badges = (projectId: string) =>
+        ["work", "web"].map(
+          (instanceId) =>
+            resolve({
+              environmentId,
+              projectId,
+              runtime: null,
+              modelSelection: { instanceId, model: "" },
+            } as unknown as EnvironmentThreadShell)?.badgeText,
+        );
+
+      expect(badges("project-a")).toEqual(["WO", "WE"]);
+      expect(badges("project-b")).toEqual(["CW", "CW"]);
     } finally {
       registry.dispose();
     }

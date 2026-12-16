@@ -418,6 +418,11 @@ function computeModelOptions(
     enabled: provider.enabled,
     acpRegistryAgentId: registryAgentId(provider.instanceId),
   }));
+  // Letters follow what this project's picker offers; whether a badge shows stays as it was.
+  const initialsEntries = badgeEntries.map((entry, index) => ({
+    ...entry,
+    enabled: isProviderEnabledForProject(config, config?.providers[index], projectId),
+  }));
   const providerBadgeFor = (instanceId: ModelSelection["instanceId"]) => {
     const snapshot = config?.providers.find((provider) => provider.instanceId === instanceId);
     const instance = config?.settings?.providerInstances[instanceId];
@@ -441,7 +446,10 @@ function computeModelOptions(
       displayName: entry.displayName,
       ...(accentColor ? { accentColor } : {}),
       showBadge: shouldShowInstanceBadge({ ...entry, accentColor }, badgeEntries),
-      initials: resolveProviderInstanceInitials(entry, badgeEntries),
+      initials: resolveProviderInstanceInitials(
+        initialsEntries.find((candidate) => candidate.instanceId === instanceId) ?? entry,
+        initialsEntries,
+      ),
     };
   };
 

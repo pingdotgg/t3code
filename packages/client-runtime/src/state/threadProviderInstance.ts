@@ -37,16 +37,20 @@ export function resolveThreadProviderInstance(
     displayName: resolveProviderInstanceDisplayName(snapshot),
     accentColor: normalizeProviderAccentColor(snapshot.accentColor),
   };
+  // Letters come from what the thread's project picker offers, as its badges do.
   const withIdentity = (provider: ThreadListProvider) => ({
     instanceId: provider.instanceId,
     driverKind: provider.driver,
     displayName: resolveProviderInstanceDisplayName(provider),
-    enabled: provider.enabled,
+    enabled:
+      provider.enabledByProjectId?.[thread.projectId] ??
+      provider.machineEnabled ??
+      provider.enabled,
     acpRegistryAgentId: provider.acpRegistryAgentId,
   });
   const own = withIdentity(snapshot);
   const siblings = providers.map(withIdentity);
-  // Whether a row shows a badge stays per driver; only its letters follow the agent's logo.
+  // Whether a row shows a badge stays per driver and server snapshot; only its letters differ.
   const showBadge = shouldShowInstanceBadge(
     { ...entry, enabled: snapshot.enabled },
     providers.map((provider) => ({ driverKind: provider.driver, enabled: provider.enabled })),
@@ -65,7 +69,7 @@ export function createThreadRowProviderInstanceResolver(
   const cache = new Map<string, ThreadRowProviderInstance | null>();
   return (thread) => {
     const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
-    const cacheKey = `${thread.environmentId}|${instanceId ?? ""}`;
+    const cacheKey = `${thread.environmentId}|${thread.projectId}|${instanceId ?? ""}`;
     const cached = cache.get(cacheKey);
     if (cached !== undefined) return cached;
     const resolved = resolveThreadProviderInstance(
