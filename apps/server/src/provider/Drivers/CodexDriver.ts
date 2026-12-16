@@ -37,9 +37,9 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
   codexViewedIdlePolicy,
-  createCodexAdapterV2,
-  type CodexAdapterV2DriverEnv,
-} from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+  createCodexAdapter,
+  type CodexAdapterDriverEnv,
+} from "../../orchestration-v2/Adapters/CodexAdapter.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
@@ -158,7 +158,7 @@ function withCodexNativeLatestVersion(
 }
 
 export type CodexDriverEnv =
-  | CodexAdapterV2DriverEnv
+  | CodexAdapterDriverEnv
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
   | ResetCreditCoordinator.ResetCreditCoordinator
@@ -400,7 +400,7 @@ export const CodexDriver: ProviderDriver<
             Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),
           );
 
-    const orchestrationAdapter = yield* createCodexAdapterV2(
+    const orchestrationAdapter = yield* createCodexAdapter(
       {
         instanceId,
         displayName,

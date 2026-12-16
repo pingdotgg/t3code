@@ -10,10 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { emptyProjection, threadShellFromProjection } from "../orchestration-v2/ProjectionStore.ts";
-import {
-  workspaceFixture,
-  workspaceThreadFixture,
-} from "../orchestration-v2/testkit/workspaceFixtures.ts";
+import { workspaceFixture, workspaceThreadFixture } from "../../testkit/workspaceFixtures.ts";
 import * as WorkspaceRepositoryResolver from "./WorkspaceRepositoryResolver.ts";
 import * as WorkspaceAccess from "./WorkspaceAccess.ts";
 

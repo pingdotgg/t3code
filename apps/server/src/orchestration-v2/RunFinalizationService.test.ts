@@ -51,7 +51,7 @@ import * as RunFinalization from "./RunFinalizationService.ts";
 import * as RuntimeRequests from "./RuntimeRequestService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ThreadTitles from "./ThreadTitleRegenerationService.ts";
-import { workspaceFixture } from "./testkit/workspaceFixtures.ts";
+import { workspaceFixture } from "../../testkit/workspaceFixtures.ts";
 
 const threadId = ThreadId.make("thread:finalization");
 const runId = RunId.make("run:finalization");

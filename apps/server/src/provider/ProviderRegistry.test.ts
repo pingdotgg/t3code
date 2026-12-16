@@ -61,7 +61,7 @@ import {
   type ClaudeCapabilitiesProbe,
 } from "./ClaudeProvider.ts";
 import { BUNDLED_CLAUDE_MODEL_CATALOG } from "./ClaudeModelCatalog.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import * as ModelManifest from "./ModelManifest.ts";
@@ -4587,7 +4587,7 @@ it.layer(
         Effect.gen(function* () {
           const snapshot = yield* Ref.make<ServerProvider>(codexUpdateSnapshot("current"));
           const runtimeServices = yield* buildRegistryOverSnapshot(snapshot, {
-            ...CodexProviderCapabilitiesV2,
+            ...CodexProviderCapabilities,
             workspace: { multipleRoots, readOnlyRoots: false },
           });
           yield* Effect.gen(function* () {

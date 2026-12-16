@@ -90,10 +90,7 @@ import * as GitManager from "./GitManager.ts";
 import * as WorkspaceAccess from "../workspace/WorkspaceAccess.ts";
 import * as WorkspaceRepositoryResolver from "../workspace/WorkspaceRepositoryResolver.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import {
-  workspaceFixture,
-  workspaceThreadFixture,
-} from "../orchestration-v2/testkit/workspaceFixtures.ts";
+import { workspaceFixture, workspaceThreadFixture } from "../../testkit/workspaceFixtures.ts";
 
 function makeRoutineSpanRecorder() {
   const ended: Array<Tracer.NativeSpan> = [];

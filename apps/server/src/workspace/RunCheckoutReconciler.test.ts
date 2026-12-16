@@ -22,10 +22,7 @@ import {
   ProjectionStoreV2,
   threadShellFromProjection,
 } from "../orchestration-v2/ProjectionStore.ts";
-import {
-  workspaceFixture,
-  workspaceThreadFixture,
-} from "../orchestration-v2/testkit/workspaceFixtures.ts";
+import { workspaceFixture, workspaceThreadFixture } from "../../testkit/workspaceFixtures.ts";
 import * as RunCheckoutReconciler from "./RunCheckoutReconciler.ts";
 import { WorkspaceCheckout } from "./WorkspaceCheckout.ts";
 import {

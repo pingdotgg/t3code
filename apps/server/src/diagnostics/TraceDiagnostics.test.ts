@@ -204,7 +204,7 @@ describe("TraceDiagnostics", () => {
     Effect.sync(() => {
       const longLived: ReadonlyArray<Parameters<typeof record>[0]> = [
         {
-          name: "AcpAdapterV2.watchPromptInactivity",
+          name: "AcpAdapter.watchPromptInactivity",
           traceId: "trace-wait",
           spanId: "span-wait",
           startMs: 1_000,
@@ -254,7 +254,7 @@ describe("TraceDiagnostics", () => {
           durationMs: 288_400,
         },
         {
-          name: "AcpAdapterV2.requestUserInputWithAdmission",
+          name: "AcpAdapter.requestUserInputWithAdmission",
           traceId: "trace-elicitation",
           spanId: "span-elicitation-child",
           parentSpanId: "span-elicitation",
@@ -262,7 +262,7 @@ describe("TraceDiagnostics", () => {
           durationMs: 288_390,
         },
         {
-          name: "ClaudeAdapterV2.prompt",
+          name: "ClaudeAdapter.prompt",
           traceId: "trace-adapter",
           spanId: "span-adapter",
           startMs: 7_000,
@@ -467,7 +467,7 @@ describe("TraceDiagnostics", () => {
         }),
         // Independent slow siblings under an excluded lifecycle span both stay visible.
         record({
-          name: "AntigravityAdapterV2.prompt",
+          name: "AntigravityAdapter.prompt",
           traceId: "trace-turn",
           spanId: "span-turn",
           startMs: 20_000,

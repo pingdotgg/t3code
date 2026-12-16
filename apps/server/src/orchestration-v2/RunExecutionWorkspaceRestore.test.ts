@@ -50,7 +50,7 @@ import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as WorkspaceRepositoryResolver from "../workspace/WorkspaceRepositoryResolver.ts";
 import { withCheckpointRestoreReservation } from "../workspace/workspaceLease.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -280,7 +280,7 @@ const startStartupWithExtraRoot = Effect.fn("startStartupWithExtraRoot")(functio
     completedAt: null,
   };
 
-  const session: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+  const session: ProviderAdapter.ProviderAdapterSessionRuntime = {
     instanceId,
     driver,
     providerSessionId,
@@ -291,7 +291,7 @@ const startStartupWithExtraRoot = Effect.fn("startStartupWithExtraRoot")(functio
       status: "ready",
       cwd: input.root,
       model: modelSelection.model,
-      capabilities: CodexProviderCapabilitiesV2,
+      capabilities: CodexProviderCapabilities,
       createdAt: now,
       updatedAt: now,
       lastError: null,
