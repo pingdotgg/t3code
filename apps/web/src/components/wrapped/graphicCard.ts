@@ -318,22 +318,25 @@ function tileModel(k: Kit, R: Rect, model: WrappedStoryModel) {
   block(k, R, light ? "#FFFFFF" : PAPER, light ? ink(0.1) : undefined);
 
   const heroName = top?.name ?? "--";
-  const heroS = fit(heroName, port ? 88 : 94, 700, false, -0.055, iw);
+  const heroS = fit(heroName, port ? 98 : 108, 700, false, -0.055, iw);
   const topInk = top ? graphicModelInk(top.provider, 0)[1] : TERRACOTTA;
-  const heroY = y + z.heroBase;
-  o.push(
-    text(x + z.pad - heroS * 0.04, heroY, heroName, heroS, 700, topInk, {
-      track: -0.055,
-    }),
-  );
-
   const sh = port ? 20 : 18;
   const sy = y + h - z.pad - sh;
   const shareLabel = top
     ? `${top.pct}% of ${model.modelUsesTokens ? "tokens" : "prompts"}`
     : "No model data";
-  const shareS = fit(shareLabel, z.title, 600, false, -0.024, iw);
-  const shareY = Math.round((heroY + sy) / 2 + shareS * 0.24);
+  const shareS = fit(shareLabel, port ? 34 : 30, 600, false, -0.024, iw);
+  const availH = sy - y;
+  const heroCap = Math.round(heroS * 0.72);
+  const shareCap = Math.round(shareS * 0.74);
+  const gap = port ? 22 : 18;
+  const heroY = y + Math.round((availH - (heroCap + gap + shareCap)) / 2) + heroCap;
+  const shareY = heroY + gap + shareCap;
+  o.push(
+    text(x + z.pad - heroS * 0.04, heroY, heroName, heroS, 700, topInk, {
+      track: -0.055,
+    }),
+  );
   o.push(
     text(x + z.pad, shareY, shareLabel, shareS, 600, PAPER_INK, {
       track: -0.024,
@@ -420,24 +423,32 @@ function tileTime(k: Kit, R: Rect, model: WrappedStoryModel) {
   const stops = Math.max(0, model.interruptedRuns);
 
   block(k, R, OBSIDIAN, light ? undefined : white(0.08));
-  const heroS = fit(heroInfo.text, z.hero, 700, false, -0.06, iw);
-  const heroY = y + z.heroBase;
-  const titleY = y + h - z.titleUp;
-  const detailY = y + h - z.detailUp;
+  const heroS = fit(heroInfo.text, port ? 132 : 148, 700, false, -0.06, iw);
+  const detail =
+    stops > 0
+      ? `${solo.durationStr} solo · ${stops.toLocaleString("en-US")}×`
+      : `${solo.durationStr} longest solo`;
+  const detailS = fit(
+    detail,
+    port ? 32 : 28,
+    600,
+    false,
+    -0.015,
+    stops > 0 ? iw - (port ? 36 : 32) : iw,
+  );
+  const heroCap = Math.round(heroS * 0.72);
+  const detailCap = Math.round(detailS * 0.74);
+  const gap = port ? 28 : 26;
+  const heroY = y + Math.round((h - (heroCap + gap + detailCap)) / 2) + heroCap;
+  const detailY = heroY + gap + detailCap;
   o.push(
     text(x + z.pad - heroS * 0.03, heroY, heroInfo.text, heroS, 700, "#FFFFFF", {
       track: -0.06,
     }),
   );
-  o.push(text(x + z.pad, titleY, "Agent time", z.title, 600, "#FFFFFF", { track: -0.024 }));
-  const detail =
-    stops > 0
-      ? `${solo.durationStr} solo · ${stops.toLocaleString("en-US")}×`
-      : `${solo.durationStr} longest solo`;
-  const detailS = fit(detail, z.detail, 600, false, -0.01, stops > 0 ? iw - z.detail * 1.15 : iw);
-  o.push(text(x + z.pad, detailY, detail, detailS, 600, white(0.72), { track: -0.01 }));
+  o.push(text(x + z.pad, detailY, detail, detailS, 600, white(0.82), { track: -0.015 }));
   if (stops > 0) {
-    const dw = measure(detail, detailS, 600, false, -0.01);
+    const dw = measure(detail, detailS, 600, false, -0.015);
     const sq = Math.round(detailS * 0.76);
     o.push({
       k: "rect",
@@ -466,25 +477,14 @@ function tileRhythm(k: Kit, R: Rect, model: WrappedStoryModel) {
   block(k, R, GOLDEN, light ? espresso(0.1) : undefined);
 
   const leftColW = bx - x - pad - 34;
-  const eyeS = port ? 18 : 14;
-  const heroS = fit(timing.full, port ? 84 : 96, 700, false, -0.055, leftColW);
+  const heroS = fit(timing.full, port ? 92 : 108, 700, false, -0.055, leftColW);
   const fullSub = `${medianStr} · ${peakStr} peak`;
-  const subS = fit(fullSub, port ? 31 : 28, 600, false, -0.024, leftColW);
-  const eyeCap = Math.round(eyeS * 0.76);
+  const subS = fit(fullSub, port ? 34 : 33, 600, false, -0.024, leftColW);
   const heroCap = Math.round(heroS * 0.72);
   const subCap = Math.round(subS * 0.74);
-  const gap1 = port ? 18 : 16;
-  const gap2 = port ? 22 : 20;
-  const stackH = eyeCap + gap1 + heroCap + gap2 + subCap;
-  const eyeY = y + Math.round((h - stackH) / 2) + eyeCap;
-  const heroY = eyeY + gap1 + heroCap;
-  const subY = heroY + gap2 + subCap;
-  o.push(
-    text(x + pad, eyeY, "CODING RHYTHM", eyeS, 600, espresso(0.55), {
-      mono: true,
-      track: 0.14,
-    }),
-  );
+  const gap = port ? 26 : 24;
+  const heroY = y + Math.round((h - (heroCap + gap + subCap)) / 2) + heroCap;
+  const subY = heroY + gap + subCap;
   o.push(
     text(x + pad - heroS * 0.04, heroY, timing.full, heroS, 700, ESPRESSO, {
       track: -0.055,
@@ -540,8 +540,8 @@ function tileTotals(k: Kit, R: Rect, model: WrappedStoryModel) {
 
   const promptsStr = model.prompts.toLocaleString("en-US");
   const threadsStr = model.threads.toLocaleString("en-US");
-  const baseNs = port ? 82 : 92;
-  const baseLs = port ? 30 : 28;
+  const baseNs = port ? 88 : 104;
+  const baseLs = port ? 32 : 32;
   const maxPairW = port ? w * 0.46 - pad - 12 : w - pad * 2;
   const pairWidth = (val: string, unit: string, ns: number, ls: number) =>
     measure(val, ns, 700, false, -0.055) + ns * 0.14 + measure(unit, ls, 600, false, -0.02);
