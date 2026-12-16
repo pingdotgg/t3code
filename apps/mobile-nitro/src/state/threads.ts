@@ -10,6 +10,7 @@ import {
   type EnvironmentProject,
 } from "@t3tools/client-runtime/state/shell";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
+import { unseenTurnDispatchMode } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
@@ -358,6 +359,10 @@ const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
   "waiting",
 ]);
 
+// The sequence of the last send the server accepted, per thread. Until the thread reaches it, that
+// message's turn may be starting or running though the projection still reads idle.
+const acceptedSendSequences = new Map<string, number>();
+
 /**
  * Sends `text` into an existing thread with the composer's picks, else the thread's own; a busy
  * thread gets the follow-up setting (queue or steer).
@@ -387,17 +392,29 @@ export function sendMessage(
   const modelSelection =
     pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
   const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
+  const threadKey = scopedThreadKey({
+    environmentId: input.environmentId,
+    threadId: input.threadId,
+  });
+  const acceptedSequence = acceptedSendSequences.get(threadKey);
+  const sentTurnUnseen =
+    !running &&
+    acceptedSequence !== undefined &&
+    appAtomRegistry.get(environmentThreadDetails.sequenceAtom(input)) < acceptedSequence;
+  if (!sentTurnUnseen) acceptedSendSequences.delete(threadKey);
   // Queued, since steering a running turn with a compaction is rejected.
   const dispatchMode = input.compactFirst
     ? ("queue" as const)
     : running && input.followUp !== undefined
       ? input.followUp
-      : resolveComposerDispatchMode({
-          running,
-          alternateModifier: false,
-          activeTurnDefault: readPreferences().followUpBehavior,
-          ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
-        });
+      : sentTurnUnseen
+        ? unseenTurnDispatchMode(thread.projection, readPreferences().followUpBehavior)
+        : resolveComposerDispatchMode({
+            running,
+            alternateModifier: false,
+            activeTurnDefault: readPreferences().followUpBehavior,
+            ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
+          });
   const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
   const compaction = input.compactFirst
@@ -446,6 +463,9 @@ export function sendMessage(
       ? send()
       : compaction.then((result) => (result._tag === "Success" ? send() : result))
   ).then((result) => {
+    // Older servers report no sequence; their sends keep the automatic action.
+    const sequence = result._tag === "Success" ? result.value.sequence : undefined;
+    if (sequence !== undefined && sequence > 0) acceptedSendSequences.set(threadKey, sequence);
     if (result._tag === "Success" && pick !== undefined) {
       updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
         current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },

@@ -10,6 +10,7 @@ import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
   runStopRequested,
   threadSteersDuringCompaction,
+  unseenTurnDispatchMode,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import {
@@ -936,18 +937,20 @@ export function useThreadComposerState(input: {
     const setupRunning = [selectedThreadActivityRun?.status, selectedThreadRuntime?.status].some(
       (status) => status === "preparing" || status === "starting",
     );
-    // The server accepted an earlier message this thread has not shown yet, so its turn may be
-    // starting or running. "auto" lets the server steer that turn when the provider can.
-    const awaitsAcknowledgedTurn = !activeThreadBusy && pendingAcknowledgments.length > 0;
+    // An earlier message is being sent, or the server accepted it and this thread has not shown
+    // it yet, so its turn may be starting or running. A draft stored offline is neither.
+    const unseenTurnMode =
+      !activeThreadBusy &&
+      (dispatchingQueuedMessageId !== null || pendingAcknowledgments.length > 0)
+        ? unseenTurnDispatchMode(selectedThreadProjection?.projection, activeTurnDefault)
+        : "auto";
     const followUpDispatchMode = setupRunning
       ? "queue"
       : followUpAction !== "auto"
         ? followUpAction
-        : awaitsAcknowledgedTurn
-          ? activeTurnDefault === "queue"
-            ? "queue"
-            : "auto"
-          : null;
+        : unseenTurnMode === "auto"
+          ? null
+          : unseenTurnMode;
 
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = beforeDispatch === undefined && isFreshSessionPending(threadKey);

@@ -135,6 +135,7 @@ import {
 import {
   getUserQueuedThreadRuns,
   threadCanSteer,
+  unseenTurnDispatchMode,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
@@ -1688,10 +1689,12 @@ export default function ChatView(props: ChatViewProps) {
   const phase = derivePhase(activeRuntime);
   // The server accepts a send before the thread stream shows its run. A follow-up in that gap
   // keeps the Steer or Queue choice, as it does once the run shows as starting.
+  const followUpBehavior = useClientSettings((settings) => settings.followUpBehavior);
   const composerPhase =
     isServerThread &&
     (phase === "ready" || phase === "disconnected") &&
-    optimisticUserMessages.some((message) => message.inputIntent === undefined)
+    optimisticUserMessages.some((message) => message.inputIntent === undefined) &&
+    unseenTurnDispatchMode(serverProjection, followUpBehavior) !== "auto"
       ? "connecting"
       : phase;
   const serverThreadId = serverThread?.id;

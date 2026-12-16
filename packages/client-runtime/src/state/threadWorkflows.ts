@@ -115,6 +115,21 @@ function supportsSteering(turns: OrchestrationV2ProviderCapabilities["turns"]): 
   );
 }
 
+/**
+ * The action for a send made while the server has accepted an earlier message that the thread has
+ * not shown yet. That message's turn may be starting or running, so Queue queues and Steer steers
+ * when the attached session is known to steer. Otherwise the send stays automatic, which the
+ * server queues or steers without failing.
+ */
+export function unseenTurnDispatchMode(
+  projection: Projection | null | undefined,
+  followUp: "queue" | "steer" | undefined,
+): "auto" | "queue" | "steer" {
+  if (followUp === "queue") return "queue";
+  const turns = projection && resolveThreadProviderSession(projection)?.capabilities.turns;
+  return turns && supportsSteering(turns) ? "steer" : "auto";
+}
+
 /** The server rejects a steer into a run that Stop has reached, though the run still reads as running. */
 export function runStopRequested(
   projection: Pick<Projection, "turnItems"> | null | undefined,

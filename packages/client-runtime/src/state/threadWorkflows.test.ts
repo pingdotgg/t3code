@@ -8,6 +8,7 @@ import {
   queuedRunMoves,
   threadCanSteer,
   threadSupportsProviderHandoff,
+  unseenTurnDispatchMode,
 } from "./threadWorkflows.ts";
 
 const capabilities = (input?: {
@@ -64,6 +65,27 @@ describe("thread workflows", () => {
           activeRunId: projection.runs[0]!.id,
         }),
       ).toBe(expected);
+    },
+  );
+
+  it.each([
+    ["Queue is kept whatever the provider", "queue", { steer: true }, "queue"],
+    ["Steer needs a session known to steer", "steer", { steer: true }, "steer"],
+    ["a session that cannot steer stays automatic", "steer", { queued: true }, "auto"],
+    ["a detached session stays automatic", "steer", undefined, "auto"],
+  ] as const)(
+    "[#56600] a send before the thread shows the last one: %s",
+    (_name, followUp, sessionCapabilities, expected) => {
+      const projection = {
+        thread: { id: "thread", activeProviderThreadId: null },
+        runs: [],
+        providerThreads: [],
+        providerSessions:
+          sessionCapabilities === undefined
+            ? []
+            : [{ id: "session", status: "ready", capabilities: capabilities(sessionCapabilities) }],
+      } as unknown as OrchestrationV2ThreadProjection;
+      expect(unseenTurnDispatchMode(projection, followUp)).toBe(expected);
     },
   );
 

@@ -266,8 +266,7 @@ function resolveDeliveryIntent(
     return { type: "restart_active", targetRunId: activeRun.id };
   }
   // A run can be active before its provider turn starts or after it finishes.
-  // Queue automatic input in those gaps so steering cannot reject the message. The
-  // orchestrator lets a person's send to a starting run steer it once the turn runs.
+  // Queue automatic input in those gaps so steering cannot reject the message.
   if (
     activeRun.status === "preparing" ||
     activeRun.status === "starting" ||

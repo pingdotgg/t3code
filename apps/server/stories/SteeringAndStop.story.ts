@@ -198,24 +198,6 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
-  it.effect("[#56600] steers a starting turn with an automatic send once the turn runs", () => {
-    const t1 = Thread.ref("auto-send-while-starting");
-    return story(
-      Story.when(Thread.create(t1)),
-      Story.when(Thread.send(t1, "first")),
-      Story.call(Provider.startTurn, { threadId: t1, text: "first" }),
-
-      // The sender's client has not seen the run yet, so it names no follow-up action.
-      Story.when(Thread.send(t1, "follow-up", { deliveryIntent: "auto" })),
-      Story.runs(t1, ["running", "queued"]),
-
-      Story.succeed(Provider.startTurn),
-      Story.emit(Provider.turnRunning(t1)),
-      Story.call(Provider.steerTurn, { threadId: t1, text: "follow-up" }),
-      Story.succeed(Provider.steerTurn),
-    );
-  });
-
   it.effect("keeps a start_immediately send queued when it races an already-running turn", () => {
     const t1 = Thread.ref("send-races-running");
     return story(

@@ -486,13 +486,13 @@ it("a draft opened with a pull request chip starts with the caret after the chip
   await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
 });
 
-it("[#56600] a follow-up sent before the run appears keeps the steer setting", async () => {
+it("[#56600] a follow-up sent before the run appears keeps the queue setting", async () => {
   const thread = threadWithHistory("early-follow-up", 1);
   // The fake socket acknowledges commands without streaming their events.
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
-    followUpBehavior: "steer",
+    followUpBehavior: "queue",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
@@ -515,7 +515,7 @@ it("[#56600] a follow-up sent before the run appears keeps the steer setting", a
   await userEvent.keyboard("Review the layout{Enter}");
   await vi.waitFor(() => expect(deliveries()).toEqual(["auto"]));
   await userEvent.keyboard("Also check mobile{Enter}");
-  await vi.waitFor(() => expect(deliveries()).toEqual(["auto", "steer"]));
+  await vi.waitFor(() => expect(deliveries()).toEqual(["auto", "queue_after_active"]));
 });
 
 it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
