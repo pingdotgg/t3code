@@ -23,7 +23,7 @@ import {
   type FxModelChoice,
   fxEffortOptionDescriptor,
   fxModelSlug,
-} from "./acpSupport.ts";
+} from "./constants.ts";
 import { fxBackendEnv, normalizeFxBackendStatus, readFxCli, runFxCli, runFxProbe } from "./cli.ts";
 import {
   buildServerProvider,

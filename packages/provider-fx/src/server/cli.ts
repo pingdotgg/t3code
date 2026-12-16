@@ -11,7 +11,7 @@ import {
   resolveProviderProbeTimeoutMs,
   spawnAndCollect,
 } from "@t3tools/provider-core/server/snapshotProbe";
-import { FX_DEFAULT_MODEL_SLUG } from "./acpSupport.ts";
+import { FX_DEFAULT_MODEL_SLUG } from "./constants.ts";
 
 export const fxBackendEnv = (
   environment: NodeJS.ProcessEnv,

@@ -757,6 +757,90 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("denies edits outside the plan directory in plan mode and lifts it after", () =>
+    Effect.gen(function* () {
+      const planPaths = [
+        ...buildPaths,
+        rule("edit", "/home/.opencode/plan/*", "allow"),
+        rule("external_directory", "/home/.opencode/plan/*", "allow"),
+      ];
+      const planRules = [
+        rule("*", "*", "allow"),
+        rule("edit", "*", "deny"),
+        ...planPaths,
+        ...mcpRules,
+      ];
+      const planAgents = {
+        ...agentList,
+        data: [
+          ...agentList.data,
+          {
+            id: "plan",
+            name: "Plan",
+            request: { settings: {}, headers: {}, body: {} },
+            description: "Plan.",
+            mode: "primary",
+            hidden: false,
+            permissions: [
+              rule("*", "*", "allow"),
+              rule("external_directory", "*", "ask"),
+              ...buildPaths,
+              rule("edit", "*", "deny"),
+              ...planPaths.slice(buildPaths.length),
+            ],
+          },
+        ],
+      };
+      const harness = yield* openHarness([
+        ...opening,
+        ...req("agent.list", "<any>", planAgents),
+        ...reqData(
+          "session.create",
+          { location: { directory: WORK }, model: "<any>", permissions: planRules },
+          sessionInfo({ permissions: planRules }),
+        ),
+        ...req("session.switchAgent", { sessionID: SESSION, agent: "plan" }),
+        ...withInstructions([
+          ...promptSeq(),
+          execOk(),
+          ...reqData(
+            "session.get",
+            { sessionID: SESSION },
+            sessionInfo({ permissions: planRules }),
+          ),
+          ...req("session.update", { sessionID: SESSION, permissions: t3Rules }),
+          ...req("session.switchAgent", { sessionID: SESSION, agent: "build" }),
+          ...promptSeq(),
+          execOk(),
+        ]),
+      ]);
+      const planPolicy = {
+        runtimeMode: "full-access" as const,
+        interactionMode: "plan" as const,
+        cwd: WORK,
+      };
+      const thread = yield* harness.ensureThread({
+        threadId,
+        title: TITLE,
+        modelSelection: bigPickle,
+        runtimePolicy: planPolicy,
+      });
+      assert.equal(
+        (yield* thread.turn("plan", { runtimePolicy: planPolicy })).terminal.status,
+        "completed",
+      );
+      yield* harness.session.resumeThread({
+        providerThread: thread.currentProviderThread(),
+        modelSelection: bigPickle,
+        runtimePolicy: policy(),
+      });
+      assert.equal(
+        (yield* thread.turn("build", { runtimePolicy: policy() })).terminal.status,
+        "completed",
+      );
+    }),
+  );
+
   it.effect("omits unlisted catalog variants and preserves first-line prompt indentation", () =>
     Effect.gen(function* () {
       const fragment = '    if ready:\n        print("go")';
@@ -1798,6 +1882,174 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             : [[messageId, "pending"]],
         );
       }),
+  );
+
+  it.effect("keeps a steer accepted when moving a Code Mode script fails", () =>
+    Effect.gen(function* () {
+      const script = toolOk("call-script", "execute", { code: "work()" }, [
+        { type: "text", text: "Done" },
+      ]);
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        ...script.slice(0, 2),
+        ev("session.tool.progress", {
+          ...toolOf(SESSION, "call-script"),
+          metadata: { background: true },
+        }),
+        textEnded(ASSISTANT, "Working"),
+        ...steerSeq(STEER_ID, "follow up"),
+        ...req(
+          "session.background",
+          { sessionID: SESSION },
+          {
+            status: 500,
+            body: { _tag: "UnknownError", message: "Move failed" },
+          },
+        ),
+        ...script.slice(2),
+        delivered(STEER_ID),
+        execOk(),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === "Working",
+      );
+      yield* turn.steer("follow up");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(
+        harness.eventsOf("steer.updated").map((e) => e.status),
+        ["pending", "completed"],
+      );
+    }),
+  );
+
+  it.effect.each(["report", "stop"] as const)(
+    "keeps a background script without a shell alive after its turn until %s",
+    (end) =>
+      Effect.gen(function* () {
+        const jobID = "cm_script";
+        const gate = makeProviderReplayGate(["script-result"]);
+        const offer =
+          yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
+        const { thread, session } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            ...toolOk(
+              "call-script",
+              "execute",
+              { code: "work()" },
+              [{ type: "text", text: "Running" }],
+              { jobID },
+            ),
+            execOk(),
+            ...(end === "stop"
+              ? req("job.cancel", { id: jobID })
+              : [
+                  ev(
+                    "session.inbox.enqueued",
+                    {
+                      sessionID: SESSION,
+                      inboxID: "msg_script",
+                      item: {
+                        type: "synthetic",
+                        delivery: "steer",
+                        payload: {
+                          text: "Script done",
+                          metadata: { source: "codemode", jobID, state: "completed" },
+                        },
+                      },
+                    },
+                    "script-result",
+                  ),
+                  execStart(),
+                  delivered("msg_script"),
+                  textEnded("msg_reply", "All done"),
+                  execOk(),
+                ]),
+          ],
+          { replayGate: gate },
+        ).pipe(offerLayer((request) => Deferred.succeed(offer, request).pipe(Effect.asVoid)));
+        const { turn } = yield* thread.turn("hi");
+        const providerThread = thread.currentProviderThread();
+        yield* session.unloadThread!({ providerThread });
+        assert.isTrue(yield* session.hasPendingBackgroundWorkForThread!(providerThread));
+        assert.deepEqual(
+          providerThread.pendingBackgroundTasks?.map((task) => task.taskId),
+          [jobID],
+        );
+        if (end === "stop") yield* turn.interrupt({ requestRuntimeRestart: true });
+        else {
+          gate.release("script-result");
+          const continuation = yield* startContinuation(thread, yield* Deferred.await(offer));
+          assert.equal((yield* continuation.awaitTerminal()).status, "completed");
+        }
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+      }),
+  );
+
+  it.effect("retains a thread across failed script discovery on resume and reconnect", () =>
+    Effect.gen(function* () {
+      const query = { sessionID: SESSION, kind: "codemode", status: "running" };
+      const unavailable = req("job.list", query, { status: 503, body: {} });
+      const job = { kind: "codemode", sessionID: SESSION, status: "running" };
+      const gate = makeProviderReplayGate(["disconnect"]);
+      const inventory = [
+        ...req("rpc.call", "<any>", { output: null }),
+        ...reqData("job.list", { kind: "shell" }, []),
+      ];
+      const harness = yield* openHarness(
+        [
+          ...opening,
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...openRequests(),
+          ...inventory,
+          ...unavailable,
+          ...unavailable,
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...reqData("job.list", query, [
+            { ...job, id: "cm_done" },
+            { ...job, id: "cm_running" },
+            { ...job, id: "cm_other", sessionID: CHILD },
+          ]),
+          ev("session.inbox.delivered", { sessionID: SESSION, inboxID: "msg_prior" }, "disconnect"),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...inventory,
+          ...activeSeq(),
+          ...unavailable,
+          ...reqData("job.list", query, [{ ...job, id: "cm_running" }]),
+          ...req("job.cancel", { id: "cm_running" }),
+        ],
+        { version: "2.3.1", replayGate: gate },
+      );
+      const { session } = harness;
+      const thread = yield* harness.ensureThread({
+        existingProviderThread: baseProviderThread(yield* DateTime.now),
+      });
+      const unresolved = thread.currentProviderThread();
+      yield* session.unloadThread!({ providerThread: unresolved });
+      assert.isTrue(yield* session.hasPendingBackgroundWorkForThread!(unresolved));
+      const providerThread = yield* session.resumeThread({ providerThread: unresolved });
+      assert.deepEqual(
+        providerThread.pendingBackgroundTasks?.map((t) => t.taskId),
+        ["cm_done", "cm_running"],
+      );
+      yield* session.unloadThread!({ providerThread });
+      assert.isTrue(yield* session.hasPendingBackgroundWork!);
+      gate.release("disconnect");
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (event) =>
+          event.sessionScoped === true &&
+          event.providerThread.pendingBackgroundTasks?.length === 1 &&
+          event.providerThread.pendingBackgroundTasks[0]?.taskId === "cm_running",
+      );
+      yield* session.stopTask!({ providerThread, taskId: "cm_running" });
+      assert.isFalse(yield* session.hasPendingBackgroundWork!);
+    }),
   );
 
   it.effect("keeps a rejected steer unconfirmed through Stop", () =>

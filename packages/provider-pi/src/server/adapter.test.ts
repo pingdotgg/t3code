@@ -2560,6 +2560,23 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "does not report an unread steer as delivered when Pi exits",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const turn = yield* beginTurn(thread, fake);
+      fake.setStreaming(true);
+      const messageId = yield* turn.steer("Queued behind a tool");
+      yield* harness.awaitEventOf("steer.updated", (event) => event.status === "pending");
+      yield* fake.closeStdout;
+      assert.equal((yield* turn.awaitTerminal()).status, "failed");
+      assert.deepInclude(
+        yield* harness.awaitEventOf("steer.updated", (event) => event.status !== "pending"),
+        { messageId, status: "cancelled" },
+      );
+    }),
+  );
+
+  piTest(
     "shows displayable extension custom messages in-turn and late notifications after settlement",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
@@ -3196,10 +3213,19 @@ describe("PiAdapter", () => {
       ].join("\n");
       yield* fs.writeFileString(sessionFile, live);
       const fake = yield* makeFakePi({ initialSessionFile: sessionFile });
+      const footer =
+        "\n\n\x1b[38;2;136;136;136m✻ Turn took 4s (Total time 141h 29m 39s · 147 turns)\x1b[0m";
       const forkFake = yield* makeFakePi({
         onPrompt: (_record, emit) =>
           Effect.forEach(
-            [pi.assistantEnd("  add tests for subtract\n"), pi.settled()],
+            [
+              pi.assistantStart,
+              pi.textDelta("  add tests "),
+              pi.textDelta("for subtract"),
+              pi.textEnd("  add tests for subtract"),
+              pi.assistantEnd(`  add tests for subtract${footer}`),
+              pi.settled(),
+            ],
             (event) => emit(event),
             { discard: true },
           ),

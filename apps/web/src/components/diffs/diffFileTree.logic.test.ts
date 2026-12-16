@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildDiffFileTreeUpdates, diffFileTreeModel } from "./diffFileTree.logic";
+import {
+  buildDiffFileTreeUpdates,
+  collectDirectoryPaths,
+  diffFileTreeModel,
+} from "./diffFileTree.logic";
 
 describe("buildDiffFileTreeUpdates", () => {
   it("adds a new file's directories before the file", () => {
@@ -8,6 +12,16 @@ describe("buildDiffFileTreeUpdates", () => {
       { type: "add", path: "src/" },
       { type: "add", path: "src/lib/" },
       { type: "add", path: "src/lib/a.ts" },
+    ]);
+  });
+});
+
+describe("collectDirectoryPaths", () => {
+  it("lists each parent directory once, in first-seen order", () => {
+    expect(collectDirectoryPaths(["README.md", "src/lib/a.ts", "src/b.ts", "docs/x.md"])).toEqual([
+      "src/",
+      "src/lib/",
+      "docs/",
     ]);
   });
 });
