@@ -4,7 +4,11 @@
 //
 //   {"id":1,"op":"info"}                         -> displays, front app, pointer, permissions, ink
 //   {"id":2,"op":"capture","display":ID,"width":W,"height":H}  -> {"png":"<base64>"}
-//   {"id":3,"op":"act","steps":[...]}             -> {"results":[{"status":"done"|"failed","detail"?}],"stopped"?:"escape"}
+//   {"id":3,"op":"act","steps":[...]}             -> {"results":[{"status":"done"|"failed","detail"?}],"stopped"?:REASON}
+//
+// Lines without an "id" are events. {"event":"stop","reason":"escape"|"button"|"shortcut"} means the
+// user stopped the agent: Escape twice, the pill's Stop button, or Control-Option-Space. A running
+// batch ends at once; the server ends the agent's turn.
 //
 // While a batch runs the helper borrows the real pointer, as OpenAI Skydive does: it hides the
 // cursor, moves the hidden pointer to each target, posts ordinary HID events, and at the end of the
@@ -13,6 +17,7 @@
 
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 import ScreenCaptureKit
 
 // "TRUHUB" in field 42 (kCGEventSourceUserData) marks every event this helper posts.
@@ -188,27 +193,123 @@ final class Pointer {
 let pointer = Pointer()
 
 // The user's own mouse keeps moving the (hidden) pointer during a batch; we track those moves so the
-// hand-back lands where the user put it. Our own events carry the tag and are ignored.
-func installUserMotionTap() {
-  let types: [CGEventType] = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
+// hand-back lands where the user put it. The same tap hears Escape. Our own events carry the tag.
+var userTap: CFMachPort?
+var lastEscape = Date.distantPast
+
+func installUserTap() {
+  let types: [CGEventType] = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .keyDown]
   let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
-  guard
-    let tap = CGEvent.tapCreate(
-      tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
-      eventsOfInterest: mask,
-      callback: { _, _, event, _ in
-        if event.getIntegerValueField(.eventSourceUserData) != eventTag {
+  userTap = CGEvent.tapCreate(
+    tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
+    eventsOfInterest: mask,
+    callback: { _, type, event, _ in
+      if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+        if let userTap { CGEvent.tapEnable(tap: userTap, enable: true) }
+      } else if event.getIntegerValueField(.eventSourceUserData) != eventTag {
+        if type == .keyDown {
+          if event.getIntegerValueField(.keyboardEventKeycode) == Int64(escapeKeyCode),
+            event.getIntegerValueField(.keyboardEventAutorepeat) == 0
+          {
+            if Date().timeIntervalSince(lastEscape) < 0.5 { requestStop("escape") }
+            lastEscape = Date()
+          }
+        } else {
           pointer.addUserDelta(
             dx: event.getDoubleValueField(.mouseEventDeltaX),
             dy: event.getDoubleValueField(.mouseEventDeltaY))
         }
-        return Unmanaged.passUnretained(event)
-      }, userInfo: nil)
-  else { return }
-  let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
+      }
+      return Unmanaged.passUnretained(event)
+    }, userInfo: nil)
+  guard let userTap else { return }
+  let source = CFMachPortCreateRunLoopSource(nil, userTap, 0)
   CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-  CGEvent.tapEnable(tap: tap, enable: true)
+  CGEvent.tapEnable(tap: userTap, enable: true)
 }
+
+// MARK: - Stopping
+
+/// The stop the user asked for, read by the request thread between and during steps.
+final class StopSignal {
+  private let lock = NSLock()
+  private var reason: String?
+  var current: String? { lock.withLock { reason } }
+  func set(_ why: String) { lock.withLock { if reason == nil { reason = why } } }
+  func clear() { lock.withLock { reason = nil } }
+}
+
+let stopSignal = StopSignal()
+
+/// Main thread only. Does nothing unless the agent is at work, so Escape stays Escape otherwise.
+func requestStop(_ why: String) {
+  guard session.active else { return }
+  stopSignal.set(why)
+  reply(["event": "stop", "reason": why])
+  session.finish("Stopped")
+}
+
+/// Control-Option-Space, held only while the agent is at work.
+final class Hotkey {
+  private var ref: EventHotKeyRef?
+  private var installed = false
+
+  func register() {
+    if !installed {
+      var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+      InstallEventHandler(
+        GetApplicationEventTarget(), { _, _, _ in requestStop("shortcut"); return noErr }, 1, &spec, nil, nil)
+      installed = true
+    }
+    guard ref == nil else { return }
+    RegisterEventHotKey(
+      UInt32(kVK_Space), UInt32(controlKey | optionKey), EventHotKeyID(signature: 0x5452_5548, id: 1),
+      GetApplicationEventTarget(), 0, &ref)
+  }
+
+  func unregister() {
+    if let ref { UnregisterEventHotKey(ref) }
+    ref = nil
+  }
+}
+
+/// The agent is at work from its first request until it has been quiet for a while. Main thread only.
+final class Session {
+  private(set) var active = false
+  private var busy = 0
+  private var idle: DispatchWorkItem?
+  private let hotkey = Hotkey()
+  private static let quiet: TimeInterval = 20
+
+  func begin(_ status: String) {
+    idle?.cancel()
+    busy += 1
+    if !active {
+      active = true
+      hotkey.register()
+    }
+    pill.show(status)
+  }
+
+  func say(_ status: String) { if active { pill.set(status) } }
+
+  func end() {
+    busy = max(0, busy - 1)
+    guard active, busy == 0 else { return }
+    let item = DispatchWorkItem { [weak self] in self?.finish("Done") }
+    idle = item
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.quiet, execute: item)
+  }
+
+  func finish(_ word: String) {
+    idle?.cancel()
+    active = false
+    hotkey.unregister()
+    pill.fade(word)
+  }
+}
+
+let session = Session()
 
 // MARK: - Overlay: agent cursor and ink
 
@@ -402,6 +503,153 @@ final class Overlay {
 
 let overlay = Overlay()
 
+// MARK: - Pill: what the agent is doing, and Stop
+
+// TruHub's mark (apps/web/public/truly-free-mark.svg).
+let markSVG = """
+  <svg width="383" height="383" viewBox="0 0 383 383" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" \
+  d="M352.815 66.3309C326.962 102.261 312.935 119.783 276.55 119.783C240.165 119.783 203.684 119.712 167.227 119.712C148.436 96.9709 114.756 93.7633 92.0156 112.554L106.45 130.029C70.0889 130.029 56.0615 147.575 30.209 183.481C70.4719 183.481 110.711 183.505 150.998 183.505L193.87 234.707C213.403 258.764 212.134 294.91 200.931 316.741C239.902 287.083 265.251 236.91 228.459 192.984L220.632 183.649L242.726 183.553C279.111 183.553 293.138 166.031 318.991 130.1C271.284 130.1 223.576 130.076 175.845 130.053L167.203 119.735C167.203 90.2205 191.117 66.307 220.632 66.307C220.632 66.2591 341.756 66.3309 352.815 66.3309Z" \
+  fill="#4D8EFF"/></svg>
+  """
+
+final class PillView: NSView {
+  static let height: CGFloat = 30
+  private static let font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+  private let mark = NSImage(data: Data(markSVG.utf8))
+  var status = ""
+
+  override var isFlipped: Bool { true }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  var preferredWidth: CGFloat {
+    let text = (status as NSString).size(withAttributes: [.font: Self.font]).width
+    return ceil(10 + 16 + 8 + text + 10 + 22 + 4)
+  }
+
+  private var stopRect: NSRect { NSRect(x: bounds.width - 26, y: 4, width: 22, height: 22) }
+
+  override func draw(_ dirtyRect: NSRect) {
+    let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 14.5, yRadius: 14.5)
+    NSColor(srgbRed: 0.08, green: 0.08, blue: 0.1, alpha: 0.92).setFill()
+    shape.fill()
+    NSColor(white: 1, alpha: 0.12).setStroke()
+    shape.lineWidth = 1
+    shape.stroke()
+    mark?.draw(in: NSRect(x: 10, y: 7, width: 16, height: 16))
+    let attributes: [NSAttributedString.Key: Any] = [
+      .font: Self.font, .foregroundColor: NSColor(white: 1, alpha: 0.92),
+    ]
+    let size = (status as NSString).size(withAttributes: attributes)
+    (status as NSString).draw(at: NSPoint(x: 34, y: (bounds.height - size.height) / 2), withAttributes: attributes)
+    NSColor(white: 1, alpha: 0.14).setFill()
+    NSBezierPath(ovalIn: stopRect).fill()
+    NSColor.white.setFill()
+    NSBezierPath(roundedRect: stopRect.insetBy(dx: 7, dy: 7), xRadius: 1.5, yRadius: 1.5).fill()
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    // The agent's own clicks carry the tag; only the user can press Stop.
+    if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == eventTag { return }
+    if stopRect.insetBy(dx: -4, dy: -4).contains(convert(event.locationInWindow, from: nil)) {
+      requestStop("button")
+    }
+  }
+}
+
+final class Pill {
+  private let view = PillView()
+  private lazy var panel: NSPanel = {
+    let panel = overlayPanel(frame: NSRect(x: 0, y: 0, width: 120, height: PillView.height), levelOffset: 3)
+    panel.ignoresMouseEvents = false
+    panel.contentView = view
+    return panel
+  }()
+  private var generation = 0
+  private var top: CGPoint?
+
+  /// Zero when the pill has never been shown; screenshots leave this window out.
+  var windowNumber: Int { panel.isVisible ? panel.windowNumber : 0 }
+
+  func show(_ status: String) {
+    generation += 1
+    top = workingWindowTop()
+    panel.alphaValue = 1
+    set(status)
+    panel.orderFrontRegardless()
+  }
+
+  func set(_ status: String) {
+    view.status = status
+    let width = view.preferredWidth
+    let anchor = top ?? workingWindowTop()
+    let corner = cocoaPoint(CGPoint(x: anchor.x - width / 2, y: anchor.y + PillView.height))
+    panel.setFrame(NSRect(x: corner.x, y: corner.y, width: width, height: PillView.height), display: false)
+    view.frame = NSRect(x: 0, y: 0, width: width, height: PillView.height)
+    view.needsDisplay = true
+  }
+
+  /// Shows a last word, then fades out once.
+  func fade(_ word: String) {
+    guard panel.isVisible else { return }
+    set(word)
+    generation += 1
+    let mine = generation
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [self] in
+      guard generation == mine else { return }
+      NSAnimationContext.runAnimationGroup({ $0.duration = 0.4; panel.animator().alphaValue = 0 }) { [self] in
+        if generation == mine { panel.orderOut(nil) }
+      }
+    }
+  }
+
+  /// The top centre of the front app's window, or of the main display, in global points.
+  private func workingWindowTop() -> CGPoint {
+    let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    let windows =
+      CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+      as? [[String: Any]] ?? []
+    for window in windows
+    where (window[kCGWindowOwnerPID as String] as? pid_t) == pid && (window[kCGWindowLayer as String] as? Int) == 0 {
+      if let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+        let rect = CGRect(dictionaryRepresentation: bounds), rect.width > 200, rect.height > 100
+      {
+        return CGPoint(x: rect.midX, y: max(rect.minY, safeTop(at: CGPoint(x: rect.midX, y: rect.midY))) + 12)
+      }
+    }
+    let main = CGDisplayBounds(CGMainDisplayID())
+    return CGPoint(x: main.midX, y: safeTop(at: CGPoint(x: main.midX, y: main.midY)) + 12)
+  }
+
+  /// The highest y on that point's screen clear of the menu bar and the camera notch.
+  private func safeTop(at p: CGPoint) -> CGFloat {
+    let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
+    let cocoa = NSPoint(x: p.x, y: mainHeight - p.y)
+    guard let screen = NSScreen.screens.first(where: { NSMouseInRect(cocoa, $0.frame, false) }) ?? NSScreen.main
+    else { return p.y }
+    let inset = max(screen.safeAreaInsets.top, screen.frame.maxY - screen.visibleFrame.maxY)
+    return mainHeight - screen.frame.maxY + inset
+  }
+}
+
+let pill = Pill()
+
+/// Two to four words for the pill.
+func status(for step: [String: Any]) -> String {
+  switch step["kind"] as? String ?? "" {
+  case "click": "Clicking"
+  case "move": "Moving"
+  case "drag": "Dragging"
+  case "scroll": "Scrolling"
+  case "type": "Typing"
+  case "press": "Pressing keys"
+  case "open": "Opening \((step["app"] as? String ?? "").prefix(24))"
+  case "wait": "Waiting"
+  case "ink": "Drawing"
+  case "clear": "Clearing ink"
+  default: "Working"
+  }
+}
+
 // MARK: - Input
 
 func post(_ event: CGEvent?) {
@@ -414,12 +662,12 @@ let eventSource = CGEventSource(stateID: .privateState)
 
 struct Stopped: Error {}
 
-func escapeHeld() -> Bool { CGEventSource.keyState(.hidSystemState, key: escapeKeyCode) }
+func stopRequested() -> Bool { stopSignal.current != nil }
 
 func pause(_ seconds: Double) throws {
   let end = Date().addingTimeInterval(seconds)
   while Date() < end {
-    if escapeHeld() { throw Stopped() }
+    if stopRequested() { throw Stopped() }
     pointer.renew()
     Thread.sleep(forTimeInterval: min(0.05, max(0, end.timeIntervalSinceNow)))
   }
@@ -446,7 +694,7 @@ func glide(to target: CGPoint, caption: String?, dragging button: CGMouseButton?
   var done = false
   onMain { overlay.placeCursor(at: start, caption: caption, keepCaption: false) }
   while !done {
-    if escapeHeld() { throw Stopped() }
+    if stopRequested() { throw Stopped() }
     let elapsed = Date().timeIntervalSince(begun)
     let t = duration == 0 ? 1 : min(1, elapsed / duration)
     done = t >= 1
@@ -489,7 +737,7 @@ func scroll(at p: CGPoint?, dx: Int32, dy: Int32) throws {
 
 func type(_ text: String) throws {
   for character in text {
-    if escapeHeld() { throw Stopped() }
+    if stopRequested() { throw Stopped() }
     let units = Array(String(character).utf16)
     for down in [true, false] {
       let event = CGEvent(keyboardEventSource: eventSource, virtualKey: 0, keyDown: down)
@@ -552,12 +800,14 @@ func capture(display id: CGDirectDisplayID, width: Int, height: Int) async throw
   guard let display = content.displays.first(where: { $0.displayID == id }) else {
     throw NSError(domain: "t3", code: 1, userInfo: [NSLocalizedDescriptionKey: "no-such-display"])
   }
+  let pillWindow = onMain { pill.windowNumber }
+  let hidden = content.windows.filter { pillWindow != 0 && $0.windowID == CGWindowID(pillWindow) }
   let configuration = SCStreamConfiguration()
   configuration.width = width
   configuration.height = height
   configuration.showsCursor = false
   let image = try await SCScreenshotManager.captureImage(
-    contentFilter: SCContentFilter(display: display, excludingWindows: []), configuration: configuration)
+    contentFilter: SCContentFilter(display: display, excludingWindows: hidden), configuration: configuration)
   guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
     throw NSError(domain: "t3", code: 2, userInfo: [NSLocalizedDescriptionKey: "png-encoding-failed"])
   }
@@ -611,19 +861,27 @@ func run(step: [String: Any]) throws -> [String: Any] {
 }
 
 func act(_ steps: [[String: Any]]) -> [String: Any] {
+  // A stop ends the batch it lands in; the server refuses the stopped turn's later requests.
+  stopSignal.clear()
   let usesPointer = steps.contains { ["click", "move", "drag", "scroll"].contains($0["kind"] as? String ?? "") }
   if usesPointer { pointer.take() }
   defer { if usesPointer { pointer.release() } }
   var results: [[String: Any]] = []
+  func stopped() -> [String: Any] { ["results": results, "stopped": stopSignal.current ?? "button"] }
   for step in steps {
-    if escapeHeld() { return ["results": results, "stopped": "escape"] }
+    if stopRequested() { return stopped() }
     pointer.renew()
+    DispatchQueue.main.async { session.say(status(for: step)) }
     do {
       let result = try run(step: step)
       results.append(result)
-      if result["status"] as? String != "done" { break }
+      if result["status"] as? String != "done" {
+        let failed = step["kind"] as? String == "open" ? "Couldn't open \((step["app"] as? String ?? "").prefix(24))" : "Couldn't do that"
+        DispatchQueue.main.async { session.say(failed) }
+        break
+      }
     } catch is Stopped {
-      return ["results": results, "stopped": "escape"]
+      return stopped()
     } catch {
       results.append(["status": "failed", "detail": error.localizedDescription])
       break
@@ -642,6 +900,8 @@ func handle(_ line: String) async {
   case "info":
     answer(info())
   case "capture":
+    onMain { session.begin("Looking") }
+    defer { DispatchQueue.main.async { session.end() } }
     do {
       let png = try await capture(
         display: CGDirectDisplayID(request["display"] as? Int ?? 0),
@@ -651,7 +911,10 @@ func handle(_ line: String) async {
       reply(["id": id, "ok": false, "error": error.localizedDescription])
     }
   case "act":
-    answer(act(request["steps"] as? [[String: Any]] ?? []))
+    let steps = request["steps"] as? [[String: Any]] ?? []
+    onMain { session.begin(steps.first.map { status(for: $0) } ?? "Working") }
+    defer { DispatchQueue.main.async { session.end() } }
+    answer(act(steps))
   default:
     reply(["id": id, "ok": false, "error": "unknown-op"])
   }
@@ -663,8 +926,8 @@ func handle(_ line: String) async {
 struct DesktopControlHelper {
   static func main() {
     let app = NSApplication.shared
-    app.setActivationPolicy(.prohibited)
-    installUserMotionTap()
+    app.setActivationPolicy(.accessory)
+    installUserTap()
     NotificationCenter.default.addObserver(
       forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
     ) { _ in overlay.rebuild() }

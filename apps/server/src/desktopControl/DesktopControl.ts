@@ -1,4 +1,5 @@
 import {
+  CommandId,
   DesktopCommandError,
   type DesktopActLineResult,
   type DesktopActResult,
@@ -6,9 +7,12 @@ import {
   DesktopControlUnavailableError,
   type DesktopInk,
   type DesktopObserveResult,
+  type RunId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -17,6 +21,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -27,6 +32,7 @@ import * as Ndjson from "effect/encoding/Ndjson";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as ServerConfig from "../config.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { type DesktopCommand, type Ink, parseCommands, type Point } from "./Commands.ts";
 
@@ -43,6 +49,10 @@ const HelperMark = Schema.Struct({
   height: Schema.optional(Schema.Number),
   text: Schema.optional(Schema.String),
 });
+const StopReason = Schema.Literals(["escape", "button", "shortcut"]);
+export type StopReason = typeof StopReason.Type;
+const HelperEvent = Schema.Struct({ event: Schema.Literal("stop"), reason: StopReason });
+
 const HelperInfo = Schema.Struct({
   displays: Schema.Array(
     Schema.Struct({
@@ -70,7 +80,7 @@ const HelperActOutput = Schema.Struct({
       detail: Schema.optional(Schema.Union([Schema.String, Schema.Number])),
     }),
   ),
-  stopped: Schema.optional(Schema.Literal("escape")),
+  stopped: Schema.optional(StopReason),
 });
 export type HelperActOutput = typeof HelperActOutput.Type;
 
@@ -108,19 +118,67 @@ export class MacHelper extends Context.Service<
     ) => Effect.Effect<HelperActOutput, DesktopControlUnavailableError>;
     /** Ends the helper, which takes its cursor and ink off the screen. */
     readonly stop: Effect.Effect<void>;
+    /** The user stopping the agent from the Mac: Escape twice, the pill's Stop, or the shortcut. */
+    readonly stops: Stream.Stream<StopReason>;
   }
 >()("t3/desktopControl/DesktopControl/MacHelper") {}
+
+/** A thread's turns, as desktop control needs them: which run is current, and ending it. */
+export class Turns extends Context.Service<
+  Turns,
+  {
+    /** The thread's active run, else its latest; null when the thread is gone or unreadable. */
+    readonly current: (threadId: ThreadId) => Effect.Effect<{ readonly run: RunId | null } | null>;
+    readonly interrupt: (threadId: ThreadId, reason: string) => Effect.Effect<void>;
+  }
+>()("t3/desktopControl/DesktopControl/Turns") {}
+
+const makeTurns = Effect.fn("Turns.make")(function* () {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const shellOf = (threadId: ThreadId) =>
+    threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
+  return Turns.of({
+    current: Effect.fn("Turns.current")(function* (threadId) {
+      const shell = yield* shellOf(threadId);
+      return shell === null ? null : { run: shell.activeRunId ?? shell.latestRunId };
+    }),
+    interrupt: Effect.fn("Turns.interrupt")(function* (threadId, reason) {
+      const shell = yield* shellOf(threadId);
+      if (shell === null) return;
+      yield* threads
+        .interruptThread({
+          projectId: shell.projectId,
+          threadId,
+          commandId: CommandId.make(
+            `desktop-control:stop:${threadId}:${yield* Clock.currentTimeMillis}`,
+          ),
+          reason,
+        })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Desktop control could not stop the thread", { threadId, cause }),
+          ),
+        );
+    }),
+  });
+});
+
+/** The thread whose agent is calling, which a stop interrupts. */
+export interface Caller {
+  readonly threadId?: ThreadId | undefined;
+}
 
 export class DesktopControl extends Context.Service<
   DesktopControl,
   {
-    readonly observe: (input: {
-      readonly display?: number | undefined;
-    }) => Effect.Effect<DesktopObserveResult, DesktopControlError>;
-    readonly act: (input: {
-      readonly display?: number | undefined;
-      readonly commands: string;
-    }) => Effect.Effect<DesktopActResult, DesktopControlError>;
+    readonly observe: (
+      input: { readonly display?: number | undefined },
+      caller: Caller,
+    ) => Effect.Effect<DesktopObserveResult, DesktopControlError>;
+    readonly act: (
+      input: { readonly display?: number | undefined; readonly commands: string },
+      caller: Caller,
+    ) => Effect.Effect<DesktopActResult, DesktopControlError>;
   }
 >()("t3/desktopControl/DesktopControl") {}
 
@@ -142,8 +200,15 @@ const DETAILS: Readonly<Record<string, string>> = {
 
 const usesInput = (command: DesktopCommand) => command.kind !== "ink" && command.kind !== "clear";
 
+const STOPPED: Readonly<Record<StopReason, string>> = {
+  escape: "The user pressed Escape twice",
+  button: "The user pressed Stop",
+  shortcut: "The user pressed Control-Option-Space",
+};
+
 export const make = Effect.fn("DesktopControl.make")(function* () {
   const helper = yield* MacHelper;
+  const turns = yield* Turns;
   const settings = yield* ServerSettingsService;
   const platform = yield* HostProcess.Platform;
   const config = yield* ServerConfig.ServerConfig;
@@ -151,6 +216,42 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     config.mode === "desktop"
       ? INSTALL_IDENTITY.productName
       : "the app that started the TruHub server (for example your terminal)";
+
+  // The thread that last used the desktop, and per stopped thread the run the user stopped.
+  const owner = yield* Ref.make<ThreadId | undefined>(undefined);
+  const stopped = yield* Ref.make(new Map<ThreadId, RunId | null>());
+
+  // A stop ends the agent's turn. Its later calls in that turn are refused, so a model that keeps
+  // going anyway cannot touch the desktop again until the user sends a new message.
+  const onStop = Effect.fn("DesktopControl.onStop")(function* (reason: StopReason) {
+    const threadId = yield* Ref.get(owner);
+    if (threadId === undefined) return;
+    const current = yield* turns.current(threadId);
+    if (current === null) return;
+    yield* Ref.update(stopped, (map) => new Map(map).set(threadId, current.run));
+    yield* turns.interrupt(threadId, `${STOPPED[reason]}, which stops desktop control`);
+  });
+  yield* helper.stops.pipe(Stream.runForEach(onStop), Effect.forkScoped);
+
+  const admit = Effect.fn("DesktopControl.admit")(function* (caller: Caller) {
+    const threadId = caller.threadId;
+    if (threadId === undefined) return;
+    const map = yield* Ref.get(stopped);
+    if (map.has(threadId)) {
+      const current = yield* turns.current(threadId);
+      if (current !== null && current.run === map.get(threadId)) {
+        return yield* unavailable(
+          "The user stopped desktop control for this turn. Don't use it again until they send a new message.",
+        );
+      }
+      yield* Ref.update(stopped, (all) => {
+        const next = new Map(all);
+        next.delete(threadId);
+        return next;
+      });
+    }
+    yield* Ref.set(owner, threadId);
+  });
 
   const ready = Effect.gen(function* () {
     if (platform !== "darwin") {
@@ -207,9 +308,11 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       ];
     });
 
-  const observe = Effect.fn("DesktopControl.observe")(function* (input: {
-    readonly display?: number | undefined;
-  }) {
+  const observe = Effect.fn("DesktopControl.observe")(function* (
+    input: { readonly display?: number | undefined },
+    caller: Caller,
+  ) {
+    yield* admit(caller);
     const info = yield* ready;
     if (!info.screenRecording) {
       return yield* unavailable(
@@ -237,10 +340,11 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     };
   });
 
-  const act = Effect.fn("DesktopControl.act")(function* (input: {
-    readonly display?: number | undefined;
-    readonly commands: string;
-  }) {
+  const act = Effect.fn("DesktopControl.act")(function* (
+    input: { readonly display?: number | undefined; readonly commands: string },
+    caller: Caller,
+  ) {
+    yield* admit(caller);
     const info = yield* ready;
     const display = yield* pickDisplay(info, input.display);
     const size = imageSize(display);
@@ -326,12 +430,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           : (DETAILS[result.detail] ?? result.detail);
       return { line, status: result.status, detail };
     });
-    return output.stopped === "escape"
-      ? {
+    return output.stopped === undefined
+      ? { results }
+      : {
           results,
-          stopped: "The user pressed Escape, which stops desktop control. Ask before going on.",
-        }
-      : { results };
+          stopped: `${STOPPED[output.stopped]}, which stops desktop control and ends this turn.`,
+        };
   });
 
   return DesktopControl.of({ observe, act });
@@ -346,6 +450,7 @@ const Reply = Schema.Struct({
   error: Schema.optional(Schema.String),
 });
 const decodeReply = Schema.decodeUnknownEffect(Reply);
+const isHelperEvent = Schema.is(HelperEvent);
 const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const HELPER_NAME = "t3-desktop-control";
@@ -366,6 +471,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const layerScope = yield* Effect.scope;
   const lock = yield* Semaphore.make(1);
   const current = yield* Ref.make(Option.none<Running>());
+  const stops = yield* PubSub.unbounded<StopReason>();
   let nextId = 1;
 
   // An override, the path the desktop app passes, then a build in this checkout (dev servers).
@@ -412,7 +518,12 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     const replies = yield* Queue.unbounded<Option.Option<unknown>>();
     yield* handle.stdout.pipe(
       Stream.pipeThroughChannel(Ndjson.decode({ ignoreEmptyLines: true })),
-      Stream.runForEach((value) => Queue.offer(replies, Option.some(value))),
+      // Lines with no id are the helper's own events; the rest answer requests in order.
+      Stream.runForEach((value) =>
+        isHelperEvent(value)
+          ? PubSub.publish(stops, value.reason)
+          : Queue.offer(replies, Option.some(value)),
+      ),
       Effect.ignore,
       Effect.ensuring(Queue.offer(replies, Option.none())),
       Effect.forkIn(scope),
@@ -477,7 +588,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
       Effect.map(({ png }) => png),
     );
 
-  // A batch can wait as long as its lines say, so it has no timeout; Escape stops it.
+  // A batch can wait as long as its lines say, so it has no timeout; the user's stop ends it.
   const act = (steps: ReadonlyArray<HelperStep>) =>
     request({ op: "act", steps }, undefined).pipe(
       Effect.flatMap((value) => decodeAct(value).pipe(Effect.mapError(unreadable))),
@@ -487,9 +598,10 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     Ref.get(current).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: end }))),
   );
 
-  return MacHelper.of({ info, capture, act, stop });
+  return MacHelper.of({ info, capture, act, stop, stops: Stream.fromPubSub(stops) });
 });
 
 export const layer = Layer.effect(DesktopControl, make()).pipe(
   Layer.provide(Layer.effect(MacHelper, makeMacHelper())),
+  Layer.provide(Layer.effect(Turns, makeTurns())),
 );

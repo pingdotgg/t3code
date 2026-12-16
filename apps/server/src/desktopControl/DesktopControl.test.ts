@@ -1,8 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import { RunId, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
@@ -20,23 +23,34 @@ const info: DesktopControl.HelperInfo = {
   ink: [{ id: 4, shape: "circle", points: [{ x: -1720, y: 313 }], radius: 43 }],
 };
 
+const thread = { threadId: ThreadId.make("thread-a") };
+
 const setup = (options: {
   readonly enabled?: boolean;
   readonly act?: DesktopControl.HelperActOutput;
+  readonly stops?: Queue.Queue<DesktopControl.StopReason>;
 }) => {
   const sent: Array<ReadonlyArray<DesktopControl.HelperStep>> = [];
+  const interrupted: Array<{ threadId: string; reason: string }> = [];
+  const shell = { run: RunId.make("run-1") };
   const helper = DesktopControl.MacHelper.of({
     info: Effect.succeed(info),
     capture: () => Effect.succeed("cG5n"),
     stop: Effect.void,
+    stops: options.stops === undefined ? Stream.never : Stream.fromQueue(options.stops),
     act: (steps) =>
       Effect.sync(() => {
         sent.push(steps);
         return options.act ?? { results: steps.map(() => ({ status: "done" as const })) };
       }),
   });
+  const turns = DesktopControl.Turns.of({
+    current: () => Effect.sync(() => ({ run: shell.run })),
+    interrupt: (threadId, reason) => Effect.sync(() => void interrupted.push({ threadId, reason })),
+  });
   const layer = Layer.effect(DesktopControl.DesktopControl, DesktopControl.make()).pipe(
     Layer.provide(Layer.succeed(DesktopControl.MacHelper, helper)),
+    Layer.provide(Layer.succeed(DesktopControl.Turns, turns)),
     Layer.provide(
       ServerSettingsService.layerTest({ enableDesktopControl: options.enabled ?? true }),
     ),
@@ -46,7 +60,7 @@ const setup = (options: {
       ),
     ),
   );
-  return { sent, layer };
+  return { sent, interrupted, shell, layer };
 };
 
 describe("DesktopControl", () => {
@@ -58,7 +72,7 @@ describe("DesktopControl", () => {
     });
     return Effect.gen(function* () {
       const desktop = yield* DesktopControl.DesktopControl;
-      const observed = yield* desktop.observe({ display: 1 });
+      const observed = yield* desktop.observe({ display: 1 }, thread);
       // 3440 points wide is scaled to 1568 pixels.
       expect(observed.screenshot).toMatchObject({ width: 1568, height: 656 });
       expect(observed.pointer).toEqual({ x: 784, y: 328 });
@@ -70,10 +84,10 @@ describe("DesktopControl", () => {
         [1568, 656],
       ]);
 
-      const result = yield* desktop.act({
-        display: 1,
-        commands: 'click 0 0\nopen "Nope"\ncircle 784 328 20',
-      });
+      const result = yield* desktop.act(
+        { display: 1, commands: 'click 0 0\nopen "Nope"\ncircle 784 328 20' },
+        thread,
+      );
       const [click, , circle] = sent[0]!;
       expect(click!.kind === "click" && click!.at.x).toBeCloseTo(-3440 + 0.5 / (1568 / 3440));
       expect(circle).toMatchObject({ kind: "ink", shape: "circle", radius: 20 / (1568 / 3440) });
@@ -86,11 +100,41 @@ describe("DesktopControl", () => {
     const { sent, layer } = setup({});
     return Effect.gen(function* () {
       const desktop = yield* DesktopControl.DesktopControl;
-      const error = yield* Effect.flip(desktop.act({ commands: "click 1 1\nclick 99999 1" }));
+      const error = yield* Effect.flip(
+        desktop.act({ commands: "click 1 1\nclick 99999 1" }, thread),
+      );
       expect(error).toMatchObject({ _tag: "DesktopCommandError", line: 2 });
       expect(sent).toEqual([]);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect(
+    "a stop from the Mac ends the caller's turn and refuses that turn until a new one",
+    () =>
+      Effect.gen(function* () {
+        const stops = yield* Queue.unbounded<DesktopControl.StopReason>();
+        const { interrupted, shell, sent, layer } = setup({ stops });
+        yield* Effect.gen(function* () {
+          const desktop = yield* DesktopControl.DesktopControl;
+          yield* desktop.act({ commands: "click 1 1" }, thread);
+          yield* Queue.offer(stops, "escape");
+          yield* Effect.yieldNow;
+          expect(interrupted).toEqual([
+            {
+              threadId: "thread-a",
+              reason: "The user pressed Escape twice, which stops desktop control",
+            },
+          ]);
+          const refused = yield* Effect.flip(desktop.act({ commands: "click 2 2" }, thread));
+          expect(refused.message).toContain("stopped desktop control for this turn");
+          expect(sent).toHaveLength(1);
+
+          shell.run = RunId.make("run-2");
+          yield* desktop.act({ commands: "click 3 3" }, thread);
+          expect(sent).toHaveLength(2);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
 
   it.effect("refuses while turned off in Settings, or off macOS", () => {
     const off = setup({ enabled: false });
@@ -98,14 +142,14 @@ describe("DesktopControl", () => {
     return Effect.gen(function* () {
       const turnedOff = yield* Effect.flip(
         DesktopControl.DesktopControl.pipe(
-          Effect.flatMap((desktop) => desktop.observe({})),
+          Effect.flatMap((desktop) => desktop.observe({}, thread)),
           Effect.provide(off.layer),
         ),
       );
       expect(turnedOff.message).toContain("turned off in TruHub Settings");
       const notMac = yield* Effect.flip(
         DesktopControl.DesktopControl.pipe(
-          Effect.flatMap((desktop) => desktop.act({ commands: "click 1 1" })),
+          Effect.flatMap((desktop) => desktop.act({ commands: "click 1 1" }, thread)),
           Effect.provide(linux.layer),
           Effect.provideService(HostProcess.Platform, "linux"),
         ),

@@ -65,7 +65,7 @@ export type DesktopActLineResult = typeof DesktopActLineResult.Type;
 
 export const DesktopActResult = Schema.Struct({
   results: Schema.Array(DesktopActLineResult),
-  /** Why the batch ended early, such as the person pressing Escape. */
+  /** Why the batch ended early: the user stopped desktop control. */
   stopped: Schema.optional(Schema.String),
 });
 export type DesktopActResult = typeof DesktopActResult.Type;

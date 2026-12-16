@@ -38,7 +38,7 @@ export const DesktopObserveTool = Tool.make("desktop_observe", {
 
 const DesktopActTool = Tool.make("desktop_act", {
   description:
-    "Use the user's Mac like a person at the keyboard: click, type, press keys, scroll, drag and open apps, with your own on-screen cursor while the user's pointer stays where they left it. Also draws ink on screen (points with labels, text, circles, arrows, highlights) to show the user things; ink stays until you clear it. Every line is checked before any runs; the batch stops at the first line that fails. The user stops you by pressing Escape.",
+    "Use the user's Mac like a person at the keyboard: click, type, press keys, scroll, drag and open apps, with your own on-screen cursor while the user's pointer stays where they left it. Also draws ink on screen (points with labels, text, circles, arrows, highlights) to show the user things; ink stays until you clear it. Every line is checked before any runs; the batch stops at the first line that fails. The user can stop you at any moment; a stop ends your turn and refuses desktop tools until their next message.",
   parameters: DesktopActInput,
   success: DesktopActResult,
   failure,

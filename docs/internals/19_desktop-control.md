@@ -7,7 +7,7 @@ when the server starts with `T3CODE_FEATURE_FLAGS` containing `desktop_control`.
 without a restart; turning it off ends the helper, which takes the agent's cursor and ink with it.
 
 There is one mode, and it is permissive on purpose: no dry runs, confirmations, refusals or waits.
-Add a limit only when the maintainers ask for one. Escape held on the Mac stops a batch.
+Add a limit only when the maintainers ask for one. A stop on the Mac (Escape twice, the pill's Stop, or Control-Option-Space) reaches the server as a helper event with no request id. It interrupts the thread that last used the desktop, and the server refuses that thread's desktop calls until its run changes, because a model may keep calling tools after its turn is interrupted. Those keys stop only while the agent is at work, so Escape stays Escape otherwise.
 
 The command grammar follows [freefall](https://github.com/walidboulanouar/freefall) by Walid
 Boulanouar (MIT, "Copyright (c) 2026 Freefall contributors"). The pointer handling follows what
