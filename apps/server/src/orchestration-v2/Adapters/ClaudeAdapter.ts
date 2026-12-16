@@ -14717,8 +14717,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const steer = stoppedSteers.get(uuid);
               if (steer === undefined || steer.nativeThreadId !== liveQuery.nativeThreadId)
                 continue;
+              const accepted = lifecycle === null || lifecycle.state === "started";
+              const dropped =
+                lifecycle !== null &&
+                (lifecycle.state === "cancelled" ||
+                  lifecycle.state === "discarded" ||
+                  lifecycle.state === "refused");
+              if (!accepted && !dropped) continue;
               stoppedSteers.delete(uuid);
-              if (lifecycle === null || lifecycle.state === "started") {
+              if (accepted) {
                 yield* emitProviderEvent({
                   type: "steer.updated",
                   driver: CLAUDE_PROVIDER,

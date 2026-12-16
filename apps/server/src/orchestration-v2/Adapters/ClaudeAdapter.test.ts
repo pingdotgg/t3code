@@ -3789,7 +3789,9 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
       assert.equal(steerStatus(), "cancelled");
 
-      yield* h.startTurn("");
+      const { message, ...resumed } = yield* h.buildTurnInput("");
+      yield* h.runtime.resumeTurn!({ ...resumed, messageId: message.messageId });
+      yield* h.claude.emitAndWait(F.commandLifecycle(steerUuid, "queued"));
       yield* h.claude.emitAndWait(F.commandLifecycle(steerUuid, "started"));
       yield* h.claude.emitAndWait(
         F.assistantText("The end. PELICAN", { userMessageUuids: [steerUuid] }),
