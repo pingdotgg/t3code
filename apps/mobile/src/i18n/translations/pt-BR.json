@@ -2718,7 +2718,7 @@
   "eaa192350a5a77de": "Checkout rápido de worktree",
   "852caba091be79ab": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta T3 home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",
   "c873e51e3965beb2": "Desktop control",
-  "e171d62c14dfd4eb": "Your agents can see this Mac's screen and click, type and open apps on it, without asking first. Screenshots go to the thread's model provider. Press Escape on the Mac to stop an agent. Agents never act on TruHub's own windows, and bots never get this.",
+  "041ff6334df74c5e": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. Press Escape on the Mac to stop an agent.",
   "6bcab932555ed08c": "Os relatórios vão para a equipe do T3. Um relatório que você pede é mostrado primeiro para você em um cartão, com um resumo dos turnos recentes. Ative \"Incluir a conversa\" nele para adicionar as mensagens dos turnos de que o relatório trata.",
   "e16a9dad2a2b646f": "Conecte um ambiente para experimentar os betas dele.",
   "115808deb6cce3ae": "Beta: Feedback dos agentes",

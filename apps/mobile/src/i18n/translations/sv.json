@@ -2688,7 +2688,7 @@
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
   "852caba091be79ab": "På en Mac klonas nya worktrees från en utcheckning som cachas i T3-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "c873e51e3965beb2": "Desktop control",
-  "e171d62c14dfd4eb": "Your agents can see this Mac's screen and click, type and open apps on it, without asking first. Screenshots go to the thread's model provider. Press Escape on the Mac to stop an agent. Agents never act on TruHub's own windows, and bots never get this.",
+  "041ff6334df74c5e": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. Press Escape on the Mac to stop an agent.",
   "6bcab932555ed08c": "Rapporter skickas till T3-teamet. En rapport du ber om visas för dig först i ett kort med en översikt över de senaste omgångarna. Slå på Ta med konversationen där för att lägga till meddelandena från de omgångar rapporten gäller.",
   "e16a9dad2a2b646f": "Anslut en miljö för att prova dess betafunktioner.",
   "115808deb6cce3ae": "Beta: återkoppling från agenter",

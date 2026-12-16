@@ -2611,7 +2611,7 @@
   "eaa192350a5a77de": "빠른 워크트리 체크아웃",
   "852caba091be79ab": "Mac에서 모든 파일을 쓰는 대신 T3 홈 폴더에 캐시된 체크아웃에서 새 워크트리를 복제합니다. 불가능하면 Git의 일반 체크아웃을 사용합니다. 끄면 캐시가 삭제됩니다.",
   "c873e51e3965beb2": "Desktop control",
-  "e171d62c14dfd4eb": "Your agents can see this Mac's screen and click, type and open apps on it, without asking first. Screenshots go to the thread's model provider. Press Escape on the Mac to stop an agent. Agents never act on TruHub's own windows, and bots never get this.",
+  "041ff6334df74c5e": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. Press Escape on the Mac to stop an agent.",
   "6bcab932555ed08c": "보고서는 T3 팀에 전송됩니다. 요청한 보고서는 최근 턴의 개요와 함께 먼저 카드로 표시됩니다. 보고서와 관련된 턴의 메시지 본문을 추가하려면 카드에서 '대화 포함'을 켜세요.",
   "e16a9dad2a2b646f": "베타 기능을 사용해 보려면 환경을 연결하세요.",
   "115808deb6cce3ae": "베타: 에이전트 피드백",

@@ -144,7 +144,7 @@ export function LabsScreen() {
           title={m(msg`Beta: ${{ feature: m(msg("Desktop control")) }}`)}
           footer={m(
             msg(
-              "Your agents can see this Mac's screen and click, type and open apps on it, without asking first. Screenshots go to the thread's model provider. Press Escape on the Mac to stop an agent. Agents never act on TruHub's own windows, and bots never get this.",
+              "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. Press Escape on the Mac to stop an agent.",
             ),
           )}
         >

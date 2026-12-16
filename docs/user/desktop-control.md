@@ -1,21 +1,21 @@
 # Desktop control (beta)
 
-Let your agents use your Mac like a person at the keyboard: they look at the screen, then click, type, scroll, press shortcuts and open apps. They don't ask before each action.
+Let your agents use your Mac like a person at the keyboard. They look at the screen, then click, type, scroll, drag, press shortcuts and open apps, using their own cursor. They can also draw on your screen, such as arrows, circles, highlights and labels, to show you where things are. They don't ask before each action.
 
 ## Turn it on
 
-Desktop control is in beta and works only when the TruHub server runs on a Mac.
+Desktop control is in beta. It works in the TruHub desktop app on a Mac.
 
-1. Start the server with the `desktop_control` feature flag, for example `T3CODE_FEATURE_FLAGS=desktop_control`, then restart TruHub.
+1. Start TruHub with the `desktop_control` feature flag, for example `T3CODE_FEATURE_FLAGS=desktop_control`.
 2. Check **Settings → Labs → Desktop control**. It's on by default once the flag is set, and you can turn it off there at any time.
-3. In **System Settings → Privacy & Security**, allow **Screen & System Audio Recording** and **Accessibility** for TruHub. If you started the server from a terminal, allow that terminal instead. Restart it afterwards.
+3. In **System Settings → Privacy & Security**, allow **Screen & System Audio Recording** and **Accessibility** for TruHub, then restart TruHub.
 
-Then ask an agent in one of your threads to do something on your Mac, such as "open TextEdit and write a shopping list".
+Then ask an agent in one of your threads to do something on your Mac, such as "open TextEdit and write a shopping list", or "show me where the export button is".
 
 ## What to know
 
-- **Stop it with Escape.** Hold Escape on the Mac, or press Stop in the thread, and the agent stops before its next action.
-- **Screenshots go to your model provider.** Each time the agent looks, it sends a picture of one display to the provider the thread uses, the same one that already sees your prompts.
-- **It never touches TruHub.** Agents can't click TruHub's windows or type while TruHub is in front, so they can't answer their own permission prompts. TruHub open in a web browser isn't protected this way.
-- **Bots never get it.** Only your own threads can use desktop control, from any device you drive them from.
-- **Multiple displays.** The agent picks a display. Coordinates are relative to the screenshot it took of that display.
+- **The agent has its own cursor.** While it works, your pointer is hidden and parked. When the agent finishes, your pointer comes back where you left it, or wherever you moved it in the meantime. Windows the agent clicks come to the front.
+- **Stop it with Escape.** Hold Escape on the Mac, or press Stop in the thread.
+- **Drawings stay until they're cleared.** Ask the agent to clear them, or turn desktop control off in Settings.
+- **Screenshots go to your model provider.** Each time the agent looks, it sends a picture of one display, including its own cursor and drawings, to the provider the thread uses.
+- **Only your own threads can use it,** from any device you drive them from.

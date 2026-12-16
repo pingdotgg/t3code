@@ -20338,7 +20338,7 @@
   "a9a30551ce8c448f": "Хосты устройств Simlock",
   "852caba091be79ab": "На Mac клонировать новые рабочие деревья из копии, закешированной в домашней папке T3, вместо записи каждого файла. Если это невозможно, используется обычный checkout Git. При выключении кеш удаляется.",
   "eaa192350a5a77de": "Быстрый checkout рабочих деревьев",
-  "9c11bba1fabf2e57": "Your agents can see this Mac's screen and click, type and open apps on it, without asking first. Screenshots go to the thread's model provider. Press Escape to stop an agent. Agents never act on TruHub's own windows, and bots never get this.",
+  "58048fcecc79b427": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. Press Escape to stop an agent.",
   "c873e51e3965beb2": "Desktop control",
   "c883c4e2a030429c": "На выбранных компьютерах используются разные режимы обратной связи от агентов.",
   "81db114dcfa23e26": "Обратная связь от агентов",

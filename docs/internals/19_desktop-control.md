@@ -1,65 +1,64 @@
 # Desktop control
 
-Desktop control lets an agent in one of the owner's threads see the Mac the server runs on and
-click, type and open apps on it, without asking first. It exists only when the server starts with
-`T3CODE_FEATURE_FLAGS` containing `desktop_control`. With the flag, the `enableDesktopControl`
-server setting (Settings > Labs, on by default) turns it off and on again without a restart.
+Desktop control lets an agent in one of the owner's threads see the Mac the server runs on, use it
+like a person at the keyboard, and draw on the screen to show the person things. It exists only
+when the server starts with `T3CODE_FEATURE_FLAGS` containing `desktop_control`. With the flag, the
+`enableDesktopControl` server setting (Settings > Labs, on by default) turns it off and on again
+without a restart; turning it off ends the helper, which takes the agent's cursor and ink with it.
 
-There is one mode on purpose. Dry runs, per-action confirmations and per-app modes were weighed and
-dropped: a computer-use agent that stops to ask is slower and is used less, and the thread's own
-permission mode and Stop already exist.
+There is one mode, and it is permissive on purpose: no dry runs, confirmations, refusals or waits.
+Add a limit only when the maintainers ask for one. Escape held on the Mac stops a batch.
 
-The design follows [freefall](https://github.com/walidboulanouar/freefall) by Walid Boulanouar
-(MIT, "Copyright (c) 2026 Freefall contributors"). We port its ideas, not its code: freefall is a
-Python, Swift and Rust app with its own model providers, voice stack and updater, and TruHub
-already has every one of those roles. Any freefall code copied in later keeps that notice in the
-file that holds it.
+The command grammar follows [freefall](https://github.com/walidboulanouar/freefall) by Walid
+Boulanouar (MIT, "Copyright (c) 2026 Freefall contributors"). The pointer handling follows what
+OpenAI's Skydive was observed to do. No code from either is copied; any freefall code copied in
+later keeps its notice in the file that holds it.
 
-## What we take from freefall, and what we leave
+## Shape
 
-| Freefall                                                                       | Here                                                                                                                                                      |
-| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A planner model it calls itself, with keys it holds                            | The thread's own agent plans. Frames go only to the provider the person already chose for that thread: no new keys, no decision model, no other vendor.   |
-| One command per line (`click`, `type`, `press`, `scroll`, `drag`), validated   | The same grammar, as the lines of one `desktop_act` call. Every line is parsed before any runs; a batch stops at the first line that fails or is refused. |
-| Continuous, change-gated screen stream                                         | `desktop_observe` on demand: one display, scaled so its long edge is at most 1568 pixels, the size Claude reads images at.                                |
-| Esc twice stops                                                                | Escape held when the next line is due stops the batch and tells the agent to ask before going on. The thread's Stop ends the call and its child process.  |
-| Confirmations, Dry-run, Background and Guide modes, password-frame withholding | Left out, by decision (above).                                                                                                                            |
-| Voice, Live mode, instant commands, MCP server, self-updater                   | Left out. TruHub has voice input, its agents are already the MCP clients, and the app updates itself.                                                     |
-
-## Boundaries
-
-- **Where it acts.** The machine running the server, macOS only, in a GUI login session. Elsewhere
-  every call fails with a plain reason rather than hanging.
-- **Who gets the tools.** The owner's own threads (`ownerThreadsOnly`), including remote clients
-  driving them, which is how a phone can drive the Mac. Bots never do: the tools are in
-  `NEVER_FOR_BOTS` and the handler refuses bot threads, because a bot runs for other people's
-  prompts while these act as the person at the Mac.
-- **No new dependencies.** `/usr/sbin/screencapture -R` takes the display's rectangle in global
-  points, so display order never matters, and `/usr/bin/sips` scales it. `osascript -l JavaScript`
-  posts CoreGraphics events and reads the window list, as the desktop's modifier-key poller does.
-  macOS ties Screen Recording and Accessibility to the responsible app: TruHub when the desktop app
-  started the server, the terminal otherwise. The errors name which.
-- **Nothing stored.** A frame's temporary file is removed once read. The thread's activity log is
-  the record of every action.
+- **Tools.** `desktop_observe` (a screenshot of one display, the front app, the pointer and every
+  ink mark) and `desktop_act` (one command per line). They live in the server so every client and
+  every provider gets them as MCP tools. The thread's own agent plans; frames go only to the
+  provider that thread already uses.
+- **Helper.** `native/desktop-control/DesktopControl.swift`, built like the Apple Speech helper and
+  shipped only in the macOS desktop app. The server starts it on first use and keeps it running,
+  because the overlay and a borrowed pointer outlive a single call. One JSON request per stdin
+  line, one reply per stdout line, strictly in order (see the file's header).
+- **Finding it.** `T3CODE_DESKTOP_CONTROL_HELPER`, then the path the desktop app passes in its
+  bootstrap (`desktopControlHelperPath`), then `native/desktop-control/build/<arch>/` in a dev
+  checkout (`node apps/desktop/scripts/build-desktop-control.mjs`). Without one, the tools fail
+  with a plain reason.
+- **Coordinates.** Screenshot pixels of one display, long edge at most 1568 (the size Claude reads
+  images at). The service maps them to global points; displays left of or above the main one have
+  negative origins. Ink comes back in the pixels of the display it is on.
 
 ## Traps
 
-- **TruHub is the one thing an agent may not touch.** An agent that can click could approve its
-  own permission prompts and make the thread's permission mode meaningless. A click or drag that
-  lands on a TruHub window, and keys while TruHub is in front, are refused. Windows are matched by
-  owner PID (the server, and in the desktop app its parent) and by name. TruHub open in a browser
-  tab is not covered: the browser owns that window.
-- **Typing goes through the Unicode field of a key event.** The JXA bridge cannot pass a JS string
-  as `UniChar *`, so `CGEventKeyboardSetUnicodeString` is rebound to take `NSData` bytes. Text is
-  sent in chunks of 20 UTF-16 units, never splitting a surrogate pair, and `\n` presses Return.
-- **Coordinates are screenshot pixels of one display.** The service maps them to global points
-  with that display's origin and scale; displays left of or above the main one have negative
-  origins.
+- **The pointer is borrowed, not avoided.** Clicks, drags and scrolls hide the cursor, warp the
+  real pointer to each target, post ordinary HID events, and at the end of the batch warp it to
+  where the person's own movements left it (tracked by a listen-only tap that ignores events
+  tagged with field 42). Clicked windows come to the front; that is accepted. Sending clicks to a
+  background app by PID was tried and TextEdit ignores them.
+- **Hiding the cursor from a background process needs a private call**,
+  `CGSSetConnectionProperty(cid, cid, "SetsCursorInBackground", 1)`, resolved with `dlsym`. If it
+  is missing the cursor just stays visible. A one-second lease shows it again if a batch hangs;
+  macOS shows it when the helper exits.
+- **Why Swift, not `osascript`.** A JXA overlay was tried: it cannot override `drawRect:`, cannot
+  hand a `CGColor` to a layer, and its animation callbacks crashed `osascript`. The helper also
+  needs an event tap and ScreenCaptureKit.
+- **Permissions follow the responsible app.** macOS checks Screen Recording and Accessibility
+  against TruHub when the desktop app started the server, or the terminal otherwise. The helper
+  inherits them; it needs no grants of its own.
+- **Screenshots include the overlay on purpose**, so the agent sees its own cursor and ink; the
+  observe result also lists the marks with their ids.
 
 ## Proving it
 
-- `Commands.test.ts`: the grammar, and that one bad line runs nothing.
+- `Commands.test.ts`: the grammar, ink included, and that one bad line runs nothing.
 - `DesktopControl.test.ts`, with a fake `MacHelper`: pixel-to-point mapping on a scaled secondary
-  display, line statuses after a refusal, and refusals when turned off or not on macOS.
+  display, ink mapped both ways, line statuses after a failure, and the turned-off and non-macOS
+  errors.
 - With the flag unset no tool is registered, so `AgentContextBudget.test.ts` is unchanged.
-- One real pass on a Mac with Screen Recording and Accessibility granted.
+- A real pass on a Mac with both permissions: click, double-click, drag, type and scroll in
+  TextEdit while the person's pointer ends where it started, and ink visible in the next
+  screenshot.

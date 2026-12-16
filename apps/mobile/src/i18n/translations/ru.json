@@ -2800,7 +2800,7 @@
   "eaa192350a5a77de": "Быстрый checkout рабочих деревьев",
   "852caba091be79ab": "На Mac клонировать новые рабочие деревья из копии, закешированной в домашней папке T3, вместо записи каждого файла. Если это невозможно, используется обычный checkout Git. При выключении кеш удаляется.",
   "c873e51e3965beb2": "Desktop control",
-  "e171d62c14dfd4eb": "Your agents can see this Mac's screen and click, type and open apps on it, without asking first. Screenshots go to the thread's model provider. Press Escape on the Mac to stop an agent. Agents never act on TruHub's own windows, and bots never get this.",
+  "041ff6334df74c5e": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. Press Escape on the Mac to stop an agent.",
   "6bcab932555ed08c": "Отчёты отправляются команде T3. Запрошенный вами отчёт сначала показывается вам в карточке с обзором последних ходов. Чтобы добавить текст сообщений из ходов, к которым относится отчёт, включите в ней «Включить переписку».",
   "e16a9dad2a2b646f": "Подключите окружение, чтобы попробовать его бета-функции.",
   "115808deb6cce3ae": "Бета: обратная связь от агентов",

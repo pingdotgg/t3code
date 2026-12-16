@@ -469,7 +469,7 @@ function DesktopControlRow() {
       serverScoped
       {...searchableSetting("desktop-control")}
       settingKeys={["enableDesktopControl"]}
-      description={gt`Your agents can see this Mac's screen and click, type and open apps on it, without asking first. Screenshots go to the thread's model provider. Press Escape to stop an agent. Agents never act on TruHub's own windows, and bots never get this.`}
+      description={gt`Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. Press Escape to stop an agent.`}
       control={
         <ScopedSwitch
           settingKeys={["enableDesktopControl"]}
