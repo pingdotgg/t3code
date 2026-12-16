@@ -5,7 +5,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 // The draft route loads ChatView lazily; importing it here keeps its first transform out of the test's timeout.
@@ -35,7 +35,7 @@ vi.mock(
   },
 );
 
-it("starting without a project moves focus to the newly mounted No project trigger", async () => {
+it("picking No project in the composer chip starts without a project and keeps focus on the chip", async () => {
   const scratchProjectId = ProjectId.make("project-scratch");
   using _environment = installFakeEnvironment([], {
     extraProjects: [{ id: scratchProjectId, title: "scratch" }],
@@ -61,10 +61,10 @@ it("starting without a project moves focus to the newly mounted No project trigg
     router: false,
   });
 
-  const startScratchButton = page.getByRole("button", { name: "or start without a project" });
-  await expect.element(startScratchButton).toBeVisible();
-  startScratchButton.element().focus();
-  await userEvent.keyboard("{Enter}");
+  const projectChip = page.getByRole("combobox", { name: "Project" });
+  await expect.element(projectChip).toBeVisible();
+  await projectChip.click();
+  await page.getByRole("option", { name: "No project" }).click();
 
   await expect
     .element(page.getByRole("heading", { name: "What should we work on?" }))
@@ -74,10 +74,10 @@ it("starting without a project moves focus to the newly mounted No project trigg
     expect(trigger?.textContent).toBe("No project");
     expect(document.activeElement).toBe(trigger);
   });
-  await expect.element(page.getByRole("combobox", { name: "No project" })).toHaveFocus();
+  await expect.element(page.getByRole("combobox", { name: "Project" })).toHaveFocus();
 });
 
-it("lays a right-to-left project name out right to left in the project tooltip", async () => {
+it("names the project in the headline as text and in a right-to-left chip tooltip", async () => {
   const rtlProjectId = ProjectId.make("project-rtl");
   const projectTitle = "مشروع لوحة التحكم الرئيسية (النسخة 2)";
   using _environment = installFakeEnvironment([], {
@@ -97,7 +97,12 @@ it("lays a right-to-left project name out right to left in the project tooltip",
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
 
-  const trigger = page.getByRole("combobox", { name: projectTitle });
+  // The headline names the project as plain text; the composer chip is the only picker.
+  await expect
+    .element(page.getByRole("heading", { name: new RegExp(projectTitle.replace(/[()]/g, "\\$&")) }))
+    .toBeVisible();
+  expect(document.querySelectorAll("h1 [role='combobox']")).toHaveLength(0);
+  const trigger = page.getByRole("combobox", { name: "Project" });
   await expect.element(trigger).toBeVisible();
   await trigger.hover();
 

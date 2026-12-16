@@ -71,6 +71,7 @@ import {
   THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
 } from "./chat/threadDetailsPanelStyles";
 import { ComposerControl } from "./chat/ComposerControl";
+import { DraftProjectControl } from "./chat/DraftProjectControl";
 import {
   Menu,
   MenuGroup,
@@ -905,6 +906,20 @@ export const BranchToolbar = memo(function BranchToolbar({
       data-compact={labelsOverflow ? "" : undefined}
       className={cn("gap-1 text-xs font-normal text-foreground/70 dark:text-muted-foreground")}
     >
+      {draftId && !isServerThread ? (
+        <>
+          <DraftProjectControl
+            draftId={draftId}
+            activeProjectRef={activeProjectRef}
+            activeProjectTitle={activeProject.title}
+          />
+          <Separator
+            orientation="vertical"
+            className="mx-0.5 h-3.5!"
+            data-composer-context-control
+          />
+        </>
+      ) : null}
       {showGitControls ? (
         <div className="contents @xl/composer-surface:hidden">
           <RunContextSelector {...runContextProps} />
