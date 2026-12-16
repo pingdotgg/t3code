@@ -1,0 +1,9 @@
+#!/bin/sh
+# Pre-push gate: the repository's fast verification profile. Bypass only with
+# `git push --no-verify`, and say so in the report; CI runs the full gate.
+set -eu
+root=$(git rev-parse --show-toplevel)
+# Clear Git hook environment variables (especially GIT_DIR in linked worktrees)
+# so verification tests that run `git init` in temp directories never touch this repo.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX
+exec "$root/.agents/bin/eng" verify --profile fast

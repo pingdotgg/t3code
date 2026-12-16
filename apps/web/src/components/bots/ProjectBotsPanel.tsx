@@ -128,6 +128,11 @@ function BotCard({
                 <Badge size="sm" variant={record.listen ? "info" : "outline"}>
                   {record.listen ? "Listening" : "@mention only"}
                 </Badge>
+                {record.notify ? (
+                  <Badge size="sm" variant="outline">
+                    Notify
+                  </Badge>
+                ) : null}
               </>
             ) : (
               <Badge size="sm" variant="error">

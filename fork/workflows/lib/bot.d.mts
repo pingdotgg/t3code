@@ -24,6 +24,8 @@ export interface BotRecord {
   readonly deliver: "answer" | "branch" | "pr";
   readonly budget: BotBudgetRecord;
   readonly listen: boolean;
+  /** Whether a posted answer pushes to the owner's phone (OwnPush, FORK.md "Push"). */
+  readonly notify?: boolean;
   /** The MCP servers its tasks get, by name; absent, the project's own. */
   readonly tools?: { readonly mcp: ReadonlyArray<string> };
   /** The machine its runs go to: a linked machine's environment id, or "here"; absent, auto. */
@@ -86,6 +88,8 @@ export interface ReadBotResult {
 export interface RosterEntry {
   readonly name: string;
   readonly listen: boolean;
+  /** Whether a posted answer pushes to the owner's phone (OwnPush, FORK.md "Push"). */
+  readonly notify?: boolean;
 }
 
 export interface AddressedResult {
@@ -196,6 +200,7 @@ export function releaseClaim(current: unknown, runId: string): unknown;
 
 /** The source of what an unwalled bot's task saw: any server, so no walled bot recalls it. */
 export const ANY_SERVER: "*";
+export function pushReportKey(name: string): string;
 
 /** The text with each span shaped like a secret replaced by `[redacted]`, and how many characters those spans held. */
 export function redactSecrets(text: string): {

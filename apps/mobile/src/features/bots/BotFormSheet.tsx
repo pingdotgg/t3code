@@ -14,15 +14,20 @@ import {
   draftFromBotRecord,
   emptyBotDraft,
   isStaleBotSave,
+  MORNING_BRIEF_PROMPT,
+  morningBriefDraft,
 } from "@t3tools/client-runtime/bots";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthSourceControlWriteScope,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  ThreadId,
   type BotDeliver,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
@@ -38,18 +43,27 @@ import { ListSection } from "../../components/ui/ListSection";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Menu } from "../../components/ui/Menu";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { useProjects } from "../../state/entities";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { botFormState, machineRowDescription } from "./botsScreenModel";
+import { useScheduledTaskEditor } from "../settings/scheduled-task-editor";
+import {
+  botFormState,
+  machineRowDescription,
+  morningBriefWallSummary,
+  roomScheduleEditorDraft,
+} from "./botsScreenModel";
 
 export type BotFormParams = {
   readonly environmentId: string;
   readonly project: string;
   /** The bot to edit; a new one without it. */
   readonly name?: string;
+  /** Prefills the morning brief template (@brief + 07:30 schedule handoff on Save, fork/workflows/BOTS.md). */
+  readonly brief?: boolean;
 };
 
 const RUNS_ON_LABELS: Record<BotPlacementForm["runsOn"], string> = {
@@ -105,8 +119,14 @@ function Field(props: {
 /** Adds or edits one bot of a project: the same record and checks as web's Bots form (`botDraftToRecordInput`). */
 export function BotFormSheet({ route }: StaticScreenProps<BotFormParams>) {
   const environmentId = EnvironmentId.make(route.params.environmentId);
-  const { project, name } = route.params;
+  const { project, name, brief } = route.params;
+  const isBrief = brief === true && name === undefined;
   const navigation = useNavigation();
+  const scheduledTaskEditor = useScheduledTaskEditor();
+  const projectEntry =
+    useProjects().find(
+      (entry) => entry.environmentId === environmentId && entry.workspaceRoot === project,
+    ) ?? null;
   const list = useEnvironmentQuery(
     serverEnvironment.botsList({ environmentId, input: { project } }),
   );
@@ -126,8 +146,8 @@ export function BotFormSheet({ route }: StaticScreenProps<BotFormParams>) {
   const setBot = useAtomCommand(serverEnvironment.setBot, { reportFailure: false });
   const deleteBot = useAtomCommand(serverEnvironment.deleteBot, { reportFailure: false });
   const canOperate = useAtomValue(serverEnvironment.setBot.permissionAtom(environmentId));
-  const connected =
-    useEnvironmentPresentation(environmentId).presentation?.connection.phase === "connected";
+  const environmentPresentation = useEnvironmentPresentation(environmentId).presentation;
+  const connected = environmentPresentation?.connection.phase === "connected";
   const formState = botFormState({
     name,
     data: list.data,
@@ -152,19 +172,39 @@ export function BotFormSheet({ route }: StaticScreenProps<BotFormParams>) {
   const listedRevision = formState.kind === "form" ? formState.revision : undefined;
   const [openedRevision, setOpenedRevision] = useState<string | undefined>(undefined);
   const [stale, setStale] = useState(false);
-  // A bot being edited fills in once the list has it; a new one starts from the first capable agent.
+  const initialAgent = {
+    instanceId: firstProvider === undefined ? "" : String(firstProvider.instanceId),
+    model: defaultModel(firstProvider),
+    holdsCeiling:
+      firstProvider === undefined
+        ? true
+        : botProviderSupport(firstProvider, supportOptions).holdsCeiling,
+  };
+  const projectServers =
+    projectEntry === null
+      ? {}
+      : resolveProjectSettings(
+          config?.settings ?? DEFAULT_SERVER_SETTINGS,
+          projectEntry.id,
+          projectEntry,
+        ).settings.mcpServers;
+  const briefTemplate = isBrief
+    ? morningBriefDraft({ ...initialAgent, servers: projectServers })
+    : null;
+  // A bot being edited fills in once the list has it; a new one starts from the brief template or the first capable agent.
   const current: BotFormDraft =
     draft ??
     (existing !== null
       ? draftFromBotRecord(existing)
-      : emptyBotDraft({
-          instanceId: firstProvider === undefined ? "" : String(firstProvider.instanceId),
-          model: defaultModel(firstProvider),
-          holdsCeiling:
-            firstProvider === undefined
-              ? true
-              : botProviderSupport(firstProvider, supportOptions).holdsCeiling,
-        }));
+      : (briefTemplate?.draft ?? emptyBotDraft(initialAgent)));
+  // Derive the brief wall notice from `current.tools` so live settings changes cannot drift the copy from what Save submits.
+  const currentBriefMcp = current.tools?.mcp ?? [];
+  const briefWallWarning =
+    briefTemplate !== null && currentBriefMcp.length === 0 ? briefTemplate.wallNote : null;
+  const briefWallSummary =
+    briefTemplate !== null && currentBriefMcp.length > 0
+      ? morningBriefWallSummary(currentBriefMcp)
+      : null;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const update = (patch: Partial<BotFormDraft>) => {
@@ -232,6 +272,33 @@ export function BotFormSheet({ route }: StaticScreenProps<BotFormParams>) {
         return;
       }
       list.refresh();
+      if (isBrief) {
+        const room = list.data?.room ?? null;
+        const briefPrompt =
+          built.name === "brief"
+            ? MORNING_BRIEF_PROMPT
+            : MORNING_BRIEF_PROMPT.replace(/^@brief\b/u, `@${built.name}`);
+        if (room !== null && projectEntry !== null) {
+          scheduledTaskEditor.startEditor({
+            environmentId,
+            environmentLabel: environmentPresentation?.entry.target.label ?? "",
+            draft: roomScheduleEditorDraft(scheduledTaskEditor.draftForEnvironment(environmentId), {
+              threadId: ThreadId.make(room.threadId),
+              projectId: projectEntry.id,
+              prompt: briefPrompt,
+              dailyAt: "07:30",
+            }),
+          });
+          navigation.dispatch(StackActions.replace("SettingsScheduledTaskNew"));
+          return;
+        }
+        close();
+        Dialog.alert(
+          "Morning brief saved",
+          `@${built.name} is saved. Open the room, then use Schedule a message to send it its morning message at 07:30.`,
+        );
+        return;
+      }
       close();
     });
   };
@@ -260,7 +327,9 @@ export function BotFormSheet({ route }: StaticScreenProps<BotFormParams>) {
   return (
     <View className="flex-1 bg-screen">
       <AppBar
-        title={name === undefined ? "Add bot" : `Edit @${name}`}
+        title={
+          name !== undefined ? `Edit @${name}` : isBrief ? "Set up the morning brief" : "Add bot"
+        }
         onClose={close}
         closeAccessibilityLabel="Cancel"
         actions={[
@@ -313,6 +382,19 @@ export function BotFormSheet({ route }: StaticScreenProps<BotFormParams>) {
         ) : null}
         {formState.kind !== "form" ? null : (
           <>
+            {briefTemplate === null ? null : (
+              <View className="gap-1.5 rounded-xl border border-separator bg-grouped-card px-3.5 py-3">
+                <Text className="text-sm text-foreground">
+                  @brief reads what changed overnight and answers in the room. Nothing is saved
+                  until you press Save; then its 07:30 schedule opens for you to save too.
+                </Text>
+                {briefWallWarning !== null ? (
+                  <Text className="text-sm text-danger-foreground">{briefWallWarning}</Text>
+                ) : briefWallSummary !== null ? (
+                  <Text className="text-sm text-foreground-muted">{briefWallSummary}</Text>
+                ) : null}
+              </View>
+            )}
             {name === undefined ? (
               <Field
                 label="Name"
@@ -451,6 +533,12 @@ export function BotFormSheet({ route }: StaticScreenProps<BotFormParams>) {
                 description="Reply to @all as well as @name."
                 value={current.listen}
                 onValueChange={(value) => update({ listen: value })}
+              />
+              <ListToggleRow
+                label="Push reports to phone"
+                description="Notify when this bot posts an answer (on servers set up for push)."
+                value={current.notify}
+                onValueChange={(value) => update({ notify: value })}
               />
             </ListSection>
             {name === undefined ? null : (

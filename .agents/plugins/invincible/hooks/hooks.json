@@ -1,0 +1,24 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$(git rev-parse --show-toplevel)\"/.agents/agent-hooks/guard.py --harness goose"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$(git rev-parse --show-toplevel)\"/.agents/bin/eng --root \"$(git rev-parse --show-toplevel)\" evidence fresh --hook"
+          }
+        ]
+      }
+    ]
+  }
+}

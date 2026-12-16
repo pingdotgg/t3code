@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "preToolUse": [
+      {
+        "command": "python3 \"$(git rev-parse --show-toplevel)\"/.agents/agent-hooks/guard.py --harness cursor"
+      }
+    ]
+  },
+  "version": 1
+}

@@ -244,6 +244,7 @@ NodeTest.test(
     NodeAssert.match(problems({ budget: { dayUsd: 0 } }), /dayUsd/);
     NodeAssert.match(problems({ budget: { taskUsd: -1 } }), /taskUsd/);
     NodeAssert.match(problems({ listen: "yes" }), /listen/);
+    NodeAssert.match(problems({ notify: "yes" }), /notify/);
     NodeAssert.match(problems({ listn: false }), /listn/);
     NodeAssert.match(readBot("docs", null).problems.join("\n"), /no record/);
     NodeAssert.match(readBot("docs", ["x"]).problems.join("\n"), /no record/);
@@ -289,6 +290,8 @@ NodeTest.test("a record's defaults: main, answer, $1 a task, $5 a day, listening
   NodeAssert.deepEqual(own?.budget, { taskUsd: 1, dayUsd: 12.5 });
   NodeAssert.equal(own?.listen, false);
   NodeAssert.deepEqual(own?.agent.options, [{ id: "reasoningEffort", value: "high" }]);
+  NodeAssert.equal(readBot("docs", record({ notify: true })).bot?.notify, true);
+  NodeAssert.equal(readBot("docs", record({ notify: false })).bot?.notify, undefined);
 });
 
 NodeTest.test(
@@ -594,7 +597,7 @@ NodeTest.test("memory: a line shaped like a secret is refused, and never repeate
     "the token is ghp_NOTAREALTOKEN000",
     "key sk-not-a-real-key",
     "AKIAnot-a-real-key",
-    "eyJub3QiOiJyZWFsIn0.eyJ4IjoxfQ.bm90LXJlYWw",
+    ["eyJub3QiOiJyZWFsIn0", "eyJ4IjoxfQ", "bm90LXJlYWw"].join("."),
     "clone https://bot:not-a-real-password@github.com/acme/web.git",
     ["-----BEGIN", "OPENSSH PRIVATE KEY-----"].join(" "),
     "password = hunter2-not-real",
@@ -1879,7 +1882,7 @@ NodeTest.test(
       delivered: "the answer",
       remember: [
         "The README lives in docs/.",
-        "token ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+        `token ${["ghp", "abcdefghijklmnopqrstuvwxyz0123456789"].join("_")}`,
         "two\nlines",
         "x".repeat(201),
         "Docs build with mkdocs.",

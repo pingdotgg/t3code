@@ -38,6 +38,7 @@ import {
   botCardSummary,
   botsRouteProject,
   botsScreenState,
+  canSetupMorningBrief,
   roomScheduleEditorDraft,
   roomSentSummary,
 } from "./botsScreenModel";
@@ -321,12 +322,13 @@ function BotsProjectScreen(props: { readonly environmentId: string; readonly pro
     navigation.dispatch(StackActions.push("SettingsScheduledTaskNew"));
   };
 
-  const editBot = (name: string | null) =>
+  const editBot = (name: string | null, brief = false) =>
     navigation.dispatch(
       StackActions.push("BotForm", {
         environmentId,
         project,
         ...(name === null ? {} : { name }),
+        ...(brief ? { brief: true } : {}),
       }),
     );
 
@@ -453,6 +455,12 @@ function BotsProjectScreen(props: { readonly environmentId: string; readonly pro
                 icon="plus"
                 disabled={state.readOnly || state.offline}
                 onPress={() => editBot(null)}
+              />
+              <ListActionRow
+                label="Morning brief"
+                icon="sun.max"
+                disabled={!canSetupMorningBrief(state)}
+                onPress={() => editBot(null, true)}
               />
               {running > 0 ? (
                 <ListActionRow

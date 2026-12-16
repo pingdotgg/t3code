@@ -1,0 +1,1070 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "permissions": [
+    {
+      "action": "shell",
+      "resource": "git add -A",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git add -A *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git add * -A",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git add * -A *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git add --all",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git add --all *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git add * --all",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git add * --all *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git add -u",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git add -u *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git add * -u",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git add * -u *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git add --update",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git add --update *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git add * --update",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git add * --update *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git add .",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git add . *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git add * .",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git add * . *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git add :/",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git add :/ *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git add * :/",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git add * :/ *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git commit *--no-verify*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git push *--no-verify*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git merge *--no-verify*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git am *--no-verify*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git rebase *--no-verify*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git commit -n",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git commit -n *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git commit * -n",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git commit * -n *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add -A",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add -A *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add * -A",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add * -A *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add --all",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add --all *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add * --all",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add * --all *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add -u",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add -u *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add * -u",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add * -u *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add --update",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add --update *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add * --update",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add * --update *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add .",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add . *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add * .",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add * . *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add :/",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add :/ *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add * :/",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * add * :/ *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * commit *--no-verify*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * push *--no-verify*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * merge *--no-verify*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * am *--no-verify*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * rebase *--no-verify*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * commit -n",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * commit -n *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * commit * -n",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * commit * -n *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git stash",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git stash push*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git stash save*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git stash drop*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git stash clear*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git stash -*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git reset *--hard*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean -f",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean -f *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean * -f",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean * -f *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean -fd",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean -fd *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean * -fd",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean * -fd *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean -df",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean -df *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean * -df",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean * -df *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean -fdx",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean -fdx *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean * -fdx",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean * -fdx *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean -dfx",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean -dfx *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean * -dfx",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean * -dfx *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean -xdf",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean -xdf *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean * -xdf",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean * -xdf *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean -fx",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean -fx *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean * -fx",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean * -fx *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean -xf",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean -xf *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean * -xf",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean * -xf *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean --force",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean --force *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean * --force",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git clean * --force *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git checkout .",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git checkout . *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git checkout * .",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git checkout * . *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git checkout :/",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git checkout :/ *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git checkout * :/",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git checkout * :/ *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git restore .",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git restore . *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git restore * .",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git restore * . *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git restore :/",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git restore :/ *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git restore * :/",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git restore * :/ *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git push -f",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git push -f *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git push * -f",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git push * -f *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git push --force",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git push --force *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git push * --force",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git push * --force *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git push --mirror",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git push --mirror *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git push * --mirror",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git push * --mirror *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git push *--force-with-lease*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * stash",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * stash push*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * stash save*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * stash drop*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * stash clear*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * stash -*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * reset *--hard*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean -f",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean -f *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean * -f",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean * -f *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean -fd",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean -fd *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean * -fd",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean * -fd *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean -df",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean -df *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean * -df",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean * -df *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean -fdx",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean -fdx *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean * -fdx",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean * -fdx *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean -dfx",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean -dfx *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean * -dfx",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean * -dfx *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean -xdf",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean -xdf *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean * -xdf",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean * -xdf *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean -fx",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean -fx *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean * -fx",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean * -fx *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean -xf",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean -xf *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean * -xf",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean * -xf *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean --force",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean --force *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean * --force",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * clean * --force *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * checkout .",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * checkout . *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * checkout * .",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * checkout * . *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * checkout :/",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * checkout :/ *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * checkout * :/",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * checkout * :/ *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * restore .",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * restore . *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * restore * .",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * restore * . *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * restore :/",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * restore :/ *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * restore * :/",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * restore * :/ *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * push -f",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * push -f *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * push * -f",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * push * -f *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * push --force",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * push --force *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * push * --force",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * push * --force *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * push --mirror",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * push --mirror *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * push * --mirror",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * push * --mirror *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * push *--force-with-lease*",
+      "effect": "ask"
+    },
+    {
+      "action": "edit",
+      "resource": "*.agents/evidence/*",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "*.eng-evidence/*",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "*.agents/engineering.json",
+      "effect": "ask"
+    }
+  ]
+}

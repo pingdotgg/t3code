@@ -747,7 +747,39 @@ jobs:
               - --filter=@t3tools/scripts...
 
       - name: Install mobile native static analysis tools
-        run: brew bundle install --file apps/mobile/Brewfile
+        # Fork: the Brewfile's three tools as pinned release downloads, each checked by its sha256, not brew bundle: on
+        # the hosted Intel Mac, brew sat silent for 24 minutes installing ktlint and detekt (#306, #307), most likely
+        # building openjdk from source. ktlint and detekt run on the runner's own JDK 17.
+        env:
+          KTLINT_VERSION: 2.0.0
+          KTLINT_SHA256: 863fb449dff3d682a28eef9d00efec86e7da80228a413a11d235eda7472478e5
+          DETEKT_VERSION: 1.23.8
+          DETEKT_SHA256: ff9f9258879ff2ec4349114740221498afec46a85cf6302c9f80b06eb4429501
+          SWIFTLINT_VERSION: 0.65.1
+          SWIFTLINT_SHA256: c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0
+        run: |
+          set -euo pipefail
+          java_home="${JAVA_HOME_17_X64:-}"
+          [ -n "$java_home" ] && [ -x "$java_home/bin/java" ] || { echo "no JDK 17 on this runner (JAVA_HOME_17_X64)" >&2; exit 1; }
+          export JAVA_HOME="$java_home" PATH="$java_home/bin:$PATH"
+          tools="$RUNNER_TEMP/native-lint-tools"
+          mkdir -p "$tools/bin"
+          cd "$tools"
+          fetch() { curl -fsSL --retry 3 -o "$2" "$1" && echo "$3  $2" | shasum -a 256 -c -; }
+          fetch "https://github.com/pinterest/ktlint/releases/download/$KTLINT_VERSION/ktlint" ktlint "$KTLINT_SHA256"
+          install -m 755 ktlint bin/ktlint
+          fetch "https://github.com/detekt/detekt/releases/download/v$DETEKT_VERSION/detekt-cli-$DETEKT_VERSION.zip" detekt.zip "$DETEKT_SHA256"
+          unzip -q detekt.zip
+          ln -s "$tools/detekt-cli-$DETEKT_VERSION/bin/detekt-cli" bin/detekt
+          fetch "https://github.com/realm/SwiftLint/releases/download/$SWIFTLINT_VERSION/portable_swiftlint.zip" swiftlint.zip "$SWIFTLINT_SHA256"
+          unzip -q swiftlint.zip -d swiftlint
+          install -m 755 swiftlint/swiftlint bin/swiftlint
+          bin/ktlint --version
+          bin/detekt --version
+          bin/swiftlint version
+          echo "JAVA_HOME=$java_home" >> "$GITHUB_ENV"
+          echo "$java_home/bin" >> "$GITHUB_PATH"
+          echo "$tools/bin" >> "$GITHUB_PATH"
 
       - name: Lint mobile native sources
         run: vp run lint:mobile

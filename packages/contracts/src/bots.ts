@@ -129,6 +129,8 @@ export const BotRecordInput = refusingUnknownFields(
     deliver: Schema.optional(BotDeliver),
     budget: Schema.optional(BotBudgetInput),
     listen: Schema.optional(Schema.Boolean),
+    /** Whether a posted answer pushes to the owner's phone (OwnPush, FORK.md "Push"). */
+    notify: Schema.optional(Schema.Boolean),
     tools: Schema.optional(refusingUnknownFields(BotTools)),
     machine: Schema.optional(BotMachine),
     runsOn: Schema.optional(BotRunsOn),
@@ -146,6 +148,7 @@ export const BotRecord = Schema.Struct({
   deliver: BotDeliver,
   budget: BotBudget,
   listen: Schema.Boolean,
+  notify: Schema.optional(Schema.Boolean),
   tools: Schema.optional(BotTools),
   machine: Schema.optional(BotMachine),
   runsOn: Schema.optional(BotRunsOn),

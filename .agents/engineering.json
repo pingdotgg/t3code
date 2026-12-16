@@ -1,0 +1,58 @@
+{
+  "schema": "eng-config/v1",
+  "project": "invincible",
+  "commands": {
+    "fast": [
+      {
+        "name": "fork-workflows-test",
+        "run": "node --test fork/workflows/*.test.ts",
+        "timeout": 120
+      },
+      {
+        "name": "check-changed",
+        "run": "pnpm run check:changed --compact",
+        "timeout": 600
+      }
+    ],
+    "full": [
+      {
+        "name": "check-changed",
+        "run": "pnpm run check:changed --compact",
+        "timeout": 900
+      },
+      {
+        "name": "fork-check",
+        "run": "bash fork/upstream-merge.sh --check",
+        "timeout": 900
+      },
+      {
+        "name": "i18n-check",
+        "run": "pnpm run i18n:check",
+        "timeout": 300
+      },
+      {
+        "name": "knip-check",
+        "run": "pnpm run knip:check",
+        "timeout": 300
+      }
+    ]
+  },
+  "security": {
+    "required": ["gitleaks", "semgrep"],
+    "optional": ["osv-scanner", "actionlint"],
+    "gitleaks_config": ".agents/config/gitleaks.toml",
+    "semgrep_config": ".agents/config/semgrep.yml",
+    "gitleaks_history": false,
+    "timeout": 600
+  },
+  "budgets": {
+    "fast_seconds": 300,
+    "full_seconds": 1800
+  },
+  "parallel": {
+    "max_worktrees": 4
+  },
+  "impact": {
+    "base": "origin/main"
+  }
+}

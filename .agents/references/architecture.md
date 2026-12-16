@@ -1,0 +1,5 @@
+# Reference architecture
+
+Default dependency direction: entry points -> application/use cases -> domain/core -> foundational types. Infrastructure implements ports declared by core/application. Composition roots wire concrete adapters. Core does not import GUI, transport or databases unless an accepted ADR explains why. Enforce allowed dependency edges in executable checks.
+
+Use apps/ for deployable entry points (desktop, mobile, web, server, CLI); packages/ or crates/ for core, contracts, commands, adapters, runtime, SDK and UI. Use tests/ for integration, contract, e2e, fixtures, performance and security. Use docs/ for architecture, decisions, development, operations and user documentation. Use deploy/ for infrastructure and tools/ for automation. Unit tests may live alongside code. Use a single package for simple tools. Add boundaries only for real ownership or deployment needs; do not create empty packages. Document data ownership, errors, concurrency, permissions, extension APIs and compatibility.

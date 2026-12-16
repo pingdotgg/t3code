@@ -65,7 +65,13 @@ echo "checking $(git rev-parse --short=12 HEAD) on upstream ${BASE:0:12}"
 fail=0
 
 # The upstream files the fork edits are FORK.md's table, no more and no fewer.
-edited=$(git diff --name-only "$BASE" HEAD -- . ':!fork' ':!FORK.md' | sort)
+# Added Invincible kit files under .agents/ stay outside the table; upstream's own .agents/ files remain tracked.
+edited=$(
+  {
+    git diff --name-only "$BASE" HEAD -- . ':!fork' ':!FORK.md' ':!.agents'
+    git diff --name-only --diff-filter=a "$BASE" HEAD -- .agents
+  } | sort -u
+)
 listed=$(edited_table | sed -n 's/^| *`\([^`]*\)` *|.*/\1/p' | sort -u)
 if [ "$edited" != "$listed" ]; then
   echo "FORK.md's table and the upstream files edited differ (< edited, > listed):"
