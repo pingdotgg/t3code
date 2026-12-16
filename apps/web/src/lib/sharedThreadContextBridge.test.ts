@@ -107,6 +107,71 @@ describe("needsSharedThreadBridge", () => {
       }),
     ).toBe(true);
   });
+
+  it("bridges disconnected explicitly-linked sandboxes when target uses sbx-sessions or lacks native sharedSessions", () => {
+    const sandboxRecord = threadContextRecord(
+      { environmentId: ENV_SANDBOX_B, threadId: THREAD_ID },
+      "Sleeping Sandbox Chat",
+    );
+    const explicitLinks = new Map([[ENV_SANDBOX_B, "sbx-daring-penguin"]]);
+
+    expect(
+      needsSharedThreadBridge({
+        targetEnvironmentId: ENV_SANDBOX_A,
+        targetServerConfig: {
+          sharedSessions: {
+            enabled: true,
+            backend: "sbx-sessions",
+            environments: [],
+          },
+        },
+        explicitLinkedEnvironments: explicitLinks,
+        sourceEnvironmentConnected: false,
+        record: sandboxRecord,
+      }),
+    ).toBe(true);
+
+    expect(
+      needsSharedThreadBridge({
+        targetEnvironmentId: ENV_SANDBOX_A,
+        targetServerConfig: null,
+        explicitLinkedEnvironments: explicitLinks,
+        sourceEnvironmentConnected: false,
+        record: sandboxRecord,
+      }),
+    ).toBe(true);
+
+    expect(
+      needsSharedThreadBridge({
+        targetEnvironmentId: ENV_SANDBOX_A,
+        targetServerConfig: {
+          sharedSessions: {
+            enabled: true,
+            backend: "sbx-sessions",
+            environments: [],
+          },
+        },
+        explicitLinkedEnvironments: explicitLinks,
+        sourceEnvironmentConnected: true,
+        record: sandboxRecord,
+      }),
+    ).toBe(false);
+
+    expect(
+      needsSharedThreadBridge({
+        targetEnvironmentId: ENV_SANDBOX_A,
+        targetServerConfig: {
+          sharedSessions: {
+            enabled: true,
+            environments: [{ environmentId: ENV_SANDBOX_B, label: "sbx-daring-penguin" as never }],
+          },
+        },
+        explicitLinkedEnvironments: explicitLinks,
+        sourceEnvironmentConnected: false,
+        record: sandboxRecord,
+      }),
+    ).toBe(false);
+  });
 });
 
 describe("formatSharedThreadTranscript", () => {

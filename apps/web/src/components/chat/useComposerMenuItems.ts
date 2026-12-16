@@ -45,8 +45,10 @@ import {
   useEnvironments,
 } from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
-import { sandboxEnvironment } from "~/state/sandbox";
+import { sandboxEnvironment, useSandboxHostEnvironmentId } from "~/state/sandbox";
+import { selectSandboxControlPlaneUrl } from "~/state/sandboxControlPlane";
 import { environmentPresentations } from "~/state/presentation";
+import { useClientSettings } from "~/hooks/useSettings";
 import { SBX_SESSION_ENVIRONMENT_PREFIX } from "../../lib/sharedThreadContextBridge.logic";
 import {
   pullRequestEnvironment,
@@ -166,9 +168,16 @@ export function useComposerMenuItems({
     pathTriggerQuery,
   );
   const serverConfigs = useAtomValue(environmentPresentations.serverConfigsAtom);
+  const sandboxHostEnvironmentId = useSandboxHostEnvironmentId();
+  const sandboxControlPlaneUrl = useClientSettings((settings) =>
+    selectSandboxControlPlaneUrl(settings),
+  );
   const sbxSessionsQueryEnvId = (() => {
     if (!isPathTrigger) return null;
-    if (serverConfigs.get(environmentId)?.sharedSessions?.enabled === true) {
+    if (
+      connectedEnvironmentIds.has(environmentId) &&
+      serverConfigs.get(environmentId)?.sharedSessions?.enabled === true
+    ) {
       return environmentId;
     }
     for (const env of liveEnvironments) {
@@ -177,6 +186,17 @@ export function useComposerMenuItems({
         env.serverConfig?.sharedSessions?.enabled === true
       ) {
         return env.environmentId;
+      }
+    }
+    if (sandboxControlPlaneUrl.length > 0) {
+      if (
+        sandboxHostEnvironmentId !== null &&
+        connectedEnvironmentIds.has(sandboxHostEnvironmentId)
+      ) {
+        return sandboxHostEnvironmentId;
+      }
+      if (connectedEnvironmentIds.has(environmentId)) {
+        return environmentId;
       }
     }
     return null;
@@ -193,7 +213,8 @@ export function useComposerMenuItems({
           input: {
             query: debouncedSbxSessionQuery,
             limit: 10,
-            ...(gitCwd ? { projectCwd: gitCwd } : {}),
+            harness: "t3",
+            ...(sbxSessionsQueryEnvId === environmentId && gitCwd ? { projectCwd: gitCwd } : {}),
           },
         })
       : null,
@@ -328,29 +349,60 @@ export function useComposerMenuItems({
           if (contentThreadItems.length >= 8) break;
         }
       }
+      const shellByThreadId = new Map<ThreadId, (typeof environmentThreadShells)[number]>();
+      for (const shell of environmentThreadShells) {
+        if (shell.archivedAt !== null) continue;
+        if (!shellByThreadId.has(shell.id)) {
+          shellByThreadId.set(shell.id, shell);
+        }
+      }
       const storedSessionItems: Array<Extract<ComposerCommandItem, { type: "thread" }>> = [];
       if (trimmedPathQuery.length > 0 && sbxSessionSearch.data?.enabled === true) {
         for (const session of sbxSessionSearch.data.sessions) {
           const threadId = ThreadId.make(session.id);
+          if (activeThreadId !== null && threadId === activeThreadId) continue;
           if (seenThreadIds.has(threadId)) continue;
           seenThreadIds.add(threadId);
-          const sandboxEnvId = EnvironmentId.make(
-            `${SBX_SESSION_ENVIRONMENT_PREFIX}${session.sandbox || "store"}`,
-          );
-          const harnessLabel =
-            session.harness && session.harness !== "t3"
+          const matchedShell = shellByThreadId.get(threadId);
+          const usableShell =
+            matchedShell &&
+            (matchedShell.environmentId === environmentId ||
+              effectiveThreadReferenceEnvironments.has(matchedShell.environmentId))
+              ? matchedShell
+              : undefined;
+          const targetEnvironmentId = usableShell
+            ? usableShell.environmentId
+            : EnvironmentId.make(`${SBX_SESSION_ENVIRONMENT_PREFIX}${session.sandbox || "store"}`);
+          const machine = usableShell
+            ? usableShell.environmentId === environmentId
+              ? undefined
+              : effectiveThreadReferenceEnvironments.get(usableShell.environmentId)
+            : undefined;
+          const baseLabel = usableShell
+            ? formatComposerThreadDescription(
+                {
+                  isOwnSideChat:
+                    usableShell.lineage.sideChat === true &&
+                    usableShell.environmentId === environmentId &&
+                    usableShell.lineage.parentThreadId === activeThreadId &&
+                    usableShell.latestUserMessageAt !== null,
+                  machine,
+                },
+                messages,
+              )
+            : session.harness && session.harness !== "t3"
               ? `${session.harness} session`
               : "Stored session";
           const details = [
-            harnessLabel,
-            session.sandbox || null,
+            baseLabel,
+            !usableShell && session.sandbox ? session.sandbox : null,
             session.snippet ? session.snippet.replace(/\s+/g, " ").trim() : null,
           ].filter((part): part is string => Boolean(part));
           storedSessionItems.push({
             id: `sbx-session:${session.sandbox}:${session.harness}:${session.id}`,
             type: "thread",
-            thread: { environmentId: sandboxEnvId, threadId },
-            label: session.title,
+            thread: { environmentId: targetEnvironmentId, threadId },
+            label: usableShell?.title ?? session.title,
             description: details.join(" · "),
           });
         }

@@ -7,6 +7,7 @@ import { MessagesSquareIcon } from "lucide-react";
 import { useGT } from "gt-react";
 
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { isSbxSessionEnvironmentId } from "~/lib/sharedThreadContextBridge.logic";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { textDirection } from "~/textDirection";
 import { buildThreadRouteParams } from "~/threadRoutes";
@@ -33,12 +34,13 @@ export function ThreadContextChip(props: {
 }) {
   const gt = useGT();
   const { environmentId, threadId } = props.record;
+  const isSbxSession = isSbxSessionEnvironmentId(environmentId);
   const threadRef = { environmentId, threadId };
   const shellAtom = environmentThreadShells.quietThreadShellAtom(threadRef);
   const shellTitle = useAtomValue(shellAtom, selectShellTitle);
   const shellProjectId = useAtomValue(shellAtom, selectShellProjectId);
   const lookup = useEnvironmentQuery(
-    shellTitle === null && props.projectId === undefined
+    !isSbxSession && shellTitle === null && props.projectId === undefined
       ? orchestrationEnvironment.threadLinkMetadata({
           environmentId,
           input: { threadIds: [threadId] },
@@ -47,7 +49,9 @@ export function ThreadContextChip(props: {
   );
   const metadata = lookup.data?.[threadId];
   const projectId = shellProjectId ?? props.projectId ?? metadata?.projectId;
-  const project = useProject(projectId ? scopeProjectRef(environmentId, projectId) : null);
+  const project = useProject(
+    !isSbxSession && projectId ? scopeProjectRef(environmentId, projectId) : null,
+  );
   const title = shellTitle || metadata?.title.trim() || props.record.title;
   const navigate = useNavigate();
   const view = useOwnerWindow();
@@ -58,26 +62,31 @@ export function ThreadContextChip(props: {
           <ContextChip
             kind="thread"
             {...(props.unreadable ? { state: "invalid" as const } : {})}
-            render={
-              <Link
-                to="/$environmentId/$threadId"
-                params={{ environmentId, threadId }}
-                onClick={(event) => {
-                  const shell = readThreadShell(threadRef);
-                  if (shell?.lineage.sideChat !== true || event.button !== 0) return;
-                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                  // A side chat opens as a tab beside its parent, not as its own page.
-                  event.preventDefault();
-                  void navigate({
-                    to: "/$environmentId/$threadId",
-                    params: buildThreadRouteParams(
-                      resolveThreadOpenRoute(threadRef, shell, view !== window),
-                    ),
-                  });
-                }}
-                draggable={false}
-              />
-            }
+            {...(isSbxSession
+              ? { tabIndex: 0 }
+              : {
+                  render: (
+                    <Link
+                      to="/$environmentId/$threadId"
+                      params={{ environmentId, threadId }}
+                      onClick={(event) => {
+                        const shell = readThreadShell(threadRef);
+                        if (shell?.lineage.sideChat !== true || event.button !== 0) return;
+                        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+                          return;
+                        // A side chat opens as a tab beside its parent, not as its own page.
+                        event.preventDefault();
+                        void navigate({
+                          to: "/$environmentId/$threadId",
+                          params: buildThreadRouteParams(
+                            resolveThreadOpenRoute(threadRef, shell, view !== window),
+                          ),
+                        });
+                      }}
+                      draggable={false}
+                    />
+                  ),
+                })}
             aria-label={gt`Thread, ${{ title }}`}
             data-markdown-copy={props.copyMarkdown}
             className="no-underline"

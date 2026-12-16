@@ -4082,6 +4082,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       // machine's comes in as its transcript.
       if (
         ref.environmentId !== environmentId &&
+        !isSbxSessionEnvironmentId(ref.environmentId) &&
         !threadReferenceEnvironments.has(ref.environmentId)
       ) {
         void importDroppedThread(

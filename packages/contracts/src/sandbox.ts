@@ -405,7 +405,9 @@ export type SandboxStoredSession = typeof SandboxStoredSession.Type;
 export const SandboxSearchSessionsInput = Schema.Struct({
   query: Schema.String,
   limit: Schema.optional(Schema.Int),
+  harness: Schema.optional(Schema.String),
   projectCwd: Schema.optional(Schema.String),
+  controlPlane: Schema.optional(SandboxControlPlane),
 });
 export type SandboxSearchSessionsInput = typeof SandboxSearchSessionsInput.Type;
 
@@ -419,6 +421,7 @@ export const SandboxShowSessionInput = Schema.Struct({
   id: Schema.String,
   maxChars: Schema.optional(Schema.Int),
   projectCwd: Schema.optional(Schema.String),
+  controlPlane: Schema.optional(SandboxControlPlane),
 });
 export type SandboxShowSessionInput = typeof SandboxShowSessionInput.Type;
 

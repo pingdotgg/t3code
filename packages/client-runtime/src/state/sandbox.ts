@@ -9,7 +9,9 @@ import {
   type SandboxRemoveProfileInput,
   type SandboxRemoveTeamMemberInput,
   type SandboxRunPluginActionInput,
+  type SandboxSearchSessionsInput,
   type SandboxSetProfileSettingInput,
+  type SandboxShowSessionInput,
   type SandboxSleepInput,
   type SandboxStatusInput,
   type SandboxStatusResult,
@@ -136,12 +138,20 @@ export function createSandboxEnvironmentAtoms<R, ER>(
       tag: WS_METHODS.sandboxSearchSessions,
       staleTimeMs: 15_000,
       idleTtlMs: 60_000,
+      execute: (input: SandboxSearchSessionsInput) =>
+        withControlPlane(input).pipe(
+          Effect.flatMap((payload) => request(WS_METHODS.sandboxSearchSessions, payload)),
+        ),
     }),
     showSession: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "sandbox:show-session",
       tag: WS_METHODS.sandboxShowSession,
       staleTimeMs: 60_000,
       idleTtlMs: 2 * 60_000,
+      execute: (input: SandboxShowSessionInput) =>
+        withControlPlane(input).pipe(
+          Effect.flatMap((payload) => request(WS_METHODS.sandboxShowSession, payload)),
+        ),
     }),
     /** A profile's settings as the control plane has them; fails without a control plane. */
     profileSettings: createEnvironmentRpcQueryAtomFamily(runtime, {

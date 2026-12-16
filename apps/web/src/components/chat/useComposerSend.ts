@@ -117,6 +117,7 @@ import {
   responseContextReference,
 } from "../../lib/composerContextRecords";
 import { resolveSharedThreadContextsForEnvironment } from "../../lib/sharedThreadContextBridge";
+import { isSbxSessionEnvironmentId } from "../../lib/sharedThreadContextBridge.logic";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { threadEnvironment } from "../../state/threads";
@@ -714,7 +715,7 @@ export function useComposerSend(input: ComposerSendInput) {
     ) => {
       const strandedThread = threadContextsOutsideEnvironment({
         text,
-        records,
+        records: records.filter((record) => !isSbxSessionEnvironmentId(record.environmentId)),
         environmentId,
         linkedEnvironments,
       })[0];

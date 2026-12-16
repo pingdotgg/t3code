@@ -64,6 +64,7 @@ export function needsSharedThreadBridge(input: {
   readonly targetEnvironmentId: EnvironmentId;
   readonly targetServerConfig: Pick<ServerConfig, "sharedSessions"> | null | undefined;
   readonly explicitLinkedEnvironments: ReadonlyMap<EnvironmentId, string>;
+  readonly sourceEnvironmentConnected?: boolean | undefined;
   readonly record: Pick<ThreadContextRecord, "environmentId">;
 }): boolean {
   const sourceEnvironmentId = input.record.environmentId;
@@ -73,10 +74,13 @@ export function needsSharedThreadBridge(input: {
   if (sourceEnvironmentId === input.targetEnvironmentId) {
     return false;
   }
-  if (input.explicitLinkedEnvironments.has(sourceEnvironmentId)) {
-    return false;
-  }
   const sharedSessions = input.targetServerConfig?.sharedSessions;
+  if (input.explicitLinkedEnvironments.has(sourceEnvironmentId)) {
+    return (
+      input.sourceEnvironmentConnected === false &&
+      (sharedSessions?.enabled !== true || sharedSessions.backend === "sbx-sessions")
+    );
+  }
   if (
     sharedSessions?.enabled === true &&
     sharedSessions.backend !== "sbx-sessions" &&

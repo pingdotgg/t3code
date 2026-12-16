@@ -1,9 +1,13 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
-import { CircleAlertIcon, GitBranchIcon } from "lucide-react";
+import { CircleAlertIcon, CloudIcon, GitBranchIcon } from "lucide-react";
 import { useGT } from "gt-react";
 
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
+import {
+  isSbxSessionEnvironmentId,
+  SBX_SESSION_ENVIRONMENT_PREFIX,
+} from "~/lib/sharedThreadContextBridge.logic";
 import { useQuietThreadShell, type useProject } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
 import { textDirection } from "~/textDirection";
@@ -42,6 +46,9 @@ export function ThreadChipHoverCard(props: {
   const modelLabel = model
     ? getTriggerDisplayModelName(model, provider?.driver)
     : shell?.modelSelection.model.trim();
+  const sbxSessionName = isSbxSessionEnvironmentId(props.threadRef.environmentId)
+    ? props.threadRef.environmentId.slice(SBX_SESSION_ENVIRONMENT_PREFIX.length)
+    : null;
   return (
     <ThreadHoverCard
       title={props.title}
@@ -57,6 +64,12 @@ export function ThreadChipHoverCard(props: {
         ) : null
       }
     >
+      {shell === null && sbxSessionName ? (
+        <div className="flex min-w-0 items-center gap-2">
+          <CloudIcon className="size-3 shrink-0 stroke-muted-foreground" />
+          <div className="min-w-0 truncate text-foreground/75">{sbxSessionName}</div>
+        </div>
+      ) : null}
       {props.project ? (
         <div className="flex min-w-0 items-center gap-2">
           <ProjectFavicon project={props.project} className="size-3 shrink-0" />

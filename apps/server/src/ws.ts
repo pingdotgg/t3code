@@ -4929,14 +4929,18 @@ const layerWsRpc = (
                 }),
           [WS_METHODS.sandboxSearchSessions]: (input) =>
             Option.isSome(sharedSessions)
-              ? sharedSessions.value.searchSessions(input)
+              ? controlPlaneSignIn
+                  .withSignIn(input)
+                  .pipe(Effect.flatMap(sharedSessions.value.searchSessions))
               : Effect.succeed({
                   enabled: false,
                   sessions: [],
                 }),
           [WS_METHODS.sandboxShowSession]: (input) =>
             Option.isSome(sharedSessions)
-              ? sharedSessions.value.showSession(input)
+              ? controlPlaneSignIn
+                  .withSignIn(input)
+                  .pipe(Effect.flatMap(sharedSessions.value.showSession))
               : Effect.succeed({
                   found: false,
                   session: null,

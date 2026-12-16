@@ -15,12 +15,15 @@ import { Atom } from "effect/reactivity";
 import { useContext, useEffect, useEffectEvent } from "react";
 
 import { useNowMinute } from "../hooks/useNowMinute";
+import { useClientSettings } from "../hooks/useSettings";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
 import { useEnvironmentIdentities, useEnvironments } from "./environments";
 import { environmentPresentations } from "./presentation";
 import { relayEnvironmentDiscovery } from "./relay";
 import { useEnvironmentQuery } from "./query";
+import { isSandboxCatalogEntry, isSandboxDeletedErrorMessage } from "./sandbox.logic";
+import { selectSandboxControlPlaneUrl } from "./sandboxControlPlane";
 import { useEnvironmentsWithScope } from "./session";
 import { useAtomCommand } from "./use-atom-command";
 
@@ -84,9 +87,15 @@ export function useThreadReferenceEnvironments(
   const identities = useEnvironmentIdentities();
   const { environments } = useEnvironments();
   const serverConfigs = useAtomValue(environmentPresentations.serverConfigsAtom);
+  const sandboxControlPlaneUrl = useClientSettings((settings) =>
+    selectSandboxControlPlaneUrl(settings),
+  );
   if (environmentId === null) {
     return linked;
   }
+  const hasStoredSessionsSource =
+    sandboxControlPlaneUrl.length > 0 ||
+    Array.from(serverConfigs.values()).some((config) => config.sharedSessions?.enabled === true);
   const identityLabels = new Map(
     identities.map((identity) => [identity.environmentId, identity.label]),
   );
@@ -102,7 +111,12 @@ export function useThreadReferenceEnvironments(
   }
   for (const env of environments) {
     if (env.environmentId === environmentId) continue;
-    if (env.connection.phase !== "connected") continue;
+    const isConnected = env.connection.phase === "connected";
+    const isSleepingSandbox =
+      hasStoredSessionsSource &&
+      isSandboxCatalogEntry(env.entry) &&
+      !isSandboxDeletedErrorMessage(env.connection.error);
+    if (!isConnected && !isSleepingSandbox) continue;
     if (!merged.has(env.environmentId)) {
       merged.set(
         env.environmentId,

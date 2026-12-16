@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   EnvironmentId,
   MessageId,
@@ -15,6 +16,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
+  type SandboxStoredSession,
 } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
@@ -23,14 +25,22 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { THREAD_READ_TRUNCATED_NOTE } from "../mcp/threadMcpProjection.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { SharedSessionStore, layer as sharedSessionStoreLayer } from "./SharedSessionStore.ts";
+import {
+  SharedSessionStore,
+  layer as sharedSessionStoreLayer,
+  parseSbxSearchSessionsStdout,
+  parseSbxShowSessionStdout,
+  rankAndFilterStoredSessions,
+} from "./SharedSessionStore.ts";
 
 const at = (ms: number) => DateTime.makeUnsafe(ms);
 
@@ -90,6 +100,7 @@ function makeLayer(input: {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly threads: ReadonlyArray<SeededThread>;
+  readonly spawnerLayer?: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner>;
 }) {
   const byId = new Map(input.threads.map((thread) => [thread.shell.id, thread] as const));
 
@@ -205,7 +216,11 @@ function makeLayer(input: {
     }) as never,
   });
 
-  return sharedSessionStoreLayer.pipe(
+  const withSpawner = input.spawnerLayer
+    ? sharedSessionStoreLayer.pipe(Layer.provide(input.spawnerLayer))
+    : sharedSessionStoreLayer;
+
+  return withSpawner.pipe(
     Layer.provide(configLayer),
     Layer.provide(mockEnv),
     Layer.provide(mockThreadMgmt),
@@ -635,6 +650,339 @@ it.effect("getCachedStatus returns None until resolveMode warms the cache, then 
             threads: [],
           }).pipe(Layer.provideMerge(configProviderLayer)),
         ),
+      );
+    }),
+  ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+const textEncoder = new TextEncoder();
+
+function makeSpawnerHandle(output: string, exitCode = 0): ChildProcessSpawner.ChildProcessHandle {
+  const stdout = output.length === 0 ? Stream.empty : Stream.make(textEncoder.encode(output));
+  return ChildProcessSpawner.makeHandle({
+    pid: ChildProcessSpawner.ProcessId(101),
+    stdout,
+    stderr: Stream.empty,
+    all: stdout,
+    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+    exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(exitCode) }),
+    isRunning: Effect.succeed(false),
+    kill: () => Effect.void,
+    stdin: Sink.drain,
+    getInputFd: () => Sink.drain,
+    getOutputFd: () => Stream.empty,
+    unref: Effect.succeed(Effect.void),
+  });
+}
+
+it.effect("parses sbx search/show stdout formats and ranks/filters stored sessions", () =>
+  Effect.sync(() => {
+    const searchOut = JSON.stringify({
+      source: "control plane",
+      total: 2,
+      results: [
+        {
+          id: "sess-a",
+          title: "can you run the aggregations on the corpus, and al...",
+          harness: "t3",
+          sandbox: "daring-penguin",
+          person: "cole",
+          updatedAt: "2026-12-15T23:38:34.834Z",
+          snippet: "running the aggregator benchmark",
+        },
+        {
+          id: "",
+          title: "missing id",
+        },
+      ],
+    });
+    assert.deepEqual(
+      parseSbxSearchSessionsStdout(searchOut).map((session) => session.id),
+      ["sess-a"],
+    );
+
+    const lsOut = JSON.stringify({
+      source: "control plane",
+      total: 1,
+      sessions: [
+        {
+          id: "sess-ls",
+          title: "Latest thread",
+          harness: "t3",
+          sandbox: "smooth-bear",
+          person: "cole",
+          updatedAt: "2026-12-16T00:00:00.000Z",
+        },
+      ],
+    });
+    assert.deepEqual(
+      parseSbxSearchSessionsStdout(lsOut).map((session) => session.id),
+      ["sess-ls"],
+    );
+
+    const wrappedShowOut = JSON.stringify({
+      source: "control plane",
+      session: {
+        id: "e2318a9b-bbb2-456d-b521-9426dda72b06",
+        title: "can you run the aggregations on the corpus, and al...",
+        harness: "t3",
+        sandbox: "daring-penguin",
+        person: "cole",
+        updatedAt: "2026-12-15T23:38:34.834Z",
+        transcript: "0123456789abcdef",
+        truncated: false,
+      },
+    });
+    const shownWrapped = parseSbxShowSessionStdout(wrappedShowOut, 10);
+    assert.isTrue(shownWrapped.found);
+    assert.equal(shownWrapped.session?.id, "e2318a9b-bbb2-456d-b521-9426dda72b06");
+    assert.equal(shownWrapped.transcript, "0123456789");
+    assert.isTrue(shownWrapped.truncated);
+
+    const flatShowOut = JSON.stringify({
+      id: "flat-1",
+      title: "Flat session",
+      harness: "claude",
+      sandbox: "sbx-1",
+      person: "cole",
+      updatedAt: "2026-12-15T00:00:00.000Z",
+      transcript: "hello",
+    });
+    const shownFlat = parseSbxShowSessionStdout(flatShowOut, 100);
+    assert.isTrue(shownFlat.found);
+    assert.equal(shownFlat.session?.id, "flat-1");
+    assert.equal(shownFlat.transcript, "hello");
+    assert.isFalse(shownFlat.truncated);
+
+    const makeSession = (overrides: Partial<SandboxStoredSession>): SandboxStoredSession => ({
+      id: "id",
+      title: "Title",
+      harness: "t3",
+      sandbox: "sbx-1",
+      person: "cole",
+      updatedAt: "2026-12-15T00:00:00.000Z",
+      ...overrides,
+    });
+    const ranked = rankAndFilterStoredSessions(
+      [
+        makeSession({
+          id: "noise-ag",
+          title: "<t3_code_instructions>",
+          harness: "antigravity",
+          sandbox: "tiny-bear",
+        }),
+        makeSession({
+          id: "body-only",
+          title: "Unrelated refactor",
+          harness: "t3",
+          sandbox: "jolly-turtle",
+        }),
+        makeSession({
+          id: "dup-claude",
+          title: "can you run the aggregations on the corpus",
+          harness: "claude",
+          sandbox: "daring-penguin",
+        }),
+        makeSession({
+          id: "word-split",
+          title: "aggregations: can you please run them",
+          harness: "t3",
+          sandbox: "tiny-bear",
+        }),
+        makeSession({
+          id: "exact-phrase-t3",
+          title: "can you run the aggregations on the corpus",
+          harness: "t3",
+          sandbox: "daring-penguin",
+        }),
+      ],
+      "can you run the aggregations",
+      10,
+    );
+    assert.deepEqual(
+      ranked.map((s) => s.id),
+      ["exact-phrase-t3", "word-split", "body-only"],
+    );
+  }),
+);
+
+it.effect("reads, searches, shows, and caches mode in sbxctl knowledge-cli mode", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sbx-knowledge-cli-" });
+      const baseDir = path.join(root, "base");
+      const projectDir = path.join(root, "repo");
+      const fakeSbx = path.join(root, "sbx");
+      const missingKnowledgeDir = path.join(root, "missing-knowledge");
+      yield* fs.makeDirectory(baseDir, { recursive: true });
+      yield* fs.makeDirectory(projectDir, { recursive: true });
+      yield* fs.writeFileString(fakeSbx, "");
+
+      const calls: Array<ReadonlyArray<string>> = [];
+      const spawnerLayer = Layer.succeed(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make((command) => {
+          if (!ChildProcess.isStandardCommand(command)) {
+            return Effect.die("Unexpected pipeline command");
+          }
+          const args = command.args.map((arg) => (typeof arg === "string" ? arg : String(arg)));
+          calls.push(args);
+          if (args[0] === "sessions" && args[1] === "ls") {
+            return Effect.succeed(
+              makeSpawnerHandle(
+                JSON.stringify({
+                  source: "control plane",
+                  total: 1,
+                  sessions: [
+                    {
+                      id: "e2318a9b-bbb2-456d-b521-9426dda72b06",
+                      title: "can you run the aggregations on the corpus, and al...",
+                      harness: "t3",
+                      sandbox: "daring-penguin",
+                      person: "cole",
+                      updatedAt: "2026-12-15T23:38:34.834Z",
+                    },
+                  ],
+                }),
+              ),
+            );
+          }
+          if (args[0] === "sessions" && args[1] === "search") {
+            return Effect.succeed(
+              makeSpawnerHandle(
+                JSON.stringify({
+                  source: "control plane",
+                  total: 2,
+                  results: [
+                    {
+                      id: "ag-wrapper",
+                      title: "<t3_code_instructions>",
+                      harness: "antigravity",
+                      sandbox: "tiny-bear",
+                      person: "cole",
+                      updatedAt: "2026-12-15T17:13:09.000Z",
+                      snippet: "aggregations",
+                    },
+                    {
+                      id: "e2318a9b-bbb2-456d-b521-9426dda72b06",
+                      title: "can you run the aggregations on the corpus, and al...",
+                      harness: "t3",
+                      sandbox: "daring-penguin",
+                      person: "cole",
+                      updatedAt: "2026-12-15T23:38:34.834Z",
+                      snippet: "running the aggregator benchmark",
+                    },
+                  ],
+                }),
+              ),
+            );
+          }
+          if (args[0] === "sessions" && args[1] === "show") {
+            return Effect.succeed(
+              makeSpawnerHandle(
+                JSON.stringify({
+                  source: "control plane",
+                  session: {
+                    id: "e2318a9b-bbb2-456d-b521-9426dda72b06",
+                    title: "can you run the aggregations on the corpus, and al...",
+                    harness: "t3",
+                    sandbox: "daring-penguin",
+                    person: "cole",
+                    updatedAt: "2026-12-15T23:38:34.834Z",
+                    transcript: "[user]\ncan you run the aggregations on the corpus",
+                    truncated: false,
+                  },
+                }),
+              ),
+            );
+          }
+          return Effect.succeed(makeSpawnerHandle("", 1));
+        }),
+      );
+
+      const envId = EnvironmentId.make("env-sandbox-knowledge-cli");
+      const configProviderLayer = ConfigProvider.layer(
+        ConfigProvider.fromUnknown({ SBX_SESSIONS_DIR: missingKnowledgeDir }),
+      );
+
+      yield* Effect.gen(function* () {
+        const store = yield* SharedSessionStore;
+
+        const searched1 = yield* store.searchSessions({
+          query: "can you run the aggregations",
+          harness: "t3",
+          limit: 10,
+          projectCwd: projectDir,
+        });
+        assert.isTrue(searched1.enabled);
+        assert.deepEqual(
+          searched1.sessions.map((s) => s.id),
+          ["e2318a9b-bbb2-456d-b521-9426dda72b06"],
+        );
+
+        // Second call with the same projectCwd reuses cached mode instead of re-probing `sessions ls`.
+        const searched2 = yield* store.searchSessions({
+          query: "aggregations",
+          harness: "t3",
+          limit: 10,
+          projectCwd: projectDir,
+        });
+        assert.isTrue(searched2.enabled);
+        assert.equal(searched2.sessions.length, 1);
+
+        const lsCalls = calls.filter((args) => args[0] === "sessions" && args[1] === "ls");
+        assert.equal(lsCalls.length, 1);
+        assert.include(lsCalls[0]!, "--limit");
+
+        const searchCalls = calls.filter((args) => args[0] === "sessions" && args[1] === "search");
+        assert.equal(searchCalls.length, 2);
+        assert.include(searchCalls[0]!, "--harness");
+        assert.include(searchCalls[0]!, "t3");
+
+        const shown = yield* store.showSession({
+          id: "e2318a9b-bbb2-456d-b521-9426dda72b06",
+          maxChars: 5_000,
+          projectCwd: projectDir,
+        });
+        assert.isTrue(shown.found);
+        assert.equal(shown.session?.sandbox, "daring-penguin");
+        assert.include(shown.transcript ?? "", "aggregations on the corpus");
+
+        const readResult = yield* store.readThread(
+          scopeFor(envId),
+          EnvironmentId.make("sbx-session:daring-penguin"),
+          {
+            threadId: ThreadId.make("e2318a9b-bbb2-456d-b521-9426dda72b06"),
+          },
+        );
+        assert.isTrue(Option.isSome(readResult));
+        if (Option.isSome(readResult)) {
+          assert.equal(
+            readResult.value.thread.title,
+            "can you run the aggregations on the corpus, and al...",
+          );
+          assert.include(readResult.value.items[0]?.text ?? "", "aggregations on the corpus");
+        }
+
+        const foundResult = yield* store.findThread(scopeFor(envId), {
+          threadId: ThreadId.make("e2318a9b-bbb2-456d-b521-9426dda72b06"),
+        });
+        assert.isTrue(Option.isSome(foundResult));
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            sharedSessionsDir: "",
+            baseDir,
+            environmentId: envId,
+            label: "Sandbox",
+            threads: [],
+            spawnerLayer,
+          }).pipe(Layer.provideMerge(configProviderLayer)),
+        ),
+        Effect.provideService(HostProcess.Environment, { SBX_BIN: fakeSbx, PATH: "" }),
+        Effect.provideService(HostProcess.HomeDirectory, root),
       );
     }),
   ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),

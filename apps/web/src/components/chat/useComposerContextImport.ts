@@ -81,6 +81,7 @@ import { countPreparingComposerImages, invalidatePendingSubmit } from "./prepari
 import type { QueuedAttachmentContextBinding } from "./composerContextUndo";
 import { matchRestorableQueuedAttachment } from "./queuedMessageEdit";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { isSbxSessionEnvironmentId } from "~/lib/sharedThreadContextBridge.logic";
 import { environmentThreadDetails } from "~/state/threads";
 
 const isUnreachable = Schema.is(
@@ -502,6 +503,7 @@ export function useComposerContextImport(input: {
           // thread from any other machine is dropped.
           if (
             record.environmentId !== environmentId &&
+            !isSbxSessionEnvironmentId(record.environmentId) &&
             !linkedEnvironments.has(record.environmentId)
           )
             break;

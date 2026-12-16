@@ -31,6 +31,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "@t3tools/contracts";
+import { callControlPlane } from "@t3tools/shared/sandbox/controlPlane";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -66,6 +67,7 @@ import {
   timelineItem,
 } from "../mcp/threadMcpProjection.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { fromControlPlanePromise } from "../sandbox/SandboxControlPlane.ts";
 import { resolveSbxBinary } from "./resolveSbxBinary.ts";
 import { forkParked } from "../serverActivation.ts";
 
@@ -348,6 +350,120 @@ function toStoredSession(entry: KnowledgeIndexEntry, snippet?: string): SandboxS
   };
 }
 
+export function parseSbxSearchSessionsStdout(stdout: string): Array<SandboxStoredSession> {
+  const parsed = parseJsonObjectFromStdout(stdout);
+  if (!parsed) return [];
+  const rawSessions = Array.isArray(parsed.results)
+    ? parsed.results
+    : Array.isArray(parsed.sessions)
+      ? parsed.sessions
+      : [];
+  const sessions: Array<SandboxStoredSession> = [];
+  for (const item of rawSessions) {
+    const parsedSession = parseStoredSession(item);
+    if (parsedSession) {
+      sessions.push(parsedSession);
+    }
+  }
+  return sessions;
+}
+
+export function parseSbxShowSessionStdout(
+  stdout: string,
+  maxChars: number,
+): SandboxShowSessionResult {
+  const parsed = parseJsonObjectFromStdout(stdout);
+  if (!parsed) {
+    return { found: false, session: null, transcript: null, truncated: false };
+  }
+  const wrapped =
+    parsed.session && typeof parsed.session === "object" && !Array.isArray(parsed.session)
+      ? (parsed.session as Record<string, unknown>)
+      : parsed;
+  const session = parseStoredSession(wrapped);
+  if (!session) {
+    return { found: false, session: null, transcript: null, truncated: false };
+  }
+  const transcript = stringField(wrapped, "transcript");
+  const truncated = wrapped.truncated === true || transcript.length > maxChars;
+  return {
+    found: true,
+    session,
+    transcript: transcript.slice(0, maxChars),
+    truncated,
+  };
+}
+
+function storedSessionMatchTier(
+  session: SandboxStoredSession,
+  lowerQuery: string,
+  words: ReadonlyArray<string>,
+): number {
+  const titleLower = session.title.toLowerCase();
+  if (titleLower.includes(lowerQuery)) return 0;
+  if (words.length > 1 && words.every((word) => titleLower.includes(word))) return 1;
+  const sandboxLower = session.sandbox.toLowerCase();
+  if (
+    words.some((word) => titleLower.includes(word)) ||
+    (sandboxLower.length > 0 && words.every((word) => sandboxLower.includes(word)))
+  ) {
+    return 2;
+  }
+  return 3;
+}
+
+export function rankAndFilterStoredSessions(
+  sessions: ReadonlyArray<SandboxStoredSession>,
+  query: string,
+  limit: number,
+): Array<SandboxStoredSession> {
+  const cappedLimit = Math.max(0, limit);
+  if (cappedLimit === 0) return [];
+
+  const t3Keys = new Set<string>();
+  for (const session of sessions) {
+    if (session.harness === "t3") {
+      t3Keys.add(`${session.sandbox.toLowerCase()}\0${session.title.trim().toLowerCase()}`);
+    }
+  }
+
+  const seenIds = new Set<string>();
+  const filtered: Array<{ readonly session: SandboxStoredSession; readonly index: number }> = [];
+  for (let index = 0; index < sessions.length; index += 1) {
+    const session = sessions[index]!;
+    if (session.harness !== "t3" && session.title.trim().startsWith("<t3_code_instructions>")) {
+      continue;
+    }
+    if (seenIds.has(session.id)) continue;
+    const key = `${session.sandbox.toLowerCase()}\0${session.title.trim().toLowerCase()}`;
+    if (session.harness !== "t3" && t3Keys.has(key)) {
+      continue;
+    }
+    seenIds.add(session.id);
+    filtered.push({ session, index });
+  }
+
+  const lowerQuery = query.trim().toLowerCase();
+  if (!lowerQuery) {
+    return filtered.slice(0, cappedLimit).map((entry) => entry.session);
+  }
+  const words = lowerQuery.split(/\s+/).filter(Boolean);
+  return filtered
+    .map((entry) => ({
+      ...entry,
+      tier: storedSessionMatchTier(entry.session, lowerQuery, words),
+    }))
+    .toSorted((left, right) => {
+      if (left.tier !== right.tier) return left.tier - right.tier;
+      const leftHarnessRank = left.session.harness === "t3" ? 0 : 1;
+      const rightHarnessRank = right.session.harness === "t3" ? 0 : 1;
+      if (leftHarnessRank !== rightHarnessRank) return leftHarnessRank - rightHarnessRank;
+      return left.index - right.index;
+    })
+    .slice(0, cappedLimit)
+    .map((entry) => entry.session);
+}
+
 function formatKnowledgeReadResult(
   scope: McpInvocationScope,
   session: SandboxStoredSession,
@@ -469,10 +585,9 @@ const make = Effect.gen(function* () {
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
   );
-  const cachedModeRef = yield* Ref.make<{
-    readonly mode: SharedMode;
-    readonly checkedAtMs: number;
-  } | null>(null);
+  const cachedModesRef = yield* Ref.make<
+    ReadonlyMap<string, { readonly mode: SharedMode; readonly checkedAtMs: number }>
+  >(new Map());
 
   const runBuffered = (
     binary: string,
@@ -558,7 +673,12 @@ const make = Effect.gen(function* () {
     );
 
   const probeSbxSessionsCli = (binary: string, cwd?: string): Effect.Effect<boolean> =>
-    runBuffered(binary, ["sessions", "ls", "--json"], cwd, Duration.seconds(5)).pipe(
+    runBuffered(
+      binary,
+      ["sessions", "ls", "--limit", "1", "--json"],
+      cwd,
+      Duration.seconds(5),
+    ).pipe(
       Effect.map((res) => {
         if (res.exitCode !== 0) return false;
         const parsed = parseJsonObjectFromStdout(res.stdout);
@@ -616,13 +736,14 @@ const make = Effect.gen(function* () {
       return { kind: "direct", dir: explicitDir } satisfies SharedMode;
     }
 
-    if (options?.projectCwd) {
-      return yield* probeMode(options.projectCwd);
-    }
+    const resolvedCwd = options?.projectCwd
+      ? yield* resolveExistingCwd(options.projectCwd)
+      : undefined;
+    const cacheKey = resolvedCwd ?? "";
 
     if (!options?.forceRefresh) {
       const nowMs = yield* Clock.currentTimeMillis;
-      const cached = yield* Ref.get(cachedModeRef);
+      const cached = (yield* Ref.get(cachedModesRef)).get(cacheKey) ?? null;
       if (cached !== null && nowMs - cached.checkedAtMs < MODE_CACHE_TTL_MS) {
         return cached.mode;
       }
@@ -632,14 +753,22 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         if (!options?.forceRefresh) {
           const nowMs = yield* Clock.currentTimeMillis;
-          const cached = yield* Ref.get(cachedModeRef);
+          const cached = (yield* Ref.get(cachedModesRef)).get(cacheKey) ?? null;
           if (cached !== null && nowMs - cached.checkedAtMs < MODE_CACHE_TTL_MS) {
             return cached.mode;
           }
         }
-        const mode = yield* probeMode(undefined);
+        const mode = yield* probeMode(resolvedCwd);
         const checkedAtMs = yield* Clock.currentTimeMillis;
-        yield* Ref.set(cachedModeRef, { mode, checkedAtMs });
+        yield* Ref.update(cachedModesRef, (prev) => {
+          const next = new Map(prev);
+          if (!next.has(cacheKey) && next.size >= 32) {
+            const oldestKey = next.keys().next().value;
+            if (oldestKey !== undefined) next.delete(oldestKey);
+          }
+          next.set(cacheKey, { mode, checkedAtMs });
+          return next;
+        });
         return mode;
       }),
     );
@@ -1071,16 +1200,25 @@ const make = Effect.gen(function* () {
     );
     const limit = Math.max(1, Math.min(50, input.limit ?? DEFAULT_SESSION_SEARCH_LIMIT));
     const trimmedQuery = input.query.trim();
+    const trimmedHarness = input.harness?.trim() ?? "";
+    const safeHarness = /^[a-z0-9_-]+$/i.test(trimmedHarness) ? trimmedHarness : undefined;
 
     if (mode.kind === "knowledge-dir") {
-      const entries = yield* readKnowledgeIndex(mode.dir);
+      const entries = (yield* readKnowledgeIndex(mode.dir)).filter(
+        (entry) => !safeHarness || entry.harness === safeHarness,
+      );
       const words = trimmedQuery.toLowerCase().split(/\s+/).filter(Boolean);
       if (words.length === 0) {
         return {
           enabled: true,
-          sessions: entries.slice(0, limit).map((entry) => toStoredSession(entry)),
+          sessions: rankAndFilterStoredSessions(
+            entries.map((entry) => toStoredSession(entry)),
+            "",
+            limit,
+          ),
         };
       }
+      const scanLimit = Math.max(limit * 5, 100);
       const found: Array<SandboxStoredSession> = [];
       for (const entry of entries) {
         const meta =
@@ -1097,36 +1235,55 @@ const make = Effect.gen(function* () {
                 .trim()
             : undefined;
         found.push(toStoredSession(entry, snippet));
-        if (found.length >= limit) break;
+        if (found.length >= scanLimit) break;
       }
-      return { enabled: true, sessions: found };
+      return {
+        enabled: true,
+        sessions: rankAndFilterStoredSessions(found, trimmedQuery, limit),
+      };
     }
+
+    const words = trimmedQuery
+      .split(/\s+/)
+      .map((word) => word.replace(/^-+/, ""))
+      .filter(Boolean);
+    const fetchLimit = Math.min(50, Math.max(limit * 3, 25));
+    const harnessArgs = safeHarness ? ["--harness", safeHarness] : [];
+    const argv =
+      words.length === 0
+        ? ["sessions", "ls", "--json", ...harnessArgs, "--limit", String(fetchLimit)]
+        : ["sessions", "search", "--json", ...harnessArgs, "--limit", String(fetchLimit), ...words];
 
     if (mode.kind === "knowledge-cli") {
       const cwd = yield* resolveExistingCwd(input.projectCwd);
-      const words = trimmedQuery
-        .split(/\s+/)
-        .map((word) => word.replace(/^-+/, ""))
-        .filter(Boolean);
-      const args =
-        words.length === 0
-          ? ["sessions", "ls", "--json"]
-          : ["sessions", "search", "--json", ...words];
-      const res = yield* runBuffered(mode.binary, args, cwd, Duration.seconds(20));
+      const res = yield* runBuffered(mode.binary, argv, cwd, Duration.seconds(20));
       if (res.exitCode !== 0) {
         return { enabled: true, sessions: [] };
       }
-      const parsed = parseJsonObjectFromStdout(res.stdout);
-      const rawSessions = Array.isArray(parsed?.sessions) ? parsed.sessions : [];
-      const sessions: Array<SandboxStoredSession> = [];
-      for (const item of rawSessions) {
-        const parsedSession = parseStoredSession(item);
-        if (parsedSession) {
-          sessions.push(parsedSession);
-          if (sessions.length >= limit) break;
-        }
+      return {
+        enabled: true,
+        sessions: rankAndFilterStoredSessions(
+          parseSbxSearchSessionsStdout(res.stdout),
+          trimmedQuery,
+          limit,
+        ),
+      };
+    }
+
+    if (input.controlPlane) {
+      const res = yield* fromControlPlanePromise(() =>
+        callControlPlane(input.controlPlane!, { argv }),
+      ).pipe(Effect.orElseSucceed(() => null));
+      if (res && res.exit === 0) {
+        return {
+          enabled: true,
+          sessions: rankAndFilterStoredSessions(
+            parseSbxSearchSessionsStdout(res.stdout),
+            trimmedQuery,
+            limit,
+          ),
+        };
       }
-      return { enabled: true, sessions };
     }
 
     return { enabled: false, sessions: [] };
@@ -1164,33 +1321,28 @@ const make = Effect.gen(function* () {
       };
     }
 
+    const safeId = id.replace(/^-+/, "");
+    if (!safeId) {
+      return { found: false, session: null, transcript: null, truncated: false };
+    }
+    const argv = ["sessions", "show", safeId, "--max-chars", String(maxChars), "--json"];
+
     if (mode.kind === "knowledge-cli") {
       const cwd = yield* resolveExistingCwd(input.projectCwd);
-      const safeId = id.replace(/^-+/, "");
-      if (!safeId) {
-        return { found: false, session: null, transcript: null, truncated: false };
-      }
-      const res = yield* runBuffered(
-        mode.binary,
-        ["sessions", "show", "--json", safeId],
-        cwd,
-        Duration.seconds(20),
-      );
+      const res = yield* runBuffered(mode.binary, argv, cwd, Duration.seconds(20));
       if (res.exitCode !== 0) {
         return { found: false, session: null, transcript: null, truncated: false };
       }
-      const parsed = parseJsonObjectFromStdout(res.stdout);
-      const session = parsed ? parseStoredSession(parsed) : null;
-      const transcript = parsed ? stringField(parsed, "transcript") : "";
-      if (!session) {
-        return { found: false, session: null, transcript: null, truncated: false };
+      return parseSbxShowSessionStdout(res.stdout, maxChars);
+    }
+
+    if (input.controlPlane) {
+      const res = yield* fromControlPlanePromise(() =>
+        callControlPlane(input.controlPlane!, { argv }),
+      ).pipe(Effect.orElseSucceed(() => null));
+      if (res && res.exit === 0) {
+        return parseSbxShowSessionStdout(res.stdout, maxChars);
       }
-      return {
-        found: true,
-        session,
-        transcript: transcript.slice(0, maxChars),
-        truncated: transcript.length > maxChars,
-      };
     }
 
     return { found: false, session: null, transcript: null, truncated: false };
@@ -1244,7 +1396,7 @@ const make = Effect.gen(function* () {
       return Option.some(yield* statusForMode({ kind: "direct", dir: explicitDir }));
     }
     const nowMs = yield* Clock.currentTimeMillis;
-    const cached = yield* Ref.get(cachedModeRef);
+    const cached = (yield* Ref.get(cachedModesRef)).get("") ?? null;
     if (cached === null || nowMs - cached.checkedAtMs >= MODE_CACHE_TTL_MS) {
       return Option.none<SharedSessionsStatus>();
     }

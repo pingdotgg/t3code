@@ -11,7 +11,8 @@ import { AsyncResult } from "effect/reactivity";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "../state/presentation";
-import { sandboxEnvironment } from "../state/sandbox";
+import { readSandboxHostEnvironmentId, sandboxEnvironment } from "../state/sandbox";
+import { configuredControlPlaneUrl } from "../state/sandboxControlPlane";
 import { environmentServerConfigsAtom } from "../state/server";
 import { environmentThreadStateAtom } from "../state/threads";
 import { waitForAtomValue } from "../state/waitForAtomValue";
@@ -24,6 +25,7 @@ import {
 } from "./sharedThreadContextBridge.logic";
 
 const SHARED_THREAD_FETCH_TIMEOUT_MS = 4_000;
+const CACHED_THREAD_FETCH_TIMEOUT_MS = 300;
 const EMPTY_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
 
 async function loadEnvironmentThreadMessages(
@@ -33,23 +35,56 @@ async function loadEnvironmentThreadMessages(
   const atom = environmentThreadStateAtom(environmentId, threadId);
   const unmount = appAtomRegistry.mount(atom);
   try {
-    await waitForAtomValue({
-      registry: appAtomRegistry,
-      atom,
-      predicate: (result) =>
-        AsyncResult.isSuccess(result) &&
-        (result.value.status === "live" ||
-          result.value.status === "deleted" ||
-          Option.isSome(result.value.error)),
-      timeoutMs: SHARED_THREAD_FETCH_TIMEOUT_MS,
-    });
+    try {
+      await waitForAtomValue({
+        registry: appAtomRegistry,
+        atom,
+        predicate: (result) =>
+          AsyncResult.isSuccess(result) &&
+          (result.value.status === "live" ||
+            result.value.status === "deleted" ||
+            Option.isSome(result.value.error)),
+        timeoutMs: SHARED_THREAD_FETCH_TIMEOUT_MS,
+      });
+    } catch {
+      // Fall back to any cached messages already hydrated in the atom.
+    }
     const latest = appAtomRegistry.get(atom);
     const data = AsyncResult.isSuccess(latest)
       ? Option.getOrUndefined(latest.value.data)
       : undefined;
     return data?.messages ?? null;
-  } catch {
-    return null;
+  } finally {
+    unmount();
+  }
+}
+
+async function loadCachedEnvironmentThreadMessages(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): Promise<ReadonlyArray<OrchestrationV2ConversationMessage> | null> {
+  const atom = environmentThreadStateAtom(environmentId, threadId);
+  const unmount = appAtomRegistry.mount(atom);
+  try {
+    try {
+      await waitForAtomValue({
+        registry: appAtomRegistry,
+        atom,
+        predicate: (result) =>
+          AsyncResult.isSuccess(result) &&
+          (Option.isSome(result.value.data) ||
+            result.value.status === "deleted" ||
+            Option.isSome(result.value.error)),
+        timeoutMs: CACHED_THREAD_FETCH_TIMEOUT_MS,
+      });
+    } catch {
+      // Fall back to any cached messages already present in the atom.
+    }
+    const latest = appAtomRegistry.get(atom);
+    const data = AsyncResult.isSuccess(latest)
+      ? Option.getOrUndefined(latest.value.data)
+      : undefined;
+    return data?.messages ?? null;
   } finally {
     unmount();
   }
@@ -118,8 +153,11 @@ export async function resolveSharedThreadContextsForEnvironment(input: {
   }
 
   const serverConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
+  const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
   const targetServerConfig = serverConfigs.get(input.targetEnvironmentId) ?? null;
   const explicitLinked = input.explicitLinkedEnvironments ?? EMPTY_LINKED_ENVIRONMENTS;
+  const isConnected = (envId: EnvironmentId) =>
+    presentations.get(envId)?.connection.phase === "connected";
 
   const recordsToBridge = input.threadContexts.filter(
     (record) =>
@@ -128,6 +166,7 @@ export async function resolveSharedThreadContextsForEnvironment(input: {
         targetEnvironmentId: input.targetEnvironmentId,
         targetServerConfig,
         explicitLinkedEnvironments: explicitLinked,
+        sourceEnvironmentConnected: isConnected(record.environmentId),
         record,
       }),
   );
@@ -138,13 +177,17 @@ export async function resolveSharedThreadContextsForEnvironment(input: {
   const sharedSessionLabelsByEnvId = new Map<EnvironmentId, string>();
   const sharedVolumeEnvIds = new Set<EnvironmentId>();
   const sbxSessionsQueryEnvIds: Array<EnvironmentId> = [];
+  const pushSbxQueryEnv = (envId: EnvironmentId | null | undefined) => {
+    if (!envId || !isConnected(envId) || sbxSessionsQueryEnvIds.includes(envId)) return;
+    sbxSessionsQueryEnvIds.push(envId);
+  };
   if (targetServerConfig?.sharedSessions?.enabled === true) {
-    sbxSessionsQueryEnvIds.push(input.targetEnvironmentId);
+    pushSbxQueryEnv(input.targetEnvironmentId);
   }
   for (const [envId, config] of serverConfigs.entries()) {
     if (config.sharedSessions?.enabled !== true) continue;
     if (envId !== input.targetEnvironmentId) {
-      sbxSessionsQueryEnvIds.push(envId);
+      pushSbxQueryEnv(envId);
     }
     const isSharedVolume = config.sharedSessions.backend !== "sbx-sessions";
     for (const entry of config.sharedSessions.environments) {
@@ -156,9 +199,12 @@ export async function resolveSharedThreadContextsForEnvironment(input: {
       }
     }
   }
-  const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+  if (configuredControlPlaneUrl() !== null) {
+    pushSbxQueryEnv(readSandboxHostEnvironmentId());
+    pushSbxQueryEnv(input.targetEnvironmentId);
+  }
 
-  const bridgedByContextId = new Map<string, UnknownContextRecord>(
+  const bridgedByContextId = new Map<string, ThreadContextRecord | UnknownContextRecord>(
     await Promise.all(
       recordsToBridge.map(async (record) => {
         if (isSbxSessionEnvironmentId(record.environmentId)) {
@@ -178,7 +224,6 @@ export async function resolveSharedThreadContextsForEnvironment(input: {
             }),
           ] as const;
         }
-        const messages = await loadEnvironmentThreadMessages(record.environmentId, record.threadId);
         const environmentLabel =
           presentations.get(record.environmentId)?.entry.target.label ??
           explicitLinked.get(record.environmentId) ??
@@ -188,6 +233,60 @@ export async function resolveSharedThreadContextsForEnvironment(input: {
           sharedVolumeEnvIds.has(record.environmentId) && isSafeSingleSegment(record.environmentId)
             ? `/mnt/t3-sessions/${record.environmentId}/threads/${sharedSessionThreadFilename(record.threadId)}`
             : null;
+        const sourceConnected = isConnected(record.environmentId);
+        if (!sourceConnected) {
+          const loaded =
+            sbxSessionsQueryEnvIds.length > 0
+              ? await loadStoredSbxSessionTranscript(sbxSessionsQueryEnvIds, record.threadId)
+              : null;
+          if (loaded) {
+            return [
+              record.contextId,
+              buildSharedThreadContextRecord({
+                record,
+                environmentLabel: environmentLabel ?? loaded.label,
+                sharedSessionFile,
+                rawTranscript: loaded.transcript,
+                rawTranscriptTruncated: loaded.truncated,
+              }),
+            ] as const;
+          }
+          const cachedMessages = await loadCachedEnvironmentThreadMessages(
+            record.environmentId,
+            record.threadId,
+          );
+          if (cachedMessages === null && explicitLinked.has(record.environmentId)) {
+            return [record.contextId, record] as const;
+          }
+          return [
+            record.contextId,
+            buildSharedThreadContextRecord({
+              record,
+              environmentLabel,
+              sharedSessionFile,
+              messages: cachedMessages,
+            }),
+          ] as const;
+        }
+        const messages = await loadEnvironmentThreadMessages(record.environmentId, record.threadId);
+        if (messages === null && sbxSessionsQueryEnvIds.length > 0) {
+          const loaded = await loadStoredSbxSessionTranscript(
+            sbxSessionsQueryEnvIds,
+            record.threadId,
+          );
+          if (loaded) {
+            return [
+              record.contextId,
+              buildSharedThreadContextRecord({
+                record,
+                environmentLabel: environmentLabel ?? loaded.label,
+                sharedSessionFile,
+                rawTranscript: loaded.transcript,
+                rawTranscriptTruncated: loaded.truncated,
+              }),
+            ] as const;
+          }
+        }
         return [
           record.contextId,
           buildSharedThreadContextRecord({

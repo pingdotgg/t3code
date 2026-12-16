@@ -50,7 +50,9 @@ import {
   type SandboxProfileSettingsInput,
   type SandboxRemoveProfileInput,
   type SandboxRemoveTeamMemberInput,
+  type SandboxSearchSessionsInput,
   type SandboxSetProfileSettingInput,
+  type SandboxShowSessionInput,
   type SandboxSleepThreadSnapshot,
   type SandboxStatusInput,
   type SandboxStatusResult,
@@ -887,6 +889,10 @@ export const sandboxEnvironment = {
     tag: WS_METHODS.sandboxSearchSessions,
     staleTimeMs: 15_000,
     idleTtlMs: 60_000,
+    execute: (input: SandboxSearchSessionsInput) =>
+      controlPlaneEffect(input).pipe(
+        Effect.flatMap((payload) => request(WS_METHODS.sandboxSearchSessions, payload)),
+      ),
   }),
   /** A profile's settings, from the control plane set in Settings (only there). */
   profileSettings: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
@@ -1008,6 +1014,10 @@ export const sandboxEnvironment = {
     tag: WS_METHODS.sandboxShowSession,
     staleTimeMs: 60_000,
     idleTtlMs: 2 * 60_000,
+    execute: (input: SandboxShowSessionInput) =>
+      controlPlaneEffect(input).pipe(
+        Effect.flatMap((payload) => request(WS_METHODS.sandboxShowSession, payload)),
+      ),
   }),
 };
 
