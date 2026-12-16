@@ -7,14 +7,23 @@ const TRAY_HOST_SERVICE_NAMES = [
   "org.ayatana.indicator.application",
 ] as const;
 
+const TRAY_HOST_PROBE_TIMEOUT_MS = 5_000;
+
 function linuxSystemTrayHostIsRegistered(names: ReadonlyArray<string>): boolean {
   return TRAY_HOST_SERVICE_NAMES.some((name) => names.includes(name));
 }
 
 /** True when the session bus exposes a host that can show StatusNotifier-style tray icons. */
-export async function isLinuxSystemTrayHostAvailable(
-  bus?: MessageBus,
-): Promise<boolean> {
+export async function isLinuxSystemTrayHostAvailable(bus?: MessageBus): Promise<boolean> {
+  return Promise.race([
+    probeLinuxSystemTrayHost(bus),
+    new Promise<boolean>((resolve) => {
+      setTimeout(() => resolve(false), TRAY_HOST_PROBE_TIMEOUT_MS);
+    }),
+  ]);
+}
+
+async function probeLinuxSystemTrayHost(bus?: MessageBus): Promise<boolean> {
   let activeBus: MessageBus;
   try {
     activeBus = bus ?? sessionBus();
