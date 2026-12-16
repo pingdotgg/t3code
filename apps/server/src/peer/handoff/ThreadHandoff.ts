@@ -847,6 +847,31 @@ const make = Effect.gen(function* () {
     return cwd !== undefined && !(yield* git.canPack(cwd));
   });
 
+  /** Whether `link` can take the thread, and the project there for `projectId`'s repository. */
+  const destinationFor = Effect.fn("ThreadHandoff.destinationFor")(function* (
+    thread: Parameters<typeof scopeFor>[0],
+    link: Effect.Success<typeof links.list>[number],
+    projectId: ProjectId,
+    notGit: boolean,
+  ) {
+    const destination = { environmentId: link.environmentId, label: link.label };
+    if (link.status !== "reachable" || link.access === "read-only") {
+      return {
+        ...destination,
+        projectId: null,
+        reason:
+          link.status === "expired"
+            ? "The link expired."
+            : link.status !== "reachable"
+              ? "Not answering right now."
+              : "This link is read-only, so nothing can be moved over it.",
+      };
+    }
+    if (notGit) return { ...destination, projectId: null, reason: NOT_GIT };
+    const match = yield* inspectRemoteProject(scopeFor(thread), link.environmentId, projectId);
+    return { ...destination, ...match };
+  });
+
   /** Background subagents outlive their turn and still change the checkout a move would pack. */
   const subagentsStillWork = (threadId: ThreadId) =>
     threads.getThreadShell(threadId).pipe(
@@ -878,32 +903,16 @@ const make = Effect.gen(function* () {
       return yield* Effect.forEach(
         listed,
         (link) =>
-          Effect.gen(function* () {
-            const destination = { environmentId: link.environmentId, label: link.label };
-            if (link.status !== "reachable" || link.access === "read-only") {
-              return {
-                ...destination,
+          destinationFor(records.thread, link, records.thread.projectId, notGit).pipe(
+            Effect.catch((error) =>
+              Effect.succeed({
+                environmentId: link.environmentId,
+                label: link.label,
                 projectId: null,
-                reason:
-                  link.status === "expired"
-                    ? "The link expired."
-                    : link.status !== "reachable"
-                      ? "Not answering right now."
-                      : "This link is read-only, so nothing can be moved over it.",
-              };
-            }
-            if (notGit) return { ...destination, projectId: null, reason: NOT_GIT };
-            return yield* inspectRemoteProject(
-              scopeFor(records.thread),
-              link.environmentId,
-              records.thread.projectId,
-            ).pipe(
-              Effect.map((match) => ({ ...destination, ...match })),
-              Effect.catch((error) =>
-                Effect.succeed({ ...destination, projectId: null, reason: error.message }),
-              ),
-            );
-          }),
+                reason: error.message,
+              }),
+            ),
+          ),
         { concurrency: 4 },
       );
     },
@@ -1014,15 +1023,15 @@ const make = Effect.gen(function* () {
           message: "Asking to move a thread requires an active run of that thread's own agent.",
         });
       }
-      if (yield* cannotPack(thread)) {
+      const notGit = yield* cannotPack(thread);
+      if (notGit) {
         return yield* new ThreadHandoffError({ reason: "refused", message: NOT_GIT });
       }
       const suggested =
         input.environmentId === undefined
           ? undefined
-          : yield* links.get(input.environmentId).pipe(
-              Effect.map(Option.getOrUndefined),
-              Effect.orElseSucceed(() => undefined),
+          : (yield* links.list.pipe(Effect.orElseSucceed(() => []))).find(
+              (link) => link.environmentId === input.environmentId,
             );
       const named =
         input.projectId === undefined
@@ -1031,23 +1040,22 @@ const make = Effect.gen(function* () {
               Effect.map(Option.getOrUndefined),
               Effect.orElseSucceed(() => undefined),
             );
-      // Agents see their own machine's project ids: the one named here is matched there by its
-      // repository now, so a project that machine lacks is refused before the user accepts.
+      // Agents see their own machine's project ids, so one named here is matched there by repository.
       let projectHint = named === undefined ? input.projectId : undefined;
-      if (named !== undefined && input.environmentId !== undefined && suggested !== undefined) {
-        const match = yield* inspectRemoteProject(
-          scopeFor(thread),
-          input.environmentId,
-          named.id,
-        ).pipe(
-          Effect.mapError(
-            (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
-          ),
+      if (suggested !== undefined) {
+        const destination = yield* destinationFor(
+          thread,
+          suggested,
+          named?.id ?? thread.projectId,
+          notGit,
         );
-        if (match.projectId === null) {
-          return yield* new ThreadHandoffError({ reason: "refused", message: match.reason });
+        // What the card's picker would refuse; choosing a project there is the user's to do.
+        if (destination.projectId === null && !("projectSelectionRequired" in destination)) {
+          return yield* new ThreadHandoffError({ reason: "refused", message: destination.reason });
         }
-        projectHint = match.projectId;
+        if (named !== undefined && destination.projectId !== null) {
+          projectHint = destination.projectId;
+        }
       }
       const suggestion =
         input.environmentId === undefined

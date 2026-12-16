@@ -1733,6 +1733,7 @@ const runningThread = (
   boxFolder: string,
   root: string,
   laptopProjects?: ReadonlyArray<Project>,
+  access: Parameters<typeof linkTo>[2] = "full-access",
 ) =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
@@ -1747,7 +1748,7 @@ const runningThread = (
       undefined,
       laptopProjects,
     );
-    yield* linkTo(a.links, b, "full-access");
+    yield* linkTo(a.links, b, access);
     yield* a.handoff.start_();
     yield* createThread(a, laptopFolder);
     yield* a.orchestrator.dispatch({
@@ -1860,6 +1861,23 @@ it.live("an agent naming another project of its machine gets that repository's p
           ),
         );
       expect(card).toMatchObject({ projectId: "project:box" });
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("an agent asking to move over a link that cannot carry it hears why", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const { a } = yield* runningThread(laptopRepo, boxRepo, root, undefined, "read-only");
+
+      const [refusal] = yield* a.handoff.options(threadId);
+      const heard = yield* a.handoff.propose(agentScope, { environmentId: box.environmentId }).pipe(
+        Effect.map((proposed) => JSON.stringify(proposed)),
+        Effect.catch((error) => Effect.succeed(error.message)),
+      );
+      expect(refusal!.reason).not.toBeNull();
+      expect(heard).toContain(refusal!.reason);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
