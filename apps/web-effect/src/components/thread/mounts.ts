@@ -1299,11 +1299,25 @@ export const TrackChatCanvas = Mount.makeStream(
           observer.observe(node);
           const preview = new MutationObserver(measure);
           preview.observe(node, { attributes: true, attributeFilter: ["style"] });
+          // A layout panel opening, shutting or maximizing resizes the canvas. Measuring right
+          // after that change, not at the resize report, which can land a frame or more later,
+          // lays the lane out before anything reads or paints it.
+          const panels = new MutationObserver(measure);
+          const row = node.parentElement;
+          if (row) {
+            panels.observe(row, { childList: true });
+            preview.observe(row, {
+              attributes: true,
+              subtree: true,
+              attributeFilter: ["inert", "data-maximized", "data-sheet"],
+            });
+          }
           return {
             stop: () => {
               disposed = true;
               observer.disconnect();
               preview.disconnect();
+              panels.disconnect();
             },
           };
         }),

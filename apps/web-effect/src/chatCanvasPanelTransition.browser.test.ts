@@ -74,7 +74,10 @@ const sampleLane = (): Frame => {
     canvas: canvasBox.width,
     left: lane.left - canvasBox.left,
     width: lane.width,
-    cardShown: card instanceof HTMLElement && card.getBoundingClientRect().width > 0,
+    cardShown:
+      card instanceof HTMLElement &&
+      card.getBoundingClientRect().width > 0 &&
+      getComputedStyle(card).visibility === "visible",
   };
 };
 
@@ -202,4 +205,90 @@ it.live(
       expect(largestJump(frames)).toBeLessThan(2);
       expect(closed).toEqual(before);
     }).pipe(Effect.provide(layer)),
+);
+
+const instantLayer = SettingsCoreApiFixtures.makeMemory({
+  client: { panelAnimationDurationMs: 0 },
+}).pipe(
+  Layer.provideMerge(LayersFixtures.makeBrowser({ url: "/local/thread-1" })),
+  Layer.merge(appHostLayer),
+);
+
+/**
+ * Samples the lane after each DOM change, in each requestAnimationFrame, and as each frame paints:
+ * observers made after the app's run after its own, and the ResizeObserver sees a probe resized
+ * every frame, so it samples after the app has written that frame, before paint.
+ */
+const sampleFrames = async (toggle: () => void, settled: (frame: Frame) => boolean) => {
+  const probe = document.body.appendChild(document.createElement("div"));
+  const frames: Array<Frame> = [];
+  const observer = new ResizeObserver(() => frames.push(sampleLane()));
+  observer.observe(probe);
+  // What any read right after the panel changes sees, before the canvas's resize report.
+  const changed = new MutationObserver(() => frames.push(sampleLane()));
+  changed.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["inert"],
+  });
+  toggle();
+  let after = 0;
+  for (let frame = 0; after < 4 && frame < 1000; frame++) {
+    probe.style.width = `${frame % 2}px`;
+    await nextFrame();
+    // What a layout read in this frame's callbacks sees, before the frame's resize reports.
+    frames.push(sampleLane());
+    const last = frames.at(-1);
+    after = last && settled(last) ? after + 1 : 0;
+  }
+  observer.disconnect();
+  changed.disconnect();
+  probe.remove();
+  return frames;
+};
+
+const sameLane = (a: Frame, b: Frame) =>
+  a.canvas === b.canvas && a.left === b.left && a.width === b.width;
+
+it.live(
+  "the chat lane lands on its final layout at once when panel animations are off and the right panel opens or closes, as apps/web (#57215)",
+  () =>
+    Effect.gen(function* () {
+      yield* step(() => page.viewport(1280, 900));
+      const container = yield* Effect.acquireRelease(
+        Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+        (container) => Effect.sync(() => container.remove()),
+      );
+      yield* Layer.build(BrowserHost.mount(AppNoDeps, Router.props(AppRoute), container));
+      const before = yield* step(async () => {
+        await expect.poll(() => sampleLane().cardShown, SETUP).toBe(true);
+        // The panel's first open loads it; the toggles below find it in place.
+        pressToggleRightPanel();
+        await expect.poll(() => sampleLane().canvas, SETUP).toBeLessThan(1024);
+        pressToggleRightPanel();
+        await expect.poll(() => sampleLane().cardShown, SETUP).toBe(true);
+        return settledLane();
+      });
+      const shut = { ...settledAsAppsWeb(before.canvas, true), canvas: before.canvas };
+      expect(before).toEqual(shut);
+      const open = { ...settledAsAppsWeb(484, false), canvas: 484 };
+
+      const settledAt = (end: Frame) => (frame: Frame) =>
+        sameLane(frame, end) && frame.cardShown === end.cardShown;
+      const opening = yield* step(() => sampleFrames(pressToggleRightPanel, settledAt(open)));
+      const closing = yield* step(() => sampleFrames(pressToggleRightPanel, settledAt(shut)));
+
+      // Every frame shows the lane before the toggle or after it, and the card only where the
+      // lane leaves it room. The view mounts the card a frame after the lane makes room for it.
+      const between = (frames: ReadonlyArray<Frame>) =>
+        frames.filter(
+          (frame) => !(sameLane(frame, shut) || (sameLane(frame, open) && !frame.cardShown)),
+        );
+      expect({ opening: between(opening), closing: between(closing) }).toEqual({
+        opening: [],
+        closing: [],
+      });
+      expect([opening.at(-1), closing.at(-1)]).toEqual([open, shut]);
+    }).pipe(Effect.provide(instantLayer)),
 );

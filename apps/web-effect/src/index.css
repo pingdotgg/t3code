@@ -1859,6 +1859,11 @@ code {
       )
     );
   }
+  /* The inline card leaves in the frame the canvas stops fitting it, not a frame later when the
+     view catches up. */
+  [data-chat-canvas]:not([data-canvas-fits]) [data-thread-details-panel="inline"] {
+    visibility: hidden;
+  }
 }
 
 /* apps/web: the chat minimap animates during playback. Each strip scales to its band of system
