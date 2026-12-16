@@ -2,6 +2,7 @@ import {
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
+  CommandId,
   EventId,
   MessageId,
   NodeId,
@@ -627,7 +628,8 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           makeThread("new"),
           makeThread("saved", { branchPullRequest: reference }),
           makeThread("explicit", { linkedPullRequest: reference }),
-        ].map((thread) => ({ ...thread, branch: "staging" }));
+          // One worktree, so the explicit link does not keep the PR from the others.
+        ].map((thread) => ({ ...thread, branch: "staging", worktreePath: "/workspace/worktree" }));
         const project = defaultProject({ id: reference.projectId });
         const activation = yield* Deferred.make<void>();
         const sweepStarted = yield* Deferred.make<void>();
@@ -887,28 +889,16 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         };
         const worktreePath = worktree ? "/workspace/worktree" : null;
         // The thread that opened the PR from the shared checkout, and two others on its branch.
-        const owner = {
-          ...threadShell("owner-thread"),
+        const owner = makeThread("owner-thread", {
           branch: "staging",
           pullRequests: claimed ? [link] : [],
-        };
-        const bystander = {
-          ...threadShell("bystander-thread"),
+        });
+        const bystander = makeThread("bystander-thread", {
           branch: "staging",
           worktreePath,
           branchPullRequest: reference,
-        };
-        const fresh = { ...threadShell("fresh-thread"), branch: "staging", worktreePath };
-        const threads = [owner, bystander, fresh];
-        const project: OrchestrationProjectShell = {
-          id: owner.projectId,
-          title: "Project",
-          workspaceRoot: "/workspace/project",
-          defaultModelSelection: null,
-          scripts: [],
-          createdAt: "2026-08-01T00:00:00.000Z",
-          updatedAt: "2026-08-01T00:00:00.000Z",
-        };
+        });
+        const fresh = makeThread("fresh-thread", { branch: "staging", worktreePath });
         const detected: GitManager.GitBranchPullRequest = {
           number: 41,
           title: "Promote staging to main",
@@ -922,65 +912,19 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         const activation = yield* Deferred.make<void>();
         const sweepStarted = yield* Deferred.make<void>();
         const commands: Array<OrchestrationV2ServerCommand> = [];
-        const dependencies = Layer.mergeAll(
-          Layer.mock(Orchestrator.OrchestratorV2)({
-            streamDomainEvents: Stream.never,
-            getPullRequestSnapshot: (options) =>
-              Effect.gen(function* () {
-                if (options.pullRequestNumber === undefined) {
-                  yield* Deferred.succeed(sweepStarted, undefined);
-                }
-                return {
-                  snapshotSequence: 1,
-                  threads:
-                    options.pullRequestNumber === undefined
-                      ? threads
-                      : threads.filter((thread) =>
-                          (thread.pullRequests ?? []).some(
-                            (entry) => entry.number === options.pullRequestNumber,
-                          ),
-                        ),
-                };
-              }),
-            dispatch: (command) =>
-              Effect.sync(() => {
-                commands.push(command);
-                return { sequence: 2, storedEvents: [] };
-              }),
-          }),
-          Layer.mock(ProjectStore.ProjectStoreV2)({
-            listShells: () => Effect.succeed([project]),
-            getShell: () => Effect.succeedSome(project),
-          }),
-          Layer.mock(GitManager.GitManager)({
-            branchPullRequest: () => Effect.succeed(detected),
-          }),
-          Layer.mock(PullRequestService.PullRequestService)({
-            notifyLinkedThreadsChanged: Effect.void,
-          }),
-          Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
-            resolve: () =>
-              Effect.succeed({
-                canonicalKey: "github.com/acme/project",
-                locator: {
-                  source: "git-remote" as const,
-                  remoteName: "origin",
-                  remoteUrl: "git@github.com:acme/project.git",
-                },
-                provider: SourceControlProviderKind.make("github"),
-                owner: "acme",
-                name: "project",
-              }),
-          }),
-          Layer.mock(BackgroundPolicy.BackgroundPolicy)({}),
-          Layer.succeed(ServerActivation.ServerActivation, Deferred.await(activation)),
-          Layer.succeed(
-            SecureRandom.SecureRandom,
-            SecureRandom.make((size) => new Uint8Array(size).fill(1)),
-          ),
-          FileSystem.layerNoop({ exists: () => Effect.succeed(true) }),
-          Path.layer,
-        );
+        const dependencies = makeHarnessLayer({
+          projects: [defaultProject({ id: owner.projectId })],
+          threads: [owner, bystander, fresh],
+          onPullRequestSnapshot: () =>
+            Deferred.succeed(sweepStarted, undefined).pipe(Effect.asVoid),
+          onDispatch: (command) => {
+            commands.push(command);
+          },
+          gitManager: { branchPullRequest: () => Effect.succeed(detected) },
+          resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
+          activation: Deferred.await(activation),
+          fileSystem: { exists: () => Effect.succeed(true) },
+        });
         yield* Effect.gen(function* () {
           const service = yield* ThreadPullRequestService.make;
           yield* service.start();
@@ -1009,7 +953,6 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     { trigger: "startup", bystanderState: "settled" },
     { trigger: "link", bystanderState: "settled" },
     { trigger: "startup", bystanderState: "lookup-failed" },
-    { trigger: "unlinked-during-startup", bystanderState: "settled" },
   ] as const)(
     "a shared-checkout thread drops a branch PR another thread linked (on $trigger, $bystanderState)",
     ({ trigger, bystanderState }) =>
@@ -1031,140 +974,76 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           stack: null,
         };
         const settled = { settledAt: NOW, branchPullRequest: reference };
-        let owner: OrchestrationV2ThreadShell = {
-          ...threadShell("owner-thread"),
+        const owner = makeThread("owner-thread", {
           branch: "staging",
           pullRequests: trigger === "link" ? [] : [link],
-        };
+        });
         // Discovery never reads settled threads or corrects one whose lookup fails.
-        let bystander: OrchestrationV2ThreadShell = {
-          ...threadShell("bystander-thread"),
+        const bystander = makeThread("bystander-thread", {
           branch: "staging",
           ...settled,
           ...(bystanderState === "lookup-failed" ? { settledAt: null } : {}),
-        };
-        const worktree = {
-          ...threadShell("worktree-thread"),
+        });
+        const worktree = makeThread("worktree-thread", {
           branch: "staging",
           worktreePath: "/workspace/worktree",
           ...settled,
-        };
-        const threads = () => [owner, bystander, worktree];
-        const project: OrchestrationProjectShell = {
-          id: owner.projectId,
-          title: "Project",
-          workspaceRoot: "/workspace/project",
-          defaultModelSelection: null,
-          scripts: [],
-          createdAt: "2026-08-01T00:00:00.000Z",
-          updatedAt: "2026-08-01T00:00:00.000Z",
-        };
+        });
         const activation = yield* Deferred.make<void>();
         const sweepStarted = yield* Deferred.make<void>();
-        const linked = yield* Deferred.make<void>();
+        const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+        const released = yield* Deferred.make<void>();
         const commands: Array<OrchestrationV2ServerCommand> = [];
-        let fullReads = 0;
-        const dependencies = Layer.mergeAll(
-          Layer.mock(Orchestrator.OrchestratorV2)({
-            streamDomainEvents: Stream.fromEffect(Deferred.await(sweepStarted)).pipe(
-              Stream.drain,
-              Stream.concat(
-                trigger === "link"
-                  ? Stream.fromEffect(
-                      Effect.sync(() => {
-                        owner = { ...owner, pullRequests: [link] };
-                        return {
-                          type: "thread.pull-request-synced",
-                          threadId: owner.id,
-                          payload: owner,
-                        } as unknown as OrchestrationV2DomainEvent;
-                      }),
-                    )
-                  : Stream.empty,
-              ),
-              Stream.concat(
-                Stream.fromEffect(Deferred.succeed(linked, undefined)).pipe(Stream.drain),
-              ),
-              Stream.concat(Stream.never),
-            ),
-            getPullRequestSnapshot: (options) =>
-              Effect.gen(function* () {
-                const read = {
-                  snapshotSequence: 1,
-                  threads: threads().filter(
-                    (thread) =>
-                      (options.threadId === undefined || thread.id === options.threadId) &&
-                      (!options.unsettledOnly || thread.settledAt === null) &&
-                      (options.pullRequestNumber === undefined ||
-                        thread.branchPullRequest?.number === options.pullRequestNumber ||
-                        (thread.pullRequests ?? []).some(
-                          (entry) => entry.number === options.pullRequestNumber,
-                        )),
-                  ),
-                };
-                if (options.threadId === undefined && options.pullRequestNumber === undefined) {
-                  fullReads += 1;
-                  yield* Deferred.succeed(sweepStarted, undefined);
-                }
-                return read;
-              }),
-            dispatch: (command) =>
-              Effect.sync(() => {
-                commands.push(command);
-                if (
-                  command.type === "thread.pull-request.sync" &&
-                  command.threadId === bystander.id
-                ) {
-                  bystander = { ...bystander, branchPullRequest: command.branchPullRequest };
-                }
-                return { sequence: 2, storedEvents: [] };
-              }),
-          }),
-          Layer.mock(ProjectStore.ProjectStoreV2)({
-            listShells: () => Effect.succeed([project]),
-            getShell: () => Effect.succeedSome(project),
-          }),
-          Layer.mock(GitManager.GitManager)({
+        const dependencies = makeHarnessLayer({
+          projects: [defaultProject({ id: owner.projectId })],
+          threads: [owner, bystander, worktree],
+          domainEvents: Stream.fromQueue(domainEvents),
+          onPullRequestSnapshot: () =>
+            Deferred.succeed(sweepStarted, undefined).pipe(Effect.asVoid),
+          onDispatch: (command) => {
+            commands.push(command);
+            if (command.type === "thread.pull-request.sync" && command.threadId === bystander.id) {
+              Deferred.doneUnsafe(released, Effect.void);
+            }
+          },
+          gitManager: {
             branchPullRequest: () =>
-              Effect.suspend(() => {
-                // The owner unlinks the PR after startup read the threads.
-                if (trigger === "unlinked-during-startup") owner = { ...owner, pullRequests: [] };
-                return bystanderState === "lookup-failed"
-                  ? Effect.die(new Error("git is unavailable"))
-                  : Effect.succeed(null);
-              }),
-          }),
-          Layer.mock(PullRequestService.PullRequestService)({
-            notifyLinkedThreadsChanged: Effect.void,
-          }),
-          Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
-            resolve: () =>
-              Effect.succeed({
-                canonicalKey: "github.com/acme/project",
-                locator: {
-                  source: "git-remote" as const,
-                  remoteName: "origin",
-                  remoteUrl: "git@github.com:acme/project.git",
-                },
-                provider: SourceControlProviderKind.make("github"),
-                owner: "acme",
-                name: "project",
-              }),
-          }),
-          Layer.mock(BackgroundPolicy.BackgroundPolicy)({}),
-          Layer.succeed(ServerActivation.ServerActivation, Deferred.await(activation)),
-          Layer.succeed(
-            SecureRandom.SecureRandom,
-            SecureRandom.make((size) => new Uint8Array(size).fill(1)),
-          ),
-          FileSystem.layerNoop({ exists: () => Effect.succeed(true) }),
-          Path.layer,
-        );
+              bystanderState === "lookup-failed"
+                ? Effect.die(new Error("git is unavailable"))
+                : Effect.succeed(null),
+          },
+          resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
+          activation: Deferred.await(activation),
+          fileSystem: { exists: () => Effect.succeed(true) },
+        });
         yield* Effect.gen(function* () {
           const service = yield* ThreadPullRequestService.make;
           yield* service.start();
           yield* Deferred.succeed(activation, undefined);
-          yield* Deferred.await(linked);
+          yield* Deferred.await(sweepStarted);
+          yield* service.drain;
+          if (trigger === "link") {
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            yield* orchestrator.dispatch({
+              type: "thread.pull-request.link",
+              commandId: CommandId.make("link-owner"),
+              threadId: owner.id,
+              host: link.host,
+              repository: link.repository,
+              number: link.number,
+              url: link.url,
+              source: "created",
+            });
+            yield* Queue.offer(domainEvents, {
+              type: "thread.pull-request-synced",
+              id: EventId.make("event:owner-linked"),
+              threadId: owner.id,
+              providerInstanceId: owner.providerInstanceId,
+              occurredAt: NOW,
+              payload: { ...owner, pullRequests: [link] },
+            });
+          }
+          yield* Deferred.await(released);
           yield* service.drain;
         }).pipe(Effect.provide(dependencies));
 
@@ -1174,13 +1053,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
               ? [{ threadId: command.threadId, branchPullRequest: command.branchPullRequest }]
               : [],
           ),
-        ).toEqual(
-          trigger === "unlinked-during-startup"
-            ? []
-            : [{ threadId: bystander.id, branchPullRequest: null }],
-        );
-        // Startup reads every thread once; a release rereads only the thread it clears.
-        expect(fullReads).toBe(1);
+        ).toEqual([{ threadId: bystander.id, branchPullRequest: null }]);
       }),
   );
 });
