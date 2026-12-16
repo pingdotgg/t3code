@@ -8,6 +8,7 @@ import {
   type ComposerInlineToken,
 } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "~/markdown/wordsHast";
+import { collectDictationPlaceholders } from "./composer-dictation-placeholder";
 
 export type ComposerPromptSegment =
   | {
@@ -40,6 +41,13 @@ export type ComposerPromptSegment =
       kind: string;
       contextId: string;
       label: string;
+      source: string;
+    }
+  | {
+      type: "dictation-placeholder";
+      id: string;
+      text: string;
+      live: boolean;
       source: string;
     };
 
@@ -107,18 +115,31 @@ export function collectComposerPromptInlineTokens(text: string) {
       : [...inlineTokens, ...models].sort((left, right) => left.start - right.start);
   const citations = collectAssistantCitations(text);
   const references = collectComposerContextReferences(text);
-  if (citations.length === 0 && references.length === 0) return tokens;
+  const placeholders = collectDictationPlaceholders(text).map((placeholder) => ({
+    ...placeholder,
+    type: "dictation-placeholder" as const,
+  }));
+  if (citations.length === 0 && references.length === 0 && placeholders.length === 0) {
+    return tokens;
+  }
 
   // An unfinished @ mention can otherwise consume the start of a link label.
+  const overlaps = (
+    left: { readonly start: number; readonly end: number },
+    right: { readonly start: number; readonly end: number },
+  ) => left.start < right.end && left.end > right.start;
   const links = [
     ...citations.map((match) => ({ ...match, type: "citation" as const })),
     ...references.map((match) => ({ ...match, type: "context-reference" as const })),
-  ];
+  ].filter((link) => !placeholders.some((placeholder) => overlaps(link, placeholder)));
   return [
     ...tokens.filter(
-      (token) => !links.some((link) => token.start < link.end && token.end > link.start),
+      (token) =>
+        !links.some((link) => overlaps(token, link)) &&
+        !placeholders.some((placeholder) => overlaps(token, placeholder)),
     ),
     ...links,
+    ...placeholders,
   ].sort((left, right) => left.start - right.start);
 }
 
@@ -141,6 +162,14 @@ function splitPromptTextIntoComposerSegments(text: string): ComposerPromptSegmen
 
     if (match.type === "citation") {
       segments.push({ type: "citation", citation: match.citation, source: match.source });
+    } else if (match.type === "dictation-placeholder") {
+      segments.push({
+        type: "dictation-placeholder",
+        id: match.id,
+        text: match.text,
+        live: match.live,
+        source: match.source,
+      });
     } else if (match.type === "context-reference") {
       segments.push({
         type: "context-reference",

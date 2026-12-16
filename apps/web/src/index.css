@@ -2791,6 +2791,37 @@ code {
   display: none;
 }
 
+/* Dictation placeholders stay editable text so the dictation tool can still find and backspace
+   their exact source, while the composer shows them as one card with a short transcription preview. */
+.composer-tiptap .composer-dictation-placeholder {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  margin-inline: 0.1em;
+  padding: 0 0.45em;
+  border: 1px solid color-mix(in oklab, var(--destructive) 38%, var(--border));
+  border-radius: 0.4rem;
+  background: color-mix(in oklab, var(--destructive) 10%, var(--background));
+  font-size: 0;
+  line-height: 0;
+  vertical-align: baseline;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.composer-tiptap .composer-dictation-placeholder::before {
+  content: attr(data-dictation-placeholder-preview);
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--foreground);
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
 /* Chromium paints the caret before a wrapped chip on the chip's line. An empty
    inline box keeps it beside the preceding text. Selected chips need a single
    box for their outline or range highlight. */

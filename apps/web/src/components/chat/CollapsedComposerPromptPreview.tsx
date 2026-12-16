@@ -18,6 +18,7 @@ import {
 import type { ReactElement, ReactNode } from "react";
 
 import { splitPromptIntoComposerSegments } from "~/composer-editor-mentions";
+import { dictationPlaceholderCardLabel } from "~/composer-dictation-placeholder";
 import { composerFileNeedsReattach } from "~/composerDraftStore";
 import type {
   ComposerDraftContextRecord,
@@ -136,6 +137,12 @@ function renderSegments(
           segment.source
         );
       }
+      case "dictation-placeholder":
+        return (
+          <ContextChip key={key} kind="neutral">
+            <ContextChipLabel>{dictationPlaceholderCardLabel(segment)}</ContextChipLabel>
+          </ContextChip>
+        );
     }
   });
 }

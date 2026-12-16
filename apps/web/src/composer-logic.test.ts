@@ -345,6 +345,21 @@ describe("expandCollapsedComposerCursor", () => {
   });
 });
 
+describe("dictation placeholder cursor offsets", () => {
+  it("treats a dictation placeholder as one card while preserving its source offsets", () => {
+    const placeholder = "<🔴=A>Hello there</🔴>";
+    const text = `before ${placeholder} after`;
+    const collapsedLength = "before □ after".length;
+    expect(collapseExpandedComposerCursor(text, text.length)).toBe(collapsedLength);
+    expect(expandCollapsedComposerCursor(text, collapsedLength)).toBe(text.length);
+    for (const cursor of [0, "before ".length, "before ".length + 1, collapsedLength]) {
+      expect(
+        collapseExpandedComposerCursor(text, expandCollapsedComposerCursor(text, cursor)),
+      ).toBe(cursor);
+    }
+  });
+});
+
 describe("composerStateAtPromptEnd", () => {
   it("collapses mention chips so the next keystroke lands after the draft", () => {
     const prompt = carryDisplacedCustomAnswerIntoPrompt("", "see @AGENTS.md please");
