@@ -366,7 +366,12 @@ function parseReviewNumstatWithMeta(stdout: string): ParsedReviewNumstat {
     const previousPath = match[3] === "" ? fields[++index]! : null;
     const filePath = previousPath !== null ? fields[++index]! : match[3]!;
     const changeType = changeTypes.get(filePath);
-    const binary = match[1] === "-" || isBinaryFormat(filePath);
+    const meta = rawByPath.get(filePath);
+    // A symlink's content is its target path, whatever its name says.
+    const symlink =
+      meta !== undefined &&
+      [meta.oldMode, meta.newMode].every((mode) => mode === "120000" || mode === "000000");
+    const binary = match[1] === "-" || (!symlink && isBinaryFormat(filePath));
     if (binary) binaryPaths.add(filePath);
     files.push({
       path: filePath,

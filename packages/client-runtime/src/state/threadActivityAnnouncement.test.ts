@@ -1,8 +1,10 @@
-import { RunId } from "@t3tools/contracts";
+import { RunId, type OrchestrationV2Run } from "@t3tools/contracts";
+import { DateTime } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   nextThreadAnnouncement,
+  offeredPromptSuggestion,
   type ThreadActivitySnapshot,
   type ThreadAnnouncementMemory,
 } from "./threadActivityAnnouncement.ts";
@@ -55,5 +57,36 @@ describe("nextThreadAnnouncement", () => {
         idle(secondRun, "completed"),
       ]),
     ).toEqual(["Needs approval", "Needs your input", "Done"]);
+  });
+});
+
+describe("offeredPromptSuggestion", () => {
+  const ranRun = (
+    id: RunId,
+    ordinal: number,
+    status: OrchestrationV2Run["status"],
+  ): OrchestrationV2Run =>
+    ({
+      id,
+      ordinal,
+      status,
+      startedAt: DateTime.makeUnsafe(ordinal * 1000),
+      completedAt: DateTime.makeUnsafe(ordinal * 1000 + 500),
+    }) as unknown as OrchestrationV2Run;
+  const latest = (run: OrchestrationV2Run) => ({
+    runId: run.id,
+    status: run.status,
+    startedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const suggestion = { runId: firstRun, text: "Run the tests" };
+
+  it("offers the earlier run's suggestion again once Edit from here rolls back the stopped run after it", () => {
+    const runs = [ranRun(firstRun, 1, "completed"), ranRun(secondRun, 2, "rolled_back")];
+    expect(offeredPromptSuggestion(suggestion, latest(runs[1]!), runs)).toBe(suggestion);
+  });
+
+  it("keeps hiding the suggestion when its own run was rolled back", () => {
+    const runs = [ranRun(firstRun, 1, "rolled_back"), ranRun(secondRun, 2, "rolled_back")];
+    expect(offeredPromptSuggestion(suggestion, latest(runs[1]!), runs)).toBeNull();
   });
 });

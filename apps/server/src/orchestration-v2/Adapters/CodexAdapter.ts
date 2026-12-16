@@ -1954,9 +1954,10 @@ function codexThreadRuntimeParams(input: {
               (input.mcpServerNames?.stdio ?? [])
                 // Codex can apply overlapping parent and child overrides in either order.
                 .filter((name) => !Object.hasOwn(mcpServerConfig, `mcp_servers.${name}`))
-                .map((name) => [
-                  `mcp_servers.${name}.env.${PortScanner.AGENT_THREAD_ENV}`,
-                  input.threadId,
+                .flatMap((name) => [
+                  [`mcp_servers.${name}.env.${PortScanner.AGENT_THREAD_ENV}`, input.threadId],
+                  // Codex gives each one a process group of its own; this tells its ports apart.
+                  [`mcp_servers.${name}.env.${PortScanner.AGENT_MCP_SERVER_ENV}`, "1"],
                 ]),
             ),
           }),
@@ -1999,7 +2000,12 @@ function codexUserMcpServers(
             args: [...server.transport.args],
             env: {
               ...mcpServerVariableRecord(server.transport.env),
-              ...(threadId === null ? {} : { [PortScanner.AGENT_THREAD_ENV]: threadId }),
+              ...(threadId === null
+                ? {}
+                : {
+                    [PortScanner.AGENT_THREAD_ENV]: threadId,
+                    [PortScanner.AGENT_MCP_SERVER_ENV]: "1",
+                  }),
             },
           }
         : {

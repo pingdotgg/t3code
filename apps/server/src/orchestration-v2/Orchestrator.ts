@@ -1075,11 +1075,14 @@ function withWatchSettings(
   return rest;
 }
 
-const withoutChecksAnswer = ({
-  checksPending: _answer,
-  pendingGoalReleaseId: _pendingRelease,
-  ...watch
-}: ThreadPullRequestWatch): ThreadPullRequestWatch => watch;
+const withoutChecksAnswer = (
+  {
+    checksPending: _answer,
+    pendingGoalReleaseId: _pendingRelease,
+    ...watch
+  }: ThreadPullRequestWatch,
+  pushedAt?: string,
+): ThreadPullRequestWatch => (pushedAt === undefined ? watch : { ...watch, pushedAt });
 
 /**
  * Links stored before a forge's key canonicalization widened (a TanStack Source companion
@@ -4922,10 +4925,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           link?.watch?.checksPending === undefined,
       );
       if (
-        entries.some(
-          ({ entry, link }) =>
-            (retryEnded ? link?.endedWatch : link?.watch)?.startedAt !== entry.startedAt,
-        ) ||
+        entries.some(({ entry, link }) => {
+          const current = retryEnded ? link?.endedWatch : link?.watch;
+          return (
+            current?.startedAt !== entry.startedAt ||
+            (entry.watch !== null && entry.pushedAtBefore !== current.pushedAt)
+          );
+        }) ||
         (wake && (inactive || raced)) ||
         // Retry the host read without consuming the last wait when a later close wins.
         (quietOwner !== undefined && outdated[0]) ||
@@ -6312,15 +6318,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         case "thread.pull-request-watch.checks-reopen": {
           const linked = threadPullRequestsOf(thread);
-          if (!linked.some((link) => link.watch?.checksPending !== undefined)) return thread;
-          return {
-            ...thread,
-            pullRequests: linked.map((link) =>
-              link.watch?.checksPending === undefined
-                ? link
-                : { ...link, watch: withoutChecksAnswer(link.watch) },
-            ),
-          };
+          const pushedAt = command.afterPush ? DateTime.formatIso(now) : undefined;
+          let changed = false;
+          const pullRequests = linked.map((link) => {
+            if (!link.watch || (!command.afterPush && link.watch.checksPending === undefined)) {
+              return link;
+            }
+            changed = true;
+            return { ...link, watch: withoutChecksAnswer(link.watch, pushedAt) };
+          });
+          return changed ? { ...thread, pullRequests } : thread;
         }
         case "thread.pull-request.watch":
         case "thread.pull-request-watch.sync": {
