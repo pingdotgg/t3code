@@ -16018,7 +16018,7 @@
   "a41860df090da07d": "Avancé",
   "f5d56981bcdd4e88": "Suspend les sondages pour les clients inactifs, les hôtes verrouillés ou en mode basse consommation.",
   "e87047c865c6386e": "Autorise des sondages ciblés en arrière-plan tant qu’un client abonné reste connecté.",
-  "b0806dcbc511232c": "Suspend aussi les sondages en arrière-plan quand l’hôte ou le client est sur batterie.",
+  "d274b8c09d35dd2d": "Suspend aussi les sondages en arrière-plan quand l’hôte est sur batterie.",
   "bd5b049b93e60696": "Suspendre quand l’hôte est verrouillé",
   "51c0d509f6ccc110": "Suspendre quand l’hôte est en basse consommation",
   "e67ee465aa5f4640": "Suspendre quand le client est en basse consommation",

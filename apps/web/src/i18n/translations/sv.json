@@ -15866,7 +15866,7 @@
   "a41860df090da07d": "Avancerad",
   "f5d56981bcdd4e88": "Pausar kontroller för inaktiva klienter, låsta värdar eller strömsparläge.",
   "e87047c865c6386e": "Tillåter avgränsade bakgrundskontroller så länge någon prenumererande klient är ansluten.",
-  "b0806dcbc511232c": "Pausar också bakgrundskontroller när värden eller klienten går på batteri.",
+  "d274b8c09d35dd2d": "Pausar också bakgrundskontroller när värden går på batteri.",
   "bd5b049b93e60696": "Pausa när värden är låst",
   "51c0d509f6ccc110": "Pausa vid strömsparläge på värden",
   "e67ee465aa5f4640": "Pausa vid strömsparläge på klienten",

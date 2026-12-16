@@ -15981,7 +15981,7 @@
   "a41860df090da07d": "Avançado",
   "f5d56981bcdd4e88": "Pausa as verificações para clientes ociosos, hosts bloqueados ou modo de pouca energia.",
   "e87047c865c6386e": "Permite verificações em segundo plano com escopo enquanto algum cliente inscrito estiver conectado.",
-  "b0806dcbc511232c": "Também pausa as verificações em segundo plano quando o host ou o cliente está na bateria.",
+  "d274b8c09d35dd2d": "Também pausa as verificações em segundo plano quando o host está na bateria.",
   "bd5b049b93e60696": "Pausar quando o host estiver bloqueado",
   "51c0d509f6ccc110": "Pausar com o host em pouca energia",
   "e67ee465aa5f4640": "Pausar com o cliente em pouca energia",

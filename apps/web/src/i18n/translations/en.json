@@ -15750,7 +15750,7 @@
   "a41860df090da07d": "Advanced",
   "f5d56981bcdd4e88": "Pauses probes for idle clients, locked hosts, or low power mode.",
   "e87047c865c6386e": "Allows scoped background probes while any subscribed client remains connected.",
-  "b0806dcbc511232c": "Also pauses background probes when the host or client is on battery.",
+  "d274b8c09d35dd2d": "Also pauses background probes when the host is on battery.",
   "bd5b049b93e60696": "Pause when host is locked",
   "51c0d509f6ccc110": "Pause on host low power",
   "e67ee465aa5f4640": "Pause on client low power",

@@ -1,5 +1,6 @@
 import { BackgroundActivity } from "@t3tools/client-runtime/rpc";
 import * as Effect from "effect/Effect";
+import * as Battery from "expo-battery";
 import { AppState } from "react-native";
 
 import * as MobileStorage from "../persistence/mobile-storage";
@@ -16,6 +17,25 @@ const activity = BackgroundActivity.makeBackgroundActivity({
     onChange: (listener) => {
       const subscription = AppState.addEventListener("change", listener);
       return () => subscription.remove();
+    },
+  },
+  lowPowerMode: {
+    current: () => undefined,
+    onChange: (listener) => {
+      let active = true;
+      const subscription = Battery.addLowPowerModeListener(({ lowPowerMode }) =>
+        listener(lowPowerMode),
+      );
+      Battery.isLowPowerModeEnabledAsync().then(
+        (enabled) => {
+          if (active) listener(enabled);
+        },
+        () => {},
+      );
+      return () => {
+        active = false;
+        subscription.remove();
+      };
     },
   },
 });

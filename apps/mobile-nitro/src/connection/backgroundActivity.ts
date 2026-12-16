@@ -1,7 +1,12 @@
 import { BackgroundActivity } from "@t3tools/client-runtime/rpc";
 import * as Effect from "effect/Effect";
 
-import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
+import {
+  currentAppState,
+  currentLowPowerMode,
+  onAppStateChange,
+  onLowPowerModeChange,
+} from "../platform/deviceSignals.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
 
 // Same key as apps/mobile's agent-awareness device id; the keychain is per app, so it never shares.
@@ -32,6 +37,7 @@ const activity = BackgroundActivity.makeBackgroundActivity({
     }
   }),
   appState: { current: currentAppState, onChange: onAppStateChange },
+  lowPowerMode: { current: currentLowPowerMode, onChange: onLowPowerModeChange },
 });
 
 export const layerObserver = activity.layerObserver;

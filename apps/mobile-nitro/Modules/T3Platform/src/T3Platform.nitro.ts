@@ -152,6 +152,12 @@ export declare class T3Platform extends HybridObject {
   /** Calls `listener` with each network path change, including interface moves; `undefined` removes it. */
   setNetworkPathListener(listener: ((path: NetworkPath) => void) | undefined): void;
 
+  /** Whether iOS Low Power Mode or Android Battery Saver is on. */
+  getLowPowerMode(): boolean;
+
+  /** Calls `listener` when Low Power Mode or Battery Saver turns on or off; `undefined` removes it. */
+  setLowPowerModeListener(listener: ((enabled: boolean) => void) | undefined): void;
+
   /** Opens `url` with the system (Safari or the app that claims it); resolves whether it opened. */
   openURL(url: string): Promise<boolean>;
 
