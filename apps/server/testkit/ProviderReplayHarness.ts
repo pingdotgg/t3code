@@ -3,6 +3,7 @@ import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type {
+  AgentSlotSettings,
   ManagedPolicyDocument,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -202,6 +203,7 @@ export interface ProviderReplayLayerOptions {
   readonly recoverOnStartup?: boolean;
   readonly continueThreadsAfterServerUpdate?: boolean;
   readonly threadGroupsEnabled?: boolean;
+  readonly agentSlots?: AgentSlotSettings;
   readonly responseStreamingMode?: ResponseStreamingMode;
   /** Server settings over the harness defaults, such as to enable a provider instance. */
   readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
@@ -326,6 +328,7 @@ export function layerWithRegistry<Error>(
           ...(options.threadGroupsEnabled === undefined
             ? {}
             : { threadGroupsEnabled: options.threadGroupsEnabled }),
+          ...(options.agentSlots === undefined ? {} : { agentSlots: options.agentSlots }),
           ...options.settings,
         },
         policy.summary,

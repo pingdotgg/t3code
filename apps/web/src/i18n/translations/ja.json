@@ -22987,5 +22987,9 @@
   "c3f75f5a5261420e": "Bookmark symbol",
   "5bc83cf28e552783": "The symbol appears next to this quote in the selection row below the selected text, above the recent list.",
   "ad2274dd0f06815b": "Button label",
-  "486c6fcb3327446b": "While text is selected, typing this runs this button's action on that selection. Leave the label empty for the default."
+  "486c6fcb3327446b": "While text is selected, typing this runs this button's action on that selection. Leave the label empty for the default.",
+  "18a62fa3bf6c59f2": "All runs",
+  "b07ea77dd9f3bddd": "Subagents only",
+  "1eb4f8a585f70d4c": "Slot scope",
+  "868b510614a18a9a": "Which runs wait for a slot on each machine. Subagents only keeps your own turns running."
 }

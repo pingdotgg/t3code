@@ -73,6 +73,15 @@ provider cannot roll back its conversation, reject the revert before touching th
 Thread settlement is server-owned. Clients render persisted settlement state rather than deriving it
 from local clocks or PR caches.
 
+## Environment slots
+
+Each server admits a bounded number of concurrent runs (`agentSlots` in its settings): the
+arsenal. A run that cannot take a slot is an ordinary queued run, so its thread, message and
+delegation record already exist and only its provider turn waits. Counts come from the runs
+projection itself, not a separate ledger, so a restart or a disconnected client loses nothing; the
+server fills freed slots by starting the oldest waiting run. In-process reservations only cover
+the commit between admitting a start and its run becoming active.
+
 ## Desktop process isolation
 
 Native modules never load on the Electron main process startup path. Native capabilities that can

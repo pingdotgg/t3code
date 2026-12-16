@@ -1634,6 +1634,7 @@ export default function ChatView(props: ChatViewProps) {
   const loadBalancingSettings = useClientSettings((settings) => ({
     loadBalancingEnabled: settings.loadBalancingEnabled,
     loadBalancingWeights: settings.loadBalancingWeights,
+    loadBalancingSlotScope: settings.loadBalancingSlotScope,
   }));
   const automaticEnvironment = Boolean(
     clientSettingsHydrated &&
