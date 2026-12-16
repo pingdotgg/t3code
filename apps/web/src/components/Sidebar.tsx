@@ -87,7 +87,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
-import { ChevronDownIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, ListFilterIcon, PlusIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -3651,6 +3651,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
+            {scopedProjectGroups.length > 0 ? (
+              <div className="mt-1 flex min-w-0 items-center gap-1.5 rounded-md bg-primary/10 ps-2 pe-1 text-xs text-sidebar-foreground">
+                <ListFilterIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
+                <span className="min-w-0 flex-1 truncate font-medium">
+                  {scopedProjectGroups[0]!.displayName}
+                </span>
+                {scopedProjectGroups.length > 1 ? (
+                  <span className="shrink-0 tabular-nums">+{scopedProjectGroups.length - 1}</span>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    setProjectScopeKeys([]);
+                    if (event.detail === 0) threadSearchInputRef.current?.focus();
+                  }}
+                  className="max-w-1/2 cursor-pointer rounded px-1.5 py-1.5 font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  <T>Show all projects</T>
+                </button>
+              </div>
+            ) : null}
           </SidebarGroup>
         }
       >
@@ -3757,24 +3778,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   </button>
                 </>
               ) : scopedProjectGroups.length > 0 ? (
-                <>
-                  <span>
-                    {settledCount > 0
-                      ? scopedProjectGroups.length > 1
-                        ? gt`No active threads in these projects`
-                        : gt`No active threads in ${{ project: scopedProjectGroups[0]!.displayName }}`
-                      : scopedProjectGroups.length > 1
-                        ? gt`No threads in these projects yet`
-                        : gt`No threads in ${{ project: scopedProjectGroups[0]!.displayName }} yet`}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setProjectScopeKeys([])}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-                  >
-                    <T>Show all projects</T>
-                  </button>
-                </>
+                <span>
+                  {settledCount > 0
+                    ? scopedProjectGroups.length > 1
+                      ? gt`No active threads in these projects`
+                      : gt`No active threads in ${{ project: scopedProjectGroups[0]!.displayName }}`
+                    : scopedProjectGroups.length > 1
+                      ? gt`No threads in these projects yet`
+                      : gt`No threads in ${{ project: scopedProjectGroups[0]!.displayName }} yet`}
+                </span>
               ) : (
                 <T>No threads yet</T>
               )}

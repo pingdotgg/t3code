@@ -261,6 +261,7 @@ export function SidebarProjectScopeMenu({
       <ComboboxTrigger
         render={
           <SidebarHeaderIconButton
+            tooltipSide="right"
             label={
               scopedProjectGroups.length > 0
                 ? gt`Projects: ${{
