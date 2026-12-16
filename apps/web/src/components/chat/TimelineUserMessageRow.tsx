@@ -112,6 +112,7 @@ const MEDIA_EDGE_CLASS_NAME =
 
 // A scroller's own border-radius does not clip its classic scrollbar; an ancestor's clip does.
 const FOLDED_BODY_CLIP_CLASS_NAME = "overflow-hidden rounded-b-2xl";
+
 const selectShellTitle = (shell: { readonly title: string } | null) =>
   shell === null ? null : shell.title.trim();
 
