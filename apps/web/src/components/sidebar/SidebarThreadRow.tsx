@@ -143,7 +143,7 @@ import {
   snoozeWakeLabel,
   type SnoozePreset,
 } from "../Sidebar.snooze";
-import { useThreadShell } from "../../state/entities";
+import { useQuietThreadShell } from "../../state/entities";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
@@ -659,9 +659,8 @@ export function SortableThreadRow(
     transition: contextDrag && isDragging ? "transform 150ms ease-out" : transition,
     isDragging: isDragging && !contextDrag,
   };
-  // The sidebar arranges rows from quiet shells, which hold still while a
-  // thread streams; reading the live shell here re-renders only this row.
-  const liveThread = useThreadShell(
+  // Quiet shells skip opens increments and running streaming-tick count/preview churn.
+  const liveThread = useQuietThreadShell(
     scopeThreadRef(rowProps.thread.environmentId, rowProps.thread.id),
   );
   // A runtime on the arranged copy but not the run-less live shell is the list's launch overlay.
@@ -2367,7 +2366,8 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
 }) {
   const messages = useMessages();
   const thread =
-    useThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ?? props.thread;
+    useQuietThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ??
+    props.thread;
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
     statusLabel: null,
