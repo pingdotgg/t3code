@@ -1681,21 +1681,35 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       assert.equal(ownResult?.behavior, "allow");
 
       const other = `${createAttachmentId("thread-b", ".png")}.png`;
-      const decision = yield* h.claude
-        .requestToolPermission({
-          toolName: "Read",
-          toolInput: { file_path: NodePath.join(h.attachmentsDir, other) },
-          toolUseID: "tool-read-other-attachment",
-        })
-        .pipe(Effect.forkScoped);
-      const first = yield* Effect.raceFirst(
-        h.harness.awaitRequest().pipe(Effect.map((req) => ({ type: "request", req }) as const)),
-        Fiber.join(decision).pipe(Effect.map((result) => ({ type: "decision", result }) as const)),
-      );
-      assert.equal(first.type, "request", "another thread's attachment was read without asking");
-      if (first.type !== "request") return;
-      yield* h.runtime.respondToRuntimeRequest({ requestId: first.req.id, decision: "decline" });
-      assert.equal((yield* Fiber.join(decision))?.behavior, "deny");
+      for (const { file, toolUseID, matchedAskRule } of [
+        { file: other, toolUseID: "tool-read-other-attachment", matchedAskRule: undefined },
+        {
+          file: own,
+          toolUseID: "tool-read-own-attachment-ask-rule",
+          matchedAskRule: { source: "userSettings" as const, toolName: "Read" },
+        },
+      ]) {
+        const decision = yield* h.claude
+          .requestToolPermission({
+            toolName: "Read",
+            toolInput: { file_path: NodePath.join(h.attachmentsDir, file) },
+            toolUseID,
+            ...(matchedAskRule === undefined ? {} : { matchedAskRule }),
+          })
+          .pipe(Effect.forkScoped);
+        const first = yield* Effect.raceFirst(
+          h.harness
+            .awaitRequest((r) => String(r.id).includes(toolUseID))
+            .pipe(Effect.map((req) => ({ type: "request", req }) as const)),
+          Fiber.join(decision).pipe(
+            Effect.map((result) => ({ type: "decision", result }) as const),
+          ),
+        );
+        assert.equal(first.type, "request", `${toolUseID} was allowed without asking`);
+        if (first.type !== "request") return;
+        yield* h.runtime.respondToRuntimeRequest({ requestId: first.req.id, decision: "decline" });
+        assert.equal((yield* Fiber.join(decision))?.behavior, "deny");
+      }
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

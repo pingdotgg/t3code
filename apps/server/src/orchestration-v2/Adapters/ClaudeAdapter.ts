@@ -14585,7 +14585,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
 
           const readPath =
-            toolName === "Read" ? inputRecordValue(nativeToolInput, "file_path") : undefined;
+            toolName === "Read" && callbackOptions.matchedAskRule === undefined
+              ? inputRecordValue(nativeToolInput, "file_path")
+              : undefined;
           if (
             typeof readPath === "string" &&
             isThreadAttachmentPath({
