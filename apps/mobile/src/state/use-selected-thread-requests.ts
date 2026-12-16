@@ -37,11 +37,13 @@ import {
 import {
   type PendingThreadRequests,
   type ThreadUserInputQuestion,
+  appendUnsentAnswers,
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
   questionAnswerModel,
   resolvedQuestionDraftKeys,
   seedUserInputDraftAnswers,
+  unsentCustomAnswers,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
@@ -161,15 +163,17 @@ function returnUnsentAnswersToThreadDraft(
 ): void {
   if (unansweredRequestIds.length === 0) return;
   const threadKey = scopedThreadKey(environmentId, threadId);
-  const answerDrafts = appAtomRegistry.get(userInputDraftsByRequestKeyAtom);
-  const unsentAnswers = unansweredRequestIds.flatMap((requestId) =>
-    Object.values(answerDrafts[userInputDraftKey(environmentId, threadId, requestId)] ?? {})
-      .map((draft) => draft.customAnswer?.trim() ?? "")
-      .filter((answer) => answer.length > 0),
+  const unsentAnswers = unsentCustomAnswers(
+    appAtomRegistry.get(userInputDraftsByRequestKeyAtom),
+    environmentId,
+    threadId,
+    unansweredRequestIds,
   );
   if (unsentAnswers.length > 0) {
-    const text = getComposerDraftSnapshot(threadKey).text.trimEnd();
-    setComposerDraftText(threadKey, [...(text ? [text] : []), ...unsentAnswers].join("\n\n"));
+    setComposerDraftText(
+      threadKey,
+      appendUnsentAnswers(getComposerDraftSnapshot(threadKey).text, unsentAnswers),
+    );
   }
 
   const prefix = questionAttachmentDraftPrefix(environmentId, threadId);
