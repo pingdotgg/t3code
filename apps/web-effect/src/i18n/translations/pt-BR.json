@@ -6624,6 +6624,8 @@
   "3711f35d0ee40449": "Ainda trazendo o contexto anexado para esta mensagem.",
   "1d6c2422201ab3f4": "Envie novamente quando o chip carregar.",
   "b345a9b725d6628f": "Guarde novamente quando o chip carregar.",
+  "02da35530eecabd3": "Ainda enviando sua mensagem anterior.",
+  "3c5a55eb59f37122": "Envie novamente quando ela for enviada ou falhar.",
   "6a9c2e98a1163321": "Tente novamente ou remova os uploads com falha antes de enviar.",
   "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",
   "a715ce72da3d53da": "Aguarde a preparação dos anexos antes de voltar.",
@@ -11065,6 +11067,16 @@
       }
     ]
   ],
+  "a8d94a4c87b65d96": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " aprovação"],
+        "other": [["formatted"], " aprovações"]
+      }
+    ]
+  ],
   "832f247e367dae53": "Mostrar a atividade mais antiga primeiro",
   "97c62fbe95afd1cf": "Mostrar a atividade mais recente primeiro",
   "e83073ccb3b6534b": "Vincular pull request a uma thread",
@@ -11274,8 +11286,39 @@
   "573791b020560b33": "Todas as verificações passaram",
   "0e5132973ebc16b0": "Algumas verificações não tiveram sucesso",
   "9aac6b5a4c32e535": "Algumas verificações ainda não terminaram",
+  "0b232608131cc08f": "Aguardando aprovação",
   "2e27dde274c005b2": "Nenhuma verificação informada",
   "65188586054eb059": [["failed"], " de ", ["total"], " falhando"],
+  "343cc712edff0d9a": [
+    [
+      "workflows",
+      "plural",
+      {
+        "one": [["workflows"], " workflow"],
+        "other": [["workflows"], " workflows"]
+      }
+    ],
+    " e ",
+    [
+      "checks",
+      "plural",
+      {
+        "one": [["checks"], " verificação"],
+        "other": [["checks"], " verificações"]
+      }
+    ],
+    " aguardando ação"
+  ],
+  "59e81cf2daf56171": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " workflow aguardando aprovação"],
+        "other": [["count"], " workflows aguardando aprovação"]
+      }
+    ]
+  ],
   "14ea8ab4aea36766": [
     [
       "count",
@@ -11289,6 +11332,8 @@
   "1e4cf3ff5b623253": [["pending"], " de ", ["total"], " em execução"],
   "6ec90227c1607200": "Todas as verificações passaram",
   "60da053abc3c4c8d": [["passed"], " de ", ["total"], " passando"],
+  "9c002f3e347e2deb": "Os detalhes das verificações estão desatualizados. Atualize o pull request para atualizá-los.",
+  "0b74a6dd72e244e7": "Carregando as verificações…",
   "5c8f142514066aa3": "Sem acesso de escrita, sua aprovação fica visível, mas não conta para as revisões obrigatórias.",
   "331f996f662b518c": "Aguardando revisão",
   "5bbcf39f010d35cd": [
@@ -12462,7 +12507,6 @@
   "da82f21d1959a5dc": "Adicionar modelo personalizado",
   "984d1a8ef47aef2a": "Nenhum modelo corresponde.",
   "a75d7b59cdac8aa8": "Nenhum modelo informado por este provedor ainda.",
-  "2276d402ea6773e9": "Slug do modelo personalizado",
   "97b6b88a5ee56086": "Adicionar",
   "1ee0928d28ec4af2": "Terminal de login do provedor",
   "1dc7d71048455fa8": "Não foi possível carregar o terminal de login. Cancele e tente entrar novamente.",
@@ -12566,6 +12610,7 @@
   "54f49ddd8c7373af": "Mostrar modelos",
   "9f06f839d33cb550": ["Mais ações para ", ["name"]],
   "1d487dc5b3bc2704": ["Ativar ", ["name"]],
+  "194825587b4774fd": ["Baixando ", ["downloaded"], " MB de ", ["total"], " MB."],
   "bd3b62f36ca897fa": [
     "Isso exclui a chave de API armazenada em ",
     ["project"],
@@ -13131,6 +13176,7 @@
   "1c49865d3474a6fc": "Thread: próxima",
   "a18ad75272919742": "Threads recentes: próxima",
   "ce5ca2a15e248983": "Threads recentes: anterior",
+  "30d79ff11cedf981": "Thread: alternar entre lida e não lida",
   "f3d8f81de0f3f663": "Thread: concluir",
   "81af34b9e2bb4ed7": "Thread: fixar",
   "8298dd9ebe225f36": "Thread: gerar título novamente",
@@ -15383,8 +15429,10 @@
   "eb18941d08cbd941": "Inacessível",
   "56f2dbd498ad43c7": "Não foi possível acessá-lo para verificar se pede login.",
   "6e26e63dc5feafca": "Usa cabeçalhos",
+  "2c61b7165fa9c4bb": "Usa os cabeçalhos definidos aqui. Todo agente deste projeto o recebe.",
   "f32721eb9465ffc3": "Usa os cabeçalhos definidos aqui. Todo agente o recebe.",
   "599789f783e8fee1": "Sem login",
+  "c81395b5770debd2": "Não precisa de login. Todo agente deste projeto o recebe.",
   "9eac33b5dfe37339": "Não precisa de login. Todo agente o recebe.",
   "df44fd2648fe2216": "Roda nesta máquina; os agentes o iniciam por conta própria.",
   "9707bea3eb79cb1a": "HTTP sem criptografia para outra máquina; o T3 Code não envia login para ele.",
@@ -15456,7 +15504,7 @@
   "bb4215a8be122d02": ["Não foi possível reativar ", ["server"]],
   "e63d54d19bfab6c5": [["server"], " removido"],
   "50c4ca8304c74866": ["Não foi possível remover ", ["server"]],
-  "c5f83d20a9dc96d6": "Servidores MCP se aplicam a todo o ambiente. Selecione Todos os projetos para alterá-los.",
+  "a9a28873cfcc18bd": "Estes servidores se aplicam a todo o ambiente. Selecione Todos os projetos para alterá-los.",
   "7acaee18e3a7470e": ["É preciso entrar em ", ["provider"]],
   "30a9a76e5bc07697": ["Falha ao iniciar em ", ["provider"]],
   "8459848bb2b3b3ec": "Verificando seus servidores MCP…",
@@ -15469,6 +15517,9 @@
   "ca1bdac0c5379462": ["Verificar ", ["server"], " de novo"],
   "2a1a72dee454e21c": "Servidor",
   "56490060809dbd29": "Endereço ou comando",
+  "1ed037385c0ab77b": "Servidores deste projeto",
+  "995564d1ef23b502": "Só os agentes que trabalham neste projeto os recebem.",
+  "87fb3f6be3f8e816": ["Revogar a aprovação de ", ["tool"]],
   "2354a8fa6832f30f": ["Reativar ", ["server"], " para os agentes no T3 Code"],
   "0019e97b2f3494a0": "Ativar",
   "ed16b7112186fcee": "Encontrados nos seus agentes",
@@ -15583,6 +15634,7 @@
     ". O ditado fica desativado até você escolher outro modelo."
   ],
   "cb68cc443bde7c35": "Usar um modelo de limpeza separado",
+  "c4c93e628edcd9aa": ["via ", ["environment"]],
   "d8f0cf01b570f653": [
     ["label"],
     " não consegue transcrever áudio localmente. Escolha outro destino."
@@ -15607,6 +15659,7 @@
   "d2ab60edcbe5bf62": "dicionário compartilhado",
   "07eef13e9bd59a25": "Adicione palavras separadas por vírgulas",
   "79bd76f73cb78738": ["Adicionar uma palavra ou frase ao ", ["label"]],
+  "a0a40e4f3b7652dd": ["Entradas do ", ["label"]],
   "77c7740b0f77268b": ["Alias de ", ["term"]],
   "17cac761b50ad02a": "Erro de grafia",
   "3ea184a9c11fcf12": ["Adicionar um alias para ", ["term"]],
@@ -16891,6 +16944,8 @@
   "28b9ab2fb372233a": ["Adiada, faltam ", ["remaining"]],
   "623ede11df14bf5a": ["Concluída ", ["time"]],
   "728c07da35340d07": "Reabrir",
+  "f4b11cba3f95acdb": "Widget da Tela de Início",
+  "fdb2c095607fed7f": "Widgets da Tela de Início não são compatíveis com esta plataforma. A próxima versão do app T3 Code para celular poderá adicionar este widget.",
   "fd78de6e13aedce2": ["O app ", ["server"], " abre no T3 Code."],
   "9ec40be10697b223": "Configurando o worktree…",
   "4ec45d8f95fdcfe2": "Não foi possível copiar o plano",
@@ -16918,6 +16973,26 @@
       {
         "one": [["count"], " com falha"],
         "other": [["count"], " com falha"]
+      }
+    ]
+  ],
+  "46c60b6d49263467": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aguardando ação"],
+        "other": [["count"], " aguardando ação"]
+      }
+    ]
+  ],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " em execução"],
+        "other": [["count"], " em execução"]
       }
     ]
   ],

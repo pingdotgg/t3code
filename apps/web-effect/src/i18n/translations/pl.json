@@ -7339,6 +7339,8 @@
   "3711f35d0ee40449": "Nadal trwa dołączanie załączonego kontekstu do tej wiadomości.",
   "1d6c2422201ab3f4": "Wyślij ponownie, gdy jego kafelek będzie gotowy.",
   "b345a9b725d6628f": "Odłóż ponownie, gdy jego kafelek się rozwiąże.",
+  "02da35530eecabd3": "Trwa jeszcze wysyłanie Twojej poprzedniej wiadomości.",
+  "3c5a55eb59f37122": "Wyślij ponownie, gdy się powiedzie albo nie powiedzie.",
   "6a9c2e98a1163321": "Ponów albo usuń nieudane przesyłania przed wysłaniem.",
   "a412efdadf33bfca": "Ten model obsługuje dźwięk. W ustawieniach głosu możesz włączyć oryginalne audio.",
   "a715ce72da3d53da": "Poczekaj, aż załączniki zakończą przygotowanie, zanim przewiniesz czat.",
@@ -12098,6 +12100,18 @@
       }
     ]
   ],
+  "a8d94a4c87b65d96": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["formatted"], " zatwierdzenia"],
+        "many": [["formatted"], " zatwierdzeń"],
+        "one": [["formatted"], " zatwierdzenie"],
+        "other": [["formatted"], " zatwierdzeń"]
+      }
+    ]
+  ],
   "832f247e367dae53": "Pokazuj najpierw najstarszą aktywność",
   "97c62fbe95afd1cf": "Pokazuj najpierw najnowszą aktywność",
   "e83073ccb3b6534b": "Powiąż pull request z wątkiem",
@@ -12316,8 +12330,45 @@
   "573791b020560b33": "Wszystkie sprawdzenia zakończyły się powodzeniem",
   "0e5132973ebc16b0": "Niektóre sprawdzenia nie zakończyły się powodzeniem",
   "9aac6b5a4c32e535": "Niektóre sprawdzenia jeszcze się nie zakończyły",
+  "0b232608131cc08f": "Oczekujące na zatwierdzenie",
   "2e27dde274c005b2": "Brak zgłoszonych sprawdzeń",
   "65188586054eb059": [["failed"], " z ", ["total"], " nieudanych"],
+  "343cc712edff0d9a": [
+    [
+      "workflows",
+      "plural",
+      {
+        "few": [["workflows"], " przepływy pracy"],
+        "many": [["workflows"], " przepływów pracy"],
+        "one": [["workflows"], " przepływ pracy"],
+        "other": [["workflows"], " przepływów pracy"]
+      }
+    ],
+    " i ",
+    [
+      "checks",
+      "plural",
+      {
+        "few": [["checks"], " sprawdzenia"],
+        "many": [["checks"], " sprawdzeń"],
+        "one": [["checks"], " sprawdzenie"],
+        "other": [["checks"], " sprawdzeń"]
+      }
+    ],
+    " oczekują na działanie"
+  ],
+  "59e81cf2daf56171": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " przepływy pracy oczekują na zatwierdzenie"],
+        "many": [["count"], " przepływów pracy oczekuje na zatwierdzenie"],
+        "one": [["count"], " przepływ pracy oczekuje na zatwierdzenie"],
+        "other": [["count"], " przepływów pracy oczekuje na zatwierdzenie"]
+      }
+    ]
+  ],
   "14ea8ab4aea36766": [
     [
       "count",
@@ -12333,6 +12384,8 @@
   "1e4cf3ff5b623253": [["pending"], " z ", ["total"], " uruchomionych"],
   "6ec90227c1607200": "Wszystkie sprawdzenia zakończyły się powodzeniem",
   "60da053abc3c4c8d": [["passed"], " z ", ["total"], " zakończonych powodzeniem"],
+  "9c002f3e347e2deb": "Szczegóły sprawdzeń są nieaktualne. Odśwież pull requesta, aby je zaktualizować.",
+  "0b74a6dd72e244e7": "Wczytywanie sprawdzeń…",
   "5c8f142514066aa3": "Bez uprawnień do zapisu Twoje zatwierdzenie jest widoczne, ale nie liczy się do wymaganych przeglądów.",
   "331f996f662b518c": "Oczekujące na przegląd",
   "5bbcf39f010d35cd": [["date"], ", ", ["time"]],
@@ -13562,7 +13615,6 @@
   "da82f21d1959a5dc": "Dodaj model niestandardowy",
   "984d1a8ef47aef2a": "Brak pasujących modeli.",
   "a75d7b59cdac8aa8": "Ten dostawca nie zgłosił jeszcze żadnych modeli.",
-  "2276d402ea6773e9": "Slug modelu niestandardowego",
   "97b6b88a5ee56086": "Dodaj",
   "1ee0928d28ec4af2": "Terminal logowania dostawcy",
   "1dc7d71048455fa8": "Nie udało się załadować terminala logowania. Anuluj i spróbuj zalogować się ponownie.",
@@ -13666,6 +13718,7 @@
   "54f49ddd8c7373af": "Pokaż modele",
   "9f06f839d33cb550": ["Więcej akcji dla ", ["name"]],
   "1d487dc5b3bc2704": ["Włącz ", ["name"]],
+  "194825587b4774fd": ["Pobieranie ", ["downloaded"], " MB z ", ["total"], " MB."],
   "bd3b62f36ca897fa": [
     "To usuwa klucz API zapisany na ",
     ["project"],
@@ -14265,6 +14318,7 @@
   "1c49865d3474a6fc": "Wątek: Następny",
   "a18ad75272919742": "Ostatnie wątki: Następny",
   "ce5ca2a15e248983": "Ostatnie wątki: Poprzedni",
+  "30d79ff11cedf981": "Wątek: Przełącz stan przeczytania",
   "f3d8f81de0f3f663": "Wątek: Dokończ",
   "81af34b9e2bb4ed7": "Wątek: Przypnij",
   "8298dd9ebe225f36": "Wątek: Wygeneruj ponownie tytuł",
@@ -16567,8 +16621,10 @@
   "eb18941d08cbd941": "Nieosiągalny",
   "56f2dbd498ad43c7": "Nie udało się z nim połączyć, aby sprawdzić logowanie.",
   "6e26e63dc5feafca": "Używa nagłówków",
+  "2c61b7165fa9c4bb": "Używa ustawionych tu nagłówków. Każdy agent w tym projekcie go dostaje.",
   "f32721eb9465ffc3": "Używa ustawionych tu nagłówków. Każdy agent go dostaje.",
   "599789f783e8fee1": "Bez logowania",
+  "c81395b5770debd2": "Nie wymaga logowania. Każdy agent w tym projekcie go dostaje.",
   "9eac33b5dfe37339": "Nie wymaga logowania. Każdy agent go dostaje.",
   "df44fd2648fe2216": "Działa na tym komputerze; agenci uruchamiają go sami.",
   "9707bea3eb79cb1a": "Nieszyfrowane HTTP do innego komputera; T3 Code nie wyśle tam logowania.",
@@ -16640,7 +16696,7 @@
   "bb4215a8be122d02": ["Nie udało się ponownie włączyć ", ["server"]],
   "e63d54d19bfab6c5": ["Usunięto ", ["server"]],
   "50c4ca8304c74866": ["Nie udało się usunąć ", ["server"]],
-  "c5f83d20a9dc96d6": "Serwery MCP dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
+  "a9a28873cfcc18bd": "Te serwery dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
   "7acaee18e3a7470e": ["Wymagane logowanie w ", ["provider"]],
   "30a9a76e5bc07697": ["Nie udało się uruchomić w ", ["provider"]],
   "8459848bb2b3b3ec": "Sprawdzanie serwerów MCP…",
@@ -16653,6 +16709,9 @@
   "ca1bdac0c5379462": ["Sprawdź ponownie ", ["server"]],
   "2a1a72dee454e21c": "Serwer",
   "56490060809dbd29": "Adres lub polecenie",
+  "1ed037385c0ab77b": "Serwery tego projektu",
+  "995564d1ef23b502": "Dostają je tylko agenci pracujący w tym projekcie.",
+  "87fb3f6be3f8e816": ["Cofnij zgodę na użycie ", ["tool"]],
   "2354a8fa6832f30f": ["Włącz ponownie ", ["server"], " dla agentów w T3 Code"],
   "0019e97b2f3494a0": "Włącz",
   "ed16b7112186fcee": "Znalezione u Twoich agentów",
@@ -16767,6 +16826,7 @@
     ". Dyktowanie pozostanie wyłączone, dopóki nie wybierzesz innego modelu."
   ],
   "cb68cc443bde7c35": "Użyj osobnego modelu czyszczenia",
+  "c4c93e628edcd9aa": ["przez ", ["environment"]],
   "d8f0cf01b570f653": [
     ["label"],
     " nie może transkrybować audio lokalnie. Wybierz inne miejsce docelowe."
@@ -16791,6 +16851,7 @@
   "d2ab60edcbe5bf62": "słownik współdzielony",
   "07eef13e9bd59a25": "Dodaj słowa oddzielone przecinkami",
   "79bd76f73cb78738": ["Dodaj słowo lub frazę do ", ["label"]],
+  "a0a40e4f3b7652dd": [["label"], ": wpisy"],
   "77c7740b0f77268b": ["Alias dla ", ["term"]],
   "17cac761b50ad02a": "Literówka",
   "3ea184a9c11fcf12": ["Dodaj alias dla ", ["term"]],
@@ -18269,6 +18330,8 @@
   "28b9ab2fb372233a": ["Uśpione, pozostało ", ["remaining"]],
   "623ede11df14bf5a": ["Dokończone ", ["time"]],
   "728c07da35340d07": "Cofnij dokończenie",
+  "f4b11cba3f95acdb": "Widżet ekranu głównego",
+  "fdb2c095607fed7f": "Widżety ekranu głównego nie są obsługiwane na tej platformie. Następna wersja aplikacji T3 Code na telefon pozwoli dodać ten widżet.",
   "fd78de6e13aedce2": ["Aplikacja ", ["server"], " otwiera się w T3 Code."],
   "9ec40be10697b223": "Konfigurowanie worktree…",
   "4ec45d8f95fdcfe2": "Nie udało się skopiować planu",
@@ -18298,6 +18361,28 @@
         "many": [["count"], " nieudanych"],
         "one": [["count"], " nieudane"],
         "other": [["count"], " nieudanych"]
+      }
+    ]
+  ],
+  "46c60b6d49263467": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " oczekuje na działanie"],
+        "other": [["count"], " oczekuje na działanie"]
+      }
+    ]
+  ],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " działające"],
+        "many": [["count"], " działających"],
+        "one": [["count"], " działający"],
+        "other": [["count"], " działających"]
       }
     ]
   ],

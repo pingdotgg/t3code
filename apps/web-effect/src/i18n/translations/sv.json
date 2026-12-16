@@ -6571,6 +6571,8 @@
   "3711f35d0ee40449": "Hämtar fortfarande bifogad kontext till det här meddelandet.",
   "1d6c2422201ab3f4": "Skicka igen när dess etikett har lästs in.",
   "b345a9b725d6628f": "Lägg undan igen när dess etikett har lästs in.",
+  "02da35530eecabd3": "Skickar fortfarande ditt förra meddelande.",
+  "3c5a55eb59f37122": "Skicka igen när det har gått igenom eller misslyckats.",
   "6a9c2e98a1163321": "Försök igen eller ta bort misslyckade uppladdningar innan du skickar.",
   "a412efdadf33bfca": "Den här modellen stöder ljud. Du kan aktivera originalljud i röstinställningarna.",
   "a715ce72da3d53da": "Vänta tills bilagorna är förberedda innan du spolar tillbaka.",
@@ -10984,6 +10986,16 @@
       }
     ]
   ],
+  "a8d94a4c87b65d96": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " godkännande"],
+        "other": [["formatted"], " godkännanden"]
+      }
+    ]
+  ],
   "832f247e367dae53": "Visa äldsta aktivitet först",
   "97c62fbe95afd1cf": "Visa nyaste aktivitet först",
   "e83073ccb3b6534b": "Länka pull request till en tråd",
@@ -11196,8 +11208,39 @@
   "573791b020560b33": "Alla kontroller har godkänts",
   "0e5132973ebc16b0": "Vissa kontroller lyckades inte",
   "9aac6b5a4c32e535": "Vissa kontroller är inte klara än",
+  "0b232608131cc08f": "Väntar på godkännande",
   "2e27dde274c005b2": "Inga kontroller rapporterade",
   "65188586054eb059": [["failed"], " av ", ["total"], " misslyckas"],
+  "343cc712edff0d9a": [
+    [
+      "workflows",
+      "plural",
+      {
+        "one": [["workflows"], " arbetsflöde"],
+        "other": [["workflows"], " arbetsflöden"]
+      }
+    ],
+    " och ",
+    [
+      "checks",
+      "plural",
+      {
+        "one": [["checks"], " kontroll"],
+        "other": [["checks"], " kontroller"]
+      }
+    ],
+    " väntar på åtgärd"
+  ],
+  "59e81cf2daf56171": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " arbetsflöde väntar på godkännande"],
+        "other": [["count"], " arbetsflöden väntar på godkännande"]
+      }
+    ]
+  ],
   "14ea8ab4aea36766": [
     [
       "count",
@@ -11211,6 +11254,8 @@
   "1e4cf3ff5b623253": [["pending"], " av ", ["total"], " körs"],
   "6ec90227c1607200": "Alla kontroller godkända",
   "60da053abc3c4c8d": [["passed"], " av ", ["total"], " godkända"],
+  "9c002f3e347e2deb": "Kontrolldetaljerna är inaktuella. Uppdatera pull requesten för att uppdatera dem.",
+  "0b74a6dd72e244e7": "Läser in kontroller…",
   "5c8f142514066aa3": "Utan skrivbehörighet syns ditt godkännande, men det räknas inte till de obligatoriska granskningarna.",
   "331f996f662b518c": "Väntar på granskning",
   "5bbcf39f010d35cd": [
@@ -12384,7 +12429,6 @@
   "da82f21d1959a5dc": "Lägg till anpassad modell",
   "984d1a8ef47aef2a": "Inga modeller matchar.",
   "a75d7b59cdac8aa8": "Inga modeller har rapporterats för den här leverantören än.",
-  "2276d402ea6773e9": "Slug för anpassad modell",
   "97b6b88a5ee56086": "Lägg till",
   "1ee0928d28ec4af2": "Leverantörens inloggningsterminal",
   "1dc7d71048455fa8": "Kunde inte läsa in inloggningsterminalen. Avbryt och försök logga in igen.",
@@ -12488,6 +12532,7 @@
   "54f49ddd8c7373af": "Visa modeller",
   "9f06f839d33cb550": ["Fler åtgärder för ", ["name"]],
   "1d487dc5b3bc2704": ["Aktivera ", ["name"]],
+  "194825587b4774fd": ["Laddar ned ", ["downloaded"], " MB av ", ["total"], " MB."],
   "bd3b62f36ca897fa": [
     "Detta tar bort API-nyckeln som lagras på ",
     ["project"],
@@ -13050,6 +13095,7 @@
   "1c49865d3474a6fc": "Tråd: nästa",
   "a18ad75272919742": "Senaste trådar: nästa",
   "ce5ca2a15e248983": "Senaste trådar: föregående",
+  "30d79ff11cedf981": "Tråd: Växla mellan läst och oläst",
   "f3d8f81de0f3f663": "Tråd: markera som klar",
   "81af34b9e2bb4ed7": "Tråd: fäst",
   "8298dd9ebe225f36": "Tråd: generera om titel",
@@ -15285,8 +15331,10 @@
   "eb18941d08cbd941": "Nåddes inte",
   "56f2dbd498ad43c7": "Kunde inte nå den för att kontrollera inloggning.",
   "6e26e63dc5feafca": "Använder rubriker",
+  "2c61b7165fa9c4bb": "Använder rubrikerna som anges här. Alla agenter i det här projektet får den.",
   "f32721eb9465ffc3": "Använder rubrikerna som anges här. Alla agenter får den.",
   "599789f783e8fee1": "Ingen inloggning",
+  "c81395b5770debd2": "Behöver ingen inloggning. Alla agenter i det här projektet får den.",
   "9eac33b5dfe37339": "Behöver ingen inloggning. Alla agenter får den.",
   "df44fd2648fe2216": "Körs på den här datorn; agenter startar den själva.",
   "9707bea3eb79cb1a": "Okrypterad HTTP till en annan dator; T3 Code skickar ingen inloggning dit.",
@@ -15358,7 +15406,7 @@
   "bb4215a8be122d02": ["Det gick inte att slå på ", ["server"], " igen"],
   "e63d54d19bfab6c5": [["server"], " togs bort"],
   "50c4ca8304c74866": ["Det gick inte att ta bort ", ["server"]],
-  "c5f83d20a9dc96d6": "MCP-servrar gäller hela miljön. Välj Alla projekt för att ändra dem.",
+  "a9a28873cfcc18bd": "De här servrarna gäller hela miljön. Välj Alla projekt för att ändra dem.",
   "7acaee18e3a7470e": ["Inloggning krävs för ", ["provider"]],
   "30a9a76e5bc07697": ["Kunde inte starta i ", ["provider"]],
   "8459848bb2b3b3ec": "Kontrollerar dina MCP-servrar …",
@@ -15371,6 +15419,9 @@
   "ca1bdac0c5379462": ["Kontrollera ", ["server"], " igen"],
   "2a1a72dee454e21c": "Server",
   "56490060809dbd29": "Adress eller kommando",
+  "1ed037385c0ab77b": "Det här projektets servrar",
+  "995564d1ef23b502": "Bara agenter som arbetar i det här projektet får dem.",
+  "87fb3f6be3f8e816": ["Återkalla godkännandet för ", ["tool"]],
   "2354a8fa6832f30f": ["Slå på ", ["server"], " igen för agenter i T3 Code"],
   "0019e97b2f3494a0": "Slå på",
   "ed16b7112186fcee": "Hittade i dina agenter",
@@ -15485,6 +15536,7 @@
     ". Diktering är avstängd tills du väljer en annan modell."
   ],
   "cb68cc443bde7c35": "Använd en separat rensningsmodell",
+  "c4c93e628edcd9aa": ["via ", ["environment"]],
   "d8f0cf01b570f653": [["label"], " kan inte transkribera ljud lokalt. Välj ett annat mål."],
   "7d1fd3fbb1a9e6ef": "Väljs i T3 Code-appen. Välj Av eller en miljö för att ändra det här.",
   "d659486fcc3a2f0b": [
@@ -15506,6 +15558,7 @@
   "d2ab60edcbe5bf62": "den gemensamma ordlistan",
   "07eef13e9bd59a25": "Lägg till ord, avgränsade med kommatecken",
   "79bd76f73cb78738": ["Lägg till ett ord eller en fras i ", ["label"]],
+  "a0a40e4f3b7652dd": ["Poster i ", ["label"]],
   "77c7740b0f77268b": ["Alias för ", ["term"]],
   "17cac761b50ad02a": "Felstavning",
   "3ea184a9c11fcf12": ["Lägg till ett alias för ", ["term"]],
@@ -16753,6 +16806,8 @@
   "28b9ab2fb372233a": ["Snoozad, ", ["remaining"], " kvar"],
   "623ede11df14bf5a": ["Klar ", ["time"]],
   "728c07da35340d07": "Markera som ej klar",
+  "f4b11cba3f95acdb": "Hemskärmswidget",
+  "fdb2c095607fed7f": "Hemskärmswidgetar stöds inte på den här plattformen. Nästa version av T3 Code-appen för telefonen kan lägga till den här widgeten.",
   "fd78de6e13aedce2": ["Appen ", ["server"], " öppnas i T3 Code."],
   "9ec40be10697b223": "Konfigurerar worktree…",
   "4ec45d8f95fdcfe2": "Kunde inte kopiera planen",
@@ -16780,6 +16835,26 @@
       {
         "one": [["count"], " misslyckades"],
         "other": [["count"], " misslyckades"]
+      }
+    ]
+  ],
+  "46c60b6d49263467": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " väntar på åtgärd"],
+        "other": [["count"], " väntar på åtgärd"]
+      }
+    ]
+  ],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " körs"],
+        "other": [["count"], " körs"]
       }
     ]
   ],

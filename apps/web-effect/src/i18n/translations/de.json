@@ -6690,6 +6690,8 @@
   "3711f35d0ee40449": "Angehängter Kontext wird noch in diese Nachricht übernommen.",
   "1d6c2422201ab3f4": "Sende erneut, sobald der Chip aufgelöst ist.",
   "b345a9b725d6628f": "Lege erneut ab, sobald der Chip aufgelöst ist.",
+  "02da35530eecabd3": "Deine vorherige Nachricht wird noch gesendet.",
+  "3c5a55eb59f37122": "Sende erneut, sobald sie durch ist oder fehlschlägt.",
   "6a9c2e98a1163321": "Wiederhole oder entferne fehlgeschlagene Uploads vor dem Senden.",
   "a412efdadf33bfca": "Dieses Modell unterstützt Audio. Du kannst Originalaudio in den Spracheinstellungen aktivieren.",
   "a715ce72da3d53da": "Warte, bis die Anhänge vorbereitet sind, bevor du zurückspulst.",
@@ -11127,6 +11129,16 @@
       }
     ]
   ],
+  "a8d94a4c87b65d96": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " Genehmigung"],
+        "other": [["formatted"], " Genehmigungen"]
+      }
+    ]
+  ],
   "832f247e367dae53": "Älteste Aktivität zuerst anzeigen",
   "97c62fbe95afd1cf": "Neueste Aktivität zuerst anzeigen",
   "e83073ccb3b6534b": "Pull Request mit einem Thread verknüpfen",
@@ -11335,8 +11347,39 @@
   "573791b020560b33": "Alle Checks wurden bestanden",
   "0e5132973ebc16b0": "Einige Checks waren nicht erfolgreich",
   "9aac6b5a4c32e535": "Einige Checks sind noch nicht abgeschlossen",
+  "0b232608131cc08f": "Wartet auf Genehmigung",
   "2e27dde274c005b2": "Keine Checks gemeldet",
   "65188586054eb059": [["failed"], " von ", ["total"], " schlagen fehl"],
+  "343cc712edff0d9a": [
+    [
+      "workflows",
+      "plural",
+      {
+        "one": [["workflows"], " Workflow"],
+        "other": [["workflows"], " Workflows"]
+      }
+    ],
+    " und ",
+    [
+      "checks",
+      "plural",
+      {
+        "one": [["checks"], " Check"],
+        "other": [["checks"], " Checks"]
+      }
+    ],
+    " warten auf Aktion"
+  ],
+  "59e81cf2daf56171": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Workflow wartet auf Genehmigung"],
+        "other": [["count"], " Workflows warten auf Genehmigung"]
+      }
+    ]
+  ],
   "14ea8ab4aea36766": [
     [
       "count",
@@ -11350,6 +11393,8 @@
   "1e4cf3ff5b623253": [["pending"], " von ", ["total"], " laufen"],
   "6ec90227c1607200": "Alle Checks bestanden",
   "60da053abc3c4c8d": [["passed"], " von ", ["total"], " bestanden"],
+  "9c002f3e347e2deb": "Die Check-Details sind veraltet. Aktualisiere den Pull Request, um sie zu aktualisieren.",
+  "0b74a6dd72e244e7": "Checks werden geladen…",
   "5c8f142514066aa3": "Ohne Schreibzugriff ist deine Genehmigung sichtbar, zählt aber nicht zu den erforderlichen Reviews.",
   "331f996f662b518c": "Wartet auf Review",
   "5bbcf39f010d35cd": [
@@ -12534,7 +12579,6 @@
   "da82f21d1959a5dc": "Benutzerdefiniertes Modell hinzufügen",
   "984d1a8ef47aef2a": "Keine passenden Modelle.",
   "a75d7b59cdac8aa8": "Für diesen Anbieter wurden noch keine Modelle gemeldet.",
-  "2276d402ea6773e9": "Slug des benutzerdefinierten Modells",
   "97b6b88a5ee56086": "Hinzufügen",
   "1ee0928d28ec4af2": "Anmeldeterminal des Anbieters",
   "1dc7d71048455fa8": "Das Anmeldeterminal konnte nicht geladen werden. Brich ab und versuche die Anmeldung erneut.",
@@ -12638,6 +12682,7 @@
   "54f49ddd8c7373af": "Modelle anzeigen",
   "9f06f839d33cb550": ["Weitere Aktionen für ", ["name"]],
   "1d487dc5b3bc2704": [["name"], " aktivieren"],
+  "194825587b4774fd": [["downloaded"], " MB von ", ["total"], " MB werden heruntergeladen."],
   "bd3b62f36ca897fa": [
     "Dadurch wird der auf ",
     ["project"],
@@ -13202,6 +13247,7 @@
   "1c49865d3474a6fc": "Thread: Nächster",
   "a18ad75272919742": "Letzte Threads: Nächster",
   "ce5ca2a15e248983": "Letzte Threads: Vorheriger",
+  "30d79ff11cedf981": "Thread: Zwischen gelesen und ungelesen wechseln",
   "f3d8f81de0f3f663": "Thread: Erledigen",
   "81af34b9e2bb4ed7": "Thread: Anheften",
   "8298dd9ebe225f36": "Thread: Titel neu erzeugen",
@@ -15469,8 +15515,10 @@
   "eb18941d08cbd941": "Nicht erreichbar",
   "56f2dbd498ad43c7": "Konnte ihn nicht erreichen, um eine Anmeldung zu prüfen.",
   "6e26e63dc5feafca": "Nutzt Header",
+  "2c61b7165fa9c4bb": "Nutzt die hier gesetzten Header. Jeder Agent in diesem Projekt erhält ihn.",
   "f32721eb9465ffc3": "Nutzt die hier gesetzten Header. Jeder Agent erhält ihn.",
   "599789f783e8fee1": "Keine Anmeldung",
+  "c81395b5770debd2": "Braucht keine Anmeldung. Jeder Agent in diesem Projekt erhält ihn.",
   "9eac33b5dfe37339": "Braucht keine Anmeldung. Jeder Agent erhält ihn.",
   "df44fd2648fe2216": "Läuft auf diesem Rechner; Agenten starten ihn selbst.",
   "9707bea3eb79cb1a": "Unverschlüsseltes HTTP zu einem anderen Rechner; T3 Code sendet keine Anmeldung dorthin.",
@@ -15542,7 +15590,7 @@
   "bb4215a8be122d02": [["server"], " konnte nicht wieder eingeschaltet werden"],
   "e63d54d19bfab6c5": [["server"], " entfernt"],
   "50c4ca8304c74866": [["server"], " konnte nicht entfernt werden"],
-  "c5f83d20a9dc96d6": "MCP-Server gelten für die gesamte Umgebung. Wähle „Alle Projekte“, um sie zu ändern.",
+  "a9a28873cfcc18bd": "Diese Server gelten für die gesamte Umgebung. Wähle „Alle Projekte“, um sie zu ändern.",
   "7acaee18e3a7470e": ["Anmeldung für ", ["provider"], " erforderlich"],
   "30a9a76e5bc07697": ["Start in ", ["provider"], " fehlgeschlagen"],
   "8459848bb2b3b3ec": "MCP-Server werden geprüft …",
@@ -15555,6 +15603,9 @@
   "ca1bdac0c5379462": [["server"], " erneut prüfen"],
   "2a1a72dee454e21c": "Server",
   "56490060809dbd29": "Adresse oder Befehl",
+  "1ed037385c0ab77b": "Server dieses Projekts",
+  "995564d1ef23b502": "Nur Agenten, die in diesem Projekt arbeiten, erhalten diese.",
+  "87fb3f6be3f8e816": ["Genehmigung für ", ["tool"], " widerrufen"],
   "2354a8fa6832f30f": [["server"], " für Agenten in T3 Code wieder aktivieren"],
   "0019e97b2f3494a0": "Aktivieren",
   "ed16b7112186fcee": "In deinen Agenten gefunden",
@@ -15669,6 +15720,7 @@
     " nicht mehr. Das Diktat bleibt aus, bis du ein anderes Modell wählst."
   ],
   "cb68cc443bde7c35": "Separates Bereinigungsmodell verwenden",
+  "c4c93e628edcd9aa": ["über ", ["environment"]],
   "d8f0cf01b570f653": [
     ["label"],
     " kann Audio nicht lokal transkribieren. Wähle ein anderes Ziel."
@@ -15693,6 +15745,7 @@
   "d2ab60edcbe5bf62": "gemeinsames Wörterbuch",
   "07eef13e9bd59a25": "Wörter hinzufügen, durch Kommas getrennt",
   "79bd76f73cb78738": ["Ein Wort oder eine Phrase zu ", ["label"], " hinzufügen"],
+  "a0a40e4f3b7652dd": [["label"], ": Einträge"],
   "77c7740b0f77268b": ["Alias für ", ["term"]],
   "17cac761b50ad02a": "Falschschreibung",
   "3ea184a9c11fcf12": ["Alias für ", ["term"], " hinzufügen"],
@@ -16926,6 +16979,8 @@
   "28b9ab2fb372233a": ["Zurückgestellt, noch ", ["remaining"]],
   "623ede11df14bf5a": ["Erledigt ", ["time"]],
   "728c07da35340d07": "Erledigt aufheben",
+  "f4b11cba3f95acdb": "Home-Bildschirm-Widget",
+  "fdb2c095607fed7f": "Home-Bildschirm-Widgets werden auf dieser Plattform nicht unterstützt. Die nächste Version der T3 Code-App für Handys kann dieses Widget hinzufügen.",
   "fd78de6e13aedce2": ["Die ", ["server"], "-App öffnet sich in T3 Code."],
   "9ec40be10697b223": "Worktree wird eingerichtet…",
   "4ec45d8f95fdcfe2": "Plan konnte nicht kopiert werden",
@@ -16953,6 +17008,26 @@
       {
         "one": [["count"], " fehlgeschlagen"],
         "other": [["count"], " fehlgeschlagen"]
+      }
+    ]
+  ],
+  "46c60b6d49263467": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wartet auf Aktion"],
+        "other": [["count"], " warten auf Aktion"]
+      }
+    ]
+  ],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " läuft"],
+        "other": [["count"], " laufen"]
       }
     ]
   ],

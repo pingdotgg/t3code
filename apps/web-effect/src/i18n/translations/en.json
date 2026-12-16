@@ -6466,6 +6466,8 @@
   "3711f35d0ee40449": "Still bringing attached context into this message.",
   "1d6c2422201ab3f4": "Send again once its chip resolves.",
   "b345a9b725d6628f": "Stash again once its chip resolves.",
+  "02da35530eecabd3": "Still sending your previous message.",
+  "3c5a55eb59f37122": "Send again once it goes through or fails.",
   "6a9c2e98a1163321": "Retry or remove failed uploads before sending.",
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",
   "a715ce72da3d53da": "Wait for attachments to finish preparing before rewinding.",
@@ -10779,6 +10781,16 @@
       }
     ]
   ],
+  "a8d94a4c87b65d96": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " approval"],
+        "other": [["formatted"], " approvals"]
+      }
+    ]
+  ],
   "832f247e367dae53": "Show oldest activity first",
   "97c62fbe95afd1cf": "Show newest activity first",
   "e83073ccb3b6534b": "Link pull request to a thread",
@@ -10985,8 +10997,39 @@
   "573791b020560b33": "All checks have passed",
   "0e5132973ebc16b0": "Some checks were not successful",
   "9aac6b5a4c32e535": "Some checks haven't completed yet",
+  "0b232608131cc08f": "Awaiting approval",
   "2e27dde274c005b2": "No checks reported",
   "65188586054eb059": [["failed"], " of ", ["total"], " failing"],
+  "343cc712edff0d9a": [
+    [
+      "workflows",
+      "plural",
+      {
+        "one": [["workflows"], " workflow"],
+        "other": [["workflows"], " workflows"]
+      }
+    ],
+    " and ",
+    [
+      "checks",
+      "plural",
+      {
+        "one": [["checks"], " check"],
+        "other": [["checks"], " checks"]
+      }
+    ],
+    " awaiting action"
+  ],
+  "59e81cf2daf56171": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " workflow awaiting approval"],
+        "other": [["count"], " workflows awaiting approval"]
+      }
+    ]
+  ],
   "14ea8ab4aea36766": [
     [
       "count",
@@ -11000,6 +11043,8 @@
   "1e4cf3ff5b623253": [["pending"], " of ", ["total"], " running"],
   "6ec90227c1607200": "All checks passed",
   "60da053abc3c4c8d": [["passed"], " of ", ["total"], " passing"],
+  "9c002f3e347e2deb": "Check details are out of date. Refresh the pull request to update them.",
+  "0b74a6dd72e244e7": "Loading checks…",
   "5c8f142514066aa3": "Without write access, your approval is visible but doesn't count toward required reviews.",
   "331f996f662b518c": "Awaiting review",
   "5bbcf39f010d35cd": [["reaction"], ", ", ["count"]],
@@ -12129,7 +12174,6 @@
   "da82f21d1959a5dc": "Add custom model",
   "984d1a8ef47aef2a": "No models match.",
   "a75d7b59cdac8aa8": "No models reported for this provider yet.",
-  "2276d402ea6773e9": "Custom model slug",
   "97b6b88a5ee56086": "Add",
   "1ee0928d28ec4af2": "Provider sign-in terminal",
   "1dc7d71048455fa8": "Could not load the sign-in terminal. Cancel and retry sign-in.",
@@ -12227,6 +12271,7 @@
   "54f49ddd8c7373af": "Show models",
   "9f06f839d33cb550": ["More actions for ", ["name"]],
   "1d487dc5b3bc2704": ["Enable ", ["name"]],
+  "194825587b4774fd": ["Downloading ", ["downloaded"], " MB of ", ["total"], " MB."],
   "bd3b62f36ca897fa": [
     "This deletes the API key stored on ",
     ["environment"],
@@ -12786,6 +12831,7 @@
   "1c49865d3474a6fc": "Thread: Next",
   "a18ad75272919742": "Recent Threads: Next",
   "ce5ca2a15e248983": "Recent Threads: Previous",
+  "30d79ff11cedf981": "Thread: Toggle Read/Unread",
   "f3d8f81de0f3f663": "Thread: Settle",
   "81af34b9e2bb4ed7": "Thread: Pin",
   "8298dd9ebe225f36": "Thread: Regenerate Title",
@@ -14974,8 +15020,10 @@
   "eb18941d08cbd941": "Unreachable",
   "56f2dbd498ad43c7": "Couldn't reach it to check for a sign-in.",
   "6e26e63dc5feafca": "Uses headers",
+  "2c61b7165fa9c4bb": "Uses the headers set here. Every agent in this project gets it.",
   "f32721eb9465ffc3": "Uses the headers set here. Every agent gets it.",
   "599789f783e8fee1": "No sign-in",
+  "c81395b5770debd2": "Needs no sign-in. Every agent in this project gets it.",
   "9eac33b5dfe37339": "Needs no sign-in. Every agent gets it.",
   "df44fd2648fe2216": "Runs on this machine; agents start it themselves.",
   "9707bea3eb79cb1a": "Plain HTTP to another machine; T3 Code won't send it a sign-in.",
@@ -15047,7 +15095,7 @@
   "bb4215a8be122d02": ["Couldn't turn ", ["server"], " back on"],
   "e63d54d19bfab6c5": ["Removed ", ["server"]],
   "50c4ca8304c74866": ["Couldn't remove ", ["server"]],
-  "c5f83d20a9dc96d6": "MCP servers apply to the whole environment. Select All projects to change them.",
+  "a9a28873cfcc18bd": "These servers apply to the whole environment. Select All projects to change them.",
   "7acaee18e3a7470e": [["provider"], " needs a sign-in"],
   "30a9a76e5bc07697": ["Failed to start in ", ["provider"]],
   "8459848bb2b3b3ec": "Checking your MCP servers…",
@@ -15060,6 +15108,9 @@
   "ca1bdac0c5379462": ["Check ", ["server"], " again"],
   "2a1a72dee454e21c": "Server",
   "56490060809dbd29": "Address or command",
+  "1ed037385c0ab77b": "This project's servers",
+  "995564d1ef23b502": "Only agents working in this project get these.",
+  "87fb3f6be3f8e816": ["Revoke approval for ", ["tool"]],
   "2354a8fa6832f30f": ["Turn ", ["server"], " back on for agents in T3 Code"],
   "0019e97b2f3494a0": "Turn on",
   "ed16b7112186fcee": "Found in your agents",
@@ -15161,6 +15212,7 @@
     ". Dictation stays off until you choose another model."
   ],
   "cb68cc443bde7c35": "Use a separate cleanup model",
+  "c4c93e628edcd9aa": ["via ", ["environment"]],
   "d8f0cf01b570f653": [["label"], " can’t transcribe audio locally. Choose another destination."],
   "7d1fd3fbb1a9e6ef": "Chosen in the T3 Code app. Pick Off or an environment to change it here.",
   "d659486fcc3a2f0b": [
@@ -15182,6 +15234,7 @@
   "d2ab60edcbe5bf62": "shared dictionary",
   "07eef13e9bd59a25": "Add words, separated by commas",
   "79bd76f73cb78738": ["Add a word or phrase to the ", ["label"]],
+  "a0a40e4f3b7652dd": [["label"], " entries"],
   "77c7740b0f77268b": ["Alias for ", ["term"]],
   "17cac761b50ad02a": "Misspelling",
   "3ea184a9c11fcf12": ["Add an alias for ", ["term"]],
@@ -16403,6 +16456,8 @@
   "28b9ab2fb372233a": ["Snoozed, ", ["remaining"], " left"],
   "623ede11df14bf5a": ["Settled ", ["time"]],
   "728c07da35340d07": "Un-settle",
+  "f4b11cba3f95acdb": "Home Screen widget",
+  "fdb2c095607fed7f": "Home Screen widgets aren't supported on this platform. The next version of the T3 Code phone app can add this widget.",
   "fd78de6e13aedce2": ["The ", ["server"], " app opens in T3 Code."],
   "9ec40be10697b223": "Setting up worktree…",
   "4ec45d8f95fdcfe2": "Could not copy plan",
@@ -16430,6 +16485,26 @@
       {
         "one": [["count"], " failed"],
         "other": [["count"], " failed"]
+      }
+    ]
+  ],
+  "46c60b6d49263467": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " awaiting action"],
+        "other": [["count"], " awaiting action"]
+      }
+    ]
+  ],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " running"],
+        "other": [["count"], " running"]
       }
     ]
   ],
