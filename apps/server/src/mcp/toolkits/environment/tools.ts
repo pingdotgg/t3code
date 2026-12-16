@@ -111,11 +111,15 @@ const mcpServerFields = <Value extends Schema.Top>(value: Value) =>
     env: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, value)),
     url: Schema.optionalKey(TrimmedNonEmptyString),
     headers: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, value)),
+    // Other keys are kept so the update can refuse them by name instead of decoding them away.
     oauth: Schema.optionalKey(
-      Schema.Struct({
-        clientId: TrimmedNonEmptyString,
-        clientSecret: Schema.optionalKey(value),
-      }),
+      Schema.StructWithRest(
+        Schema.Struct({
+          clientId: TrimmedNonEmptyString,
+          clientSecret: Schema.optionalKey(value),
+        }),
+        [Schema.Record(Schema.String, Schema.Unknown)],
+      ),
     ),
   });
 const mcpShared = {

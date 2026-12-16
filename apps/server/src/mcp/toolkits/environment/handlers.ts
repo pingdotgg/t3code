@@ -349,6 +349,14 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const update = Effect.gen(function* () {
         const { caller } = yield* check;
+        const unsupportedOAuth = Object.keys(server?.oauth ?? {}).filter(
+          (key) => key !== "clientId" && key !== "clientSecret",
+        );
+        if (unsupportedOAuth.length > 0) {
+          return yield* invalid(
+            `\`oauth\` takes only \`clientId\` and \`clientSecret\`, not ${unsupportedOAuth.map((key) => JSON.stringify(key)).join(", ")}. Nothing was saved.`,
+          );
+        }
         const { settings } = yield* access;
         const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
         if (projectId !== undefined) {
