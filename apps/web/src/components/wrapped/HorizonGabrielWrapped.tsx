@@ -675,9 +675,9 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage }: BeatProps) {
               top: 0,
               bottom: 0,
               backgroundImage:
-                "radial-gradient(circle, rgba(124,243,194,0.32) 1.35px, transparent 1.35px), linear-gradient(90deg, rgba(124,243,194,0.22) 0%, rgba(124,243,194,0.06) 35%, rgba(124,243,194,0.11) 100%)",
-              backgroundSize: "12px 12px, 100% 100%",
-              backgroundPosition: "6px 6px, 0 0",
+                "repeating-linear-gradient(90deg, rgba(124,243,194,0.18) 0 1px, transparent 1px 10px), linear-gradient(90deg, rgba(124,243,194,0.16) 0%, rgba(124,243,194,0.04) 45%, rgba(124,243,194,0.08) 100%)",
+              backgroundSize: "100% 100%, 100% 100%",
+              backgroundPosition: "0 0, 0 0",
             }}
           />
           <div

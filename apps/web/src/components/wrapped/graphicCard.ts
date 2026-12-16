@@ -172,20 +172,17 @@ function tileValue(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: boolean
     r: 12,
     fill: "rgba(110,231,183,0.12)",
   });
-  const dotStep = port ? 16 : 12;
-  const dotR = port ? 2 : 1.5;
-  for (let dx = x + pad + solid + dotStep; dx < x + pad + iw - dotStep * 0.5; dx += dotStep) {
-    for (let dy = barY + dotStep; dy < barY + barH - dotStep * 0.5; dy += dotStep) {
-      o.push({
-        k: "rect",
-        x: dx - dotR,
-        y: dy - dotR,
-        w: dotR * 2,
-        h: dotR * 2,
-        r: dotR,
-        fill: "rgba(124,243,194,0.34)",
-      });
-    }
+  const louverStep = port ? 14 : 10;
+  for (let lx = x + pad + solid + louverStep; lx < x + pad + iw - 4; lx += louverStep) {
+    o.push({
+      k: "line",
+      x1: lx,
+      y1: barY + 2,
+      x2: lx,
+      y2: barY + barH - 2,
+      stroke: "rgba(124,243,194,0.22)",
+      sw: 1,
+    });
   }
   o.push({ k: "path", d: leftRounded(x + pad, barY, solid, barH, 12), fill: MINT });
   o.push({
