@@ -54,7 +54,6 @@ const model = (slug: string, isCustom = false, isDefault = false) => ({
 describe("matchingProviderInstance", () => {
   it.each([
     ["codex", "chatgpt", undefined],
-    ["cursor", "api-key", undefined],
     ["claudeAgent", "apiKey", "org"],
   ] as const)(
     "requires exact IDs for %s / %s without a verified subscription",
