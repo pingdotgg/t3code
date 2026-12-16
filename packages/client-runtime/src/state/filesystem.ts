@@ -120,15 +120,17 @@ export function filterFilesystemBrowseEntries(
               fuzzyBase: 4000,
               boundaryMarkers: [" ", "-", "_", "."],
             };
+            const value = entry.name.toLowerCase();
             const rawScore = scoreQueryMatch({
               ...options,
-              value: entry.name.toLowerCase(),
+              value,
               query: lowerQuery,
             });
-            const normalizedScore = scoreQueryMatch({
-              ...options,
-              value: entry.name.normalize("NFC").toLowerCase(),
-            });
+            const normalized = entry.name.normalize("NFC").toLowerCase();
+            const normalizedScore =
+              normalized === value && lowerNormalizedQuery === lowerQuery
+                ? rawScore
+                : scoreQueryMatch({ ...options, value: normalized });
             const score =
               rawScore === null
                 ? normalizedScore
