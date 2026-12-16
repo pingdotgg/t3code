@@ -24,10 +24,19 @@ type CellPoint = readonly [x: number, y: number];
 type PowerlineShape =
   | { readonly kind: "fill"; readonly points: readonly CellPoint[] }
   | { readonly kind: "stroke"; readonly points: readonly CellPoint[] }
-  | { readonly kind: "cap"; readonly flatEdge: "left" | "right"; readonly filled: boolean };
+  | { readonly kind: "cap"; readonly flatEdge: "left" | "right"; readonly filled: boolean }
+  | { readonly kind: "rects"; readonly rects: readonly CellRect[] };
+type CellRect = readonly [x0: number, y0: number, x1: number, y1: number];
+
+const UPPER_LEFT: CellRect = [0, 0, 0.5, 0.5];
+const UPPER_RIGHT: CellRect = [0.5, 0, 1, 0.5];
+const LOWER_LEFT: CellRect = [0, 0.5, 0.5, 1];
+const LOWER_RIGHT: CellRect = [0.5, 0.5, 1, 1];
+const eighths = [1, 2, 3, 4, 5, 6, 7] as const;
+const DEVICE_PIXEL_EPSILON = 1e-6;
 
 // prettier-ignore
-const POWERLINE_SHAPES: ReadonlyMap<string, PowerlineShape> = new Map([
+const POWERLINE_SHAPES: ReadonlyMap<string, PowerlineShape> = new Map<string, PowerlineShape>([
   ["\ue0b0", { kind: "fill", points: [[0, 0], [1, 0.5], [0, 1]] }],
   ["\ue0b1", { kind: "stroke", points: [[0, 0], [1, 0.5], [0, 1]] }],
   ["\ue0b2", { kind: "fill", points: [[1, 0], [0, 0.5], [1, 1]] }],
@@ -44,9 +53,27 @@ const POWERLINE_SHAPES: ReadonlyMap<string, PowerlineShape> = new Map([
   ["\ue0bd", { kind: "stroke", points: [[1, 0], [0, 1]] }],
   ["\ue0be", { kind: "fill", points: [[0, 0], [1, 0], [1, 1]] }],
   ["\ue0bf", { kind: "stroke", points: [[0, 0], [1, 1]] }],
+  // Block elements (U+2580–U+2595, without the shades) fill exact fractions of the cell.
+  ["\u2580", { kind: "rects", rects: [[0, 0, 1, 0.5]] }],
+  ...eighths.map((n): [string, PowerlineShape] => [String.fromCharCode(0x2580 + n), { kind: "rects", rects: [[0, 1 - n / 8, 1, 1]] }]),
+  ["\u2588", { kind: "rects", rects: [[0, 0, 1, 1]] }],
+  ...eighths.map((n): [string, PowerlineShape] => [String.fromCharCode(0x2590 - n), { kind: "rects", rects: [[0, 0, n / 8, 1]] }]),
+  ["\u2590", { kind: "rects", rects: [[0.5, 0, 1, 1]] }],
+  ["\u2594", { kind: "rects", rects: [[0, 0, 1, 0.125]] }],
+  ["\u2595", { kind: "rects", rects: [[0.875, 0, 1, 1]] }],
+  ["\u2596", { kind: "rects", rects: [LOWER_LEFT] }],
+  ["\u2597", { kind: "rects", rects: [LOWER_RIGHT] }],
+  ["\u2598", { kind: "rects", rects: [UPPER_LEFT] }],
+  ["\u2599", { kind: "rects", rects: [UPPER_LEFT, LOWER_LEFT, LOWER_RIGHT] }],
+  ["\u259a", { kind: "rects", rects: [UPPER_LEFT, LOWER_RIGHT] }],
+  ["\u259b", { kind: "rects", rects: [UPPER_LEFT, UPPER_RIGHT, LOWER_LEFT] }],
+  ["\u259c", { kind: "rects", rects: [UPPER_LEFT, UPPER_RIGHT, LOWER_RIGHT] }],
+  ["\u259d", { kind: "rects", rects: [UPPER_RIGHT] }],
+  ["\u259e", { kind: "rects", rects: [UPPER_RIGHT, LOWER_LEFT] }],
+  ["\u259f", { kind: "rects", rects: [UPPER_RIGHT, LOWER_LEFT, LOWER_RIGHT] }],
 ]);
 
-function cssColor(color: GhosttyColor): string {
+export function cssColor(color: GhosttyColor): string {
   return `rgb(${color.r}, ${color.g}, ${color.b})`;
 }
 
@@ -60,8 +87,8 @@ function sameTextStyle(left: GhosttyCell, right: GhosttyCell): boolean {
   );
 }
 
-// Fonts inset or scale these private-use glyphs, leaving gaps where they should
-// meet the neighboring cells. Draw them from the cell's own edges, as Ghostty does.
+// Fonts inset or scale these glyphs, and a font's block glyph is shorter than the row, leaving
+// gaps where they should meet the neighboring cells. Draw them from the cell's edges, as Ghostty does.
 function drawPowerlineShape(
   context: CanvasRenderingContext2D,
   shape: PowerlineShape,
@@ -72,6 +99,29 @@ function drawPowerlineShape(
   height: number,
   seamOverlap: number,
 ): void {
+  if (shape.kind === "rects") {
+    // Snap outward to whole device pixels so adjacent blocks overlap instead of leaving a seam.
+    // Row edges are already device-pixel aligned, so a block never reaches into the row above,
+    // which a redraw of only its own row would leave behind. The epsilon absorbs the float error
+    // of the CSS-to-device round trip, which would otherwise push an aligned edge one pixel out.
+    const { a: scaleX, d: scaleY } = context.getTransform();
+    const snapStart = (value: number, scale: number) =>
+      Math.floor(value * scale + DEVICE_PIXEL_EPSILON) / scale;
+    const snapEnd = (value: number, scale: number) =>
+      Math.ceil(value * scale - DEVICE_PIXEL_EPSILON) / scale;
+    context.fillStyle = color;
+    for (const [x0, y0, x1, y1] of shape.rects) {
+      const rectLeft = snapStart(left + x0 * width, scaleX);
+      const rectTop = snapStart(top + y0 * height, scaleY);
+      context.fillRect(
+        rectLeft,
+        rectTop,
+        snapEnd(left + x1 * width, scaleX) - rectLeft,
+        snapEnd(top + y1 * height, scaleY) - rectTop,
+      );
+    }
+    return;
+  }
   const filled = shape.kind === "fill" || (shape.kind === "cap" && shape.filled);
   context.save();
   if (!filled) {
@@ -268,6 +318,12 @@ export function renderGhosttySnapshot(options: {
   const focused = options.focused ?? true;
   const selectionBackground = options.selectionBackground ?? DEFAULT_SELECTION_BACKGROUND;
   const hoveredLinkRange = options.hoveredLinkRange ?? null;
+  const inHoveredLink = (row: number, column: number) =>
+    hoveredLinkRange !== null &&
+    row >= hoveredLinkRange.start.y &&
+    row <= hoveredLinkRange.end.y &&
+    (row > hoveredLinkRange.start.y || column >= hoveredLinkRange.start.x) &&
+    (row < hoveredLinkRange.end.y || column <= hoveredLinkRange.end.x);
   const originY = options.originY ?? padding;
   // Rows start on whole device pixels and clear the full canvas width, so repainting
   // a row replaces every pixel the last frame drew in it, including a cursor's edges.
@@ -399,12 +455,7 @@ export function renderGhosttySnapshot(options: {
     for (let column = 0; column < row.cells.length; column += 1) {
       const cell = row.cells[column];
       if (!cell || cell.invisible) continue;
-      const hoveredLink =
-        hoveredLinkRange !== null &&
-        rowIndex >= hoveredLinkRange.start.y &&
-        rowIndex <= hoveredLinkRange.end.y &&
-        (rowIndex > hoveredLinkRange.start.y || column >= hoveredLinkRange.start.x) &&
-        (rowIndex < hoveredLinkRange.end.y || column <= hoveredLinkRange.end.x);
+      const hoveredLink = inHoveredLink(rowIndex, column);
       if (!cell.underline && !cell.strikethrough && !cell.overline && !hoveredLink) continue;
       const left = padding + column * metrics.width;
       const underline = cell.underline || hoveredLink;
@@ -460,17 +511,23 @@ export function renderGhosttySnapshot(options: {
         } else {
           context.font = fontForCell(cell, fontSize, fontFamily);
           context.textAlign = wide ? "center" : "start";
+          context.save();
+          context.beginPath();
+          context.rect(left, top, width, height);
+          context.clip();
           context.fillText(
             cell.text,
             wide ? left + metrics.width : left,
             top + metrics.baseline,
             width,
           );
+          context.restore();
           context.textAlign = "start";
         }
       }
       if (cell && !cell.invisible) {
-        fillCellDecorations(context, cell, cell.underline, left, top, width, metrics);
+        const underline = cell.underline || inHoveredLink(snapshot.cursorY, snapshot.cursorX);
+        fillCellDecorations(context, cell, underline, left, top, width, metrics);
       }
     }
   }

@@ -48,6 +48,9 @@ const FAVICON_CANDIDATES = [
   "public/favicon.svg",
   "public/favicon.ico",
   "public/favicon.png",
+  "web/public/favicon.svg",
+  "web/public/favicon.ico",
+  "web/public/favicon.png",
   "app/favicon.ico",
   "app/favicon.png",
   "app/icon.svg",
@@ -67,8 +70,15 @@ const FAVICON_CANDIDATES = [
   "AppIcon.icns",
 ] as const;
 
-// Flutter's default favicon ranks below icons a project declares in its source.
-const FALLBACK_FAVICON_CANDIDATES = ["web/favicon.png"] as const;
+// Flutter's default favicon ranks below icons a project declares in its source. SvelteKit's
+// `static/` and template `src/lib/assets/` icons come last so no earlier winner changes.
+const FALLBACK_FAVICON_CANDIDATES = [
+  "web/favicon.png",
+  "static/favicon.svg",
+  "static/favicon.ico",
+  "static/favicon.png",
+  "src/lib/assets/favicon.svg",
+] as const;
 
 const ICON_SOURCE_FILES = [
   "index.html",
@@ -78,6 +88,7 @@ const ICON_SOURCE_FILES = [
   "app/root.tsx",
   "src/root.tsx",
   "src/index.html",
+  "web/index.html",
 ] as const;
 
 // A quote opens a value only right after `=`; the lookahead+backreference keeps it atomic so
@@ -431,10 +442,13 @@ const make = Effect.gen(function* () {
     // A decoded NUL fails `stat` instead of missing.
     if (clean.includes("\0")) return [];
     const candidates = [path.join("public", clean), clean];
-    // A relative href in HTML resolves against that file's directory (e.g. Vite `root: "src"`).
+    // HTML in a subfolder is a Vite `root` (e.g. "src", "web"): a relative href resolves against
+    // that folder, and an absolute one is served from the folder's own `public/`.
     const htmlDir = sourceFile.endsWith(".html") ? path.dirname(sourceFile) : ".";
-    if (htmlDir !== "." && !href.trim().startsWith("/")) {
-      candidates.push(path.join(htmlDir, clean));
+    if (htmlDir !== ".") {
+      candidates.push(
+        path.join(htmlDir, href.trim().startsWith("/") ? path.join("public", clean) : clean),
+      );
     }
     return candidates;
   };

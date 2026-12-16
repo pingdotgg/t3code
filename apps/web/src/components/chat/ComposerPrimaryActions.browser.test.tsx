@@ -16,6 +16,7 @@ import { CollapsedComposerStopAction } from "./ComposerPrimaryActions";
 
 function setup() {
   const onInterrupt = vi.fn();
+  const onSend = vi.fn();
   const view = (
     overrides: {
       canOperateThread?: boolean;
@@ -32,10 +33,12 @@ function setup() {
       isEditingQueuedMessage={false}
       onInterrupt={onInterrupt}
     >
-      <button type="button">Send message</button>
+      <button type="button" onClick={onSend}>
+        Send message
+      </button>
     </CollapsedComposerStopAction>
   );
-  return { onInterrupt, view };
+  return { onInterrupt, onSend, view };
 }
 
 const stopButton = (screen: Awaited<ReturnType<typeof render>>) =>
@@ -44,15 +47,24 @@ const stoppingButton = (screen: Awaited<ReturnType<typeof render>>) =>
   screen.getByRole("button", { name: "Stopping", exact: true });
 
 it("swaps the collapsed composer's send button for Stop while a turn can be stopped", async () => {
-  const { onInterrupt, view } = setup();
+  const { onInterrupt, onSend, view } = setup();
   await using screen = await render(view({ hasSendableContent: true }));
   await expect.element(screen.getByRole("button", { name: "Send message" })).toBeVisible();
   await screen.rerender(view());
+  using _timers = fakeTimers();
   await act(() => (stopButton(screen).element() as HTMLButtonElement).click());
   expect(onInterrupt).toHaveBeenCalledTimes(1);
-  await expect.element(stoppingButton(screen)).toBeDisabled();
+  expect(stoppingButton(screen).element()).toBeDisabled();
   await screen.rerender(view({ canInterrupt: false }));
-  await expect.element(screen.getByRole("button", { name: "Send message" })).toBeVisible();
+  const send = screen.getByRole("button", { name: "Send message" }).element() as HTMLButtonElement;
+  await act(() => send.click());
+  await act(() => vi.advanceTimersByTime(499));
+  await act(() => send.click());
+  expect(onSend).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTime(1));
+  await act(() => send.click());
+  expect(onSend).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button", { name: "Send message" }).element()).toBe(send);
 });
 
 it("allows retry after ten seconds", async () => {

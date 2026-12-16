@@ -110,6 +110,7 @@ export function PullRequestInlineCommentScreen() {
         }}
       />
       <ScrollPage
+        lazy
         gap={12}
         paddingTop={16}
         paddingBottom={24}
@@ -154,12 +155,7 @@ export function PullRequestInlineCommentScreen() {
           onPress={() => void save()}
         />
         {saved ? (
-          <TextButton
-            key="delete"
-            label={m(msg("Delete draft"))}
-            color={theme.danger}
-            onPress={() => void remove()}
-          />
+          <TextButton key="delete" label={m(msg("Delete draft"))} onPress={() => void remove()} />
         ) : null}
         <ErrorText
           key="error"
