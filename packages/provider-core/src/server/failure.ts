@@ -11,6 +11,7 @@ import {
   type RunId,
   type ThreadId,
   type TurnItemId,
+  WORKSPACE_MISSING_ERROR_CODE,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
@@ -51,7 +52,7 @@ const DATABASE_FULL_OUTPUT = /\b(?:SQLITE_FULL|database (?:or disk )?is full|dis
 const WATCH_LIMIT_OUTPUT =
   /\b(?:System limit for number of file watchers reached|ENOSPC:\s*(?:watch|inotify_add_watch)\b)/iu;
 
-function isStorageFullOutput(output: unknown): boolean {
+export function isStorageFullOutput(output: unknown): boolean {
   return (
     typeof output === "string" &&
     output
@@ -82,6 +83,7 @@ export function hasStorageFullCause(cause: unknown): boolean {
       if (
         (watcher ? DATABASE_FULL_OUTPUT.test(message ?? "") : isStorageFullOutput(message)) ||
         code === "SQLITE_FULL" ||
+        error.reason === "storageFull" ||
         (code === "ENOSPC" && !watcher && !WATCH_LIMIT_OUTPUT.test(message ?? "")) ||
         (error._tag === "AcpRequestError" &&
           isStorageFullOutput(stringField(cause, "errorMessage"))) ||
@@ -409,7 +411,8 @@ export function makeProviderFailure(input: {
   readonly resetAt?: string | null;
   readonly verificationUrl?: unknown;
 }): OrchestrationV2ProviderFailure {
-  const storageFull = hasStorageFullCause(input);
+  // A missing-workspace message embeds the folder path, which can itself contain "enospc".
+  const storageFull = input.code !== WORKSPACE_MISSING_ERROR_CODE && hasStorageFullCause(input);
   const curated = curatedCauseMessages(input.cause);
   const requestTooLarge =
     input.message !== undefined &&

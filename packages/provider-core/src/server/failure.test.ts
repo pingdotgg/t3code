@@ -10,6 +10,9 @@ import {
   ProviderTurnId,
   RunId,
   ThreadId,
+  WORKSPACE_MISSING_ERROR_CODE,
+  missingWorkspaceMessage,
+  missingWorkspacePath,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -198,6 +201,17 @@ it("reports a full disk or database without echoing provider output or retrying"
     }),
     storageFull,
   );
+});
+
+it("keeps a missing workspace whose path contains enospc recoverable", () => {
+  const message = missingWorkspaceMessage("/projects/fix-enospc");
+  const failure = makeProviderFailure({
+    cause: { _tag: "ProviderWorkspaceMissingError", message },
+    code: WORKSPACE_MISSING_ERROR_CODE,
+    message,
+  });
+  assert.equal(failure.code, WORKSPACE_MISSING_ERROR_CODE);
+  assert.equal(missingWorkspacePath(failure.message), "/projects/fix-enospc");
 });
 
 it("keeps watcher limits and unrelated exits apart from a full disk", () => {

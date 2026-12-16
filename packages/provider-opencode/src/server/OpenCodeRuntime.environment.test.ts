@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -65,6 +66,51 @@ describe("startOpenCodeServerProcess", () => {
 
       expect(server.serverPassword).toMatch(/^[\w-]{43}$/);
       expect(yield* fs.readFileString(receivedPath)).toBe(server.serverPassword);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+  it.effect("reports a server that exits on a full database as storage-full", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-storage-full-" });
+      const binaryPath = path.join(tempDir, "opencode");
+      yield* fs.writeFileString(
+        binaryPath,
+        ["#!/bin/sh", 'echo "SQLITE_FULL: database or disk is full" >&2', "exit 1", ""].join("\n"),
+      );
+      yield* fs.chmod(binaryPath, 0o755);
+
+      const error = yield* OpenCodeRuntime.OpenCodeRuntime.pipe(
+        Effect.flatMap((runtime) =>
+          runtime.startOpenCodeServerProcess({
+            binaryPath,
+            directory: tempDir,
+            port: 4096,
+            environment: { PATH: process.env.PATH },
+            verify: () => Effect.succeed("1.0.0"),
+          }),
+        ),
+        Effect.provide(
+          OpenCodeRuntime.layer.pipe(
+            Layer.provide(
+              Layer.succeed(
+                OpenCodeServerLedger.OpenCodeServerLedger,
+                OpenCodeServerLedger.OpenCodeServerLedger.of({
+                  track: () => Effect.succeed(Effect.void),
+                }),
+              ),
+            ),
+          ),
+        ),
+        Effect.flip,
+      );
+
+      const failure = makeProviderFailure({
+        cause: { _tag: "ProviderAdapterOpenSessionError", cause: error },
+        retryable: true,
+      });
+      expect(failure.code).toBe("provider_storage_full");
+      expect(failure.retryable).toBe(false);
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });
