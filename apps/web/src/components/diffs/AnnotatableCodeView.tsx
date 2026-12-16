@@ -8,13 +8,17 @@ import type {
 } from "@pierre/diffs";
 import type { CodeViewHandle, CodeViewProps } from "@pierre/diffs/react";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import { useGT } from "gt-react";
+import { QuoteIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode, type Ref } from "react";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { fnv1a32, resolveFileDiffPath, resolveFileDiffPreviousPath } from "~/lib/diffRendering";
 import {
   buildDiffReviewComment,
+  diffSelectionBottom,
   relocateDiffReviewComment,
+  resolveDiffReviewPosition,
   restoreDiffReviewCommentRange,
   type ReviewCommentContext,
 } from "~/reviewCommentContext";
@@ -39,6 +43,7 @@ interface DiffCommentAnnotationGroup {
 type DiffCommentLineAnnotation = DiffLineAnnotation<DiffCommentAnnotationGroup>;
 export type AnnotatableCodeViewHandle = CodeViewHandle<DiffCommentAnnotationGroup, undefined>;
 const EMPTY_REVIEW_COMMENTS: ReadonlyArray<ReviewCommentContext> = [];
+const EMPTY_ANNOTATIONS: DiffCommentLineAnnotation[] = [];
 
 function annotationSide(range: SelectedLineRange): AnnotationSide {
   return (range.endSide ?? range.side) === "deletions" ? "deletions" : "additions";
@@ -56,33 +61,24 @@ function draftAnnotation(comment: ReviewCommentContext): DiffCommentLineAnnotati
   };
 }
 
-function appendAnnotationEntry(
-  annotations: ReadonlyArray<DiffCommentLineAnnotation>,
+function pushAnnotationEntry(
+  annotations: DiffCommentLineAnnotation[],
   range: SelectedLineRange,
   entry: DiffCommentAnnotationEntry,
-): DiffCommentLineAnnotation[] {
+): void {
   const side = annotationSide(range);
-  const annotationIndex = annotations.findIndex(
+  const existing = annotations.find(
     (annotation) => annotation.side === side && annotation.lineNumber === range.end,
   );
-  if (annotationIndex < 0) {
-    return [
-      ...annotations,
-      {
-        side,
-        lineNumber: range.end,
-        metadata: { entries: [entry] },
-      },
-    ];
+  if (existing) {
+    existing.metadata.entries.push(entry);
+    return;
   }
-  return annotations.map((annotation, index) =>
-    index === annotationIndex
-      ? {
-          ...annotation,
-          metadata: { entries: [...annotation.metadata.entries, entry] },
-        }
-      : annotation,
-  );
+  annotations.push({
+    side,
+    lineNumber: range.end,
+    metadata: { entries: [entry] },
+  });
 }
 
 interface AnnotatableCodeViewProps {
@@ -145,6 +141,7 @@ export function AnnotatableCodeView({
   imagePreviewPath,
   renderImagePreview,
 }: AnnotatableCodeViewProps) {
+  const gt = useGT();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
   const setReviewComments = useComposerDraftStore((store) => store.setReviewComments);
@@ -165,6 +162,18 @@ export function AnnotatableCodeView({
   const [draftText, setDraftText] = useState("");
 
   const filesByKey = new Map(files.map((file) => [file.fileKey, file]));
+  const selectedFileDiff = selectedLines ? filesByKey.get(selectedLines.id)?.fileDiff : undefined;
+  if (selectedLines && selectedFileDiff && !draft && options.diffStyle === "unified") {
+    // Pierre pins the + to the lower endpoint. Stacked context rows have no left-side gutter.
+    const bottom = diffSelectionBottom(selectedFileDiff, selectedLines.range);
+    if (
+      bottom.side === "deletions" &&
+      resolveDiffReviewPosition(selectedFileDiff, bottom.lineNumber, bottom.side)?.kind !==
+        "deleted"
+    ) {
+      setSelectedLines(null);
+    }
+  }
   if (
     draft !== null &&
     !filesByKey.has(draft.fileKey) &&
@@ -190,16 +199,26 @@ export function AnnotatableCodeView({
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queued comments live in the composer draft store; a refreshed diff moves the lines they quote, so their label and excerpt follow
   useEffect(() => {
+    if (reviewComments.length === 0) return;
+    let hasSectionDiffComment = false;
+    for (const comment of reviewComments) {
+      if (comment.sectionId === sectionId && (comment.fenceLanguage ?? "diff") === "diff") {
+        hasSectionDiffComment = true;
+        break;
+      }
+    }
+    if (!hasSectionDiffComment) return;
+    const filesByPath = new Map<string, (typeof files)[number]>();
+    for (const candidate of files) {
+      if (!filesByPath.has(candidate.filePath)) filesByPath.set(candidate.filePath, candidate);
+    }
     let moved = false;
     const next = reviewComments.map((comment) => {
-      const file = files.find((candidate) => candidate.filePath === comment.filePath);
-      if (
-        !file ||
-        comment.sectionId !== sectionId ||
-        (comment.fenceLanguage ?? "diff") !== "diff"
-      ) {
+      if (comment.sectionId !== sectionId || (comment.fenceLanguage ?? "diff") !== "diff") {
         return comment;
       }
+      const file = filesByPath.get(comment.filePath);
+      if (!file) return comment;
       const relocated = relocateDiffReviewComment(file.fileDiff, comment);
       if (!relocated || relocated.diff === comment.diff) return comment;
       moved = true;
@@ -209,49 +228,73 @@ export function AnnotatableCodeView({
   }, [composerDraftTarget, files, reviewComments, sectionId, setReviewComments]);
 
   const draftEntry = draft ? draftAnnotation(draft.comment) : null;
+  const commentsByFilePath =
+    reviewComments.length === 0 ? null : new Map<string, Array<(typeof reviewComments)[number]>>();
+  if (commentsByFilePath !== null) {
+    for (const comment of reviewComments) {
+      if (
+        comment.sectionId !== sectionId ||
+        (comment.fenceLanguage ?? "diff") !== "diff" ||
+        comment.text.trim().length === 0
+      ) {
+        continue;
+      }
+      const existing = commentsByFilePath.get(comment.filePath);
+      if (existing) existing.push(comment);
+      else commentsByFilePath.set(comment.filePath, [comment]);
+    }
+  }
   const items: CodeViewDiffItem<DiffCommentAnnotationGroup>[] = files.map(
     ({ fileDiff, filePath, fileKey, fileVersion, collapsed }) => {
-      const persisted = reviewComments
-        .filter(
-          (comment) =>
-            comment.sectionId === sectionId &&
-            comment.filePath === filePath &&
-            (comment.fenceLanguage ?? "diff") === "diff",
-        )
-        .reduce<DiffCommentLineAnnotation[]>((annotations, comment) => {
-          const range = restoreDiffReviewCommentRange(fileDiff, comment);
-          if (!range) return annotations;
-          return appendAnnotationEntry(annotations, range, {
-            id: comment.id,
-            kind: "comment",
-            range,
-            rangeLabel: comment.rangeLabel,
-            text: comment.text,
-          });
-        }, []);
+      const fileComments = commentsByFilePath?.get(filePath);
+      const hasDraftForFile = draftEntry !== null && draft?.fileKey === fileKey;
       const imagePath = imagePreviewPath?.(fileDiff) ?? null;
-      const annotations = [
-        ...persisted,
-        ...(draftEntry && draft?.fileKey === fileKey ? [draftEntry] : []),
-        ...(imagePath === null
-          ? []
-          : [{ side: "additions" as const, lineNumber: 0, metadata: { entries: [], imagePath } }]),
-      ];
+      let annotations: DiffCommentLineAnnotation[];
+      if (fileComments === undefined && !hasDraftForFile && imagePath === null) {
+        annotations = EMPTY_ANNOTATIONS;
+      } else {
+        annotations = [];
+        if (fileComments !== undefined) {
+          for (const comment of fileComments) {
+            const range = restoreDiffReviewCommentRange(fileDiff, comment);
+            if (!range) continue;
+            pushAnnotationEntry(annotations, range, {
+              id: comment.id,
+              kind: "comment",
+              range,
+              rangeLabel: comment.rangeLabel,
+              text: comment.text,
+            });
+          }
+        }
+        if (hasDraftForFile && draftEntry !== null) {
+          annotations.push(draftEntry);
+        }
+        if (imagePath !== null) {
+          annotations.push({
+            side: "additions" as const,
+            lineNumber: 0,
+            metadata: { entries: [], imagePath },
+          });
+        }
+      }
+      let versionInput = `${fileVersion}:${collapsed ? "1" : "0"}:${imagePath ?? ""}:`;
+      if (annotations.length > 0) {
+        let firstEntry = true;
+        for (const annotation of annotations) {
+          for (const entry of annotation.metadata.entries) {
+            versionInput += `${firstEntry ? "" : ":"}${entry.id}:${entry.rangeLabel}:${entry.text}`;
+            firstEntry = false;
+          }
+        }
+      }
       return {
         id: fileKey,
         type: "diff",
         fileDiff,
         annotations,
         collapsed,
-        version: fnv1a32(
-          `${fileVersion}:${collapsed ? "1" : "0"}:${imagePath ?? ""}:${annotations
-            .flatMap((annotation) =>
-              annotation.metadata.entries.map(
-                (entry) => `${entry.id}:${entry.rangeLabel}:${entry.text}`,
-              ),
-            )
-            .join(":")}`,
-        ),
+        version: fnv1a32(versionInput),
       };
     },
   );
@@ -361,6 +404,18 @@ export function AnnotatableCodeView({
                 onCancel={() => removeEntry(entry.id)}
                 onComment={(text) => submitEntry(entry.id, text)}
                 onDelete={() => removeEntry(entry.id)}
+                {...(entry.kind === "draft"
+                  ? {
+                      secondaryAction: {
+                        label: gt({
+                          context: "verb, quotes selected code into the prompt",
+                        })`Quote`,
+                        icon: <QuoteIcon className="size-3" aria-hidden="true" />,
+                        allowEmpty: true,
+                        onAction: (text: string) => submitEntry(entry.id, text),
+                      },
+                    }
+                  : {})}
               />
             ))}
           </div>

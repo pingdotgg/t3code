@@ -64,6 +64,24 @@ describe("project action editor keybinding capture", () => {
     await userEvent.keyboard("{Delete}");
     await expect.element(field).toHaveValue("");
 
+    const metaKey = mod === "Meta";
+    for (const [key, code, expected] of [
+      ["л", "KeyK", "mod+k"],
+      ["#", "Backslash", "mod+#"],
+    ] as const) {
+      const keydown = new KeyboardEvent("keydown", {
+        key,
+        code,
+        metaKey,
+        ctrlKey: !metaKey,
+        bubbles: true,
+      });
+      await act(() => {
+        field.element().dispatchEvent(keydown);
+      });
+      await expect.element(field).toHaveValue(expected);
+    }
+
     await userEvent.keyboard("{Shift>}{Escape}{/Shift}");
     await expect.element(field).toHaveValue("shift+esc");
     expect(onClose).not.toHaveBeenCalled();
@@ -143,7 +161,7 @@ describe("project action editor removed elsewhere", () => {
     await show([build("bun run build:prod")]);
     (page.getByRole("button", { name: "Save changes" }).element() as HTMLElement).click();
 
-    await expect.element(page.getByText("Script not found.")).toBeVisible();
+    await expect.element(page.getByRole("alert").getByText("Script not found.")).toBeVisible();
     expect(onSubmit).not.toHaveBeenCalled();
   });
 });

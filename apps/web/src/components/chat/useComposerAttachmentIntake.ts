@@ -1,5 +1,5 @@
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { useMessages, msg } from "gt-react";
+
 import { getFormattingLocale } from "~/i18n/runtime";
 import type { ChatComposerProps } from "./ChatComposer";
 import {
@@ -47,6 +47,7 @@ import {
   pastedTextDisposition,
   wouldTextPasteExceedLimit,
 } from "@t3tools/client-runtime/text-paste";
+import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import {
   inheritComposerImageThumbnail,
   MAX_COMPRESSIBLE_SOURCE_BYTES,
@@ -54,8 +55,9 @@ import {
 } from "../../lib/imageCompression";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { toastManager } from "../ui/toast";
-import { type RefObject, useRef } from "react";
+import type { RefObject } from "react";
 import { serializeComposerImages } from "./composerImagePersistence";
+import { pendingDraftWork } from "./pendingDraftWork";
 import {
   addPreparingComposerImages,
   getPreparingComposerImages,
@@ -86,7 +88,10 @@ export function useComposerAttachmentIntake(input: {
   readonly projectSelectionRequired: boolean;
   readonly questionAttachmentTarget: DraftId | null;
   readonly attachmentTargetKey: string;
+  readonly attachmentDraftTarget: ChatComposerProps["composerDraftTarget"];
   readonly fileStagingLimit: number | null;
+  /** Attachments the message keeps outside the draft, such as a queued message's while it is edited. */
+  readonly existingAttachmentNames?: ReadonlyArray<string> | undefined;
   readonly promptRef: ChatComposerProps["promptRef"];
   readonly composerImagesRef: ChatComposerProps["composerImagesRef"];
   readonly composerFilesRef: ChatComposerProps["composerFilesRef"];
@@ -126,6 +131,7 @@ export function useComposerAttachmentIntake(input: {
     readonly draftLeft?: boolean;
   }>;
 }) {
+  const m = useMessages();
   const {
     activeThreadId,
     activePendingProgress,
@@ -136,7 +142,9 @@ export function useComposerAttachmentIntake(input: {
     projectSelectionRequired,
     questionAttachmentTarget,
     attachmentTargetKey,
+    attachmentDraftTarget,
     fileStagingLimit,
+    existingAttachmentNames,
     promptRef,
     composerImagesRef,
     composerFilesRef,
@@ -152,10 +160,7 @@ export function useComposerAttachmentIntake(input: {
     createLocalFileFallbackPathResolver,
     insertLocalFileFallbackPaths,
   } = input;
-  const pastedTextFileNamesRef = useRef<{ targetKey: string; names: Set<string> }>({
-    targetKey: "",
-    names: new Set(),
-  });
+  const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
 
   /** Resolves with whether inline references were inserted and how many attachments the draft took. */
   const stageComposerAttachments = async (
@@ -358,48 +363,53 @@ export function useComposerAttachmentIntake(input: {
 
     const applyLocalPathFallbacks = async () => {
       if (localPathFallbacks.length === 0 || !insertLocalFileFallbackPaths) return;
-      const selection = insertedAny ? undefined : options?.selection;
-      const promptBeforeInsert = promptRef.current;
-      const fallbackResult = await insertLocalFileFallbackPaths(localPathFallbacks, {
-        originTargetKey: attachmentTargetKey,
-        ...(selection === undefined ? {} : { selection }),
-        ...(options?.focus === undefined ? {} : { focus: options.focus }),
-      }).catch(() => ({ insertedCount: 0, failedEntries: localPathFallbacks, draftLeft: false }));
-      if (fallbackResult.insertedCount > 0) {
-        insertedAny = true;
-        stagedCount += fallbackResult.insertedCount;
-      }
-      // A question that was left may be answered by now, so it takes no late file.
-      if (fallbackResult.draftLeft && questionAttachmentTarget) return;
-      // A path that could not be used, such as one in another WSL distro, leaves its file to
-      // upload. Slots are counted now: a path took none, and the draft may have changed.
-      const uploads: ComposerFileAttachment[] = [];
-      let failure: string | undefined;
-      let reservedNow = countReservedAttachments();
-      for (const entry of fallbackResult.failedEntries) {
-        if (!entry.file) {
-          failure = entry.fallbackError;
-        } else if (reservedNow >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
-          failure = attachmentLimitError;
-        } else {
-          reservedNow += 1;
-          uploads.push(fileAttachment(entry.file));
+      // A failed path conversion may still stage its file. Keep send waiting through both steps.
+      const stagedBefore = stagedCount;
+      await pendingDraftWork.stageAttachment(attachmentTargetKey, async () => {
+        const selection = insertedAny ? undefined : options?.selection;
+        const promptBeforeInsert = promptRef.current;
+        const fallbackResult = await insertLocalFileFallbackPaths(localPathFallbacks, {
+          originTargetKey: attachmentTargetKey,
+          ...(selection === undefined ? {} : { selection }),
+          ...(options?.focus === undefined ? {} : { focus: options.focus }),
+        }).catch(() => ({ insertedCount: 0, failedEntries: localPathFallbacks, draftLeft: false }));
+        if (fallbackResult.insertedCount > 0) {
+          insertedAny = true;
+          stagedCount += fallbackResult.insertedCount;
         }
-      }
-      if (uploads.length > 0 && fallbackResult.draftLeft) {
-        // The draft store appends the chips to this draft's own prompt. The editor shows
-        // another draft, so nothing is inserted there.
-        stagedCount += addComposerFilesToDraft(uploads).committedIds.length;
-      } else if (uploads.length > 0) {
-        // The paste-time range is stale once the prompt changed during path conversion.
-        addFilesToDraft(
-          uploads,
-          insertedAny || promptRef.current !== promptBeforeInsert ? undefined : selection,
-        );
-      }
-      if (failure !== undefined) {
-        setThreadError(threadId, failure);
-      }
+        // A question that was left may be answered by now, so it takes no late file.
+        if (fallbackResult.draftLeft && questionAttachmentTarget) return false;
+        // A path that could not be used, such as one in another WSL distro, leaves its file to
+        // upload. Slots are counted now: a path took none, and the draft may have changed.
+        const uploads: ComposerFileAttachment[] = [];
+        let failure: string | undefined;
+        let reservedNow = countReservedAttachments();
+        for (const entry of fallbackResult.failedEntries) {
+          if (!entry.file) {
+            failure = entry.fallbackError;
+          } else if (reservedNow >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+            failure = attachmentLimitError;
+          } else {
+            reservedNow += 1;
+            uploads.push(fileAttachment(entry.file));
+          }
+        }
+        if (uploads.length > 0 && fallbackResult.draftLeft) {
+          // The draft store appends the chips to this draft's own prompt. The editor shows
+          // another draft, so nothing is inserted there.
+          stagedCount += addComposerFilesToDraft(uploads).committedIds.length;
+        } else if (uploads.length > 0) {
+          // The paste-time range is stale once the prompt changed during path conversion.
+          addFilesToDraft(
+            uploads,
+            insertedAny || promptRef.current !== promptBeforeInsert ? undefined : selection,
+          );
+        }
+        if (failure !== undefined) {
+          setThreadError(threadId, failure);
+        }
+        return stagedCount - stagedBefore === localPathFallbacks.length;
+      });
     };
     if (acceptedImages.length === 0) {
       await applyLocalPathFallbacks();
@@ -452,10 +462,9 @@ export function useComposerAttachmentIntake(input: {
         continue;
       // A rejection must still reach the cleanup below: a leaked
       // placeholder would block sending from this draft for good.
-      const result = await prepareImageForAttachment(
-        file,
-        PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-      ).catch(() => ({ ok: false, reason: "unreadable" }) as const);
+      const result = await prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
+        resize: readResizeImageAttachments(),
+      }).catch(() => ({ ok: false, reason: "unreadable" }) as const);
       if (!result.ok) {
         compressionErrors.set(
           id,
@@ -647,18 +656,16 @@ It is referenced in your text; removing it also removes every reference.`,
       return true;
     }
 
-    if (pastedTextFileNamesRef.current.targetKey !== attachmentTargetKey) {
-      pastedTextFileNamesRef.current = { targetKey: attachmentTargetKey, names: new Set() };
-    }
-    const reservedNames = pastedTextFileNamesRef.current.names;
-    for (const file of composerFilesRef.current) reservedNames.add(file.name);
-    const foldedFileName = nextPastedTextFileName([...reservedNames]);
-    reservedNames.add(foldedFileName);
+    // The store, unlike composerFilesRef, already holds a paste folded earlier in this tick.
+    const draftFiles = getComposerDraft(attachmentDraftTarget)?.files ?? [];
+    const foldedFileName = nextPastedTextFileName([
+      ...(existingAttachmentNames ?? []),
+      ...draftFiles.map((file) => file.name),
+    ]);
     const foldedFile = new File([plainText], foldedFileName, {
       type: "text/plain;charset=utf-8",
     });
     if (foldedFile.size > fileStagingLimit) {
-      reservedNames.delete(foldedFileName);
       if (!wouldExceedInputLimit) return false;
       toastManager.add({
         type: "error",

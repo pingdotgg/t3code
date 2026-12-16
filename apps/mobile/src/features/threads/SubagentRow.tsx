@@ -6,16 +6,24 @@ import {
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
 import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
-import type { EnvironmentId, OrchestrationV2Subagent } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationProjectShell,
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadShell,
+  ProjectId,
+  ProviderInstanceId,
+  ServerConfig,
+} from "@t3tools/contracts";
 import { msg, T, useMessages, Var } from "gt-react-native";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { cn } from "../../lib/cn";
-import { useEnvironmentServerConfig, useProject, useThreadShell } from "../../state/entities";
+import { useEnvironmentServerConfig, useProject, useQuietThreadShell } from "../../state/entities";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
 
@@ -120,16 +128,18 @@ function SubagentMetadata(props: {
   );
 }
 
-/**
- * The provider instance a subagent runs on. A task in a linked environment runs a provider
- * instance of that environment, and its own driver is only a "remote" label.
- */
-export function useSubagentProvider(
-  environmentId: EnvironmentId,
-  subagent: Pick<SubagentRowSubagent, "providerInstanceId" | "remoteChild" | "driver">,
-) {
-  const config = useEnvironmentServerConfig(subagent.remoteChild?.environmentId ?? environmentId);
-  const providers = (config?.providers ?? []).map((candidate) => {
+export interface SubagentProviderLookup {
+  readonly byInstanceId: ReadonlyMap<
+    ProviderInstanceId,
+    {
+      readonly provider: ReturnType<typeof normalizeServerProviders>[number];
+      readonly showBadge: boolean;
+    }
+  >;
+}
+
+function normalizeServerProviders(config: ServerConfig | null | undefined) {
+  return (config?.providers ?? []).map((candidate) => {
     const rawConfig = config?.settings.providerInstances[candidate.instanceId]?.config;
     const instanceConfig =
       rawConfig !== null && typeof rawConfig === "object"
@@ -143,6 +153,49 @@ export function useSubagentProvider(
       acpRegistryAgentId: typeof agentId === "string" ? agentId.trim() || undefined : undefined,
     };
   });
+}
+
+/** Precomputes normalized provider entries and instance badge flags once per server config. */
+export function buildSubagentProviderLookup(
+  config: ServerConfig | null | undefined,
+): SubagentProviderLookup {
+  const providers = normalizeServerProviders(config);
+  const byInstanceId = new Map<
+    ProviderInstanceId,
+    { readonly provider: (typeof providers)[number]; readonly showBadge: boolean }
+  >();
+  for (const provider of providers) {
+    byInstanceId.set(provider.instanceId, {
+      provider,
+      showBadge: shouldShowInstanceBadge(provider, providers),
+    });
+  }
+  return { byInstanceId };
+}
+
+export function resolveSubagentProviderFromLookup(
+  lookup: SubagentProviderLookup,
+  subagent: Pick<SubagentRowSubagent, "providerInstanceId" | "remoteChild" | "driver">,
+) {
+  const entry = lookup.byInstanceId.get(subagent.providerInstanceId);
+  return {
+    provider: entry?.provider,
+    showBadge: entry?.showBadge ?? false,
+    driver:
+      entry?.provider.driver ?? (subagent.remoteChild === undefined ? subagent.driver : undefined),
+  };
+}
+
+/**
+ * The provider instance a subagent runs on. A task in a linked environment runs a provider
+ * instance of that environment, and its own driver is only a "remote" label.
+ */
+export function useSubagentProvider(
+  environmentId: EnvironmentId,
+  subagent: Pick<SubagentRowSubagent, "providerInstanceId" | "remoteChild" | "driver">,
+) {
+  const config = useEnvironmentServerConfig(subagent.remoteChild?.environmentId ?? environmentId);
+  const providers = normalizeServerProviders(config);
   const provider = providers.find(
     (candidate) => candidate.instanceId === subagent.providerInstanceId,
   );
@@ -155,29 +208,37 @@ export function useSubagentProvider(
 
 export type SubagentProvider = ReturnType<typeof useSubagentProvider>;
 
+export function SubagentProviderMark(props: {
+  readonly provider: SubagentProvider;
+  readonly size: number;
+}) {
+  const { provider, showBadge, driver } = props.provider;
+  return showBadge && provider ? (
+    <ProviderInstanceIcon
+      provider={provider.driver}
+      iconUrl={provider.iconUrl}
+      size={props.size}
+      displayName={resolveProviderInstanceDisplayName(provider)}
+      accentColor={provider.accentColor}
+      showBadge
+    />
+  ) : driver === undefined ? (
+    <SymbolView name="robot" size={props.size - 1} tintColorClassName="accent-icon-muted" />
+  ) : (
+    <ProviderIcon provider={driver} iconUrl={provider?.iconUrl} size={props.size} />
+  );
+}
+
 /** The provider's icon, then its name and the given labels as one truncating line. */
 export function SubagentProviderSegment(props: {
   readonly provider: SubagentProvider;
   readonly labels: ReadonlyArray<string>;
 }) {
-  const { provider, showBadge, driver } = props.provider;
+  const { provider } = props.provider;
   const name = provider ? resolveProviderInstanceDisplayName(provider) : null;
   return (
     <View className="min-w-0 shrink flex-row items-center gap-1.5">
-      {showBadge && provider ? (
-        <ProviderInstanceIcon
-          provider={provider.driver}
-          iconUrl={provider.iconUrl}
-          size={12}
-          displayName={resolveProviderInstanceDisplayName(provider)}
-          accentColor={provider.accentColor}
-          showBadge
-        />
-      ) : driver === undefined ? (
-        <SymbolView name="robot" size={11} tintColorClassName="accent-icon-muted" />
-      ) : (
-        <ProviderIcon provider={driver} iconUrl={provider?.iconUrl} size={12} />
-      )}
+      <SubagentProviderMark provider={props.provider} size={12} />
       <Text className="min-w-0 shrink text-xs text-foreground-muted" numberOfLines={1}>
         {[...(name === null ? [] : [name]), ...props.labels].join(" · ")}
       </Text>
@@ -185,23 +246,98 @@ export function SubagentProviderSegment(props: {
   );
 }
 
+export interface HoistedSubagentMetadataContext {
+  readonly providerLookup: SubagentProviderLookup;
+  readonly parentShell: OrchestrationV2ThreadShell | null;
+  readonly childShell: OrchestrationV2ThreadShell | null;
+  readonly projectsById: ReadonlyMap<ProjectId, OrchestrationProjectShell>;
+}
+
 /** Provider, model and workspace, as segments of a metadata line the caller lays out. */
 export function SubagentMetadataSegments(props: {
   readonly environmentId: EnvironmentId;
   readonly subagent: SubagentRowSubagent;
+  readonly hoisted?: HoistedSubagentMetadataContext;
+}) {
+  const { hoisted, subagent } = props;
+  if (hoisted === undefined) return <SubscribedSubagentMetadataSegments {...props} />;
+  const shells = {
+    parent: hoisted.parentShell ?? undefined,
+    child: hoisted.childShell ?? undefined,
+    parentProject: hoisted.parentShell
+      ? (hoisted.projectsById.get(hoisted.parentShell.projectId) ?? null)
+      : null,
+    childProject: hoisted.childShell
+      ? (hoisted.projectsById.get(hoisted.childShell.projectId) ?? null)
+      : null,
+  };
+  // A linked environment's task runs a provider of that environment, outside the screen's lookup.
+  return subagent.remoteChild === undefined ? (
+    <ResolvedSubagentMetadataSegments
+      subagent={subagent}
+      subagentProvider={resolveSubagentProviderFromLookup(hoisted.providerLookup, subagent)}
+      {...shells}
+    />
+  ) : (
+    <RemoteSubagentMetadataSegments
+      environmentId={props.environmentId}
+      subagent={subagent}
+      {...shells}
+    />
+  );
+}
+
+function RemoteSubagentMetadataSegments(
+  props: Omit<ComponentProps<typeof ResolvedSubagentMetadataSegments>, "subagentProvider"> & {
+    readonly environmentId: EnvironmentId;
+  },
+) {
+  const { environmentId, ...rest } = props;
+  return (
+    <ResolvedSubagentMetadataSegments
+      {...rest}
+      subagentProvider={useSubagentProvider(environmentId, props.subagent)}
+    />
+  );
+}
+
+function SubscribedSubagentMetadataSegments(props: {
+  readonly environmentId: EnvironmentId;
+  readonly subagent: SubagentRowSubagent;
 }) {
   const { environmentId, subagent } = props;
-  const messages = useMessages();
   const subagentProvider = useSubagentProvider(environmentId, subagent);
-  const { provider } = subagentProvider;
-  const parent = useThreadShell(scopeThreadRef(environmentId, subagent.threadId))?.source;
-  const child = useThreadShell(
+  const parent = useQuietThreadShell(scopeThreadRef(environmentId, subagent.threadId))?.source;
+  const child = useQuietThreadShell(
     subagent.childThreadId === null ? null : scopeThreadRef(environmentId, subagent.childThreadId),
   )?.source;
   const parentProject = useProject(
     parent ? scopeProjectRef(environmentId, parent.projectId) : null,
   );
   const childProject = useProject(child ? scopeProjectRef(environmentId, child.projectId) : null);
+  return (
+    <ResolvedSubagentMetadataSegments
+      subagent={subagent}
+      subagentProvider={subagentProvider}
+      parent={parent}
+      child={child}
+      parentProject={parentProject}
+      childProject={childProject}
+    />
+  );
+}
+
+function ResolvedSubagentMetadataSegments(props: {
+  readonly subagent: SubagentRowSubagent;
+  readonly subagentProvider: SubagentProvider;
+  readonly parent: OrchestrationV2ThreadShell | undefined;
+  readonly child: OrchestrationV2ThreadShell | undefined;
+  readonly parentProject: OrchestrationProjectShell | null;
+  readonly childProject: OrchestrationProjectShell | null;
+}) {
+  const { subagent, subagentProvider, parent, child, parentProject, childProject } = props;
+  const messages = useMessages();
+  const { provider } = subagentProvider;
   const selection = subagent.modelSelection;
   const { modelLabel, modelSlug, workspace } = resolveSubagentMetadata(
     {
