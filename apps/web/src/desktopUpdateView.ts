@@ -40,18 +40,11 @@ const UpdateView = Schema.Struct({
   ),
 });
 
-type HistoryTarget = (ordinal: number) => { entryId: string; runId: RunId | null } | undefined;
-let mainThread:
-  | { key: string; composer: ComposerHandleRef; historyTarget: HistoryTarget }
-  | undefined;
+let mainThread: { key: string; composer: ComposerHandleRef } | undefined;
 let restoredThread: (typeof UpdateView.Type)["thread"];
 
-export function trackUpdateThread(
-  key: string,
-  composer: ComposerHandleRef,
-  historyTarget: HistoryTarget,
-) {
-  mainThread = { key, composer, historyTarget };
+export function trackUpdateThread(key: string, composer: ComposerHandleRef) {
+  mainThread = { key, composer };
   return () => {
     if (mainThread?.composer === composer) mainThread = undefined;
   };
@@ -84,18 +77,10 @@ export function saveDesktopUpdateView(version: string | null) {
     const path =
       current && isAppModalPage(current) ? getAppModalReturnHref()?.split(/[?#]/u)[0] : current;
     if (!path || !canRestore(path)) return;
-    const position = mainThread && readTimelinePosition(mainThread.key);
-    const target =
-      position && !position.atEnd && position.historyOrdinal !== undefined
-        ? mainThread?.historyTarget(position.historyOrdinal)
-        : undefined;
     const thread = mainThread && {
       key: mainThread.key,
       cursor: mainThread.composer.current?.readSnapshot().cursor,
-      position:
-        position && target
-          ? { ...position, entryId: target.entryId, runId: target.runId ?? undefined }
-          : position,
+      position: readTimelinePosition(mainThread.key),
     };
     setLocalStorageItem(storageKey, { version, savedAt: Date.now(), path, thread }, UpdateView);
   } catch {

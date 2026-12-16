@@ -111,6 +111,7 @@ import {
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
   timelineRowHistoryEndOrdinal,
+  timelineRowHistoryTarget,
   liveAnswerPreview,
   type MessagesTimelineRow,
   type TimelineLatestRun,
@@ -943,7 +944,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     };
   }, [waitingForPage, attachedViewport, listIdentityKey, rememberedPosition]);
   const restoreReady = restoringThreadPosition && rows.length > 0 && !waitingForPage;
-  const reportLeftEnd = useStableCallback(() => onIsAtEndChange(false));
+  const reportEnd = useStableCallback(onIsAtEndChange);
   const [heldOpeningTarget, setHeldOpeningTarget] = useState<{
     readonly identity: string;
     readonly target: TimelineRowTarget;
@@ -977,9 +978,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
       anchorLastUserMessage,
       citationPending: citationRequest !== null,
       releaseForFind: findOpenAtOpening,
-      onLeftEnd: reportLeftEnd,
+      onLeftEnd: () => reportEnd(false),
       onAnchored: (target) => setHeldOpeningTarget({ identity: listIdentityKey, target }),
-      onAligned: () => setAlignedThreadKey(listIdentityKey),
+      onAligned: () => {
+        setAlignedThreadKey(listIdentityKey);
+        // A short page already at the end emits no scroll event to clear the saved reading state.
+        if (missingUpdateRow && !findOpenAtOpening && resolveTimelineIsAtEnd(list.getState())) {
+          reportEnd(true);
+        }
+      },
       onPositioned: setPositionedThreadKey,
     });
   }, [
@@ -991,7 +998,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     listOpenedOn,
     listRef,
     rememberedPosition,
-    reportLeftEnd,
+    reportEnd,
     missingUpdateRow,
     restoreReady,
   ]);
@@ -1196,8 +1203,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       if (row && element) {
         const measured = {
           ...position,
-          historyOrdinal:
-            index === undefined ? undefined : timelineRowHistoryEndOrdinal(rows[index]!),
+          ...(index === undefined ? undefined : timelineRowHistoryTarget(rows[index]!)),
           offsetWithinRow: element.getBoundingClientRect().top - row.getBoundingClientRect().top,
           scrollOffset: element.scrollTop,
           atEnd: isAtEnd,
