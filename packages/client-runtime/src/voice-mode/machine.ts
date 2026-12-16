@@ -117,6 +117,7 @@ export type VoiceModeEvent =
   /** Starting a recording finished, whether or not it records. */
   | {
       readonly type: "listen-settled";
+      readonly at: number;
       readonly attempt: number;
       readonly dictation: VoiceModeDictation;
     }
@@ -373,13 +374,10 @@ export function transitionVoiceMode(
     case "dictation":
       return onDictation(state, event.dictation, event.at);
     case "listen-settled":
+      if (state.phase !== "listening" || event.attempt !== state.attempt) return stay(state);
       // Starting ended without a recording: a setup prompt, a model download, or a refusal took over.
-      return state.phase === "listening" &&
-        event.attempt === state.attempt &&
-        state.recordingSince === null &&
-        event.dictation.phase === "idle"
-        ? off()
-        : stay(state);
+      if (state.recordingSince === null && event.dictation.phase === "idle") return off();
+      return onDictation(state, event.dictation, event.at);
     case "sample": {
       if (
         state.phase !== "listening" ||

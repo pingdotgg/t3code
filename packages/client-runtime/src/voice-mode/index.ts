@@ -13,4 +13,3 @@ export {
   type VoiceModeTurn,
   type VoiceModeView,
 } from "./machine.ts";
-export { VOICE_MODE_END_OF_UTTERANCE_MS, VOICE_MODE_SILENCE_TIMEOUT_MS } from "./endpointer.ts";

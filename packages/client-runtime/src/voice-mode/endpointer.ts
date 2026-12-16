@@ -1,5 +1,5 @@
 /** Quiet after speech that ends an utterance. */
-export const VOICE_MODE_END_OF_UTTERANCE_MS = 1_200;
+const VOICE_MODE_END_OF_UTTERANCE_MS = 1_200;
 /** Listening this long without hearing anything turns voice mode off. */
 export const VOICE_MODE_SILENCE_TIMEOUT_MS = 120_000;
 
