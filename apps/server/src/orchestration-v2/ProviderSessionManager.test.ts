@@ -1193,15 +1193,19 @@ it.effect("an update waits for a busy shared runtime to close before replacing i
       const providerSessionId = idAllocator.derive.providerSession({
         providerInstanceId: modelSelection.instanceId,
       });
+      const lateThreadId = ThreadId.make("thread-provider-update-late");
       yield* eventSink.write({
-        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+          yield* makeThreadCreatedEvent({ idAllocator, threadId: lateThreadId, now }),
+        ],
       });
       const input = { threadId, providerSessionId, modelSelection, runtimePolicy };
       const runtime = yield* manager.open(input);
       const providerThread = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
       yield* runtime.resumeThread({ providerThread });
       const updated = yield* Deferred.make<number>();
-      const update = yield* manager.holdForTurnStart(
+      const [update, lateOpen] = yield* manager.holdForTurnStart(
         {
           providerSessionId,
           providerThreadId: providerThread.id,
@@ -1218,13 +1222,23 @@ it.effect("an update waits for a busy shared runtime to close before replacing i
             .pipe(Effect.forkScoped({ startImmediately: true }));
           assert.isFalse(yield* Deferred.isDone(updated));
           assert.isTrue(yield* manager.isLive(providerSessionId));
-          return fiber;
+          // A turn starting meanwhile waits for the update instead of keeping the runtime open.
+          // No workspace to stat, so it reaches that decision before this turn ends.
+          const lateOpen = yield* manager
+            .open({
+              ...input,
+              threadId: lateThreadId,
+              runtimePolicy: { ...runtimePolicy, cwd: null },
+            })
+            .pipe(Effect.forkScoped({ startImmediately: true }));
+          return [fiber, lateOpen] as const;
         }),
       );
       yield* Fiber.join(update);
       assert.equal(yield* Deferred.await(updated), 1);
       const replacement = yield* manager.open(input);
       assert.notStrictEqual(replacement, runtime);
+      assert.strictEqual(yield* Fiber.join(lateOpen), replacement);
       yield* replacement.resumeThread({ providerThread });
       assert.equal((yield* Ref.get(state)).resumeCount, 2);
       assert.equal((yield* Ref.get(state)).openCount, 2);
@@ -1288,21 +1302,27 @@ it.effect(
         yield* TestClock.adjust("1 second");
         assert.isTrue(yield* manager.isLive(providerSessionId));
 
-        // Another thread starting work meanwhile waits for the update instead of joining the runtime.
+        // Work pinning the drain may never end on its own, so a turn that could stop it still runs.
         const lateThreadId = ThreadId.make("thread-opens-during-update");
         yield* eventSink.write({
           events: [yield* makeThreadCreatedEvent({ idAllocator, threadId: lateThreadId, now })],
         });
-        const lateOpen = yield* manager
-          .open({ threadId: lateThreadId, providerSessionId, modelSelection, runtimePolicy })
-          .pipe(Effect.forkScoped({ startImmediately: true }));
+        assert.strictEqual(
+          yield* manager.open({
+            threadId: lateThreadId,
+            providerSessionId,
+            modelSelection,
+            runtimePolicy,
+          }),
+          runtime,
+        );
+        assert.isFalse(yield* Deferred.isDone(updated));
 
         // Work that ends without a provider event leaves the next idle check to notice.
         yield* Ref.set(backgroundWork, false);
         yield* TestClock.adjust("2 minutes");
+        assert.isFalse(yield* manager.isLive(providerSessionId));
         assert.isTrue(yield* Deferred.isDone(updated));
-        assert.notStrictEqual(yield* Fiber.join(lateOpen), runtime);
-        assert.deepInclude(yield* Ref.get(state), { openCount: 2, closeCount: 1 });
       }).pipe(
         Effect.provide(
           layerTest({
@@ -1328,6 +1348,7 @@ it.effect("a parent taking a child's result is not held behind the update it unb
       const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const now = yield* DateTime.now;
       const parentThreadId = ThreadId.make("thread-update-delivery-parent");
+      const otherThreadId = ThreadId.make("thread-update-delivery-other");
       const parentRunId = idAllocator.derive.run({ threadId: parentThreadId, ordinal: 1 });
       const childThreadId = ThreadId.make("thread-update-delivery-child");
       const taskId = idAllocator.derive.rootNode({
@@ -1352,6 +1373,7 @@ it.effect("a parent taking a child's result is not held behind the update it unb
       yield* eventSink.write({
         events: [
           yield* makeThreadCreatedEvent({ idAllocator, threadId: parentThreadId, now }),
+          yield* makeThreadCreatedEvent({ idAllocator, threadId: otherThreadId, now }),
           {
             ...childCreated,
             payload: { ...childCreated.payload, forkedFrom: { type: "node", nodeId: taskId } },
@@ -1395,22 +1417,27 @@ it.effect("a parent taking a child's result is not held behind the update it unb
         runtimePolicy,
       });
       yield* runtime.resumeThread({ providerThread: childProviderThread });
+      const openFor = (threadId: ThreadId) =>
+        manager
+          .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
 
-      // The idle child pins the session until its parent takes the result, so the update waits.
+      // While the child's last turn runs, the update waits and so do new turns.
       const updated = yield* Deferred.make<void>();
-      yield* gate
-        .update([modelSelection.instanceId], Deferred.succeed(updated, undefined))
-        .pipe(Effect.forkScoped({ startImmediately: true }));
-      yield* TestClock.adjust("2 minutes");
-      assert.isTrue(yield* manager.isLive(providerSessionId));
+      const [otherOpen, parentOpen] = yield* manager.holdForTurnStart(
+        { providerSessionId, providerThreadId: childProviderThread.id, runOrdinal: 1 },
+        Effect.gen(function* () {
+          yield* gate
+            .update([modelSelection.instanceId], Deferred.succeed(updated, undefined))
+            .pipe(Effect.forkScoped({ startImmediately: true }));
+          return [yield* openFor(otherThreadId), yield* openFor(parentThreadId)] as const;
+        }),
+      );
 
-      const parentSession = yield* manager.open({
-        threadId: parentThreadId,
-        providerSessionId,
-        modelSelection,
-        runtimePolicy,
-      });
-      assert.strictEqual(parentSession, runtime);
+      // The idle child then pins the session until its parent takes the result, so the parent
+      // gets through even behind another waiting turn.
+      assert.strictEqual(yield* Fiber.join(parentOpen), runtime);
+      assert.strictEqual(yield* Fiber.join(otherOpen), runtime);
       assert.isFalse(yield* Deferred.isDone(updated));
     }).pipe(
       Effect.provide(
