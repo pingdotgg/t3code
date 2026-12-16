@@ -1135,9 +1135,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   // --verify prints HEAD after the paths; --quiet leaves only paths for an unborn HEAD.
   const resolveCaptureRepository = Effect.fn("GitVcsDriver.resolveCaptureRepository")(function* (
     cwd: string,
+    operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
   ) {
     const result = yield* execute({
-      operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
+      operation,
       cwd,
       args: [
         "rev-parse",
@@ -1171,7 +1172,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     // Separate commands read the paths as before and report a failure the same way.
     const fallbackCommonDir = yield* resolveGitCommonDir(cwd);
     const prefixResult = yield* execute({
-      operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
+      operation,
       cwd,
       args: ["rev-parse", "--show-prefix"],
     });
@@ -1322,6 +1323,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     return flagged;
   });
 
+  const prepareOperation = "GitVcsDriver.checkpoints.prepareCheckpoint";
   const scanIndexFlags = Effect.fn("GitVcsDriver.scanIndexFlags")(function* (
     cwd: string,
     scratch?: { args: readonly string[]; env: NodeJS.ProcessEnv },
@@ -1329,7 +1331,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     let flagged = false;
     let recordStart = true;
     yield* vcsProcess.run({
-      operation: "GitVcsDriver.checkpoints.resolveCleanHead",
+      operation: scratch ? prepareOperation : "GitVcsDriver.checkpoints.resolveCleanHead",
       command: "git",
       cwd,
       args: [...(scratch?.args ?? []), "ls-files", "-v", "-z"],
@@ -1371,9 +1373,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   ];
 
   // One read for sparse checkout and the config deciding the blobs of unchanged files.
-  const readCaptureConfig = (cwd: string) =>
+  const readCaptureConfig = (cwd: string, operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION) =>
     execute({
-      operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
+      operation,
       cwd,
       args: [
         "config",
@@ -1408,16 +1410,19 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         bytes: Uint8Array;
       }
     | undefined;
-  const prepareCheckpoint = Effect.fn("GitVcsDriver.checkpoints.prepareCheckpoint")(
+  const prepareCheckpoint = Effect.fn(prepareOperation)(
     function* (cwd: string) {
-      const { head, indexPath, gitCommonDir, prefix } = yield* resolveCaptureRepository(cwd);
+      const { head, indexPath, gitCommonDir, prefix } = yield* resolveCaptureRepository(
+        cwd,
+        prepareOperation,
+      );
       if (!head || !indexPath || prefix !== "") return;
       const source = yield* fileSystem.open(indexPath, { flag: "r" });
       const { size, mtime } = yield* source.stat;
       if (size < 44n || size > maxPreparedBytes || Option.isNone(mtime)) return;
       const indexTime = Math.floor((mtime.value.getTime() - 1) / 1000);
       if (indexTime <= 0) return;
-      const config = yield* readCaptureConfig(cwd);
+      const config = yield* readCaptureConfig(cwd, prepareOperation);
       if (
         config.exitCode > 1 ||
         CheckpointCaptureIndex.lastConfigValue(config.stdout, "core.sparsecheckout") !== undefined
@@ -1442,7 +1447,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // Git 2.54 can run configured hooks independently of hooksPath. Only git config
       // honors GIT_CONFIG, so clear it to see the same settings as read-tree.
       const hooks = yield* execute({
-        operation: "GitVcsDriver.checkpoints.prepareCheckpoint",
+        operation: prepareOperation,
         cwd,
         args: ["config", "--name-only", "--get-regexp", "^hook\\."],
         env: { GIT_CONFIG: undefined },
@@ -1463,7 +1468,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         GIT_ALLOW_PROTOCOL: "",
       };
       yield* execute({
-        operation: "GitVcsDriver.checkpoints.prepareCheckpoint",
+        operation: prepareOperation,
         cwd,
         args: [...args, "read-tree", "--reset", head],
         env,
@@ -1476,7 +1481,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     (effect) =>
       effect.pipe(
         Effect.scoped,
-        Effect.provideService(BackgroundGitWork, true),
         Effect.timeout("3 seconds"),
         preparationPermit.withPermitsIfAvailable(1),
         Effect.ignore,

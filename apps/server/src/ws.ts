@@ -2253,7 +2253,7 @@ export const layerServerConfigWsRpc = (options: {
   ServerConfigWsRpcGroup.toLayer(
     Effect.gen(function* () {
       const { currentSession, settingsClient, directFileAttachments } = options;
-      const prepareCheckpoint = yield* CheckpointStore.makePrepareProjectCheckpoint;
+      const checkpointStore = yield* CheckpointStore.CheckpointStore;
       const connectionScope = yield* Effect.scope;
       const keybindings = yield* Keybindings.Keybindings;
       const featureFlags = yield* FeatureFlags.FeatureFlags;
@@ -2527,7 +2527,10 @@ export const layerServerConfigWsRpc = (options: {
               !input.fresh &&
               currentSession.scopes.includes(AuthOrchestrationOperateScope)
             ) {
-              yield* Effect.forkIn(prepareCheckpoint(input.cwd), connectionScope);
+              yield* Effect.forkIn(
+                checkpointStore.prepareProjectCheckpoint(input.cwd),
+                connectionScope,
+              );
             }
             // Await refresh; RPC scope closure would interrupt a fork before the hub answered.
             if (input.instanceId === undefined) {

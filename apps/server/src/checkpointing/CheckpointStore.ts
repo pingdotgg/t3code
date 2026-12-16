@@ -12,6 +12,7 @@ import type {
   VcsCheckpointRange,
 } from "../vcs/VcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 
 export type CaptureCheckpointInput = VcsCaptureCheckpointInput;
 
@@ -72,6 +73,10 @@ export class CheckpointStore extends Context.Service<
   {
     readonly isGitRepository: (cwd: string) => Effect.Effect<boolean, CheckpointStoreError>;
 
+    readonly prepareProjectCheckpoint: (
+      cwd: string,
+    ) => Effect.Effect<void, never, ProjectStore.ProjectStoreV2>;
+
     /** The range from `previousCheckpointRef`, or null when there is none to compare with. */
     readonly captureCheckpoint: (
       input: CaptureCheckpointInput,
@@ -115,25 +120,23 @@ export class CheckpointStore extends Context.Service<
   }
 >()("t3/checkpointing/CheckpointStore") {}
 
-export const makePrepareProjectCheckpoint = Effect.gen(function* () {
-  const projects = yield* ProjectStore.ProjectStoreV2;
+/** @public */
+export const make = Effect.gen(function* () {
   const vcsRegistry = yield* VcsDriverRegistry.VcsDriverRegistry;
-  return Effect.fn("CheckpointStore.prepareProjectCheckpoint")(
+
+  const prepareProjectCheckpoint = Effect.fn("CheckpointStore.prepareProjectCheckpoint")(
     function* (cwd: string) {
       // Hydrating a project can discover folders and persist changes for an unsent draft.
+      const projects = yield* ProjectStore.ProjectStoreV2;
       const project = yield* projects.findActiveByWorkspaceRoot(cwd);
       if (Option.isNone(project)) return;
       const root = project.value.workspaceRoot;
       const handle = yield* vcsRegistry.detect({ cwd: root });
       yield* handle?.driver.checkpoints.prepareCheckpoint?.(root) ?? Effect.void;
     },
-    (effect) => Effect.ignore(effect),
+    (effect) =>
+      effect.pipe(Effect.provideService(VcsProcess.BackgroundGitWork, true), Effect.ignore),
   );
-});
-
-/** @public */
-export const make = Effect.gen(function* () {
-  const vcsRegistry = yield* VcsDriverRegistry.VcsDriverRegistry;
 
   const resolveCheckpoints = Effect.fn("CheckpointStore.resolveCheckpoints")(function* (
     cwd: string,
@@ -222,6 +225,7 @@ export const make = Effect.gen(function* () {
 
   return CheckpointStore.of({
     isGitRepository,
+    prepareProjectCheckpoint,
     captureCheckpoint,
     resolveCleanHead,
     captureHeadCheckpoint,

@@ -1705,18 +1705,21 @@ const captureRecordingGitCommands = Effect.fn("test.captureRecordingGitCommands"
 ) {
   const liveProcess = yield* VcsProcess.VcsProcess;
   const commands: Array<string | undefined> = [];
+  const operations = new Set<string>();
   const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
     Effect.provideService(VcsProcess.VcsProcess, {
       run: (input) => {
         let index = 0;
         while (input.args[index] === "-C" || input.args[index] === "-c") index += 2;
         commands.push(input.args[index]);
+        operations.add(input.operation);
         return liveProcess.run(input);
       },
     }),
   );
   if (preparation === "prepared" || preparation === "configured hook") {
     yield* driver.checkpoints.prepareCheckpoint!(cwd);
+    assert.deepStrictEqual([...operations], ["GitVcsDriver.checkpoints.prepareCheckpoint"]);
     assert.strictEqual(commands.includes("read-tree"), preparation === "prepared");
     commands.length = 0;
   }
