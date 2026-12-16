@@ -9,6 +9,7 @@ const testState = vi.hoisted(() => {
     newWorktreesStartFromOrigin: false,
     defaultModelSelection: null,
     defaultRuntimeMode: "full-access" as RuntimeMode,
+    fallbackModelSelections: [],
   };
   // What the client knows when a new chat starts: its projects and the user environments. A
   // cloud box is never a user environment.
@@ -78,6 +79,7 @@ const testState = vi.hoisted(() => {
         newWorktreesStartFromOrigin: workspaceDefaults.startFromOrigin,
         defaultModelSelection: null,
         defaultRuntimeMode: "full-access",
+        fallbackModelSelections: [],
       };
       router.state.location.href = "/";
       router.navigate.mockClear();
@@ -116,7 +118,7 @@ vi.mock("@t3tools/client-runtime/environment", () => ({
 vi.mock("@t3tools/contracts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/contracts")>()),
   DEFAULT_RUNTIME_MODE: "default",
-  DEFAULT_SERVER_SETTINGS: {},
+  DEFAULT_SERVER_SETTINGS: { fallbackModelSelections: [] },
 }));
 vi.mock("@t3tools/shared/projectSettings", () => ({
   // Environment settings pass through; the tests set project fields on the

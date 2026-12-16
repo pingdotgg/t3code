@@ -2,7 +2,10 @@ import { ActiveNewTaskContext } from "../../state/active-new-task";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { mSource, msg, useMessages } from "gt-react-native";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import {
+  resolveFallbackModelSelections,
+  resolveNewThreadModelSelection,
+} from "@t3tools/shared/usageLimits";
 import { normalizeSelectionOptions, trimMessageText } from "@t3tools/shared/model";
 import { subscribeAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
@@ -514,7 +517,7 @@ export function NewTaskFlowProvider(
     defaultSelection: selectedDefaultModel,
     explicitSelection:
       draftModelSelection ?? (projectDefaultModelSelection ? null : stickyModelSelection),
-    fallbackSelection: selectedEnvironmentServerConfig?.settings.fallbackModelSelection ?? null,
+    fallbackSelections: resolveFallbackModelSelections(selectedEnvironmentServerConfig?.settings),
     providers: selectedEnvironmentServerConfig?.providers ?? [],
     ...(selectedEnvironmentServerConfig
       ? { settings: selectedEnvironmentServerConfig.settings }

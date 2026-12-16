@@ -11,6 +11,7 @@ const baseState: ThreadActionMenuState = {
   isPinned: false,
   isSettled: false,
   autoSettleEnabled: true,
+  modelFallbackAllowed: true,
   isSnoozed: false,
   canSnoozeNow: true,
   isRegeneratingTitle: false,

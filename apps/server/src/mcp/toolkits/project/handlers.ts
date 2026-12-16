@@ -52,7 +52,10 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import {
+  resolveFallbackModelSelections,
+  resolveNewThreadModelSelection,
+} from "@t3tools/shared/usageLimits";
 import {
   resolveProjectFileBackedSetting,
   resolveProjectSettings,
@@ -627,7 +630,7 @@ const launchesThread = viaFleet(
           (projectDefaults
             ? resolveNewThreadModelSelection({
                 defaultSelection: projectDefaults.defaultModelSelection,
-                fallbackSelection: projectDefaults.fallbackModelSelection,
+                fallbackSelections: resolveFallbackModelSelections(projectDefaults),
                 providers: yield* ProviderRegistry.ProviderRegistry.pipe(
                   Effect.flatMap((registry) => registry.getProviders),
                 ),

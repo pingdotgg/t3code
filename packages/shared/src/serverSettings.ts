@@ -31,7 +31,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { deepMerge } from "./Struct.ts";
 import { fromLenientJson } from "./schemaJson.ts";
-import { createModelSelection, readCustomModelEntries } from "./model.ts";
+import { createModelSelection, modelSelectionsEqual, readCustomModelEntries } from "./model.ts";
 import {
   getBackgroundActivityBaseProfile,
   normalizeBackgroundActivitySettings,
@@ -421,6 +421,24 @@ export function setProjectMcpServer(
   };
 }
 
+/** Keeps the ordered list and its legacy single-entry mirror in step, whichever a client sent. */
+function fallbackModelSelectionsPatch(
+  patch: ServerSettingsPatch,
+): Pick<ServerSettings, "fallbackModelSelection" | "fallbackModelSelections"> | undefined {
+  if (patch.fallbackModelSelections !== undefined) {
+    const deduped = patch.fallbackModelSelections.filter(
+      (selection, index, all) =>
+        all.findIndex((other) => modelSelectionsEqual(other, selection)) === index,
+    );
+    return { fallbackModelSelections: deduped, fallbackModelSelection: deduped[0] ?? null };
+  }
+  if (patch.fallbackModelSelection === undefined) return undefined;
+  return {
+    fallbackModelSelection: patch.fallbackModelSelection,
+    fallbackModelSelections: patch.fallbackModelSelection ? [patch.fallbackModelSelection] : [],
+  };
+}
+
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
@@ -673,9 +691,7 @@ export function applyServerSettingsPatch(
     ...(patch.defaultModelSelection !== undefined
       ? { defaultModelSelection: patch.defaultModelSelection }
       : {}),
-    ...(patch.fallbackModelSelection !== undefined
-      ? { fallbackModelSelection: patch.fallbackModelSelection }
-      : {}),
+    ...fallbackModelSelectionsPatch(patch),
     ...(patch.speechPostProcessingModelSelection !== undefined
       ? { speechPostProcessingModelSelection: patch.speechPostProcessingModelSelection }
       : {}),

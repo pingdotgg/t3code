@@ -63,7 +63,10 @@ import { readUnloadedThreadCount } from "../state/olderSettledShelf";
 import { placeNewChat } from "../cloud/newChatPlacement";
 import { draftSessionHasInvestedWork } from "../cloud/draftInvestedWork";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import {
+  resolveFallbackModelSelections,
+  resolveNewThreadModelSelection,
+} from "@t3tools/shared/usageLimits";
 
 export const LAST_USED_PROJECT_STORAGE_KEY = "t3code:last-used-project:v1";
 export const lastUsedProjectKeySchema = Schema.NullOr(Schema.String);
@@ -198,7 +201,7 @@ export function createNewThreadHandler(router: AnyRouter) {
               targetServerSettings,
               projectRef.projectId,
             )),
-      fallbackSelection: targetServerSettings.fallbackModelSelection ?? null,
+      fallbackSelections: resolveFallbackModelSelections(targetServerSettings),
       providers: environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [],
       settings: targetServerSettings,
       projectId: projectRef.projectId,

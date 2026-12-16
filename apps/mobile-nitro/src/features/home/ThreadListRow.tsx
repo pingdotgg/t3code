@@ -1357,6 +1357,12 @@ function ThreadListRowView(props: ThreadRowData) {
       case "auto-settle:disabled":
         void Actions.setThreadAutoSettle(thread, false);
         return;
+      case "model-fallback:allowed":
+        void Actions.setThreadModelFallback(thread, true);
+        return;
+      case "model-fallback:pinned":
+        void Actions.setThreadModelFallback(thread, false);
+        return;
       case "move-up":
         void Actions.moveThread(thread, "up");
         return;
@@ -2045,6 +2051,27 @@ function threadRowMenu(input: {
         },
       ]
     : [];
+  const modelFallback: RowMenuAction[] = context.pinningSupported
+    ? [
+        {
+          id: "model-fallback",
+          title: m(msg("When usage runs out")),
+          image: "gauge.with.needle",
+          subactions: [
+            {
+              id: "model-fallback:allowed",
+              title: m(msg("Allow fallback models")),
+              on: thread.modelFallbackDisabled !== true,
+            },
+            {
+              id: "model-fallback:pinned",
+              title: m(msg("Keep on current model")),
+              on: thread.modelFallbackDisabled === true,
+            },
+          ],
+        },
+      ]
+    : [];
   const secondaryMeta: RowMenuAction[] = [
     ...(thread.latestRun?.completedAt != null && threadRuntimeCanArchive(thread.runtime)
       ? [{ id: "mark-unread", title: m(msg("Mark unread")), image: "envelope.badge" }]
@@ -2155,7 +2182,7 @@ function threadRowMenu(input: {
     handOff,
     destructive: [DELETE],
   };
-  const trailingWithArchive = [...copy, ...autoSettle, ARCHIVE];
+  const trailingWithArchive = [...copy, ...autoSettle, ...modelFallback, ARCHIVE];
   const layout = (parts: Parameters<typeof layoutThreadListRowMenuActions<RowMenuAction>>[0]) =>
     layoutThreadListRowMenuActions<RowMenuAction>(parts, m).map(toMenuEntry);
   if (input.snoozed) {

@@ -21,6 +21,7 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
+import { providerSupportsModel, ROUTED_ACCOUNT_DRIVERS } from "./usageLimitsRouting.ts";
 
 export * from "./usageLimitsRouting.ts";
 
@@ -83,7 +84,9 @@ export function exhaustedUsageWindow(
 export function resolveNewThreadModelSelection(input: {
   readonly defaultSelection: ModelSelection | null;
   readonly explicitSelection?: ModelSelection | null;
-  readonly fallbackSelection: ModelSelection | null;
+  /** The legacy single fallback; `fallbackSelections` wins when given. */
+  readonly fallbackSelection?: ModelSelection | null;
+  readonly fallbackSelections?: readonly ModelSelection[];
   readonly providers: readonly ServerProvider[];
   readonly now: number;
   readonly settings?: ServerSettings;
@@ -91,32 +94,66 @@ export function resolveNewThreadModelSelection(input: {
 }) {
   const selection = input.explicitSelection ?? input.defaultSelection;
   const unchanged = { selection, fallback: null };
-  if (input.explicitSelection || !selection || !input.fallbackSelection) return unchanged;
-  const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
-  const window = exhaustedUsageWindow(provider, input.now, selection.model);
-  const fallback = input.providers.find(
-    (entry) => entry.instanceId === input.fallbackSelection?.instanceId,
-  );
-  if (
-    !provider ||
-    !window ||
-    !fallback?.enabled ||
-    !fallback.installed ||
-    fallback.auth.status === "unauthenticated" ||
-    !isProviderAvailable(fallback) ||
-    exhaustedUsageWindow(fallback, input.now, input.fallbackSelection.model) ||
-    (input.settings &&
-      !resolveProjectProviderInstanceEnabled(
+  const fallbacks =
+    input.fallbackSelections ?? (input.fallbackSelection ? [input.fallbackSelection] : []);
+  if (input.explicitSelection || !selection || fallbacks.length === 0) return unchanged;
+  const own = input.providers.find((entry) => entry.instanceId === selection.instanceId);
+  if (!own) return unchanged;
+  // With routing on, the server moves a chat to any account of the driver that still has room.
+  const accountsFor = (candidate: ModelSelection) => {
+    const target = input.providers.find((entry) => entry.instanceId === candidate.instanceId);
+    if (!target) return [];
+    const routed =
+      input.settings?.autoPickProviderAccounts === true &&
+      ROUTED_ACCOUNT_DRIVERS.has(target.driver);
+    return routed ? input.providers.filter((entry) => entry.driver === target.driver) : [target];
+  };
+  const isUsableAccount = (account: ServerProvider, model: string) =>
+    account.enabled &&
+    account.installed &&
+    account.auth.status !== "unauthenticated" &&
+    isProviderAvailable(account) &&
+    providerSupportsModel(account, model) &&
+    (!input.settings ||
+      resolveProjectProviderInstanceEnabled(
         input.settings,
         input.projectId ?? null,
-        fallback.instanceId,
-      ))
-  )
-    return unchanged;
-  return {
-    selection: input.fallbackSelection,
-    fallback: { provider, resetsAt: window.resetsAt ?? null },
-  };
+        account.instanceId,
+      ));
+  const hasRoom = (candidate: ModelSelection) =>
+    accountsFor(candidate).some(
+      (account) =>
+        isUsableAccount(account, candidate.model) &&
+        !exhaustedUsageWindow(account, input.now, candidate.model),
+    );
+  if (hasRoom(selection)) return unchanged;
+  const ownWindow = exhaustedUsageWindow(own, input.now, selection.model);
+  const routedExhausted = accountsFor(selection)
+    .filter((account) => isUsableAccount(account, selection.model))
+    .flatMap((account) => {
+      const limit = exhaustedUsageWindow(account, input.now, selection.model);
+      return limit ? [{ provider: account, window: limit }] : [];
+    });
+  const exhausted =
+    routedExhausted.length > 0
+      ? routedExhausted.reduce((earliest, entry) => {
+          const left = earliest.window.resetsAt ? Date.parse(earliest.window.resetsAt) : Infinity;
+          const right = entry.window.resetsAt ? Date.parse(entry.window.resetsAt) : Infinity;
+          return Number.isFinite(right) && (!Number.isFinite(left) || right < left)
+            ? entry
+            : earliest;
+        })
+      : ownWindow
+        ? { provider: own, window: ownWindow }
+        : undefined;
+  if (!exhausted) return unchanged;
+  const next = fallbacks.find(hasRoom);
+  return next
+    ? {
+        selection: next,
+        fallback: { provider: exhausted.provider, resetsAt: exhausted.window.resetsAt ?? null },
+      }
+    : unchanged;
 }
 
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";

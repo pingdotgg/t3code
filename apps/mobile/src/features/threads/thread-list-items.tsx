@@ -1554,6 +1554,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
+  const updateThreadMetadata = useAtomCommand(threadEnvironment.updateMetadata, {
+    reportFailure: false,
+  });
   const handleAcknowledgeWoke = useCallback(() => {
     if (selectionMode) {
       onToggleMultiSelect?.(thread);
@@ -1743,6 +1746,31 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         : [],
     [gt, props.autoSettleOptOutSupported, thread.autoSettleDisabledAt],
   );
+  const modelFallbackMenuItems = useMemo<MenuAction[]>(
+    () =>
+      props.pinningSupported
+        ? [
+            {
+              id: "model-fallback",
+              title: gt`When usage runs out`,
+              image: "gauge.with.needle",
+              subactions: [
+                {
+                  id: "model-fallback:allowed",
+                  title: gt`Allow fallback models`,
+                  state: thread.modelFallbackDisabled === true ? "off" : "on",
+                },
+                {
+                  id: "model-fallback:pinned",
+                  title: gt`Keep on current model`,
+                  state: thread.modelFallbackDisabled === true ? "on" : "off",
+                },
+              ],
+            } satisfies MenuAction,
+          ]
+        : [],
+    [gt, props.pinningSupported, thread.modelFallbackDisabled],
+  );
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
   const groupMenuItems = useMemo<MenuAction[]>(() => {
     if (props.canGroupThreads !== true) return [];
@@ -1891,7 +1919,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       secondary: groupsUnderMore ? [...secondaryMetaItems, ...groupMenuItems] : secondaryMetaItems,
       handOff: handOffActions,
     };
-    const trailingWithArchive = [...copyActions, ...autoSettleMenuItems, archiveAction];
+    const trailingWithArchive = [
+      ...copyActions,
+      ...autoSettleMenuItems,
+      ...modelFallbackMenuItems,
+      archiveAction,
+    ];
     if (snoozedRow) {
       return layoutThreadListRowMenuActions(
         {
@@ -1959,6 +1992,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     );
   }, [
     autoSettleMenuItems,
+    modelFallbackMenuItems,
     canShareWithGuest,
     canContinueElsewhere,
     canMoveWorkspace,
@@ -2000,6 +2034,22 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "unpin") handleUnpin();
       if (nativeEvent.event === "auto-settle:enabled") handleSetAutoSettle(true);
       if (nativeEvent.event === "auto-settle:disabled") handleSetAutoSettle(false);
+      if (nativeEvent.event.startsWith("model-fallback:")) {
+        void updateThreadMetadata({
+          environmentId: thread.environmentId,
+          input: {
+            threadId: thread.id,
+            modelFallbackDisabled: nativeEvent.event === "model-fallback:pinned",
+          },
+        }).then((result) => {
+          if (result._tag === "Failure") {
+            Dialog.alert(
+              gt`Could not update fallback models`,
+              gt`The thread could not be updated.`,
+            );
+          }
+        });
+      }
       if (nativeEvent.event === "arrange") appAtomRegistry.set(threadArrangementOpenAtom, true);
       if (nativeEvent.event === "move-up") handleMoveUp();
       if (nativeEvent.event === "move-down") handleMoveDown();
@@ -2090,6 +2140,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       handleUnsettle,
       handleUnsnooze,
       markThreadUnread,
+      updateThreadMetadata,
       setCustomSnoozeOpen,
       snoozePresets,
       props.snoozePresets,

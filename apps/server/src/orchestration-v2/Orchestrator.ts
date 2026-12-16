@@ -4836,6 +4836,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.titleRenamed === true ? { titleRenamed: true } : {}),
       providerInstanceId: command.modelSelection.instanceId,
       modelSelection: command.modelSelection,
+      ...(command.modelFallbackDisabled === true ? { modelFallbackDisabled: true } : {}),
       runtimeMode: command.runtimeMode,
       interactionMode: command.interactionMode,
       branch: command.branch,
@@ -6142,6 +6143,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : {}),
             ...(command.branch === undefined ? {} : { branch: command.branch }),
             ...(command.worktreePath === undefined ? {} : { worktreePath: command.worktreePath }),
+            ...(command.modelFallbackDisabled === undefined
+              ? {}
+              : { modelFallbackDisabled: command.modelFallbackDisabled }),
             ...(command.brief === undefined
               ? {}
               : {
@@ -8545,10 +8549,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const failure = latestRootProviderFailure(run, projection.turnItems);
       const recovery = projection.thread.limitRecovery;
       const now = yield* DateTime.now;
-      // Another account need not wait for the spent one's reset.
+      // Another account or model need not wait for the spent one's reset.
       const movesAccount =
         command.modelSelection !== undefined &&
-        command.modelSelection.instanceId !== projection.thread.providerInstanceId;
+        !modelSelectionsEqual(command.modelSelection, projection.thread.modelSelection);
       if (
         run?.id !== command.usageLimitContinuationOfRunId ||
         failure?.class !== "usage_limit" ||
@@ -11442,6 +11446,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runtimeMode: command.runtimeMode,
         interactionMode: command.interactionMode,
         ...(command.workspaceStrategy === undefined ? {} : { branch: null, worktreePath: null }),
+        ...(command.modelFallbackDisabled === true ? { modelFallbackDisabled: true } : {}),
       };
       const task: OrchestrationV2Subagent = {
         id: taskNodeId,

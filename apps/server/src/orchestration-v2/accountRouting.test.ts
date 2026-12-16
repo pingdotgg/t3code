@@ -505,6 +505,126 @@ describe("routeSelection with a fallback", () => {
   });
 });
 
+describe("routeSelection with configured fallback models", () => {
+  const instance = (instanceId: string, driver: string, usedPercent: number | null) =>
+    provider(instanceId, usedPercent, { driver: ProviderDriverKind.make(driver), models: [] });
+  const gpt = selection("codex", "gpt-6.1-sol");
+  const gemini = selection("antigravity", "gemini-4-neon");
+  const deepseek = selection("opencode", "deepseek/v4");
+  const fallbackSettings = (input: Record<string, unknown> = {}) =>
+    settings({
+      providerInstances: {
+        claudeAgent: { driver: "claudeAgent" },
+        claude_work: { driver: "claudeAgent" },
+        codex: { driver: "codex" },
+        antigravity: { driver: "antigravity", enabled: true },
+        opencode: { driver: "opencode", enabled: true },
+      },
+      fallbackModelSelections: [gpt, gemini, deepseek],
+      ...input,
+    });
+  const spentClaude = [provider("claudeAgent", 100), provider("claude_work", 100)];
+  const routeWith = (
+    providers: ReadonlyArray<ServerProvider>,
+    input: {
+      readonly settings?: ServerSettings;
+      readonly allowConfiguredFallbacks?: boolean;
+      readonly excludeModelFamilies?: ReadonlySet<string>;
+      readonly selected?: ReturnType<typeof selection>;
+    } = {},
+  ) =>
+    routeSelection({
+      projectId,
+      selection: input.selected ?? selection("claudeAgent"),
+      current: (input.selected ?? selection("claudeAgent")).instanceId,
+      allowConfiguredFallbacks: input.allowConfiguredFallbacks ?? true,
+      ...(input.excludeModelFamilies === undefined
+        ? {}
+        : { excludeModelFamilies: input.excludeModelFamilies }),
+      settings: input.settings ?? fallbackSettings(),
+      providers,
+      now,
+    });
+
+  it("moves a chat whose driver is spent to the first fallback in order with room", () => {
+    const usable = [instance("codex", "codex", 10), instance("antigravity", "antigravity", 10)];
+    expect(routeWith([...spentClaude, ...usable])).toEqual(gpt);
+    expect(
+      routeWith(
+        [
+          ...spentClaude,
+          instance("codex", "codex", 10),
+          instance("antigravity", "antigravity", 10),
+          instance("opencode", "opencode", 10),
+        ].map((entry) =>
+          entry.instanceId === "codex"
+            ? { ...entry, enabled: false }
+            : entry.instanceId === "antigravity"
+              ? { ...entry, auth: { status: "unauthenticated" as const } }
+              : entry,
+        ),
+      ),
+    ).toEqual(deepseek);
+    expect(
+      routeWith([
+        ...spentClaude,
+        instance("codex", "codex", 100),
+        instance("antigravity", "antigravity", 10),
+      ]),
+    ).toEqual(gemini);
+  });
+
+  it("stays on a driver while another of its accounts has room", () => {
+    expect(
+      routeWith([
+        provider("claudeAgent", 100),
+        provider("claude_work", 10),
+        instance("codex", "codex", 10),
+      ]).instanceId,
+    ).toBe("claude_work");
+  });
+
+  it("falls back even when this host does not pick accounts", () => {
+    const providers = [...spentClaude, instance("codex", "codex", 10)];
+    expect(
+      routeWith(providers, { settings: fallbackSettings({ autoPickProviderAccounts: false }) }),
+    ).toEqual(gpt);
+  });
+
+  it("keeps a pinned chat on its driver, still rotating its accounts", () => {
+    const usable = instance("codex", "codex", 10);
+    expect(
+      routeWith([...spentClaude, usable], { allowConfiguredFallbacks: false }).instanceId,
+    ).toBe("claudeAgent");
+    expect(
+      routeWith([provider("claudeAgent", 100), provider("claude_work", 10), usable], {
+        allowConfiguredFallbacks: false,
+      }).instanceId,
+    ).toBe("claude_work");
+  });
+
+  it("never falls back onto the model family a review checks", () => {
+    const claudeFallback = fallbackSettings({
+      fallbackModelSelections: [selection("claude_work"), gemini],
+    });
+    const reviewer = (antigravityUsed: number) =>
+      routeWith(
+        [
+          instance("codex", "codex", 100),
+          provider("claude_work", 10),
+          instance("antigravity", "antigravity", antigravityUsed),
+        ],
+        {
+          selected: gpt,
+          settings: claudeFallback,
+          excludeModelFamilies: new Set(["claude"]),
+        },
+      );
+    expect(reviewer(10)).toEqual(gemini);
+    expect(reviewer(100).instanceId).toBe("codex");
+  });
+});
+
 describe("staleSelectionDriver", () => {
   const opencode = (checkedAt: string, overrides: Partial<ServerProvider> = {}) =>
     provider("opencode", 10, {

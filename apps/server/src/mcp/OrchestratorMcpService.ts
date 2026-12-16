@@ -78,6 +78,7 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
+import { modelFamilyOf } from "@t3tools/shared/usageLimits";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -3699,6 +3700,15 @@ const make = Effect.gen(function* () {
         }
       }
       const parentNodeId = parentRun.rootNodeId;
+      const familyOf = (selection: ModelSelection) =>
+        modelFamilyOf(
+          providers.find((provider) => provider.instanceId === selection.instanceId)?.driver,
+          selection.model,
+        );
+      const parentFamily = familyOf(parent.thread.modelSelection);
+      // A review on another family stays there: routing never falls back onto the family it checks.
+      const crossFamilyReview =
+        input.role === "review" && familyOf(target.modelSelection) !== parentFamily;
       // The command commits the child's preparing run, which only this call
       // prepares, so a caller that goes away must not stop it in between.
       return yield* Effect.uninterruptibleMask((restore) =>
@@ -3718,6 +3728,9 @@ const make = Effect.gen(function* () {
               task: taskPrompt(input),
               ...(title === undefined ? {} : { title }),
               modelSelection: target.modelSelection,
+              ...(crossFamilyReview
+                ? { excludeFallbackFamily: parentFamily, modelFallbackDisabled: true }
+                : {}),
               runtimeMode,
               interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),

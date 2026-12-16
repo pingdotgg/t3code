@@ -19,6 +19,7 @@ const testState = vi.hoisted(() => {
     newWorktreesStartFromOrigin: false,
     defaultModelSelection: null,
     defaultRuntimeMode: "full-access" as RuntimeMode,
+    fallbackModelSelections: [],
   };
   let storedDraft: {
     readonly draftId: string;
@@ -130,6 +131,7 @@ const testState = vi.hoisted(() => {
         newWorktreesStartFromOrigin: workspaceDefaults.startFromOrigin,
         defaultModelSelection: null,
         defaultRuntimeMode: "full-access",
+        fallbackModelSelections: [],
       };
       router.state.location.href = "/";
       router.navigate.mockClear();

@@ -18,6 +18,9 @@ export type ThreadActionMenuId =
   | "auto-settle"
   | "auto-settle:enabled"
   | "auto-settle:disabled"
+  | "model-fallback"
+  | "model-fallback:allowed"
+  | "model-fallback:pinned"
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
@@ -122,6 +125,8 @@ export interface ThreadActionMenuState {
   readonly isPinned: boolean;
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
+  /** Whether the thread may move to a fallback model when its provider runs out of usage. */
+  readonly modelFallbackAllowed: boolean;
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
   readonly hasProvisionedCloudMachine?: boolean;
@@ -155,7 +160,7 @@ export interface ThreadActionMenuState {
  */
 export type SidebarThreadMenuState = Omit<
   ThreadActionMenuState,
-  "canFind" | "autoSettleEnabled" | "groups" | "supports"
+  "canFind" | "autoSettleEnabled" | "modelFallbackAllowed" | "groups" | "supports"
 > & {
   readonly supports: Omit<ThreadActionMenuState["supports"], "autoSettleOptOut">;
   /** Delete asks first only while the confirm setting is on, so only then does it read Delete…. */
@@ -683,6 +688,27 @@ export function buildThreadActionMenuItems(
                 id: "auto-settle:disabled" as const,
                 label: resolve(msg({ context: "auto-settle never" })`Never`),
                 checked: !state.autoSettleEnabled,
+              },
+            ],
+          },
+        ]
+      : []),
+    ...(state.supports.pinning
+      ? [
+          {
+            id: "model-fallback" as const,
+            label: resolve(msg("When usage runs out")),
+            icon: "gauge",
+            children: [
+              {
+                id: "model-fallback:allowed" as const,
+                label: resolve(msg("Allow fallback models")),
+                checked: state.modelFallbackAllowed,
+              },
+              {
+                id: "model-fallback:pinned" as const,
+                label: resolve(msg("Keep on current model")),
+                checked: !state.modelFallbackAllowed,
               },
             ],
           },

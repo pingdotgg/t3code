@@ -8,7 +8,10 @@ import {
 } from "./chat/runtimeModeConfig";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import {
+  resolveFallbackModelSelections,
+  resolveNewThreadModelSelection,
+} from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
@@ -1033,7 +1036,7 @@ export default function ChatView(props: ChatViewProps) {
             settings,
             draftThread.projectId,
           ),
-        fallbackSelection: settings.fallbackModelSelection,
+        fallbackSelections: resolveFallbackModelSelections(settings),
         providers: providersByEnvironment.get(draftThread.environmentId) ?? [],
         settings,
         projectId: draftThread.projectId,
@@ -3185,6 +3188,20 @@ export default function ChatView(props: ChatViewProps) {
             });
             if (result._tag === "Failure") throw squashAtomCommandFailure(result);
           },
+          modelFallback:
+            activeThreadShell.modelFallbackDisabled === true ||
+            resolveFallbackModelSelections(settings).length > 0
+              ? {
+                  allowed: activeThreadShell.modelFallbackDisabled !== true,
+                  onChange: async (allowed) => {
+                    const result = await updateThreadMetadata({
+                      environmentId,
+                      input: { threadId: activeThreadShell.id, modelFallbackDisabled: !allowed },
+                    });
+                    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+                  },
+                }
+              : null,
         }
       : null,
     messages,

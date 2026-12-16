@@ -51,6 +51,7 @@ import {
 } from "@t3tools/contracts";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
@@ -1010,6 +1011,7 @@ const make = Effect.gen(function* () {
           const modelSelection = yield* routeAccount({
             projectId: command.projectId,
             selection: command.modelSelection,
+            allowConfiguredFallbacks: command.modelFallbackDisabled !== true,
           });
           return { ...command, modelSelection };
         }
@@ -1026,19 +1028,24 @@ const make = Effect.gen(function* () {
             projectId: thread.projectId,
             selection: command.modelSelection ?? thread.modelSelection,
             current: thread.modelSelection.instanceId,
+            allowConfiguredFallbacks: thread.modelFallbackDisabled !== true,
           });
           return command.modelSelection === undefined &&
-            modelSelection.instanceId === thread.modelSelection.instanceId
+            modelSelectionsEqual(modelSelection, thread.modelSelection)
             ? command
             : { ...command, modelSelection };
         }
         case "delegated_task.request": {
           if (yield* hasReceipt(command.commandId)) return command;
           const { thread } = yield* orchestrator.getThreadRecords(command.parentThreadId, []);
+          // A cross-family review never falls back onto the family it checks, parent included.
           const modelSelection = yield* routeAccount({
             projectId: thread.projectId,
             selection: command.modelSelection,
-            fallback: thread.modelSelection,
+            allowConfiguredFallbacks: true,
+            ...(command.excludeFallbackFamily === undefined
+              ? { fallback: thread.modelSelection }
+              : { excludeModelFamilies: new Set([command.excludeFallbackFamily]) }),
           });
           return { ...command, modelSelection };
         }
