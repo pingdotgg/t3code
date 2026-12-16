@@ -211,7 +211,6 @@ const CANCEL_POOL_SIZE = 64;
 const FLAG_SAFE_INTEGERS = 1;
 const FLAG_VALUES = 2;
 const FLAG_RAW = 4;
-const FLAG_ATOMIC = 8;
 const EMPTY_SAVEPOINTS: ReadonlyArray<string> = [];
 
 // Inline worker source also runs in bundles and single-executable builds without module files.
@@ -307,7 +306,7 @@ parentPort.on("message", (request) => {
   try {
     if (db === undefined) throw new Error("database connection is unavailable");
     operation = "execute";
-    if ((flags & ${FLAG_ATOMIC}) !== 0) {
+    if (request.atomic) {
       db.exec("BEGIN IMMEDIATE");
       atomic = true;
     }
@@ -873,12 +872,11 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             (undo ??= []).push({ sql: item.sql, slot: stmtId, evicted });
             batch[i] = { stmtId, sql: item.sql, params: item.params };
           }
-          const flags = (safeIntegers ? FLAG_SAFE_INTEGERS : 0) | (atomic ? FLAG_ATOMIC : 0);
+          const flags = safeIntegers ? FLAG_SAFE_INTEGERS : 0;
           const savepoints =
             pendingSavepoints.length === 0 ? EMPTY_SAVEPOINTS : pendingSavepoints.slice();
           try {
-            // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
-            worker.postMessage({ id, batch, flags, savepoints, cancelSlot: -1 });
+            worker.postMessage({ id, batch, atomic, flags, savepoints, cancelSlot: -1 }, undefined);
           } catch (error) {
             pending.delete(id);
             entry.settled = true;
