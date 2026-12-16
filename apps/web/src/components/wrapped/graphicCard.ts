@@ -96,6 +96,8 @@ function leftRounded(x: number, y: number, w: number, h: number, r: number): str
 
 /* Every tile keeps its content this far from its edges, so edges line up from tile to tile. */
 const PAD = 30;
+/* The gutter between tiles. */
+const TILE_GAP = 14;
 /* The least air between one line's descender and the next line's ink. */
 const CLEAR = 12;
 
@@ -540,7 +542,8 @@ function tileRhythm(k: Kit, R: Rect, model: WrappedStoryModel) {
     });
   });
   o.push({ k: "rect", x: bx, y: ruleY, w: bw, h: 3, r: 0, fill: ESPRESSO });
-  /* The first and last labels end flush with the rule; the rest sit under their bars. */
+  /* The end labels sit flush with the rule; the rest sit on their hour's start, which keeps the
+     five evenly spaced. */
   const label = (lx: number, s: string, anchor: "start" | "middle" | "end") =>
     o.push(
       text(lx, ruleY + axisDrop, s, axisS, 600, espresso(0.64), {
@@ -550,9 +553,9 @@ function tileRhythm(k: Kit, R: Rect, model: WrappedStoryModel) {
       }),
     );
   label(bx - inkBounds("12A", axisS, 600, true).left, "12A", "start");
-  label(bx + 6.5 * pitch, "6A", "middle");
-  label(bx + 12.5 * pitch, "12P", "middle");
-  label(bx + 18.5 * pitch, "6P", "middle");
+  label(bx + 6 * pitch, "6A", "middle");
+  label(bx + 12 * pitch, "12P", "middle");
+  label(bx + 18 * pitch, "6P", "middle");
   label(bx + bw + axisS * 0.06, "11P", "end");
 }
 
@@ -587,7 +590,8 @@ function tileTotals(k: Kit, R: Rect, model: WrappedStoryModel) {
   if (port) {
     const base = y + (h + capH) / 2;
     stat(x + pad, base, promptsStr, "prompts");
-    stat(x + w * 0.54, base, threadsStr, "threads");
+    /* The second figure starts on the left edge of the right-hand column of tiles above. */
+    stat(x + (w + TILE_GAP) / 2 + pad, base, threadsStr, "threads");
   } else {
     const rowGap = Math.round(ns * 1.06);
     const firstBase = y + (h - (capH + rowGap)) / 2 + capH;

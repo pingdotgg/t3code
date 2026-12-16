@@ -32,6 +32,7 @@ import {
   formatDateWithYear,
   formatHoursHero,
   formatMinuteLabel,
+  inkBounds,
   mixStops,
   timingCopyFor,
 } from "./horizonCard";
@@ -527,16 +528,20 @@ function OriginBeat({ model, vp }: BeatProps) {
           left: m,
           right: m,
           top: hy + rule + 38,
-          display: "flex",
+          /* Equal side columns keep the pill on the centre line whatever the two dates' widths. */
+          display: "grid",
+          gridTemplateColumns: "1fr auto 1fr",
           alignItems: "center",
           gap: portrait ? 8 : 14,
           ...d(820),
         }}
       >
-        <span className="hz-mono" style={footerMonoStyle}>
-          <b>{startLabel}</b>
+        <span style={{ display: "flex", alignItems: "center", gap: portrait ? 8 : 14 }}>
+          <span className="hz-mono" style={footerMonoStyle}>
+            <b>{startLabel}</b>
+          </span>
+          <span style={{ flex: 1, height: 2, background: "rgba(14,16,21,0.2)" }} />
         </span>
-        <span style={{ flex: 1, height: 2, background: "rgba(14,16,21,0.2)" }} />
         <span
           className="hg-pill"
           style={{
@@ -548,13 +553,23 @@ function OriginBeat({ model, vp }: BeatProps) {
             {spanLabel}
           </span>
         </span>
-        <span style={{ flex: 1, height: 2, background: "rgba(14,16,21,0.2)" }} />
-        <span className="hz-mono" style={footerMonoStyle}>
-          <b>{endLabel}</b>
+        <span style={{ display: "flex", alignItems: "center", gap: portrait ? 8 : 14 }}>
+          <span style={{ flex: 1, height: 2, background: "rgba(14,16,21,0.2)" }} />
+          <span className="hz-mono" style={footerMonoStyle}>
+            <b>{endLabel}</b>
+          </span>
         </span>
       </div>
     </>
   );
+}
+
+/* A bold figure's first glyph has its own side bearing ("1", "4" and "7" sit further in than "$").
+   This pulls the figure left by exactly that much, so its ink starts on the gutter like the line
+   under it. */
+function inkInset(text: string): CSSProperties {
+  const bearing = inkBounds(text.slice(0, 1), 100, 700, false).left / 100;
+  return { marginLeft: `${(-bearing).toFixed(3)}em` };
 }
 
 /* ───────────────────────── 03 · API Value ───────────────────────── */
@@ -579,11 +594,12 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage }: BeatProps) {
       <div className="hz-copy">
         <div
           className="hz-hero"
-          style={
-            fittedPortraitHero && fittedPortraitHero < hero
+          style={{
+            ...inkInset(val.heroText),
+            ...(fittedPortraitHero && fittedPortraitHero < hero
               ? { fontSize: fittedPortraitHero }
-              : undefined
-          }
+              : {}),
+          }}
         >
           <Mask ms={140}>
             {!val.effectiveHideMoney ? (
@@ -831,7 +847,7 @@ function FleetBeat({ model, vp, onHold }: BeatProps) {
       <div className="hz-copy">
         {portrait ? (
           <>
-            <div className="hz-hero">
+            <div className="hz-hero" style={inkInset(String(peakAgents))}>
               <Mask ms={140}>
                 <Count to={peakAgents} ms={200} dur={800} />
               </Mask>
@@ -842,7 +858,7 @@ function FleetBeat({ model, vp, onHold }: BeatProps) {
           </>
         ) : (
           <Mask ms={140}>
-            <span className="hz-hero">
+            <span className="hz-hero" style={inkInset(String(peakAgents))}>
               <Count to={peakAgents} ms={200} dur={800} />
             </span>
             <span
@@ -1040,7 +1056,7 @@ function TimeBeat({ model, vp }: BeatProps) {
   return (
     <>
       <div className="hz-copy">
-        <div className="hz-hero">
+        <div className="hz-hero" style={inkInset(String(heroInfo.count))}>
           <Mask ms={140}>
             <Count to={heroInfo.count} ms={200} />
             {heroInfo.unit}
@@ -1127,6 +1143,7 @@ function TimeBeat({ model, vp }: BeatProps) {
               fontWeight: 700,
               letterSpacing: "-0.05em",
               lineHeight: 1,
+              ...inkInset(soloInfo.durationStr),
               ...d(760),
             }}
           >
@@ -1152,6 +1169,7 @@ function TimeBeat({ model, vp }: BeatProps) {
               letterSpacing: "-0.05em",
               lineHeight: 1,
               color: CORAL,
+              ...inkInset(String(stops)),
               ...d(860),
             }}
           >
@@ -1458,7 +1476,9 @@ function RhythmBeat({ model, vp, onHold }: BeatProps) {
           key={hr}
           className="hz-abs hz-mono hz-in"
           style={{
-            left: hr === 0 ? m : hr === 23 ? w - m : xAt(hr),
+            /* The end labels sit on the gutters; the rest sit on their hour's start, which keeps the
+               five evenly spaced. */
+            left: hr === 0 ? m : hr === 23 ? w - m : (hr / 24) * w,
             top: hy + below + rows * rowPitch + 12,
             transform: hr === 0 ? "none" : hr === 23 ? "translateX(-100%)" : "translateX(-50%)",
             ...d(900),
@@ -1573,6 +1593,7 @@ function ModelsBeat({ model, vp, onOpenUsage }: BeatProps) {
                 lineHeight: 0.94,
                 whiteSpace: "nowrap",
                 color: "#0E1015",
+                ...(portrait ? inkInset(String(topModel.pct)) : {}),
               }}
             >
               <Mask ms={220}>
@@ -1620,6 +1641,7 @@ function ModelsBeat({ model, vp, onOpenUsage }: BeatProps) {
                   letterSpacing: "-0.05em",
                   lineHeight: 1,
                   color: "#0E1015",
+                  ...inkInset(String(entry.pct)),
                 }}
               >
                 <Count to={entry.pct} ms={420 + idx * 75} dur={700} />%
@@ -1825,7 +1847,10 @@ function LeverageBeat({ model, vp }: BeatProps) {
   return (
     <>
       <div className="hz-copy" style={portrait ? undefined : { maxWidth: Math.round(iw * 0.62) }}>
-        <div className="hz-hero" style={{ fontSize: heroSize }}>
+        <div
+          className="hz-hero"
+          style={{ fontSize: heroSize, ...inkInset(isCompact ? heroStr : String(heroValue)) }}
+        >
           <Mask ms={140}>{isCompact ? heroStr : <Count to={heroValue} ms={200} dur={1400} />}</Mask>
         </div>
         <p className="hz-statement hz-gap hz-fade" style={d(320)}>
