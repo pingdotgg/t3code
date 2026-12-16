@@ -1,4 +1,10 @@
-import type { ScopedProjectRef } from "@t3tools/contracts";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import type {
+  EnvironmentId,
+  ModelSelection,
+  ProjectId,
+  ScopedProjectRef,
+} from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 
@@ -8,16 +14,20 @@ import { readProject } from "../state/entities";
 import { readEnvironment, readEnvironmentProviders } from "../state/environments";
 import { hasExplicitComposerModelSelection } from "./chatThreadActions";
 
-/** Gives a draft that moved project or machine the model a new thread there would start with. */
-export function seedDraftModelSelection(draftId: DraftId, projectRef: ScopedProjectRef): void {
-  const store = useComposerDraftStore.getState();
-  if (hasExplicitComposerModelSelection(store.getComposerDraft(draftId))) return;
-  store.applyStickyState(draftId);
-  const project = readProject(projectRef);
-  const settings = readEnvironment(projectRef.environmentId)?.serverConfig?.settings;
-  const providers = readEnvironmentProviders(projectRef.environmentId) ?? [];
+/**
+ * The model a new thread in the project starts with over the sticky one: the configured default,
+ * or its usage-limit fallback. Null leaves the sticky model.
+ */
+export function resolveSeededModelSelection(
+  environmentId: EnvironmentId,
+  projectId: ProjectId | null,
+): ModelSelection | null {
+  const project =
+    projectId === null ? null : readProject(scopeProjectRef(environmentId, projectId));
+  const settings = readEnvironment(environmentId)?.serverConfig?.settings;
+  const providers = readEnvironmentProviders(environmentId) ?? [];
   const defaultSelection = settings
-    ? resolveProjectSettings(settings, projectRef.projectId, project ?? undefined).settings
+    ? resolveProjectSettings(settings, projectId, project ?? undefined).settings
         .defaultModelSelection
     : (project?.defaultModelSelection ?? null);
   const resolution = resolveNewThreadModelSelection({
@@ -25,13 +35,21 @@ export function seedDraftModelSelection(draftId: DraftId, projectRef: ScopedProj
       defaultSelection ??
       (useComposerDraftStore.getState().stickyActiveProvider !== null || !settings
         ? null
-        : resolveProjectDefaultProviderModelSelection(providers, settings, projectRef.projectId)),
+        : resolveProjectDefaultProviderModelSelection(providers, settings, projectId)),
     fallbackSelection: settings?.fallbackModelSelection ?? null,
     providers,
     ...(settings ? { settings } : {}),
-    projectId: projectRef.projectId,
+    projectId,
     now: Date.now(),
   });
-  const selection = resolution.fallback ? resolution.selection : defaultSelection;
+  return resolution.fallback ? resolution.selection : defaultSelection;
+}
+
+/** Gives a draft that moved project or machine the model a new thread there would start with. */
+export function seedDraftModelSelection(draftId: DraftId, projectRef: ScopedProjectRef): void {
+  const store = useComposerDraftStore.getState();
+  if (hasExplicitComposerModelSelection(store.getComposerDraft(draftId))) return;
+  store.applyStickyState(draftId);
+  const selection = resolveSeededModelSelection(projectRef.environmentId, projectRef.projectId);
   if (selection) store.setModelSelection(draftId, selection, { replaceOptions: true });
 }

@@ -319,6 +319,16 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "storage-bot-location",
+    title: msg("Bot location"),
+    to: "/settings/worktrees",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg({ context: "settings section about creating worktrees" })`Creation`,
+      msg("bot assistant location folder directory path drive"),
+    ],
+  },
+  {
     id: "storage-artifacts",
     title: msg("Artifacts and logs"),
     to: "/settings/maintenance",

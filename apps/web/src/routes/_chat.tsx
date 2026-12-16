@@ -1,7 +1,9 @@
 import type { ThreadListTab } from "@t3tools/client-runtime/state/thread-list";
+import { isBotThreadId } from "@t3tools/contracts";
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 import { Activity, useLayoutEffect, useState } from "react";
 
+import { useBotShadeStore } from "../botShade";
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
@@ -54,6 +56,7 @@ function ChatRouteLayout() {
   const [views, setViews] = useState(() => tabMemory.views);
   const targetTab = useThreadRouteTargetTab(shownTarget);
   const persistedTab = useUiStateStore((store) => store.sidebarThreadTab);
+  const botShadeOpen = useBotShadeStore((store) => store.open);
   const shownTab =
     shownTarget === null ? null : (targetTab ?? tabShowing(views, shownTarget) ?? persistedTab);
   const nextViews =
@@ -70,9 +73,16 @@ function ChatRouteLayout() {
         const target = nextViews[tab];
         if (target === undefined) return null;
         const shown = tab === shownTab;
+        // The bot's shade is its chat whenever the page does not show it, so no tab keeps it.
+        if (!shown && target.kind === "server" && isBotThreadId(target.threadRef.threadId)) {
+          return null;
+        }
         return (
           <Activity key={tab} mode={shown ? "visible" : "hidden"}>
-            <ThreadRouteView target={target} background={shown ? modalOpen : true} />
+            <ThreadRouteView
+              target={target}
+              background={shown ? modalOpen || botShadeOpen : true}
+            />
           </Activity>
         );
       })}

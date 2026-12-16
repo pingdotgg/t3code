@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useLocation, useMatches, useRouter, type AnyRouter } from "@tanstack/react-router";
 
+import { isBotShadeOpen } from "../botShade";
 import { moveWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { isElectron } from "../env";
@@ -40,6 +41,7 @@ import {
   usePanelNavigationSuppression,
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
+import { BotShade } from "./BotShade";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
@@ -167,7 +169,8 @@ function registerNavigationHistoryCommands(router: AnyRouter): () => void {
     },
     {
       capture: true,
-      when: (event) => !isKeybindingCaptureTarget(event),
+      // The bot shade covers the page; going back would leave it.
+      when: (event) => !isKeybindingCaptureTarget(event) && !isBotShadeOpen(),
       context: () => ({
         ...readRoutePanelsOpen(router),
         usagePageOpen: readUsagePageOpen(router),
@@ -511,6 +514,7 @@ export function AppSidebarLayout({
           </>
         ) : null}
         <ThreadTabMemoryContext value={sidebarTabMemory}>{children}</ThreadTabMemoryContext>
+        <BotShade />
         <BackgroundThreadAnnouncer />
         <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}

@@ -1,6 +1,7 @@
 import {
   type ClientSettings,
   type EnvironmentId,
+  isBotThreadId,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
@@ -90,7 +91,8 @@ export function useSortedProjectGroups(environmentLabelById: ReadonlyMap<Environ
   );
   return sortLogicalProjectsForSidebar(
     unsortedProjectGroups,
-    threads,
+    // The bot's conversation is not project work, so it never moves No project up.
+    threads.filter((thread) => !isBotThreadId(thread.id)),
     clientSettings.sidebarProjectSortOrder,
   );
 }

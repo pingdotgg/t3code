@@ -23472,5 +23472,20 @@
   ],
   "74e5c49937a6b79f": "Lista de hilos",
   "08d7f444b0d7c844": "Ocultar hilos iniciados por agentes",
-  "91a89d5cd5293d76": "Mostrar hilos iniciados por agentes"
+  "91a89d5cd5293d76": "Mostrar hilos iniciados por agentes",
+  "e5e2176f7186dfa4": "Cerrar el bot",
+  "95255d850826cdb5": ["Bot · ", ["machine"]],
+  "f04c4d1ccf64a7ea": "No se pudo iniciar el bot",
+  "ac9a3a5bd81cec7d": "Esta máquina no tiene ningún modelo para ejecutarlo. Configura un proveedor en Ajustes.",
+  "8d7f717587d4fea0": "Abrir el bot",
+  "37754749d1cd7e94": "Bot: mostrar u ocultar",
+  "e1a3bba97825de41": "El bot no puede usar esta carpeta. Escribe una ruta completa fuera de la carpeta de Sin proyecto.",
+  "b183aca91a8e39de": "Carpeta donde trabaja el bot, en cualquier unidad. Déjalo vacío para usar la carpeta de inicio de T3.",
+  "a0e318e6950e100a": "Restablecer la ubicación del bot al valor predeterminado",
+  "35fc80f8faaa2f24": "Ubicación del bot",
+  "3afbf5a8414c2943": "bot asistente ubicación carpeta directorio ruta unidad",
+  "5a20ce87f1d5a3b3": ["Abrir el bot (", ["shortcut"], ")"],
+  "2bac26b8d2d195af": "Bot",
+  "a449b9aed355f5e7": "Escribe al bot",
+  "da9f94b14e21abcb": [["count"], " en cola"]
 }

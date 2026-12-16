@@ -2,6 +2,7 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { deadlineAfter } from "@t3tools/client-runtime/clock";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { isBotThreadId } from "@t3tools/contracts";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -78,7 +79,8 @@ function IndexDraftLanding() {
   );
   const recentProjects = sortScopedProjectsForSidebar(
     tabProjects.length > 0 ? tabProjects : openProjects,
-    threads,
+    // The bot's conversation is not project work, so it never makes No project the latest.
+    threads.filter((thread) => !isBotThreadId(thread.id)),
     "updated_at",
   );
   // Keep the primary's cached projects usable while it connects. If every
