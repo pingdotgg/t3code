@@ -51,9 +51,9 @@ export function createLiveWidgetActivitiesAtom(input: {
       const threads = new Map(snapshot.threads.map((thread) => [thread.id, thread]));
       const childRequests = new Map<ThreadId, SubagentRequestAwareness>();
       for (const child of snapshot.threads) {
-        if (child.archivedAt !== null || subagentUserWait(child) === null) continue;
-        const request = child.pendingRuntimeRequest;
-        if (!request) continue;
+        if (child.archivedAt !== null) continue;
+        const wait = subagentUserWait(child);
+        if (wait === null) continue;
         const seen = new Set<ThreadId>([child.id]);
         let parentId = child.lineage.parentThreadId;
         while (parentId !== null && !seen.has(parentId)) {
@@ -64,9 +64,9 @@ export function createLiveWidgetActivitiesAtom(input: {
             const previous = childRequests.get(parent.id);
             if (!previous || DateTime.isGreaterThan(child.updatedAt, previous.updatedAt)) {
               childRequests.set(parent.id, {
-                requestId: request.id,
+                requestId: wait.id,
                 updatedAt: child.updatedAt,
-                waitsForInput: request.kind === "user_input",
+                waitsForInput: wait.waitsForInput,
               });
             }
             break;

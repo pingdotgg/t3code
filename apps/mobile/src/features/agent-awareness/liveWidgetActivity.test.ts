@@ -334,6 +334,37 @@ describe("live widget activity", () => {
     }
   });
 
+  it("shows a parent as needing input when its child waits on a background task", () => {
+    const h = harness(
+      shell([
+        thread({ id: ThreadId.make("parent"), status: "completed" }),
+        thread({
+          id: ThreadId.make("child"),
+          creationSource: "mcp",
+          activityRunStatus: "running",
+          lineage: {
+            rootThreadId: ThreadId.make("parent"),
+            parentThreadId: ThreadId.make("parent"),
+            relationshipToParent: "subagent",
+          },
+          pendingBackgroundTasks: [
+            { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
+          ],
+        }),
+      ]),
+    );
+    try {
+      expect(
+        h.registry
+          .get(h.atom)
+          .get(ENVIRONMENT)
+          ?.map((value) => [value.threadId, value.status]),
+      ).toEqual([[ThreadId.make("parent"), "Input"]]);
+    } finally {
+      h.registry.dispose();
+    }
+  });
+
   it("replaces an entire live environment, including its idle and deleted threads", () => {
     const relay = snapshot([row(ENVIRONMENT), row()]);
     const live = new Map<EnvironmentId, ReadonlyArray<AgentActivityRowProps>>([[ENVIRONMENT, []]]);
