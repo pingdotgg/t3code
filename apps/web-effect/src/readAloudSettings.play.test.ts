@@ -136,6 +136,36 @@ it.effect("local read-aloud models download, are picked, and read at the chosen 
   );
 });
 
+it.effect("a second model download while one runs says so, not the connection, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, voice);
+    yield* play.click(HtmlLocator.role("button", { name: "Download" }));
+    yield* play
+      .expect(HtmlLocator.role("alert"))
+      .toHaveText(
+        "Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.",
+      );
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/settings" },
+        Layer.mergeAll(
+          ReadAloudFixtures.makeMemory({ catalogs: { local: localCatalog }, modelsBusy: true }),
+          SettingsCoreApiFixtures.makeMemory({
+            client: {
+              readAloud: {
+                ...DEFAULT_READ_ALOUD_SETTINGS,
+                provider: "local",
+                environmentId: memoryEnvironmentId,
+              },
+            },
+          }),
+        ),
+      ),
+    ),
+  ),
+);
+
 it.effect("OpenRouter dictation picks its model in settings and signs in from its key dialog", () =>
   Effect.gen(function* () {
     const core = yield* SettingsCoreApi.SettingsCoreApi;

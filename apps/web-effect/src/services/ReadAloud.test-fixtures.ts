@@ -1,6 +1,7 @@
 import { createReadAloudController, type SpeechPlayback } from "@t3tools/client-runtime/read-aloud";
 import {
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
+  EnvironmentRequestInvalidError,
   type SpeechSynthesisCatalog,
   type SpeechSynthesisProvider,
 } from "@t3tools/contracts";
@@ -17,6 +18,8 @@ export interface MemoryReadAloudOptions {
   readonly failure?: string;
   /** Each change Settings asks of the environment's models, as `action:modelId`. */
   readonly modelChanges?: Array<string>;
+  /** The environment refuses model changes while another model's download runs. */
+  readonly modelsBusy?: boolean;
 }
 
 /** Plays nothing: it is playing from `play` until stopped, as a real player reads a reply. */
@@ -52,9 +55,18 @@ export const makeMemory = (options: MemoryReadAloudOptions = {}) =>
       catalog: Effect.fn("ReadAloud.catalog")(function* (_environmentId, provider) {
         return catalog(provider);
       }),
-      // oxlint-disable-next-line eslint/require-yield -- a fake of an effectful ReadAloud method keeps the service's traced Effect.fn shape
-      changeModel: Effect.fn("ReadAloud.changeModel")(function* (_environmentId, action, modelId) {
+      changeModel: Effect.fn("ReadAloud.changeModel")(function* (environmentId, action, modelId) {
         options.modelChanges?.push(`${action}:${modelId}`);
+        if (options.modelsBusy === true) {
+          return yield* new ReadAloudRequestError({
+            environmentId,
+            cause: new EnvironmentRequestInvalidError({
+              code: "invalid_request",
+              reason: "speech_busy",
+              traceId: "trace-busy",
+            }),
+          });
+        }
         return catalog("local");
       }),
       linkModels: Effect.fn("ReadAloud.linkModels")(function* (environmentId) {

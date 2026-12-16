@@ -11,6 +11,7 @@ import {
   SpeechSynthesisModelInstall,
   WORD_TIMING_MODEL_ID,
 } from "@t3tools/contracts";
+import { isSpeechModelBusyError } from "@t3tools/client-runtime/voice-input";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -57,6 +58,21 @@ import {
 
 const PREVIEW_ID = "read-aloud-preview";
 const ModelAction = Schema.Literals(["download", "cancel", "remove"]);
+/** What a model action's failure says: its action's message, or that another one is running. */
+const ModelError = Schema.Literals(["download", "cancel", "remove", "busy"]);
+
+const BUSY_MESSAGE = msg(
+  "Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.",
+);
+
+const modelErrorText = (error: typeof ModelError.Type, m: M) =>
+  error === "busy"
+    ? m(BUSY_MESSAGE)
+    : error === "download"
+      ? m(msg("Could not download the model. Check the environment’s connection and disk space."))
+      : m(msg("Could not change the model. Try again."));
+
+const busyOf = (error: { readonly cause: unknown }) => isSpeechModelBusyError(error.cause);
 
 const settingsOf = (
   settings: AsyncResult.AsyncResult<{ readonly readAloud: ReadAloudSettings }, unknown>,
@@ -105,10 +121,13 @@ const runModelAction = Effect.fn("ReadAloudSettings.runModelAction")(function* (
   return yield* readAloud.changeModel(environmentId, action, modelId).pipe(
     Effect.map((catalog) => ({
       failed: false,
+      busy: false,
       installed:
         catalog.models.find((entry) => entry.id === modelId)?.install?.state === "installed",
     })),
-    Effect.orElseSucceed(() => ({ failed: true, installed: false })),
+    Effect.catch((error) =>
+      Effect.succeed({ failed: true, busy: busyOf(error), installed: false }),
+    ),
     Effect.tap(() => GetReadAloudCatalog.invalidate()),
   );
 });
@@ -148,7 +167,7 @@ const progressLine = <Msg>(
 
 const WordTimingMessage = UiSchema.TaggedEnum({
   PressedAction: { action: ModelAction },
-  CompletedAction: { action: ModelAction, failed: Schema.Boolean },
+  CompletedAction: { action: ModelAction, failed: Schema.Boolean, busy: Schema.Boolean },
   TickedProgress: {},
 });
 
@@ -161,7 +180,9 @@ class RunWordTimingAction extends Command.Service<RunWordTimingAction>()(
       const context = yield* Effect.context<ReadAloud>();
       return ({ environmentId, action }) =>
         runModelAction(environmentId, action, WORD_TIMING_MODEL_ID).pipe(
-          Effect.map(({ failed }) => WordTimingMessage.CompletedAction({ action, failed })),
+          Effect.map(({ failed, busy }) =>
+            WordTimingMessage.CompletedAction({ action, failed, busy }),
+          ),
           Effect.provideContext(context),
         );
     }),
@@ -171,7 +192,7 @@ class RunWordTimingAction extends Command.Service<RunWordTimingAction>()(
 const ReadAloudWordTiming = Html.component({
   name: "ReadAloudWordTiming",
   props: Schema.Struct({ environmentId: EnvironmentId, install: SpeechSynthesisModelInstall }),
-  model: Schema.Struct({ requesting: Schema.Boolean, error: Schema.NullOr(ModelAction) }),
+  model: Schema.Struct({ requesting: Schema.Boolean, error: Schema.NullOr(ModelError) }),
   message: WordTimingMessage,
   reads: { i18n: I18n },
   queries: {
@@ -188,8 +209,8 @@ const ReadAloudWordTiming = Html.component({
         $.set({ requesting: true, error: null }).run(
           RunWordTimingAction.make({ environmentId: $.props.environmentId, action }),
         ),
-      CompletedAction: ($, { action, failed }) =>
-        $.set({ requesting: false, error: failed ? action : null }),
+      CompletedAction: ($, { action, failed, busy }) =>
+        $.set({ requesting: false, error: failed ? (busy ? "busy" : action) : null }),
       TickedProgress: ($) => $.run(RefreshReadAloudCatalog.make({})),
     },
     subscriptions: ({ model, props }) =>
@@ -219,15 +240,7 @@ const ReadAloudWordTiming = Html.component({
             ? h.span
                 .attr("role", "alert")
                 .class("text-destructive")
-                .children(
-                  model.error === "download"
-                    ? m(
-                        msg(
-                          "Could not download the model. Check the environment’s connection and disk space.",
-                        ),
-                      )
-                    : m(msg("Could not change the model. Try again.")),
-                )
+                .children(modelErrorText(model.error, m))
             : downloading
               ? install.state === "verifying"
                 ? m(msg("Verifying download…"))
@@ -299,12 +312,13 @@ const LocalModelsMessage = UiSchema.TaggedEnum({
   ToggledDownloadedOnly: {},
   UpdatedExistingPath: { value: Schema.String },
   SubmittedExistingPath: {},
-  CompletedLink: { failed: Schema.Boolean },
+  CompletedLink: { failed: Schema.Boolean, busy: Schema.optional(Schema.Boolean) },
   PressedModelAction: { action: ModelAction, modelId: Schema.String },
   CompletedModelAction: {
     action: ModelAction,
     modelId: Schema.String,
     failed: Schema.Boolean,
+    busy: Schema.Boolean,
     installed: Schema.Boolean,
   },
   PressedUseModel: { modelId: Schema.String },
@@ -349,7 +363,8 @@ class LinkLocalModels extends Command.Service<LinkLocalModels>()(
         readAloud.linkModels(environmentId, path).pipe(
           Effect.match({
             onSuccess: () => LocalModelsMessage.CompletedLink({ failed: false }),
-            onFailure: () => LocalModelsMessage.CompletedLink({ failed: true }),
+            onFailure: (error) =>
+              LocalModelsMessage.CompletedLink({ failed: true, busy: busyOf(error) }),
           }),
           Effect.tap(() => GetReadAloudCatalog.invalidate()),
         );
@@ -376,9 +391,10 @@ const ReadAloudLocalModels = Html.component({
     downloadedOnly: Schema.Boolean,
     existingPath: Schema.String,
     linking: Schema.Boolean,
-    linkFailed: Schema.Boolean,
+    /** Why linking failed: nothing at the path, or another model's change is running. */
+    linkFailed: Schema.Union([Schema.Boolean, Schema.Literal("busy")]),
     requesting: Schema.Record(Schema.String, Schema.Boolean),
-    errors: Schema.Record(Schema.String, ModelAction),
+    errors: Schema.Record(Schema.String, ModelError),
   }),
   message: LocalModelsMessage,
   events: LocalModelsEvents,
@@ -428,10 +444,10 @@ const ReadAloudLocalModels = Html.component({
           LinkLocalModels.make({ environmentId: $.props.environmentId, path }),
         );
       },
-      CompletedLink: ($, { failed }) =>
+      CompletedLink: ($, { failed, busy }) =>
         $.evolve(
           failed
-            ? { linking: false, linkFailed: true }
+            ? { linking: false, linkFailed: busy === true ? "busy" : true }
             : { linking: false, linkFailed: false, existingPath: "" },
         ),
       PressedModelAction: ($, { action, modelId }) =>
@@ -442,13 +458,14 @@ const ReadAloudLocalModels = Html.component({
             return rest;
           },
         }).run(RunLocalModelAction.make({ environmentId: $.props.environmentId, action, modelId })),
-      CompletedModelAction: ($, { action, modelId, failed, installed }) => {
+      CompletedModelAction: ($, { action, modelId, failed, busy, installed }) => {
         const step = $.evolve({
           requesting: (current) => {
             const { [modelId]: _done, ...rest } = current;
             return rest;
           },
-          errors: (current) => (failed ? { ...current, [modelId]: action } : current),
+          errors: (current) =>
+            failed ? { ...current, [modelId]: busy ? "busy" : action } : current,
         });
         // A cancelled download also resolves, with the model still downloadable.
         return action === "download" && installed
@@ -707,58 +724,57 @@ const ReadAloudLocalModels = Html.component({
                 "flex flex-col gap-2.5 @min-[28rem]/voice-models:flex-row @min-[28rem]/voice-models:items-start @min-[28rem]/voice-models:gap-4",
               )
               .children(
-                h.div.class("min-w-0 flex-1").children(
-                  h.div
-                    .class("flex flex-wrap items-center gap-1.5")
-                    .children(
-                      h.span.class("text-sm font-medium leading-5").children(entry.name),
-                      entry.recommended === true &&
-                        Badge(h, { variant: "outline" }).children(
-                          LucideIcon(h, Star, { size: 12 }),
-                          m(msg("Recommended")),
-                        ),
-                    ),
-                  entry.description
-                    ? h.p
-                        .class("mt-0.5 text-xs leading-normal text-muted-foreground")
-                        .children(entry.description)
-                    : null,
-                  h.div
-                    .class(
-                      "mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums",
-                    )
-                    .children(
-                      languagesOf.length > 1
-                        ? h.span.children(
-                            m(
-                              msg`${plural({ count: languagesOf.length }, { one: part`${{ count: languagesOf.length }} language`, other: part`${{ count: languagesOf.length }} languages` })}`,
-                            ),
-                          )
-                        : languagesOf[0] !== undefined
-                          ? h.span.children(languageLabel(languagesOf[0], locale))
-                          : null,
-                      h.span.children(formatModelSize(install.size)),
-                    ),
-                  install.linkedFrom !== undefined &&
-                    h.p
-                      .class("mt-0.5 break-all text-2xs text-muted-foreground")
-                      .children(m(msg`Using your file at ${{ path: install.linkedFrom }}`)),
-                  downloading &&
-                    progressLine(h, m, install, m(msg`${{ name: entry.name }} download progress`)),
-                  error !== undefined &&
-                    h.p
-                      .attr("role", "alert")
-                      .class("mt-1 text-xs text-destructive")
+                h.div
+                  .class("min-w-0 flex-1")
+                  .children(
+                    h.div
+                      .class("flex flex-wrap items-center gap-1.5")
                       .children(
-                        error === "download"
-                          ? m(
-                              msg(
-                                "Could not download the model. Check the environment’s connection and disk space.",
+                        h.span.class("text-sm font-medium leading-5").children(entry.name),
+                        entry.recommended === true &&
+                          Badge(h, { variant: "outline" }).children(
+                            LucideIcon(h, Star, { size: 12 }),
+                            m(msg("Recommended")),
+                          ),
+                      ),
+                    entry.description
+                      ? h.p
+                          .class("mt-0.5 text-xs leading-normal text-muted-foreground")
+                          .children(entry.description)
+                      : null,
+                    h.div
+                      .class(
+                        "mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums",
+                      )
+                      .children(
+                        languagesOf.length > 1
+                          ? h.span.children(
+                              m(
+                                msg`${plural({ count: languagesOf.length }, { one: part`${{ count: languagesOf.length }} language`, other: part`${{ count: languagesOf.length }} languages` })}`,
                               ),
                             )
-                          : m(msg("Could not change the model. Try again.")),
+                          : languagesOf[0] !== undefined
+                            ? h.span.children(languageLabel(languagesOf[0], locale))
+                            : null,
+                        h.span.children(formatModelSize(install.size)),
                       ),
-                ),
+                    install.linkedFrom !== undefined &&
+                      h.p
+                        .class("mt-0.5 break-all text-2xs text-muted-foreground")
+                        .children(m(msg`Using your file at ${{ path: install.linkedFrom }}`)),
+                    downloading &&
+                      progressLine(
+                        h,
+                        m,
+                        install,
+                        m(msg`${{ name: entry.name }} download progress`),
+                      ),
+                    error !== undefined &&
+                      h.p
+                        .attr("role", "alert")
+                        .class("mt-1 text-xs text-destructive")
+                        .children(modelErrorText(error, m)),
+                  ),
                 h.div.class("flex max-w-full shrink-0 flex-wrap items-center gap-1.5").children(
                   downloading
                     ? Button(h, {
@@ -885,11 +901,15 @@ const ReadAloudLocalModels = Html.component({
                             ),
                           ),
                       ),
-                      model.linkFailed
+                      model.linkFailed !== false
                         ? h.p
                             .attr("role", "alert")
                             .class("mt-1 text-xs text-destructive")
-                            .children(m(msg("No speech model file was found at that path.")))
+                            .children(
+                              model.linkFailed === "busy"
+                                ? m(BUSY_MESSAGE)
+                                : m(msg("No speech model file was found at that path.")),
+                            )
                         : null,
                     ),
                     Button(h, {
