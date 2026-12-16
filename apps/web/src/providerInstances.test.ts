@@ -6,6 +6,7 @@ import {
   getDefaultProviderInstanceModel,
   isProviderInstancePickerReady,
   resolveDefaultProviderModelSelection,
+  resolveProviderInstanceInitials,
   resolveSelectableProviderInstance,
 } from "./providerInstances";
 
@@ -340,5 +341,43 @@ describe("resolveDefaultProviderModelSelection", () => {
         null,
       ),
     ).toBeNull();
+  });
+});
+
+describe("resolveProviderInstanceInitials", () => {
+  it("disambiguates colliding ACP instances using the differing suffix", () => {
+    const entries = deriveProviderInstanceEntries([
+      provider({
+        provider: ProviderDriverKind.make("acpRegistry"),
+        instanceId: "acpRegistry_job_harness_owen",
+        displayName: "Job Harness · Owen",
+      }),
+      provider({
+        provider: ProviderDriverKind.make("acpRegistry"),
+        instanceId: "acpRegistry_job_harness_angel",
+        displayName: "Job Harness · Angel",
+      }),
+    ]);
+
+    expect(resolveProviderInstanceInitials(entries[0]!, entries)).toBe("OW");
+    expect(resolveProviderInstanceInitials(entries[1]!, entries)).toBe("AN");
+  });
+
+  it("keeps standard initials when sibling instances do not collide", () => {
+    const entries = deriveProviderInstanceEntries([
+      provider({
+        provider: ProviderDriverKind.make("claudeAgent"),
+        instanceId: "claude_personal",
+        displayName: "Claude Personal",
+      }),
+      provider({
+        provider: ProviderDriverKind.make("claudeAgent"),
+        instanceId: "claude_work",
+        displayName: "Claude Work",
+      }),
+    ]);
+
+    expect(resolveProviderInstanceInitials(entries[0]!, entries)).toBe("CP");
+    expect(resolveProviderInstanceInitials(entries[1]!, entries)).toBe("CW");
   });
 });

@@ -39,7 +39,7 @@ export function providerInstanceGlyphs(text: string): string[] {
     .filter((glyph) => !/^[\p{M}\u200d]+$/u.test(glyph));
 }
 
-export function providerInstanceInitials(label: string): string {
+function providerInstanceWords(label: string): string[] {
   // Punctuation separates words so "Codex (hub)" reads CH, not C(. An apostrophe
   // inside a word stays ("Theo's Codex" is TC); a quoting one does not
   // ("Codex 'hub'" is CH). A single camel-case word splits at its humps, so
@@ -51,6 +51,11 @@ export function providerInstanceInitials(label: string): string {
       .filter(Boolean);
   let words = toWords(label.normalize("NFC").replace(/[^\P{P}'’]+/gu, " "));
   if (words.length === 1) words = toWords(words[0]!.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2"));
+  return words;
+}
+
+export function providerInstanceInitials(label: string): string {
+  const words = providerInstanceWords(label);
   if (words.length === 0) return "";
   if (words.length === 1)
     return providerInstanceGlyphs(words[0]!).slice(0, 2).join("").toUpperCase();
@@ -58,6 +63,58 @@ export function providerInstanceInitials(label: string): string {
     .slice(0, 2)
     .map((word) => providerInstanceGlyphs(word)[0]?.toUpperCase() ?? "")
     .join("");
+}
+
+/**
+ * Disambiguates colliding badge initials among sibling instances that share a provider icon
+ * (e.g. "Job Harness · Owen" and "Job Harness · Angel" -> "OW" and "AN" instead of both "JH").
+ */
+export function resolveProviderInstanceInitials(
+  entry: {
+    readonly displayName: string;
+    readonly driverKind: ProviderDriverKind;
+    readonly acpRegistryAgentId?: string | undefined;
+    readonly enabled: boolean;
+  },
+  entries: Iterable<{
+    readonly displayName: string;
+    readonly driverKind: ProviderDriverKind;
+    readonly acpRegistryAgentId?: string | undefined;
+    readonly enabled: boolean;
+  }>,
+): string {
+  const base = providerInstanceInitials(entry.displayName);
+  if (!base) return "";
+  const colliding: Array<ReadonlyArray<string>> = [];
+  for (const candidate of entries) {
+    if (candidate.driverKind !== entry.driverKind) continue;
+    if (entry.enabled && !candidate.enabled) continue;
+    if (
+      entry.driverKind === "acpRegistry" &&
+      candidate.acpRegistryAgentId !== entry.acpRegistryAgentId
+    ) {
+      continue;
+    }
+    if (providerInstanceInitials(candidate.displayName) === base) {
+      colliding.push(providerInstanceWords(candidate.displayName));
+    }
+  }
+  if (colliding.length <= 1) return base;
+  const entryWords = providerInstanceWords(entry.displayName);
+  const minLength = Math.min(...colliding.map((words) => words.length));
+  let commonPrefix = 0;
+  while (commonPrefix < minLength) {
+    const token = colliding[0]![commonPrefix]!.toLowerCase();
+    if (colliding.every((words) => words[commonPrefix]!.toLowerCase() === token)) {
+      commonPrefix++;
+    } else {
+      break;
+    }
+  }
+  if (commonPrefix === 0) return base;
+  const suffix = entryWords.slice(commonPrefix);
+  if (suffix.length === 0) return base;
+  return providerInstanceInitials(suffix.join(" ")) || base;
 }
 
 export function normalizeProviderAccentColor(value: string | undefined): string | undefined {
