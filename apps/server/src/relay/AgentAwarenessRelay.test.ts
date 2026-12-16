@@ -1113,11 +1113,11 @@ const runTerminalRestartCase = (phase: "completed" | "failed") =>
     assert.equal(again.publications.length, 0);
   });
 
-it.effect("sends a thread's failed completed update after a restart", () =>
+it.effect("sends an unconfirmed completed update after a restart", () =>
   runTerminalRestartCase("completed"),
 );
 
-it.effect("sends a thread's failed failure update after a restart", () =>
+it.effect("sends an unconfirmed failed update after a restart", () =>
   runTerminalRestartCase("failed"),
 );
 
