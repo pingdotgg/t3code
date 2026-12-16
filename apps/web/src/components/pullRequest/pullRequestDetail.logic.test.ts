@@ -1240,6 +1240,51 @@ describe("pullRequestLinkSubject", () => {
       kind: "comment",
       excerpt: "Looks good 🎉 but keep :tada: in code.",
     });
+    expect(
+      pullRequestLinkSubject(url, {
+        comments: [{ ...comment, body: ":tada: تم!" }],
+        reviewThreads: [],
+        commits: [],
+      }),
+    ).toMatchObject({ excerpt: "🎉 تم!", direction: "rtl" });
+  });
+
+  it("reads a linked comment's direction from its prose, not its inline code", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-5";
+    const subject = pullRequestLinkSubject(url, {
+      comments: [
+        {
+          id: "c5",
+          kind: "issue-comment",
+          author: null,
+          body: "استخدم `const user = await fetchUser(id)` هنا",
+          createdAt: "2026-12-01T00:00:00Z",
+          url,
+          path: null,
+          reviewState: null,
+        },
+      ],
+      reviewThreads: [],
+      commits: [],
+    });
+    expect(subject).toMatchObject({ kind: "comment", direction: "rtl" });
+    const cutOff = pullRequestLinkSubject(url, {
+      comments: [
+        {
+          id: "c5",
+          kind: "issue-comment",
+          author: null,
+          body: `${"يرجى مراجعة التغييرات قبل الدمج. ".repeat(10)}\n\n${"Please check the build before publishing. ".repeat(15)}`,
+          createdAt: "2026-12-01T00:00:00Z",
+          url,
+          path: null,
+          reviewState: null,
+        },
+      ],
+      reviewThreads: [],
+      commits: [],
+    });
+    expect(cutOff).toMatchObject({ direction: "rtl" });
   });
 
   it("keeps raw HTML breaks, images and blocks between words in a linked comment's excerpt", () => {

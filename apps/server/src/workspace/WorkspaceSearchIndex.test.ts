@@ -512,7 +512,7 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-capitals-" });
     yield* fileSystem.writeFileString(
       path.join(cwd, "notes.md"),
-      "Über alles\nÜBER\nCafé au lait\nη οδος εδω\nÉCOLE/X\nécole/x\n",
+      "Über alles\nÜBER\nCafé au lait\nη οδος εδω\nÉCOLE/X\nécole/x\nStraße\nSTRAẞE\n",
     );
     yield* fileSystem.writeFileString(
       path.join(cwd, "words.md"),
@@ -546,6 +546,13 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     // A lowered capital still finds the lowercase letter, final sigma included, as before.
     expect(yield* search("CAFÉ")).toEqual([["notes.md", 3, [{ start: 0, end: 4 }]]]);
     expect(yield* search("ΟΔΟΣ")).toEqual([["notes.md", 4, [{ start: 2, end: 6 }]]]);
+    // ß uppercases to SS in JavaScript, so ß and ẞ are paired by hand.
+    const strasse = [
+      ["notes.md", 7, [{ start: 0, end: 6 }]],
+      ["notes.md", 8, [{ start: 0, end: 6 }]],
+    ];
+    expect(yield* search("straße")).toEqual(strasse);
+    expect(yield* search("STRAẞE")).toEqual(strasse);
     // A whole word is still found past 100 lines that hold it inside longer words.
     expect(yield* search("Über", true)).toEqual([
       ...ueber,

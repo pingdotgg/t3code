@@ -38,7 +38,7 @@ import { useEnvironmentScope, usePreparedConnection } from "../state/session";
 import { useAppleSpeechLocales } from "./appleSpeech";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
-import { chooseAudioDestination, useAudioChoice } from "./voiceConsent";
+import { bindAudioGrant, chooseAudioDestination, useAudioChoice } from "./voiceConsent";
 import {
   IDLE_VOICE_STATE,
   presentVoiceOwner,
@@ -668,7 +668,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       if (!grantId || !prepared || cloudProvider || onDevice || state.phase !== "idle") return;
       // A cached missing-model status can predate a model selection; the environment decides.
       if (currentStatus?.supported === false) return;
-      prewarmEnvironmentSpeech(prepared, runEnvironmentSpeech);
+      prewarmEnvironmentSpeech(prepared, runEnvironmentSpeech, bindAudioGrant(grantId));
     }),
     submitAfterDictation,
     stop: useStableCallback(() => (owns && session ? session.stop() : Promise.resolve())),

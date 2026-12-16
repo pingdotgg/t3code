@@ -76,7 +76,11 @@ export function extractAcpSubagentSessionEvent(
       senderSessionId === notification.sessionId ||
       (recipientSessionId != null && recipientSessionId !== notification.sessionId)
     )
-      return;
+      return {
+        type: "message",
+        senderSessionId: senderSessionId ?? null,
+        recipientSessionId: recipientSessionId ?? null,
+      };
     return {
       type: "delegation",
       childSessionId: notification.sessionId,

@@ -11,6 +11,7 @@ import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-m
 
 import { markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
 import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
+import { markdownProseDirection, type TextDirection } from "~/textDirection";
 import {
   sourceControlClients,
   type ChangeRequestTerminology,
@@ -739,14 +740,22 @@ export type PullRequestLinkSubject =
       readonly createdAt: string;
       readonly reviewState: string | null;
       readonly excerpt: string | null;
+      /** Read from the body without its code, as the comment itself is laid out. */
+      readonly direction: TextDirection | undefined;
     }
   | { readonly kind: "commit"; readonly commit: PullRequestCommit };
 
 const LINK_EXCERPT_LENGTH = 280;
 
 /** The words of a markdown body, without markup, HTML tags or images, for a short preview. */
-function markdownExcerpt(body: string, githubEmoji: boolean): string | null {
+function markdownExcerpt(
+  body: string,
+  githubEmoji: boolean,
+): { readonly excerpt: string | null; readonly direction: TextDirection | undefined } {
   const words: string[] = [];
+  // The same words with inline code masked to non-letters of equal length, so the direction is
+  // read from the prose the excerpt shows and cut off where the excerpt is.
+  const prose: string[] = [];
   // Raw HTML stays in the tree, so a `<br>`, `<img>` or block tag between words still parts them.
   // A loop, not recursion: raw HTML can nest deeper than the call stack. A string is a separator.
   const pending: Array<{ node: Nodes; inCode: boolean } | string> = [
@@ -755,14 +764,25 @@ function markdownExcerpt(body: string, githubEmoji: boolean): string | null {
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
     if (typeof next === "string") {
       words.push(next);
+      prose.push(next);
       continue;
     }
     const { node, inCode } = next;
     if (node.type === "text") {
-      words.push(githubEmoji && !inCode ? expandGithubEmojiAliases(node.value) : node.value);
+      if (inCode) {
+        words.push(node.value);
+        prose.push(node.value.replace(/\S/g, "·"));
+      } else {
+        const value = githubEmoji ? expandGithubEmojiAliases(node.value) : node.value;
+        words.push(value);
+        prose.push(value);
+      }
     }
     const block = node.type === "element" && PREVIEW_BLOCK_TAGS.has(node.tagName);
-    if (block || (node.type === "element" && node.tagName === "img")) words.push(" ");
+    if (block || (node.type === "element" && node.tagName === "img")) {
+      words.push(" ");
+      prose.push(" ");
+    }
     if (node.type === "element" && node.tagName === "pre") continue;
     // Footnote markers and the footnote list are not part of the comment's prose.
     if (
@@ -789,13 +809,19 @@ function markdownExcerpt(body: string, githubEmoji: boolean): string | null {
     }
   }
   const text = words.join("").replace(/\s+/gu, " ").trim();
-  if (text === "") return null;
-  if (text.length <= LINK_EXCERPT_LENGTH) return text;
+  const shown = prose.join("").replace(/\s+/gu, " ").trim();
+  if (text === "") return { excerpt: null, direction: undefined };
+  if (text.length <= LINK_EXCERPT_LENGTH) {
+    return { excerpt: text, direction: markdownProseDirection(shown) };
+  }
   let end = LINK_EXCERPT_LENGTH - 1;
   // Never end on a lone high surrogate.
   const last = text.charCodeAt(end - 1);
   if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-  return `${text.slice(0, end).trimEnd()}…`;
+  return {
+    excerpt: `${text.slice(0, end).trimEnd()}…`,
+    direction: markdownProseDirection(shown.slice(0, end)),
+  };
 }
 
 /** The comment or commit a pull request link names, for its hover card; null for the PR itself. */
@@ -829,7 +855,7 @@ export function pullRequestLinkSubject(
     createdAt: found.createdAt,
     reviewState: comment?.reviewState ?? null,
     // The comment renders GitHub's emoji shortcodes, so its excerpt does too.
-    excerpt: markdownExcerpt(
+    ...markdownExcerpt(
       found.body,
       sourceControlClients.parseChangeRequestUrl(url)?.definition.kind === "github",
     ),

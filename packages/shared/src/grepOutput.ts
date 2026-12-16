@@ -39,12 +39,15 @@ export function parseGrepOutput(
   let ripgrepFormat: "heading" | "inline" | undefined;
   const lines = output.split(/\r?\n/);
   // `searchedFile`: `root` is one file, which ripgrep prints no name for unless `-H` repeats `root`.
+  // Recognize leading context so it reaches the raw fallback below instead of becoming a heading.
   if (
     options?.searchedFile === true &&
     lines.every(
       (line) =>
         !line.trim() ||
-        (RIPGREP_NUMBERED_LINE.test(line) && line !== root && !line.startsWith(`${root}:`)),
+        ((RIPGREP_NUMBERED_LINE.test(line) || CONTEXT_LINE.test(line) || line === "--") &&
+          line !== root &&
+          !line.startsWith(`${root}:`)),
     )
   ) {
     file = root;

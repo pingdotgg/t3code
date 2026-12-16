@@ -299,6 +299,30 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(surface.hasSelection()).toBe(false);
   });
 
+  it("shows IME preedit at the cursor and sends only the committed text", async () => {
+    vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.focus();
+    surface.write("ab");
+    harness.flushFrame();
+    const input = surface.input as unknown as { value: string; style: Record<string, string> };
+
+    surface.input.dispatchEvent(new Event("compositionstart"));
+    input.value = "にほ";
+    surface.input.dispatchEvent(new Event("input"));
+    harness.flushFrame();
+    expect(input.style.opacity).toBe("1");
+    expect(input.style.left).toBe(`${4 + 2 * 8}px`);
+    expect(input.style.width).toBe("17px");
+    expect(harness.onData).not.toHaveBeenCalled();
+
+    input.value = "日本";
+    surface.input.dispatchEvent(Object.assign(new Event("compositionend"), { data: "日本" }));
+    expect(input.style.opacity).toBe("0");
+    expect(harness.onData.mock.calls.map(([data]) => data)).toEqual(["日本"]);
+  });
+
   it("copies on Ctrl+Shift+C when a non-Latin layout reports another letter on KeyC", async () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();

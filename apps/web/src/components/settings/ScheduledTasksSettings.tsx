@@ -1126,6 +1126,7 @@ function WebhookDeliveriesDialog({
   const deliveries = deliveriesQuery.data?.deliveries ?? null;
   const selected = selectedQuery.data?.delivery ?? null;
   const error = selectedId === null ? deliveriesQuery.error : selectedQuery.error;
+  const taskTitle = <bdi dir={textDirection(task.title)}>{task.title}</bdi>;
 
   return (
     <Dialog
@@ -1138,7 +1139,7 @@ function WebhookDeliveriesDialog({
         <DialogHeader>
           <DialogTitle>
             <T>
-              Deliveries · <Var>{task.title}</Var>
+              Deliveries · <Var>{taskTitle}</Var>
             </T>
           </DialogTitle>
           <DialogDescription>
@@ -1568,7 +1569,9 @@ function ScheduledTaskDestination({
             <ComboboxList scrollAreaClassName="max-h-72">
               {rows.map((row, index) => (
                 <ComboboxItem key={row.id} index={index} value={row.id}>
-                  <span className="block truncate">{row.title}</span>
+                  <span className="block truncate" dir={textDirection(row.title)}>
+                    {row.title}
+                  </span>
                 </ComboboxItem>
               ))}
             </ComboboxList>
@@ -1974,7 +1977,9 @@ function ScheduledTaskEditorForm({
                 <SelectPopup>
                   {projects.map((project) => (
                     <SelectItem key={project.id} value={project.id} label={project.title}>
-                      <span className="block truncate">{project.title}</span>
+                      <span className="block truncate" dir={textDirection(project.title)}>
+                        {project.title}
+                      </span>
                       {allProjects.some(
                         (other) =>
                           other.title === project.title &&

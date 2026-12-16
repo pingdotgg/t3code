@@ -183,6 +183,36 @@ it.live("lays a plain wrapper out as links around its repositories' worktrees", 
 const byName = (left: { readonly name: string }, right: { readonly name: string }) =>
   left.name.localeCompare(right.name);
 
+it.live("treats a plain wrapper with a partial .git directory as a plain wrapper", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, repository } = yield* fixture;
+      const shop = path.join(tmp, "shop");
+      const a = yield* repository("shop/a");
+      const b = yield* repository("shop/b");
+      // Some tools leave only `.git/info/exclude` behind; Git does not see a repository here.
+      yield* fileSystem.makeDirectory(path.join(shop, ".git", "info"), { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(shop, ".git", "info", "exclude"),
+        "# tool-managed exclusions\n",
+      );
+      state.workspaceRoot = shop;
+      state.trackedFolders = tracked(a, b);
+
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const plan = yield* taskFolders.plan({ projectId });
+      assert.isFalse(plan?.projectIsRepository);
+
+      const { taskFolder } = yield* create("feature");
+      assert.isFalse(taskFolder.projectIsWorktree);
+      assert.deepEqual(taskFolder.repositories.map((repository) => repository.name).toSorted(), [
+        "a",
+        "b",
+      ]);
+    }),
+  ),
+);
+
 it.live("keeps a Git project and its sibling repository side by side", () =>
   withState((state) =>
     Effect.gen(function* () {
