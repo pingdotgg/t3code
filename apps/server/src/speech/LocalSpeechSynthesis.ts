@@ -1284,6 +1284,7 @@ const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
+  const environment = yield* HostProcess.Environment;
   const { runtime, error: unavailable } = localSynthesisRuntime({
     platform,
     architecture,
@@ -1325,7 +1326,7 @@ const make = Effect.gen(function* () {
     yield* Effect.gen(function* () {
       const child = yield* spawner.spawn(
         ChildProcess.make(
-          cliArchiveTarCommand(platform, process.env),
+          cliArchiveTarCommand(platform, environment),
           ["-xf", archivePath, "-C", staging],
           {
             stdin: "ignore",
