@@ -62,6 +62,12 @@ export function resolveProjectIconSymbol(
 
 export type ProjectChipIcon = { readonly kind: "favicon"; readonly uri: string } | ProjectIconGlyph;
 
+interface ProjectChipIconSource {
+  readonly projectIcon?: ProjectIconOverride | null;
+  readonly faviconUrl: () => string | null;
+}
+
+/** Tries the project, then its group's fallbacks in order, before its own monogram, like `ProjectFavicon`. */
 export function resolveProjectChipIcon(
   project: {
     readonly title: string;
@@ -70,12 +76,15 @@ export function resolveProjectChipIcon(
   } | null,
   scratchWorkspaceRoot: string | null | undefined,
   faviconUrl: () => string | null,
+  fallbacks: ReadonlyArray<ProjectChipIconSource> = [],
 ): ProjectChipIcon | null {
   if (!project || isScratchProject(project, scratchWorkspaceRoot)) return null;
-  const glyph = resolveProjectIconGlyph(project.projectIcon, project.title);
-  if (glyph) return glyph;
-  const url = faviconUrl();
-  if (url && !isProjectFaviconFallbackUrl(url)) return { kind: "favicon", uri: url };
+  for (const source of [{ projectIcon: project.projectIcon, faviconUrl }, ...fallbacks]) {
+    const glyph = resolveProjectIconGlyph(source.projectIcon, project.title);
+    if (glyph) return glyph;
+    const url = source.faviconUrl();
+    if (url && !isProjectFaviconFallbackUrl(url)) return { kind: "favicon", uri: url };
+  }
   return projectAutoMonogram(project.title);
 }
 

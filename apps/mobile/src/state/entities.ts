@@ -17,6 +17,10 @@ import {
   type ServerConfig,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  buildHomeProjectScopes,
+  homeProjectIconFallbacksByKey,
+} from "@t3tools/client-runtime/state/home-project-scopes";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import {
   guessThreadLinkRef,
@@ -36,6 +40,11 @@ import { resolveProjectChipIcon } from "../lib/projectIcon";
 import { projectGlyphImageAtom, projectGlyphKey } from "../native/ProjectChipIconImages";
 import { projectFaviconUrlAtom } from "./assets";
 import { orchestrationEnvironment } from "./orchestration";
+import { mobilePreferencesAtom } from "./preferences";
+import {
+  DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS,
+  resolveMobileProjectGroupingSettings,
+} from "./project-grouping.logic";
 import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { environmentThreadDetails, environmentThreadShells } from "./threads";
@@ -106,6 +115,21 @@ const decodeThreadChipTargets = Schema.decodeUnknownSync(
   ),
 );
 
+// The thread list's per-checkout fallbacks, shared so chips match its rows.
+const projectIconFallbacksByKeyAtom = Atom.make((get) => {
+  const preferences = get(mobilePreferencesAtom);
+  const { sidebarProjectGroupingMode } = AsyncResult.isSuccess(preferences)
+    ? resolveMobileProjectGroupingSettings(preferences.value)
+    : DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS;
+  return homeProjectIconFallbacksByKey(
+    buildHomeProjectScopes({
+      projects: get(environmentProjects.projectsAtom),
+      environmentId: null,
+      projectGroupingMode: sidebarProjectGroupingMode,
+    }),
+  );
+}).pipe(Atom.withLabel("mobile-project-icon-fallbacks"));
+
 const threadProjectChipIconAtom = Atom.family((key: string) => {
   const ref = scopeThreadRef(...decodeThreadKey(JSON.parse(key)));
   return Atom.make((get): string | null => {
@@ -129,19 +153,25 @@ const threadProjectChipIconAtom = Atom.family((key: string) => {
           }),
         )
       : null;
+    const faviconUrl = (source: EnvironmentProject) => () =>
+      get(
+        projectFaviconUrlAtom({
+          environmentId: source.environmentId,
+          cwd: source.workspaceRoot,
+          faviconPath: source.faviconPath,
+        }),
+      );
+    const fallbacks = project
+      ? (get(projectIconFallbacksByKeyAtom).get(`${project.environmentId}:${project.id}`) ?? [])
+      : [];
     const icon = resolveProjectChipIcon(
       project,
       get(serverEnvironment.configValueAtom(ref.environmentId))?.scratchWorkspaceRoot,
-      () =>
-        project
-          ? get(
-              projectFaviconUrlAtom({
-                environmentId: ref.environmentId,
-                cwd: project.workspaceRoot,
-                faviconPath: project.faviconPath,
-              }),
-            )
-          : null,
+      project ? faviconUrl(project) : () => null,
+      fallbacks.map((source) => ({
+        projectIcon: source.projectIcon,
+        faviconUrl: faviconUrl(source),
+      })),
     );
     if (!icon) return null;
     if (icon.kind === "favicon") return icon.uri;
