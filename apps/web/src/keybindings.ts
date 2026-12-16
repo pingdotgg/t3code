@@ -392,6 +392,29 @@ export function formatShortcutLabel(
   return isMacPlatform(platform) ? parts.join("") : parts.join("+");
 }
 
+const PLATFORM_WHEN_IDENTIFIERS = new Set(["isMac", "isDesktop", "isWeb"]);
+
+/**
+ * The focus or panel state a command's latest rule requires, so a label can name a
+ * binding that only applies there. Platform identifiers keep their real values.
+ */
+export function shortcutContextForCommand(
+  keybindings: ResolvedKeybindingsConfig,
+  command: KeybindingCommand,
+): Partial<ShortcutMatchContext> {
+  const context: Record<string, boolean> = {};
+  const collect = (node: KeybindingWhenNode | undefined): void => {
+    if (node?.type === "and") {
+      collect(node.left);
+      collect(node.right);
+    } else if (node?.type === "identifier" && !PLATFORM_WHEN_IDENTIFIERS.has(node.name)) {
+      context[node.name] = true;
+    }
+  };
+  collect(keybindings.findLast((binding) => binding.command === command)?.whenAst);
+  return context;
+}
+
 export function shortcutLabelForCommand(
   keybindings: ResolvedKeybindingsConfig,
   command: KeybindingCommand | null,
