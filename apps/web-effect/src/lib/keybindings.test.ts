@@ -103,6 +103,35 @@ it("runs a US Mac Option+letter binding from the physical key, dead keys include
   );
 });
 
+it("leaves AltGr text to the page instead of running a shortcut off macOS, as apps/web", () => {
+  const keybindings = compileResolvedKeybindingsConfig([
+    { key: "l", command: "sidebar.toggle" },
+    { key: "mod+alt+q", command: "rightPanel.toggle" },
+  ]);
+  const handled = new Set(["sidebar.toggle", "rightPanel.toggle"]);
+  const altGr = { meta: false, shift: false, altGraph: true };
+  assert.isNull(
+    resolveHandledCommand({ ...altGr, key: "l", code: "KeyL", ctrl: false, alt: false }, handled, {
+      keybindings,
+      platform: "Linux",
+    }),
+  );
+  assert.isNull(
+    resolveHandledCommand({ ...altGr, key: "@", code: "KeyQ", ctrl: true, alt: true }, handled, {
+      keybindings,
+      platform: "Win32",
+    }),
+  );
+  assert.strictEqual(
+    resolveHandledCommand(
+      { ...altGr, altGraph: false, key: "q", code: "KeyQ", ctrl: true, alt: true },
+      handled,
+      { keybindings, platform: "Win32" },
+    ),
+    "rightPanel.toggle",
+  );
+});
+
 it("steps a find bar on Mod+G and back on Mod+Shift+G, as apps/web", () => {
   const press = (key: string, mods: { meta?: boolean; ctrl?: boolean; shift?: boolean }) => ({
     key,

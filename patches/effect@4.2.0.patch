@@ -1927,6 +1927,29 @@ index 9be1f8d2b251ca69c3a5692333eebc56943141cc..1a88e6c18ccc828907d5b3e2ef9c8f11
    endRow = Math.min(layout.rows, endRow);
    startRow = Math.min(startRow, endRow);
    const rows = [[startRow, endRow]];
+diff --git a/dist/ui/html/Html.d.ts b/dist/ui/html/Html.d.ts
+index 97a095fa085096de2e3ff45553a395e2690d464b..7ef6906337c4a1acbe935861b44f40ab5320a0b4 100644
+--- a/dist/ui/html/Html.d.ts
++++ b/dist/ui/html/Html.d.ts
+@@ -294,6 +294,10 @@ export interface PointerPayload {
+  *
+  * `repeat` is true while a key is held down and firing auto-repeats.
+  *
++ * `altGraph` is true while AltGr is held, as `getModifierState("AltGraph")`
++ * reports. Off macOS the browser also sets `ctrl` and `alt` for AltGr, so a
++ * handler tells typed AltGr text from a Ctrl+Alt shortcut with it.
++ *
+  * `editable` is true when the event's innermost target (through open shadow
+  * roots) takes typed characters: a `textarea`, a `select`, an `input` other
+  * than `button`, `checkbox`, `color`, `file`, `image`, `radio`, `range`,
+@@ -317,6 +321,7 @@ export interface KeyPayload extends SelectionPayload {
+     readonly meta: boolean;
+     readonly composing: boolean;
+     readonly repeat: boolean;
++    readonly altGraph: boolean;
+     readonly editable: boolean;
+ }
+ /**
 diff --git a/dist/ui/html/HtmlScheduler.js b/dist/ui/html/HtmlScheduler.js
 index 4d126f7ffca26f7aaa8711f0e83250edd9e33117..efc822c06a0245340b5a3640143d883a36783091 100644
 --- a/dist/ui/html/HtmlScheduler.js
@@ -1972,6 +1995,30 @@ index 4d126f7ffca26f7aaa8711f0e83250edd9e33117..efc822c06a0245340b5a3640143d883a
        }
      } finally {
        this.active = outer;
+diff --git a/dist/ui/html/internal/defaults.js b/dist/ui/html/internal/defaults.js
+index 546f673969cf54042ce6db9701c9b8c64b87bc9b..eee7b27e94843e672f0d1d179fb7de7257148149 100644
+--- a/dist/ui/html/internal/defaults.js
++++ b/dist/ui/html/internal/defaults.js
+@@ -362,6 +362,7 @@ export const keyPayload = (key, details, path = []) => ({
+   meta: details?.meta === true,
+   composing: details?.composing === true,
+   repeat: details?.repeat === true,
++  altGraph: details?.altGraph === true,
+   editable: details?.editable ?? isEditable(path),
+   selectionStart: details?.selectionStart ?? null,
+   selectionEnd: details?.selectionEnd ?? null
+diff --git a/dist/ui/html/internal/payload.js b/dist/ui/html/internal/payload.js
+index 546a7bb9603fc8bc84d26fc14bb67dd0a1e8e82b..e65e48dc6ea5cfdadcc303df565918f7840eef36 100644
+--- a/dist/ui/html/internal/payload.js
++++ b/dist/ui/html/internal/payload.js
+@@ -213,6 +213,7 @@ export const payloadOf = (name, event, target, element, pointer) => {
+           ...modifiers(event),
+           composing: isComposingKey(e) || composingKeyups.has(event),
+           repeat: e.repeat === true,
++          altGraph: e.getModifierState?.("AltGraph") === true,
+           editable: isEditable(event.composedPath()[0] ?? target),
+           ...selectionOf(target)
+         };
 diff --git a/dist/ui/internal/sharedRun.js b/dist/ui/internal/sharedRun.js
 index f76e42cb3407d5e87b9cd4377ed7b751871a7442..661d8001f6cffb6474ba6f9106b2d297cc321c6a 100644
 --- a/dist/ui/internal/sharedRun.js
@@ -5041,6 +5088,29 @@ index 0171c60c1de36ffa3c44bb85f21db9ddffb8e858..c7dac8d7b001de449b32c3503e550482
    endRow = Math.min(layout.rows, endRow)
    startRow = Math.min(startRow, endRow)
  
+diff --git a/src/ui/html/Html.ts b/src/ui/html/Html.ts
+index 780a4628f44f30ccda05438d7727dc10cd7831ac..58c2082b218429b57f68c8107e7431249aa2ed90 100644
+--- a/src/ui/html/Html.ts
++++ b/src/ui/html/Html.ts
+@@ -318,6 +318,10 @@ export interface PointerPayload {
+  *
+  * `repeat` is true while a key is held down and firing auto-repeats.
+  *
++ * `altGraph` is true while AltGr is held, as `getModifierState("AltGraph")`
++ * reports. Off macOS the browser also sets `ctrl` and `alt` for AltGr, so a
++ * handler tells typed AltGr text from a Ctrl+Alt shortcut with it.
++ *
+  * `editable` is true when the event's innermost target (through open shadow
+  * roots) takes typed characters: a `textarea`, a `select`, an `input` other
+  * than `button`, `checkbox`, `color`, `file`, `image`, `radio`, `range`,
+@@ -341,6 +345,7 @@ export interface KeyPayload extends SelectionPayload {
+   readonly meta: boolean
+   readonly composing: boolean
+   readonly repeat: boolean
++  readonly altGraph: boolean
+   readonly editable: boolean
+ }
+ 
 diff --git a/src/ui/html/HtmlScheduler.ts b/src/ui/html/HtmlScheduler.ts
 index cb110aea6cea688088cd07cb149d18c3e39f2b34..8f7d0d826865633e0fefa66632d3e79a03b317ef 100644
 --- a/src/ui/html/HtmlScheduler.ts
@@ -5092,6 +5162,30 @@ index cb110aea6cea688088cd07cb149d18c3e39f2b34..8f7d0d826865633e0fefa66632d3e79a
        }
      } finally {
        this.active = outer
+diff --git a/src/ui/html/internal/defaults.ts b/src/ui/html/internal/defaults.ts
+index d83f1d8db6a8dbd8b0ff3abe2c0f0c2dbbcc184e..8fcc480a4abaf3b06a2e7ba745259f729b2a5c3b 100644
+--- a/src/ui/html/internal/defaults.ts
++++ b/src/ui/html/internal/defaults.ts
+@@ -559,6 +559,7 @@ export const keyPayload = (
+   meta: details?.meta === true,
+   composing: details?.composing === true,
+   repeat: details?.repeat === true,
++  altGraph: details?.altGraph === true,
+   editable: details?.editable ?? isEditable(path),
+   selectionStart: details?.selectionStart ?? null,
+   selectionEnd: details?.selectionEnd ?? null
+diff --git a/src/ui/html/internal/payload.ts b/src/ui/html/internal/payload.ts
+index 36986d98ac79d58ac199d0b8a35d9911e0546957..359e90cc287d7350fe14ae36f254057771f81374 100644
+--- a/src/ui/html/internal/payload.ts
++++ b/src/ui/html/internal/payload.ts
+@@ -244,6 +244,7 @@ export const payloadOf = (
+         ...modifiers(event),
+         composing: isComposingKey(e) || composingKeyups.has(event),
+         repeat: e.repeat === true,
++        altGraph: e.getModifierState?.("AltGraph") === true,
+         editable: isEditable(event.composedPath()[0] ?? target),
+         ...selectionOf(target)
+       }
 diff --git a/src/ui/internal/sharedRun.ts b/src/ui/internal/sharedRun.ts
 index 5e3b9e29963d8b39e469f78292b26cc9f1994377..7646c2f30b69526634fb8923c923cc5581e9da9f 100644
 --- a/src/ui/internal/sharedRun.ts

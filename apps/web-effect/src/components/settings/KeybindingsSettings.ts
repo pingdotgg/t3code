@@ -113,6 +113,7 @@ const KeyPress = {
   ctrl: Schema.Boolean,
   alt: Schema.Boolean,
   shift: Schema.Boolean,
+  altGraph: Schema.Boolean,
 };
 
 const KeybindingsSettingsMessage = UiSchema.TaggedEnum({
@@ -353,6 +354,7 @@ function KeyRecorder(h: H, m: M, label: string, draft: KeybindingDraft) {
               ctrl: press.ctrl,
               alt: press.alt,
               shift: press.shift,
+              altGraph: press.altGraph,
             }),
       { preventDefault: true },
     );

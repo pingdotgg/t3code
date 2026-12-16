@@ -154,6 +154,7 @@ describe("ImageLightbox drawing keys", () => {
       meta: mods.meta ?? false,
       composing: false,
       repeat: false,
+      altGraph: false,
       editable: false,
       selectionStart: null,
       selectionEnd: null,

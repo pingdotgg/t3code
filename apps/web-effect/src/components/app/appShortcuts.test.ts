@@ -36,6 +36,7 @@ const press = (key: string, modifiers: { meta?: boolean; shift?: boolean } = {})
   meta: modifiers.meta ?? false,
   composing: false,
   repeat: false,
+  altGraph: false,
   editable: false,
   selectionStart: null,
   selectionEnd: null,

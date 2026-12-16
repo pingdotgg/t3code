@@ -38,6 +38,7 @@ export interface KeyPressLike {
   readonly ctrl: boolean;
   readonly shift: boolean;
   readonly alt: boolean;
+  readonly altGraph?: boolean;
   readonly editable?: boolean;
 }
 
@@ -145,6 +146,7 @@ function toShortcutEvent(press: KeyPressLike, key: string) {
     ctrlKey: press.ctrl,
     shiftKey: press.shift,
     altKey: press.alt,
+    getModifierState: (modifier: "AltGraph") => modifier === "AltGraph" && press.altGraph === true,
   };
 }
 

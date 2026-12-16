@@ -103,6 +103,7 @@ export const PinShortcutPressed = Mount.makeStream(
                 ctrl: event.ctrlKey,
                 shift: event.shiftKey,
                 alt: event.altKey,
+                altGraph: event.getModifierState("AltGraph"),
               };
               if (!isPinShortcut(press, keybindings)) return;
               event.preventDefault();

@@ -22,7 +22,10 @@ import {
   type ShortcutEventLike,
   US_SHIFTED_TO_UNSHIFTED_KEYS,
 } from "@t3tools/shared/keybindings";
-import { ctrlShiftPunctuationKey } from "@t3tools/shared/keybindingMatching";
+import {
+  createKeybindingShortcutMatcher,
+  ctrlShiftPunctuationKey,
+} from "@t3tools/shared/keybindingMatching";
 import { getKeyboardLayoutMap } from "@t3tools/shared/keyboardLayout";
 import { foldSearchText } from "@t3tools/shared/path";
 
@@ -715,6 +718,7 @@ export function keybindingFromKeyPress(
     readonly ctrl: boolean;
     readonly alt: boolean;
     readonly shift: boolean;
+    readonly altGraph?: boolean | undefined;
   },
   platform: string,
   options?: { readonly layoutCharacter?: boolean },
@@ -726,16 +730,16 @@ export function keybindingFromKeyPress(
     ctrlKey: press.ctrl,
     altKey: press.alt,
     shiftKey: press.shift,
+    getModifierState: (modifier) => modifier === "AltGraph" && press.altGraph === true,
   };
+  // AltGr text can look like a plain letter or Ctrl+Alt chord that will never match this press.
+  if (createKeybindingShortcutMatcher(event, platform).keys.size === 0) return null;
   const key = options?.layoutCharacter
     ? recordedLayoutShortcutKey(event, platform)
     : shortcutKeyFromPress(event, platform);
-  // A dead letter key (US Mac Option+E) records its letter. Effect UI's key payload has no
-  // AltGraph state, so off macOS Ctrl+Alt stands in for AltGr, which keeps its dead key.
+  // A dead letter key (US Mac Option+E) records its letter.
   const deadLetter =
-    key === "dead" &&
-    (press.alt || press.meta || press.ctrl) &&
-    (isMacPlatform(platform) || !(press.ctrl && press.alt))
+    key === "dead" && (press.alt || press.meta || press.ctrl)
       ? event.code?.match(/^Key([A-Z])$/)?.[1]
       : undefined;
   const normalized = (deadLetter ?? key).toLowerCase();

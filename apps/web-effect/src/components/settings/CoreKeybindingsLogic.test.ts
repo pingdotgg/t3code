@@ -106,8 +106,9 @@ describe("keybinding rows match apps/web", () => {
     assert.strictEqual(press("KeyE", ">"), "ctrl+shift+.");
   });
 
-  it("records US Mac Option+E, I, N and U by their letter, and leaves bare and AltGr dead keys", () => {
+  it("records US Mac Option+E, I, N and U by their letter, and skips bare dead keys and AltGr text", () => {
     const released = { meta: false, ctrl: false, alt: false, shift: false };
+    const altGraph = { ...released, altGraph: true };
     for (const options of [undefined, { layoutCharacter: true }]) {
       assert.strictEqual(
         keybindingFromKeyPress(
@@ -129,12 +130,20 @@ describe("keybinding rows match apps/web", () => {
       assert.isNull(
         keybindingFromKeyPress({ ...released, key: "Dead", code: "KeyE" }, MAC, options),
       );
-      assert.isNull(
+      for (const [press, platform] of [
+        [{ ...altGraph, key: "Dead", code: "KeyE", ctrl: true, alt: true }, "Win32"],
+        [{ ...altGraph, key: "@", code: "KeyQ", ctrl: true, alt: true }, "Win32"],
+        [{ ...altGraph, key: "l", code: "KeyL" }, "Linux"],
+      ] as const) {
+        assert.isNull(keybindingFromKeyPress(press, platform, options));
+      }
+      assert.strictEqual(
         keybindingFromKeyPress(
           { ...released, key: "Dead", code: "KeyE", ctrl: true, alt: true },
           "Win32",
           options,
         ),
+        "mod+alt+e",
       );
     }
   });

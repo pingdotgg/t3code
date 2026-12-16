@@ -404,6 +404,7 @@ export const WatchCiteSelection = Mount.makeStream(
                 ctrl: event.ctrlKey,
                 shift: event.shiftKey,
                 alt: event.altKey,
+                altGraph: event.getModifierState("AltGraph"),
                 editable: isEditableTarget(event.target),
               },
               args.keybindings,
