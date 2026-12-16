@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
+  EventId,
   GitRefName,
   ProjectId,
   ProviderInstanceId,
@@ -25,6 +26,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
@@ -203,6 +205,24 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
           cause: rejection,
         });
       yield* Ref.update(commands, (recorded) => [...recorded, command]);
+      if (command.type === "thread.pull-request.watch" && command.relinkRunId) {
+        return {
+          sequence: 1,
+          storedEvents: [
+            {
+              sequence: 1,
+              commandId: command.commandId,
+              event: {
+                id: EventId.make("event:relink"),
+                type: "thread.pull-request-link-updated" as const,
+                threadId: thread.id,
+                occurredAt: DateTime.makeUnsafe(thread.updatedAt),
+                payload: makeLink(command.number),
+              },
+            },
+          ],
+        };
+      }
       return { sequence: 1, storedEvents: [] };
     });
   const layerDependencies = Layer.mergeAll(
@@ -561,6 +581,26 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
               relinkRunId: activeRunId,
             })),
           );
+          for (const second of [b, makeLink(4)]) {
+            const partial = yield* makeHarness({
+              thread: makeThread([a, b]),
+              activeRunId,
+              reject: (command) =>
+                (command.type === "thread.pull-request.watch" ||
+                  command.type === "thread.pull-request.link") &&
+                command.number === second.number
+                  ? "dispatch failed"
+                  : null,
+            });
+            const error = yield* partial
+              .call("link_pull_requests", { urls: [a.url, second.url] })
+              .pipe(Effect.flip);
+            expect(error).toMatchObject({
+              _tag: "PullRequestLinkFailedError",
+              message: expect.stringContaining(a.url),
+            });
+            expect(error).not.toMatchObject({ message: expect.stringContaining(second.url) });
+          }
         }),
     );
 

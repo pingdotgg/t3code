@@ -63,7 +63,8 @@ export class PullRequestWatchService extends Context.Service<
     readonly relink: (
       thread: OrchestrationV2ThreadShell,
       targets: ReadonlyArray<ResolvedTarget>,
-    ) => Effect.Effect<ReadonlyArray<string>, Orchestrator.OrchestratorV2Error>;
+      onReleased: (url: string) => void,
+    ) => Effect.Effect<void, Orchestrator.OrchestratorV2Error>;
     readonly setWatching: (input: {
       readonly threadId: ThreadId;
       readonly target: PullRequestTarget;
@@ -257,9 +258,9 @@ const make = Effect.gen(function* () {
   const relink = Effect.fn("PullRequestWatchService.relink")(function* (
     thread: OrchestrationV2ThreadShell,
     targets: ReadonlyArray<ResolvedTarget>,
+    onReleased: (url: string) => void,
   ) {
-    const released: string[] = [];
-    if (thread.activeRunId === null || targets.length === 0) return released;
+    if (thread.activeRunId === null || targets.length === 0) return;
     for (const link of visibleThreadPullRequests(threadPullRequestsOf(thread))) {
       if (
         link.watch?.until !== "merged" ||
@@ -278,9 +279,9 @@ const make = Effect.gen(function* () {
         until: "checks",
         relinkRunId: thread.activeRunId,
       });
-      if (result.storedEvents.length > 0) released.push(link.url);
+      // Each dispatch commits independently, even if a later target fails.
+      if (result.storedEvents.length > 0) onReleased(link.url);
     }
-    return released;
   });
 
   return PullRequestWatchService.of({ setWatching, relink });

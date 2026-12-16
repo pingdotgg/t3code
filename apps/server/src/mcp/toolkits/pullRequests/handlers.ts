@@ -523,13 +523,20 @@ const make = Effect.gen(function* () {
   });
 
   const dispatchFailure =
-    (Failure: typeof PullRequestLinkFailedError | typeof PullRequestUnlinkFailedError) =>
+    (
+      Failure: typeof PullRequestLinkFailedError | typeof PullRequestUnlinkFailedError,
+      released?: readonly string[],
+    ) =>
     <E>(
       cause: Cause.Cause<E>,
     ): Effect.Effect<never, PullRequestLinkFailedError | PullRequestUnlinkFailedError> =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.failCause(cause as Cause.Cause<never>)
-        : Effect.fail(new Failure({ cause }));
+        : Effect.fail(
+            Failure === PullRequestLinkFailedError && released?.length
+              ? new PullRequestLinkFailedError({ cause, next: relinkHint(released) })
+              : new Failure({ cause }),
+          );
 
   // The domain service owns the registration span.
   const setWatching = Effect.fnUntraced(function* (
@@ -949,9 +956,11 @@ const make = Effect.gen(function* () {
   ) {
     const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
     if (scope.thread?.threadId !== thread.id || scope.thread.subagent) return [];
-    return yield* watches
-      .relink(thread, targets)
-      .pipe(Effect.catchCause(dispatchFailure(PullRequestLinkFailedError)));
+    const released: string[] = [];
+    yield* watches
+      .relink(thread, targets, (url) => released.push(url))
+      .pipe(Effect.catchCause(dispatchFailure(PullRequestLinkFailedError, released)));
+    return released;
   });
 
   const relinkHint = (urls: readonly string[]) =>
@@ -1053,7 +1062,7 @@ const make = Effect.gen(function* () {
               url: target.url,
               source: "agent",
             });
-          }).pipe(Effect.catchCause(dispatchFailure(PullRequestLinkFailedError))),
+          }).pipe(Effect.catchCause(dispatchFailure(PullRequestLinkFailedError, released))),
         );
         const byRepository = (prs: ReadonlyArray<ResolvedTarget>) =>
           [...Map.groupBy(prs, (pr) => `${pr.host}/${pr.repository}`).values()].map((group) => ({
