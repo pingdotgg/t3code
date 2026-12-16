@@ -1633,6 +1633,15 @@ importers:
 
   apps/web-effect:
     dependencies:
+      '@betteroffice/docx':
+        specifier: 0.6.1
+        version: 0.6.1(@betteroffice/fonts-cjk@0.5.0)
+      '@betteroffice/fonts':
+        specifier: 0.5.0
+        version: 0.5.0(@betteroffice/fonts-cjk@0.5.0)
+      '@betteroffice/pptx':
+        specifier: 0.6.1
+        version: 0.6.1(@betteroffice/fonts-cjk@0.5.0)
       '@betteroffice/xlsx':
         specifier: 0.6.1
         version: 0.6.1(@betteroffice/fonts-cjk@0.5.0)

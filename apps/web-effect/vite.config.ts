@@ -180,7 +180,7 @@ const browserTestApiPort = 24_000 + ((Hash.string(import.meta.dirname) >>> 0) % 
 
 const browserTestProject = {
   extends: true,
-  // Pre-bundle lazy dependencies (apps/web's image worker, the devtools) to avoid mid-run reloads:
+  // Pre-bundle lazy dependencies (apps/web's image and office workers, the devtools) to avoid mid-run reloads:
   // a reload loads a second copy of effect, so ui parts stop recognizing its element builders.
   optimizeDeps: {
     include: [
@@ -189,6 +189,12 @@ const browserTestProject = {
       "effect/testing",
       "@effect/ui-devtools",
       "tiff",
+      "@betteroffice/docx/editor",
+      "@betteroffice/docx/layout",
+      "@betteroffice/docx/layout/render",
+      "@betteroffice/docx/yrs",
+      "@betteroffice/fonts",
+      "@betteroffice/pptx",
     ],
   },
   test: {
