@@ -551,6 +551,15 @@ describe("extractTerminalLinks", () => {
     },
   );
 
+  it.each(["app/(home,search)/[user].tsx:3:5", "(home,search)/[user].tsx:3:5"])(
+    "keeps the Expo Router shared route %s whole in a tsc error",
+    (text) => {
+      expect(
+        extractTerminalLinks(`${text}: error TS2322: Type 'number' is not assignable`),
+      ).toEqual([{ kind: "path", text, start: 0, end: text.length }]);
+    },
+  );
+
   it.each([["./src/a.js:1:function inner() {", "./src/a.js:1:function", "./src/a.js:1"]])(
     "keeps %s whole and offers its location as the fallback",
     (line, text, fallback) => {
