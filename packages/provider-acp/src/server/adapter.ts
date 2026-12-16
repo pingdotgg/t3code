@@ -2130,8 +2130,10 @@ interface ActiveAcpTurn {
     }
   >;
   interrupted: boolean;
-  /** The prompt returned without failing and its roster scan has not been applied yet. */
-  promptSettling: boolean;
+  /** Held by a prompt that returned without failing until its roster scan has been applied. */
+  promptSettling: object | undefined;
+  /** Counts reconcile requests from session updates; a scan taken before the latest is stale. */
+  outlivingSubagentRequests: number;
   /** Done when Stop interrupts the turn, so a roster scan in flight is abandoned. */
   readonly stopRequested: Deferred.Deferred<void>;
   finalized: boolean;
@@ -6638,6 +6640,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         /** One scan of the agent's roster, and the tracked state it was asked about. */
         interface OutlivingSubagentsRead {
           readonly allowIdle: boolean;
+          readonly requests: number;
           readonly untracked: ReadonlyArray<OutlivingSubagentAtWork>;
           readonly requested: ReadonlySet<string>;
           readonly seen: ReadonlyMap<
@@ -6645,6 +6648,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             OutlivingSubagentCandidate & {
               readonly parked: boolean;
               readonly workerIds: ReadonlyArray<string> | undefined;
+              readonly childSessionId: string | null;
             }
           >;
           readonly reported: OutlivingSubagentsReport | undefined;
@@ -6717,55 +6721,70 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ): Effect.fn.Return<OutlivingSubagentsRead | undefined> {
           const readSubagents = flavor.subagentsOutlivingPrompt;
           if (readSubagents === undefined) return undefined;
-          return yield* outlivingSubagentScanPermit.withPermit(
-            Effect.gen(function* () {
-              if (!(yield* isOutlivingSubagentsTurnActive(context))) return undefined;
-              const allowIdle = readOptions?.allowIdle !== false;
-              const untracked = yield* untrackedOutlivingSubagents(
-                context,
-                flavor.outlivingSubagentsAtWork === undefined
-                  ? []
-                  : yield* flavor.outlivingSubagentsAtWork({
-                      sessionId: context.nativeThreadId,
-                    }),
-              );
-              const candidates = outlivingSubagentCandidates(context, allowIdle);
-              const seen = new Map(
-                [...candidates].map(([taskId, candidate]) => [
-                  taskId,
-                  {
-                    ...candidate,
-                    parked: candidate.subagent.task.parked === true,
-                    workerIds: candidate.subagent.workerIds,
-                  },
-                ]),
-              );
-              const childSessionIds = new Map(knownChildSessions(candidates));
-              const parkedTaskIds = [...seen].flatMap(([id, { parked }]) => (parked ? [id] : []));
-              // Asked about in the same scan, because applying the read starts tracking them.
-              for (const child of untracked) {
-                if (
-                  child.parked !== true &&
-                  !(allowIdle && outlivingSubagentLaunchSettled(context, child.nativeTaskId))
-                ) {
-                  continue;
+          return yield* outlivingSubagentScanPermit
+            .withPermit(
+              Effect.gen(function* () {
+                if (!(yield* isOutlivingSubagentsTurnActive(context))) return undefined;
+                const allowIdle = readOptions?.allowIdle !== false;
+                const requests = context.outlivingSubagentRequests;
+                const untracked = yield* untrackedOutlivingSubagents(
+                  context,
+                  flavor.outlivingSubagentsAtWork === undefined
+                    ? []
+                    : yield* flavor.outlivingSubagentsAtWork({
+                        sessionId: context.nativeThreadId,
+                      }),
+                );
+                const candidates = outlivingSubagentCandidates(context, allowIdle);
+                const seen = new Map(
+                  [...candidates].map(([taskId, candidate]) => [
+                    taskId,
+                    {
+                      ...candidate,
+                      parked: candidate.subagent.task.parked === true,
+                      workerIds: candidate.subagent.workerIds,
+                      childSessionId: candidate.subagent.childSessionId,
+                    },
+                  ]),
+                );
+                const childSessionIds = new Map(knownChildSessions(candidates));
+                const parkedTaskIds = [...seen].flatMap(([id, { parked }]) => (parked ? [id] : []));
+                // Asked about in the same scan, because applying the read starts tracking them.
+                for (const child of untracked) {
+                  if (
+                    child.parked !== true &&
+                    !(allowIdle && outlivingSubagentLaunchSettled(context, child.nativeTaskId))
+                  ) {
+                    continue;
+                  }
+                  childSessionIds.set(child.nativeTaskId, [child.childSessionId]);
+                  if (child.parked === true) parkedTaskIds.push(child.nativeTaskId);
                 }
-                childSessionIds.set(child.nativeTaskId, [child.childSessionId]);
-                if (child.parked === true) parkedTaskIds.push(child.nativeTaskId);
-              }
-              const requested = new Set([...candidates.keys(), ...childSessionIds.keys()]);
-              const reported =
-                requested.size === 0
-                  ? undefined
-                  : yield* readSubagents({
-                      sessionId: context.nativeThreadId,
-                      nativeTaskIds: [...requested],
-                      childSessionIds,
-                      parkedTaskIds,
-                    });
-              return { allowIdle, untracked, requested, seen, reported };
-            }),
-          );
+                const requested = new Set([...candidates.keys(), ...childSessionIds.keys()]);
+                const reported =
+                  requested.size === 0
+                    ? undefined
+                    : yield* readSubagents({
+                        sessionId: context.nativeThreadId,
+                        nativeTaskIds: [...requested],
+                        childSessionIds,
+                        parkedTaskIds,
+                      });
+                return { allowIdle, requests, untracked, requested, seen, reported };
+              }),
+            )
+            .pipe(
+              // A stopped or ended turn must not keep the scan permit from the next one.
+              Effect.raceFirst(
+                Effect.as(
+                  Effect.raceFirst(
+                    Deferred.await(context.stopRequested),
+                    Deferred.await(context.completed),
+                  ),
+                  undefined,
+                ),
+              ),
+            );
         });
 
         /**
@@ -6777,6 +6796,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (read === undefined) return;
             const isTurnActive = isOutlivingSubagentsTurnActive(context);
             if (!(yield* isTurnActive)) return;
+            // An update since the scan can have woken a subagent without changing what is tracked
+            // of it; the reconcile that update asked for applies a newer scan.
+            if (read.requests !== context.outlivingSubagentRequests) return;
             const hadDeferredWork =
               applyOptions?.rearmOnClear === true && hasDeferredBackgroundWork(context);
             const adopted = new Set<string>();
@@ -6804,7 +6826,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     seen.status === status &&
                     seen.epoch === epoch &&
                     seen.parked === (subagent.task.parked === true) &&
-                    seen.workerIds === subagent.workerIds
+                    seen.workerIds === subagent.workerIds &&
+                    seen.childSessionId === subagent.childSessionId
                   );
                 },
               ),
@@ -6833,6 +6856,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ) {
             return;
           }
+          context.outlivingSubagentRequests += 1;
           const pending = context.outlivingSubagentReconcile;
           if (pending !== undefined) {
             pending.rerun = true;
@@ -11734,7 +11758,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               !hasDeferredBackgroundWork(context);
             if (!stillCurrent()) return;
             // Prompt settlement decides how the turn ends once its roster scan is applied.
-            if (context.promptSettling) return;
+            if (context.promptSettling !== undefined) return;
             // A roster scan in flight may be about to report a subagent back at work.
             const reconcile = context.outlivingSubagentReconcile;
             if (reconcile !== undefined) {
@@ -12510,6 +12534,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               context.appContextOffered = settle.appContext.before;
             }
           };
+          // A steered prompt in the same turn can be settling too; each releases only its own hold.
+          const settling = {};
+          const releaseSettling = () => {
+            if (context.promptSettling === settling) context.promptSettling = undefined;
+          };
           const settleReconciledPrompt = Effect.fnUntraced(function* (
             status: "completed" | "cancelled" | "interrupted" | "failed",
             outlivingSubagents: OutlivingSubagentsRead | undefined,
@@ -12747,7 +12776,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     return;
                   }
                   // Failures are reported above; only the rest waits for the roster, off this permit.
-                  context.promptSettling = true;
+                  context.promptSettling = settling;
                   return status;
                 }),
               ).pipe(
@@ -12759,18 +12788,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       runRuntimeCallbackAtGeneration(
                         settle.generation,
                         Effect.suspend(() => {
-                          context.promptSettling = false;
+                          releaseSettling();
                           return context.finalized || superseded()
                             ? Effect.void
                             : settleReconciledPrompt(status, outlivingSubagents);
                         }),
                       ),
                     ),
-                    Effect.ensuring(
-                      Effect.sync(() => {
-                        context.promptSettling = false;
-                      }),
-                    ),
+                    Effect.ensuring(Effect.sync(releaseSettling)),
                   );
                 }),
                 Effect.andThen(() => options.testHooks?.afterPromptCallback?.() ?? Effect.void),
@@ -13063,7 +13088,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               earlyInjectedReportObserved: false,
               plans: new Map(),
               interrupted: false,
-              promptSettling: false,
+              promptSettling: undefined,
+              outlivingSubagentRequests: 0,
               stopRequested: yield* Deferred.make<void>(),
               finalized: false,
               finalizedStatus: null,
@@ -13250,9 +13276,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               context.promptSettled = true;
               context.promptSettledStatus = "completed";
               // The replayed reply ended before the prompt counted as settled.
-              const outlivingSubagents = yield* readOutlivingSubagents(context);
-              yield* runtimeCallbackPermit.withPermit(
-                applyOutlivingSubagentsRead(context, outlivingSubagents),
+              const settling = {};
+              context.promptSettling = settling;
+              yield* readOutlivingSubagents(context).pipe(
+                Effect.flatMap((outlivingSubagents) =>
+                  runtimeCallbackPermit.withPermit(
+                    applyOutlivingSubagentsRead(context, outlivingSubagents),
+                  ),
+                ),
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    if (context.promptSettling === settling) context.promptSettling = undefined;
+                  }),
+                ),
               );
               if (drainedWakeCount === 0) {
                 if (continuationWasRequested && defersFinalizeForBackgroundWork) {

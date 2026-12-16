@@ -2718,11 +2718,10 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* stopped.interrupt({ requestRuntimeRestart: true });
         assert.equal((yield* stopped.awaitTerminal()).status, "interrupted");
         const statusesAtStop = subagentStatuses().length;
-        yield* Queue.clear(readsCompleted);
-        yield* Deferred.succeed(releaseRead, undefined);
-        yield* Queue.take(readsCompleted);
+        // The next turn settles while the stopped turn's scan is still hung.
         reportAtWork = false;
         assert.equal((yield* agy.thread.turn("after stop")).terminal.status, "completed");
+        yield* Deferred.succeed(releaseRead, undefined);
         assert.notInclude(subagentStatuses().slice(statusesAtStop), "running");
 
         // A prompt that already returned settles behind its scan; Stop still ends the turn.
