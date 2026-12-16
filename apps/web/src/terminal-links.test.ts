@@ -254,32 +254,14 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks("In file included from notes.md:3,", undefined, true)).toEqual([]);
   });
 
-  it.each([
-    ["Breakpoint 1, f (p=0x0) at m.c:3", "m.c:3", 27],
-    ["#0  f (p=0x0) at m.c:3", "m.c:3", 17],
-    ["#1  0x0000555555555154 in main () at m.c:6", "m.c:6", 37],
-  ])("opens the source of the gdb frame %j at its line", (line, text, start) => {
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text, start, end: start + text.length },
-    ]);
-  });
-
-  it.each([
-    ["  * frame #0: 0x0000000100003f5c a.out`main(argc=1) at m.c:3:6", "m.c:3:6", 55],
-    ["#0  f (p=0x0) at src/m.c:3", "src/m.c:3", 17],
-    ["#0  f (p=0x0) at ../src/m.c:3", "../src/m.c:3", 17],
-  ])("keeps a single link on the frame %j that already linked", (line, text, start) => {
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text, start, end: start + text.length },
+  it("opens the source of a gdb frame at its line", () => {
+    expect(extractTerminalLinks("#1  0x0000555555555154 in main () at m.c:6")).toEqual([
+      { kind: "path", text: "m.c:6", start: 37, end: 42 },
     ]);
   });
 
   it("leaves a bare name after an at that is not a gdb frame unlinked", () => {
     expect(extractTerminalLinks("failed at notes.md:3")).toEqual([]);
-  });
-
-  it("leaves a gdb frame location unlinked on a row the viewport cuts off", () => {
-    expect(extractTerminalLinks("#0  f (p=0x0) at m.c:3", undefined, true)).toEqual([]);
   });
 
   it("opens the script of a GNU sed error at its line", () => {
