@@ -17,7 +17,7 @@ import {
   type TreeUsageSummary,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { T, useGT, Var } from "gt-react";
+import { mSource, T, useGT, Var } from "gt-react";
 import {
   ActivityIcon,
   AlertTriangleIcon,
@@ -37,7 +37,6 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { m } from "../../i18n/messages";
 import { controlPlaneEnvironment } from "../../state/controlPlane";
 import { useProjects } from "../../state/entities";
 import type { EnvironmentPresentation } from "../../state/environments";
@@ -69,7 +68,7 @@ function failureDescription(result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
 }): string {
   const err = squashAtomCommandFailure(result);
-  return err instanceof Error ? (thrownErrorMessage(err, m) ?? err.message) : String(err);
+  return err instanceof Error ? (thrownErrorMessage(err, mSource) ?? err.message) : String(err);
 }
 
 function severityBadgeVariant(severity: AttentionItem["severity"]) {
@@ -758,7 +757,7 @@ function EnvironmentControlPlaneSettings({
                       setAuditToolInput(next);
                       if (next.trim().length === 0) setAppliedAuditTool("");
                     }}
-                    placeholder={gt`Filter by tool name (e.g. t3_worktree_delete)`}
+                    placeholder={gt`Filter by tool name (e.g. mn_worktree_delete)`}
                     aria-label={gt`Filter audit by tool name`}
                   />
                   <Input

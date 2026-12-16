@@ -187,6 +187,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   ignoredFileListing: Schema.optionalKey(Schema.Boolean),
   /** projects.listIgnoredFiles honors `query`. Older servers ignore it. */
   ignoredFileSearch: Schema.optionalKey(Schema.Boolean),
+  /** Opens Windows drive paths (`C:/x`): on Windows, and on Linux under WSL. Older servers omit it. */
+  windowsDrivePaths: Schema.optionalKey(Schema.Boolean),
   environmentIcon: Schema.optionalKey(Schema.Boolean),
   /** Settings accept `environmentName`, and the descriptor's label follows it live. */
   environmentName: Schema.optionalKey(Schema.Boolean),
@@ -219,10 +221,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   linkClientPairing: Schema.optionalKey(Schema.Boolean),
   /** The same route also mints a pairing code for a link from another environment. */
   linkPairingForLink: Schema.optionalKey(Schema.Boolean),
-  /** `t3_thread_wait` with `untilDelegatedWorkSettled` names the waited run's own answer as
+  /** `mn_thread_wait` with `untilDelegatedWorkSettled` names the waited run's own answer as
       `resultRun`, never a run another send started or its restart. */
   runScopedThreadWait: Schema.optionalKey(Schema.Boolean),
-  /** Accepts `t3_thread_import`, for threads handed off here from a linked environment. */
+  /** Accepts `mn_thread_import`, for threads handed off here from a linked environment. */
   threadImport: Schema.optionalKey(Schema.Boolean),
   /** Mints pairing codes that approve one agent sign-in at a set level (`AUTO-…`). */
   mcpApprovalCodes: Schema.optionalKey(Schema.Boolean),

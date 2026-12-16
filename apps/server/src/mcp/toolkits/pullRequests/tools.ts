@@ -126,7 +126,7 @@ export class PullRequestProjectNotFoundError extends Schema.TaggedError<PullRequ
   { repository: Schema.String },
 ) {
   override get message(): string {
-    return `No project in this environment is a checkout of ${this.repository}, so its pull requests cannot be read here. Add one with t3_project_create.`;
+    return `No project in this environment is a checkout of ${this.repository}, so its pull requests cannot be read here. Add one with mn_project_create.`;
   }
 }
 
@@ -197,6 +197,7 @@ const LOCAL_FAILURE_CODES = {
   host_key_unverified: "PullRequestGitHostKeyUnverified",
   not_a_repository: "PullRequestGitNotARepository",
   path_already_exists: "PullRequestGitPathAlreadyExists",
+  push_hook_failed: "PullRequestGitPushHookFailed",
   push_rejected_by_remote: "PullRequestGitPushRejectedByRemote",
   push_rejected_non_fast_forward: "PullRequestGitPushRejectedNonFastForward",
   ref_name_conflict: "PullRequestGitRefNameConflict",

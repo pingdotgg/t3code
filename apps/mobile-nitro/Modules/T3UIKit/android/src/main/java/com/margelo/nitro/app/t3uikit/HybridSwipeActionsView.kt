@@ -7,12 +7,11 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.view.HapticFeedbackConstants
-import android.view.Menu
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
-import android.widget.PopupMenu
 import androidx.dynamicanimation.animation.FloatValueHolder
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
@@ -422,22 +421,10 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   private fun handleActionTap(action: SwipeAction) {
     performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
     if (action.menu.isNotEmpty()) {
-      val anchor = this
-      val popup = PopupMenu(context, anchor)
-      if (action.menuTitle.isNotEmpty()) {
-        popup.menu.add(Menu.NONE, -1, 0, action.menuTitle).isEnabled = false
-      }
-      action.menu.forEachIndexed { idx, item ->
-        val mi = popup.menu.add(Menu.NONE, idx, idx + 1, item.title)
-        mi.isEnabled = !item.disabled
-      }
-      popup.setOnMenuItemClickListener { item ->
-        val chosen = action.menu.getOrNull(item.itemId) ?: return@setOnMenuItemClickListener false
+      T3Menu.show(this, contextMenuSections(action.menu.toList()), title = action.menuTitle, gravity = Gravity.END) { id ->
         closeAnimated()
-        onAction?.callAndForget(chosen.id)
-        true
+        onAction?.callAndForget(id)
       }
-      popup.show()
     } else {
       closeAnimated()
       onAction?.callAndForget(action.id)

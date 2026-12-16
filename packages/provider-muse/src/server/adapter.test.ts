@@ -29,7 +29,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
-import { makeMuseAdapterV2 } from "./adapter.ts";
+import { makeMuseAdapter } from "./adapter.ts";
 import {
   ENABLED_MUSE_SETTINGS,
   MUSE_DRIVER,
@@ -105,16 +105,15 @@ const assertFails = Effect.fn("MuseTest.assertFails")(function* <A, E, R>(
   assert.strictEqual((yield* Effect.exit(effect))._tag, "Failure");
 });
 
-const awaitNext = <T extends ProviderAdapter.ProviderAdapterV2Event["type"]>(
+const awaitNext = <T extends ProviderAdapter.ProviderAdapterEvent["type"]>(
   harness: AdapterHarness.AdapterHarness,
   type: T,
   seen: ReadonlySet<unknown>,
-  predicate: (
-    event: Extract<ProviderAdapter.ProviderAdapterV2Event, { type: T }>,
-  ) => boolean = () => true,
+  predicate: (event: Extract<ProviderAdapter.ProviderAdapterEvent, { type: T }>) => boolean = () =>
+    true,
 ) => harness.awaitEventOf(type, (event) => !seen.has(event) && predicate(event));
 
-describe("MuseAdapterV2", () => {
+describe("MuseAdapter", () => {
   it.effect("connects the thread's MCP credential on native start and resume", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
@@ -136,7 +135,7 @@ describe("MuseAdapterV2", () => {
         const call = yield* fake.takeCall(nativeId ? "session/resume" : "session/start");
         assert.deepStrictEqual(call.params.config, {
           mcpServers: {
-            "t3-code": {
+            mncode: {
               transport: "streamableHttp",
               mode: "optional",
               url: "http://127.0.0.1:43210/mcp",
@@ -163,7 +162,7 @@ describe("MuseAdapterV2", () => {
           agentRules: { ...DEFAULT_AGENT_RULES_SETTINGS, overrides: { "6.2": { enabled: true } } },
         });
         const turnInputJson = JSON.stringify((yield* fake.takeCall("turn/start")).params.input);
-        assert.match(turnInputJson, /t3_feedback/);
+        assert.match(turnInputJson, /mn_feedback/);
         assert.equal(turnInputJson.includes("## Shared browser"), browser);
       }
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
@@ -221,7 +220,7 @@ describe("MuseAdapterV2", () => {
       };
       for (const kind of ["sessionNotFound", "notFound"] as const) {
         const fake = yield* makeMuse();
-        const adapter = yield* makeMuseAdapterV2({
+        const adapter = yield* makeMuseAdapter({
           instanceId: INSTANCE_ID,
           settings: ENABLED_MUSE_SETTINGS,
           environment: { PATH: "/fake/bin" },

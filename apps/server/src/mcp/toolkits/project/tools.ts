@@ -5,6 +5,7 @@ import {
   NonNegativeInt,
   ModelSelection,
   PROJECT_TRACKED_FOLDERS_MAX,
+  ProjectEntryKind,
   TrimmedNonEmptyString,
   ThreadId,
   RunId,
@@ -58,7 +59,7 @@ const shared = {
     SecureRandom.SecureRandom,
   ],
 };
-const ProjectListTool = Tool.make("t3_project_list", {
+const ProjectListTool = Tool.make("mn_project_list", {
   ...shared,
   description: "List projects. Pages can shift.",
   parameters: Schema.Struct({
@@ -73,7 +74,7 @@ const ProjectListTool = Tool.make("t3_project_list", {
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
-const ProjectReadTool = Tool.make("t3_project_read", {
+const ProjectReadTool = Tool.make("mn_project_read", {
   ...shared,
   description: "Read one project: workspace and saved scripts.",
   parameters: Schema.Struct({
@@ -83,10 +84,10 @@ const ProjectReadTool = Tool.make("t3_project_read", {
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
-const ProjectCreateTool = Tool.make("t3_project_create", {
+const ProjectCreateTool = Tool.make("mn_project_create", {
   ...shared,
   description:
-    "Register a project folder. `createWorkspaceRootIfMissing` creates it; a registered folder is rejected. No `workspaceRoot`: makes a git repo from `title` with README, icon, first commit (`commitError` on failure; project still exists). Clone first with `t3_project_clone` if needed.",
+    "Register a project folder. `createWorkspaceRootIfMissing` creates it; a registered folder is rejected. No `workspaceRoot`: makes a git repo from `title` with README, icon, first commit (`commitError` on failure; project still exists). Clone first with `mn_project_clone` if needed.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...ProjectCreatePayload.fields,
@@ -96,7 +97,7 @@ const ProjectCreateTool = Tool.make("t3_project_create", {
   success: Schema.Struct({ ...Project.fields, commitError: Schema.optional(Schema.String) }),
   dependencies: [...shared.dependencies, ManagedProjectFolders.ManagedProjectFolders],
 }).annotate(Tool.Destructive, true);
-const ProjectUpdateTool = Tool.make("t3_project_update", {
+const ProjectUpdateTool = Tool.make("mn_project_update", {
   ...shared,
   description: "Update one project's settings. Omitted fields are unchanged.",
   parameters: Schema.Struct({
@@ -106,7 +107,7 @@ const ProjectUpdateTool = Tool.make("t3_project_update", {
     defaultModelSelection: Schema.optional(Schema.NullOr(OrchestratorMcpModelSelection)),
   }),
 }).annotate(Tool.Destructive, true);
-const ProjectDeleteTool = Tool.make("t3_project_delete", {
+const ProjectDeleteTool = Tool.make("mn_project_delete", {
   ...shared,
   description: "Delete one project. Nonempty needs `force: true`. Folder on disk stays.",
   parameters: Schema.Struct({
@@ -120,10 +121,10 @@ const ProjectDeleteTool = Tool.make("t3_project_delete", {
     ManagedProjectFolders.ManagedProjectFolders,
   ],
 }).annotate(Tool.Destructive, true);
-const ProjectCloneTool = Tool.make("t3_project_clone", {
+const ProjectCloneTool = Tool.make("mn_project_clone", {
   ...shared,
   description:
-    "Clone a repository (`destinationPath` new or empty). Register after with `t3_project_create`, with the same `environmentId`.",
+    "Clone a repository (`destinationPath` new or empty). Register after with `mn_project_create`, with the same `environmentId`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...SourceControlCloneRepositoryInput.fields,
@@ -160,10 +161,10 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
     ),
   }),
 ]);
-const ThreadLaunchTool = Tool.make("t3_thread_launch", {
+const ThreadLaunchTool = Tool.make("mn_thread_launch", {
   ...shared,
   description:
-    "Create a top-level thread in its workspace before starting. Task in `message`. Omit `projectId`, model and modes to inherit yours (outside a thread, pass `projectId` or `scratch`); modes cannot exceed yours. On error or lost reply, reuse `clientRequestId`. Follow it with `t3_thread_read` or `t3_thread_wait`. Mention it with its `link`.",
+    "Create a top-level thread in its workspace before starting. Task in `message`. Omit `projectId`, model and modes to inherit yours (outside a thread, pass `projectId` or `scratch`); modes cannot exceed yours. On error or lost reply, reuse `clientRequestId`. Follow it with `mn_thread_read` or `mn_thread_wait`. Mention it with its `link`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -192,7 +193,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     attachments: Schema.optional(Schema.Array(McpAttachmentInput).check(Schema.isMaxLength(8))),
     outputSchema: Schema.optional(
       Schema.Record(Schema.String, Schema.Json).annotate({
-        description: "As in `t3_thread_send`. Needs `message`.",
+        description: "As in `mn_thread_send`. Needs `message`.",
       }),
     ),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
@@ -231,7 +232,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
-const ThreadImportTool = Tool.make("t3_thread_import", {
+const ThreadImportTool = Tool.make("mn_thread_import", {
   ...shared,
   description:
     "Create a thread here that continues a conversation handed off from another mncode environment. `messages` become its history; `continuationPrompt` starts its first run. A retry with the same `source` returns the same thread.",
@@ -251,6 +252,92 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
   // A linked environment's handoff calls this; nothing else is offered it.
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
 
+const ProjectCreateFromThreadTool = Tool.make("mn_project_create_from_thread", {
+  ...shared,
+  description:
+    "Promote a No project scratch thread and its folder threads into a registered project in place. Omit `threadId` for this thread; defers until turn end if called on its own active turn.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: Schema.optional(ThreadId),
+  }),
+  success: Schema.Struct({
+    projectId: Schema.NullOr(ProjectId),
+    promotesWhenTurnEnds: Schema.Boolean,
+  }),
+})
+  .annotate(Tool.Title, "Promote thread into a project")
+  .annotate(Tool.Destructive, true);
+
+const ProjectEnsureScratchTool = Tool.make("mn_project_ensure_scratch", {
+  ...shared,
+  description: "Ensure the built-in No project scratch workspace exists and return its projectId.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+  }),
+  success: Schema.Struct({ projectId: ProjectId }),
+  dependencies: [...shared.dependencies, ManagedProjectFolders.ManagedProjectFolders],
+})
+  .annotate(Tool.Title, "Ensure scratch project")
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.Destructive, false);
+
+const ProjectFilesTool = Tool.make("mn_project_files", {
+  ...shared,
+  description:
+    "Browse, search, read, or write relative files inside a registered project or thread worktree (`list_entries`, `list_ignored`, `search_entries`, `search_contents`, `read_file`, `write_file`).",
+  parameters: Schema.Struct({
+    action: Schema.Literals([
+      "list_entries",
+      "list_ignored",
+      "search_entries",
+      "search_contents",
+      "read_file",
+      "write_file",
+    ]),
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: Schema.optional(ProjectId),
+    threadId: Schema.optional(ThreadId),
+    directoryPath: Schema.optional(Schema.String),
+    relativePath: Schema.optional(TrimmedNonEmptyString),
+    contents: Schema.optional(Schema.String),
+    allowMissing: Schema.optional(Schema.Boolean),
+    query: Schema.optional(Schema.String),
+    kind: Schema.optional(ProjectEntryKind),
+    imageOnly: Schema.optional(Schema.Boolean),
+    caseSensitive: Schema.optional(Schema.Boolean),
+    wholeWord: Schema.optional(Schema.Boolean),
+    useRegex: Schema.optional(Schema.Boolean),
+    limit: Schema.optional(clampedPositiveInt(500)),
+  }),
+  success: Schema.Struct({ result: Schema.Unknown }),
+})
+  .annotate(Tool.Title, "Access project files")
+  .annotate(Tool.Destructive, true);
+
+const WorkspaceFoldersTool = Tool.make("mn_workspace_folders", {
+  ...shared,
+  description:
+    "Inspect project tracked folders, task folders, layout commands, or attach a tracked repository to a thread's task folder (`list`, `scan`, `task_folder`, `layout_commands`, `add_task_folder_repo`).",
+  parameters: Schema.Struct({
+    action: Schema.Literals([
+      "list",
+      "scan",
+      "task_folder",
+      "layout_commands",
+      "add_task_folder_repo",
+    ]),
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: Schema.optional(ProjectId),
+    threadId: Schema.optional(ThreadId),
+    worktreePath: Schema.optional(TrimmedNonEmptyString),
+    repositoryPath: Schema.optional(TrimmedNonEmptyString),
+    startFromOrigin: Schema.optional(Schema.Boolean),
+  }),
+  success: Schema.Struct({ result: Schema.Unknown }),
+})
+  .annotate(Tool.Title, "Manage workspace and task folders")
+  .annotate(Tool.Destructive, true);
+
 export const ProjectToolkit = Toolkit.make(
   ThreadLaunchTool,
   ThreadImportTool,
@@ -260,4 +347,8 @@ export const ProjectToolkit = Toolkit.make(
   ProjectUpdateTool,
   ProjectDeleteTool,
   ProjectCloneTool,
+  ProjectCreateFromThreadTool,
+  ProjectEnsureScratchTool,
+  ProjectFilesTool,
+  WorkspaceFoldersTool,
 );

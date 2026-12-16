@@ -12,7 +12,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import {
   ClaudeOrchestratorReplayHarness,
   makeClaudeRestartReplayHarness,
-} from "../src/orchestration-v2/Adapters/ClaudeAdapterV2.testkit.ts";
+} from "../src/orchestration-v2/Adapters/ClaudeAdapter.testkit.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";

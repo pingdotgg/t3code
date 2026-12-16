@@ -161,13 +161,11 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
     throughRun: Pick<OrchestrationV2Run, "ordinal">,
     fork: OrchestrationV2AppThread,
   ) {
-    const inheritedRunIds = fork.lineage.sideChat
-      ? null
-      : new Set(yield* projectionStore.getForkSourceRunIds(fork.id));
+    const inheritedRunIds = new Set(yield* projectionStore.getForkSourceRunIds(fork.id));
     const throughRuns = source.runs
-      .filter((run) => run.ordinal <= throughRun.ordinal && (inheritedRunIds?.has(run.id) ?? true))
+      .filter((run) => run.ordinal <= throughRun.ordinal && inheritedRunIds.has(run.id))
       .map((run) =>
-        run.status === "rolled_back" && inheritedRunIds !== null
+        run.status === "rolled_back"
           ? {
               ...run,
               status: run.startedAt === null ? ("cancelled" as const) : ("completed" as const),
@@ -191,7 +189,7 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
   },
 );
 
-/** History `thread` shows from its fork ancestors, oldest first. Side chats inherit no rows. */
+/** History `thread` inherited from its fork ancestors, oldest first. */
 export const readInheritedHandoffItems = Effect.fn(
   "orchestrationV2.contextHandoff.readInheritedHandoffItems",
 )(function* (
@@ -201,11 +199,7 @@ export const readInheritedHandoffItems = Effect.fn(
   const segments: Array<ReadonlyArray<OrchestrationV2TurnItem>> = [];
   const seen = new Set([thread.id]);
   let current = thread;
-  while (
-    current.forkedFrom?.type === "run" &&
-    current.lineage.sideChat !== true &&
-    !seen.has(current.forkedFrom.threadId)
-  ) {
+  while (current.forkedFrom?.type === "run" && !seen.has(current.forkedFrom.threadId)) {
     const { threadId, runId } = current.forkedFrom;
     seen.add(threadId);
     const source = yield* projectionStore
@@ -286,7 +280,7 @@ export function makeSideChatContext(input: {
     "You are in a side chat beside the main thread. The main thread may still be running in the same worktree. Answer the user's questions; do not continue or redo the main thread's task.";
   const header = "Main thread activity since this side chat's starting point:";
   const truncated = "- Earlier items truncated.";
-  const footer = `Use t3_thread_read on thread ${input.parentThreadId} to see the main thread's live state.`;
+  const footer = `Use mn_thread_read on thread ${input.parentThreadId} to see the main thread's live state.`;
   const kept: Array<string> = [];
   let omitted = false;
   // The cap covers the whole block, so the fixed lines are reserved before any digest line.
@@ -394,7 +388,7 @@ function withReplySources(item: OrchestrationV2TurnItem): OrchestrationV2TurnIte
       .replaceAll("&", "\\u0026")
       .replaceAll("<", "\\u003c")
       .replaceAll(">", "\\u003e");
-    text += `\n[Reply ${record.contextId}: t3_thread_read(${source})]`;
+    text += `\n[Reply ${record.contextId}: mn_thread_read(${source})]`;
   }
   return text === item.text ? item : { ...item, text };
 }
@@ -508,7 +502,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         });
         const selected = selectHistory({
           messages: input.deltaItems.flatMap((item) => {
-            const message = historicalMessage(limitCommandOutput(item));
+            const message = historicalMessage(limitCommandOutput(withReplySources(item)));
             return message === null ? [] : [message];
           }),
           coverage,

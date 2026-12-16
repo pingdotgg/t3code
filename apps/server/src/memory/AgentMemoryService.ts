@@ -108,6 +108,7 @@ export interface SearchAgentMemoryInput {
 
 export interface RetractAgentMemoryScopeGuard {
   readonly forbidOwnerRetract?: boolean;
+  readonly forbidOwnerRestore?: boolean;
   readonly agentProfileId?: AgentProfileId | null;
   readonly sourceThreadId?: ThreadId | null;
 }
@@ -167,6 +168,7 @@ export class AgentMemoryNotFoundError extends Schema.TaggedError<AgentMemoryNotF
 }
 
 const isAgentMemoryNotFoundError = Schema.is(AgentMemoryNotFoundError);
+const isUntrustedError = Schema.is(AgentMemoryUntrustedWriteError);
 const encodeJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 
 export class AgentMemoryStorageError extends Schema.TaggedError<AgentMemoryStorageError>()(
@@ -208,7 +210,11 @@ export class AgentMemoryService extends Context.Service<
     >;
     readonly restoreEntry: (
       entryId: string,
-    ) => Effect.Effect<AgentMemoryEntry, AgentMemoryNotFoundError | AgentMemoryStorageError>;
+      guard?: RetractAgentMemoryScopeGuard,
+    ) => Effect.Effect<
+      AgentMemoryEntry,
+      AgentMemoryNotFoundError | AgentMemoryUntrustedWriteError | AgentMemoryStorageError
+    >;
   }
 >()("t3/memory/AgentMemoryService") {}
 
@@ -789,12 +795,59 @@ const make = Effect.fn("AgentMemoryService.make")(function* (options?: AgentMemo
     return assembleTurnBrief(ordered, maxChars);
   });
 
+  const enforceScopeGuard = (
+    existing: MemoryEntryRow,
+    guard: RetractAgentMemoryScopeGuard | undefined,
+    forbidOwner: boolean,
+  ): Effect.Effect<void, AgentMemoryUntrustedWriteError> => {
+    if (guard === undefined) return Effect.void;
+    const existingProfileId =
+      existing.agent_profile_id === null ? null : AgentProfileId.make(existing.agent_profile_id);
+    const existingProjectId =
+      existing.project_id === null ? null : ProjectId.make(existing.project_id);
+    if (forbidOwner && existing.trust !== "untrusted") {
+      return Effect.fail(
+        new AgentMemoryUntrustedWriteError({
+          trust: "untrusted",
+          agentProfileId: existingProfileId,
+          projectId: existingProjectId,
+        }),
+      );
+    }
+    if (
+      guard.agentProfileId !== undefined &&
+      existing.agent_profile_id !== null &&
+      existing.agent_profile_id !== guard.agentProfileId
+    ) {
+      return Effect.fail(
+        new AgentMemoryUntrustedWriteError({
+          trust: "untrusted",
+          agentProfileId: existingProfileId,
+          projectId: existingProjectId,
+        }),
+      );
+    }
+    if (
+      guard.sourceThreadId !== undefined &&
+      existing.source_thread_id !== null &&
+      existing.source_thread_id !== guard.sourceThreadId
+    ) {
+      return Effect.fail(
+        new AgentMemoryUntrustedWriteError({
+          trust: "untrusted",
+          agentProfileId: existingProfileId,
+          projectId: existingProjectId,
+        }),
+      );
+    }
+    return Effect.void;
+  };
+
   const retractEntry = Effect.fn("AgentMemoryService.retractEntry")(function* (
     entryId: string,
     guard?: RetractAgentMemoryScopeGuard,
   ) {
     const now = DateTime.formatIso(yield* DateTime.now);
-    const isUntrustedError = Schema.is(AgentMemoryUntrustedWriteError);
 
     const updated = yield* sql
       .withTransaction(
@@ -819,43 +872,7 @@ const make = Effect.fn("AgentMemoryService.make")(function* (options?: AgentMemo
           if (existing === undefined) {
             return yield* new AgentMemoryNotFoundError({ entryId });
           }
-          if (guard !== undefined) {
-            const existingProfileId =
-              existing.agent_profile_id === null
-                ? null
-                : AgentProfileId.make(existing.agent_profile_id);
-            const existingProjectId =
-              existing.project_id === null ? null : ProjectId.make(existing.project_id);
-            if (guard.forbidOwnerRetract === true && existing.trust !== "untrusted") {
-              return yield* new AgentMemoryUntrustedWriteError({
-                trust: "untrusted",
-                agentProfileId: existingProfileId,
-                projectId: existingProjectId,
-              });
-            }
-            if (
-              guard.agentProfileId !== undefined &&
-              existing.agent_profile_id !== null &&
-              existing.agent_profile_id !== guard.agentProfileId
-            ) {
-              return yield* new AgentMemoryUntrustedWriteError({
-                trust: "untrusted",
-                agentProfileId: existingProfileId,
-                projectId: existingProjectId,
-              });
-            }
-            if (
-              guard.sourceThreadId !== undefined &&
-              existing.source_thread_id !== null &&
-              existing.source_thread_id !== guard.sourceThreadId
-            ) {
-              return yield* new AgentMemoryUntrustedWriteError({
-                trust: "untrusted",
-                agentProfileId: existingProfileId,
-                projectId: existingProjectId,
-              });
-            }
-          }
+          yield* enforceScopeGuard(existing, guard, guard?.forbidOwnerRetract === true);
 
           const retractedAt = existing.retracted_at ?? now;
           yield* sql`
@@ -886,7 +903,10 @@ const make = Effect.fn("AgentMemoryService.make")(function* (options?: AgentMemo
     return updated;
   });
 
-  const restoreEntry = Effect.fn("AgentMemoryService.restoreEntry")(function* (entryId: string) {
+  const restoreEntry = Effect.fn("AgentMemoryService.restoreEntry")(function* (
+    entryId: string,
+    guard?: RetractAgentMemoryScopeGuard,
+  ) {
     const updated = yield* sql
       .withTransaction(
         Effect.gen(function* () {
@@ -910,6 +930,7 @@ const make = Effect.fn("AgentMemoryService.make")(function* (options?: AgentMemo
           if (existing === undefined) {
             return yield* new AgentMemoryNotFoundError({ entryId });
           }
+          yield* enforceScopeGuard(existing, guard, guard?.forbidOwnerRestore === true);
 
           yield* sql`
               UPDATE agent_memory_entries
@@ -932,7 +953,7 @@ const make = Effect.fn("AgentMemoryService.make")(function* (options?: AgentMemo
       )
       .pipe(
         Effect.mapError((error) =>
-          isAgentMemoryNotFoundError(error)
+          isAgentMemoryNotFoundError(error) || isUntrustedError(error)
             ? error
             : new AgentMemoryStorageError({
                 operation: "restoreEntry",

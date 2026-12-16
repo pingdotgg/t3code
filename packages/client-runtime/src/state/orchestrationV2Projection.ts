@@ -44,7 +44,7 @@ export function getProjectionArrayReplacementIndex(
   return arrayReplacements.get(previous)?.get(next);
 }
 
-function replaceProjectionArrayItem<T>(
+export function replaceProjectionArrayItem<T>(
   items: ReadonlyArray<T>,
   index: number,
   item: T,
@@ -70,9 +70,7 @@ function upsertEntity<T extends { readonly id: unknown }>(
     index -= 1;
   }
   if (index === -1) return [...items, item];
-  const next = items.slice();
-  next[index] = item;
-  return next;
+  return replaceProjectionArrayItem(items, index, item);
 }
 
 const runsByIdCache = new WeakMap<

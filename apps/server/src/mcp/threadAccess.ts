@@ -23,6 +23,7 @@ import {
   threadLinkRefs,
 } from "@t3tools/shared/threadLinks";
 import { hasPendingBackgroundSubagent } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -141,7 +142,7 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
     scope.client?.linked === true ||
     fencingLinkOrigin({ scope, caller: caller ?? undefined }) !== undefined
       ? ""
-      : " Thread ids belong to one environment: for a thread on a linked one, find it with `t3_environment_links` and pass its `environmentId` to a tool that takes one.";
+      : " Thread ids belong to one environment: for a thread on a linked one, find it with `mn_environment_links` and pass its `environmentId` to a tool that takes one.";
   return yield* new OrchestratorMcpFailure({
     code: "thread_not_found",
     message: `${message}${mcpHint}${linksHint}`,
@@ -153,6 +154,21 @@ export const unavailable = () =>
     code: "orchestration_error",
     message: "The operation could not be completed.",
   });
+
+/** Looks up an optional server capability without forcing minimal toolkit tests to wire every layer. */
+export const requireOptionalService = Effect.fn("mcp.requireOptionalService")(function* <I, S>(
+  service: Context.Service<I, S>,
+  label: string,
+) {
+  const found = yield* Effect.serviceOption(service);
+  if (Option.isNone(found)) {
+    return yield* new OrchestratorMcpFailure({
+      code: "orchestration_error",
+      message: `${label} is unavailable in this environment.`,
+    });
+  }
+  return found.value;
+});
 
 export const dispatchFailure = (
   error: OrchestratorV2Error | ThreadManagement.ThreadManagementProviderInstanceDisabledError,
@@ -390,7 +406,7 @@ export const validateThreadWaitTimeoutMs = (
     return Effect.fail(
       new OrchestratorMcpFailure({
         code: "invalid_request",
-        message: `timeoutMs (${timeoutMs}) must be between 1 and ${MAX_WAIT_TIMEOUT_MS} ms for t3_thread_wait (default ${DEFAULT_WAIT_TIMEOUT_MS}).`,
+        message: `timeoutMs (${timeoutMs}) must be between 1 and ${MAX_WAIT_TIMEOUT_MS} ms for mn_thread_wait (default ${DEFAULT_WAIT_TIMEOUT_MS}).`,
       }),
     );
   }
@@ -398,7 +414,7 @@ export const validateThreadWaitTimeoutMs = (
     return Effect.fail(
       new OrchestratorMcpFailure({
         code: "invalid_request",
-        message: `timeoutMs (${timeoutMs}) exceeds the ${MAX_WAIT_TIMEOUT_MS} ms maximum for t3_thread_wait. Pass timeoutMs <= ${MAX_WAIT_TIMEOUT_MS} (default ${DEFAULT_WAIT_TIMEOUT_MS}) and call again on timeout.`,
+        message: `timeoutMs (${timeoutMs}) exceeds the ${MAX_WAIT_TIMEOUT_MS} ms maximum for mn_thread_wait. Pass timeoutMs <= ${MAX_WAIT_TIMEOUT_MS} (default ${DEFAULT_WAIT_TIMEOUT_MS}) and call again on timeout.`,
       }),
     );
   }

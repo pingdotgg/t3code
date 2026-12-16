@@ -57,7 +57,7 @@ const make = Effect.gen(function* () {
     if (parseThreadSegmentFromAttachmentId(input.bundle.attachmentId) !== "pending") {
       return yield* new OrchestratorMcpFailure({
         code: "invalid_request",
-        message: "The bundle must be a pending upload from t3_attachment_prepare_upload.",
+        message: "The bundle must be a pending upload from mn_attachment_prepare_upload.",
       });
     }
     if (!uploadOwners.owns(input.bundle.attachmentId, input.uploadOwner)) {

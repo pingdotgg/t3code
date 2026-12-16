@@ -23,11 +23,11 @@ import { expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -41,42 +41,34 @@ import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../../http.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
+import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
-import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
+import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
-import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import {
   type CapturedTurn,
   makeCapturingCodexAdapter,
 } from "../../../testkit/CapturingCodexAdapter.ts";
+import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
-import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
-import * as ProjectService from "../../project/ProjectService.ts";
-import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
-import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
-import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
-import * as SecretRequests from "../../secrets/SecretRequests.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import * as SourceControlRepositoryService from "../../sourceControl/SourceControlRepositoryService.ts";
-import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "../PeerLinks.testkit.ts";
-import * as RemoteDelegation from "../RemoteDelegation.ts";
+import * as PeerMcpClient from "../PeerMcpClient.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffImport from "./HandoffImport.ts";
 import * as ThreadHandoff from "./ThreadHandoff.ts";
-import * as PeerLinkRequests from "../PeerLinkRequests.ts";
 
 // A thread on the laptop moves to the box: both are real orchestrators, the
 // box behind its real /mcp, OAuth and upload route, the laptop linked to it,
@@ -151,25 +143,39 @@ const projectAt = (id: string, workspaceRoot: string): Project => ({
   deletedAt: null,
 });
 
-/** Projects whose repository identity is read from their real checkouts, as the service does. */
-const layerProjects = (projects: ReadonlyArray<Project>) =>
-  Layer.effect(
-    ProjectService.ProjectService,
+/** Seeds `projects` into the environment's real ProjectStore so ProjectService resolves them. */
+const seedProjects = (projects: ReadonlyArray<Project>) =>
+  Layer.effectDiscard(
     Effect.gen(function* () {
-      const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
-      return ProjectService.ProjectService.of({
-        getById: (id: ProjectId) =>
-          Effect.succeed(Option.fromNullishOr(projects.find((project) => project.id === id))),
-        snapshot: Effect.succeed({ projects, updatedAt: projects[0]!.updatedAt }),
-        listPage: () =>
-          Effect.forEach(projects, (project) =>
-            identities
-              .resolve(project.workspaceRoot)
-              .pipe(Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity }))),
-          ).pipe(Effect.map((listed) => ({ projects: listed, nextCursor: null }))),
-      } as unknown as ProjectService.ProjectService["Service"]);
+      const store = yield* ProjectStore.ProjectStoreV2;
+      yield* Effect.forEach(projects, (project, index) =>
+        store.apply({
+          sequence: index + 1,
+          eventId: EventId.make(`seed-project:${project.id}`),
+          aggregateKind: "project",
+          aggregateId: project.id,
+          occurredAt: project.createdAt,
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          type: "project.created",
+          payload: {
+            projectId: project.id,
+            title: project.title,
+            workspaceRoot: project.workspaceRoot,
+            defaultModelSelection: project.defaultModelSelection,
+            scripts: project.scripts,
+            ...(project.trackedFolders === undefined
+              ? {}
+              : { trackedFolders: project.trackedFolders }),
+            createdAt: project.createdAt,
+            updatedAt: project.updatedAt,
+          },
+        }),
+      );
     }),
-  );
+  ).pipe(Layer.provide(ProjectStore.layer));
 
 /** What each test runs on: a test HTTP server, git, and Node. */
 const layerTestHost = Layer.mergeAll(NodeHttpServer.layerTest, VcsProcess.layer).pipe(
@@ -215,28 +221,12 @@ const layerOrchestration = (
     },
   );
   return ThreadManagement.layer.pipe(
-    Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+    Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
     Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
     Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
     Layer.provideMerge(layerStores),
   );
 };
-
-const unusedServices = Layer.mergeAll(
-  Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-  Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({ list: () => Effect.succeed([]) }),
-  Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-  Layer.mock(SecretRequests.SecretRequests)({}),
-  Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
-  Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/p" }),
-  Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
-  Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-  Layer.mock(PeerForwarding.PeerForwarding)({}),
-  Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
-  Layer.mock(PeerLinks.PeerLinks)({}),
-  // The box takes moves; it never starts one.
-  Layer.mock(ThreadHandoff.ThreadHandoff)({}),
-);
 
 /** The box: its real tools on a real /mcp, with uploads, on its own repo. */
 const serveBox = (
@@ -276,21 +266,27 @@ const serveBox = (
         Layer.build,
       ),
     );
+    const layerBoxEnv = Layer.succeed(ServerEnvironment.ServerEnvironment, {
+      getEnvironmentId: Effect.succeed(descriptor.environmentId),
+      getDescriptor: Effect.succeed(descriptor),
+    });
+    const layerBoxPeerLinks = PeerMcpClient.layer.pipe(
+      Layer.provideMerge(PeerLinks.layer),
+      Layer.provide(FetchHttpClient.layer),
+    );
+    const layerBoxSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
+      Layer.provideMerge(seedProjects(projects)),
+      Layer.provide(layerBoxPeerLinks),
+      Layer.provide(layerBoxEnv),
+      Layer.provide(FetchHttpClient.layer),
+    );
     const tools = Layer.mergeAll(
       McpHttpServer.layerOrchestratorToolkit,
       McpHttpServer.layerProjectRegistration,
       McpHttpServer.layerAttachmentToolkit,
     ).pipe(
       Layer.provide(HandoffImport.layer.pipe(Layer.provide(HandoffGit.layer))),
-      Layer.provide(
-        layerProjects(projects).pipe(Layer.provideMerge(RepositoryIdentityResolver.layer)),
-      ),
-      Layer.provide(
-        Layer.mock(GitVcsDriver.GitVcsDriver)({
-          listWorktreePaths: () => Effect.succeed([]),
-        }),
-      ),
-      Layer.provide(unusedServices),
+      Layer.provide(layerBoxSupport),
       Layer.provide(layerCore),
       Layer.provide(layerUploads),
       Layer.provide(NodeCrypto.layer),
@@ -301,7 +297,6 @@ const serveBox = (
     return {
       ...served,
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
-      settings: Context.get(core, ServerSettings.ServerSettingsService),
     };
   });
 
@@ -342,7 +337,7 @@ const makeLaptop = (
                 call: (scope, tool, environmentId, input) =>
                   peer.call(scope, tool, environmentId, input).pipe(
                     Effect.tap(() =>
-                      tool.name === "t3_thread_import"
+                      tool.name === "mn_thread_import"
                         ? Ref.getAndUpdate(lostImportReplies, (count) =>
                             Math.max(0, count - 1),
                           ).pipe(
@@ -405,20 +400,25 @@ const makeLaptop = (
               });
             }),
           ).pipe(Layer.provide(Layer.succeedContext(core)));
+    const layerTaskFolders =
+      taskFolder === undefined
+        ? Layer.empty
+        : Layer.effect(
+            TaskFolders.TaskFolders,
+            Effect.map(TaskFolders.TaskFolders, (real) =>
+              TaskFolders.TaskFolders.of({
+                ...real,
+                find: (target) =>
+                  Effect.succeed(target.startsWith(taskFolder.root) ? taskFolder : null),
+              }),
+            ),
+          );
     const layerHere = ThreadHandoff.layer.pipe(
       Layer.provideMerge(forwarding),
       Layer.provide(handoffGit),
-      Layer.provide(
-        Layer.mock(TaskFolders.TaskFolders)({
-          find: (target) =>
-            Effect.succeed(
-              taskFolder !== undefined && target.startsWith(taskFolder.root) ? taskFolder : null,
-            ),
-        }),
-      ),
-      Layer.provide(
-        layerProjects(laptopProjects).pipe(Layer.provideMerge(RepositoryIdentityResolver.layer)),
-      ),
+      Layer.provide(layerTaskFolders),
+      Layer.provide(McpToolkitSupport.layerMcpToolkitSupport),
+      Layer.provide(seedProjects(laptopProjects)),
       Layer.provide(
         Layer.succeed(ServerEnvironment.ServerEnvironment, {
           getEnvironmentId: Effect.succeed(laptop.environmentId),
@@ -470,20 +470,7 @@ const createThread = (
 
 const seedThread = (laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>, laptopRepo: string) =>
   Effect.gen(function* () {
-    yield* laptopEnv.orchestrator.dispatch({
-      type: "thread.create",
-      createdBy: "user",
-      creationSource: "web",
-      commandId: CommandId.make("command:create:laptop-login"),
-      threadId,
-      projectId: ProjectId.make("project:laptop"),
-      title: "Flaky login test",
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: laptopRepo,
-    });
+    yield* createThread(laptopEnv, laptopRepo);
     yield* laptopEnv.orchestrator.dispatch({
       type: "message.dispatch",
       createdBy: "user",
@@ -746,6 +733,27 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       yield* a.sink.write({
         events: [
           {
+            type: "message.updated",
+            threadId,
+            runId: asked.id,
+            id: EventId.make("event:laptop:answer"),
+            occurredAt: stopped!.updatedAt,
+            payload: {
+              id: MessageId.make("message:laptop:answer"),
+              threadId,
+              runId: asked.id,
+              nodeId: asked.rootNodeId,
+              role: "assistant",
+              text: "LAPTOP_ANSWER: retry race. " + "trace ".repeat(1000),
+              attachments: [],
+              streaming: false,
+              createdBy: "agent",
+              creationSource: "provider",
+              createdAt: stopped!.updatedAt,
+              updatedAt: stopped!.updatedAt,
+            },
+          },
+          {
             type: "subagent.updated",
             threadId,
             id: EventId.make("event:report:latest"),
@@ -787,6 +795,11 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       expect(first?.text).toContain("LOG_RESULT");
       expect(first?.text).toContain("SUBAGENT_TASK");
       expect(first?.text).toContain("NEWEST_RESULT");
+      expect(first?.text).toContain("LAPTOP_QUESTION");
+      expect(first?.text).toContain("LAPTOP_ANSWER");
+      const summary = there.contextHandoffs[0]?.summaryText;
+      expect(summary).toContain("LAPTOP_QUESTION");
+      expect(summary).toContain("LAPTOP_ANSWER");
       const history = there.messages.map((message) => message.text).join("\n");
       expect(history).toContain("Check log 0 for retries");
       expect(history).toContain("LOG_RESULT 0 found retries");
@@ -1069,68 +1082,56 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live.each(["branch diverged"] as const)(
-  "a move refused because the %s releases the source thread",
-  (reason) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const { root, laptopRepo, boxRepo } = yield* makeRepos;
-        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
-        const a = yield* makeLaptop(laptopRepo, turns);
-        yield* linkTo(a.links, b, "full-access");
-        yield* seedThread(a, laptopRepo);
-        if (reason === "branch diverged") {
-          // The box has its own commit on the branch the laptop's thread is on.
-          yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
-          yield* fileSystem.writeFileString(
-            path.join(laptopRepo, "app.ts"),
-            "export const version = 2;\n",
-          );
-          yield* git(laptopRepo, ["commit", "--quiet", "-am", "laptop fix"]);
-          yield* git(boxRepo, ["checkout", "--quiet", "-b", "fix/login"]);
-          yield* fileSystem.writeFileString(path.join(boxRepo, "box.ts"), "export const b = 1;\n");
-          yield* git(boxRepo, ["add", "."]);
-          yield* git(boxRepo, ["commit", "--quiet", "-m", "box fix"]);
-          yield* git(boxRepo, ["checkout", "--quiet", "main"]);
-        } else {
-          const checkoutParent = path.join(root, "blocked-checkout");
-          yield* fileSystem.writeFileString(checkoutParent, "not a directory");
-          yield* b.settings.updateSettings({ worktreesDirectory: checkoutParent });
-        }
+it.live("a move refused because the branch diverged releases the source thread", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      // The box has its own commit on the branch the laptop's thread is on.
+      yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
+      yield* fileSystem.writeFileString(
+        path.join(laptopRepo, "app.ts"),
+        "export const version = 2;\n",
+      );
+      yield* git(laptopRepo, ["commit", "--quiet", "-am", "laptop fix"]);
+      yield* git(boxRepo, ["checkout", "--quiet", "-b", "fix/login"]);
+      yield* fileSystem.writeFileString(path.join(boxRepo, "box.ts"), "export const b = 1;\n");
+      yield* git(boxRepo, ["add", "."]);
+      yield* git(boxRepo, ["commit", "--quiet", "-m", "box fix"]);
+      yield* git(boxRepo, ["checkout", "--quiet", "main"]);
 
-        const failed = yield* a.handoff
-          .start({ threadId, environmentId: box.environmentId })
-          .pipe(Effect.flip);
-        expect(failed.message).toContain(
-          reason === "branch diverged"
-            ? "commits the handed-off work lacks"
-            : "A checkout already sits where this one would go.",
-        );
-        const here = yield* a.orchestrator.getThreadProjection(threadId);
-        expect(here.thread.handoff).toMatchObject({ state: "failed" });
-        // Released: the thread takes turns here again.
-        yield* a.orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make("command:send:after-failure"),
-          threadId,
-          messageId: MessageId.make("message:after-failure"),
-          text: "Keep going here then.",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-        });
-        // Nothing was created on the box.
-        expect(
-          (yield* b.orchestrator.getShellSnapshot()).threads.filter((shell) =>
-            shell.title.includes("Flaky"),
-          ),
-        ).toEqual([]);
-      }),
-    ).pipe(Effect.provide(layerTestHost)),
+      const failed = yield* a.handoff
+        .start({ threadId, environmentId: box.environmentId })
+        .pipe(Effect.flip);
+      expect(failed.message).toContain("commits the handed-off work lacks");
+      const here = yield* a.orchestrator.getThreadProjection(threadId);
+      expect(here.thread.handoff).toMatchObject({ state: "failed" });
+      // Released: the thread takes turns here again.
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:after-failure"),
+        threadId,
+        messageId: MessageId.make("message:after-failure"),
+        text: "Keep going here then.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      // Nothing was created on the box.
+      expect(
+        (yield* b.orchestrator.getShellSnapshot()).threads.filter((shell) =>
+          shell.title.includes("Flaky"),
+        ),
+      ).toEqual([]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a refused retry of a move whose import reply was lost releases the source thread", () =>
@@ -1560,6 +1561,7 @@ it.live("upload refuses 3xx redirects from a linked peer", () =>
       const bundlePath = path.join(root, "test.bundle");
       yield* fileSystem.writeFile(bundlePath, new Uint8Array([1, 2, 3]));
       const captured = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
       const core = yield* layerOrchestration("laptop", laptopRepo, captured).pipe(
         Layer.provideMerge(
           ServerSecretStore.layer.pipe(
@@ -1571,39 +1573,62 @@ it.live("upload refuses 3xx redirects from a linked peer", () =>
         Layer.provideMerge(NodeServices.layer),
         Layer.build,
       );
+      const resolvedBoxLink = {
+        link: {
+          environmentId: box.environmentId,
+          label: box.label,
+          urls: [server.url],
+          access: "auto" as const,
+          linkedAt: DateTime.makeUnsafe(0),
+          expiresAt: DateTime.makeUnsafe(1),
+          lastReachedAt: null,
+          lastError: null,
+        },
+        url: server.url,
+        token: "fixture",
+        capabilities: box.capabilities,
+      };
       const layerHere = ThreadHandoff.layer.pipe(
-        Layer.provide(
-          Layer.mock(PeerForwarding.PeerForwarding)({
-            call: (_scope, tool) =>
-              tool.name === "t3_attachment_prepare_upload"
-                ? Effect.succeed({
-                    attachmentId: "att_1",
-                    relativeUrl: "/upload",
-                  } as never)
-                : Effect.die(`unexpected tool: ${tool.name}`),
-          }),
-        ),
-        Layer.provide(Layer.mock(TaskFolders.TaskFolders)({ find: () => Effect.succeed(null) })),
-        Layer.provide(
-          Layer.mock(HandoffGit.HandoffGit)({
-            pack: () =>
-              Effect.succeed({
-                bundlePath,
-                bundleBytes: 3,
-                snapshot: "abcdef123456",
-                branch: "main",
-                baseBranch: null,
-                headOid: "0123456789abcdef",
-                dirty: false,
-              } as never),
-          }),
+        Layer.provideMerge(
+          Layer.effect(
+            PeerForwarding.PeerForwarding,
+            Effect.map(PeerForwarding.PeerForwarding, (real) =>
+              PeerForwarding.PeerForwarding.of({
+                ...real,
+                call: (_scope, tool) =>
+                  tool.name === "mn_attachment_prepare_upload"
+                    ? Effect.succeed({
+                        attachmentId: "att_1",
+                        relativeUrl: "/upload",
+                      } as never)
+                    : Effect.die(`unexpected tool: ${tool.name}`),
+              }),
+            ),
+          ).pipe(Layer.provide(PeerForwarding.layer)),
         ),
         Layer.provide(
-          Layer.mock(ProjectService.ProjectService)({
-            getById: () => Effect.succeedNone,
-          } as unknown as ProjectService.ProjectService["Service"]),
+          Layer.effect(
+            HandoffGit.HandoffGit,
+            Effect.map(HandoffGit.HandoffGit, (real) =>
+              HandoffGit.HandoffGit.of({
+                ...real,
+                pack: (): Effect.Effect<HandoffGit.HandoffPackage, HandoffGit.HandoffGitError> =>
+                  Effect.succeed({
+                    bundlePath,
+                    bundleBytes: 3,
+                    snapshot: "abcdef123456",
+                    baseRemoteUrl: null,
+                    branch: "main",
+                    tip: "0123456789abcdef",
+                    lfs: false,
+                    extras: [],
+                  }),
+              }),
+            ),
+          ).pipe(Layer.provide(HandoffGit.layer)),
         ),
-        Layer.provide(RepositoryIdentityResolver.layer),
+        Layer.provide(McpToolkitSupport.layerMcpToolkitSupport),
+        Layer.provide(seedProjects([])),
         Layer.provide(
           Layer.succeed(ServerEnvironment.ServerEnvironment, {
             getEnvironmentId: Effect.succeed(laptop.environmentId),
@@ -1611,11 +1636,30 @@ it.live("upload refuses 3xx redirects from a linked peer", () =>
           }),
         ),
         Layer.provide(
-          Layer.mock(PeerLinks.PeerLinks)({
-            list: Effect.succeed([{ environmentId: box.environmentId, label: box.label }] as never),
-            resolve: () => Effect.succeed({ url: server.url } as never),
-          }),
+          Layer.effect(
+            PeerLinks.PeerLinks,
+            Effect.map(PeerLinks.PeerLinks, (real) =>
+              PeerLinks.PeerLinks.of({
+                ...real,
+                list: Effect.succeed([
+                  {
+                    environmentId: box.environmentId,
+                    label: box.label,
+                    urls: [server.url],
+                    access: "auto",
+                    linkedAt: DateTime.makeUnsafe(0),
+                    expiresAt: DateTime.makeUnsafe(1),
+                    lastReachedAt: null,
+                    lastError: null,
+                    status: "reachable",
+                  },
+                ]),
+                resolve: () => Effect.succeed(resolvedBoxLink),
+              }),
+            ),
+          ).pipe(Layer.provide(Layer.succeedContext(linking))),
         ),
+        Layer.provide(Layer.succeedContext(linking)),
         Layer.provide(Layer.succeedContext(core)),
         Layer.provide(VcsProcess.layer),
         Layer.provide(NodeCrypto.layer),
@@ -1627,7 +1671,7 @@ it.live("upload refuses 3xx redirects from a linked peer", () =>
       const handoff = Context.get(here, ThreadHandoff.ThreadHandoff);
       yield* createThread(
         {
-          links: null as never,
+          links: Context.get(linking, PeerLinks.PeerLinks),
           sink: Context.get(core, EventSink.EventSinkV2),
           orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
           threads: Context.get(core, ThreadManagement.ThreadManagementService),
@@ -1653,7 +1697,6 @@ it.live(
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        let uploadServerUrl = "";
         const server = yield* Effect.acquireRelease(
           Effect.promise(
             () =>
@@ -1672,13 +1715,13 @@ it.live(
           ({ server: s }) =>
             Effect.promise(() => new Promise<void>((resolve) => s.close(() => resolve()))),
         );
-        uploadServerUrl = server.url;
         const { root, laptopRepo } = yield* makeRepos;
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const bundlePath = path.join(root, "retry-subagent.bundle");
         yield* fileSystem.writeFile(bundlePath, new Uint8Array([1, 2, 3]));
         const captured = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
         const core = yield* layerOrchestration("laptop", laptopRepo, captured).pipe(
           Layer.provideMerge(
             ServerSecretStore.layer.pipe(
@@ -1693,73 +1736,98 @@ it.live(
         let packCalls = 0;
         let importCalls = 0;
         const importedInputs: Array<unknown> = [];
+        const resolvedBoxLink = {
+          link: {
+            environmentId: box.environmentId,
+            label: box.label,
+            urls: [server.url],
+            access: "auto" as const,
+            linkedAt: DateTime.makeUnsafe(0),
+            expiresAt: DateTime.makeUnsafe(1),
+            lastReachedAt: null,
+            lastError: null,
+          },
+          url: server.url,
+          token: "fixture",
+          capabilities: box.capabilities,
+        };
         const layerHere = ThreadHandoff.layer.pipe(
+          Layer.provideMerge(
+            Layer.effect(
+              PeerForwarding.PeerForwarding,
+              Effect.map(PeerForwarding.PeerForwarding, (real) =>
+                PeerForwarding.PeerForwarding.of({
+                  ...real,
+                  call: (_scope, tool, _envId, input) => {
+                    if (tool.name === "mn_attachment_prepare_upload") {
+                      return Effect.succeed({
+                        attachmentId: "att_subagent_1",
+                        relativeUrl: "/upload",
+                      } as never);
+                    }
+                    if (tool.name === "mn_thread_import") {
+                      importCalls++;
+                      importedInputs.push(input);
+                      if (importCalls === 1) {
+                        return Effect.fail(
+                          new OrchestratorMcpFailure({
+                            code: "orchestration_error",
+                            message: "lost import reply",
+                          }) as never,
+                        );
+                      }
+                      return Effect.succeed({
+                        threadId: ThreadId.make("thread:box-subagent"),
+                      } as never);
+                    }
+                    return Effect.die(`unexpected tool: ${tool.name}`);
+                  },
+                }),
+              ),
+            ).pipe(Layer.provide(PeerForwarding.layer)),
+          ),
           Layer.provide(
-            Layer.mock(PeerForwarding.PeerForwarding)({
-              call: (_scope, tool, _envId, input) => {
-                if (tool.name === "t3_attachment_prepare_upload") {
-                  return Effect.succeed({
-                    attachmentId: "att_subagent_1",
-                    relativeUrl: "/upload",
-                  } as never);
-                }
-                if (tool.name === "t3_thread_import") {
-                  importCalls++;
-                  importedInputs.push(input);
-                  if (importCalls === 1) {
+            Layer.effect(
+              HandoffGit.HandoffGit,
+              Effect.map(HandoffGit.HandoffGit, (real) =>
+                HandoffGit.HandoffGit.of({
+                  ...real,
+                  pack: (): Effect.Effect<
+                    HandoffGit.HandoffPackage,
+                    HandoffGit.HandoffGitError
+                  > => {
+                    packCalls++;
+                    if (packCalls === 1) {
+                      return Effect.succeed({
+                        bundlePath,
+                        bundleBytes: 3,
+                        snapshot: "abcdef123456",
+                        baseRemoteUrl: null,
+                        branch: "main",
+                        tip: "0123456789abcdef",
+                        lfs: true,
+                        extras: [
+                          {
+                            branch: "subagent/task-1",
+                            cwd: path.join(root, "subagent-wt"),
+                            commit: "fedcba987654",
+                            uncommitted: false,
+                            separateIndex: false,
+                            lfs: false,
+                          },
+                        ],
+                      });
+                    }
                     return Effect.fail(
-                      new OrchestratorMcpFailure({
-                        code: "orchestration_error",
-                        message: "lost import reply",
-                      }) as never,
+                      new HandoffGit.HandoffNotARepositoryError({ cwd: laptopRepo }),
                     );
-                  }
-                  return Effect.succeed({
-                    threadId: ThreadId.make("thread:box-subagent"),
-                  } as never);
-                }
-                return Effect.die(`unexpected tool: ${tool.name}`);
-              },
-            }),
+                  },
+                }),
+              ),
+            ).pipe(Layer.provide(HandoffGit.layer)),
           ),
-          Layer.provide(Layer.mock(TaskFolders.TaskFolders)({ find: () => Effect.succeed(null) })),
-          Layer.provide(
-            Layer.mock(HandoffGit.HandoffGit)({
-              pack: () => {
-                packCalls++;
-                if (packCalls === 1) {
-                  return Effect.succeed({
-                    bundlePath,
-                    bundleBytes: 3,
-                    snapshot: "abcdef123456",
-                    staged: null,
-                    branch: "main",
-                    tip: "0123456789abcdef",
-                    lfs: true,
-                    extras: [
-                      {
-                        branch: "subagent/task-1",
-                        cwd: path.join(root, "subagent-wt"),
-                        commit: "fedcba987654",
-                        uncommitted: false,
-                        separateIndex: false,
-                        lfs: false,
-                      },
-                    ],
-                  } as never);
-                }
-                return Effect.fail(
-                  new HandoffGit.HandoffNotARepositoryError({ cwd: laptopRepo }) as never,
-                );
-              },
-            }),
-          ),
-          Layer.provide(
-            Layer.mock(ProjectService.ProjectService)({
-              getById: () => Effect.succeedNone,
-            } as unknown as ProjectService.ProjectService["Service"]),
-          ),
-          Layer.provide(RepositoryIdentityResolver.layer),
+          Layer.provide(McpToolkitSupport.layerMcpToolkitSupport),
+          Layer.provide(seedProjects([])),
           Layer.provide(
             Layer.succeed(ServerEnvironment.ServerEnvironment, {
               getEnvironmentId: Effect.succeed(laptop.environmentId),
@@ -1767,14 +1835,30 @@ it.live(
             }),
           ),
           Layer.provide(
-            Layer.mock(PeerLinks.PeerLinks)({
-              list: Effect.succeed([
-                { environmentId: box.environmentId, label: box.label },
-              ] as never),
-              get: () => Effect.succeedNone,
-              resolve: () => Effect.succeed({ url: uploadServerUrl } as never),
-            }),
+            Layer.effect(
+              PeerLinks.PeerLinks,
+              Effect.map(PeerLinks.PeerLinks, (real) =>
+                PeerLinks.PeerLinks.of({
+                  ...real,
+                  list: Effect.succeed([
+                    {
+                      environmentId: box.environmentId,
+                      label: box.label,
+                      urls: [server.url],
+                      access: "auto",
+                      linkedAt: DateTime.makeUnsafe(0),
+                      expiresAt: DateTime.makeUnsafe(1),
+                      lastReachedAt: null,
+                      lastError: null,
+                      status: "reachable",
+                    },
+                  ]),
+                  resolve: () => Effect.succeed(resolvedBoxLink),
+                }),
+              ),
+            ).pipe(Layer.provide(Layer.succeedContext(linking))),
           ),
+          Layer.provide(Layer.succeedContext(linking)),
           Layer.provide(Layer.succeedContext(core)),
           Layer.provide(VcsProcess.layer),
           Layer.provide(NodeCrypto.layer),
@@ -1787,7 +1871,7 @@ it.live(
         const orchestrator = Context.get(core, Orchestrator.OrchestratorV2);
         yield* createThread(
           {
-            links: null as never,
+            links: Context.get(linking, PeerLinks.PeerLinks),
             sink: Context.get(core, EventSink.EventSinkV2),
             orchestrator,
             threads: Context.get(core, ThreadManagement.ThreadManagementService),

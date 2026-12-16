@@ -327,6 +327,39 @@ describe("deriveMessagesTimelineRows", () => {
     },
   );
 
+  it("formats the compaction label in the app locale", () => {
+    const fixture = makeStreamingTimelineFixture();
+    const last = fixture.visibleTurnItems.at(-1)!;
+    if (last.item.type !== "assistant_message") throw new Error("Expected assistant fixture");
+    const compact = {
+      ...last,
+      item: {
+        ...last.item,
+        type: "compaction" as const,
+        status: "completed" as const,
+        driver: null,
+        beforeTokenCount: 45_600,
+        afterTokenCount: 12_500,
+      },
+    };
+    const rows = deriveMessagesTimelineRows({
+      locale: "de",
+      timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [...fixture.visibleTurnItems.slice(0, -1), compact],
+        optimisticMessages: [],
+        locale: "de",
+      }),
+      isWorking: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(rows.find((row) => row.kind === "context-compaction")).toMatchObject({
+      label: "Context compacted 45,6K → 12,5K tokens",
+      tokenCounts: { before: "45,6K", after: "12,5K" },
+    });
+  });
+
   it("rewinds the first visible run to thread start after a rewind", () => {
     const checkpoint = {
       runId: "turn-1" as never,
@@ -1437,7 +1470,7 @@ describe("v2 run and attempt history", () => {
         message("user-1", "user", "Ship the PR", 0),
         tool("work-edit", 2),
         message("assistant-summary", "assistant", summary, 5),
-        tool("work-watch", 6, "mcp__t3-code__watch_pull_request"),
+        tool("work-watch", 6, "mcp__mncode__watch_pull_request"),
         message("assistant-final", "assistant", "Watching #25632.", 8),
       ];
       expect(rowIds(entries)).toEqual([
@@ -2629,7 +2662,7 @@ describe("linked timeline resources", () => {
               runId,
               type: "dynamic_tool",
               status: failed ? "failed" : status,
-              toolName: "t3-code.delegate_task",
+              toolName: "mncode.delegate_task",
               input: { task: taskId === "b" ? "a" : taskId, role },
               ...(status === "completed"
                 ? {
@@ -2721,7 +2754,7 @@ describe("linked timeline resources", () => {
             runId,
             type: "dynamic_tool",
             status: "completed",
-            toolName: "t3-code.delegate_task",
+            toolName: "mncode.delegate_task",
             input: { task: taskId },
             output: { taskId },
           },

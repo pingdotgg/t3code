@@ -18,7 +18,7 @@ import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import {
   AcpRegistryOrchestratorReplayHarness,
   layerAcpRegistryProviderAdapterRegistryReplay,
-} from "../src/orchestration-v2/Adapters/AcpRegistryAdapterV2.testkit.ts";
+} from "../src/orchestration-v2/Adapters/AcpRegistryAdapter.testkit.ts";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";

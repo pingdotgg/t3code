@@ -135,7 +135,7 @@ const seedMcpSession = Effect.fn("CursorTest.seedMcpSession")(function* (
   return mcpSessions;
 });
 
-describe("CursorAdapterV2", () => {
+describe("CursorAdapter", () => {
   it.effect.each([
     { status: "finished", model: undefined },
     { status: "cancelled", model: "claude-opus-4-6" },
@@ -516,12 +516,12 @@ describe("CursorAdapterV2", () => {
                 if (
                   teamBlocksT3 &&
                   [openInput.options.mcpServers, input.options?.mcpServers].some(
-                    (set) => set?.["t3-code"],
+                    (set) => set?.["mncode"],
                   )
                 ) {
                   const blocked = Object.assign(new Error("Blocked by team policy"), {
                     name: "InlineMcpServersBlockedError",
-                    servers: [{ name: "t3-code", reason: "teamPolicy" }],
+                    servers: [{ name: "mncode", reason: "teamPolicy" }],
                   });
                   return Effect.fail(
                     new CursorAgentSdk.CursorAgentSdkRunnerError({
@@ -716,7 +716,7 @@ describe("CursorAdapterV2", () => {
       yield* Effect.flip(send(false, false));
       assert.deepEqual(yield* send(false, false), told(false, false, true));
       assert.isUndefined(sentServers.at(-1));
-      assert.property(sentServers.at(-2), "t3-code");
+      assert.property(sentServers.at(-2), "mncode");
       assert.equal(notices, 1);
       assert.deepEqual(yield* send(), told(false, false, false));
       assert.isUndefined(sentServers.at(-1));
@@ -1360,10 +1360,7 @@ describe("CursorAdapterV2", () => {
         );
 
         const formatUpdate = (
-          event: Extract<
-            ProviderAdapter.ProviderAdapterV2Event,
-            { type: "provider_thread.updated" }
-          >,
+          event: Extract<ProviderAdapter.ProviderAdapterEvent, { type: "provider_thread.updated" }>,
         ) => ({
           tasks: (event.providerThread.pendingBackgroundTasks ?? []).map(
             ({ taskId, awaited }) => `${taskId}${awaited === true ? " awaited" : ""}`,
@@ -1584,7 +1581,7 @@ describe("CursorAdapterV2", () => {
       browserToolsAvailable: true,
     };
     assert.deepEqual(cursorMcpServers(mcpSession), {
-      "t3-code": {
+      mncode: {
         type: "http",
         url: "http://127.0.0.1:43123/mcp",
         headers: { Authorization: "Bearer secret-cursor-mcp-token" },
@@ -1754,7 +1751,7 @@ describe("CursorAdapterV2", () => {
           }),
         );
         const sendTurn = (
-          runtimeMode?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["runtimeMode"],
+          runtimeMode?: ProviderAdapter.ProviderAdapterRuntimePolicy["runtimeMode"],
         ) =>
           withHomeEnv(
             Effect.exit(

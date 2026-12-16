@@ -13,11 +13,10 @@ import {
   type TrainingJobSnapshot,
   type TrainingOptimizer,
 } from "@t3tools/contracts";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { mSource, T, useGT, useMessages, Var } from "gt-react";
 import { AlertTriangleIcon, ChevronDownIcon } from "lucide-react";
 import { useState } from "react";
 
-import { m } from "../../i18n/messages";
 import { trainingStartJob } from "../../state/training";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
@@ -65,7 +64,7 @@ function failureDescription(result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
 }): string {
   const err = squashAtomCommandFailure(result);
-  return err instanceof Error ? (thrownErrorMessage(err, m) ?? err.message) : String(err);
+  return err instanceof Error ? (thrownErrorMessage(err, mSource) ?? err.message) : String(err);
 }
 
 export function TrainingJobLaunchDialog({

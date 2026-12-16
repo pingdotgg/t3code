@@ -49,7 +49,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { OpenCodeSettings } from "../settings.ts";
 import {
   advanceOpenCodePromptAdmission,
-  makeOpenCodeAdapterV2,
+  makeOpenCodeAdapter,
   makeOpenCodeProtocolLogger,
   openCodeBoundaryAfterProviderTurn,
   openCodeChildPermissionRules,
@@ -120,10 +120,10 @@ function asyncEventStream() {
   };
 }
 
-type Policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+type Policy = ProviderAdapter.ProviderAdapterRuntimePolicy;
 type Rules = ReturnType<typeof openCodePermissionRules>;
 const policyOf = (runtimeMode: Policy["runtimeMode"], ov: Partial<Policy> = {}) =>
-  ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+  ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     runtimeMode,
     interactionMode: "default",
     cwd: null,
@@ -403,7 +403,7 @@ const openHarness = Effect.fn("openHarness")(function* (
     interactionMode: opts.interactionMode ?? "default",
   });
   const baseHost = yield* ProviderHost.ProviderHost;
-  const adapter = yield* makeOpenCodeAdapterV2({
+  const adapter = yield* makeOpenCodeAdapter({
     instanceId,
     settings: TEST_SETTINGS,
     environment: {},
@@ -728,7 +728,7 @@ const openWakeFixture = Effect.fn("openWakeFixture")(function* (
   };
 });
 
-it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
+it.layer(testLayer)("OpenCodeAdapter", (it) => {
   it.effect.each([
     ["empty", "prompt"],
     ["unsupported", "command"],
@@ -1047,7 +1047,7 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
           });
           return added;
         });
-        assert.deepEqual(yield* register("mcp-owned", true), ["t3-code", "reports"]);
+        assert.deepEqual(yield* register("mcp-owned", true), ["mncode", "reports"]);
         assert.deepEqual(yield* register("mcp-ext", false), []);
 
         const enabled = yield* Ref.make(true);
@@ -3075,7 +3075,7 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
         createOpenCodeSdkClient: () => fakeClient,
       } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"];
       const instanceId = ProviderInstanceId.make("opencode");
-      const adapter = yield* makeOpenCodeAdapterV2({
+      const adapter = yield* makeOpenCodeAdapter({
         instanceId,
         settings: TEST_SETTINGS,
         environment: {},
@@ -3178,7 +3178,7 @@ it.live.each([true, false])("opens an authenticated OpenCode session (external=%
       Layer.provideMerge(NodeServices.layer),
     );
     const instanceId = ProviderInstanceId.make("opencode-auth");
-    const adapter = yield* makeOpenCodeAdapterV2({
+    const adapter = yield* makeOpenCodeAdapter({
       instanceId,
       settings: yield* decodeSettings({
         serverUrl: external ? url : "",

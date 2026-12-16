@@ -30,6 +30,7 @@ import {
   type ApplicationStoredEvent,
   CheckpointId,
   CheckpointRef,
+  CheckpointScopeId,
   CommandId,
   EnvironmentId,
   EventId,
@@ -99,7 +100,7 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import { shellStreamItemFromThreadShell } from "./ShellStream.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
@@ -229,10 +230,10 @@ const driver = ProviderDriverKind.make("codex");
 const orchestrationAdapter = {
   instanceId: modelSelection.instanceId,
   driver,
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: () => Effect.die("sessions are not used by lifecycle tests"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} as ProviderAdapter.ProviderAdapter["Service"];
 const providerInstance = {
   instanceId: modelSelection.instanceId,
   driverKind: driver,
@@ -288,8 +289,8 @@ const antigravityProviderInstance = {
     driver: antigravityDriver,
     getCapabilities: () =>
       Effect.succeed({
-        ...CodexProviderCapabilitiesV2,
-        turns: { ...CodexProviderCapabilitiesV2.turns, supportsNativeGoals: true },
+        ...CodexProviderCapabilities,
+        turns: { ...CodexProviderCapabilities.turns, supportsNativeGoals: true },
       }),
   },
 } satisfies ProviderInstance;
@@ -481,21 +482,11 @@ const bootedSimulatorHost = DeviceHost.DeviceHost.of({
   stopAgent: Effect.void,
   stop: Effect.void,
 });
-const layerManagedProjectFoldersNoop = Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
-  scratchRoot: Effect.succeedNone,
-  settledScratchRoot: Effect.succeedNone,
-  ensureScratchProject: Effect.die("unused ensureScratchProject"),
-  isScratchProject: () => Effect.succeed(false),
-  folderForThread: () => Effect.succeedNone,
-  namedProjectsRoot: "/projects",
-  createNamedProject: () => Effect.die("unused createNamedProject"),
-});
-
 const layerThreadLaunchBase = ThreadLaunchService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerProjectSetupScriptRunnerNoScript,
-      layerManagedProjectFoldersNoop,
+      ManagedProjectFolders.layer,
       CommandReceiptStore.layer,
       RuntimeLayer.layerEventSink,
       IdAllocator.layer,
@@ -529,7 +520,7 @@ const layerProjectDeletionTest = Layer.mergeAll(
   layerBaseRuntime,
   layerScheduledTasksForCleanup,
 ).pipe(
-  Layer.provide(
+  Layer.provideMerge(
     ResourceCleanupService.layer.pipe(
       Layer.provide(layerScheduledTasksForCleanup),
       Layer.provide(PreviewManager.layer),
@@ -556,6 +547,27 @@ const layerProjectDeletionTest = Layer.mergeAll(
 );
 
 it.layer(layerProjectDeletionTest)("project deletion during thread commands", (it) => {
+  it.effect(
+    "cleanupAttachments removes attachment files, extracted sidecars, and orphaned sidecars",
+    () =>
+      Effect.gen(function* () {
+        const cleanup = yield* ResourceCleanupService.ResourceCleanupService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const attachmentId = "thread-1-00000000-0000-4000-8000-0000000000aa-ipynb";
+        const filePath = path.join(config.attachmentsDir, `${attachmentId}.ipynb`);
+        yield* fileSystem.writeFileString(filePath, "{}");
+        yield* fileSystem.writeFileString(`${filePath}.txt`, "extracted");
+        yield* cleanup.cleanupAttachments([attachmentId]);
+        assert.isFalse(yield* fileSystem.exists(filePath));
+        assert.isFalse(yield* fileSystem.exists(`${filePath}.txt`));
+        yield* fileSystem.writeFileString(`${filePath}.txt`, "orphaned extraction");
+        yield* cleanup.cleanupAttachments([attachmentId]);
+        assert.isFalse(yield* fileSystem.exists(`${filePath}.txt`));
+      }),
+  );
+
   it.effect.each(["thread"] as const)(
     "deleting a %s removes its thread-bound automations through the effect worker",
     (deletion) =>
@@ -1312,7 +1324,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-non-git-rewind-" });
       const threadId = ThreadId.make("runtime-non-git-rewind");
       const rollbackThread = vi.fn(
-        ({ providerThread }: ProviderAdapter.ProviderAdapterV2RollbackThreadInput) =>
+        ({ providerThread }: ProviderAdapter.ProviderAdapterRollbackThreadInput) =>
           Effect.succeed({
             providerThread: {
               ...providerThread,
@@ -1327,7 +1339,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       const sessionSpy = vi.spyOn(sessions, "open").mockReturnValue(
         Effect.succeed({
           rollbackThread,
-        } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+        } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime),
       );
       yield* Effect.addFinalizer(() => Effect.sync(() => sessionSpy.mockRestore()));
       yield* orchestrator.dispatch({
@@ -3314,6 +3326,29 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         })
         .pipe(Effect.flip);
       assert.instanceOf(staleEdit, Orchestrator.OrchestratorDispatchError);
+      // A new icon is a change, and a client that predates icons still passes the membership check.
+      const iconGroup = {
+        ...group,
+        icon: { kind: "lucide" as const, name: "rocket", color: "violet" as const },
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("lifecycle-group-icon"),
+        threadId,
+        group: iconGroup,
+        expectedGroup: group,
+      });
+      assert.deepEqual(shellOf(yield* orchestrator.getShellSnapshot()).group, iconGroup);
+      const longMonogram = yield* orchestrator
+        .dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make("lifecycle-group-long-monogram"),
+          threadId,
+          group: { ...group, icon: { kind: "monogram", text: "ABC", color: "violet" } },
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(longMonogram, Orchestrator.OrchestratorDispatchError);
+      yield* setGroup("lifecycle-group-no-icon", group);
       const groupedShell = shellOf(yield* orchestrator.getShellSnapshot());
       assert.deepEqual(groupedShell.group, group);
       assert.equal(
@@ -4466,7 +4501,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("pending provider interruption", (
       const sessionSpy = vi.spyOn(sessions, "open").mockReturnValue(
         Effect.succeed({
           rollbackThread,
-        } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+        } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime),
       );
       yield* Effect.addFinalizer(() => Effect.sync(() => sessionSpy.mockRestore()));
       const rewindCommandId = CommandId.make("runtime-layer-unsent-edit-rewind");
@@ -4867,7 +4902,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
               status: "ready",
               cwd: missing,
               model: modelSelection.model,
-              capabilities: CodexProviderCapabilitiesV2,
+              capabilities: CodexProviderCapabilities,
               createdAt: now,
               updatedAt: now,
               lastError: null,
@@ -4939,6 +4974,342 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       assert.equal((yield* root).workspaceRoot, replacement);
       assert.isUndefined(yield* session);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "moveWorkspaceForAgent defers own-agent move until turn end, supersedes earlier deferrals, and rejects busy non-caller moves",
+    () =>
+      Effect.gen(function* () {
+        const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const fileSystem = yield* FileSystem.FileSystem;
+
+        const destA = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agent-move-a-" });
+        const destB = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agent-move-b-" });
+        const destC = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agent-move-c-" });
+        const projA = ProjectId.make("agent-move-proj-a");
+        const projB = ProjectId.make("agent-move-proj-b");
+        const projC = ProjectId.make("agent-move-proj-c");
+        for (const [id, title, rootDir] of [
+          [projA, "ProjA", destA],
+          [projB, "ProjB", destB],
+          [projC, "ProjC", destC],
+        ] as const) {
+          yield* projects.create({
+            commandId: CommandId.make(`agent-move-create-${id}`),
+            projectId: id,
+            title,
+            workspaceRoot: rootDir,
+          });
+        }
+
+        const { folder, createThread } = yield* setup("agent-workspace-move");
+        const threadId = yield* createThread("deferred-move", folder);
+
+        const immediate = yield* workspace.moveWorkspaceForAgent({
+          threadId,
+          target: { type: "project", projectId: projA },
+          byOwnAgent: false,
+        });
+        assert.deepEqual(immediate, { projectId: projA, cwd: destA, movesWhenTurnEnds: false });
+        assert.equal((yield* shellOf(threadId))?.projectId, projA);
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("agent-move-start-turn"),
+          threadId,
+          messageId: MessageId.make("agent-move-msg"),
+          text: "Move after finishing turn.",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const busyRefusal = yield* workspace
+          .moveWorkspaceForAgent({
+            threadId,
+            target: { type: "project", projectId: projB },
+            byOwnAgent: false,
+          })
+          .pipe(Effect.flip);
+        assert.match(busyRefusal.message, /Finish or stop/);
+
+        const invalidRefusal = yield* workspace
+          .moveWorkspaceForAgent({
+            threadId,
+            target: { type: "directory", path: `${destB}/missing-subdir` },
+            byOwnAgent: true,
+          })
+          .pipe(Effect.flip);
+        assert.match(invalidRefusal.message, /The destination directory is unavailable/);
+
+        const deferredFirst = yield* workspace.moveWorkspaceForAgent({
+          threadId,
+          target: { type: "project", projectId: projB },
+          byOwnAgent: true,
+        });
+        assert.deepEqual(deferredFirst, { projectId: projB, cwd: destB, movesWhenTurnEnds: true });
+        assert.equal((yield* shellOf(threadId))?.projectId, projA);
+
+        const deferredSupersede = yield* workspace.moveWorkspaceForAgent({
+          threadId,
+          target: { type: "project", projectId: projC },
+          byOwnAgent: true,
+        });
+        assert.deepEqual(deferredSupersede, {
+          projectId: projC,
+          cwd: destC,
+          movesWhenTurnEnds: true,
+        });
+        assert.equal((yield* shellOf(threadId))?.projectId, projA);
+
+        const afterSequence = yield* orchestrator.getThreadEventSequence(threadId);
+        const moveCommitted = yield* orchestrator
+          .streamStoredEventsFrom({
+            threadId,
+            afterSequence,
+            eventType: "thread.metadata-updated",
+          })
+          .pipe(Stream.runHead, Effect.forkScoped);
+
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        const activeRun = runs[0]!;
+        const now = yield* DateTime.now;
+        yield* outbox.cancelUnsettled({
+          threadId,
+          effectTypes: ["provider-turn.start"],
+          reason: "turn completed in fixture",
+        });
+        yield* eventSink.writeWithEffects({
+          commandId: CommandId.make("agent-move-complete-turn"),
+          events: [
+            {
+              id: EventId.make("agent-move-run-completed"),
+              type: "run.updated",
+              threadId,
+              runId: activeRun.id,
+              occurredAt: now,
+              payload: { ...activeRun, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+          effects: [],
+        });
+
+        const movedEvent = yield* Fiber.join(moveCommitted);
+        assert.isTrue(Option.isSome(movedEvent));
+        assert.equal((yield* shellOf(threadId))?.projectId, projC);
+
+        // Regression: deferred move waits for unsettled checkpoint.capture without requiring another thread event, and scratch returns cwd=null while deferred.
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("agent-move-start-turn-checkpoint"),
+          threadId,
+          messageId: MessageId.make("agent-move-msg-checkpoint"),
+          text: "Move after checkpoint settles.",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const deferredScratch = yield* workspace.moveWorkspaceForAgent({
+          threadId,
+          target: { type: "scratch" },
+          byOwnAgent: true,
+        });
+        assert.deepEqual(deferredScratch, {
+          projectId: SCRATCH_PROJECT_ID,
+          cwd: null,
+          movesWhenTurnEnds: true,
+        });
+
+        // Supersede with a concrete destination project whose root exists in layerScratchPromotionTest (which stubs folderForThread -> None).
+        const deferredCheckpointMove = yield* workspace.moveWorkspaceForAgent({
+          threadId,
+          target: { type: "project", projectId: projA },
+          byOwnAgent: true,
+        });
+        assert.deepEqual(deferredCheckpointMove, {
+          projectId: projA,
+          cwd: destA,
+          movesWhenTurnEnds: true,
+        });
+
+        const captureEffectId = "effect:checkpoint.capture:agent-move-capture";
+        const { runs: secondRuns } = yield* orchestrator.getThreadProjection(threadId);
+        const secondRun = secondRuns.at(-1)!;
+        const captureNow = yield* DateTime.now;
+        yield* outbox.cancelUnsettled({
+          threadId,
+          effectTypes: ["provider-turn.start", "thread-title.generate"],
+          reason: "turn completed in checkpoint fixture",
+        });
+        yield* outbox.enqueue([
+          {
+            id: captureEffectId,
+            commandId: CommandId.make("agent-move-capture-cmd"),
+            threadId,
+            request: {
+              type: "checkpoint.capture",
+              runId: secondRun.id,
+              scopeId: CheckpointScopeId.make(`thread:${threadId}`),
+            },
+          },
+        ]);
+        let claimedCapture = false;
+        for (let i = 0; i < 10; i++) {
+          const claimed = yield* outbox.claimNext({ workerId: "capture-test-worker" });
+          if (Option.isNone(claimed)) break;
+          if (claimed.value.id === captureEffectId) {
+            claimedCapture = true;
+            break;
+          }
+          yield* outbox.succeed({ effectId: claimed.value.id, workerId: "capture-test-worker" });
+        }
+        assert.isTrue(claimedCapture);
+
+        const captureAwaited = yield* Deferred.make<void>();
+        const originalAwaitSettled = outbox.awaitSettled;
+        const awaitSpy = vi.spyOn(outbox, "awaitSettled").mockImplementation((effectId) =>
+          Effect.gen(function* () {
+            if (effectId === captureEffectId) {
+              yield* Deferred.succeed(captureAwaited, undefined);
+            }
+            return yield* originalAwaitSettled(effectId);
+          }),
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(() => awaitSpy.mockRestore()));
+
+        const checkpointSequence = yield* orchestrator.getThreadEventSequence(threadId);
+        const checkpointMoved = yield* orchestrator
+          .streamStoredEventsFrom({
+            threadId,
+            afterSequence: checkpointSequence,
+            eventType: "thread.metadata-updated",
+          })
+          .pipe(Stream.runHead, Effect.forkScoped);
+
+        yield* eventSink.writeWithEffects({
+          commandId: CommandId.make("agent-move-complete-turn-before-capture"),
+          events: [
+            {
+              id: EventId.make("agent-move-run-completed-2"),
+              type: "run.updated",
+              threadId,
+              runId: secondRun.id,
+              occurredAt: captureNow,
+              payload: {
+                ...secondRun,
+                status: "completed",
+                startedAt: captureNow,
+                completedAt: captureNow,
+              },
+            },
+          ],
+          effects: [],
+        });
+        yield* Deferred.await(captureAwaited);
+        assert.equal((yield* shellOf(threadId))?.projectId, projC);
+
+        assert.isTrue(
+          yield* outbox.succeed({ effectId: captureEffectId, workerId: "capture-test-worker" }),
+        );
+        const movedAfterCapture = yield* Fiber.join(checkpointMoved);
+        assert.isTrue(Option.isSome(movedAfterCapture));
+        assert.equal((yield* shellOf(threadId))?.projectId, projA);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "promoteForAgent defers own-agent promotion until turn end and refuses when a sibling folder thread is active",
+    () =>
+      Effect.gen(function* () {
+        const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+
+        const { folder, createThread } = yield* setup("agent-promote");
+        const threadId = yield* createThread("promote-self", folder);
+        const siblingId = yield* createThread("promote-sibling", folder);
+
+        const startTurn = (targetThreadId: ThreadId, tag: string) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`agent-promote-start-${tag}`),
+            threadId: targetThreadId,
+            messageId: MessageId.make(`agent-promote-msg-${tag}`),
+            text: "Working...",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+        const finishTurn = Effect.fn(function* (targetThreadId: ThreadId, tag: string) {
+          const { runs } = yield* orchestrator.getThreadProjection(targetThreadId);
+          const run = runs.at(-1)!;
+          const now = yield* DateTime.now;
+          yield* outbox.cancelUnsettled({
+            threadId: targetThreadId,
+            effectTypes: ["provider-turn.start"],
+            reason: "turn completed in fixture",
+          });
+          yield* eventSink.writeWithEffects({
+            commandId: CommandId.make(`agent-promote-finish-${tag}`),
+            events: [
+              {
+                id: EventId.make(`agent-promote-done-${tag}`),
+                type: "run.updated",
+                threadId: targetThreadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+              },
+            ],
+            effects: [],
+          });
+        });
+
+        yield* startTurn(siblingId, "sibling");
+        const siblingBusy = yield* workspace
+          .promoteForAgent({ threadId, byOwnAgent: true })
+          .pipe(Effect.flip);
+        assert.match(siblingBusy.message, /still working/i);
+        yield* finishTurn(siblingId, "sibling");
+
+        yield* startTurn(threadId, "self");
+        const deferred = yield* workspace.promoteForAgent({ threadId, byOwnAgent: true });
+        assert.deepEqual(deferred, { projectId: null, promotesWhenTurnEnds: true });
+        assert.equal((yield* shellOf(threadId))?.projectId, SCRATCH_PROJECT_ID);
+
+        const afterSequence = yield* orchestrator.getThreadEventSequence(threadId);
+        const moveCommitted = yield* orchestrator
+          .streamStoredEventsFrom({
+            threadId,
+            afterSequence,
+            eventType: "thread.metadata-updated",
+          })
+          .pipe(Stream.runHead, Effect.forkScoped);
+
+        yield* finishTurn(threadId, "self");
+        const promotedEvent = yield* Fiber.join(moveCommitted);
+        assert.isTrue(Option.isSome(promotedEvent));
+
+        const selfShell = yield* shellOf(threadId);
+        const siblingShell = yield* shellOf(siblingId);
+        assert.notEqual(selfShell?.projectId, SCRATCH_PROJECT_ID);
+        assert.equal(siblingShell?.projectId, selfShell?.projectId);
+        const project = yield* projects.getById(selfShell!.projectId);
+        assert.equal(Option.getOrUndefined(project)?.workspaceRoot, folder);
+      }).pipe(Effect.scoped),
   );
 });
 

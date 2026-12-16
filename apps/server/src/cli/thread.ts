@@ -19,6 +19,7 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -43,7 +44,7 @@ import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 
 /**
  * Short enough that a run which stops to ask the user something is noticed
- * soon, since `t3_thread_wait` only returns on a terminal run.
+ * soon, since `mn_thread_wait` only returns on a terminal run.
  */
 const WAIT_SLICE_MS = 15_000;
 const WAKE_GRACE_MS = 10_000;
@@ -250,6 +251,13 @@ const makeThreadTools = (session: McpToolSession, origin: string) => {
 };
 export type ThreadTools = ReturnType<typeof makeThreadTools>;
 
+export const ThreadToolSessionConnector = Context.Reference<typeof mcpToolSession>(
+  "@t3tools/server/cli/thread/ThreadToolSessionConnector",
+  {
+    defaultValue: () => mcpToolSession,
+  },
+);
+
 /**
  * Signs in as a short-lived MCP client of the running server, the same way an
  * outside agent does, and revokes that session when the command ends.
@@ -284,7 +292,8 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
       (session) =>
         environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
     );
-    const session = yield* mcpToolSession({
+    const connectSession = yield* ThreadToolSessionConnector;
+    const session = yield* connectSession({
       endpoint: new URL("/mcp", origin).href,
       authorization: `Bearer ${issued.token}`,
       clientName: "t3-thread-cli",
@@ -320,7 +329,7 @@ const listAllProjects = Effect.fn("cli.thread.listAllProjects")(function* (tools
   let cursor: number | null = 0;
   while (cursor !== null) {
     const page: typeof ProjectListResult.Type = yield* tools.call(
-      "t3_project_list",
+      "mn_project_list",
       { cursor, limit: 100 },
       ProjectListResult,
     );
@@ -502,7 +511,7 @@ const readTimeline = Effect.fn("cli.thread.readTimeline")(function* (
   let page: OrchestratorMcpThreadReadResult;
   do {
     page = yield* tools.call(
-      "t3_thread_read",
+      "mn_thread_read",
       {
         threadId,
         view,
@@ -534,7 +543,7 @@ export const readLatestMessages = Effect.fn("cli.thread.readLatestMessages")(fun
   count: number,
 ) {
   let { thread } = yield* tools.call(
-    "t3_thread_read",
+    "mn_thread_read",
     { threadId, limit: 1, runLimit: 1 },
     OrchestratorMcpThreadReadResult,
   );
@@ -553,7 +562,7 @@ export const readLatestMessages = Effect.fn("cli.thread.readLatestMessages")(fun
     let page: OrchestratorMcpThreadReadResult;
     do {
       page = yield* tools.call(
-        "t3_thread_read",
+        "mn_thread_read",
         {
           threadId,
           view: "messages",
@@ -594,7 +603,7 @@ const readFullText = Effect.fn("cli.thread.readFullText")(function* (
   let nextTextOffset = item.textTruncated ? (item.nextTextOffset ?? null) : null;
   while (nextTextOffset !== null) {
     const page = yield* tools.call(
-      "t3_thread_read",
+      "mn_thread_read",
       {
         threadId,
         itemId: item.itemId,
@@ -661,7 +670,7 @@ const threadIsIdle = Effect.fn("cli.thread.threadIsIdle")(function* (
   threadId: ThreadId,
 ) {
   const waited = yield* tools.call(
-    "t3_thread_wait",
+    "mn_thread_wait",
     { threadId, timeoutMs: 1, untilDelegatedWorkSettled: true },
     OrchestratorMcpThreadWaitResult,
   );
@@ -679,7 +688,7 @@ const runsAfter = Effect.fn("cli.thread.runsAfter")(function* (
   runId: RunId,
 ) {
   const { recentRuns } = yield* tools.call(
-    "t3_thread_read",
+    "mn_thread_read",
     { threadId, limit: 1, runLimit: 50 },
     OrchestratorMcpThreadReadResult,
   );
@@ -708,7 +717,7 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
 ) {
   const waitSlice = (timeoutMs: number, untilDelegatedWorkSettled?: true) =>
     tools.call(
-      "t3_thread_wait",
+      "mn_thread_wait",
       {
         threadId,
         runId,
@@ -731,7 +740,7 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
       // A pending request on this run, or on an earlier run this one is queued
       // behind, blocks it until someone answers.
       const { thread } = yield* tools.call(
-        "t3_thread_read",
+        "mn_thread_read",
         { threadId, limit: 1, runLimit: 1 },
         OrchestratorMcpThreadReadResult,
       );
@@ -783,7 +792,7 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
     }
     workOutlivedRun = true;
     const { thread } = yield* tools.call(
-      "t3_thread_read",
+      "mn_thread_read",
       { threadId, limit: 1, runLimit: 1 },
       OrchestratorMcpThreadReadResult,
     );
@@ -1006,7 +1015,7 @@ const threadListCommand = Command.make("list", {
         let cursor: number | null = 0;
         while (cursor !== null) {
           const page: OrchestratorMcpThreadListResult = yield* tools.call(
-            "t3_thread_list",
+            "mn_thread_list",
             { projectId: project.id, includeSubagents: true, limit: 100, cursor },
             OrchestratorMcpThreadListResult,
           );
@@ -1079,7 +1088,7 @@ const threadStartCommand = Command.make("start", {
         Effect.fn("cli.thread.start")(function* (tools) {
           const project = yield* resolveProject(tools, flags.project);
           const launched = yield* tools.call(
-            "t3_thread_launch",
+            "mn_thread_launch",
             {
               projectId: project.id,
               title,
@@ -1110,9 +1119,47 @@ const threadStartCommand = Command.make("start", {
 const PendingRequestList = Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) });
 const PendingQuestions = Schema.Struct({
   requestId: RuntimeRequestId,
-  questions: Schema.Array(Schema.Struct({ id: Schema.String })),
+  questions: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      options: Schema.Array(
+        Schema.Struct({ label: Schema.String, value: Schema.optional(Schema.String) }),
+      ),
+      multiSelect: Schema.optional(Schema.Boolean),
+      minSelections: Schema.optional(Schema.Number),
+      allowCustomAnswer: Schema.optional(Schema.Boolean),
+    }),
+  ),
 });
 const PendingRequestAnswered = Schema.Struct({ sequence: NonNegativeInt });
+
+/**
+ * The message as the question's answer, or null when it is not one. A question that takes typed
+ * text gets the message as sent; a fixed choice gets the one option the message names.
+ */
+function messageAnswer(
+  question: (typeof PendingQuestions.Type)["questions"][number],
+  message: string,
+) {
+  if (question.multiSelect === true && (question.minSelections ?? 1) > 1) return null;
+  if (question.allowCustomAnswer !== false) return message;
+  const options = question.options.map(({ label, value }) => ({ label, value: value ?? label }));
+  // Provider values are exact: two options can differ only in whitespace.
+  const exact = options.some(({ value }) => value === message);
+  const text = message.trim();
+  const named = exact
+    ? [message]
+    : [
+        ...new Set(
+          options
+            .filter(({ label, value }) => label.trim() === text || value.trim() === text)
+            .map(({ value }) => value),
+        ),
+      ];
+  const [value, ...others] = named;
+  if (value === undefined || others.length > 0) return null;
+  return question.multiSelect === true ? [value] : value;
+}
 
 /**
  * A run waiting on a question never reaches a message queued behind it, so the
@@ -1124,7 +1171,7 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
   message: string,
 ) {
   const { requestIds } = yield* tools.call(
-    "t3_pending_request",
+    "mn_pending_request",
     { action: "list", threadId },
     PendingRequestList,
   );
@@ -1136,7 +1183,7 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
     });
   }
   const { questions } = yield* tools.call(
-    "t3_pending_request",
+    "mn_pending_request",
     { action: "read", threadId, requestId },
     PendingQuestions,
   );
@@ -1145,14 +1192,15 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
       detail: `Thread ${threadId} is waiting on ${questions.length} questions. Answer them in mncode.`,
     });
   }
+  const answers = questions.map((question) => [question.id, messageAnswer(question, message)]);
+  if (answers.some(([, answer]) => answer === null)) {
+    return yield* new ThreadUsageError({
+      detail: `Thread ${threadId} is waiting on a question this message does not answer. Answer it in mncode.`,
+    });
+  }
   yield* tools.call(
-    "t3_pending_request",
-    {
-      action: "respond",
-      threadId,
-      requestId,
-      answers: Object.fromEntries(questions.map((question) => [question.id, message])),
-    },
+    "mn_pending_request",
+    { action: "respond", threadId, requestId, answers: Object.fromEntries(answers) },
     PendingRequestAnswered,
   );
   return requestId;
@@ -1183,7 +1231,7 @@ const threadSendCommand = Command.make("send", {
           if (requestId !== null) {
             if (flags.wait) {
               const { thread } = yield* tools.call(
-                "t3_thread_read",
+                "mn_thread_read",
                 { threadId, limit: 1, runLimit: 1 },
                 OrchestratorMcpThreadReadResult,
               );
@@ -1197,7 +1245,7 @@ const threadSendCommand = Command.make("send", {
               : Console.log("Answered.");
           }
           const sent = yield* tools.call(
-            "t3_thread_send",
+            "mn_thread_send",
             { threadId, message, mode: "queue", ...output },
             OrchestratorMcpThreadSendResult,
           );
@@ -1308,13 +1356,13 @@ const threadConfigureCommand = Command.make("configure", {
         Effect.fn("cli.thread.configure")(function* (tools) {
           if (modelSelection !== undefined) {
             yield* tools.call(
-              "t3_thread_configure",
+              "mn_thread_configure",
               { threadId, modelSelection },
               ThreadConfigured,
             );
           }
           const configuration = yield* tools.call(
-            "t3_thread_configure",
+            "mn_thread_configure",
             { threadId },
             ThreadConfiguration,
           );

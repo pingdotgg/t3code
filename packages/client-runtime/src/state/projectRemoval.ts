@@ -1,11 +1,11 @@
-import { isListedThreadLineage } from "@t3tools/contracts";
+import { type EnvironmentId, isListedThreadLineage } from "@t3tools/contracts";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export function planProjectRemoval<
-  Thread extends Pick<EnvironmentThreadShell, "environmentId" | "projectId" | "lineage">,
+  Thread extends Pick<EnvironmentThreadShell, "id" | "environmentId" | "projectId" | "lineage">,
 >(
   options: {
     readonly members: ReadonlyArray<
@@ -19,8 +19,10 @@ export function planProjectRemoval<
     readonly threads: ReadonlyArray<Thread>;
     /** The members' threads this client does not hold: older settled threads its shell left out. */
     readonly unloadedThreadCount?: number;
+    /** The shell sequence `threads` were read at, per environment. */
+    readonly snapshotSequence?: (environmentId: EnvironmentId) => number | undefined;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   const { members, groupMemberCount, hasOtherMembers, displayName, threads } = options;
   const memberKeys = new Set(members.map((member) => `${member.environmentId}:${member.id}`));
@@ -84,5 +86,27 @@ export function planProjectRemoval<
     resolve(msg("This action cannot be undone.")),
   ].join("\n");
 
-  return { projectThreads, isWholeGroup, targetKind, confirmationMessage };
+  // Read now, with `threads`: a later sequence would vouch for threads this confirm never counted.
+  const sequences = new Map(
+    members.map((member) => [
+      member.environmentId,
+      options.snapshotSequence?.(member.environmentId),
+    ]),
+  );
+  /** What a member's delete sends so the server refuses threads this confirm did not count. */
+  const confirmedThreads = (member: Pick<EnvironmentProject, "id" | "environmentId">) => {
+    const snapshotSequence = sequences.get(member.environmentId);
+    return snapshotSequence === undefined
+      ? {}
+      : {
+          expectedThreadIds: projectThreads.flatMap((thread) =>
+            thread.environmentId === member.environmentId && thread.projectId === member.id
+              ? [thread.id]
+              : [],
+          ),
+          snapshotSequence,
+        };
+  };
+
+  return { projectThreads, isWholeGroup, targetKind, confirmationMessage, confirmedThreads };
 }

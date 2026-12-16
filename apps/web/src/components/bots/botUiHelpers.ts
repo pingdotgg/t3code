@@ -5,9 +5,9 @@ import type {
   BotSummary,
   ScheduledTaskSchedule,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { getLocale, mSource, msg } from "gt-react";
 
-import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
+import { type MessageResolver } from "../../i18n/messages";
 import { weekdayShortLabel } from "../settings/scheduledTasksSettings.logic";
 
 const BOT_WORKSPACE_TABS = [
@@ -208,7 +208,7 @@ export function detectMemoryWriteConflict(error: unknown): MemoryWriteConflictIn
 
 export function botThreadOriginLabel(
   origin: BotNestedThreadOrigin,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (origin) {
     case "main":
@@ -226,8 +226,8 @@ export function botThreadOriginLabel(
 
 export function formatRoutineScheduleSummary(
   schedule: ScheduledTaskSchedule,
-  resolve: MessageResolver = m,
-  locale: string = getActiveLocale(),
+  resolve: MessageResolver = mSource,
+  locale: string = getLocale(),
 ): string {
   switch (schedule.type) {
     case "interval": {

@@ -1,5 +1,5 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { msg } from "gt-react";
+import { msg, mSource, type M } from "gt-react";
 
 import {
   dispatchCommandPalette,
@@ -17,7 +17,6 @@ import { toggleThemeEditorForTheme } from "../components/settings/themeEditorSto
 import { toastManager } from "../components/ui/toast";
 import { getClientSettings } from "../hooks/useSettings";
 import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
-import { m } from "../i18n/messages";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { type CommandHandler, type CommandScopeOptions, registerCommands } from "./dispatcher";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -52,8 +51,9 @@ const toggleOverlay =
  */
 export function installCommandPaletteCommands(
   router: AnyRouter,
-  options: Pick<CommandScopeOptions, "keybindings"> = {},
+  options: Pick<CommandScopeOptions, "keybindings"> & { messages?: M } = {},
 ): () => void {
+  const m = options.messages ?? mSource;
   const readRouteTarget = () => resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
 
   // A child search (files, contents) goes back to the palette on Escape before
@@ -89,13 +89,13 @@ export function installCommandPaletteCommands(
         const nextOption = APPEARANCE_OPTIONS[(index + 1) % APPEARANCE_OPTIONS.length]!;
         const nextMode = nextOption.mode;
         if (!applyAppearanceOption(nextOption, setAppearanceMode)) {
-          notifyThemeSaveFailure();
+          notifyThemeSaveFailure(m);
           return;
         }
         toastManager.add({
           id: "appearance-cycle",
           title: m(
-            msg`Appearance: ${{ appearance: appearanceLabel(nextMode, nextOption.darkStyle ?? darkStyle) }}`,
+            msg`Appearance: ${{ appearance: appearanceLabel(nextMode, nextOption.darkStyle ?? darkStyle, m) }}`,
           ),
           timeout: 1500,
         });

@@ -13,7 +13,7 @@ const access = Effect.gen(function* () {
   return { scope, manager: yield* Preview.PreviewManager };
 });
 export const layer = McpToolAccess.toLayer(PreviewControlsToolkit, {
-  t3_preview_list: McpToolAccess.readsAsCaller((input) =>
+  mn_preview_list: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
       const { scope, manager } = yield* access;
       const result = yield* manager.list({ threadId: scope.thread.threadId });
@@ -26,7 +26,7 @@ export const layer = McpToolAccess.toLayer(PreviewControlsToolkit, {
       };
     }),
   ),
-  t3_preview_close: McpToolAccess.actsAsCaller((input) =>
+  mn_preview_close: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const { scope, manager } = yield* access;
       const brokerOption = yield* Effect.serviceOption(
@@ -59,6 +59,27 @@ export const layer = McpToolAccess.toLayer(PreviewControlsToolkit, {
         .close({ threadId: scope.thread.threadId, tabId: input.tabId })
         .pipe(Effect.mapError(unavailable));
       return {};
+    }),
+  ),
+  mn_preview_control_get: McpToolAccess.readsAsCaller(() =>
+    Effect.gen(function* () {
+      const { scope } = yield* access;
+      const brokerOption = yield* Effect.serviceOption(
+        PreviewAutomationBroker.PreviewAutomationBroker,
+      );
+      if (Option.isNone(brokerOption)) {
+        return {
+          holder: "agent" as const,
+          takenAt: null,
+          releasedAt: null,
+          humanNote: null,
+          requiresFreshSnapshot: false,
+        };
+      }
+      return yield* brokerOption.value.getControlState({
+        environmentId: scope.environmentId,
+        threadId: scope.thread.threadId,
+      });
     }),
   ),
 });

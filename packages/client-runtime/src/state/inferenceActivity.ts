@@ -1,5 +1,5 @@
 import type { InferenceServerId, InferenceServerSnapshot, ThreadId } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 
 /** A thread's request held in T3's gateway queue for a busy inference server. */
 export interface ThreadInferenceWait {
@@ -53,11 +53,9 @@ export function sameThreadInferenceWait(
 /** "Waiting for rtx · 2 ahead"; "next" once nothing is ahead, or training pause notice. */
 export function formatThreadInferenceWait(wait: ThreadInferenceWait): string {
   if (wait.pausedForTraining) {
-    return mFallback(msg`Paused while fine-tuning is running (${{ serverName: wait.serverName }})`);
+    return mSource(msg`Paused while fine-tuning is running (${{ serverName: wait.serverName }})`);
   }
   return wait.ahead === 0
-    ? mFallback(msg`Waiting for ${{ serverName: wait.serverName }} · next`)
-    : mFallback(
-        msg`Waiting for ${{ serverName: wait.serverName }} · ${{ ahead: wait.ahead }} ahead`,
-      );
+    ? mSource(msg`Waiting for ${{ serverName: wait.serverName }} · next`)
+    : mSource(msg`Waiting for ${{ serverName: wait.serverName }} · ${{ ahead: wait.ahead }} ahead`);
 }

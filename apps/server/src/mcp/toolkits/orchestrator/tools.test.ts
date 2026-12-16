@@ -4,9 +4,9 @@ import * as Schema from "effect/Schema";
 
 import { OrchestratorToolkit } from "./tools.ts";
 
-it("refuses a t3_thread_update whose fields do not fit its action", () => {
+it("refuses a mn_thread_update whose fields do not fit its action", () => {
   const decode = Schema.decodeUnknownExit(
-    OrchestratorToolkit.tools.t3_thread_update.parametersSchema,
+    OrchestratorToolkit.tools.mn_thread_update.parametersSchema,
   );
   expect(Exit.isFailure(decode({ action: "rename" }))).toBe(true);
   expect(Exit.isFailure(decode({ action: "regenerate_title", title: "New" }))).toBe(true);

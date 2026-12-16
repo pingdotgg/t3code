@@ -1,5 +1,6 @@
 import {
   AgentMemoryEntry,
+  clampedPositiveInt,
   ControlPlaneAgentProfilesResult,
   ControlPlaneAttentionListInput,
   ControlPlaneAttentionListResult,
@@ -10,6 +11,7 @@ import {
   ControlPlaneMemorySearchInput,
   ControlPlaneMemorySearchResult,
   ControlPlaneTreeUsageInput,
+  McpApprovalRecord,
   OrchestratorMcpFailure,
   TreeUsageSummary,
 } from "@t3tools/contracts";
@@ -29,7 +31,7 @@ const sharedFailure = {
   failureMode: "return" as const,
 };
 
-const TreeUsageTool = Tool.make("t3_tree_usage", {
+const TreeUsageTool = Tool.make("mn_tree_usage", {
   ...sharedFailure,
   description:
     "Roll up token usage, estimated cost, and derived run outcomes across a thread tree.",
@@ -44,7 +46,7 @@ const TreeUsageTool = Tool.make("t3_tree_usage", {
   .annotate(Tool.Title, "Tree token and cost usage")
   .annotate(Tool.Readonly, true);
 
-const AgentProfilesTool = Tool.make("t3_agent_profiles", {
+const AgentProfilesTool = Tool.make("mn_agent_profiles", {
   ...sharedFailure,
   description: "List built-in and custom agent profiles plus provider governance capabilities.",
   parameters: Schema.Struct({
@@ -60,7 +62,7 @@ const AgentProfilesTool = Tool.make("t3_agent_profiles", {
   .annotate(Tool.Title, "List agent profiles")
   .annotate(Tool.Readonly, true);
 
-const AttentionListTool = Tool.make("t3_attention_list", {
+const AttentionListTool = Tool.make("mn_attention_list", {
   ...sharedFailure,
   description:
     "List open control-plane attention items (approvals, paused stretches, failed subagents).",
@@ -75,7 +77,7 @@ const AttentionListTool = Tool.make("t3_attention_list", {
   .annotate(Tool.Title, "List attention items")
   .annotate(Tool.Readonly, true);
 
-const McpAuditListTool = Tool.make("t3_mcp_audit_list", {
+const McpAuditListTool = Tool.make("mn_mcp_audit_list", {
   ...sharedFailure,
   description: "Query recent redacted MCP governance audit records.",
   parameters: ControlPlaneMcpAuditListInput,
@@ -132,6 +134,32 @@ const MemoryRetractTool = Tool.make("memory_retract", {
   .annotate(Tool.Title, "Retract agent memory")
   .annotate(Tool.Destructive, false);
 
+const MemoryRestoreTool = Tool.make("memory_restore", {
+  ...sharedFailure,
+  description: "Restore a previously retracted untrusted agent-owned memory entry by id.",
+  parameters: ControlPlaneMemoryEntryIdInput,
+  success: AgentMemoryEntry,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    AgentMemoryService.AgentMemoryService,
+    ThreadManagementService.ThreadManagementService,
+  ],
+})
+  .annotate(Tool.Title, "Restore agent memory")
+  .annotate(Tool.Destructive, false);
+
+const McpApprovalsListTool = Tool.make("mn_mcp_approvals_list", {
+  ...sharedFailure,
+  description: "List pending and recent MCP governance approval requests (read-only).",
+  parameters: Schema.Struct({
+    limit: Schema.optional(clampedPositiveInt(100)),
+  }),
+  success: Schema.Struct({ approvals: Schema.Array(McpApprovalRecord) }),
+  dependencies: [McpInvocationContext.McpInvocationContext],
+})
+  .annotate(Tool.Title, "List MCP approvals")
+  .annotate(Tool.Readonly, true);
+
 export const ControlPlaneToolkit = Toolkit.make(
   TreeUsageTool,
   AgentProfilesTool,
@@ -140,4 +168,6 @@ export const ControlPlaneToolkit = Toolkit.make(
   MemoryFindTool,
   MemoryNoteTool,
   MemoryRetractTool,
+  MemoryRestoreTool,
+  McpApprovalsListTool,
 );

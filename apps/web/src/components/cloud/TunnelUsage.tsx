@@ -1,7 +1,6 @@
 import { TriangleAlertIcon } from "lucide-react";
 import { T, useGT } from "gt-react";
 import type { ReactNode } from "react";
-
 import { cn } from "../../lib/utils";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";

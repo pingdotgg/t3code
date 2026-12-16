@@ -83,13 +83,17 @@
   "35325225704f953e": "Tente novamente ou remova o anexo com falha",
   "3b7e9f240a52a34f": "Este servidor não aceita envio de imagens.",
   "e2255e49d1938b75": "Este servidor não aceita anexos de arquivo.",
+  "f18e7c514079a1a3": "Toque para tirar uma foto ou mantenha pressionado para gravar um vídeo com som",
   "56ef974c72b05473": "Tirar foto",
+  "140118abcfb24271": "Gravando vídeo",
+  "551ac50634a4b00e": "Gravar vídeo",
+  "3191668c53a48a74": "Parar de gravar vídeo",
   "a8f24103897e078c": ["Você pode anexar até ", ["max"], " arquivos por mensagem."],
   "3c3a60f7ed588826": "Não foi possível ler esta gravação. Tente gravar novamente.",
   "b25c8e5689b78802": "Áudio",
   "646d46d0975c2a7b": "Não foi possível colar as imagens",
-  "988da29897defaed": "Tente novamente.",
   "29a31520331dd309": "Não foi possível ler algumas imagens.",
+  "988da29897defaed": "Tente novamente.",
   "97275f1e88685cc7": "Não foi possível anexar o texto colado",
   "150c59747cd2f473": "Não foi possível anexar o arquivo",
   "6c268814a463830b": "Não foi possível anexar a foto ou o vídeo",
@@ -145,10 +149,23 @@
   "5d9ec13a4496fad2": "Não foi possível salvar a imagem",
   "6c30ee28abafe4b9": "Permita que o mncode adicione fotos nos Ajustes.",
   "2d73953823ca7484": [["position"], " de ", ["total"]],
+  "52b49895273b823e": "Acesso ao microfone",
   "8250168b4848d840": "É necessário acesso à câmera",
+  "48a6fa34da982072": "Permita o acesso ao microfone nos ajustes para gravar vídeos com som.",
   "9d66c6d090b00f0d": "O acesso à câmera foi negado para este app. Abra os Ajustes para permitir.",
   "82d9625338708d43": "Abrir Ajustes",
   "b3e9819921187846": "Não foi possível abrir a câmera.",
+  "6759f4c70136add9": "Adicionar à Tela de Início",
+  "dcebf43bf679ff14": [
+    "Toque e segure um espaço vazio da tela inicial, toque em Widgets e adicione o Custom Widget do mncode. Depois, escolha “",
+    ["title"],
+    "”."
+  ],
+  "58b55592d6c65328": [
+    "Toque e segure um espaço vazio da Tela de Início, toque em Editar e depois em Adicionar Widget. Busque mncode e adicione Custom Widget. Depois, toque e segure o widget, toque em Editar Widget e escolha “",
+    ["title"],
+    "”."
+  ],
   "222febaf80bd2401": "Desatualizado",
   "8f29268b15b0a3c9": "Falhou",
   "23690dc2752c51ab": "Concluído",
@@ -201,6 +218,10 @@
   "f5d52ecc6e4e824d": ["Entre no ", ["product"], " para ver os agentes"],
   "48e19f09d546191b": ["Não foi possível acessar o ", ["product"]],
   "46031a631d8ffd36": "Carregando agentes…",
+  "6e4b53ffb8d6c2c7": "Peça a um agente no mncode para criar um widget",
+  "16c8e9fab922a117": "Este widget foi excluído",
+  "78ec8705c8d14b46": "Atualizado {time}",
+  "c2b9464a71145c2c": "Escolha um widget",
   "715f10c75e69c6df": "Conta",
   "018f9e5edf0f7b0a": ["Abra o ", ["app"], " para atualizar"],
   "b41df0905d0e909e": "Nenhum limite de sessão informado",
@@ -434,9 +455,11 @@
   "0fa184e38ea1281b": "A transmissão do dispositivo falhou.",
   "d07e2b7e8fb4477a": "Não foi possível carregar o arquivo. Reconecte e tente novamente.",
   "083d5ea0ddfdc86c": "Não foi possível ler este arquivo.",
+  "4ed77e52e0fef492": "Esta thread foi excluída.",
+  "c93152b30d9da0fb": "Arquivo indisponível",
+  "5c8bb123352e3c35": "Carregando arquivo...",
   "bcc89d4ec2759476": ["Anexo · ", ["size"]],
   "516b62bc2668a2d5": "Anexo",
-  "5c8bb123352e3c35": "Carregando arquivo...",
   "291a1b5125111d07": "Ações do arquivo",
   "87b847f038d7fdd3": "Pré-visualização indisponível aqui",
   "b2a7d77844630500": "Abra no Safari ou compartilhe com outro app.",
@@ -473,7 +496,6 @@
   "a2abf7c762846f68": "Imagem",
   "0b303b3ba7026e1f": "Arquivos",
   "faf75f6f50358378": "Verificando acesso aos arquivos...",
-  "c93152b30d9da0fb": "Arquivo indisponível",
   "d78cfeb7477ba03b": "Esta conexão não pode ler arquivos do host.",
   "774325636ca6ed11": "Esta thread não tem um caminho de workspace ativo.",
   "2bf8727fc8b84460": "Abrindo arquivo...",
@@ -618,8 +640,6 @@
     ]
   ],
   "1c4e9b198e796a3b": "Lista",
-  "ec7b0cdfbad3781b": "Pesquisas recentes",
-  "864ca44018ff0359": "Limpar histórico de pesquisa",
   "9b5fb6b0463a9e37": "Ambiente",
   "51bac5d7ec223674": "Todos os ambientes",
   "e5680bbaf9f83c44": "Projeto",
@@ -698,6 +718,8 @@
   "e708e26a76b0d6d4": "Arraste para reordenar, fixar ou concluir. As alterações são salvas quando você solta.",
   "d01cbbcbbb3545c6": "Mover para cima",
   "020d18c320e5dd3f": "Mover para baixo",
+  "7f26d39b2e4645a9": "Carregando",
+  "b655b62eded46c1a": "Não foi possível carregar threads mais antigas. Tentar novamente",
   "3869625fab56d674": [
     [
       "count",
@@ -802,6 +824,8 @@
   "6f083128b9828423": "Desmarcar tudo",
   "9dd213c5175c8eca": "Selecionar tudo",
   "80573729671bc914": "Cancelar seleção",
+  "ec7b0cdfbad3781b": "Pesquisas recentes",
+  "3ec5fb24a1d31358": "Limpar",
   "3bcac46e6636e88c": [
     [
       "count",
@@ -1058,6 +1082,19 @@
     ]
   ],
   "c9d86f68f5e2e61f": "Desfazer",
+  "4aaf8d2978c9d84c": "Demorou demais, então o mncode não fez isso. Tente de novo.",
+  "25bccb6a4e3571f5": "Essa conversa não carregou. Verifique se o ambiente dela está conectado.",
+  "159da61a487ae4d0": ["Enviado para ", ["title"], "."],
+  "200b4b8a0e780bff": "Esse projeto não carregou. Verifique se o ambiente dele está conectado.",
+  "be2e82574dfa24c4": "O mncode não conseguiu ler as branches do projeto. Tente de novo.",
+  "bde35a67a94a3e42": [
+    "Chat salvo em ",
+    ["project"],
+    ". Ele começa quando o ambiente se conectar."
+  ],
+  "6310de4b0aa9e385": ["Chat iniciado em ", ["project"], "."],
+  "af14d98ea14638ce": [["title"], " iniciado."],
+  "58ac3e47d7280b15": "O mncode não conseguiu fazer isso.",
   "dd633616606eb095": "Pesquisar rótulos",
   "fc859072a76ba3d6": "Pesquisar pessoas",
   "07c70cd83e3aa30c": "Não foi possível carregar os rótulos",
@@ -1158,6 +1195,7 @@
   "0e3278a840d97202": "Linhas das conversas",
   "03bc8a7318d5c286": "Gerenciar ambientes",
   "c1d65ff684515b18": "Tarefas agendadas",
+  "90edb9eecfedfd91": "Widgets da Tela de Início",
   "6c6f3fe0e66aed59": "Uso",
   "3ef2f40a87c9dfca": "Threads arquivadas",
   "2ea232f9a98b7594": "Alternar inspetor",
@@ -2482,7 +2520,6 @@
   "76a5f9b1743dffc2": "Registrar travamentos de quadros",
   "28877d57def7066d": "Atualizar relatório",
   "f7d8ba2f9ab16c15": "Copiar relatório",
-  "3ec5fb24a1d31358": "Limpar",
   "2175b734b4bd7172": "Relatório",
   "01b45ad6a6f25940": "QR code inválido",
   "67fd501fd7aa6a46": "O QR code escaneado não foi reconhecido.",
@@ -2692,6 +2729,14 @@
   "4b615738deb70c94": "Update all",
   "27c4ea0622dd8d08": "Nenhum ambiente conectado ainda.",
   "20fb17df3ae85930": "Toque em + para adicionar um.",
+  "f0b37ed4b3aa52fb": "Peça um widget a um agente, como “um widget com meus PRs abertos”. Depois, adicione o widget do mncode à sua Tela de Início e selecione-o.",
+  "c543325e531ea56f": "A conexão caiu antes de os widgets carregarem.",
+  "4d7489f5c0d58939": "O servidor deste ambiente ainda não oferece suporte a widgets da Tela de Início.",
+  "1a6d5148c6afc7b2": "Carregando widgets…",
+  "ddec2a75ea2105f3": "Nenhum widget ainda.",
+  "872dfeaefa15511e": "Excluir widget?",
+  "d0851f9b44862d3e": "Não foi possível excluir o widget",
+  "8e922e5211799412": ["Ações de ", ["title"]],
   "30744965b7824336": "Desativado",
   "632c010a508f3ff9": "Os agentes não enviam feedback para a equipe do T3.",
   "67b629d0f2dcabdb": "Quando eu pedir",
@@ -2919,6 +2964,7 @@
   "19c9f7874920b6af": "Resposta do terminal",
   "589f0207741dde84": "Enviar resposta",
   "54696ff0d5fe1b8e": "Conectar",
+  "d2a1bf41151c3ed6": "Cole o código",
   "5124470f73c12ee5": "URL final em localhost",
   "d65c9ce2327b587d": ["Cancelar login no ", ["provider"]],
   "64bc23ced3f6e6dc": ["Trocar de conta: ", ["method"]],
@@ -2947,7 +2993,6 @@
   "a38658ac69f74ec8": "Não foi possível atualizar a tarefa",
   "6ae5ca29f022cd56": "Não foi possível excluir a tarefa",
   "b1da843da12c2933": ["A última execução falhou: ", ["error"]],
-  "8e922e5211799412": ["Ações de ", ["title"]],
   "201d23b39a70d0df": "Retomar",
   "ee3624f690dee81b": "Executar agora",
   "fd18f42dccbb6610": "Excluir tarefa?",
@@ -3140,6 +3185,8 @@
   "330452831840724c": "Entre ambientes",
   "3a974b8cdd5bd597": "Auto-settle defaults differ",
   "5c596848e31e0797": "Aplicar padrões de conclusão automática",
+  "c3634a39f8c033a6": "Revogar",
+  "fffe0c4762768026": "Redefinir tudo",
   "e2c145d54ad3df58": "Remover créditos de agentes ao mesclar",
   "a3fb8ed4e97fd182": "Remove os créditos de agentes reconhecidos das mensagens de merge e squash nos hosts que oferecem suporte, mantendo os coautores humanos. Inclui o auto-merge. Exclui merge queues, merges de stack e commits existentes.",
   "35aeafc51ae40ad1": "Branch padrão",
@@ -3276,6 +3323,7 @@
   "d1b6ae22b856c2b1": "agendamento",
   "2a2660f4ff5ab85f": "recorrente",
   "ce60d0ef054940d7": "webhook",
+  "e4d992a3791defa9": "widget",
   "6eefc4a4a2fea182": "Código",
   "ecba5df38e97ffdd": "Projetos",
   "820956969bef9b61": "projeto",
@@ -3543,7 +3591,6 @@
   "bc80ec6e30170e5f": "Transcrição no dispositivo",
   "5d91deb6e6c5cb88": "Pronto",
   "b4239818d2052662": "Indisponível neste dispositivo",
-  "52b49895273b823e": "Acesso ao microfone",
   "73e8f5b4ef64f915": "Permita o acesso ao microfone para gravar e ver seus microfones.",
   "1af77ca9175754fc": [
     "Ative o acesso ao microfone para o ",
@@ -3857,6 +3904,7 @@
   "9291d0f6e8eeb956": "Biblioteca de Fotos",
   "bff221736dc3a885": "Escolher arquivos",
   "cfa7bb72203c70a8": "Adicionar anexo",
+  "d6515e16e908a762": "Tirar foto ou gravar vídeo",
   "a1aa5adb2216d8b8": ["Aprovação de ", ["title"]],
   "fe3bfcfb45f5b2b3": "Escolha como enviar esta mensagem",
   "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",
@@ -3870,7 +3918,6 @@
   "63fb55da2b0d1aa9": "Editando mensagem da fila",
   "13f7bdd4cffdd47c": "Modelo indisponível. Abra as configurações de modelo.",
   "d718fdf33b5ef28a": "Sua próxima mensagem inicia uma sessão nova. O agente não verá as mensagens anteriores desta thread.",
-  "4fd2650e76e97386": "Transcrevendo",
   "771962ef67527f6f": "Espaço para usar",
   "59d08d0655f9c685": "Esta conexão não pode controlar esta tarefa. Você ainda pode editar seu rascunho.",
   "0fd616f271df36e3": "aberto",
@@ -3923,6 +3970,10 @@
   "ecda9fcf706022e0": "Adicionar projeto e mover",
   "d9923c1b9b9b32f5": "Mover",
   "5876a5055aedbd50": "Vincular e mover",
+  "f4b11cba3f95acdb": "Widget da Tela de Início",
+  "4db0f99622091c2c": "Não foi possível carregar este widget. Verifique se o ambiente dele está conectado.",
+  "3de27c47288a73e8": "Carregando widget…",
+  "79660b93d914e497": "Este widget foi excluído.",
   "2fe2e8bfed08e676": "Página indisponível",
   "cbb0ab0547a749c5": "Somente leitura",
   "9240bd2df689ab30": "Lê projetos e threads. Não pode iniciar, enviar mensagens nem alterar nada.",
@@ -3949,7 +4000,6 @@
     ["targetName"],
     ". O agente pode usar esse vínculo como está; altere o acesso em Configurações → Ambientes."
   ],
-  "d2a1bf41151c3ed6": "Cole o código",
   "ed38905fcb789a13": ["Sua sessão em ", ["targetName"], " não pode criar códigos de pareamento."],
   "3fe4e2693d596ef8": "Crie um link em uma máquina: Configurações → Compartilhamento e acesso → Clientes autorizados → Criar link e cole o código aqui.",
   "5ae70b7170d030dc": [
@@ -4122,7 +4172,6 @@
   "8d28dd7db37deb81": "Não foi possível criar um link de convidado.",
   "28c84c847635a0eb": "Envie para uma pessoa. O link só pode ser usado uma vez e expira em 24 horas.",
   "f44720e2f763e775": "O convidado vê a thread como você, incluindo a saída dos comandos e o raciocínio do agente. Cada mensagem enviada por ele aguarda sua ação.",
-  "4ed77e52e0fef492": "Esta thread foi excluída.",
   "1074b03709914a69": "Verificando se há um link ativo…",
   "900d7be28ea35e56": [["name"], " é convidado. Um novo link encerra o acesso dessa pessoa."],
   "7f75c7b4869e90d2": "Há um link de convidado ativo. Um novo link desativa o atual.",
@@ -4919,10 +4968,12 @@
     ["organization"],
     " não permite comandos de layout de worktree de projetos."
   ],
-  "7f077a6f7a5a8548": [
+  "7e40a29982b36138": [
     "Prepara o contexto enquanto o agente trabalha com ",
     ["providers"],
-    ". Nos testes com o Codex, as pausas caíram de 7–8 segundos para cerca de 20 ms. O Codex requer compactação remota v2 e aplica as alterações no próximo turno."
+    ". No ",
+    ["openCode"],
+    ", as alterações entram em vigor na próxima vez que o mncode iniciar o servidor. Nos testes com o Codex, as pausas caíram de 7–8 segundos para cerca de 20 ms. O Codex requer compactação remota v2 e aplica as alterações no próximo turno."
   ],
   "5d32a2f2dc3fa825": "Usar padrão",
   "9166fb07e13f1ba7": "Quando você voltar",
@@ -6229,6 +6280,46 @@
       }
     ]
   ],
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Escreveu ", ["count"], " relatório de feedback do T3"],
+        "other": ["Escreveu ", ["count"], " relatórios de feedback do T3"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou escrever ", ["count"], " relatório de feedback do T3"],
+        "other": ["Tentou escrever ", ["count"], " relatórios de feedback do T3"]
+      }
+    ]
+  ],
+  "ea933cd95c560525": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pesquisou ferramentas do mncode ", ["count"], " vez"],
+        "other": ["Pesquisou ferramentas do mncode ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "2001aa01f0cf63d8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou pesquisar ferramentas do mncode ", ["count"], " vez"],
+        "other": ["Tentou pesquisar ferramentas do mncode ", ["count"], " vezes"]
+      }
+    ]
+  ],
   "8c1d2bab52241228": [
     [
       "count",
@@ -6566,6 +6657,66 @@
       {
         "one": ["Tentou verificar os temas ", ["count"], " vez"],
         "other": ["Tentou verificar os temas ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Definiu um widget da Tela de Início ", ["count"], " vez"],
+        "other": ["Definiu widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou definir um widget da Tela de Início ", ["count"], " vez"],
+        "other": ["Tentou definir widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listou os widgets da Tela de Início ", ["count"], " vez"],
+        "other": ["Listou os widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou listar os widgets da Tela de Início ", ["count"], " vez"],
+        "other": ["Tentou listar os widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Excluiu um widget da Tela de Início ", ["count"], " vez"],
+        "other": ["Excluiu widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou excluir um widget da Tela de Início ", ["count"], " vez"],
+        "other": ["Tentou excluir widgets da Tela de Início ", ["count"], " vezes"]
       }
     ]
   ],
@@ -8451,6 +8602,8 @@
   "7bf50c83a87db019": "Some updates failed",
   "ff98238d55935e08": "Update check failed",
   "fd5639b545281ae6": "Não foi possível verificar atualizações.",
+  "151298b7714d825e": "Ferramentas do mncode",
+  "4794fd5ae2302a97": ["Sempre permitidas: ", ["count"]],
   "7d58eea9b7b3617b": "Não foi possível sincronizar os dados do ambiente.",
   "1f18ce565b54190e": [
     [
@@ -8618,6 +8771,7 @@
     ]
   ],
   "a413c99814db28ad": "Aprovação de hooks de push",
+  "c28f422543af48ca": "Sempre permitir neste projeto",
   "a27e1df3756e7612": "Executar os hooks de push deste repositório?",
   "cd0fd292769f4198": "Arquivo de hook",
   "86fd5e56fce46f08": "Hook configurado",
@@ -10552,6 +10706,34 @@
       }
     ]
   ],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Escreveu feedback do T3",
+        "declined": "Recusou-se a escrever feedback do T3",
+        "failed": "Falha ao escrever feedback do T3",
+        "inProgress": "Escrevendo feedback do T3",
+        "other": "Escrevendo feedback do T3",
+        "stopped": "Parou de escrever feedback do T3"
+      }
+    ]
+  ],
+  "5fc07a4cf5c6f556": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Pesquisou ferramentas do T3",
+        "declined": "Recusou-se a pesquisar ferramentas do T3",
+        "failed": "Falha ao pesquisar ferramentas do T3",
+        "inProgress": "Pesquisando ferramentas do T3",
+        "other": "Pesquisando ferramentas do T3",
+        "stopped": "Parou de pesquisar ferramentas do T3"
+      }
+    ]
+  ],
   "e9425ec49c42b470": "Raciocínio",
   "547f96861c267f10": "Leu o arquivo",
   "7e2c9d593ebbeb07": [["path"], " e mais ", ["count"]],
@@ -11969,6 +12151,7 @@
   "002002033d8524aa": ["“", ["title"], "” será removido."],
   "1abf6226cbbaa6cb": "Descartar",
   "12a912f709be37d3": "Não foi possível remover a tarefa pendente.",
+  "864ca44018ff0359": "Limpar histórico de pesquisa",
   "6a66deb361123960": "Publicando comentário",
   "75a44bdd14d5f8f2": "Comentar",
   "77a81425efc4d055": "Visibilidade do comentário",
@@ -12906,6 +13089,7 @@
   ],
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
   "3df28e6504fad0c4": "Use o filtro acima para selecionar um ambiente conectado.",
+  "87fb3f6be3f8e816": ["Revogar a aprovação de ", ["tool"]],
   "5debd2174f396089": "Os checkouts de projeto selecionados usam valores diferentes",
   "2e07ac73a545eb58": "Os ambientes selecionados usam valores diferentes",
   "3c65f5fcf5915911": "Misto",
@@ -13407,10 +13591,11 @@
   "9f8dd2a1ed8088ef": ["Reordenar ", ["title"]],
   "dc00611d101531f3": "Mover para cima e Mover para baixo reordenam dentro desta seção. As outras ações movem entre seções.",
   "667bf02685203ecc": "Fechar organização de threads",
-  "7f26d39b2e4645a9": "Carregando",
-  "b655b62eded46c1a": "Não foi possível carregar threads mais antigas. Tentar novamente",
   "aa485acaeb072b16": "Arraste para reordenar, fixar ou concluir. As alterações são salvas quando você solta.",
-  "f23bdd9e60895d3b": ["Abrir subagente ", ["label"]],
+  "9a471246c0b75e69": "Subagentes",
+  "a97a2bca7216d622": "Abrir aprovação",
+  "820ab9da43259b4a": "Abrir pergunta",
+  "97979066245a093e": ["Mostrar mais ", ["count"]],
   "c3ae82e703d6e80b": "Nada em execução em segundo plano.",
   "ece450a743ee54dc": [
     "Aguardando você · ",
@@ -13511,6 +13696,8 @@
   "0eacc25529bfcee6": "Carregando atividade ignorada…",
   "b305d7ec9afe74c5": "Carregar atividade ignorada",
   "ded43a280aed9f20": "Abrir thread",
+  "c9dfe145a351c5d0": "Widget da Tela de Início",
+  "2c8c9a369371dbc7": "Widgets da Tela de Início não são compatíveis com este app.",
   "5097fdc4275cdf52": "Automação",
   "7635dd64bbbe10ec": "Abrir automação",
   "2a2fa55f8a6965af": "Objetivo",
@@ -13675,6 +13862,7 @@
   "432b9348e3be0d06": "O servidor não conseguiu preparar a triagem.",
   "d709f5b9ca38b7d9": "Enviando…",
   "55122b5dbc32e6d1": "A descoberta de provedores falhou.",
+  "9aea90dd2673afd1": "Ajustar a altura da saída do comando",
   "346e42415ac6d374": "Saída anterior não mostrada",
   "fcbb0fb807f28ffe": "Mostrar conta do provedor",
   "ee1504893044fff8": "Maximizar thread",
@@ -13731,16 +13919,7 @@
       }
     ]
   ],
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " thread com pull request"],
-        "other": [["shown"], " threads com pull request"]
-      }
-    ]
-  ],
+  "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Mostra as threads do grupo.",
   "5de57696f3ecc2e5": "Oculta as threads do grupo.",
   "2901319785f41e37": ["Descartar ", ["title"]],
@@ -14534,7 +14713,6 @@
   "649cf2b56d20bc6c": "Os repositórios aparecem aqui quando esta thread os altera.",
   "712008dc3d24f18f": "Esta thread ainda não tem worktrees de repositório.",
   "c40dd083ef2241c1": "Mostrar menos",
-  "97979066245a093e": ["Mostrar mais ", ["count"]],
   "969c326dfa29e816": "Outros repositórios…",
   "81b1680c7d256484": ["Adicionando um worktree de ", ["name"], "…"],
   "391e76391af3a049": "Adicionar um repositório rastreado a esta thread",

@@ -42,10 +42,12 @@
     ["organization"],
     "'s policy does not allow project worktree layout commands."
   ],
-  "7f077a6f7a5a8548": [
+  "7e40a29982b36138": [
     "Prepare context while the agent works with ",
     ["providers"],
-    ". In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
+    ". For ",
+    ["openCode"],
+    ", changes apply the next time mncode starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
   ],
   "5d32a2f2dc3fa825": "Use default",
   "9166fb07e13f1ba7": "When you return",
@@ -1345,6 +1347,46 @@
       }
     ]
   ],
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Wrote ", ["count"], " T3 feedback report"],
+        "other": ["Wrote ", ["count"], " T3 feedback reports"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to write ", ["count"], " T3 feedback report"],
+        "other": ["Tried to write ", ["count"], " T3 feedback reports"]
+      }
+    ]
+  ],
+  "ea933cd95c560525": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Searched mncode tools ", ["count"], " time"],
+        "other": ["Searched mncode tools ", ["count"], " times"]
+      }
+    ]
+  ],
+  "2001aa01f0cf63d8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to search mncode tools ", ["count"], " time"],
+        "other": ["Tried to search mncode tools ", ["count"], " times"]
+      }
+    ]
+  ],
   "8c1d2bab52241228": [
     [
       "count",
@@ -1682,6 +1724,66 @@
       {
         "one": ["Tried to check themes ", ["count"], " time"],
         "other": ["Tried to check themes ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Set a Home Screen widget ", ["count"], " time"],
+        "other": ["Set Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to set a Home Screen widget ", ["count"], " time"],
+        "other": ["Tried to set Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed Home Screen widgets ", ["count"], " time"],
+        "other": ["Listed Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list Home Screen widgets ", ["count"], " time"],
+        "other": ["Tried to list Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted a Home Screen widget ", ["count"], " time"],
+        "other": ["Deleted Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to delete a Home Screen widget ", ["count"], " time"],
+        "other": ["Tried to delete Home Screen widgets ", ["count"], " times"]
       }
     ]
   ],
@@ -3524,6 +3626,8 @@
   "7bf50c83a87db019": "Some updates failed",
   "ff98238d55935e08": "Update check failed",
   "fd5639b545281ae6": "Could not check for updates.",
+  "151298b7714d825e": "mncode tools",
+  "4794fd5ae2302a97": [["count"], " always allowed"],
   "7d58eea9b7b3617b": "Could not synchronize environment data.",
   "1f18ce565b54190e": [
     [
@@ -3713,6 +3817,7 @@
     ]
   ],
   "a413c99814db28ad": "Push hooks approval",
+  "c28f422543af48ca": "Always allow in this project",
   "a27e1df3756e7612": "Run this repository's push hooks?",
   "cd0fd292769f4198": "Hook file",
   "86fd5e56fce46f08": "Configured hook",
@@ -5640,6 +5745,34 @@
       }
     ]
   ],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wrote T3 feedback",
+        "declined": "Declined to write T3 feedback",
+        "failed": "Failed to write T3 feedback",
+        "inProgress": "Writing T3 feedback",
+        "other": "Writing T3 feedback",
+        "stopped": "Stopped writing T3 feedback"
+      }
+    ]
+  ],
+  "5fc07a4cf5c6f556": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Searched mncode tools",
+        "declined": "Declined to search mncode tools",
+        "failed": "Failed to search mncode tools",
+        "inProgress": "Searching mncode tools",
+        "other": "Searching mncode tools",
+        "stopped": "Stopped searching mncode tools"
+      }
+    ]
+  ],
   "946012c2d263ccd3": "Thinking",
   "e9425ec49c42b470": "Thought",
   "547f96861c267f10": "Read file",
@@ -6094,33 +6227,42 @@
   "9bd3a944bac22f40": "Fuchsia",
   "4650289399883fd1": "Pink",
   "24ad1d8afab5ea75": "Rose",
+  "59ca3b2b117d0f54": "Work",
+  "afbbef0baf3004c3": "Code",
+  "24d6ed67b6dcbe09": "Files",
+  "a3a314ba1c5a1eb1": "Status",
+  "ef680014dbe0b225": "Objects",
+  "09836b4f20f745f2": "Places",
+  "fa2be7d39b4fcad2": "Work and tech",
   "7a50043b4414337b": "Computer",
-  "196f10d90dcf0729": "Tools",
-  "ae6274867c074936": "Rocket",
-  "1fd36ece520b22eb": "Robot",
-  "99af51cdba24e7a6": "Sparkles",
-  "98db1f0083009071": "Lightning",
-  "cb54450eca2eafaa": "Web",
-  "f8d861b1a30a9c26": "Mobile",
   "974cda9838d9f22d": "Desktop",
   "a49c674cb3929708": "Keyboard",
+  "f8d861b1a30a9c26": "Mobile",
+  "cb54450eca2eafaa": "Web",
+  "1fd36ece520b22eb": "Robot",
+  "cef3a9cf24a5aa9a": "Brain",
   "ae6f351d081f2eb1": "Gear",
+  "196f10d90dcf0729": "Tools",
+  "c8736e3e59638471": "Test tube",
   "4a01165f8b389d92": "Database",
   "14c2106d90e10d76": "Cloud",
   "8660908b4c4be271": "Package",
-  "3bd49cfd79716c62": "Books",
-  "c8736e3e59638471": "Test tube",
   "64aa2aea38f44e73": "Lock",
+  "a20c235845dc6f7e": "Ideas and status",
+  "ae6274867c074936": "Rocket",
+  "99af51cdba24e7a6": "Sparkles",
+  "98db1f0083009071": "Lightning",
+  "60d9ed20e2651553": "Fire",
+  "2b54c039e43778f1": "Idea",
+  "bfc39d8ddada60e9": "Puzzle",
+  "360cfedebb30cb61": "Chart",
+  "3bd49cfd79716c62": "Books",
+  "f98a3eced4876b0c": "Fun and life",
   "ffcd3b68b4fe0b17": "Game",
   "2a76ba4c4696a120": "Music",
   "84523e4bc89b6c95": "Movie",
   "347ed011ccf92113": "Picture",
   "143cfe80090c5c1f": "Shopping",
-  "60d9ed20e2651553": "Fire",
-  "2b54c039e43778f1": "Idea",
-  "bfc39d8ddada60e9": "Puzzle",
-  "360cfedebb30cb61": "Chart",
-  "cef3a9cf24a5aa9a": "Brain",
   "7ed26b9d8bbcd20a": "Unicorn",
   "55f0ea2207e185b2": "Octopus",
   "cef63eba7dc7839b": "Seedling",
@@ -6129,7 +6271,6 @@
   "c1301f048c3acc87": "The environment it was for isn't available on this device.",
   "6e4e458bf87aab2f": "Return to the provider and try again.",
   "6201064c845571c1": "Reconnect to the environment and try again.",
-  "973ddef4f49f2163": "Device",
   "8d7d4c2cb1e435e6": ["Retrying provider (", ["progress"], ")"],
   "bbcaa620cee86923": [
     [
@@ -6670,6 +6811,7 @@
   "b4166372ce095fd6": "Timed out waiting for the thread to rewind.",
   "2913733011424704": [["reason"], " Start a new thread to use this model."],
   "34fd3a406e968395": ["Review: ", ["label"]],
+  "973ddef4f49f2163": "Device",
   "696b026b87e24dcc": "The composer is not ready",
   "01988d83c978dcb0": "Try citing the selection after the connection or pending input is resolved.",
   "b10f802fa3f8a882": "Try replying after the connection or pending input is resolved.",
@@ -8065,13 +8207,17 @@
   "1f5e04895bb5ed00": ["Thread, ", ["title"]],
   "109d9b2e249f0b3b": "Some threads could not be updated",
   "69b4919df47f81df": "Check the connection and try again.",
-  "e383e5fef833243b": "Rename group",
+  "8e13d7c081a05ceb": "Edit group",
   "016a8894ec3445da": "Ungroup threads",
   "3f6d72fd4277b411": "Add to group",
   "1d712cbfb1c36bc6": "Group name",
   "ab72d114d0d156a9": "Save",
   "17a26127d9e6c769": "Create group",
   "b1d47cb8da547ee1": "Threads stay in their current lists.",
+  "4ee6b4e9f9d6e111": "Change the group's name, icon, and color.",
+  "4614a422f1430cd7": "Name",
+  "fa7abddc6635a0c7": "Preview",
+  "6e2bc642c17e5d14": "Remove icon",
   "91dd9851247de1ac": "this environment",
   "02158996aa76f7f1": "Searching…",
   "4fb8f22ba6bb3b31": "Search failed",
@@ -8691,7 +8837,6 @@
   "84435bd5cb8cfac0": "Edit Action",
   "2d1f6668f713dca9": "Add Action",
   "da1b3bc9635dcdc8": "Actions are project-scoped commands you can run from the top bar or keybindings.",
-  "4614a422f1430cd7": "Name",
   "d3502e7db0cdb998": "Keybinding",
   "86f71ac04d41f95e": [
     "Press a shortcut. Use ",
@@ -9019,9 +9164,6 @@
   "8df2dbefb38f01e9": "Setting not saved",
   "98fbae839ccbf26f": ["Could not save on ", ["label"], ": ", ["error"]],
   "b17960a16cc445b4": "The save failed. Try reconnecting and saving again.",
-  "917a4fde1c0f4874": "Update older servers to save this setting.",
-  "80d6f348b2263cd0": "Setting saved on some environments",
-  "e75521c17d51ef09": ["Saved on ", ["environments"], "."],
   "5ddd22b70b76ed3e": "Open in side panel",
   "8d739f39efade9eb": ["Could not copy. Type ", ["command"], " instead."],
   "5d3ec9d6b326fe06": "Could not start triage",
@@ -9385,7 +9527,6 @@
   "9b0bc9933df21dd0": "Desktop network access is unavailable.",
   "cd762e21e23327b2": "Failed to load desktop server exposure state.",
   "fdc822182cb2f080": "Failed to load advertised desktop endpoints.",
-  "ad42a5a54e037bcd": "Couldn't check capture setup",
   "b55661ec711116fa": "Desktop SSH host discovery is unavailable.",
   "ce1c7cc8780d4a14": "Failed to discover SSH hosts.",
   "b7a347c64e32125e": [
@@ -10043,14 +10184,19 @@
   "66181bbbc33b88fc": "Cite",
   "b6b373dd217d8ca9": "Ask in side chat",
   "a64fc1719e73c34e": "Read from here",
+  "c269e209043238c5": "Show more",
   "b4e94c16db1d9373": "subagent",
   "a296bc3c238859b9": "command",
   "b6ef047cb7b6c0dd": "monitor",
   "c3395b0598ed5d35": "background task",
   "87d9fff2bd603dde": "Command",
+  "a1959ad320a84f28": "Commands",
+  "923f23c203c37117": "Tasks",
   "014fa4b777e09303": "Waiting",
   "d3287679a6193a80": "Running",
-  "2188eee8f81b0f51": "Open subagent",
+  "0d0ebe731397aaf5": "Output",
+  "c186a804cc67f057": "Open approval",
+  "f7a70ef48552c98f": "Open question",
   "b90e87f4b7125237": "Details",
   "16dc67f5429d8bae": "Background work",
   "cd4d7b3556bc9fdf": "The pasted image has not finished copying. Paste again in a moment.",
@@ -10176,6 +10322,7 @@
     }
   ],
   "1b1131295f62c44c": "Provider process is gone. Interrupt or restart the child thread to respond.",
+  "9aea90dd2673afd1": "Resize command output",
   "410ca2b79a82f31f": [
     "Couldn't load output: ",
     {
@@ -10222,7 +10369,6 @@
   "62e73a0258ffec13": "Search languages",
   "71d8b593668d2106": "No matching languages.",
   "f7801b67d901b54d": "Files and folders",
-  "a1959ad320a84f28": "Commands",
   "3625049ca3119da9": "Skills",
   "8f8e68974908693e": "App",
   "1d6a28301430f480": "App Skill",
@@ -10326,9 +10472,9 @@
   "21755d6e9eaa5f1c": "Start voice input",
   "af3f008d527296eb": "Stop voice input",
   "6756ae8537340415": "Esc discards the recording",
+  "cfabc77556534791": "No speech heard",
   "6d1165b931746846": "Skip",
   "44efb3045fac788d": "Cancel download",
-  "cfabc77556534791": "No speech heard",
   "f2b995a78c426a3c": ["Stashed prompts: ", ["count"], ". Open stash."],
   "fdef2f64c0315320": "Stash",
   "d016468aeddc1f00": "(empty)",
@@ -11076,8 +11222,6 @@
   "80de5b45f1bfe113": "Failed to resume goal.",
   "7fd704ecd22e0262": "Failed to clear goal.",
   "ec4a8e73f4673cde": "Dismiss branch change notice",
-  "c186a804cc67f057": "Open approval",
-  "f7a70ef48552c98f": "Open question",
   "9ac6bebc42b426de": "Resume",
   "426354e32729bb5a": "Clear",
   "0e3886b02fb92ae3": "Agent not responding to Stop",
@@ -11377,7 +11521,6 @@
   "1cbc8b5db51b4c77": "Merge",
   "9f6da3c4955bdd3a": "Pending",
   "8e87a705b94895b2": "Running",
-  "923f23c203c37117": "Tasks",
   "4cfac1a091aae90a": "All done",
   "89ff0ce41685e2e8": ["Collapse tasks, ", ["done"], " of ", ["total"], " completed"],
   "fded5ecafb4a8e2c": ["Expand tasks, ", ["done"], " of ", ["total"], " completed"],
@@ -11582,6 +11725,8 @@
   "2eb5dc55455e0d27": "(empty response)",
   "afe99176d9110617": "Fork from this response",
   "11fc20f20336b19a": "Reply to this response",
+  "c9dfe145a351c5d0": "Home Screen widget",
+  "efcfa089ae3e2819": "Home Screen widgets aren't supported on this platform. The next version of the mncode phone app can add this widget.",
   "f6958f38dc87c712": "Fork from this response",
   "72f8e14b1246d224": "Reply to this response",
   "b4d65967585aebbc": ["Jump to message: ", ["text"]],
@@ -11732,6 +11877,7 @@
   ],
   "91aadfc843c600de": "Verify Google account",
   "a2aaca7ff8310186": "Open chat",
+  "2188eee8f81b0f51": "Open subagent",
   "3a02a2fef4bc8115": "Activity",
   "2e3883e61e916493": "image",
   "ba2e438fdf4bed98": "Tool calls",
@@ -11911,6 +12057,7 @@
   "877cb42d60a049ac": "Cancel download",
   "664e063ad59d3538": "Voice settings",
   "822ad2526e8f464c": "Start dictating",
+  "4fc09b0b8e318d50": ["Conflicts with ", ["baseBranch"]],
   "92e49aaf78e105ee": ["Workflow started: ", ["title"]],
   "fc1ade45e18cea7e": [["title"], " phase"],
   "44ac2acedecb3119": "Show full script",
@@ -12005,6 +12152,7 @@
   "46f3ce2313cc1fbf": "Link to thread",
   "3891abbe6d922b98": "Unlink from thread",
   "7e82ef7092c343b4": "(guest)",
+  "823d3d690f50920d": "Could not start system audio sync. Check screen and system audio permissions.",
   "c1a07f59c7c5db2e": "Retry or remove failed uploads before saving.",
   "bd992b8d589981a8": "Supervised",
   "112aa42155af0019": "Ask before commands and file changes.",
@@ -12116,14 +12264,14 @@
   "9b670a4e1fb62e4a": "Remove some text or an attachment, then paste again.",
   "76818662686601b1": "Pasted text is too large to attach",
   "8c71758430c45dfe": "Reduce the clipboard contents or save a smaller excerpt as a file.",
-  "61f63d3502263578": ["Couldn't bring ", ["name"], " into this message"],
-  "57a1ed5a183f619f": [["reason"], " Remove the chip or attach the file again."],
   "32d97c0c50a5adc2": "The environment it came from is not connected.",
   "5e5f67876cc65fd5": "The environment it came from is not reachable right now.",
   "d74c7426ed29a425": "The original attachment is no longer available.",
   "da42facd035a4101": "Downloading it from the source failed.",
   "0eb20c05c6f7254f": "The attachment limit has been reached.",
   "ee0fa654072fd5eb": "The draft rejected this attachment (duplicate or attachment limit reached).",
+  "61f63d3502263578": ["Couldn't bring ", ["name"], " into this message"],
+  "57a1ed5a183f619f": [["reason"], " Remove the chip or attach the file again."],
   "9b9e4718603d7ee4": "Switch response model for this thread",
   "7622fc5f36567f48": "Ask a side question in a new side chat",
   "fc03ea4f0b8998b7": "Same as /side",
@@ -12829,8 +12977,8 @@
   "6c987c36a20ce867": "Please try again.",
   "e274c08be3f8a92b": "Unable to load audio.",
   "54e576947cb7f528": "Unable to load video.",
-  "516b62bc2668a2d5": "Attachment",
   "2d65ecab1d4b2e9e": "Audio preview",
+  "516b62bc2668a2d5": "Attachment",
   "2986641f41a54a69": "Disable word wrap",
   "cd5b9b44450869c0": "Enable word wrap",
   "ee361b7450085f83": "Copy preview",
@@ -12870,9 +13018,9 @@
   "2b332e4dfe7a1c02": "Could not load the file viewer. Close it and try again.",
   "083d5ea0ddfdc86c": "Could not read this file.",
   "c04fb5fe630921bd": "Only UTF-8 text and images can be opened inside an archive.",
+  "ab55ccd558b789f0": "Archive contents",
   "2bee8f4618e777e8": "Back to archive",
   "f22992613247c387": "Parent folder",
-  "ab55ccd558b789f0": "Archive contents",
   "1f1e6490165e046e": "Table",
   "34c43b7f8aa5b66c": "Previous rows",
   "3d3c54f5aafdcebf": "0 rows",
@@ -15987,7 +16135,6 @@
   "570cc7f3230efa0a": "Largest shown",
   "6e494a3d9c29d14a": "Smallest shown",
   "331f996f662b518c": "Awaiting review",
-  "4fc09b0b8e318d50": ["Conflicts with ", ["baseBranch"]],
   "d967b0104ee266d8": "Has conflicts",
   "00fa39796ba143d1": "Running",
   "9ebfbb25fac124f7": "Awaiting action",
@@ -16124,6 +16271,23 @@
     ]
   ],
   "095a31bac63ac346": "Unable to update the thread pull request",
+  "9ac86d9a92dfda2c": "current",
+  "bbfee7d6375fc94b": [["position"], " of ", ["count"]],
+  "f52752fa2ecef485": "Current",
+  "9440a93941cd8f94": "Setting up",
+  "9d97a7f9e1151ede": "Goal",
+  "a64bf8a49e0b84ca": "Working",
+  "9842880493c5d4b3": "Waiting",
+  "4e36ecfa529e06a6": "Approval",
+  "853f8ef3cf7eddc8": "Input",
+  "2b33fbdee40824e8": "Needs you",
+  "6a2627f2d443b9d1": "Request",
+  "4e2cda7e59c8b279": "Limited",
+  "f2c2d92538d121a6": "Failed",
+  "615d2fdc0a93bb24": "Woke",
+  "3289313a9cc92802": "Done",
+  "1def7da6605df6de": "Recent threads",
+  "8e36744e6d4d7f62": "Release to open",
   "8ea93270a64cab1d": "Search project contents…",
   "3a69e037cacc240b": ["Search file contents in ", ["project"]],
   "add8167a1410648f": "Match case",
@@ -16327,7 +16491,6 @@
   "bdd4f321d5e8a584": "The settings update failed.",
   "6b2748dff14da0f2": "Provider instance added",
   "2d287723ff1c491a": [["provider"], " instance '", ["instanceId"], "' was added."],
-  "c269e209043238c5": "Show more",
   "f26ff5861e819ae9": "More providers",
   "b52d5696e3dd83ca": "Enter manually",
   "c3f9fa259cdecbbd": ["Run an installed ACP executable on ", ["environment"], "."],
@@ -16533,6 +16696,7 @@
   "b39959839820cb3f": "Typeset LaTeX math, such as $x^2$ or \\[x^2\\], in messages and Markdown previews. The composer keeps TeX source editable.",
   "fbf55f7b88a7ed01": "Reset math rendering to default",
   "742e09370bcf1022": "Render math",
+  "73b77a70fe8f8de2": "When the minimap is in view, automatically follow all audio on this device, including calls and alerts. Screen access is required to start. Video stops immediately. Audio stays on this device and is never saved.",
   "d63c0bde4186681f": "Set how fast panels open and close.",
   "a7bf434e6b31c8fd": "Panel animation duration",
   "2d88cd7fbd517a40": "Reset panel animations to default",
@@ -17336,7 +17500,7 @@
   "37a1609bb4b7ed69": "Pending MCP Approvals",
   "1c1d4ef38935f760": "Optional review note",
   "df9786e099289143": "MCP Audit Trail",
-  "d6d25b776792e5f8": "Filter by tool name (e.g. t3_worktree_delete)",
+  "e4c4c2614c34f06d": "Filter by tool name (e.g. mn_worktree_delete)",
   "7eaf9750e1e1aacb": "Filter audit by tool name",
   "138788302b2dbbc7": "Filter by thread ID",
   "09c487011519cd33": "Filter audit by thread ID",
@@ -18417,6 +18581,8 @@
   "2f33fd4ba878579a": "Queue: Send First Queued Message",
   "f86dc7ceaa1160a9": "Queue: Edit Last Queued Message",
   "10f133661b6c6ca9": "Copy Link: Right Panel or Thread",
+  "a18ad75272919742": "Recent Threads: Next",
+  "ce5ca2a15e248983": "Recent Threads: Previous",
   "7becdc6f3255bcdb": "Sidebar: Toggle",
   "3e309a28d0e2e7ab": "Sidebar: Toggle Bot Mode",
   "1f7a97cb2d7aeefd": "Navigation: Back",
@@ -18469,6 +18635,7 @@
   "7e162f5e585f704e": "Thread: Stop",
   "fc6b079f314157b8": "Thread: Previous",
   "1c49865d3474a6fc": "Thread: Next",
+  "30d79ff11cedf981": "Thread: Toggle Read/Unread",
   "f3d8f81de0f3f663": "Thread: Settle",
   "81af34b9e2bb4ed7": "Thread: Pin",
   "33f48a29f21532b7": "Thread: Pop Out into Window",
@@ -18546,6 +18713,8 @@
   "305873990baf4738": "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
   "163de303cac06994": "In the sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.",
   "2f50aa20dc2b1bf0": "Thread groups",
+  "ce10c93218c1a0df": "Tint a thread group and its threads with the group's icon color.",
+  "76d55f86413808ad": "Group color background",
   "d15c3375b72fa1de": "Show folder threads on two lines: the title, then the items you place on the sidebar thread card in Appearance.",
   "6601877529f4e924": "Two-line folder rows",
   "4d8fc9313e363b2d": "Open a thread in its own window, from its title or right-click menu.",
@@ -18964,22 +19133,24 @@
   "d32ef9a8b21669ae": "Could not open image picker",
   "e79dec7f0ce21466": ["Open in ", ["fileManager"]],
   "b4325276a4aec612": "Search image files…",
-  "9818db0d6372ba41": "Icon type",
-  "f81f2c8c3965f135": "Icon color",
   "da3bebd127e59f24": "Search Lucide icons",
   "63863985398eafbb": "Search all Lucide icons",
   "226f216d4807b637": "Custom emoji",
   "38961df1c9b91935": "Paste an emoji",
-  "19fd1473d84aba97": "Choose project icon",
-  "c2bc67f3ce7ee110": "Choose an icon, emoji, or monogram.",
+  "9818db0d6372ba41": "Icon type",
+  "f81f2c8c3965f135": "Icon color",
+  "99787fcc8906b220": "Emoji",
+  "9f218771174cc38d": "Monogram",
+  "91547f3c1c36c209": "No icons found.",
+  "fc10b8da35c8560e": "Or paste any emoji",
   "9aea02b654162049": "Icons",
   "78f6d1e1dbb5b986": "Emoji",
   "094ddd39c2536c8d": "Monogram",
   "b0cbc9acb4698e63": "Color",
-  "91547f3c1c36c209": "No icons found.",
   "236f83dec2ef4eba": "Letters",
   "cd2acbace965052d": "One or two letters or numbers.",
-  "fc10b8da35c8560e": "Or paste any emoji",
+  "19fd1473d84aba97": "Choose project icon",
+  "c2bc67f3ce7ee110": "Choose an icon, emoji, or monogram.",
   "4051af9bdf152942": "Save icon",
   "b752d257b98e76e8": "Git repository",
   "bf3283f05a785a2d": "Folder",
@@ -19267,6 +19438,7 @@
   "a75d7b59cdac8aa8": "No models reported for this provider yet.",
   "3771eea5f0948aef": "All",
   "b6fe0eff47b6e3ff": "Hidden from picker",
+  "54d2358efdae8e57": "Model ID",
   "97b6b88a5ee56086": "Add",
   "8108b43f25cfe8f1": "Custom models are always shown in the picker",
   "aabe73827bb155fc": "Shown in picker",
@@ -19383,6 +19555,8 @@
   "9445febcf106dd58": "This provider instance is no longer available on this device.",
   "414fa5c5df73621c": "No providers configured.",
   "caba0d2991f8a230": "Advanced",
+  "f1dda22dd1fee9bf": "Install newer provider CLIs when no agent is working. Needs provider update checks; pinned or manually installed CLIs are left alone.",
+  "43ce31475247915b": "Automatically update provider CLIs",
   "f3198ade4e95d5ae": "This interval is configured here, then the shared Background activity policy decides whether provider probes may run when the timer fires. Custom intervals appear as Advanced in Maintenance settings.",
   "77332cc497e36943": "Refresh provider status, versions, and models in the background. Set to 0 to disable.",
   "8bd77566bf8f48bb": "Reset provider health check interval to default",
@@ -20258,10 +20432,6 @@
   "511d3d1a89a5f7de": "Local models only",
   "79e14db96e46526d": "Any provider",
   "e28b8a977fb2f9ab": "Don't fall back",
-  "2fcaef7c15ea7ab2": "Could not confirm update",
-  "a03f1edc7c67a30c": "Update confirmation failed.",
-  "d37284be709c98cf": "Could not install update",
-  "922783a6b2755f58": "Install failed.",
   "3ef224a6d1edb064": "Could not check for updates",
   "3bd99f4244a51051": "Update check failed.",
   "a2574f8f3909bcee": "Download",
@@ -20758,7 +20928,6 @@
   "0f7bd4a3bc5eb8e5": "A thread's status, such as Working or Done, shows in place of its time. With the time hidden, the status stays at the end of the top line.",
   "53943fffe1a49f5a": "Drop an item here to hide it.",
   "a6fdb122dbfc803d": "space",
-  "fa7abddc6635a0c7": "Preview",
   "25432b92f63341de": "Randomize",
   "819b8358f449c6c2": "Row height",
   "c29d5f2a4c4e6870": "Add Simlock host",
@@ -20851,6 +21020,7 @@
   "922ad738dc8c3f75": "Capture a window and attach it to your current draft.",
   "a700aee698431fae": "This desktop only provides a screenshot.",
   "073ad21690501dcf": "Update the desktop app to use snapshots.",
+  "ad42a5a54e037bcd": "Couldn't check capture setup",
   "a66251fe1217fca8": "Off",
   "bd86ca9c6da8c359": "Whoosh (Default)",
   "c8708b67ca7185a9": "Click",
@@ -21769,8 +21939,8 @@
   "c1b811c0d252c23e": "Newest",
   "905bbf0eeebb73fd": "Most relevant",
   "9762cbaa0b29aea6": "Open VSX search failed.",
-  "693e7e95fa5c8b8a": "Installed themes could not be read.",
   "0dd4b1666157a2cd": "That theme could not be added.",
+  "693e7e95fa5c8b8a": "Installed themes could not be read.",
   "aefee9de33b20e49": "Search Open VSX themes",
   "f9a96943b2430d2b": "Search themes...",
   "ac8133513996336f": "Sort themes",
@@ -21888,6 +22058,7 @@
   "969c6dfdfacd5f51": "Needs attention",
   "7acaee18e3a7470e": [["provider"], " needs a sign-in"],
   "30a9a76e5bc07697": ["Failed to start in ", ["provider"]],
+  "87fb3f6be3f8e816": ["Revoke approval for ", ["tool"]],
   "50c4ca8304c74866": ["Couldn't remove ", ["server"]],
   "e63d54d19bfab6c5": ["Removed ", ["server"]],
   "55c84e5619d309ae": ["Remove ", ["server"], " from mncode"],
@@ -22550,6 +22721,7 @@
   ],
   "6809d46f90948c8f": "Checking releases…",
   "9009d3dd5fa62bb6": ["Could not switch to ", ["label"]],
+  "d37284be709c98cf": "Could not install update",
   "c92ee2b4eb62994b": ["This app downloaded nothing, not ", ["version"], " or newer."],
   "f33eefd0ed491c5f": ["This app downloaded ", ["downloaded"], ", not ", ["version"], " or newer."],
   "203b0c7de6b8a59b": ["Switch to ", ["label"], "?"],
@@ -22992,6 +23164,7 @@
   "b5c67211f1634ede": "customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move",
   "a9c3ac6e1ee4a822": "reasoning effort thinking bars graph word label level composer",
   "d588ba32a73e7116": "latex tex katex equations formulas markdown",
+  "4e3942af3dfcf2dc": "Sync minimap to system audio",
   "083607c9731cf2e5": "dev nightly latest channel artwork pill label hide none",
   "d63f5cf5fed19b5b": "typography family size system sans",
   "12133f2f0cd67b83": "typography family size composer input",
@@ -23010,6 +23183,7 @@
   "cac7d70a0cd22347": "hide fold running monitoring threads inbox sidebar shelf",
   "743dda5e37bdd614": "beta folders project tree classic sidebar",
   "5e44213d3518a6cd": "beta group related threads sidebar machines add to group move to group organize by topic projects forks subagents",
+  "0fe6e693462795bc": "beta thread group tint colour background highlight sidebar",
   "43eeee8c6cc810b8": "beta boring sidebar folder rows multiline branch pull request details",
   "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window",
   "e49e4b1059a2797c": "scroll position anchor jump bottom end last message reply start reading",
@@ -23235,7 +23409,9 @@
   ],
   "d0e044944aaf0bfb": "This model is unavailable on a selected environment. Select that environment to choose its model separately.",
   "b5550427288c7e1b": "This connection lacks permission to change these settings.",
+  "80d6f348b2263cd0": "Setting saved on some environments",
   "1c87438d92076772": ["Could not save on ", ["label"], ": ", ["message"]],
+  "e75521c17d51ef09": ["Saved on ", ["environments"], "."],
   "ec5403735cffbcd4": "Could not start shortcut recording.",
   "d5b3aa8dfac0544b": "Add a letter, number, or function key to your shortcut.",
   "ca73498157ef75e0": ["Record snapshot shortcut, currently ", ["shortcut"]],
@@ -23319,29 +23495,8 @@
   "a39800db88f2d5c6": ["Project settings for ", ["project"]],
   "e2d530b6975f1016": "Dismiss provider update notice",
   "3cef7762c22f5fb1": "Dismiss until provider status changes",
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " thread with a pull request"],
-        "other": [["shown"], " threads with a pull request"]
-      }
-    ]
-  ],
+  "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "0d3c18666db35887": ["Group actions for ", ["name"]],
-  "9440a93941cd8f94": "Setting up",
-  "9d97a7f9e1151ede": "Goal",
-  "a64bf8a49e0b84ca": "Working",
-  "9842880493c5d4b3": "Waiting",
-  "4e36ecfa529e06a6": "Approval",
-  "853f8ef3cf7eddc8": "Input",
-  "2b33fbdee40824e8": "Needs you",
-  "6a2627f2d443b9d1": "Request",
-  "4e2cda7e59c8b279": "Limited",
-  "f2c2d92538d121a6": "Failed",
-  "615d2fdc0a93bb24": "Woke",
-  "3289313a9cc92802": "Done",
   "fff4e0dabbb7668d": "New thread in group",
   "e63f39d2dec63ede": "Unpin group",
   "9f574222c0dc9b59": "Pin group",
@@ -23349,7 +23504,7 @@
   "dd34a9899eea60c4": "Settle group",
   "1a6b9a352e22522d": "Wake group",
   "4f6d4b853f5e7adc": "Snooze group",
-  "9061c9db0c7c9863": "Rename group",
+  "69d1141bccec3edb": "Edit group",
   "67f766e89d72d0c8": "Ungroup threads",
   "689aaab6a2ebc383": ["New thread (", ["shortcut"], ")"],
   "ec7b0cdfbad3781b": "Recent searches",
@@ -23473,6 +23628,9 @@
   "013b586a2034d312": "Restart to update",
   "bf51e139bf7b5f36": "Could not download update",
   "f2b9f0ec0a0cdd88": "Could not start update download",
+  "922783a6b2755f58": "Install failed.",
+  "2fcaef7c15ea7ab2": "Could not confirm update",
+  "a03f1edc7c67a30c": "Update confirmation failed.",
   "090e7070ddac5217": "Checking for updates…",
   "8c7ca771b5379228": "Could not update everything",
   "36a589ce57deb131": ["Update mncode to ", ["version"], " manually on this machine."],
@@ -24135,7 +24293,6 @@
   "74860643820a198d": "Some environment prices are unavailable.",
   "15ff0de995d2f414": "No custom prices or mappings. Add a row to set one.",
   "abad34cbe8236a3d": "New model ID",
-  "54d2358efdae8e57": "Model ID",
   "edbb6302eec8dfd6": ["Map ", ["model"], " to model"],
   "c36548f319d7bfff": "new model",
   "734122215c56149a": [["field"], " price for ", ["model"]],
@@ -24175,7 +24332,6 @@
   "5012753505e77a68": "Input",
   "28b61d66af6934a2": "Cache read",
   "8a51da6d48b38844": "Cache write",
-  "0d0ebe731397aaf5": "Output",
   "df402692553d8fd4": "Other output",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Fast",

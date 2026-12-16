@@ -1,5 +1,7 @@
 import {
   type CommandId,
+  isRuntimeModeAbove,
+  type ProjectId,
   type ProviderUserInputAnswers,
   type RuntimeRequestId,
   ThreadId,
@@ -8,6 +10,7 @@ import {
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
+import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -16,22 +19,41 @@ import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { assertNotLinked } from "../../linkOrigin.ts";
 import {
+  assertFullAccess,
   dispatchFailure,
   newCommandId,
   readCaller,
   readThread,
+  requireOptionalService,
+  resolveProjectId,
   unavailable,
 } from "../../threadAccess.ts";
-import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
+import {
+  providerOptionDescriptors,
+  refuseAgentModePick,
+  resolveInteractionMode,
+  resolveRuntimeMode,
+} from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
+import * as CheckpointDiffQuery from "../../../checkpointing/CheckpointDiffQuery.ts";
+import { threadHasUnfinishedWork } from "../../../orchestration-v2/Orchestrator.ts";
+import * as NativeChildWorkQuery from "../../../orchestration-v2/NativeChildWorkQuery.ts";
+import * as AgentSessionImporter from "../../../project/AgentSessionImporter.ts";
+import * as AgentSessionScanner from "../../../project/AgentSessionScanner.ts";
+import * as ProjectService from "../../../project/ProjectService.ts";
+import * as ThreadWorkspaceService from "../../../project/ThreadWorkspaceService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import * as ReviewService from "../../../review/ReviewService.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
+import * as KnownWorkspaces from "../../../workspace/KnownWorkspaces.ts";
+import * as TaskFolders from "../../../workspace/TaskFolders.ts";
 import { ThreadToolkit } from "./tools.ts";
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -165,15 +187,47 @@ const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
   return { ...context, request, item };
 });
 /** A field the chosen action needs. `null` counts as given, as in `beforeRunId: null`. */
+const invalid = (message: string) =>
+  new OrchestratorMcpFailure({ code: "invalid_request", message });
+
 const required = <A>(value: A | undefined, name: string) =>
   value === undefined
-    ? Effect.fail(
-        new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: `This action needs \`${name}\`.`,
-        }),
-      )
+    ? Effect.fail(invalid(`This action needs \`${name}\`.`))
     : Effect.succeed(value);
+
+const MAX_DIFF_TEXT_CHARS = 100_000;
+const boundText = (value: string) =>
+  value.length <= MAX_DIFF_TEXT_CHARS
+    ? { text: value, truncated: false }
+    : { text: value.slice(0, MAX_DIFF_TEXT_CHARS), truncated: true };
+
+const resolveWorkspaceCwd = Effect.fn("mcp.thread.resolveWorkspaceCwd")(function* (input: {
+  readonly threadId?: ThreadId | undefined;
+  readonly projectId?: ProjectId | undefined;
+}) {
+  if (input.threadId !== undefined) {
+    const { projection } = yield* readThread(input.threadId);
+    if (projection.thread.worktreePath !== null) {
+      return projection.thread.worktreePath;
+    }
+    const projects = yield* requireOptionalService(ProjectService.ProjectService, "ProjectService");
+    const project = yield* projects
+      .getById(projection.thread.projectId)
+      .pipe(Effect.mapError(unavailable));
+    if (Option.isNone(project)) return yield* invalid("Project not found.");
+    return project.value.workspaceRoot;
+  }
+  const caller = yield* readCaller();
+  const projectId = yield* resolveProjectId(caller, input.projectId);
+  if (input.projectId === undefined && caller.caller?.worktreePath != null) {
+    return caller.caller.worktreePath;
+  }
+  const projects = yield* requireOptionalService(ProjectService.ProjectService, "ProjectService");
+  const project = yield* projects.getById(projectId).pipe(Effect.mapError(unavailable));
+  if (Option.isNone(project)) return yield* invalid("Project not found.");
+  return project.value.workspaceRoot;
+});
+
 const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
 ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
@@ -229,7 +283,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       };
     }),
   ),
-  t3_thread_search: McpToolAccess.readsHistory((input) =>
+  mn_thread_search: McpToolAccess.readsHistory((input) =>
     Effect.gen(function* () {
       const { caller } = yield* readCaller();
       const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -246,7 +300,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       };
     }),
   ),
-  t3_thread_transfer: McpToolAccess.either(
+  mn_thread_transfer: McpToolAccess.either(
     (input) => input.action === "status",
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
@@ -304,8 +358,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         }),
     ),
   ),
-  t3_thread_configure: McpToolAccess.either(
-    (input) => input.modelSelection === undefined,
+  mn_thread_configure: McpToolAccess.either(
+    (input) =>
+      input.modelSelection === undefined &&
+      input.interactionMode === undefined &&
+      input.runtimeMode === undefined,
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const {
@@ -321,32 +378,80 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
     writesThread((input) =>
       Effect.gen(function* () {
-        const modelSelection = yield* required(input.modelSelection, "modelSelection");
+        const caller = yield* readCaller();
         const {
           threads,
           projection: { thread },
         } = yield* readThread(input.threadId);
-        const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
-        yield* refuseAgentModePick({
-          callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
-          picked: modelSelection.options,
-          descriptors: providerOptionDescriptors(
-            providers.find((provider) => provider.instanceId === modelSelection.instanceId),
-          ),
-          held:
-            thread.modelSelection.instanceId === modelSelection.instanceId
-              ? thread.modelSelection.options
-              : undefined,
-        });
-        const type = modelSelectionCommandType(thread.providerInstanceId, modelSelection);
-        const result = yield* threads
-          .dispatch({ type, threadId: thread.id, commandId: yield* newCommandId(), modelSelection })
-          .pipe(Effect.mapError(dispatchFailure));
-        return { sequence: result.sequence };
+        if (input.runtimeMode !== undefined) {
+          yield* resolveRuntimeMode(caller.limits.runtimeMode, input.runtimeMode);
+          if (
+            caller.scope.runtimeModeCeiling !== undefined &&
+            isRuntimeModeAbove(input.runtimeMode, caller.scope.runtimeModeCeiling)
+          ) {
+            return yield* new OrchestratorMcpFailure({
+              code: "runtime_mode_escalation_denied",
+              message: `Requested runtimeMode ${input.runtimeMode} exceeds the ${caller.scope.runtimeModeCeiling} ceiling.`,
+            });
+          }
+        }
+        if (input.interactionMode !== undefined) {
+          yield* resolveInteractionMode(caller.limits.interactionMode, input.interactionMode);
+        }
+        let lastSequence = 0;
+        if (input.modelSelection !== undefined) {
+          const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+          yield* refuseAgentModePick({
+            callerRuntimeMode: caller.limits.runtimeMode,
+            picked: input.modelSelection.options,
+            descriptors: providerOptionDescriptors(
+              providers.find(
+                (provider) => provider.instanceId === input.modelSelection!.instanceId,
+              ),
+            ),
+            held:
+              thread.modelSelection.instanceId === input.modelSelection.instanceId
+                ? thread.modelSelection.options
+                : undefined,
+          });
+          const type = modelSelectionCommandType(thread.providerInstanceId, input.modelSelection);
+          const result = yield* threads
+            .dispatch({
+              type,
+              threadId: thread.id,
+              commandId: yield* newCommandId(),
+              modelSelection: input.modelSelection,
+            })
+            .pipe(Effect.mapError(dispatchFailure));
+          lastSequence = result.sequence;
+        }
+        if (input.interactionMode !== undefined) {
+          const result = yield* threads
+            .dispatch({
+              type: "thread.interaction-mode.set",
+              commandId: yield* newCommandId(),
+              threadId: thread.id,
+              interactionMode: input.interactionMode,
+            })
+            .pipe(Effect.mapError(dispatchFailure));
+          lastSequence = result.sequence;
+        }
+        if (input.runtimeMode !== undefined) {
+          const result = yield* threads
+            .dispatch({
+              type: "thread.runtime-mode.set",
+              commandId: yield* newCommandId(),
+              threadId: thread.id,
+              runtimeMode: input.runtimeMode,
+            })
+            .pipe(Effect.mapError(dispatchFailure));
+          lastSequence = result.sequence;
+        }
+        return { sequence: lastSequence };
       }),
     ),
   ),
-  t3_pending_request: McpToolAccess.either(
+  mn_pending_request: McpToolAccess.either(
     (input) => input.action !== "respond",
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
@@ -387,7 +492,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     ),
   ),
-  t3_submit_output: McpToolAccess.actsAsCaller((input) =>
+  mn_submit_output: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const { scope, threads } = yield* readCaller();
       if (scope.thread === undefined) return yield* unavailable();
@@ -410,7 +515,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         );
     }),
   ),
-  t3_queue: McpToolAccess.either(
+  mn_queue: McpToolAccess.either(
     (input) => input.action === "list" || input.action === "read",
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
@@ -501,7 +606,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     ),
   ),
-  t3_thread_organize: writesThread((input) =>
+  mn_thread_organize: writesThread((input) =>
     Effect.gen(function* () {
       const { threads, projection, caller } = yield* readThread(input.threadId);
       const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
@@ -513,13 +618,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       let command: OrchestrationV2Command;
       switch (input.action) {
         case "snooze":
-          if (input.snoozedUntil === undefined) {
-            return yield* new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: "snooze requires snoozedUntil.",
-            });
-          }
-          command = { ...common, type: "thread.snooze", snoozedUntil: input.snoozedUntil };
+          command = {
+            ...common,
+            type: "thread.snooze",
+            snoozedUntil: input.snoozedUntil ?? INDEFINITE_SNOOZE_UNTIL,
+          };
           break;
         case "unsnooze":
         case "unsettle":
@@ -536,6 +639,25 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           command = { ...common, type: "thread.pin", ...(orderKey ? { orderKey } : {}) };
           break;
         }
+        case "auto_settle_on":
+        case "auto_settle_off":
+          command = {
+            ...common,
+            type: "thread.auto-settle.set",
+            enabled: input.action === "auto_settle_on",
+          };
+          break;
+        case "tag":
+        case "untag": {
+          const tag = yield* required(input.tag, "tag");
+          command = {
+            ...common,
+            type: "thread.tag.set",
+            tag,
+            tagged: input.action === "tag",
+          };
+          break;
+        }
         default:
           command = { ...common, type: `thread.${input.action}` };
       }
@@ -543,7 +665,293 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       return { sequence: result.sequence };
     }),
   ),
-  t3_thread_group: writesThread((input) =>
+  mn_thread_move_workspace: writesThread((input) =>
+    Effect.gen(function* () {
+      const callerContext = yield* readCaller();
+      yield* assertNotLinked(callerContext, "move a thread between workspaces");
+      if (input.target.type === "directory" || input.target.type === "project-directory") {
+        yield* assertFullAccess(
+          callerContext,
+          "Moving a thread to an arbitrary directory or repairing a project root requires a full-access/default caller.",
+        );
+      }
+      const { projection, caller } = yield* readThread(input.threadId);
+      const workspaceService = yield* requireOptionalService(
+        ThreadWorkspaceService.ThreadWorkspaceService,
+        "ThreadWorkspaceService",
+      );
+      return yield* workspaceService
+        .moveWorkspaceForAgent({
+          threadId: projection.thread.id,
+          target: input.target,
+          byOwnAgent: caller?.id === projection.thread.id,
+        })
+        .pipe(Effect.mapError((error) => invalid(error.message)));
+    }),
+  ),
+  mn_thread_diff: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      switch (input.action) {
+        case "turn_diff": {
+          const { projection } = yield* readThread(input.threadId);
+          const queries = yield* requireOptionalService(
+            CheckpointDiffQuery.CheckpointDiffQuery,
+            "CheckpointDiffQuery",
+          );
+          const fromTurnCount = yield* required(input.fromTurnCount, "fromTurnCount");
+          const toTurnCount = yield* required(input.toTurnCount, "toTurnCount");
+          const diff = yield* queries
+            .getTurnDiff({
+              threadId: projection.thread.id,
+              fromTurnCount,
+              toTurnCount,
+              ...(input.ignoreWhitespace === undefined
+                ? {}
+                : { ignoreWhitespace: input.ignoreWhitespace }),
+            })
+            .pipe(Effect.mapError((error) => invalid(error.message)));
+          return {
+            result: {
+              ...diff,
+              diff: boundText(diff.diff),
+            },
+          };
+        }
+        case "full_diff": {
+          const { projection } = yield* readThread(input.threadId);
+          const queries = yield* requireOptionalService(
+            CheckpointDiffQuery.CheckpointDiffQuery,
+            "CheckpointDiffQuery",
+          );
+          const toTurnCount = yield* required(input.toTurnCount, "toTurnCount");
+          const diff = yield* queries
+            .getFullThreadDiff({
+              threadId: projection.thread.id,
+              toTurnCount,
+              ...(input.ignoreWhitespace === undefined
+                ? {}
+                : { ignoreWhitespace: input.ignoreWhitespace }),
+            })
+            .pipe(Effect.mapError((error) => invalid(error.message)));
+          return {
+            result: {
+              ...diff,
+              diff: boundText(diff.diff),
+            },
+          };
+        }
+        case "branch_commits": {
+          const cwd = yield* resolveWorkspaceCwd(input);
+          const review = yield* requireOptionalService(
+            ReviewService.ReviewService,
+            "ReviewService",
+          );
+          const commits = yield* review
+            .getBranchCommits({
+              cwd,
+              ...(input.baseRef === undefined ? {} : { baseRef: input.baseRef }),
+            })
+            .pipe(Effect.mapError((error) => invalid(error.message)));
+          return { result: commits };
+        }
+        case "diff_preview": {
+          const cwd = yield* resolveWorkspaceCwd(input);
+          if (input.sourceKind === "commit") {
+            return yield* invalid(
+              "diff_preview only supports sourceKind 'working-tree' or 'branch-range'.",
+            );
+          }
+          const review = yield* requireOptionalService(
+            ReviewService.ReviewService,
+            "ReviewService",
+          );
+          const preview = yield* review
+            .getDiffPreview({
+              cwd,
+              ...(input.baseRef === undefined ? {} : { baseRef: input.baseRef }),
+              ...(input.commitSha === undefined ? {} : { commitSha: input.commitSha }),
+              ...(input.sourceKind === undefined ? {} : { sourceKind: input.sourceKind }),
+              ...(input.ignoreWhitespace === undefined
+                ? {}
+                : { ignoreWhitespace: input.ignoreWhitespace }),
+            })
+            .pipe(Effect.mapError((error) => invalid(error.message)));
+          return { result: preview };
+        }
+        case "diff_file": {
+          const cwd = yield* resolveWorkspaceCwd(input);
+          const review = yield* requireOptionalService(
+            ReviewService.ReviewService,
+            "ReviewService",
+          );
+          const sourceKind = yield* required(input.sourceKind, "sourceKind");
+          const changeType = yield* required(input.changeType, "changeType");
+          const oldPath = yield* required(input.oldPath, "oldPath");
+          const newPath = yield* required(input.newPath, "newPath");
+          const contents = yield* review
+            .getDiffFileContents({
+              cwd,
+              sourceKind,
+              changeType,
+              baseRef: input.baseRef ?? null,
+              headRef: input.headRef ?? null,
+              oldPath,
+              newPath,
+            })
+            .pipe(Effect.mapError((error) => invalid(error.message)));
+          return {
+            result: {
+              oldContents: boundText(contents.oldContents),
+              newContents: boundText(contents.newContents),
+            },
+          };
+        }
+      }
+    }),
+  ),
+  mn_thread_checkpoint_rollback: writesThread((input) =>
+    Effect.gen(function* () {
+      const { threads, projection } = yield* readThread(input.threadId, [
+        "runs",
+        "runtimeRequests",
+      ]);
+      if (threadHasUnfinishedWork(projection)) {
+        return yield* invalid("Finish or stop the thread's active work before rolling back.");
+      }
+      const result = yield* threads
+        .dispatch({
+          type: "checkpoint.rollback",
+          commandId: yield* newCommandId(),
+          threadId: projection.thread.id,
+          scopeId: input.scopeId,
+          checkpointId: input.checkpointId,
+          ...(input.restoreFiles === undefined ? {} : { restoreFiles: input.restoreFiles }),
+        })
+        .pipe(Effect.mapError(dispatchFailure));
+      return { sequence: result.sequence };
+    }),
+  ),
+  mn_thread_inspect: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      switch (input.action) {
+        case "family": {
+          const { threads, projection } = yield* readThread(input.threadId);
+          const snapshot = yield* Effect.flatten(
+            threads.readShellSnapshot({ location: "active", familyOf: projection.thread.id }),
+          ).pipe(Effect.mapError(unavailable));
+          return { result: snapshot };
+        }
+        case "worktree_threads": {
+          const taskFolders = yield* requireOptionalService(TaskFolders.TaskFolders, "TaskFolders");
+          let targetPath = input.worktreePath;
+          if (targetPath === undefined) {
+            const { projection } = yield* readThread(input.threadId);
+            targetPath = projection.thread.worktreePath ?? undefined;
+          } else {
+            const known = yield* requireOptionalService(
+              KnownWorkspaces.KnownWorkspaces,
+              "KnownWorkspaces",
+            );
+            const allowed = yield* known.containsPath(targetPath);
+            if (!allowed) {
+              return yield* invalid("The worktreePath is outside every known project/worktree.");
+            }
+          }
+          if (targetPath === undefined) {
+            return { result: { threadIds: [] } };
+          }
+          const threadIds = yield* taskFolders
+            .worktreeThreadIds(targetPath)
+            .pipe(Effect.mapError((error) => invalid(error.message)));
+          return { result: { worktreePath: targetPath, threadIds } };
+        }
+        case "native_child_work": {
+          const { projection } = yield* readThread(input.threadId);
+          const nativeQuery = yield* requireOptionalService(
+            NativeChildWorkQuery.NativeChildWorkQuery,
+            "NativeChildWorkQuery",
+          );
+          const work = yield* nativeQuery
+            .getNativeChildWork({ threadId: projection.thread.id })
+            .pipe(Effect.mapError((error) => invalid(error.message)));
+          return { result: work };
+        }
+        case "search_thread": {
+          const { threads, projection } = yield* readThread(input.threadId);
+          const query = yield* required(input.query, "query");
+          const result = yield* threads
+            .searchThread({
+              threadId: projection.thread.id,
+              query,
+            })
+            .pipe(Effect.mapError(unavailable));
+          return { result };
+        }
+        case "checkpoints": {
+          const { projection } = yield* readThread(input.threadId, [
+            "checkpointScopes",
+            "checkpoints",
+          ]);
+          return {
+            result: {
+              checkpointScopes: projection.checkpointScopes,
+              checkpoints: projection.checkpoints,
+            },
+          };
+        }
+        case "archived_shell": {
+          const caller = yield* readCaller();
+          const projectId =
+            input.projectId ??
+            (input.threadId !== undefined
+              ? (yield* readThread(input.threadId)).projection.thread.projectId
+              : caller.caller?.projectId);
+          const snapshot = yield* Effect.flatten(
+            caller.threads.readShellSnapshot({
+              location: "archive",
+              ...(projectId === undefined ? {} : { projectId }),
+              ...(input.limit === undefined ? {} : { limit: input.limit }),
+            }),
+          ).pipe(Effect.mapError(unavailable));
+          return { result: snapshot };
+        }
+      }
+    }),
+  ),
+  mn_thread_sessions: McpToolAccess.either(
+    (input) => input.action === "scan",
+    McpToolAccess.reads(() =>
+      Effect.gen(function* () {
+        yield* readCaller();
+        const scanner = yield* requireOptionalService(
+          AgentSessionScanner.AgentSessionScanner,
+          "AgentSessionScanner",
+        );
+        const result = yield* scanner.scan.pipe(Effect.mapError((error) => invalid(error.message)));
+        return { result };
+      }),
+    ),
+    McpToolAccess.writesEnvironment((input) =>
+      Effect.gen(function* () {
+        const caller = yield* readCaller();
+        const projectId = yield* resolveProjectId(caller, input.projectId);
+        const importer = yield* requireOptionalService(
+          AgentSessionImporter.AgentSessionImporter,
+          "AgentSessionImporter",
+        );
+        const result = yield* importer
+          .importRecentAgentThreads({
+            projectId,
+            ...(input.expectedWorkspaceRoot === undefined
+              ? {}
+              : { expectedWorkspaceRoot: input.expectedWorkspaceRoot }),
+          })
+          .pipe(Effect.mapError((error) => invalid(error.message)));
+        return { result };
+      }),
+    ),
+  ),
+  mn_thread_group: writesThread((input) =>
     Effect.gen(function* () {
       yield* threadGroupsOn;
       const { threads, projection } = yield* readThread(input.threadId);
@@ -562,10 +970,17 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           message: `Thread is already in the group "${current.name}" (${current.id}). Use ungroup first to move it.`,
         });
       }
+      const icon =
+        input.group?.icon ?? (current?.id === input.group?.id ? current?.icon : undefined);
       const result = yield* threads
         .dispatch(
           input.action === "group" && input.group
-            ? { ...common, type: "thread.group.set", group: input.group, expectedGroup: current }
+            ? {
+                ...common,
+                type: "thread.group.set",
+                group: { ...input.group, ...(icon ? { icon } : {}) },
+                expectedGroup: current,
+              }
             : { ...common, type: "thread.group.set", group: null },
         )
         .pipe(Effect.mapError(dispatchFailure));

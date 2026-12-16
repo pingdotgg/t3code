@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts";
 import type { McpToolExposureMode } from "./mcpSession.ts";
 
-const THEME_ROUTING = `- A user who asks by name to restyle T3 Code itself means the app they run: \`t3_theme_read\`, then \`t3_theme_set\`. One who says they are working on T3 Code's source, or on a project's own styles, wants a file edit.
+const THEME_ROUTING = `- A user who asks by name to restyle T3 Code itself means the app they run: \`mn_theme_read\`, then \`mn_theme_set\`. One who says they are working on T3 Code's source, or on a project's own styles, wants a file edit.
 `;
 const T3_CODE_DEVICE_TOOLS = ["device_list", "device_open", "device_screenshot", "device_close"];
 
@@ -24,12 +24,29 @@ function rule1_1Text(
   return '- Use `delegate_task` for subagents, including when the child uses your provider and model. Set `isolation:"worktree"` for a separate checkout.';
 }
 
+// Without it Haiku wrote WidgetKit code into an empty project. Only servers with the
+// `home_widgets` feature flag serve `mn_widget_set`, so only they carry it.
+const WIDGET_ROUTING = `- A widget for the user's own phone Home Screen: \`mn_widget_set\`, never widget code. Code only for a widget their project's app ships.
+`;
+
+export interface T3CodeOrchestrationOptions {
+  readonly themeRouting?: boolean;
+  readonly widgetRouting?: boolean;
+}
+
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
 export const t3CodeOrchestrationSections = (
   nativeSubagents = true,
-  agentRules: AgentRulesSettings = DEFAULT_AGENT_RULES_SETTINGS,
-  { themeRouting = false }: { readonly themeRouting?: boolean } = {},
+  agentRulesOrOptions:
+    | AgentRulesSettings
+    | T3CodeOrchestrationOptions = DEFAULT_AGENT_RULES_SETTINGS,
+  explicitOptions: T3CodeOrchestrationOptions = {},
 ): ReadonlyArray<string> => {
+  const isRules = "overrides" in agentRulesOrOptions;
+  const agentRules = isRules ? agentRulesOrOptions : DEFAULT_AGENT_RULES_SETTINGS;
+  const { themeRouting = false, widgetRouting = false } = isRules
+    ? explicitOptions
+    : agentRulesOrOptions;
   const part1Bullets = [
     rule1_1Text(nativeSubagents, agentRules),
     getResolvedAgentRuleText("1.2", agentRules),
@@ -41,6 +58,7 @@ export const t3CodeOrchestrationSections = (
     getResolvedAgentRuleText("1.4", agentRules),
     getResolvedAgentRuleText("1.5", agentRules),
     getResolvedAgentRuleText("1.6", agentRules),
+    widgetRouting ? WIDGET_ROUTING.trim() : undefined,
     themeRouting ? THEME_ROUTING.trim() : undefined,
     getResolvedAgentRuleText("1.7", agentRules),
   ].filter((line): line is string => line !== undefined);
@@ -68,8 +86,9 @@ export const t3CodeOrchestrationSections = (
 export function buildOrchestrationInstructions(
   agentRules: AgentRulesSettings = DEFAULT_AGENT_RULES_SETTINGS,
   nativeSubagents = true,
+  options: T3CodeOrchestrationOptions = {},
 ): string {
-  const sections = t3CodeOrchestrationSections(nativeSubagents, agentRules);
+  const sections = t3CodeOrchestrationSections(nativeSubagents, agentRules, options);
   return sections.length === 0 ? "" : `\n\n${sections.join("\n\n")}\n`;
 }
 
@@ -105,7 +124,7 @@ export function buildDeviceToolInstructionsWithToolSearch(
   agentRules: AgentRulesSettings = DEFAULT_AGENT_RULES_SETTINGS,
 ): string {
   return buildDeviceToolInstructions(
-    ` Load them with ToolSearch \`select:${T3_CODE_DEVICE_TOOLS.map((tool) => `mcp__t3-code__${tool}`).join(",")}\`.`,
+    ` Load them with ToolSearch \`select:${T3_CODE_DEVICE_TOOLS.map((tool) => `mcp__mncode__${tool}`).join(",")}\`.`,
     agentRules,
   );
 }

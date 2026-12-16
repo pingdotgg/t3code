@@ -57,6 +57,9 @@ export type T3McpToolSummaryAction =
   | "environment-update"
   | "theme-read"
   | "theme-set"
+  | "widget-set"
+  | "widget-list"
+  | "widget-delete"
   | "mcp-server-list"
   | "mcp-server-update"
   | "mcp-server-remove"
@@ -92,7 +95,9 @@ export type T3McpToolSummaryAction =
   | "device"
   | "html-preview"
   | "html-render"
-  | "send-to-user";
+  | "send-to-user"
+  | "feedback"
+  | "tool-search";
 
 export interface T3McpToolDefinition {
   readonly displayName: string;
@@ -110,8 +115,14 @@ function tool(
   return { displayName, labels, icon, summaryAction };
 }
 
-// Codex registers "t3-code-direct" for mncode tools kept out of Code Mode.
+// Codex registers "mncode-direct" for mncode tools kept out of Code Mode.
+// Legacy `t3-code*` aliases remain so historical thread turns keep rendering cleanly.
 const T3_MCP_SERVER_ALIASES = new Set([
+  "mncode",
+  "mncode-direct",
+  "mncode_direct",
+  "mn-code",
+  "mn_code",
   "t3-code",
   "t3_code",
   "t3code",
@@ -131,7 +142,7 @@ const PULL_REQUEST_SEARCH = tool(
   "pull-request",
 );
 
-const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
+const T3_MCP_TOOL_DEFINITIONS = {
   link_pull_request: tool(
     ["Link", "Linking", "Linked", "a pull request"],
     "link-pr",
@@ -243,28 +254,32 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   ),
   request_secret: tool(["Ask for", "Asking for", "Asked for", "a secret"], "secret-request"),
   create_threads: tool(["Create", "Creating", "Created", "mncode threads"], "thread-create"),
-  t3_thread_start: tool(["Start", "Starting", "Started", "a mncode thread"], "thread-create"),
-  t3_thread_list: tool(["List", "Listing", "Listed", "mncode threads"], "thread-list"),
-  t3_thread_read: tool(["Read", "Reading", "Read", "a mncode thread"], "thread-read"),
-  t3_thread_send: tool(["Send", "Sending", "Sent", "to a mncode thread"], "thread-send"),
-  t3_thread_wait: tool(["Wait", "Waiting", "Waited", "for a mncode thread"], "thread-wait"),
-  t3_workflow_stop: tool(
+  mn_thread_start: tool(["Start", "Starting", "Started", "a mncode thread"], "thread-create"),
+  mn_thread_list: tool(["List", "Listing", "Listed", "mncode threads"], "thread-list"),
+  mn_thread_read: tool(["Read", "Reading", "Read", "a mncode thread"], "thread-read"),
+  mn_thread_send: tool(["Send", "Sending", "Sent", "to a mncode thread"], "thread-send"),
+  mn_thread_wait: tool(["Wait", "Waiting", "Waited", "for a mncode thread"], "thread-wait"),
+  mn_workflow_stop: tool(
     ["Stop", "Stopping", "Requested a stop for", "a workflow"],
     "workflow-stop",
   ),
-  t3_background_wait: tool(
+  mn_background_wait: tool(
     ["Update", "Updating", "Updated", "background waits"],
     "background-wait",
   ),
-  t3_thread_interrupt: tool(
+  mn_thread_interrupt: tool(
     ["Interrupt", "Interrupting", "Requested an interrupt of", "a mncode thread"],
     "thread-interrupt",
   ),
-  t3_worktree_handoff: tool(
+  mn_thread_force_stop: tool(
+    ["Interrupt", "Interrupting", "Requested an interrupt of", "a mncode thread"],
+    "thread-interrupt",
+  ),
+  mn_worktree_handoff: tool(
     ["Hand off", "Handing off", "Handed off", "thread to a git worktree"],
     "worktree-handoff",
   ),
-  t3_worktree_status: tool(["Get", "Getting", "Got", "thread worktree status"], "worktree-status"),
+  mn_worktree_status: tool(["Get", "Getting", "Got", "thread worktree status"], "worktree-status"),
   preview_status: tool(["Get", "Getting", "Got", "preview browser status"], "browser", "browser"),
   preview_open: tool(
     ["Open", "Opening", "Opened", "a page in the preview browser"],
@@ -370,110 +385,210 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Run", "Running", "Requested a run of", "a scheduled task"],
     "schedule-run",
   ),
-  t3_queue: tool(["Manage", "Managing", "Managed", "queued messages"], "queue-edit"),
-  t3_pending_request: tool(
+  mn_queue: tool(["Manage", "Managing", "Managed", "queued messages"], "queue-edit"),
+  mn_pending_request: tool(
     ["Handle", "Handling", "Handled", "pending questions"],
     "question-respond",
   ),
-  t3_workflow: tool(["Use", "Using", "Used", "workflow runs"], "thread-send"),
-  t3_submit_output: tool(["Submit", "Submitting", "Submitted", "the result"], "thread-send"),
-  t3_queue_list: tool(["List", "Listing", "Listed", "queued messages"], "queue-list"),
-  t3_queue_read: tool(["Read", "Reading", "Read", "a queued message"], "queue-read"),
-  t3_queue_edit: tool(["Edit", "Editing", "Edited", "a queued message"], "queue-edit"),
-  t3_queue_cancel: tool(
+  mn_workflow: tool(["Use", "Using", "Used", "workflow runs"], "thread-send"),
+  mn_submit_output: tool(["Submit", "Submitting", "Submitted", "the result"], "thread-send"),
+  mn_queue_list: tool(["List", "Listing", "Listed", "queued messages"], "queue-list"),
+  mn_queue_read: tool(["Read", "Reading", "Read", "a queued message"], "queue-read"),
+  mn_queue_edit: tool(["Edit", "Editing", "Edited", "a queued message"], "queue-edit"),
+  mn_queue_cancel: tool(
     ["Cancel", "Canceling", "Requested cancellation of", "a queued run"],
     "queue-cancel",
   ),
-  t3_queue_reorder: tool(["Reorder", "Reordering", "Reordered", "a queued run"], "queue-reorder"),
-  t3_queue_promote_to_steer: tool(
+  mn_queue_reorder: tool(["Reorder", "Reordering", "Reordered", "a queued run"], "queue-reorder"),
+  mn_queue_promote_to_steer: tool(
     ["Steer with", "Steering with", "Requested steering with", "a queued message"],
     "queue-steer",
   ),
-  t3_pending_request_list: tool(
+  mn_pending_request_list: tool(
     ["List", "Listing", "Listed", "pending questions"],
     "question-list",
   ),
-  t3_pending_request_read: tool(["Read", "Reading", "Read", "pending questions"], "question-read"),
-  t3_pending_request_respond: tool(
+  mn_pending_request_read: tool(["Read", "Reading", "Read", "pending questions"], "question-read"),
+  mn_pending_request_respond: tool(
     ["Answer", "Answering", "Answered", "pending questions"],
     "question-respond",
   ),
-  t3_thread_configuration: tool(
+  mn_thread_configuration: tool(
     ["Read", "Reading", "Read", "thread configuration"],
     "thread-configuration",
   ),
-  t3_thread_configure: tool(["Use", "Using", "Used", "thread model settings"], "thread-configure"),
-  t3_thread_transfer: tool(["Use", "Using", "Used", "thread transfers"], "thread-fork"),
-  t3_thread_fork: tool(["Fork", "Forking", "Requested a fork of", "this thread"], "thread-fork"),
-  t3_thread_merge_back: tool(
+  mn_thread_configure: tool(["Use", "Using", "Used", "thread model settings"], "thread-configure"),
+  mn_thread_transfer: tool(["Use", "Using", "Used", "thread transfers"], "thread-fork"),
+  mn_thread_fork: tool(["Fork", "Forking", "Requested a fork of", "this thread"], "thread-fork"),
+  mn_thread_merge_back: tool(
     ["Merge", "Merging", "Requested a merge of", "thread context"],
     "thread-merge",
   ),
-  t3_thread_search: tool(["Search", "Searching", "Searched", "thread content"], "thread-search"),
-  t3_thread_transfers: tool(["Read", "Reading", "Read", "thread transfers"], "thread-transfers"),
-  t3_thread_organize: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
-  t3_thread_update: tool(
+  mn_thread_search: tool(["Search", "Searching", "Searched", "thread content"], "thread-search"),
+  mn_thread_transfers: tool(["Read", "Reading", "Read", "thread transfers"], "thread-transfers"),
+  mn_thread_organize: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
+  mn_thread_group: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
+  mn_thread_update: tool(
     ["Update", "Updating", "Updated", "mncode thread metadata"],
     "thread-update",
   ),
-  t3_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),
-  t3_preview_list: tool(["List", "Listing", "Listed", "preview tabs"], "browser", "browser"),
-  t3_preview_close: tool(["Close", "Closing", "Closed", "a preview tab"], "browser", "browser"),
-  t3_environment_read: tool(
+  mn_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),
+  mn_preview_list: tool(["List", "Listing", "Listed", "preview tabs"], "browser", "browser"),
+  mn_preview_close: tool(["Close", "Closing", "Closed", "a preview tab"], "browser", "browser"),
+  mn_environment_read: tool(
     ["Read", "Reading", "Read", "environment preferences"],
     "environment-read",
   ),
-  t3_thread_handoff: tool(
+  mn_thread_handoff: tool(
     ["Ask", "Asking", "Asked", "to move this thread to another environment"],
     "thread-update",
   ),
-  t3_environment_links: tool(
+  mn_environment_links: tool(
     ["List", "Listing", "Listed", "linked environments"],
     "environment-links",
   ),
-  t3_environment_link: tool(
+  mn_environment_link: tool(
     ["Ask to link", "Asking to link", "Asked to link", "an environment"],
     "environment-link",
   ),
-  t3_environment_unlink: tool(
+  mn_environment_unlink: tool(
     ["Forget", "Forgetting", "Forgot", "a linked environment"],
     "environment-unlink",
   ),
-  t3_environment_preferences_update: tool(
+  mn_environment_preferences_update: tool(
     ["Update", "Updating", "Updated", "environment preferences"],
     "environment-update",
   ),
-  t3_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
-  t3_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
-  t3_mcp_servers_read: tool(["List", "Listing", "Listed", "MCP servers"], "mcp-server-list"),
-  t3_mcp_server_update: tool(
+  mn_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
+  mn_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
+  mn_widget_set: tool(["Set", "Setting", "Set", "a Home Screen widget"], "widget-set"),
+  mn_widget_list: tool(["List", "Listing", "Listed", "Home Screen widgets"], "widget-list"),
+  mn_widget_delete: tool(
+    ["Delete", "Deleting", "Deleted", "a Home Screen widget"],
+    "widget-delete",
+  ),
+  mn_mcp_servers_read: tool(["List", "Listing", "Listed", "MCP servers"], "mcp-server-list"),
+  mn_mcp_server_update: tool(
     ["Set up", "Setting up", "Set up", "an MCP server"],
     "mcp-server-update",
   ),
-  t3_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
-  t3_thread_import: tool(
+  mn_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
+  mn_thread_import: tool(
     ["Import", "Importing", "Imported", "a thread from another environment"],
     "thread-create",
   ),
-  t3_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),
-  t3_project_read: tool(["Read", "Reading", "Read", "a project"], "project-read"),
-  t3_project_create: tool(["Register", "Registering", "Registered", "a project"], "project-create"),
-  t3_project_update: tool(["Update", "Updating", "Updated", "a project"], "project-update"),
-  t3_project_delete: tool(["Delete", "Deleting", "Deleted", "a project"], "project-delete"),
-  t3_project_clone: tool(["Clone", "Cloning", "Cloned", "a repository"], "project-clone"),
-  t3_attachment_prepare_upload: tool(
+  mn_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),
+  mn_project_read: tool(["Read", "Reading", "Read", "a project"], "project-read"),
+  mn_project_create: tool(["Register", "Registering", "Registered", "a project"], "project-create"),
+  mn_project_update: tool(["Update", "Updating", "Updated", "a project"], "project-update"),
+  mn_project_delete: tool(["Delete", "Deleting", "Deleted", "a project"], "project-delete"),
+  mn_project_clone: tool(["Clone", "Cloning", "Cloned", "a repository"], "project-clone"),
+  mn_attachment_prepare_upload: tool(
     ["Prepare", "Preparing", "Prepared", "an attachment upload"],
     "attachment-prepare",
   ),
-  t3_attachment_discard: tool(
+  mn_attachment_discard: tool(
     ["Discard", "Discarding", "Discarded", "a pending attachment"],
     "attachment-discard",
   ),
-  t3_thread_send_attachments: tool(["Send", "Sending", "Sent", "attachments"], "attachment-send"),
+  mn_thread_send_attachments: tool(["Send", "Sending", "Sent", "attachments"], "attachment-send"),
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
-};
+  mn_feedback: tool(["Write", "Writing", "Wrote", "T3 feedback"], "feedback"),
+  tool_search: tool(["Search", "Searching", "Searched", "mncode tools"], "tool-search"),
+  mn_tree_usage: tool(["Read", "Reading", "Read", "token budget usage"], "environment-read"),
+  mn_agent_profiles: tool(["List", "Listing", "Listed", "agent profiles"], "capabilities"),
+  mn_attention_list: tool(["List", "Listing", "Listed", "attention items"], "thread-list"),
+  mn_mcp_audit_list: tool(["List", "Listing", "Listed", "MCP audit events"], "mcp-server-list"),
+  memory_find: tool(["Search", "Searching", "Searched", "memory notes"], "thread-search"),
+  memory_note: tool(["Save", "Saving", "Saved", "a memory note"], "thread-update"),
+  memory_retract: tool(["Retract", "Retracting", "Retracted", "a memory note"], "thread-update"),
+  training_preview_dataset: tool(
+    ["Preview", "Previewing", "Previewed", "training dataset"],
+    "thread-read",
+  ),
+  training_create_dataset: tool(
+    ["Create", "Creating", "Created", "training dataset"],
+    "project-create",
+  ),
+  training_start_job: tool(["Start", "Starting", "Started", "training job"], "thread-send"),
+  training_get_job: tool(["Inspect", "Inspecting", "Inspected", "training job"], "task-status"),
+  training_cancel_job: tool(
+    ["Cancel", "Canceling", "Requested cancellation of", "training job"],
+    "task-cancel",
+  ),
+  training_run_eval: tool(["Run", "Running", "Ran", "training eval"], "thread-send"),
+  bot_list: tool(["List", "Listing", "Listed", "bots"], "thread-list"),
+  bot_design_guide: tool(["Read", "Reading", "Read", "bot design guide"], "thread-read"),
+  bot_create: tool(["Create", "Creating", "Created", "a bot"], "thread-create"),
+  bot_update: tool(["Update", "Updating", "Updated", "a bot"], "thread-update"),
+  bot_hatch_setup: tool(
+    ["Inspect", "Inspecting", "Inspected", "bot hatch setup"],
+    "environment-read",
+  ),
+  bot_routine_no_update: tool(
+    ["Skip", "Skipping", "Skipped", "bot routine update"],
+    "thread-update",
+  ),
+  bot_spawn_thread: tool(["Spawn", "Spawning", "Spawned", "a bot thread"], "thread-create"),
+  bot_list_threads: tool(["List", "Listing", "Listed", "bot threads"], "thread-list"),
+  bot_memory_read: tool(["Read", "Reading", "Read", "bot memory"], "thread-read"),
+  bot_memory_write: tool(["Write", "Writing", "Wrote", "bot memory"], "thread-update"),
+  bot_playbook_list: tool(["List", "Listing", "Listed", "bot playbooks"], "thread-list"),
+  bot_playbook_save: tool(["Save", "Saving", "Saved", "a bot playbook"], "thread-update"),
+  bot_handoff_create: tool(["Create", "Creating", "Created", "a bot handoff"], "thread-update"),
+  bot_connected_apps_list: tool(
+    ["List", "Listing", "Listed", "connected bot apps"],
+    "environment-links",
+  ),
+  mn_thread_move_workspace: tool(["Move", "Moving", "Moved", "thread workspace"], "thread-update"),
+  mn_thread_diff: tool(["Inspect", "Inspecting", "Inspected", "thread diffs"], "thread-read"),
+  mn_thread_checkpoint_rollback: tool(
+    ["Rollback", "Rolling back", "Rolled back", "thread checkpoint"],
+    "thread-update",
+  ),
+  mn_thread_inspect: tool(["Inspect", "Inspecting", "Inspected", "thread details"], "thread-read"),
+  mn_thread_sessions: tool(["Scan", "Scanning", "Scanned", "provider sessions"], "thread-list"),
+  mn_project_create_from_thread: tool(
+    ["Promote", "Promoting", "Promoted", "thread into project"],
+    "project-create",
+  ),
+  mn_project_ensure_scratch: tool(
+    ["Ensure", "Ensuring", "Ensured", "scratch project"],
+    "project-create",
+  ),
+  mn_project_files: tool(["Access", "Accessing", "Accessed", "project files"], "project-read"),
+  mn_workspace_folders: tool(
+    ["Inspect", "Inspecting", "Inspected", "workspace folders"],
+    "project-read",
+  ),
+  mn_vcs_worktree: tool(["Manage", "Managing", "Managed", "git worktree"], "worktree-handoff"),
+  mn_vcs_git: tool(["Run", "Running", "Ran", "git operation"], "worktree-status"),
+  mn_environment_diagnostics: tool(
+    ["Read", "Reading", "Read", "environment diagnostics"],
+    "environment-read",
+  ),
+  mn_scheduled_task_webhooks: tool(
+    ["Manage", "Managing", "Managed", "scheduled task webhooks"],
+    "schedule-update",
+  ),
+  memory_restore: tool(["Restore", "Restoring", "Restored", "a memory note"], "thread-update"),
+  mn_mcp_approvals_list: tool(["List", "Listing", "Listed", "MCP approvals"], "mcp-server-list"),
+  mn_preview_control_get: tool(
+    ["Read", "Reading", "Read", "preview control state"],
+    "browser",
+    "browser",
+  ),
+  bot_manage: tool(["Manage", "Managing", "Managed", "a bot"], "thread-update"),
+  training_manage: tool(["Manage", "Managing", "Managed", "model training"], "thread-update"),
+  mn_issue_manage: tool(["Manage", "Managing", "Managed", "issue details"], "read-issue"),
+} satisfies Record<string, T3McpToolDefinition>;
+
+/** Every T3 MCP tool with row and summary copy; the server type-checks its toolkits against it. */
+export type T3McpToolId = keyof typeof T3_MCP_TOOL_DEFINITIONS;
+
+const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = T3_MCP_TOOL_DEFINITIONS;
 
 export const T3_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(T3_MCP_TOOLS));
 
@@ -487,11 +602,24 @@ const toolNameCache = new Map<string, string | null>();
 const TOOL_NAME_CACHE_LIMIT = 10_000;
 const TOOL_NAME_CACHE_MAX_KEY_LENGTH = 256;
 
+function canonicalizeMcpToolName(name: string): string {
+  if (Object.hasOwn(T3_MCP_TOOLS, name)) return name;
+  if (name.startsWith("t3_")) {
+    const mnName = `mn_${name.slice(3)}`;
+    if (Object.hasOwn(T3_MCP_TOOLS, mnName)) return mnName;
+  }
+  return name;
+}
+
 function resolveT3McpToolName(value: string): string | null {
-  if (value.length > TOOL_NAME_CACHE_MAX_KEY_LENGTH) return parseT3McpToolName(value);
+  if (value.length > TOOL_NAME_CACHE_MAX_KEY_LENGTH) {
+    const parsed = parseT3McpToolName(value);
+    return parsed === null ? null : canonicalizeMcpToolName(parsed);
+  }
   const cached = toolNameCache.get(value);
   if (cached !== undefined) return cached;
-  const name = parseT3McpToolName(value);
+  const parsed = parseT3McpToolName(value);
+  const name = parsed === null ? null : canonicalizeMcpToolName(parsed);
   if (toolNameCache.size >= TOOL_NAME_CACHE_LIMIT) toolNameCache.clear();
   toolNameCache.set(value, name);
   return name;
@@ -511,23 +639,37 @@ function parseT3McpToolName(value: string): string | null {
   }
 
   const namespaceMatch =
-    /^(?<server>t3[-_]code[-_]direct|t3-code|t3_code|t3code)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(
+    /^(?<server>mncode[-_]direct|mncode|mn[-_]code|t3[-_]code[-_]direct|t3-code|t3_code|t3code)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(
       label,
     );
   if (namespaceMatch?.groups) {
     return namespaceMatch.groups.tool ?? null;
   }
 
-  const prefixed = /^(?:mcp[-_]{1,2})?t3[-_ ]?code(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(label);
+  const prefixed =
+    /^(?:mcp[-_]{1,2})?(?:mncode|mn[-_ ]?code|t3[-_ ]?code)(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(
+      label,
+    );
   const candidate = prefixed?.groups?.tool ?? label;
-  if (Object.hasOwn(T3_MCP_TOOLS, candidate)) return candidate;
+  const canonical = canonicalizeMcpToolName(candidate);
+  if (Object.hasOwn(T3_MCP_TOOLS, canonical)) return canonical;
   // OpenCode 2 thread prefixes can contain underscores; choose the longest known tool-name suffix.
-  if (!/^t3-code-/i.test(label)) return null;
+  if (!/^(?:mncode|t3-code)-/i.test(label)) return null;
   let longest: string | null = null;
   for (const tool of Object.keys(T3_MCP_TOOLS)) {
-    if (label.endsWith(`_${tool}`) && tool.length > (longest?.length ?? 0)) longest = tool;
+    const legacy = tool.startsWith("mn_") ? `t3_${tool.slice(3)}` : undefined;
+    if (
+      (label.endsWith(`_${tool}`) || (legacy !== undefined && label.endsWith(`_${legacy}`))) &&
+      tool.length > (longest?.length ?? 0)
+    ) {
+      longest = tool;
+    }
   }
   return longest;
+}
+
+export function isT3McpServerName(server: string): boolean {
+  return T3_MCP_SERVER_ALIASES.has(server.toLowerCase());
 }
 
 export function resolveT3McpToolId(toolName: string | null | undefined): string | null {
@@ -543,10 +685,10 @@ const asSummaryInput = (input: unknown): SummaryInput | undefined =>
 /** Action tools present each call as the single-purpose tool its action replaced. */
 const ACTION_TOOLS: Readonly<Record<string, (action: string) => string | undefined>> = {
   preview_act: (action) => `preview_${action}`,
-  t3_queue: (action) => `t3_queue_${action}`,
-  t3_pending_request: (action) => `t3_pending_request_${action}`,
-  t3_thread_transfer: (action) =>
-    ({ fork: "t3_thread_fork", merge_back: "t3_thread_merge_back", status: "t3_thread_transfers" })[
+  mn_queue: (action) => `mn_queue_${action}`,
+  mn_pending_request: (action) => `mn_pending_request_${action}`,
+  mn_thread_transfer: (action) =>
+    ({ fork: "mn_thread_fork", merge_back: "mn_thread_merge_back", status: "mn_thread_transfers" })[
       action
     ],
 };
@@ -563,7 +705,7 @@ export function resolveT3McpToolDefinition(
     const query = fields?.query ?? asSummaryInput(fields?.args)?.query;
     if (typeof query === "string" && query.trim() !== "") return PULL_REQUEST_SEARCH;
   }
-  if (name === "t3_mcp_server_update" && fields?.server === null) return MCP_SERVER_REMOVE;
+  if (name === "mn_mcp_server_update" && fields?.server === null) return MCP_SERVER_REMOVE;
   const action = fields?.action;
   const actionTool = typeof action === "string" ? ACTION_TOOLS[name]?.(action) : undefined;
   return actionTool !== undefined && Object.hasOwn(T3_MCP_TOOLS, actionTool)
@@ -575,8 +717,10 @@ export function resolveT3McpToolDefinition(
 const ACTION_SUMMARIES: Readonly<
   Record<string, (input: SummaryInput) => T3McpToolSummaryAction | undefined>
 > = {
-  t3_thread_configure: ({ modelSelection }) =>
-    modelSelection === undefined ? "thread-configuration" : "thread-configure",
+  mn_thread_configure: ({ modelSelection, interactionMode, runtimeMode }) =>
+    modelSelection === undefined && interactionMode === undefined && runtimeMode === undefined
+      ? "thread-configuration"
+      : "thread-configure",
   schedule_task: ({ scheduledTaskId }) =>
     scheduledTaskId === undefined ? "schedule-create" : "schedule-update",
 };

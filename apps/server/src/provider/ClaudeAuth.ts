@@ -263,6 +263,7 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
         requiresConsent: false,
         // The localhost link needs no code. claude.ai's code page shows one to paste back.
         acceptsCallback: !useOpenedUrl,
+        callbackKind: "code",
       },
       undefined,
       useOpenedUrl

@@ -1,4 +1,3 @@
-import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as AgentProfileService from "../agentProfiles/AgentProfileService.ts";
@@ -27,39 +26,4 @@ export const layer = Layer.mergeAll(
   layerMcpGovernance,
   AttentionProjectionService.layer,
   AgentMemoryService.layer,
-);
-
-/** Mock layer for tool registration budget tests where handlers are never invoked. */
-export const layerMock = Layer.mergeAll(
-  Layer.mock(TreeObservatoryService.TreeObservatoryService)({}),
-  Layer.mock(ProviderQuotaPoolService.ProviderQuotaPoolService)({}),
-  Layer.mock(StretchBudgetService.StretchBudgetService)({
-    resolveActiveStretchId: (rootThreadId) => Effect.succeed(`stretch:${rootThreadId}`),
-    releaseDelegateLeaseByTask: () => Effect.succeed(false),
-    reconcileLiveDelegates: () => Effect.succeed({ reconciledRows: 0, releasedSlots: 0 }),
-  }),
-  Layer.mock(AgentProfileService.AgentProfileService)({
-    isToolGroupAllowed: () => true,
-    buildProfileSystemPrompt: () => "",
-    pickCrossFamilyReviewerProvider: () => null,
-    exportPersonaPack: () => ({
-      pack: {
-        format: "mncode.persona-pack" as const,
-        version: 1 as const,
-        exportedAt: "1970-01-01T00:00:00.000Z",
-        profiles: [],
-      },
-      json: "{}",
-      redactedCount: 0,
-    }),
-  }),
-  McpPolicyService.layer,
-  Layer.mock(McpAuditStore.McpAuditStore)({}),
-  Layer.mock(McpApprovalService.McpApprovalService)({}),
-  Layer.mock(McpApprovalExecutor.McpApprovalExecutor)({
-    registerTool: () => Effect.void,
-    hasTool: () => Effect.succeed(false),
-  }),
-  Layer.mock(AttentionProjectionService.AttentionProjectionService)({}),
-  Layer.mock(AgentMemoryService.AgentMemoryService)({}),
 );

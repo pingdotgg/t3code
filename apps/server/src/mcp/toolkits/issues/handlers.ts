@@ -12,10 +12,12 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import * as IssueService from "../../../issue/IssueService.ts";
+import * as IssueTrackerConnections from "../../../issue/IssueTrackerConnections.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { requireOptionalService } from "../../threadAccess.ts";
 import {
   IssueLinkFailedError,
   IssueProjectNotFoundError,
@@ -314,6 +316,97 @@ const make = Effect.gen(function* () {
     ),
     list_thread_issues: McpToolAccess.reads((input) =>
       requireThread(input.threadId).pipe(Effect.map(listThreadIssues)),
+    ),
+    mn_issue_manage: McpToolAccess.either(
+      (input) =>
+        input.action === "templates" ||
+        input.action === "candidates" ||
+        input.action === "linked_threads" ||
+        input.action === "trackers_list",
+      McpToolAccess.reads((input) =>
+        Effect.gen(function* () {
+          switch (input.action) {
+            case "trackers_list": {
+              yield* McpInvocationContext.requireMcpCapability("issues");
+              const connections = yield* requireOptionalService(
+                IssueTrackerConnections.IssueTrackerConnections,
+                "IssueTrackerConnections",
+              );
+              return {
+                result: yield* connections.list.pipe(
+                  Effect.mapError(
+                    (error) =>
+                      new IssueOperationError({
+                        operation: "trackers_list",
+                        detail: error.message,
+                      }),
+                  ),
+                ),
+              };
+            }
+            case "templates": {
+              const scope = yield* requireProjectScope(input.projectId, { scope: input.scope });
+              return { result: yield* issues.templates(scope) };
+            }
+            case "candidates": {
+              const scope = yield* requireProjectScope(input.projectId, { scope: input.scope });
+              return {
+                result: yield* issues.candidates({
+                  ...scope,
+                  ...(input.query === undefined ? {} : { query: input.query }),
+                }),
+              };
+            }
+            case "linked_threads": {
+              const target = yield* resolveTarget(input);
+              return {
+                result: yield* threadIssues
+                  .linkedThreads(refOf(target))
+                  .pipe(Effect.catchCause(linkFailure)),
+              };
+            }
+            default:
+              return yield* new IssueOperationError({
+                operation: "read",
+                detail: "Unsupported read action.",
+              });
+          }
+        }),
+      ),
+      McpToolAccess.writesWithCapability((input) =>
+        Effect.gen(function* () {
+          const target = yield* resolveTarget(input);
+          if (input.action === "update") {
+            yield* issues.update({
+              ...refOf(target),
+              ...(input.title === undefined ? {} : { title: input.title }),
+              ...(input.body === undefined ? {} : { body: input.body }),
+              ...(input.labels === undefined ? {} : { labels: input.labels }),
+              ...(input.assignees === undefined ? {} : { assignees: input.assignees }),
+            });
+            return { result: identityOf(target) };
+          }
+          if (input.action === "react") {
+            if (input.content === undefined || input.reacted === undefined) {
+              return yield* new IssueOperationError({
+                operation: "react",
+                detail: "react requires content and reacted.",
+              });
+            }
+            yield* issues.react({
+              ...refOf(target),
+              ...(input.subjectId === undefined ? {} : { subjectId: input.subjectId }),
+              content: input.content,
+              reacted: input.reacted,
+            });
+            return { result: identityOf(target) };
+          }
+          return yield* new IssueOperationError({
+            operation: input.action,
+            detail: "Unsupported write action.",
+          });
+        }),
+      ),
     ),
   } satisfies McpToolAccess.Handlers<typeof IssuesToolkit.tools>;
 });

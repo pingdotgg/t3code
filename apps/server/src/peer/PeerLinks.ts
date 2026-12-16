@@ -796,7 +796,7 @@ const make = Effect.gen(function* () {
       }
       const notLinked = new PeerLinkError({
         reason: "unknown_link",
-        message: `This environment is not linked to ${environmentId}. t3_environment_links lists the linked ones.`,
+        message: `This environment is not linked to ${environmentId}. mn_environment_links lists the linked ones.`,
       });
       let row = yield* readRow(environmentId);
       if (Option.isNone(row)) return yield* notLinked;

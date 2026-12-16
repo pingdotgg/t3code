@@ -186,6 +186,7 @@ export function AddEnvironmentScreen() {
         }}
       />
       <ScrollPage
+        lazy
         gap={26}
         paddingTop={signInFirst ? 16 : 4}
         paddingBottom={24}

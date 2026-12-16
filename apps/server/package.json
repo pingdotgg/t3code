@@ -1,6 +1,6 @@
 {
   "name": "t3",
-  "version": "0.1.16-pr.16076.62",
+  "version": "0.1.16-pr.16076.63",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -8,6 +8,7 @@
     "directory": "apps/server"
   },
   "bin": {
+    "mn": "./dist/bin.mjs",
     "mncode": "./dist/bin.mjs",
     "t3": "./dist/bin.mjs"
   },

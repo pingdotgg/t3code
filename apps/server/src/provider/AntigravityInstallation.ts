@@ -425,16 +425,10 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     const info = yield* fs.stat(directory).pipe(Effect.option);
     if (Option.isNone(info) || info.value.type !== "Directory") return;
     yield* fs.chmod(directory, 0o700).pipe(Effect.ignore);
-    const entries = yield* fs
-      .readDirectory(directory)
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-    for (const entry of entries) {
-      const entryPath = path.join(directory, entry);
-      if (yield* isSymlink(entryPath)) continue;
-      const entryInfo = yield* fs.stat(entryPath).pipe(Effect.option);
-      if (Option.isSome(entryInfo) && entryInfo.value.type === "Directory") {
-        yield* unlockDirectoryTree(entryPath);
-      }
+    const entries = yield* fs.readDirectoryEntries(directory).pipe(Effect.orElseSucceed(() => []));
+    for (const { name, type } of entries) {
+      if (type === "Directory" || type === "Unknown")
+        yield* unlockDirectoryTree(path.join(directory, name));
     }
   });
 

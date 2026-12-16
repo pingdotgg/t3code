@@ -102,7 +102,7 @@ describe("T3 device instructions", () => {
     assert.notInclude(prompt, "### Visuals and preview");
     assert.notInclude(prompt, "## T3 Code browser");
     assert.notInclude(prompt, "## T3 Code devices");
-    assert.include(prompt, "`t3_thread_launch`");
+    assert.include(prompt, "`mn_thread_launch`");
     assert.include(prompt, "Build the page.");
   });
 

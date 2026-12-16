@@ -55,10 +55,12 @@
     ["organization"],
     " n’autorise pas les commandes de disposition des worktrees des projets."
   ],
-  "7f077a6f7a5a8548": [
+  "7e40a29982b36138": [
     "Prépare le contexte pendant que l’agent travaille avec ",
     ["providers"],
-    ". Lors des tests avec Codex, les pauses sont passées de 7 à 8 secondes à environ 20 ms. Codex nécessite la compaction à distance v2 et applique les changements au tour suivant."
+    ". Pour ",
+    ["openCode"],
+    ", les changements prennent effet au prochain démarrage du serveur par mncode. Lors des tests avec Codex, les pauses sont passées de 7 à 8 secondes à environ 20 ms. Codex nécessite la compaction à distance v2 et applique les changements au tour suivant."
   ],
   "5d32a2f2dc3fa825": "Utiliser la valeur par défaut",
   "9166fb07e13f1ba7": "À votre retour",
@@ -1380,6 +1382,46 @@
       }
     ]
   ],
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " rapport de retour mncode rédigé"],
+        "other": [["count"], " rapports de retour mncode rédigés"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de rédaction de ", ["count"], " rapport de retour T3"],
+        "other": ["Tentative de rédaction de ", ["count"], " rapports de retour T3"]
+      }
+    ]
+  ],
+  "ea933cd95c560525": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Outils mncode recherchés ", ["count"], " fois"],
+        "other": ["Outils mncode recherchés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "2001aa01f0cf63d8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de recherche d’outils mncode ", ["count"], " fois"],
+        "other": ["Tentative de recherche d’outils mncode ", ["count"], " fois"]
+      }
+    ]
+  ],
   "8c1d2bab52241228": [
     [
       "count",
@@ -1725,6 +1767,66 @@
       {
         "one": ["Tentative de vérifier les thèmes ", ["count"], " fois"],
         "other": ["Tentative de vérifier les thèmes ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widget de l’écran d’accueil défini ", ["count"], " fois"],
+        "other": ["Widgets de l’écran d’accueil définis ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de définir un widget de l’écran d’accueil ", ["count"], " fois"],
+        "other": ["Tentative de définir des widgets de l’écran d’accueil ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widgets de l’écran d’accueil listés ", ["count"], " fois"],
+        "other": ["Widgets de l’écran d’accueil listés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de lister les widgets de l’écran d’accueil ", ["count"], " fois"],
+        "other": ["Tentative de lister les widgets de l’écran d’accueil ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widget de l’écran d’accueil supprimé ", ["count"], " fois"],
+        "other": ["Widgets de l’écran d’accueil supprimés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de supprimer un widget de l’écran d’accueil ", ["count"], " fois"],
+        "other": ["Tentative de supprimer des widgets de l’écran d’accueil ", ["count"], " fois"]
       }
     ]
   ],
@@ -3634,6 +3736,8 @@
   "7bf50c83a87db019": "Some updates failed",
   "ff98238d55935e08": "Update check failed",
   "fd5639b545281ae6": "Could not check for updates.",
+  "151298b7714d825e": "Outils mncode",
+  "4794fd5ae2302a97": ["Toujours autorisés : ", ["count"]],
   "7d58eea9b7b3617b": "Impossible de synchroniser les données de l’environnement.",
   "1f18ce565b54190e": [
     [
@@ -3823,6 +3927,7 @@
     ]
   ],
   "a413c99814db28ad": "Approbation des hooks de push",
+  "c28f422543af48ca": "Toujours autoriser dans ce projet",
   "a27e1df3756e7612": "Exécuter les hooks de push de ce dépôt ?",
   "cd0fd292769f4198": "Fichier de hook",
   "86fd5e56fce46f08": "Hook configuré",
@@ -5768,6 +5873,34 @@
       }
     ]
   ],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Retour mncode rédigé",
+        "declined": "Refus de rédiger un retour T3",
+        "failed": "Impossible de rédiger un retour T3",
+        "inProgress": "Rédaction d’un retour T3",
+        "other": "Rédaction d’un retour T3",
+        "stopped": "Arrêt de la rédaction d’un retour T3"
+      }
+    ]
+  ],
+  "5fc07a4cf5c6f556": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Outils mncode recherchés",
+        "declined": "Refus de rechercher des outils T3",
+        "failed": "Impossible de rechercher des outils T3",
+        "inProgress": "Recherche d’outils T3",
+        "other": "Recherche d’outils T3",
+        "stopped": "Arrêt de la recherche d’outils T3"
+      }
+    ]
+  ],
   "946012c2d263ccd3": "Réflexion",
   "e9425ec49c42b470": "Réflexion",
   "547f96861c267f10": "Fichier lu",
@@ -6237,33 +6370,42 @@
   "9bd3a944bac22f40": "Fuchsia",
   "4650289399883fd1": "Rose",
   "24ad1d8afab5ea75": "Rose poudré",
+  "59ca3b2b117d0f54": "Travail",
+  "afbbef0baf3004c3": "Code",
+  "24d6ed67b6dcbe09": "Fichiers",
+  "a3a314ba1c5a1eb1": "Statut",
+  "ef680014dbe0b225": "Objets",
+  "09836b4f20f745f2": "Lieux",
+  "fa2be7d39b4fcad2": "Travail et technologie",
   "7a50043b4414337b": "Ordinateur",
-  "196f10d90dcf0729": "Outils",
-  "ae6274867c074936": "Fusée",
-  "1fd36ece520b22eb": "Robot",
-  "99af51cdba24e7a6": "Étincelles",
-  "98db1f0083009071": "Éclair",
-  "cb54450eca2eafaa": "Web",
-  "f8d861b1a30a9c26": "Mobile",
   "974cda9838d9f22d": "Ordinateur de bureau",
   "a49c674cb3929708": "Clavier",
+  "f8d861b1a30a9c26": "Mobile",
+  "cb54450eca2eafaa": "Web",
+  "1fd36ece520b22eb": "Robot",
+  "cef3a9cf24a5aa9a": "Cerveau",
   "ae6f351d081f2eb1": "Engrenage",
+  "196f10d90dcf0729": "Outils",
+  "c8736e3e59638471": "Tube à essai",
   "4a01165f8b389d92": "Base de données",
   "14c2106d90e10d76": "Nuage",
   "8660908b4c4be271": "Colis",
-  "3bd49cfd79716c62": "Livres",
-  "c8736e3e59638471": "Tube à essai",
   "64aa2aea38f44e73": "Cadenas",
+  "a20c235845dc6f7e": "Idées et statut",
+  "ae6274867c074936": "Fusée",
+  "99af51cdba24e7a6": "Étincelles",
+  "98db1f0083009071": "Éclair",
+  "60d9ed20e2651553": "Feu",
+  "2b54c039e43778f1": "Idée",
+  "bfc39d8ddada60e9": "Puzzle",
+  "360cfedebb30cb61": "Graphique",
+  "3bd49cfd79716c62": "Livres",
+  "f98a3eced4876b0c": "Loisirs et vie",
   "ffcd3b68b4fe0b17": "Jeu",
   "2a76ba4c4696a120": "Musique",
   "84523e4bc89b6c95": "Film",
   "347ed011ccf92113": "Image",
   "143cfe80090c5c1f": "Shopping",
-  "60d9ed20e2651553": "Feu",
-  "2b54c039e43778f1": "Idée",
-  "bfc39d8ddada60e9": "Puzzle",
-  "360cfedebb30cb61": "Graphique",
-  "cef3a9cf24a5aa9a": "Cerveau",
   "7ed26b9d8bbcd20a": "Licorne",
   "55f0ea2207e185b2": "Pieuvre",
   "cef63eba7dc7839b": "Pousse",
@@ -6272,7 +6414,6 @@
   "c1301f048c3acc87": "L’environnement auquel elle était destinée n’est pas disponible sur cet appareil.",
   "6e4e458bf87aab2f": "Revenez chez le fournisseur et réessayez.",
   "6201064c845571c1": "Reconnectez-vous à l’environnement et réessayez.",
-  "973ddef4f49f2163": "Appareil",
   "8d7d4c2cb1e435e6": ["Nouvelle tentative auprès du fournisseur (", ["progress"], ")"],
   "bbcaa620cee86923": [
     [
@@ -6847,6 +6988,7 @@
   "b4166372ce095fd6": "Délai dépassé en attendant le retour en arrière du fil.",
   "2913733011424704": [["reason"], " Démarrez un nouveau fil pour utiliser ce modèle."],
   "34fd3a406e968395": ["Revue : ", ["label"]],
+  "973ddef4f49f2163": "Appareil",
   "696b026b87e24dcc": "La zone de saisie n’est pas prête",
   "01988d83c978dcb0": "Réessayez de citer la sélection une fois la connexion ou la saisie en attente résolue.",
   "b10f802fa3f8a882": "Réessayez de répondre une fois la connexion ou la saisie en attente résolue.",
@@ -8212,16 +8354,16 @@
     ]
   ],
   "a23adc330fb9a3a3": "Afficher moins",
-  "1c8202dc72ed807c": "Pinned",
-  "3b9253caa570fffe": "Active",
-  "abfca5724188e907": "Working",
-  "738ac7479292dfc6": "Snoozed",
-  "663f4b255cfd45d7": "Settled",
+  "1c8202dc72ed807c": "Épinglés",
+  "3b9253caa570fffe": "Actif",
+  "abfca5724188e907": "En cours",
+  "738ac7479292dfc6": "Reporté",
+  "663f4b255cfd45d7": "Clos",
   "3fa8f2db539948b2": "Chargement",
   "b655b62eded46c1a": "Could not load older threads. Retry",
   "6392f9e0f61ae70c": "No projects yet",
   "19df05d390e2c3ae": "Afficher tous les projets",
-  "84fa7d3765db7e84": "No threads yet",
+  "84fa7d3765db7e84": "Aucun fil pour l’instant",
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -8251,13 +8393,17 @@
   "1f5e04895bb5ed00": ["Fil, ", ["title"]],
   "109d9b2e249f0b3b": "Certains fils n’ont pas pu être mis à jour",
   "69b4919df47f81df": "Vérifiez la connexion et réessayez.",
-  "e383e5fef833243b": "Renommer le groupe",
+  "8e13d7c081a05ceb": "Modifier le groupe",
   "016a8894ec3445da": "Dissocier les fils",
   "3f6d72fd4277b411": "Ajouter à un groupe",
   "1d712cbfb1c36bc6": "Nom du groupe",
   "ab72d114d0d156a9": "Enregistrer",
   "17a26127d9e6c769": "Créer un groupe",
   "b1d47cb8da547ee1": "Les fils restent dans leurs listes actuelles.",
+  "4ee6b4e9f9d6e111": "Modifiez le nom, l’icône et la couleur du groupe.",
+  "4614a422f1430cd7": "Nom",
+  "fa7abddc6635a0c7": "Aperçu",
+  "6e2bc642c17e5d14": "Retirer l’icône",
   "91dd9851247de1ac": "cet environnement",
   "02158996aa76f7f1": "Recherche…",
   "4fb8f22ba6bb3b31": "Échec de la recherche",
@@ -8888,7 +9034,6 @@
   "84435bd5cb8cfac0": "Modifier l’action",
   "2d1f6668f713dca9": "Ajouter une action",
   "da1b3bc9635dcdc8": "Les actions sont des commandes propres au projet que vous pouvez lancer depuis la barre supérieure ou des raccourcis clavier.",
-  "4614a422f1430cd7": "Nom",
   "d3502e7db0cdb998": "Raccourci clavier",
   "86f71ac04d41f95e": [
     "Appuyez sur un raccourci. Utilisez ",
@@ -9221,9 +9366,6 @@
   "8df2dbefb38f01e9": "Paramètre non enregistré",
   "98fbae839ccbf26f": ["Impossible d’enregistrer sur ", ["label"], " : ", ["error"]],
   "b17960a16cc445b4": "L’enregistrement a échoué. Essayez de vous reconnecter puis d’enregistrer à nouveau.",
-  "917a4fde1c0f4874": "Mettez à jour les anciens serveurs pour enregistrer ce paramètre.",
-  "80d6f348b2263cd0": "Paramètre enregistré sur certains environnements",
-  "e75521c17d51ef09": ["Enregistré sur ", ["environments"], "."],
   "5ddd22b70b76ed3e": "Ouvrir dans le panneau latéral",
   "8d739f39efade9eb": ["Copie impossible. Saisissez plutôt ", ["command"], "."],
   "5d3ec9d6b326fe06": "Impossible de lancer le tri",
@@ -9589,7 +9731,6 @@
   "9b0bc9933df21dd0": "L’accès réseau de l’app desktop n’est pas disponible.",
   "cd762e21e23327b2": "Échec du chargement de l’état d’exposition du serveur desktop.",
   "fdc822182cb2f080": "Échec du chargement des points de terminaison desktop annoncés.",
-  "ad42a5a54e037bcd": "Impossible de vérifier la configuration de capture",
   "b55661ec711116fa": "La découverte d’hôtes SSH de l’app desktop n’est pas disponible.",
   "ce1c7cc8780d4a14": "Échec de la découverte des hôtes SSH.",
   "b7a347c64e32125e": [
@@ -10247,14 +10388,19 @@
   "66181bbbc33b88fc": "Citer",
   "b6b373dd217d8ca9": "Demander en discussion annexe",
   "a64fc1719e73c34e": "Lire à partir d'ici",
+  "c269e209043238c5": "Afficher plus",
   "b4e94c16db1d9373": "sous-agent",
   "a296bc3c238859b9": "commande",
   "b6ef047cb7b6c0dd": "moniteur",
   "c3395b0598ed5d35": "tâche en arrière-plan",
   "87d9fff2bd603dde": "Commande",
+  "a1959ad320a84f28": "Commandes",
+  "923f23c203c37117": "Tâches",
   "014fa4b777e09303": "En attente",
   "d3287679a6193a80": "En cours",
-  "2188eee8f81b0f51": "Ouvrir le sous-agent",
+  "0d0ebe731397aaf5": "Sortie",
+  "c186a804cc67f057": "Ouvrir l’approbation",
+  "f7a70ef48552c98f": "Ouvrir la question",
   "b90e87f4b7125237": "Détails",
   "16dc67f5429d8bae": "Travail en arrière-plan",
   "cd4d7b3556bc9fdf": "L’image collée n’a pas fini d’être copiée. Collez-la à nouveau dans un instant.",
@@ -10380,6 +10526,7 @@
     }
   ],
   "1b1131295f62c44c": "Le processus du fournisseur n’existe plus. Interrompez ou redémarrez le fil enfant pour répondre.",
+  "9aea90dd2673afd1": "Redimensionner la sortie de la commande",
   "410ca2b79a82f31f": [
     "Impossible de charger la sortie : ",
     {
@@ -10426,7 +10573,6 @@
   "62e73a0258ffec13": "Rechercher un langage",
   "71d8b593668d2106": "Aucun langage correspondant.",
   "f7801b67d901b54d": "Fichiers et dossiers",
-  "a1959ad320a84f28": "Commandes",
   "3625049ca3119da9": "Skills",
   "8f8e68974908693e": "App",
   "1d6a28301430f480": "Skill de l’app",
@@ -10550,9 +10696,9 @@
   "21755d6e9eaa5f1c": "Démarrer la saisie vocale",
   "af3f008d527296eb": "Arrêter la saisie vocale",
   "6756ae8537340415": "Esc annule l'enregistrement",
+  "cfabc77556534791": "Aucune parole entendue",
   "6d1165b931746846": "Ignorer",
   "44efb3045fac788d": "Annuler le téléchargement",
-  "cfabc77556534791": "Aucune parole entendue",
   "f2b995a78c426a3c": ["Prompts mis de côté : ", ["count"], ". Ouvrir la réserve."],
   "fdef2f64c0315320": "Réserve",
   "d016468aeddc1f00": "(vide)",
@@ -11309,8 +11455,6 @@
   "80de5b45f1bfe113": "Échec de la reprise de l’objectif.",
   "7fd704ecd22e0262": "Échec de l’effacement de l’objectif.",
   "ec4a8e73f4673cde": "Ignorer l’avis de changement de branche",
-  "c186a804cc67f057": "Ouvrir l’approbation",
-  "f7a70ef48552c98f": "Ouvrir la question",
   "9ac6bebc42b426de": "Reprendre",
   "426354e32729bb5a": "Effacer",
   "0e3886b02fb92ae3": "L’agent ne répond pas à l’arrêt",
@@ -11610,7 +11754,6 @@
   "1cbc8b5db51b4c77": "Fusionner",
   "9f6da3c4955bdd3a": "Non commencé",
   "8e87a705b94895b2": "En cours",
-  "923f23c203c37117": "Tâches",
   "4cfac1a091aae90a": "Tout est terminé",
   "89ff0ce41685e2e8": ["Replier les tâches, ", ["done"], " sur ", ["total"], " terminées"],
   "fded5ecafb4a8e2c": ["Déplier les tâches, ", ["done"], " sur ", ["total"], " terminées"],
@@ -11819,6 +11962,8 @@
   "2eb5dc55455e0d27": "(réponse vide)",
   "afe99176d9110617": "Créer un fork depuis cette réponse",
   "11fc20f20336b19a": "Répondre à cette réponse",
+  "c9dfe145a351c5d0": "Widget de l’écran d’accueil",
+  "efcfa089ae3e2819": "Les widgets de l’écran d’accueil ne sont pas pris en charge sur cette plateforme. La prochaine version de l’app mncode pour téléphone pourra ajouter ce widget.",
   "f6958f38dc87c712": "Créer un fork depuis cette réponse",
   "72f8e14b1246d224": "Répondre à cette réponse",
   "b4d65967585aebbc": ["Aller au message : ", ["text"]],
@@ -11969,6 +12114,7 @@
   ],
   "91aadfc843c600de": "Vérifier le compte Google",
   "a2aaca7ff8310186": "Ouvrir la discussion",
+  "2188eee8f81b0f51": "Ouvrir le sous-agent",
   "3a02a2fef4bc8115": "Activité",
   "2e3883e61e916493": "image",
   "ba2e438fdf4bed98": "Appels d’outils",
@@ -12148,6 +12294,7 @@
   "877cb42d60a049ac": "Annuler le téléchargement",
   "664e063ad59d3538": "Paramètres vocaux",
   "822ad2526e8f464c": "Commencer la dictée",
+  "4fc09b0b8e318d50": ["En conflit avec ", ["baseBranch"]],
   "92e49aaf78e105ee": ["Workflow démarré : ", ["title"]],
   "fc1ade45e18cea7e": ["Phase ", ["title"]],
   "44ac2acedecb3119": "Afficher le script complet",
@@ -12242,6 +12389,7 @@
   "46f3ce2313cc1fbf": "Associer au fil",
   "3891abbe6d922b98": "Dissocier du fil",
   "7e82ef7092c343b4": "(invité)",
+  "823d3d690f50920d": "Impossible de démarrer la synchronisation avec l’audio du système. Vérifiez les autorisations d’accès à l’écran et à l’audio du système.",
   "c1a07f59c7c5db2e": "Relancez ou retirez les envois en échec avant d’enregistrer.",
   "bd992b8d589981a8": "Supervisé",
   "112aa42155af0019": "Demander avant les commandes et les modifications de fichiers.",
@@ -12362,14 +12510,14 @@
   "9b670a4e1fb62e4a": "Retirez du texte ou une pièce jointe, puis collez à nouveau.",
   "76818662686601b1": "Le texte collé est trop long pour être joint",
   "8c71758430c45dfe": "Réduisez le contenu du presse-papiers ou enregistrez un extrait plus court dans un fichier.",
-  "61f63d3502263578": ["Impossible d’ajouter ", ["name"], " à ce message"],
-  "57a1ed5a183f619f": [["reason"], " Retirez la puce ou joignez à nouveau le fichier."],
   "32d97c0c50a5adc2": "L’environnement d’origine n’est pas connecté.",
   "5e5f67876cc65fd5": "L’environnement d’origine n’est pas joignable pour le moment.",
   "d74c7426ed29a425": "La pièce jointe d’origine n’est plus disponible.",
   "da42facd035a4101": "Le téléchargement depuis la source a échoué.",
   "0eb20c05c6f7254f": "La limite de pièces jointes est atteinte.",
   "ee0fa654072fd5eb": "Le brouillon a refusé cette pièce jointe (doublon ou limite de pièces jointes atteinte).",
+  "61f63d3502263578": ["Impossible d’ajouter ", ["name"], " à ce message"],
+  "57a1ed5a183f619f": [["reason"], " Retirez la puce ou joignez à nouveau le fichier."],
   "9b9e4718603d7ee4": "Changer le modèle de réponse de ce fil",
   "7622fc5f36567f48": "Poser une question annexe dans une nouvelle discussion annexe",
   "fc03ea4f0b8998b7": "Identique à /side",
@@ -13100,8 +13248,8 @@
   "6c987c36a20ce867": "Veuillez réessayer.",
   "e274c08be3f8a92b": "Impossible de charger l’audio.",
   "54e576947cb7f528": "Impossible de charger la vidéo.",
-  "516b62bc2668a2d5": "Pièce jointe",
   "2d65ecab1d4b2e9e": "Aperçu audio",
+  "516b62bc2668a2d5": "Pièce jointe",
   "2986641f41a54a69": "Désactiver le retour à la ligne",
   "cd5b9b44450869c0": "Activer le retour à la ligne",
   "ee361b7450085f83": "Copier l’aperçu",
@@ -13141,9 +13289,9 @@
   "2b332e4dfe7a1c02": "Impossible de charger la visionneuse de fichiers. Fermez-la et réessayez.",
   "083d5ea0ddfdc86c": "Impossible de lire ce fichier.",
   "c04fb5fe630921bd": "Seuls le texte UTF-8 et les images peuvent être ouverts dans une archive.",
+  "ab55ccd558b789f0": "Contenu de l’archive",
   "2bee8f4618e777e8": "Retour à l’archive",
   "f22992613247c387": "Dossier parent",
-  "ab55ccd558b789f0": "Contenu de l’archive",
   "1f1e6490165e046e": "Table",
   "34c43b7f8aa5b66c": "Lignes précédentes",
   "3d3c54f5aafdcebf": "0 ligne",
@@ -16252,7 +16400,6 @@
   "570cc7f3230efa0a": "Plus grandes affichées",
   "6e494a3d9c29d14a": "Plus petites affichées",
   "331f996f662b518c": "En attente de revue",
-  "4fc09b0b8e318d50": ["En conflit avec ", ["baseBranch"]],
   "d967b0104ee266d8": "A des conflits",
   "00fa39796ba143d1": "En cours",
   "9ebfbb25fac124f7": "En attente d’action",
@@ -16388,6 +16535,23 @@
     ]
   ],
   "095a31bac63ac346": "Impossible de mettre à jour la pull request du fil",
+  "9ac86d9a92dfda2c": "actuel",
+  "bbfee7d6375fc94b": [["position"], " sur ", ["count"]],
+  "f52752fa2ecef485": "Actuel",
+  "9440a93941cd8f94": "Configuration",
+  "9d97a7f9e1151ede": "Objectif",
+  "a64bf8a49e0b84ca": "En cours",
+  "9842880493c5d4b3": "En attente",
+  "4e36ecfa529e06a6": "Approbation",
+  "853f8ef3cf7eddc8": "Réponse",
+  "2b33fbdee40824e8": "Attend ton action",
+  "6a2627f2d443b9d1": "Demande",
+  "4e2cda7e59c8b279": "Limité",
+  "f2c2d92538d121a6": "Échec",
+  "615d2fdc0a93bb24": "Réveillé",
+  "3289313a9cc92802": "Terminé",
+  "1def7da6605df6de": "Fils récents",
+  "8e36744e6d4d7f62": "Relâchez pour ouvrir",
   "8ea93270a64cab1d": "Rechercher dans le contenu du projet…",
   "3a69e037cacc240b": ["Rechercher dans le contenu des fichiers de ", ["project"]],
   "add8167a1410648f": "Respecter la casse",
@@ -16593,7 +16757,6 @@
   "bdd4f321d5e8a584": "La mise à jour des paramètres a échoué.",
   "6b2748dff14da0f2": "Instance du fournisseur ajoutée",
   "2d287723ff1c491a": ["L’instance ", ["provider"], " '", ["instanceId"], "' a été ajoutée."],
-  "c269e209043238c5": "Afficher plus",
   "f26ff5861e819ae9": "Plus de fournisseurs",
   "b52d5696e3dd83ca": "Saisir manuellement",
   "c3f9fa259cdecbbd": ["Exécuter un exécutable ACP installé sur ", ["environment"], "."],
@@ -16800,6 +16963,7 @@
   "b39959839820cb3f": "Composer les formules LaTeX, comme $x^2$ ou \\[x^2\\], dans les messages et les aperçus Markdown. La zone de saisie garde la source TeX modifiable.",
   "fbf55f7b88a7ed01": "Réinitialiser le rendu des mathématiques à la valeur par défaut",
   "742e09370bcf1022": "Afficher les formules",
+  "73b77a70fe8f8de2": "Quand la minicarte est visible, elle suit automatiquement tous les sons de cet appareil, y compris les appels et les alertes. L’accès à l’écran est requis au démarrage. La vidéo s’arrête immédiatement. Le son reste sur cet appareil et n’est jamais enregistré.",
   "d63c0bde4186681f": "Définissez la vitesse d’ouverture et de fermeture des panneaux.",
   "a7bf434e6b31c8fd": "Durée d’animation des panneaux",
   "2d88cd7fbd517a40": "Réinitialiser les animations des panneaux à la valeur par défaut",
@@ -17614,7 +17778,7 @@
   "37a1609bb4b7ed69": "Pending MCP Approvals",
   "1c1d4ef38935f760": "Optional review note",
   "df9786e099289143": "MCP Audit Trail",
-  "d6d25b776792e5f8": "Filter by tool name (e.g. t3_worktree_delete)",
+  "e4c4c2614c34f06d": "Filter by tool name (e.g. mn_worktree_delete)",
   "7eaf9750e1e1aacb": "Filter audit by tool name",
   "138788302b2dbbc7": "Filter by thread ID",
   "09c487011519cd33": "Filter audit by thread ID",
@@ -18703,6 +18867,8 @@
   "2f33fd4ba878579a": "File d’attente : envoyer le premier message en attente",
   "f86dc7ceaa1160a9": "File d’attente : modifier le dernier message en attente",
   "10f133661b6c6ca9": "Copier le lien : Panneau droit ou fil",
+  "a18ad75272919742": "Fils récents : suivant",
+  "ce5ca2a15e248983": "Fils récents : précédent",
   "7becdc6f3255bcdb": "Barre latérale : afficher/masquer",
   "3e309a28d0e2e7ab": "Sidebar: Toggle Bot Mode",
   "1f7a97cb2d7aeefd": "Navigation : précédent",
@@ -18755,6 +18921,7 @@
   "7e162f5e585f704e": "Fil : arrêter",
   "fc6b079f314157b8": "Fil : précédent",
   "1c49865d3474a6fc": "Fil : suivant",
+  "30d79ff11cedf981": "Fil : Basculer entre lu et non lu",
   "f3d8f81de0f3f663": "Fil : clore",
   "81af34b9e2bb4ed7": "Fil : épingler",
   "33f48a29f21532b7": "Fil : détacher dans une fenêtre",
@@ -18832,6 +18999,8 @@
   "305873990baf4738": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils reportés et clos restent sous les dossiers.",
   "163de303cac06994": "Dans la barre latérale, choisissez « Ajouter à un groupe… » ou « Déplacer vers un groupe… » (sous « Organiser » si présent). Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
   "2f50aa20dc2b1bf0": "Groupes de fils",
+  "ce10c93218c1a0df": "Teinte un groupe de fils et ses fils avec la couleur de l'icône du groupe.",
+  "76d55f86413808ad": "Fond à la couleur du groupe",
   "d15c3375b72fa1de": "Afficher les fils des dossiers sur deux lignes : le titre, puis les éléments que vous placez sur la carte de fil de la barre latérale dans Apparence.",
   "6601877529f4e924": "Lignes de dossier sur deux lignes",
   "4d8fc9313e363b2d": "Ouvrez un fil dans sa propre fenêtre, depuis le menu de son titre ou par un clic droit.",
@@ -19264,22 +19433,24 @@
   "d32ef9a8b21669ae": "Impossible d’ouvrir le sélecteur d’images",
   "e79dec7f0ce21466": ["Ouvrir dans ", ["fileManager"]],
   "b4325276a4aec612": "Rechercher des fichiers image…",
-  "9818db0d6372ba41": "Type d’icône",
-  "f81f2c8c3965f135": "Couleur de l’icône",
   "da3bebd127e59f24": "Rechercher des icônes Lucide",
   "63863985398eafbb": "Rechercher dans toutes les icônes Lucide",
   "226f216d4807b637": "Emoji personnalisé",
   "38961df1c9b91935": "Collez un emoji",
-  "19fd1473d84aba97": "Choisir l’icône du projet",
-  "c2bc67f3ce7ee110": "Choisissez une icône, un emoji ou un monogramme.",
+  "9818db0d6372ba41": "Type d’icône",
+  "f81f2c8c3965f135": "Couleur de l’icône",
+  "99787fcc8906b220": "Emoji",
+  "9f218771174cc38d": "Monogramme",
+  "91547f3c1c36c209": "Aucune icône trouvée.",
+  "fc10b8da35c8560e": "Ou collez n’importe quel emoji",
   "9aea02b654162049": "Icônes",
   "78f6d1e1dbb5b986": "Emoji",
   "094ddd39c2536c8d": "Monogramme",
   "b0cbc9acb4698e63": "Couleur",
-  "91547f3c1c36c209": "Aucune icône trouvée.",
   "236f83dec2ef4eba": "Lettres",
   "cd2acbace965052d": "Une ou deux lettres ou chiffres.",
-  "fc10b8da35c8560e": "Ou collez n’importe quel emoji",
+  "19fd1473d84aba97": "Choisir l’icône du projet",
+  "c2bc67f3ce7ee110": "Choisissez une icône, un emoji ou un monogramme.",
   "4051af9bdf152942": "Enregistrer l’icône",
   "b752d257b98e76e8": "Dépôt Git",
   "bf3283f05a785a2d": "Dossier",
@@ -19573,6 +19744,7 @@
   "a75d7b59cdac8aa8": "Aucun modèle signalé pour ce fournisseur pour l’instant.",
   "3771eea5f0948aef": "Tous",
   "b6fe0eff47b6e3ff": "Masqué dans le sélecteur",
+  "54d2358efdae8e57": "ID du modèle",
   "97b6b88a5ee56086": "Ajouter",
   "8108b43f25cfe8f1": "Les modèles personnalisés sont toujours affichés dans le sélecteur",
   "aabe73827bb155fc": "Affiché dans le sélecteur",
@@ -19693,6 +19865,8 @@
   "9445febcf106dd58": "Cette instance de fournisseur n’est plus disponible sur cet appareil.",
   "414fa5c5df73621c": "Aucun fournisseur configuré.",
   "caba0d2991f8a230": "Avancé",
+  "f1dda22dd1fee9bf": "Installer les CLI des fournisseurs plus récentes lorsqu'aucun agent ne travaille. Nécessite la vérification des mises à jour des fournisseurs ; les CLI épinglées ou installées manuellement ne sont pas modifiées.",
+  "43ce31475247915b": "Mettre à jour automatiquement les CLI des fournisseurs",
   "f3198ade4e95d5ae": "Cet intervalle se configure ici, puis la règle commune d’activité en arrière-plan décide si les sondes du fournisseur peuvent s’exécuter quand le minuteur se déclenche. Les intervalles personnalisés apparaissent comme Avancé dans les paramètres de maintenance.",
   "77332cc497e36943": "Actualise en arrière-plan le statut, les versions et les modèles des fournisseurs. Réglez sur 0 pour désactiver.",
   "8bd77566bf8f48bb": "Réinitialiser l’intervalle de vérification de l’état des fournisseurs à la valeur par défaut",
@@ -20576,10 +20750,6 @@
   "511d3d1a89a5f7de": "Local models only",
   "79e14db96e46526d": "Any provider",
   "e28b8a977fb2f9ab": "Don't fall back",
-  "2fcaef7c15ea7ab2": "Impossible de confirmer la mise à jour",
-  "a03f1edc7c67a30c": "La confirmation de la mise à jour a échoué.",
-  "d37284be709c98cf": "Impossible d’installer la mise à jour",
-  "922783a6b2755f58": "L’installation a échoué.",
   "3ef224a6d1edb064": "Impossible de rechercher des mises à jour",
   "3bd99f4244a51051": "La recherche de mises à jour a échoué.",
   "a2574f8f3909bcee": "Télécharger",
@@ -21076,7 +21246,6 @@
   "0f7bd4a3bc5eb8e5": "Le statut d'un fil, comme En cours ou Terminé, s'affiche à la place de son heure. Si l'heure est masquée, le statut reste à la fin de la ligne du haut.",
   "53943fffe1a49f5a": "Déposez un élément ici pour le masquer.",
   "a6fdb122dbfc803d": "espace",
-  "fa7abddc6635a0c7": "Aperçu",
   "25432b92f63341de": "Aléatoire",
   "819b8358f449c6c2": "Hauteur des lignes",
   "c29d5f2a4c4e6870": "Ajouter un hôte Simlock",
@@ -21169,6 +21338,7 @@
   "922ad738dc8c3f75": "Capturez une fenêtre et joignez-la à votre brouillon actuel.",
   "a700aee698431fae": "Ce bureau ne fournit qu’une capture d’écran.",
   "073ad21690501dcf": "Mettez à jour l’app de bureau pour utiliser les captures.",
+  "ad42a5a54e037bcd": "Impossible de vérifier la configuration de capture",
   "a66251fe1217fca8": "Désactivé",
   "bd86ca9c6da8c359": "Whoosh (par défaut)",
   "c8708b67ca7185a9": "Clic",
@@ -22104,8 +22274,8 @@
   "c1b811c0d252c23e": "Les plus récents",
   "905bbf0eeebb73fd": "Les plus pertinents",
   "9762cbaa0b29aea6": "La recherche Open VSX a échoué.",
-  "693e7e95fa5c8b8a": "Impossible de lire les thèmes installés.",
   "0dd4b1666157a2cd": "Impossible d’ajouter ce thème.",
+  "693e7e95fa5c8b8a": "Impossible de lire les thèmes installés.",
   "aefee9de33b20e49": "Rechercher des thèmes Open VSX",
   "f9a96943b2430d2b": "Rechercher des thèmes...",
   "ac8133513996336f": "Trier les thèmes",
@@ -22239,6 +22409,7 @@
   "969c6dfdfacd5f51": "Requiert votre attention",
   "7acaee18e3a7470e": ["Connexion requise pour ", ["provider"]],
   "30a9a76e5bc07697": ["Échec du démarrage dans ", ["provider"]],
+  "87fb3f6be3f8e816": ["Révoquer l’autorisation de ", ["tool"]],
   "50c4ca8304c74866": ["Impossible de retirer ", ["server"]],
   "e63d54d19bfab6c5": [["server"], " retiré"],
   "55c84e5619d309ae": ["Retirer ", ["server"], " de mncode"],
@@ -22901,6 +23072,7 @@
   ],
   "6809d46f90948c8f": "Vérification des versions…",
   "9009d3dd5fa62bb6": ["Impossible de passer à ", ["label"]],
+  "d37284be709c98cf": "Impossible d’installer la mise à jour",
   "c92ee2b4eb62994b": ["Cette app n’a rien téléchargé, ni ", ["version"], " ni plus récent."],
   "f33eefd0ed491c5f": [
     "Cette app a téléchargé ",
@@ -23362,6 +23534,7 @@
   "b5c67211f1634ede": "personnaliser disposition barre latérale fil ligne carte branche worktree environnement machine projet pull request tickets terminaux agents masquer déplacer",
   "a9c3ac6e1ee4a822": "effort de raisonnement réflexion barres graphique mot libellé niveau zone de saisie",
   "d588ba32a73e7116": "latex tex katex équations formules markdown",
+  "4e3942af3dfcf2dc": "Synchroniser la minicarte avec le son du système",
   "083607c9731cf2e5": "dev nightly dernière canal illustration pastille libellé masquer aucun",
   "d63f5cf5fed19b5b": "typographie famille taille système sans",
   "12133f2f0cd67b83": "typographie famille taille zone de saisie saisie",
@@ -23380,6 +23553,7 @@
   "cac7d70a0cd22347": "masquer regrouper en cours surveillance fils boîte de réception barre latérale étagère",
   "743dda5e37bdd614": "bêta dossiers arborescence de projets barre latérale classique",
   "5e44213d3518a6cd": "bêta groupe fils liés barre latérale machines ajouter à un groupe déplacer vers un groupe organiser par sujet projets forks sous-agents",
+  "0fe6e693462795bc": "beta groupe fils teinte couleur fond surlignage barre latérale tint colour background",
   "43eeee8c6cc810b8": "bêta barre latérale classique lignes de dossier multiligne branche détails pull request",
   "0419a86dcbff1088": "beta popout détacher flottante indépendante fil fenêtre",
   "e49e4b1059a2797c": "défilement position ancre sauter bas fin dernier message réponse début lire",
@@ -23609,7 +23783,9 @@
   ],
   "d0e044944aaf0bfb": "Ce modèle n’est pas disponible dans un environnement sélectionné. Sélectionnez cet environnement pour choisir son modèle séparément.",
   "b5550427288c7e1b": "Cette connexion n’est pas autorisée à modifier ces paramètres.",
+  "80d6f348b2263cd0": "Paramètre enregistré sur certains environnements",
   "1c87438d92076772": ["Impossible d’enregistrer sur ", ["label"], " : ", ["message"]],
+  "e75521c17d51ef09": ["Enregistré sur ", ["environments"], "."],
   "ec5403735cffbcd4": "Impossible de démarrer l’enregistrement du raccourci.",
   "d5b3aa8dfac0544b": "Ajoutez une lettre, un chiffre ou une touche de fonction à votre raccourci.",
   "ca73498157ef75e0": ["Enregistrer le raccourci de capture, actuellement ", ["shortcut"]],
@@ -23694,29 +23870,8 @@
   "a39800db88f2d5c6": ["Paramètres du projet ", ["project"]],
   "e2d530b6975f1016": "Ignorer l’avis de mise à jour du fournisseur",
   "3cef7762c22f5fb1": "Ignorer jusqu’au prochain changement de statut du fournisseur",
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " fil avec une pull request"],
-        "other": [["shown"], " fils avec une pull request"]
-      }
-    ]
-  ],
+  "5ca008b1629ffacb": ["Pull requests : ", ["count"]],
   "0d3c18666db35887": ["Actions du groupe ", ["name"]],
-  "9440a93941cd8f94": "Configuration",
-  "9d97a7f9e1151ede": "Objectif",
-  "a64bf8a49e0b84ca": "En cours",
-  "9842880493c5d4b3": "En attente",
-  "4e36ecfa529e06a6": "Approbation",
-  "853f8ef3cf7eddc8": "Réponse",
-  "2b33fbdee40824e8": "Attend ton action",
-  "6a2627f2d443b9d1": "Demande",
-  "4e2cda7e59c8b279": "Limité",
-  "f2c2d92538d121a6": "Échec",
-  "615d2fdc0a93bb24": "Réveillé",
-  "3289313a9cc92802": "Terminé",
   "fff4e0dabbb7668d": "Nouveau fil dans le groupe",
   "e63f39d2dec63ede": "Désépingler le groupe",
   "9f574222c0dc9b59": "Épingler le groupe",
@@ -23724,7 +23879,7 @@
   "dd34a9899eea60c4": "Clore le groupe",
   "1a6b9a352e22522d": "Réactiver le groupe",
   "4f6d4b853f5e7adc": "Mettre le groupe en veille",
-  "9061c9db0c7c9863": "Renommer le groupe",
+  "69d1141bccec3edb": "Modifier le groupe",
   "67f766e89d72d0c8": "Dissocier les fils",
   "689aaab6a2ebc383": ["Nouveau fil (", ["shortcut"], ")"],
   "ec7b0cdfbad3781b": "Recherches récentes",
@@ -23848,6 +24003,9 @@
   "013b586a2034d312": "Redémarrer pour mettre à jour",
   "bf51e139bf7b5f36": "Impossible de télécharger la mise à jour",
   "f2b9f0ec0a0cdd88": "Impossible de lancer le téléchargement de la mise à jour",
+  "922783a6b2755f58": "L’installation a échoué.",
+  "2fcaef7c15ea7ab2": "Impossible de confirmer la mise à jour",
+  "a03f1edc7c67a30c": "La confirmation de la mise à jour a échoué.",
   "090e7070ddac5217": "Recherche de mises à jour…",
   "8c7ca771b5379228": "Impossible de tout mettre à jour",
   "36a589ce57deb131": [
@@ -24528,7 +24686,6 @@
   "74860643820a198d": "Certains prix d’environnement ne sont pas disponibles.",
   "15ff0de995d2f414": "Aucun prix ni correspondance personnalisés. Ajoutez une ligne pour en définir un.",
   "abad34cbe8236a3d": "ID du nouveau modèle",
-  "54d2358efdae8e57": "ID du modèle",
   "edbb6302eec8dfd6": ["Faire correspondre ", ["model"], " à un modèle"],
   "c36548f319d7bfff": "nouveau modèle",
   "734122215c56149a": ["Prix ", ["field"], " pour ", ["model"]],
@@ -24568,7 +24725,6 @@
   "5012753505e77a68": "Entrée",
   "28b61d66af6934a2": "Lecture du cache",
   "8a51da6d48b38844": "Écriture du cache",
-  "0d0ebe731397aaf5": "Sortie",
   "df402692553d8fd4": "Autre sortie",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Rapide",

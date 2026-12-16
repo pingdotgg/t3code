@@ -26,7 +26,7 @@ import { OPENCODE_PROVIDER } from "../adapter.ts";
 import * as OpenCode2AccessRouter from "./OpenCode2AccessRouter.ts";
 
 type Access = OpenCode2AccessRouter.Access;
-type Event = ProviderAdapter.ProviderAdapterV2Event;
+type Event = ProviderAdapter.ProviderAdapterEvent;
 
 const at = DateTime.makeUnsafe("2026-11-28T00:00:00.000Z");
 const instanceId = ProviderInstanceId.make("opencode");
@@ -113,12 +113,12 @@ const open = Effect.fnUntraced(function* (mode: RuntimeMode) {
   const log: Array<string> = [];
   const opened: Array<{
     readonly access: Access;
-    readonly input: ProviderAdapter.ProviderAdapterV2OpenSessionInput;
+    readonly input: ProviderAdapter.ProviderAdapterOpenSessionInput;
   }> = [];
   const servers = new Map<
     Access,
     {
-      readonly events: Queue.Queue<Event, ProviderAdapter.ProviderAdapterV2Error | Cause.Done>;
+      readonly events: Queue.Queue<Event, ProviderAdapter.ProviderAdapterError | Cause.Done>;
       readonly busy: Set<string>;
     }
   >();
@@ -134,7 +134,7 @@ const open = Effect.fnUntraced(function* (mode: RuntimeMode) {
         opened.push({ access, input });
         const events = yield* Queue.unbounded<
           Event,
-          ProviderAdapter.ProviderAdapterV2Error | Cause.Done
+          ProviderAdapter.ProviderAdapterError | Cause.Done
         >();
         const busy = new Set<string>();
         servers.set(access, { events, busy });

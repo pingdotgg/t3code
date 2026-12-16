@@ -66,7 +66,7 @@ it("advertises only string enum values, which Gemini requires", () => {
       else collect(value);
     }
   };
-  collect(advertisedJsonSchema(ThemeToolkit.tools.t3_theme_set));
+  collect(advertisedJsonSchema(ThemeToolkit.tools.mn_theme_set));
 
   expect(enumValues.filter((value) => typeof value !== "string")).toEqual([]);
 });
@@ -103,8 +103,8 @@ it("advertises target.options and modelSelection.options as an object map, not a
   expect(delegate).not.toHaveProperty("anyOf");
 
   for (const tool of [
-    ProjectToolkit.tools.t3_thread_launch,
-    ThreadToolkit.tools.t3_thread_configure,
+    ProjectToolkit.tools.mn_thread_launch,
+    ThreadToolkit.tools.mn_thread_configure,
   ]) {
     const options = advertisedOptions(tool, ["modelSelection", "options"]);
     expect(options, tool.name).toMatchObject({ type: "object" });
@@ -115,10 +115,10 @@ it("advertises target.options and modelSelection.options as an object map, not a
 
 it("advertises instanceId as a required string wherever an agent picks a model", () => {
   for (const [tool, key] of [
-    [ProjectToolkit.tools.t3_thread_launch, "modelSelection"],
-    [ThreadToolkit.tools.t3_thread_configure, "modelSelection"],
-    [ProjectToolkit.tools.t3_project_create, "defaultModelSelection"],
-    [ProjectToolkit.tools.t3_project_update, "defaultModelSelection"],
+    [ProjectToolkit.tools.mn_thread_launch, "modelSelection"],
+    [ThreadToolkit.tools.mn_thread_configure, "modelSelection"],
+    [ProjectToolkit.tools.mn_project_create, "defaultModelSelection"],
+    [ProjectToolkit.tools.mn_project_update, "defaultModelSelection"],
   ] as const) {
     const selection = advertisedOptions(tool, [key]);
     expect(selection, tool.name).toMatchObject({
@@ -136,8 +136,8 @@ it("advertises instanceId as a required string wherever an agent picks a model",
   }
 });
 
-it("advertises null for t3_queue beforeRunId, which moves a queued message to the end", () => {
-  const schema = advertisedJsonSchema(ThreadToolkit.tools.t3_queue) as {
+it("advertises null for mn_queue beforeRunId, which moves a queued message to the end", () => {
+  const schema = advertisedJsonSchema(ThreadToolkit.tools.mn_queue) as {
     properties: Record<string, unknown>;
   };
   expect(schema.properties.beforeRunId).toEqual({

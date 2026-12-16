@@ -48,32 +48,32 @@ it("puts T3's tools in Codex's namespaces, flattens them as the gateway does, an
   const tools = codexLocalTools(
     [
       { type: "function", name: "exec_command" },
-      { type: "namespace", name: "mcp__t3_code", tools: [] },
-      { type: "namespace", name: "mcp__t3_code_direct", tools: [] },
+      { type: "namespace", name: "mcp__mn_code", tools: [] },
+      { type: "namespace", name: "mcp__mn_code_direct", tools: [] },
     ],
     [
       { name: "task_status", description: "Status.", input_schema: { type: "object" } },
-      { name: "t3_thread_wait", description: "Wait.", input_schema: { type: "object" } },
+      { name: "mn_thread_wait", description: "Wait.", input_schema: { type: "object" } },
       { name: "delegate_task", description: "Delegate.", input_schema: { type: "object" } },
     ],
   );
   const { body, names } = gatewayRequest({
     tools,
-    input: [codexLocalCall("c0", "mcp__t3_code__task_status", { taskId: "t" })],
+    input: [codexLocalCall("c0", "mcp__mn_code__task_status", { taskId: "t" })],
   });
   assert.deepStrictEqual(
     (body.tools as ReadonlyArray<{ readonly name: string }>).map((tool) => tool.name),
     [
       "exec_command",
-      "mcp__t3_code__delegate_task",
-      "mcp__t3_code__task_status",
-      "mcp__t3_code_direct__t3_thread_wait",
+      "mcp__mn_code__delegate_task",
+      "mcp__mn_code__task_status",
+      "mcp__mn_code_direct__mn_thread_wait",
     ],
   );
   assert.deepStrictEqual((body.input as ReadonlyArray<unknown>)[0], {
     type: "function_call",
     call_id: "c0",
-    name: "mcp__t3_code__task_status",
+    name: "mcp__mn_code__task_status",
     arguments: '{"taskId":"t"}',
   });
   const restored = gatewayResponse(
@@ -83,7 +83,7 @@ it("puts T3's tools in Codex's namespaces, flattens them as the gateway does, an
         {
           type: "function_call",
           call_id: "c1",
-          name: "mcp__t3_code_direct__t3_thread_wait",
+          name: "mcp__mn_code_direct__mn_thread_wait",
           arguments: "{}",
         },
         { type: "function_call", call_id: "c2", name: "delegate_task", arguments: "{}" },
@@ -93,12 +93,12 @@ it("puts T3's tools in Codex's namespaces, flattens them as the gateway does, an
   // A bare T3 name is not one Codex declared, so Codex answers it as an unsupported call.
   assert.deepStrictEqual(
     restored.output.map((item) => codexLocalCallName(item)),
-    ["mcp__t3_code__t3_thread_wait", "delegate_task"],
+    ["mcp__mn_code__mn_thread_wait", "delegate_task"],
   );
-  assert.strictEqual(restored.output[0]?.namespace, "mcp__t3_code_direct");
+  assert.strictEqual(restored.output[0]?.namespace, "mcp__mn_code_direct");
 });
 
-const SERVER = "t3-code-x";
+const SERVER = "mncode-x";
 const SEARCH: ReadonlyArray<OpenCodeSearchItem> = [
   {
     path: `tools["${SERVER}"].delegate_task`,

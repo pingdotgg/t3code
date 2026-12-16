@@ -24,6 +24,7 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as ControlPlaneHandlers from "./handlers.ts";
 import { ControlPlaneToolkit } from "./tools.ts";
 
@@ -60,11 +61,10 @@ const makeScope = (overrides?: {
   },
 });
 
-const verifiedThreadShell = {
-  id: ThreadId.make("thread-1"),
-  runtimeMode: "full-access",
-  deletedAt: null,
-} as unknown as OrchestrationV2ThreadShell;
+const verifiedThreadShell: OrchestrationV2ThreadShell = {
+  ...McpToolAccessTestkit.liveThreadShell(ThreadId.make("thread-1")),
+  providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+};
 
 const makeLayer = (mcpPolicy: McpPolicyConfig, options?: { readonly verifiedThread?: boolean }) => {
   const shell = options?.verifiedThread === false ? null : verifiedThreadShell;
@@ -87,18 +87,18 @@ const makeLayer = (mcpPolicy: McpPolicyConfig, options?: { readonly verifiedThre
 };
 
 describe("ControlPlaneToolkit + withMcpGovernance", () => {
-  it.effect("enforces dry-run audit logging and serves t3_agent_profiles", () =>
+  it.effect("enforces dry-run audit logging and serves mn_agent_profiles", () =>
     Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
       const audit = yield* McpAuditStore.McpAuditStore;
       const result = yield* server
-        .callTool({ name: "t3_agent_profiles", arguments: {} })
+        .callTool({ name: "mn_agent_profiles", arguments: {} })
         .pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, makeScope()),
           Effect.provideService(McpSchema.McpServerClient, mcpClient),
         );
       expect(result.isError).not.toBe(true);
-      const records = yield* audit.queryAudit({ toolName: "t3_agent_profiles" });
+      const records = yield* audit.queryAudit({ toolName: "mn_agent_profiles" });
       expect(records).toHaveLength(1);
       expect(records[0]?.outcome).toBe("dry_run_allowed");
     }).pipe(
@@ -117,7 +117,7 @@ describe("ControlPlaneToolkit + withMcpGovernance", () => {
       const approvals = yield* McpApprovalService.McpApprovalService;
 
       const denied = yield* server
-        .callTool({ name: "t3_agent_profiles", arguments: {} })
+        .callTool({ name: "mn_agent_profiles", arguments: {} })
         .pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, makeScope()),
           Effect.provideService(McpSchema.McpServerClient, mcpClient),
@@ -125,7 +125,7 @@ describe("ControlPlaneToolkit + withMcpGovernance", () => {
       expect(denied.isError).toBe(true);
 
       const asked = yield* server
-        .callTool({ name: "t3_attention_list", arguments: {} })
+        .callTool({ name: "mn_attention_list", arguments: {} })
         .pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, makeScope()),
           Effect.provideService(McpSchema.McpServerClient, mcpClient),
@@ -133,7 +133,7 @@ describe("ControlPlaneToolkit + withMcpGovernance", () => {
       expect(asked.isError).toBe(true);
       const pending = yield* approvals.listPendingApprovals();
       expect(pending).toHaveLength(1);
-      expect(pending[0]?.toolName).toBe("t3_attention_list");
+      expect(pending[0]?.toolName).toBe("mn_attention_list");
     }).pipe(
       Effect.provide(
         makeLayer({
@@ -142,10 +142,10 @@ describe("ControlPlaneToolkit + withMcpGovernance", () => {
             {
               id: "r-deny",
               effect: "deny",
-              toolPattern: "t3_agent_profiles",
+              toolPattern: "mn_agent_profiles",
               reason: "Policy test",
             },
-            { id: "r-ask", effect: "ask", toolPattern: "t3_attention_list" },
+            { id: "r-ask", effect: "ask", toolPattern: "mn_attention_list" },
           ],
         }),
       ),
@@ -158,7 +158,7 @@ describe("ControlPlaneToolkit + withMcpGovernance", () => {
       Effect.gen(function* () {
         const server = yield* McpServer.McpServer;
         const refused = yield* server
-          .callTool({ name: "t3_attention_list", arguments: {} })
+          .callTool({ name: "mn_attention_list", arguments: {} })
           .pipe(
             Effect.provideService(
               McpInvocationContext.McpInvocationContext,
@@ -178,13 +178,18 @@ describe("ControlPlaneToolkit + withMcpGovernance", () => {
   );
 
   it.effect(
-    "security negative controls: MCP omits t3_stretch_continue, blocks shared memory_note, and forbids retracting owner entries",
+    "security negative controls: MCP omits mn_stretch_continue, blocks shared memory_note, and forbids retracting owner entries",
     () =>
       Effect.gen(function* () {
         const server = yield* McpServer.McpServer;
         const memory = yield* AgentMemoryService.AgentMemoryService;
 
-        expect(server.tools.some(({ tool }) => tool.name === "t3_stretch_continue")).toBe(false);
+        expect(
+          server.tools.some(
+            ({ tool }) =>
+              tool.name === "mn_stretch_continue" || tool.name === "t3_stretch_continue",
+          ),
+        ).toBe(false);
 
         const sharedAttempt = yield* server
           .callTool({
@@ -223,6 +228,56 @@ describe("ControlPlaneToolkit + withMcpGovernance", () => {
             Effect.provideService(McpSchema.McpServerClient, mcpClient),
           );
         expect(retractOwner.isError).toBe(true);
+
+        yield* memory.retractEntry(ownerEntry.entryId);
+        const restoreOwner = yield* server
+          .callTool({
+            name: "memory_restore",
+            arguments: { entryId: ownerEntry.entryId },
+          })
+          .pipe(
+            Effect.provideService(
+              McpInvocationContext.McpInvocationContext,
+              makeScope({ agentProfileId: AgentProfileId.make("explorer") }),
+            ),
+            Effect.provideService(McpSchema.McpServerClient, mcpClient),
+          );
+        expect(restoreOwner.isError).toBe(true);
+        expect(JSON.stringify(restoreOwner.content)).toContain("invalid_request");
+
+        const untrustedEntry = yield* memory.writeEntry({
+          title: "Transient test note",
+          body: "Can be retracted and restored by agent",
+          kind: "fact",
+          trust: "untrusted",
+          agentProfileId: AgentProfileId.make("explorer"),
+          sourceThreadId: ThreadId.make("thread-1"),
+        });
+        yield* server
+          .callTool({
+            name: "memory_retract",
+            arguments: { entryId: untrustedEntry.entryId },
+          })
+          .pipe(
+            Effect.provideService(
+              McpInvocationContext.McpInvocationContext,
+              makeScope({ agentProfileId: AgentProfileId.make("explorer") }),
+            ),
+            Effect.provideService(McpSchema.McpServerClient, mcpClient),
+          );
+        const restoredUntrusted = yield* server
+          .callTool({
+            name: "memory_restore",
+            arguments: { entryId: untrustedEntry.entryId },
+          })
+          .pipe(
+            Effect.provideService(
+              McpInvocationContext.McpInvocationContext,
+              makeScope({ agentProfileId: AgentProfileId.make("explorer") }),
+            ),
+            Effect.provideService(McpSchema.McpServerClient, mcpClient),
+          );
+        expect(restoredUntrusted.isError, JSON.stringify(restoredUntrusted.content)).not.toBe(true);
       }).pipe(
         Effect.provide(
           makeLayer({
@@ -238,14 +293,14 @@ describe("ControlPlaneToolkit + withMcpGovernance", () => {
       const server = yield* McpServer.McpServer;
       const audit = yield* McpAuditStore.McpAuditStore;
       const result = yield* server
-        .callTool({ name: "t3_agent_profiles", arguments: {} })
+        .callTool({ name: "mn_agent_profiles", arguments: {} })
         .pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, makeScope()),
           Effect.provideService(McpSchema.McpServerClient, mcpClient),
         );
       expect(result.isError).toBe(true);
 
-      const records = yield* audit.queryAudit({ toolName: "t3_agent_profiles" });
+      const records = yield* audit.queryAudit({ toolName: "mn_agent_profiles" });
       expect(records).toHaveLength(1);
       expect(records[0]?.outcome).toBe("denied");
       expect(records[0]?.matchedRuleId).toBe("provenance:unverified");
@@ -348,6 +403,24 @@ describe("ControlPlaneToolkit + withMcpGovernance", () => {
         const updateRecords = yield* audit.queryAudit({ toolName: "bot_update" });
         expect(createRecords[0]?.outcome).toBe("ask_pending");
         expect(updateRecords[0]?.outcome).toBe("ask_pending");
+
+        const listedApprovals = yield* server
+          .callTool({ name: "mn_mcp_approvals_list", arguments: { limit: 10 } })
+          .pipe(
+            Effect.provideService(
+              McpInvocationContext.McpInvocationContext,
+              makeScope({ initiator: "user" }),
+            ),
+            Effect.provideService(McpSchema.McpServerClient, mcpClient),
+          );
+        expect(listedApprovals.isError).not.toBe(true);
+        const structuredApprovals = listedApprovals.structuredContent as {
+          readonly approvals: ReadonlyArray<{ readonly toolName: string }>;
+        };
+        expect(structuredApprovals.approvals.map((item) => item.toolName).sort()).toEqual([
+          "bot_create",
+          "bot_update",
+        ]);
       }).pipe(Effect.provide(testLayer));
     },
   );

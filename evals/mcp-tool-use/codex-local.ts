@@ -14,10 +14,10 @@ const isRecord = (value: unknown): value is Json =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Codex's namespaces for T3's two MCP registrations (CodexAdapterV2). */
-const CODEX_T3_NAMESPACE = "mcp__t3_code";
-const CODEX_T3_DIRECT_NAMESPACE = "mcp__t3_code_direct";
+const CODEX_T3_NAMESPACE = "mcp__mn_code";
+const CODEX_T3_DIRECT_NAMESPACE = "mcp__mn_code_direct";
 /** The tool T3 registers only on its direct server. */
-const DIRECT_ONLY = new Set(["t3_thread_wait"]);
+const DIRECT_ONLY = new Set(["mn_thread_wait"]);
 /** How the runner names a T3 call made through either namespace. */
 export const codexLocalT3Name = (name: string) => `${CODEX_T3_NAMESPACE}__${name}`;
 
@@ -82,14 +82,20 @@ export const codexLocalTools = (
         strict: false,
         parameters: codexToolSchema(tool.input_schema),
       }));
-  return captured.map((tool) =>
-    isRecord(tool) && tool.type === "namespace"
-      ? {
-          ...tool,
-          tools: declared(tool.name === CODEX_T3_DIRECT_NAMESPACE),
-        }
-      : tool,
-  );
+  return captured.map((tool) => {
+    if (!isRecord(tool) || tool.type !== "namespace") return tool;
+    const isDirect = tool.name === CODEX_T3_DIRECT_NAMESPACE || tool.name === "mcp__t3_code_direct";
+    const name = isDirect
+      ? CODEX_T3_DIRECT_NAMESPACE
+      : tool.name === "mcp__t3_code"
+        ? CODEX_T3_NAMESPACE
+        : tool.name;
+    return {
+      ...tool,
+      name,
+      tools: declared(isDirect),
+    };
+  });
 };
 
 /** What T3's gateway sends upstream for a body Codex sent, and the names it must restore. */
