@@ -192,6 +192,37 @@ it.live("a #heading link scrolls to its heading, in a piece not drawn too, as ap
   }).pipe(Effect.provide(TestLayer)),
 );
 
+it.live(
+  "a link reaches a heading that starts with User Content, in a piece not drawn, as apps/web (#56562)",
+  () =>
+    Effect.gen(function* () {
+      const headed = [
+        "[Policy](#user-content-policy)\n\n",
+        ...Array.from(
+          { length: PARAGRAPHS },
+          (_, index) =>
+            `${index === FAR ? "## User Content Policy\n\n" : ""}Paragraph ${index} says nothing worth finding here.\n\n`,
+        ),
+      ].join("");
+      const { container } = yield* mountPreview(headed);
+      const heading = () =>
+        [...container.querySelectorAll("h2")].find(
+          (element) => element.textContent === "User Content Policy",
+        );
+      const atTop = () => {
+        const target = heading();
+        const scroller = target?.closest("[data-virtual-list-viewport]");
+        if (!target || !scroller) return false;
+        return (
+          Math.abs(target.getBoundingClientRect().top - scroller.getBoundingClientRect().top) < 4
+        );
+      };
+      expect(heading()).toBeUndefined();
+      yield* Effect.promise(() => userEvent.click(page.getByRole("link", { name: "Policy" })));
+      yield* Effect.promise(() => expectElement.poll(atTop, { timeout: 20_000 }).toBe(true));
+    }).pipe(Effect.provide(TestLayer)),
+);
+
 it.live("heading links number repeated headings across the whole file, as apps/web", () =>
   Effect.gen(function* () {
     const headed = [

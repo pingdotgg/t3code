@@ -1,6 +1,11 @@
 import { assert, it } from "@effect/vitest";
 
-import { headingIds, normalizeMarkdownFragmentId } from "./fragments.ts";
+import {
+  decodeMarkdownFragmentId,
+  headingIds,
+  legacyMarkdownFragmentId,
+  renderedMarkdownFragmentId,
+} from "./fragments.ts";
 
 it("gives headings GitHub's slugs, numbered past repeats and ids already taken, as apps/web", () => {
   assert.deepStrictEqual(
@@ -27,10 +32,23 @@ it("gives headings GitHub's slugs, numbered past repeats and ids already taken, 
 });
 
 it("reads a fragment without the sanitizer prefixes it or its target may carry", () => {
-  assert.strictEqual(normalizeMarkdownFragmentId("#hello-world"), "hello-world");
-  assert.strictEqual(normalizeMarkdownFragmentId("#user-content-hello-world"), "hello-world");
-  assert.strictEqual(normalizeMarkdownFragmentId("user-content-user-content-fn-1"), "fn-1");
-  assert.strictEqual(normalizeMarkdownFragmentId("#caf%C3%A9"), "café");
+  const normalize = (href: string) => legacyMarkdownFragmentId(decodeMarkdownFragmentId(href));
+  assert.strictEqual(normalize("#hello-world"), "hello-world");
+  assert.strictEqual(normalize("#user-content-hello-world"), "hello-world");
+  assert.strictEqual(legacyMarkdownFragmentId("user-content-user-content-fn-1"), "fn-1");
+  assert.strictEqual(normalize("#caf%C3%A9"), "café");
   // A malformed escape is kept as written.
-  assert.strictEqual(normalizeMarkdownFragmentId("#100%"), "100%");
+  assert.strictEqual(normalize("#100%"), "100%");
+});
+
+it("keeps a heading's own User Content words in its drawn id, as apps/web (#56562)", () => {
+  assert.strictEqual(
+    renderedMarkdownFragmentId("user-content-user-content-policy"),
+    "user-content-policy",
+  );
+  assert.strictEqual(
+    renderedMarkdownFragmentId("user-content-user-content-fn-1"),
+    "user-content-fn-1",
+  );
+  assert.strictEqual(renderedMarkdownFragmentId("intro"), "intro");
 });

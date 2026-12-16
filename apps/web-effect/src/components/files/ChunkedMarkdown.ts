@@ -19,10 +19,12 @@ import { Html } from "effect/ui/html";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import {
-  findFragmentIn,
+  decodeMarkdownFragmentId,
+  findRenderedFragmentIn,
   fragmentHrefOf,
   isPlainClick,
-  normalizeMarkdownFragmentId,
+  legacyMarkdownFragmentId,
+  SANITIZED_FRAGMENT_PREFIX,
 } from "../../lib/markdown/fragments.ts";
 import {
   ChatMarkdown,
@@ -63,7 +65,7 @@ interface Pieces {
    * The piece holding the fragment, drawn or not, and the id that piece draws for it: a single
    * render numbers repeated heading slugs across the whole file, but each piece numbers its own.
    */
-  readonly documentFragment: (normalizedId: string) => Destination | null;
+  readonly documentFragment: (exactId: string, fallbackId: string) => Destination | null;
 }
 
 const PiecesSchema = Schema.declare(
@@ -117,7 +119,7 @@ function piecesOf(text: string, cwd: string, windowsDrivePaths: boolean | undefi
     fragments[row] = found;
     return found;
   };
-  const documentFragment = (normalizedId: string): Destination | null => {
+  const documentFragment = (exactId: string, fallbackId: string): Destination | null => {
     const drawn = split.chunks.flatMap((chunk, index) =>
       chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS
         ? []
@@ -129,6 +131,8 @@ function piecesOf(text: string, cwd: string, windowsDrivePaths: boolean | undefi
         piece.fragments.flatMap((fragment) => (fragment.slug === null ? [fragment.id] : [])),
       ),
     );
+    // Older fragment forms count only when no heading or explicit id matches exactly.
+    let fallback: Destination | null = null;
     const nextSuffix = new Map<string, number>();
     for (const { index, fragments } of drawn) {
       for (const fragment of fragments) {
@@ -143,10 +147,13 @@ function piecesOf(text: string, cwd: string, windowsDrivePaths: boolean | undefi
           nextSuffix.set(fragment.slug, count);
           taken.add(id);
         }
-        if (id === normalizedId) return { index, id: fragment.id };
+        if (id === exactId) return { index, id: fragment.id };
+        if (fallback === null && fallbackId !== "" && legacyMarkdownFragmentId(id) === fallbackId) {
+          fallback = { index, id: fragment.id };
+        }
       }
     }
-    return null;
+    return fallback;
   };
   const pieces: Pieces = {
     split,
@@ -177,20 +184,40 @@ function savePosition(key: string, position: Position) {
   }
 }
 
-/** Where the fragment `id` is drawn, a footnote's or any other element's, such as a heading. */
-function destinationOf(pieces: Pieces, id: string): Destination | null {
+/** apps/web's chunkedMarkdownFragmentIds: the ids a `#fragment` link can name. */
+function fragmentIds(href: string, hasFootnotes: boolean) {
+  const decodedId = decodeMarkdownFragmentId(href);
+  const fallbackId = legacyMarkdownFragmentId(decodedId);
+  const isFootnoteTarget = hasFootnotes && FOOTNOTE_TARGET_ID.test(fallbackId);
+  const refMatch = hasFootnotes && !isFootnoteTarget ? FOOTNOTE_REF_ID.exec(fallbackId) : null;
+  // Footnote links and ids carry the prefix once, and sanitizing prefixes the ids again.
+  const id = isFootnoteTarget || refMatch ? SANITIZED_FRAGMENT_PREFIX + fallbackId : decodedId;
+  return { decodedId, id, fallbackId, isFootnoteTarget, refMatch };
+}
+
+/**
+ * Where the fragment is drawn, a footnote's or any other element's, such as a heading. A footnote
+ * route is claimed only when its note or reference exists; else the link may name an authored id
+ * that looks like one.
+ */
+function destinationOf(pieces: Pieces, ids: ReturnType<typeof fragmentIds>): Destination | null {
   const footnotes = pieces.split.footnotes;
-  // Without shared footnotes each piece keeps its own section.
-  if (footnotes && FOOTNOTE_TARGET_ID.test(id)) {
-    return pieces.footnotes === null ? null : { index: pieces.split.chunks.length, id };
+  if (footnotes) {
+    // Without shared footnotes each piece keeps its own section.
+    if (
+      ids.isFootnoteTarget &&
+      pieces.footnotes !== null &&
+      findFootnoteRefChunkIndex(footnotes, Number(ids.fallbackId.slice("fn-".length)), 1) !== null
+    ) {
+      return { index: pieces.split.chunks.length, id: ids.id };
+    }
+    if (ids.refMatch) {
+      const occurrence = ids.refMatch[2] ? Number(ids.refMatch[2]) : 1;
+      const index = findFootnoteRefChunkIndex(footnotes, Number(ids.refMatch[1]), occurrence);
+      if (index !== null) return { index, id: ids.id };
+    }
   }
-  const refMatch = footnotes ? FOOTNOTE_REF_ID.exec(id) : null;
-  if (footnotes && refMatch) {
-    const occurrence = refMatch[2] ? Number(refMatch[2]) : 1;
-    const index = findFootnoteRefChunkIndex(footnotes, Number(refMatch[1]), occurrence);
-    return index === null ? null : { index, id };
-  }
-  return pieces.documentFragment(id);
+  return pieces.documentFragment(ids.decodedId, ids.fallbackId);
 }
 
 const HEADING_TAG = /^h[1-6]$/i;
@@ -310,7 +337,7 @@ const MountChunkedScroller = Mount.makeStream(
         };
         const drawnTarget = ({ index, id }: Destination) => {
           const row = node.querySelector(`[data-markdown-find-row="${index}"]`);
-          return row === null ? null : findFragmentIn(row, id);
+          return row === null ? null : findRenderedFragmentIn(row, id);
         };
         const schedule = () => {
           if (frame === 0) frame = requestAnimationFrame(settle);
@@ -333,15 +360,18 @@ const MountChunkedScroller = Mount.makeStream(
         const onClick = (event: MouseEvent) => {
           const href = fragmentHrefOf(event);
           if (href === null || !isPlainClick(event)) return;
-          const id = normalizeMarkdownFragmentId(href);
-          if (!id) return;
+          const ids = fragmentIds(href, Boolean(args.pieces.split.footnotes));
+          if (!ids.id) return;
           // A target already drawn is the piece's own to scroll to, as any Markdown's link. Heading
-          // ids restart per piece, so a drawn heading may not be the one the link names.
+          // ids restart per piece, so a drawn heading may not be the one the link names. Drawn ids
+          // match the link as written, so an authored `id="fn-2"` wins over footnote routing.
           const anchor = event.target instanceof Element ? event.target : null;
           const piece = anchor?.closest(ROW_SELECTOR) ?? null;
-          const local = (piece && findFragmentIn(piece, id)) ?? findFragmentIn(node, id);
+          const local =
+            (piece && findRenderedFragmentIn(piece, ids.decodedId)) ??
+            findRenderedFragmentIn(node, ids.decodedId);
           if (local && !HEADING_TAG.test(local.tagName)) return;
-          const destination = destinationOf(args.pieces, id);
+          const destination = destinationOf(args.pieces, ids);
           if (destination === null) return;
           event.preventDefault();
           event.stopPropagation();

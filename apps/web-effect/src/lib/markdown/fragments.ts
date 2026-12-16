@@ -1,9 +1,9 @@
 // apps/web's markdownFragments: headings carry GitHub's ids, and a `#heading` link scrolls to its
 // heading without touching the URL.
 
-const SANITIZED_FRAGMENT_PREFIX = "user-content-";
+export const SANITIZED_FRAGMENT_PREFIX = "user-content-";
 
-function decodeMarkdownFragmentId(href: string): string {
+export function decodeMarkdownFragmentId(href: string): string {
   const encodedId = href.slice(1);
   try {
     return decodeURIComponent(encodedId);
@@ -12,7 +12,8 @@ function decodeMarkdownFragmentId(href: string): string {
   }
 }
 
-function normalizeSanitizedFragmentId(id: string): string {
+/** Compatibility alias for older links that include or omit a clobber prefix. */
+export function legacyMarkdownFragmentId(id: string): string {
   let normalizedId = id;
   while (normalizedId.startsWith(SANITIZED_FRAGMENT_PREFIX)) {
     normalizedId = normalizedId.slice(SANITIZED_FRAGMENT_PREFIX.length);
@@ -20,10 +21,12 @@ function normalizeSanitizedFragmentId(id: string): string {
   return normalizedId;
 }
 
-/** A `#fragment` href or an element id, without the sanitizer prefixes either may carry. */
-export function normalizeMarkdownFragmentId(hrefOrId: string): string {
-  const raw = hrefOrId.startsWith("#") ? decodeMarkdownFragmentId(hrefOrId) : hrefOrId;
-  return normalizeSanitizedFragmentId(raw);
+/**
+ * A drawn element's id as its link writes it: only the prefix sanitizing or heading ids added
+ * comes off, so a heading such as "User Content Policy" keeps its own words.
+ */
+export function renderedMarkdownFragmentId(id: string): string {
+  return id.startsWith(SANITIZED_FRAGMENT_PREFIX) ? id.slice(SANITIZED_FRAGMENT_PREFIX.length) : id;
 }
 
 // GitHub keeps Ruby's \p{Word} (UTS #18 \w), spaces and hyphens.
@@ -87,7 +90,15 @@ export function assignHeadingIds(root: ParentNode): ReadonlySet<Element> {
 /** The first element under `root` whose id names the same fragment as `normalizedId`. */
 export function findFragmentIn(root: ParentNode, normalizedId: string): HTMLElement | null {
   for (const element of root.querySelectorAll<HTMLElement>("[id]")) {
-    if (normalizeSanitizedFragmentId(element.id) === normalizedId) return element;
+    if (legacyMarkdownFragmentId(element.id) === normalizedId) return element;
+  }
+  return null;
+}
+
+/** The first element under `root` drawn with the id a link writes as `id`. */
+export function findRenderedFragmentIn(root: ParentNode, id: string): HTMLElement | null {
+  for (const element of root.querySelectorAll<HTMLElement>("[id]")) {
+    if (renderedMarkdownFragmentId(element.id) === id) return element;
   }
   return null;
 }
@@ -96,13 +107,13 @@ function findMarkdownFragmentTarget(markdownRoot: HTMLElement, href: string): HT
   const decodedId = decodeMarkdownFragmentId(href);
   // Add the sanitizer prefix without stripping prefixes that belong to the authored slug.
   const sanitizedId = `${SANITIZED_FRAGMENT_PREFIX}${decodedId}`;
-  const normalizedId = normalizeSanitizedFragmentId(decodedId);
+  const normalizedId = legacyMarkdownFragmentId(decodedId);
   const local = Array.from(markdownRoot.querySelectorAll<HTMLElement>("[id]"));
   const localTarget =
     local.find((element) => element.id === sanitizedId) ??
     local.find(
       (element) =>
-        element.id === decodedId || normalizeSanitizedFragmentId(element.id) === normalizedId,
+        element.id === decodedId || legacyMarkdownFragmentId(element.id) === normalizedId,
     );
   if (localTarget) return localTarget;
   const document = markdownRoot.ownerDocument;

@@ -100,7 +100,7 @@ import {
   assignHeadingIds,
   githubHeadingSlug,
   listenForFragmentLinks,
-  normalizeMarkdownFragmentId,
+  renderedMarkdownFragmentId,
 } from "./markdown/fragments.ts";
 import {
   insightSource,
@@ -689,7 +689,7 @@ export function markdownFragments(
   drawMath(template.content);
   const named = assignHeadingIds(template.content);
   return Array.from(template.content.querySelectorAll("[id]"), (element) => ({
-    id: normalizeMarkdownFragmentId(element.id),
+    id: renderedMarkdownFragmentId(element.id),
     slug: named.has(element) ? githubHeadingSlug(element.textContent ?? "") : null,
   }));
 }
