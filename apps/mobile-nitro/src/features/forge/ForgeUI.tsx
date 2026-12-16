@@ -152,7 +152,7 @@ export function ListMessage(props: {
         </Text>
       ) : null}
       {props.actionLabel !== undefined && props.onAction !== undefined ? (
-        <TextButton label={props.actionLabel} onPress={props.onAction} />
+        <TextButton label={props.actionLabel} onPress={props.onAction} color={theme.primaryText} />
       ) : null}
     </View>
   );
