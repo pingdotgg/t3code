@@ -52,6 +52,7 @@ function Host({ className, ...props }: ComponentProps<"div">) {
 export function composerMainSurfaceClassName(className?: string) {
   return cn(
     "group relative z-10 rounded-2xl p-px",
+    "has-[.composer-tiptap.ProseMirror:focus-visible]:outline-2 has-[.composer-tiptap.ProseMirror:focus-visible]:-outline-offset-2 has-[.composer-tiptap.ProseMirror:focus-visible]:outline-ring forced-colors:has-[.composer-tiptap.ProseMirror:focus-visible]:outline-none",
     outlineClasses,
     "after:z-20 after:hidden group-has-data-[composer-banner-surface=attached]/composer-surface:after:block",
     "group-has-data-[composer-banner-surface=attached]/composer-surface:bg-(--chat-composer-glass-surface)/(--glass-opacity) group-has-data-[composer-banner-surface=attached]/composer-surface:backdrop-blur-(--glass-blur) group-has-data-[composer-banner-surface=attached]/composer-surface:backdrop-saturate-(--glass-saturation)",
