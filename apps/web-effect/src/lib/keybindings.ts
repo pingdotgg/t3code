@@ -382,6 +382,7 @@ export const SIDEBAR_SHORTCUT_COMMANDS: ReadonlySet<string> = new Set<string>([
   "thread.next",
   "thread.settle",
   "thread.pin",
+  "thread.toggleRead",
   "thread.undo",
   "thread.copyReference",
   ...THREAD_JUMP_KEYBINDING_COMMANDS,

@@ -62,6 +62,7 @@ import {
   inferProjectTitleFromPath,
   inProjectScope,
   isSnoozedNow,
+  isUnreadThread,
   moveId,
   resolveAdjacentThread,
   resolveSettleAdvanceTarget,
@@ -1882,6 +1883,29 @@ export const pressedShortcut = (command: string) =>
         return thread.settled === true
           ? $.combine(unsettleThreads([selected]))
           : $.combine(settleThreads($.model.selection.length > 1 ? $.model.selection : [selected]));
+      }
+      // apps/web: a finished result the user hasn't seen counts as seen as of the thread's last
+      // change; otherwise it's marked unread again.
+      case "thread.toggleRead": {
+        const thread = selected === null ? undefined : threadOf(ctx.derived, selected);
+        if (
+          !thread ||
+          !canMarkUnread(thread) ||
+          thread.status === "interrupted" ||
+          thread.status === "cancelled" ||
+          $.model.readOnlyEnvironments.includes(thread.ref.environmentId)
+        ) {
+          return $.model;
+        }
+        if (!isUnreadThread(thread)) {
+          return $.emit(SidebarEvents.RequestedMarkThreadUnread({ thread: thread.ref }));
+        }
+        const completedAt = thread.latestRunCompletedAt ?? thread.updatedAt;
+        const visitedAt =
+          Date.parse(thread.updatedAt) > Date.parse(completedAt) ? thread.updatedAt : completedAt;
+        return $.run(
+          ...operationsRun([SidebarOperation.VisitThread({ thread: thread.ref, visitedAt })]),
+        );
       }
       case "thread.pin": {
         if (selected === null) return $.model;

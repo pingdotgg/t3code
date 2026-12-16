@@ -1823,7 +1823,9 @@ export const SidebarNoDeps = SidebarDef.make({
             });
             if (command !== null && THREAD_TRAVERSAL_COMMANDS.has(command)) return undefined;
             if (
-              (command === "thread.settle" || command === "thread.pin") &&
+              (command === "thread.settle" ||
+                command === "thread.pin" ||
+                command === "thread.toggleRead") &&
               openFloatingLayer() !== null
             ) {
               return undefined;

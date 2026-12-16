@@ -453,6 +453,35 @@ describe("Sidebar", () => {
     s.resolve(RunSidebarOperations, Component.noop);
   });
 
+  it("toggles the selected thread's latest result between read and unread", () => {
+    const completedAt = "2026-11-26T02:30:00.000Z";
+    const updatedAt = "2026-11-26T02:45:00.000Z";
+    const unseen = sidebarThreadOf({
+      ...thread("thread-1", "Try Effect UI", updatedAt),
+      latestRunCompletedAt: completedAt,
+      lastVisitedAt: "2026-11-26T02:00:00.000Z",
+    });
+    const s = story()
+      .props((current) => ({ ...current, threads: [unseen, second!] }))
+      .send(SidebarMessage.PressedShortcut({ command: "thread.toggleRead" }))
+      .expectExact(RunSidebarOperations);
+    assert.deepStrictEqual(s.current.pending[0]?.command.args, {
+      operations: [SidebarOperation.VisitThread({ thread: unseen.ref, visitedAt: updatedAt })],
+    });
+    s.resolve(RunSidebarOperations, Component.noop)
+      .props((current) => ({
+        ...current,
+        threads: [{ ...unseen, lastVisitedAt: updatedAt }, second!],
+      }))
+      .send(SidebarMessage.PressedShortcut({ command: "thread.toggleRead" }))
+      .emitted(SidebarEvents.RequestedMarkThreadUnread({ thread: unseen.ref }));
+    // A thread with no finished run has nothing to mark.
+    s.props((current) => ({ ...current, selectedThread: second!.ref })).send(
+      SidebarMessage.PressedShortcut({ command: "thread.toggleRead" }),
+    );
+    assert.strictEqual(s.current.pending.length, 0);
+  });
+
   it("orders projects by the sidebarProjectSortOrder setting", () => {
     const late = sidebarThreadOf({
       ...thread("thread-3", "Ship the site", "2026-11-26T01:00:00.000Z"),
