@@ -5,9 +5,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
+  type ChatAttachment,
   ChatImageAttachment,
   CommandId,
   EnvironmentId,
+  type MessageId,
   NodeId,
   OrchestratorMcpThreadReadResult,
   ProjectId,
@@ -27,6 +29,7 @@ import { pinOrderKeyBetween } from "@t3tools/shared/pinOrderKey";
 import * as DateTime from "effect/DateTime";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -760,11 +763,12 @@ it.effect("resolves reused attachment references from stored metadata", () =>
 
 const clientScope = (
   access: McpInvocationContext.McpClientCaller["access"],
+  sessionId = "session-1",
 ): McpInvocationContext.McpInvocationScope => ({
   environmentId: EnvironmentId.make("mcp-core-environment"),
-  requestNamespace: "client:session-1",
+  requestNamespace: `client:${sessionId}`,
   thread: undefined,
-  client: { sessionId: "session-1", label: "Claude Code", access },
+  client: { sessionId, label: "Claude Code", access },
   issuedAt: 0,
   capabilities: new Set(["orchestration", "worktree", "pull-requests", "issues"]),
 });
@@ -1707,6 +1711,133 @@ it.effect.each([
             Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
           ),
         ),
+        Layer.provide(NodeCrypto.layer),
+      ),
+    ),
+  );
+});
+
+it.effect("replays an attachment send after the client loses the reply", () => {
+  const receipts = new Set<string>();
+  const runsByMessageId = new Map<
+    string,
+    { readonly id: RunId; readonly status: "queued"; readonly messageId: MessageId }
+  >();
+  const storedMessages: Array<{ readonly attachments: ReadonlyArray<ChatAttachment> }> = [];
+  let sendCount = 0;
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const config = yield* ServerConfig.ServerConfig;
+    const call = (
+      name: string,
+      args: Record<string, unknown>,
+      invocation = clientScope("full-access"),
+    ) =>
+      server
+        .callTool({ name, arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    const upload = { type: "image", name: "shot.png", mimeType: "image/png", sizeBytes: 4 };
+    const prepared = yield* call("t3_attachment_prepare_upload", { upload });
+    const { attachmentId } = prepared.structuredContent as { readonly attachmentId: string };
+    yield* fs.writeFile(path.join(config.attachmentsDir, `${attachmentId}.png`), new Uint8Array(4));
+    const input = {
+      threadId: sendTargetId,
+      clientRequestId: "lost-reply",
+      message: "Check this",
+      attachments: [{ ...upload, id: attachmentId }],
+    };
+    const send = (args: Record<string, unknown>, caller = clientScope("full-access")) =>
+      call("t3_thread_send_attachments", args, caller);
+    const [original, concurrent] = yield* Effect.all([send(input), send(input)], {
+      concurrency: 2,
+    });
+    expect(original.isError).toBe(false);
+    expect(concurrent.structuredContent).toEqual(original.structuredContent);
+    expect((yield* call("t3_attachment_discard", { attachmentId })).isError).toBe(false);
+
+    const retry = yield* send(input);
+    expect(retry.structuredContent).toEqual(original.structuredContent);
+    expect(declaredFailure(yield* send(input, clientScope("approval-required")))).toMatchObject({
+      code: "runtime_mode_escalation_denied",
+    });
+    expect(declaredFailure(yield* send({ ...input, message: "Different" }))).toMatchObject({
+      code: "invalid_request",
+    });
+    expect(
+      declaredFailure(
+        yield* send({
+          ...input,
+          attachments: [{ ...upload, id: attachmentId, name: "other.png" }],
+        }),
+      ),
+    ).toMatchObject({ code: "invalid_request" });
+    expect(sendCount).toBe(1);
+    expect(storedMessages).toHaveLength(1);
+    expect(yield* fs.readDirectory(config.attachmentsDir)).toHaveLength(1);
+
+    const fresh = {
+      threadId: sendTargetId,
+      message: input.message,
+      attachments: storedMessages[0]!.attachments,
+    };
+    const other = clientScope("full-access", "other");
+    expect((yield* send({ ...fresh, clientRequestId: input.clientRequestId }, other)).isError).toBe(
+      false,
+    );
+    expect((yield* send({ ...fresh, clientRequestId: "next" })).isError).toBe(false);
+    expect((yield* send(fresh)).isError).toBe(false);
+    expect((yield* send(fresh)).isError).toBe(false);
+    expect(sendCount).toBe(5);
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerAttachmentToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) =>
+              Effect.succeed(McpToolAccessTestkit.liveThreadShell(id, { activeRunId: null })),
+            getProjectThreadRecords: (_target, _sections, filter) => {
+              const matchingRun =
+                filter?.runForMessageId === undefined
+                  ? undefined
+                  : runsByMessageId.get(filter.runForMessageId);
+              return Effect.succeed({
+                ...McpToolAccessTestkit.idleThreadProjection(
+                  McpToolAccessTestkit.liveThreadShell(sendTargetId, { activeRunId: null }),
+                ),
+                messages: storedMessages,
+                runs: matchingRun === undefined ? [] : [matchingRun],
+              } as never);
+            },
+            hasReceipt: (commandId) => Effect.succeed(receipts.has(commandId)),
+            sendToThread: (sendInput) =>
+              Effect.sync(() => {
+                sendCount += 1;
+                receipts.add(sendInput.commandId);
+                storedMessages.push({ attachments: sendInput.attachments });
+                const run = {
+                  id: RunId.make(`run-${sendCount}`),
+                  status: "queued" as const,
+                  messageId: sendInput.messageId,
+                };
+                runsByMessageId.set(sendInput.messageId, run);
+                return { run } as never;
+              }),
+          }),
+        ),
+        Layer.provide(AssetSigner.layer.pipe(Layer.provideMerge(ServerSecretStore.layer))),
+        Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-attachment-" })),
+        Layer.provide(
+          DocumentText.layer.pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+        Layer.provideMerge(NodeServices.layer),
         Layer.provide(NodeCrypto.layer),
       ),
     ),
