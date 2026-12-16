@@ -3,6 +3,7 @@ import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import pierre_agent from "./pierre-android/agent.svg";
 import pierre_alarm from "./pierre-android/alarm.svg";
+import pierre_alarm_fill from "./pierre-android/alarm_fill.svg";
 import pierre_archive from "./pierre-android/archive.svg";
 import pierre_archive_fill from "./pierre-android/archive_fill.svg";
 import pierre_arrow_down from "./pierre-android/arrow_down.svg";
@@ -181,6 +182,7 @@ export const PIERRE_ICON_PAD = 3;
 export const pierreSymbolIcons: Record<string, ImageLoader> = {
   "1.magnifyingglass": pierre_magnifying_glass_reset,
   alarm: pierre_alarm,
+  "alarm.fill": pierre_alarm_fill,
   archivebox: pierre_archive,
   "archivebox.fill": pierre_archive_fill,
   "arrow.branch": pierre_branch,

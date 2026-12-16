@@ -161,6 +161,7 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 mcp",
   "t3 mcp url",
   "t3 browser",
+  "t3 browser open",
   "t3 browser setup",
   "t3 project",
   "t3 project add",

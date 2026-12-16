@@ -224,10 +224,14 @@ function mapFileSearchResult(
   hostIsWindows: boolean,
   imageOnly = false,
 ): ProjectSearchEntriesResult {
-  const entries = result.items.flatMap((item) => {
+  const entries: ProjectEntry[] = [];
+  // One entry past the limit is enough to report `truncated`.
+  for (const item of result.items) {
     const entry = toFileEntry(item, hostIsWindows);
-    return entry && (!imageOnly || isProjectFaviconPath(entry.path)) ? [entry] : [];
-  });
+    if (!entry || (imageOnly && !isProjectFaviconPath(entry.path))) continue;
+    entries.push(entry);
+    if (entries.length > limit) break;
+  }
   return {
     entries: entries.slice(0, limit),
     truncated: entries.length > limit || result.totalMatched > result.items.length,
@@ -800,7 +804,7 @@ function parseGlobQuery(query: string) {
     else fuzzy.push(word);
   }
   return {
-    fuzzy: fuzzy.join(" "),
+    fuzzy,
     matches: (path: string) =>
       (extensions.length === 0 ||
         extensions.some((extension) => path.toLowerCase().endsWith(extension))) &&
@@ -950,9 +954,17 @@ function mergeSymlinkMatches(
   // path it already returned takes the link's kind (or drops out of a kind-filtered search).
   const symlinkByPath = new Map(symlinks.map((entry) => [entry.path, entry]));
   const { fuzzy, matches } = parseGlobQuery(query);
-  const score = (entry: ProjectEntry) =>
-    (matches(entry.path) ? scoreSubsequenceMatch(entry.path.toLowerCase(), fuzzy) : null) ??
-    Number.POSITIVE_INFINITY;
+  const score = (entry: ProjectEntry) => {
+    if (!matches(entry.path)) return Number.POSITIVE_INFINITY;
+    const lowerPath = entry.path.toLowerCase();
+    let total = 0;
+    for (const word of fuzzy) {
+      const wordScore = scoreSubsequenceMatch(lowerPath, word);
+      if (wordScore === null) return Number.POSITIVE_INFINITY;
+      total += wordScore;
+    }
+    return total;
+  };
   const indexedPaths = new Set(indexed.entries.map((entry) => entry.path));
   const pending = symlinks
     .flatMap((entry) => {
@@ -1048,7 +1060,7 @@ function isIgnoredPath(
 ): boolean {
   const posixPath = trimDirectorySeparator(toPosixPath(relativePath, hostIsWindows));
   // fff skips `.git` folders but indexes the `.git` file of a linked worktree or submodule.
-  if (posixPath.split("/").includes(".git")) return true;
+  if (/(?:^|\/)\.git(?:\/|$)/.test(posixPath)) return true;
   if (ignoredPaths.size === 0) return false;
   let candidate: string | undefined = posixPath;
   while (candidate) {
