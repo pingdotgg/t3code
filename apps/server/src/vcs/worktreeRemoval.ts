@@ -52,12 +52,28 @@ export const isLinkedWorktree = Effect.fn("WorktreeRemoval.isLinkedWorktree")(fu
   );
 });
 
+/** `removeWorktreeContents` names its aside `<worktree>.removing-` plus `mkdtemp`'s 6 characters. */
+export const REMOVAL_LEFTOVER_NAME = /^.+\.removing-[A-Za-z0-9]{6}$/;
+
+// Worktrees whose removal worker runs in this process; their `.removing-*` folder is in use.
+const removing: string[] = [];
+export const worktreesBeingRemoved = (): ReadonlyArray<string> => removing;
+export const whileRemoving = <A, E, R>(worktreePath: string, effect: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => removing.push(worktreePath)),
+    () => effect,
+    () => Effect.sync(() => removing.splice(removing.indexOf(worktreePath), 1)),
+  );
+
 /**
  * Removing a worktree with `node_modules` in the server process would stall its other file I/O
  * for minutes. A child process removes the folder instead, or leaves it as it was and returns
  * why (see `removeWorktreeContents`).
  */
-const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (worktreePath: string) {
+const runRemovalWorker = Effect.fn("WorktreeRemoval.runRemovalWorker")(function* (
+  command: "__remove-worktree-contents" | "__remove-leftover-contents",
+  folder: string,
+) {
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   // In a bundle import.meta.url is bin.mjs; development and tests use this source module.
@@ -69,11 +85,7 @@ const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (worktr
   const child = yield* spawner.spawn(
     ChildProcess.make(
       yield* HostProcess.ExecutablePath,
-      [
-        ...((yield* HostProcess.IsExecutable) ? [] : [entry]),
-        "__remove-worktree-contents",
-        worktreePath,
-      ],
+      [...((yield* HostProcess.IsExecutable) ? [] : [entry]), command, folder],
       {
         env: { ...(yield* HostProcess.Environment), ELECTRON_RUN_AS_NODE: "1" },
         stdin: "ignore",
@@ -90,6 +102,13 @@ const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (worktr
     ? undefined
     : stderr.trim().slice(-STDERR_TAIL_CHARS) || `exited with code ${exitCode}`;
 }, Effect.scoped);
+
+const removeFolder = (worktreePath: string) =>
+  whileRemoving(worktreePath, runRemovalWorker("__remove-worktree-contents", worktreePath));
+
+/** Deletes a `.removing-*` folder a removal left behind; returns why it could not. */
+export const removeLeftoverFolder = (folder: string) =>
+  runRemovalWorker("__remove-leftover-contents", folder);
 
 /**
  * Git drops a worktree's metadata even when it fails to delete the folder partway, leaving a

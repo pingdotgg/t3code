@@ -9,10 +9,7 @@ import * as NodePath from "node:path";
  * writing into, stops that, and everything moves back. Only a folder that is gone is deleted.
  */
 export function removeWorktreeContents(worktreePath: string) {
-  // Electron's `node:fs` never unlinks `.asar` files; `original-fs` is its unpatched fs.
-  const fs =
-    (process.getBuiltinModule("original-fs") as typeof NodeFS | undefined) ??
-    process.getBuiltinModule("node:fs");
+  const fs = nodeFs();
   // Links move as links, so nothing outside the tree is followed. `from` goes only once empty.
   const movedLinks: string[] = [];
   const moveTree = (from: string, to: string) => {
@@ -49,9 +46,33 @@ export function removeWorktreeContents(worktreePath: string) {
     }
     throw cause;
   }
+  deleteTree(fs, aside, movedLinks);
+}
+
+/** Deletes a `.removing-*` folder that a removal moved aside but never finished deleting. */
+export function removeLeftoverContents(folder: string) {
+  const fs = nodeFs();
+  const links: string[] = [];
+  const findLinks = (directory: string) => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const target = NodePath.join(directory, entry.name);
+      if (entry.isSymbolicLink()) links.push(target);
+      else if (entry.isDirectory()) findLinks(target);
+    }
+  };
+  findLinks(folder);
+  deleteTree(fs, folder, links);
+}
+
+// Electron's `node:fs` never unlinks `.asar` files; `original-fs` is its unpatched fs.
+const nodeFs = () =>
+  (process.getBuiltinModule("original-fs") as typeof NodeFS | undefined) ??
+  process.getBuiltinModule("node:fs");
+
+function deleteTree(fs: typeof NodeFS, folder: string, links: ReadonlyArray<string>) {
   // A link into the worktree, such as a junction Next.js keeps in `.next`, now points nowhere.
   // Electron 44's rmSync on Windows returns without deleting anything from a tree that holds one.
-  for (const link of movedLinks) fs.unlinkSync(link);
-  fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3 });
-  if (fs.existsSync(aside)) throw new Error(`'${aside}' is still there after deleting it`);
+  for (const link of links) fs.unlinkSync(link);
+  fs.rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
+  if (fs.existsSync(folder)) throw new Error(`'${folder}' is still there after deleting it`);
 }

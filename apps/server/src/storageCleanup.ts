@@ -67,8 +67,11 @@ import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
 import {
   isLinkedWorktree,
+  REMOVAL_LEFTOVER_NAME,
+  removeLeftoverFolder,
   removeLinkedWorktree,
   WORKTREE_REMOVE_TIMEOUT_MS,
+  worktreesBeingRemoved,
 } from "./vcs/worktreeRemoval.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
@@ -119,6 +122,9 @@ const formatDays = (count: number | null) => (count === 1 ? "1 day" : `${count} 
 const SETTLE_SCRIPT_GRACE_MS = 60_000;
 // Worktree creation can precede its thread row, including review-guide checkouts.
 const ORPHAN_WORKTREE_GRACE_MS = 60 * 60 * 1_000;
+// A removal run by another process, such as a worker left running by a server that crashed,
+// is not in `worktreesBeingRemoved` and may still move files back out of its folder.
+const REMOVAL_LEFTOVER_GRACE_MS = 60 * 60 * 1_000;
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const REPORT_ENTRY_LIMIT = 200;
@@ -1371,16 +1377,9 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const cleanWorktrees = Effect.fn("StorageCleanup.cleanWorktrees")(function* (
+  const managedWorktreeRoots = Effect.fn("StorageCleanup.managedWorktreeRoots")(function* (
     serverSettings: ServerSettings,
-    now: number,
-    entries: StorageCleanupReportEntry[],
-    trigger: StorageCleanupReport["trigger"],
   ) {
-    if (!anyWorktreePolicy(serverSettings, worktreeCleanupEnabled))
-      return { waiting: false, kept: [] };
-    let waiting = false;
-    const kept: string[] = [];
     const roots: Array<string> = [];
     // A git worktree's dev home is seeded from real data, so its threads and any
     // copied settings can point at the developer's real worktrees.
@@ -1400,6 +1399,104 @@ const make = Effect.gen(function* () {
       );
       if (root !== null && !isFilesystemRoot(root, path)) roots.push(root);
     }
+    return roots;
+  });
+
+  // A folder named like a leftover can still be a repository, or a worktree Git lists.
+  const usedByGit = Effect.fn("StorageCleanup.usedByGit")(
+    function* (folder: string) {
+      const gitPath = path.join(folder, ".git");
+      const info = yield* fs.lstat(gitPath);
+      if (info.type === "Directory") return true;
+      const adminDir =
+        info.type === "SymbolicLink"
+          ? yield* fs.realPath(gitPath)
+          : path.resolve(
+              folder,
+              (yield* fs.readFileString(gitPath)).replace(/^gitdir:/, "").trim(),
+            );
+      const gitdir = yield* fs.readFileString(path.join(adminDir, "gitdir"));
+      return pathKey(path.dirname(path.resolve(adminDir, gitdir.trim()))) === pathKey(folder);
+    },
+    Effect.orElseSucceed(() => false),
+  );
+  // A removal moves its worktree into `<worktree>.removing-*` before deleting it. When that
+  // delete fails or is cut off, no repository lists the folder any more, so it is retried here.
+  const removeRemovalLeftovers = Effect.fn("StorageCleanup.removeRemovalLeftovers")(function* (
+    roots: ReadonlyArray<string>,
+    now: number,
+    entries: StorageCleanupReportEntry[],
+  ) {
+    const folders = (parent: string) =>
+      fs.readDirectoryEntries(parent).pipe(
+        Effect.map((children) =>
+          children
+            .filter((child) => child.type === "Directory")
+            .map((child) => path.join(parent, child.name)),
+        ),
+        Effect.orElseSucceed((): string[] => []),
+      );
+    const isLeftover = (folder: string) => REMOVAL_LEFTOVER_NAME.test(path.basename(folder));
+    // Worktrees are <root>/<repository>/<branch> or explicitly <root>/<name>.
+    const leftovers: string[] = [];
+    for (const root of roots)
+      for (const folder of yield* folders(root))
+        if (isLeftover(folder)) leftovers.push(folder);
+        else leftovers.push(...(yield* folders(folder)).filter(isLeftover));
+    for (const leftover of leftovers) {
+      const worktreePath = leftover.slice(0, leftover.lastIndexOf(".removing-"));
+      if (worktreesBeingRemoved().some((removing) => pathKey(removing) === pathKey(worktreePath)))
+        continue;
+      const modified = yield* fs.stat(leftover).pipe(
+        Effect.map((info) => Option.getOrNull(info.mtime)?.getTime() ?? 0),
+        Effect.orElseSucceed(() => now),
+      );
+      if (modified > now - REMOVAL_LEFTOVER_GRACE_MS) continue;
+      if (yield* usedByGit(leftover)) continue;
+      const failure = yield* removeLeftoverFolder(leftover).pipe(
+        Effect.catch((error) => Effect.succeed(cleanupFailureReason(error))),
+        Effect.catchDefect((cause) => Effect.succeed(String(cause))),
+      );
+      const entry = {
+        kind: "worktree",
+        path: leftover,
+        projectPath: null,
+        threadId: null,
+        threadTitle: null,
+        bytes: null,
+        files: null,
+      } as const;
+      if (failure === undefined) {
+        entries.push({
+          ...entry,
+          outcome: "removed",
+          reason: "Deleted a worktree folder an earlier removal left behind",
+        });
+        continue;
+      }
+      entries.push({
+        ...entry,
+        outcome: "failed",
+        reason: `Could not delete a worktree folder an earlier removal left behind: ${failure}`,
+      });
+      yield* Effect.logWarning("storage cleanup failed for a worktree removal leftover", {
+        path: leftover,
+        error: failure,
+      });
+    }
+  });
+
+  const cleanWorktrees = Effect.fn("StorageCleanup.cleanWorktrees")(function* (
+    serverSettings: ServerSettings,
+    now: number,
+    entries: StorageCleanupReportEntry[],
+    trigger: StorageCleanupReport["trigger"],
+  ) {
+    if (!anyWorktreePolicy(serverSettings, worktreeCleanupEnabled))
+      return { waiting: false, kept: [] };
+    let waiting = false;
+    const kept: string[] = [];
+    const roots = yield* managedWorktreeRoots(serverSettings);
     const scratchRoot = yield* fs
       .realPath(scratchFolderRoot(config.baseDir, path))
       .pipe(Effect.orElseSucceed(() => null));
@@ -2655,6 +2752,7 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
+    yield* removeRemovalLeftovers(yield* managedWorktreeRoots(serverSettings), now, entries);
     const deletedWorktrees = yield* cleanWorktrees(serverSettings, now, entries, trigger).pipe(
       Effect.catch((error) =>
         Effect.gen(function* () {

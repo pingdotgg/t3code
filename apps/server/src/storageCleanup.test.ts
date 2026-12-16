@@ -1,3 +1,5 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Junction fixtures work without symlink privileges on Windows.
+import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -28,6 +30,7 @@ import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import { whileRemoving } from "./vcs/worktreeRemoval.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { approveLayoutCommands, layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
 import * as GitManager from "./git/GitManager.ts";
@@ -2512,6 +2515,117 @@ describe("deleted thread worktrees", () => {
       });
       expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
     }).pipe(Effect.provide(cleanupTestLayer)),
+  );
+});
+
+describe("worktree removal leftovers", () => {
+  const notKept = (report: { readonly entries: ReadonlyArray<{ readonly outcome: string }> }) =>
+    report.entries.filter((entry) => entry.outcome !== "kept");
+
+  it.live("deletes a stale leftover and leaves look-alikes, young ones and worktrees alone", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fixture = yield* cleanupFixture();
+        const { fs } = fixture;
+        const path = yield* Path.Path;
+        fixture.setThreads([]);
+        const project = path.join(fixture.config.worktreesDir, "repository");
+        const stale = path.join(project, "feature.removing-AbC123");
+        yield* fs.makeDirectory(path.join(stale, "node_modules", "pkg"), { recursive: true });
+        yield* fs.writeFileString(path.join(stale, "node_modules", "pkg", "index.js"), "x\n");
+        // Like the junction Next.js keeps in `.next`, it dangles once its worktree moved aside.
+        const gone = path.join(fixture.config.worktreesDir, "gone");
+        yield* fs.makeDirectory(gone);
+        yield* Effect.promise(() =>
+          NodeFSP.symlink(gone, path.join(stale, "node_modules", "dangling"), "junction"),
+        );
+        yield* fs.remove(gone);
+        const young = path.join(project, "young.removing-XyZ789");
+        const lookAlikes = [
+          path.join(project, "short.removing-AbC12"),
+          path.join(project, "long.removing-AbC1234"),
+          path.join(fixture.config.worktreesDir, ".removing-AbC123"),
+        ];
+        const worktree = path.join(project, "branch.removing-QwE456");
+        yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "look-alike", worktree]);
+        for (const folder of [young, ...lookAlikes])
+          yield* fs.makeDirectory(folder, { recursive: true });
+        for (const folder of [stale, worktree, ...lookAlikes]) yield* fs.utimes(folder, 1, 1);
+
+        expect(notKept(yield* fixture.service.runNow)).toEqual([
+          {
+            kind: "worktree",
+            outcome: "removed",
+            reason: "Deleted a worktree folder an earlier removal left behind",
+            path: stale,
+            projectPath: null,
+            threadId: null,
+            threadTitle: null,
+            bytes: null,
+            files: null,
+          },
+        ]);
+        expect(yield* fs.exists(stale)).toBe(false);
+        for (const folder of [young, worktree, ...lookAlikes])
+          expect(yield* fs.exists(folder)).toBe(true);
+      }),
+    ),
+  );
+
+  it.live("skips a leftover while its removal is still running", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fixture = yield* cleanupFixture();
+        const path = yield* Path.Path;
+        fixture.setThreads([]);
+        const worktree = path.join(fixture.config.worktreesDir, "repository", "feature");
+        const leftover = `${worktree}.removing-AbC123`;
+        yield* fixture.fs.makeDirectory(leftover, { recursive: true });
+        yield* fixture.fs.utimes(leftover, 1, 1);
+
+        expect(notKept(yield* whileRemoving(worktree, fixture.service.runNow))).toEqual([]);
+        expect(yield* fixture.fs.exists(leftover)).toBe(true);
+        expect(notKept(yield* fixture.service.runNow)).toEqual([
+          expect.objectContaining({ path: leftover, outcome: "removed" }),
+        ]);
+      }),
+    ),
+  );
+
+  // Windows ignores directory modes, so nothing here can make the delete fail.
+  it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "reports a leftover it cannot delete as failed",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const fixture = yield* cleanupFixture();
+          const { fs } = fixture;
+          const path = yield* Path.Path;
+          fixture.setThreads([]);
+          const leftover = path.join(
+            fixture.config.worktreesDir,
+            "repository",
+            "feature.removing-AbC123",
+          );
+          const stuck = path.join(leftover, "stuck");
+          yield* fs.makeDirectory(stuck, { recursive: true });
+          yield* fs.writeFileString(path.join(stuck, "file"), "x\n");
+          yield* fs.chmod(stuck, 0o555);
+          yield* Effect.addFinalizer(() => fs.chmod(stuck, 0o755).pipe(Effect.ignore));
+          yield* fs.utimes(leftover, 1, 1);
+
+          expect(notKept(yield* fixture.service.runNow)).toEqual([
+            expect.objectContaining({
+              path: leftover,
+              outcome: "failed",
+              reason: expect.stringMatching(
+                /^Could not delete a worktree folder an earlier removal left behind: EACCES/,
+              ),
+            }),
+          ]);
+          expect(yield* fs.exists(path.join(stuck, "file"))).toBe(true);
+        }),
+      ),
   );
 });
 
