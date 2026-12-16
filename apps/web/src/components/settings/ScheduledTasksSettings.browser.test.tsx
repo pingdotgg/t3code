@@ -64,6 +64,7 @@ const state = vi.hoisted(() => ({
   connected: true,
   tasksLoaded: true,
   remove: vi.fn(),
+  run: vi.fn(),
   tasks: [] as ScheduledTask[],
   secondary: false,
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
@@ -87,6 +88,7 @@ function setup() {
   state.connected = true;
   state.tasksLoaded = true;
   state.remove.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
+  state.run.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
   state.tasks = [task];
   state.secondary = false;
   state.providers = Atom.make<ReadonlyArray<ServerProvider>>([]);
@@ -151,6 +153,10 @@ vi.mock(import("../../state/server"), async (original) => {
       deleteScheduledTask: {
         ...actual.serverEnvironment.deleteScheduledTask,
         run: state.remove,
+      },
+      runScheduledTaskNow: {
+        ...actual.serverEnvironment.runScheduledTaskNow,
+        run: state.run,
       },
       providersValueAtom: (() => state.providers) as never,
       scheduledTasksLive: (({ environmentId }: { environmentId: string }) =>
@@ -277,6 +283,29 @@ describe("ScheduledTasksSettings", () => {
         input: { id: task.id },
       }),
     );
+  });
+
+  it("returns focus to the actions button after Run now and blocks Edit until it settles", async () => {
+    setup();
+    const pending = Promise.withResolvers<void>();
+    state.run.mockReturnValue(
+      Effect.promise(() => pending.promise).pipe(Effect.as({ id: task.id })),
+    );
+    await using screen = await render(<ScheduledTasksSettings />);
+    const actions = screen.getByRole("button", { name: "Actions for Review issues" });
+    await userEvent.click(actions);
+    await userEvent.click(page.getByRole("menuitem", { name: "Run now" }));
+    await expect.element(actions).toHaveFocus();
+    await userEvent.click(actions);
+    await expect
+      .element(page.getByRole("menuitem", { name: "Edit" }))
+      .toHaveAttribute("aria-disabled", "true");
+    await userEvent.keyboard("{Escape}");
+    await act(async () => pending.resolve());
+    await userEvent.click(actions);
+    await expect
+      .element(page.getByRole("menuitem", { name: "Edit" }))
+      .not.toHaveAttribute("aria-disabled", "true");
   });
 
   it.each([false])(
