@@ -133,6 +133,52 @@ it.effect("forks a session stored under the instance's own CLAUDE_CONFIG_DIR", (
   ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect("finds a subagent's launch call under the instance's own CLAUDE_CONFIG_DIR", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-claude-subagent-config-",
+      });
+      const subagentsDir = path.join(
+        yield* writeClaudeSession(configDir),
+        FORK_SESSION_ID,
+        "subagents",
+      );
+      yield* fileSystem.makeDirectory(subagentsDir, { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(subagentsDir, "agent-a1.jsonl"),
+        JSON.stringify({
+          ...sessionEntry("bbbbbbbb-0000-4000-8000-000000000001", null, {
+            role: "user",
+            content: "launch brief",
+          }),
+          isSidechain: true,
+          agentId: "a1",
+        }),
+      );
+      // Current CLIs record the launch call only in this sidecar, not in the transcript.
+      yield* fileSystem.writeFileString(
+        path.join(subagentsDir, "agent-a1.meta.json"),
+        JSON.stringify({ agentType: "general-purpose", toolUseId: "toolu_launch" }),
+      );
+
+      const runner = yield* ClaudeAgentSdkQueryRunner.pipe(Effect.provide(makeTestQueryRunner()));
+      const toolUseId = yield* runner.subagentLaunchToolUseId({
+        sessionId: FORK_SESSION_ID,
+        agentId: "a1",
+        dir: "/repo",
+        environment: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
+        threadId: ThreadId.make("thread-subagent-config-dir"),
+        providerSessionId: ProviderSessionId.make("session-subagent-config-dir"),
+      });
+
+      assert.equal(toolUseId, "toolu_launch");
+    }),
+  ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 const realQueryRunner = makeTestQueryRunner();
 
 const resumedMcpQueryInput = {
@@ -490,12 +536,49 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
   );
 
   // The default AgentScope is what macOS gets: no systemd scope to catch a job outside the CLI's group.
-  it.effect("stops a job the CLI started in its own process group when the session closes", () =>
+  it.effect(
+    "lets a job the CLI started in its own process group clean up when the session closes",
+    () =>
+      Effect.gen(function* () {
+        const cli = fakeClaudeCli(
+          [
+            'dir=$(dirname "$0")',
+            `perl -e 'setpgrp(0, 0); $t = "$ARGV[0]/tmp-pack"; open(T, ">", $t); $SIG{TERM} = sub { unlink $t; exit 0 }; open(STDOUT, ">", "$ARGV[0]/alive"); sleep 600' "$dir" &`,
+            'echo $! > "$dir/leftover.pid"',
+            "cat > /dev/null",
+          ].join("\n"),
+        );
+        const dir = NodePath.dirname(cli);
+        NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "alive")]);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            try {
+              process.kill(Number(NodeFS.readFileSync(NodePath.join(dir, "leftover.pid"), "utf8")));
+            } catch {}
+            NodeFS.rmSync(dir, { recursive: true, force: true });
+          }),
+        );
+        const alive = NodeFS.createReadStream(NodePath.join(dir, "alive"));
+        const leftoverStarted = new Promise<void>((resolve) => alive.once("open", () => resolve()));
+        const leftoverStopped = new Promise<void>((resolve) =>
+          alive.once("close", () => resolve()),
+        );
+        alive.resume();
+
+        const session = yield* openFakeCli(cli).pipe(Effect.provide(realQueryRunner));
+        yield* Effect.promise(() => leftoverStarted);
+        yield* session.close;
+        yield* Effect.promise(() => leftoverStopped);
+        assert.isFalse(NodeFS.existsSync(NodePath.join(dir, "tmp-pack")));
+      }),
+  );
+
+  it.live("still stops a job that ignores SIGTERM when the session closes", () =>
     Effect.gen(function* () {
       const cli = fakeClaudeCli(
         [
           'dir=$(dirname "$0")',
-          `perl -e 'setpgrp(0, 0); exec @ARGV' sleep 600 > "$dir/alive" &`,
+          `perl -e 'setpgrp(0, 0); $SIG{TERM} = "IGNORE"; open(STDOUT, ">", "$ARGV[0]/alive"); sleep 600' "$dir" &`,
           'echo $! > "$dir/leftover.pid"',
           "cat > /dev/null",
         ].join("\n"),
@@ -505,7 +588,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           try {
-            process.kill(Number(NodeFS.readFileSync(NodePath.join(dir, "leftover.pid"), "utf8")));
+            process.kill(
+              Number(NodeFS.readFileSync(NodePath.join(dir, "leftover.pid"), "utf8")),
+              "SIGKILL",
+            );
           } catch {}
           NodeFS.rmSync(dir, { recursive: true, force: true });
         }),

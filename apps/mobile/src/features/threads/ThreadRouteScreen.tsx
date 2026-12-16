@@ -103,7 +103,7 @@ import { ThreadScreenBinding, ThreadScreenFallback, ThreadScreenHost } from "./T
 import { draftRouteIdentity } from "./thread-route-state";
 import { NewTaskDraftRouteScreen, type NewTaskDraftRouteParams } from "./NewTaskDraftRouteScreen";
 import { GitOverviewSheet } from "./git/GitOverviewSheet";
-import { ThreadAgentsSheet } from "./ThreadAgentsSheet";
+import { ThreadAgentsSheet, useThreadHasSubagents } from "./ThreadAgentsSheet";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
@@ -1023,6 +1023,7 @@ function ThreadRouteContent(
   const renderAgentsInspector = () =>
     environmentId !== null && threadId !== null ? (
       <ThreadAgentsInspectorWhileVisible
+        key={`${environmentId}:${threadId}`}
         active={inspectorMode === "agents"}
         environmentId={environmentId}
         threadId={ThreadId.make(threadId)}
@@ -1529,7 +1530,18 @@ function ThreadRouteContent(
     setActivity((current) =>
       current?.kind === kind ? null : { thread: routeThreadIdentity, kind },
     );
+  const hasSubagents = useThreadHasSubagents(
+    props.inspectorPresentation ? null : selectedThreadDetailRef,
+  );
   const activityItems: AppBarMenuItem[] = [];
+  if (hasSubagents && !props.inspectorPresentation) {
+    activityItems.push({
+      id: "thread-agents",
+      title: gt`Agents`,
+      icon: "person.2",
+      onPress: handleOpenAgentsInspector,
+    });
+  }
   if (canShowSideChats) {
     activityItems.push({
       id: "thread-side-chats",
@@ -1668,6 +1680,7 @@ function ThreadRouteContent(
         connectionStateLabel={routeConnectionState}
         historyControls={historyControls}
         activeThreadBusy={composer.activeThreadBusy}
+        awaitingRun={composer.awaitingRun}
         canStopThread={stopTarget !== null}
         queuedRunEdit={composer.queuedRunEdit}
         composerDraftKey={composer.composerDraftKey}

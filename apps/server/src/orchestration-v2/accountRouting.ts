@@ -15,7 +15,10 @@ import {
   hasRoomToMoveTo,
   isAccountLow,
   isAccountSpent,
+  modelFamilyOf,
+  providerSupportsModel,
   rankAccounts,
+  resolveFallbackModelSelections,
   ROUTED_ACCOUNT_DRIVERS,
 } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
@@ -39,6 +42,10 @@ export interface AccountRequest {
    * fallback is not: a delegated task's parent selection, so no child starts on a spent provider.
    */
   readonly fallback?: ModelSelection | undefined;
+  /** Whether the settings' ordered fallback models may take over, before `fallback`. */
+  readonly allowConfiguredFallbacks?: boolean | undefined;
+  /** Model families no fallback may land on, such as the family a review checks. */
+  readonly excludeModelFamilies?: ReadonlySet<string> | undefined;
 }
 
 type RoutingInput = AccountRequest & {
@@ -50,22 +57,80 @@ type RoutingInput = AccountRequest & {
 };
 
 /**
- * The selection a chat runs with when this host picks the account, ranked by `rankAccounts`. A
- * thread keeps its account until it is spent (readings or `spentUntil`), then moves to one with room;
- * or until it is low (`isAccountLow`), then moves only to one with clearly more room
- * (`hasRoomToMoveTo`), before a turn fails on it.
+ * The selection a chat runs with. Picking accounts, a thread keeps its account until it is spent,
+ * then moves to one with room; or until it is low, then moves only to one with clearly more room.
+ * When every account is spent, the first usable fallback with room takes over, in order.
  */
 export function routeSelection(input: RoutingInput): ModelSelection {
-  if (!input.settings.autoPickProviderAccounts) return input.selection;
   const providers = withUsageLimitFailures(input.providers, input.spentUntil, input.now);
-  const routed = routeWithinDriver(input, providers);
-  if (input.fallback === undefined || !isSelectionSpent(providers, routed, input.now))
-    return routed;
-  const fallback = routeWithinDriver(
-    { ...input, selection: input.fallback, current: undefined },
-    providers,
+  const routed = routePrimary(input, providers);
+  if (!isSelectionSpent(providers, routed, input.now)) return routed;
+  for (const candidate of fallbackCandidates(input)) {
+    const provider = providers.find((entry) => entry.instanceId === candidate.instanceId);
+    if (
+      provider === undefined ||
+      input.excludeModelFamilies?.has(
+        modelFamilyOf(provider.driver, resolveModelSlug(provider, candidate.model)),
+      )
+    )
+      continue;
+    const resolved = input.settings.autoPickProviderAccounts
+      ? routeWithinDriver({ ...input, selection: candidate, current: undefined }, providers)
+      : candidate;
+    if (canUseSelection(providers, input.settings, input.projectId, resolved, input.now))
+      return resolved;
+  }
+  return routed;
+}
+
+function routePrimary(input: RoutingInput, providers: ReadonlyArray<ServerProvider>) {
+  return input.settings.autoPickProviderAccounts
+    ? routeWithinDriver(input, providers)
+    : input.selection;
+}
+
+/** Drivers of fallbacks whose readings are stale, when the request's own selection is spent. */
+function staleFallbackDrivers(input: RoutingInput): ReadonlyArray<ServerProvider["driver"]> {
+  const candidates = fallbackCandidates(input);
+  if (candidates.length === 0) return [];
+  const providers = withUsageLimitFailures(input.providers, input.spentUntil, input.now);
+  if (!isSelectionSpent(providers, routePrimary(input, providers), input.now)) return [];
+  const drivers = candidates.flatMap((candidate) => {
+    const driver =
+      (input.settings.autoPickProviderAccounts
+        ? staleRoutedDriver(input.providers, candidate, input.now)
+        : undefined) ?? staleSelectionDriver(input.providers, candidate, input.now);
+    return driver === undefined ? [] : [driver];
+  });
+  return [...new Set(drivers)];
+}
+
+function fallbackCandidates(input: AccountRequest & { readonly settings: ServerSettings }) {
+  return [
+    ...(input.allowConfiguredFallbacks === true
+      ? resolveFallbackModelSelections(input.settings)
+      : []),
+    ...(input.fallback === undefined ? [] : [input.fallback]),
+  ];
+}
+
+function canUseSelection(
+  providers: ReadonlyArray<ServerProvider>,
+  settings: ServerSettings,
+  projectId: ProjectId,
+  selection: ModelSelection,
+  now: number,
+): boolean {
+  const provider = providers.find((entry) => entry.instanceId === selection.instanceId);
+  return (
+    provider !== undefined &&
+    provider.enabled &&
+    isProviderAvailable(provider) &&
+    provider.auth.status !== "unauthenticated" &&
+    resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId) &&
+    providerSupportsModel(provider, selection.model) &&
+    !isSelectionSpent(providers, selection, now)
   );
-  return isSelectionSpent(providers, fallback, input.now) ? routed : fallback;
 }
 
 function resolveModelSlug(provider: ServerProvider | undefined, model: string): string {
@@ -101,10 +166,7 @@ function routeWithinDriver(
   const pick = (instanceId: ProviderInstanceId) =>
     instanceId === selection.instanceId ? selection : { ...selection, instanceId };
   const supportsModel = (provider: ServerProvider) =>
-    provider.models.length === 0 ||
-    provider.models.some(
-      (model) => model.slug === selection.model || model.aliases?.includes(selection.model),
-    );
+    providerSupportsModel(provider, selection.model);
   const current = providers.find(
     (provider) => provider.instanceId === input.current && provider.driver === driver,
   );
@@ -409,36 +471,42 @@ export const makeAccountRouting = Effect.gen(function* () {
   return Effect.fn("accountRouting.route")(function* (request: AccountRequest) {
     if (Option.isNone(registry) || Option.isNone(settings)) return request.selection;
     const current = yield* settings.value.getSettings.pipe(Effect.option);
-    if (Option.isNone(current) || !current.value.autoPickProviderAccounts) return request.selection;
+    if (Option.isNone(current)) return request.selection;
+    const hasFallbacks = fallbackCandidates({ ...request, settings: current.value }).length > 0;
+    if (!current.value.autoPickProviderAccounts && !hasFallbacks) return request.selection;
     const now = yield* Clock.currentTimeMillis;
     let providers = yield* registry.value.getProviders;
-    const stale =
-      staleRoutedDriver(providers, request.selection, now) ??
-      (request.fallback === undefined
-        ? undefined
-        : staleSelectionDriver(providers, request.selection, now));
-    if (
-      stale !== undefined &&
-      now - ((yield* Ref.get(lastRefresh)).get(stale) ?? 0) > REFRESH_SPACING_MS
+    const refreshIfStale = Effect.fnUntraced(function* (
+      driver: ServerProvider["driver"] | undefined,
     ) {
-      yield* Ref.update(lastRefresh, (map) => new Map(map).set(stale, now));
-      const refreshed = yield* registry.value.refresh(stale).pipe(
+      if (
+        driver === undefined ||
+        now - ((yield* Ref.get(lastRefresh)).get(driver) ?? 0) <= REFRESH_SPACING_MS
+      )
+        return;
+      yield* Ref.update(lastRefresh, (map) => new Map(map).set(driver, now));
+      const refreshed = yield* registry.value.refresh(driver).pipe(
         Effect.timeoutOption("20 seconds"),
         Effect.orElseSucceed(() => Option.none()),
       );
       if (Option.isSome(refreshed)) providers = refreshed.value;
-    }
-    return routeSelection({
-      ...request,
-      settings: current.value,
-      providers,
-      now,
-      ...(Option.isSome(sql)
-        ? {
-            load: yield* readLocalAccountLoad(sql.value),
-            spentUntil: yield* readSpentAccounts(sql.value, providers, now),
-          }
-        : {}),
     });
+    yield* refreshIfStale(
+      (current.value.autoPickProviderAccounts
+        ? staleRoutedDriver(providers, request.selection, now)
+        : undefined) ??
+        (hasFallbacks ? staleSelectionDriver(providers, request.selection, now) : undefined),
+    );
+    const usage = Option.isSome(sql)
+      ? {
+          load: yield* readLocalAccountLoad(sql.value),
+          spentUntil: yield* readSpentAccounts(sql.value, providers, now),
+        }
+      : {};
+    const input = { ...request, settings: current.value, now, ...usage };
+    for (const driver of staleFallbackDrivers({ ...input, providers })) {
+      yield* refreshIfStale(driver);
+    }
+    return routeSelection({ ...input, providers });
   });
 });

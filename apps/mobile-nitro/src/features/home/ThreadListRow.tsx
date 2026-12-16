@@ -98,7 +98,9 @@ import {
 import { threadPrBadge } from "./threadPrBadge.ts";
 import { rememberActiveThreadSearch } from "./threadSearchHistory.ts";
 import {
+  HighlightedTitle,
   renderThreadRowToken,
+  searchTitleParts,
   ThreadRowLines,
   type ThreadRowItemContent,
   TITLE_TEXT_LAYOUT,
@@ -379,6 +381,8 @@ export interface ThreadRowContext {
   readonly reorderSupported: boolean;
   readonly searchMatch: EnvironmentThreadSearchMatch | undefined;
   readonly searchQuery: string;
+  /** The typed search, which titles bold at once; searchQuery lags it until messages answer. */
+  readonly titleQuery: string;
   readonly rowLayout: SidebarRowLayout;
   readonly threadSwipes: ThreadSwipePreferences;
   readonly selected: boolean;
@@ -719,6 +723,7 @@ type CardContext = Pick<
   | "providerInstance"
   | "searchMatch"
   | "searchQuery"
+  | "titleQuery"
   | "rowLayout"
   | "selected"
   | "syncing"
@@ -846,6 +851,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         title: thread.title,
         titleColor: card.muteTitle ? tone.muted : tone.foreground,
         titleDimmed: thread.titleRegeneration != null,
+        searchQuery: context.titleQuery,
         recede: card.recede,
         fade: card.fade,
         project:
@@ -1020,6 +1026,7 @@ function defaultThreadCard(
 ) {
   const { thread, context, live } = props;
   const card = threadCardStatus(thread, props.wokeAt, context);
+  const cardTitleParts = searchTitleParts(thread.title, context.titleQuery);
   const pr = threadPrBadge(thread);
   const provider = threadCardProvider(thread, context);
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
@@ -1048,19 +1055,33 @@ function defaultThreadCard(
             )}
           </View>
         )}
-        <Text
-          fontSize={16}
-          lineHeight={TITLE_LINE_HEIGHT}
-          fontWeight={card.recede ? "regular" : "medium"}
-          color={card.muteTitle ? tone.muted : tone.foreground}
-          numberOfLines={2}
-          layout={CARD_TITLE_LAYOUT}
-          style={
-            card.fade || thread.titleRegeneration != null ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE
-          }
-        >
-          {thread.title}
-        </Text>
+        {cardTitleParts === null ? (
+          <Text
+            fontSize={16}
+            lineHeight={TITLE_LINE_HEIGHT}
+            fontWeight={card.recede ? "regular" : "medium"}
+            color={card.muteTitle ? tone.muted : tone.foreground}
+            numberOfLines={2}
+            layout={CARD_TITLE_LAYOUT}
+            style={
+              card.fade || thread.titleRegeneration != null ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE
+            }
+          >
+            {thread.title}
+          </Text>
+        ) : (
+          <View layout={FLEX_ONE_LAYOUT}>
+            <HighlightedTitle
+              parts={cardTitleParts}
+              color={card.muteTitle ? tone.muted : tone.foreground}
+              style={
+                card.fade || thread.titleRegeneration != null
+                  ? OPACITY_DIM_STYLE
+                  : OPACITY_FULL_STYLE
+              }
+            />
+          </View>
+        )}
         <View layout={STATUS_CLUSTER_LAYOUT}>
           {props.hasQueuedMessages ? (
             <Icon name="tray.and.arrow.up" size={12} color={tone.muted} opacity={fadeOpacity} />
@@ -1256,6 +1277,7 @@ function ThreadListRowView(props: ThreadRowData) {
   const triageOnly = !denied && !canOperate;
 
   const regenerating = thread.titleRegeneration != null;
+  const folderTitleParts = searchTitleParts(thread.title, context.titleQuery);
 
   // The snooze gate only changes at the queued-turn grace expiry, so wake just past it.
   const snoozeGateExpiryMs = context.snoozeSupported
@@ -1334,6 +1356,12 @@ function ThreadListRowView(props: ThreadRowData) {
         return;
       case "auto-settle:disabled":
         void Actions.setThreadAutoSettle(thread, false);
+        return;
+      case "model-fallback:allowed":
+        void Actions.setThreadModelFallback(thread, true);
+        return;
+      case "model-fallback:pinned":
+        void Actions.setThreadModelFallback(thread, false);
         return;
       case "move-up":
         void Actions.moveThread(thread, "up");
@@ -1721,19 +1749,29 @@ function ThreadListRowView(props: ThreadRowData) {
           </>
         )}
         <View layout={FLEX_ONE_LAYOUT}>
-          <Text
-            fontSize={16}
-            lineHeight={TITLE_LINE_HEIGHT}
-            fontWeight={inFolder && !folderCard?.recede ? "medium" : "regular"}
-            color={
-              tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
-            }
-            numberOfLines={1}
-            iosRenderer="core-text"
-            style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
-          >
-            {thread.title}
-          </Text>
+          {folderTitleParts === null ? (
+            <Text
+              fontSize={16}
+              lineHeight={TITLE_LINE_HEIGHT}
+              fontWeight={inFolder && !folderCard?.recede ? "medium" : "regular"}
+              color={
+                tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
+              }
+              numberOfLines={1}
+              iosRenderer="core-text"
+              style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
+            >
+              {thread.title}
+            </Text>
+          ) : (
+            <HighlightedTitle
+              parts={folderTitleParts}
+              color={
+                tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
+              }
+              style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
+            />
+          )}
           {context.searchMatch === undefined ? null : (
             <SearchMatchExcerpt
               match={context.searchMatch}
@@ -2013,6 +2051,27 @@ function threadRowMenu(input: {
         },
       ]
     : [];
+  const modelFallback: RowMenuAction[] = context.pinningSupported
+    ? [
+        {
+          id: "model-fallback",
+          title: m(msg("When usage runs out")),
+          image: "gauge.with.needle",
+          subactions: [
+            {
+              id: "model-fallback:allowed",
+              title: m(msg("Allow fallback models")),
+              on: thread.modelFallbackDisabled !== true,
+            },
+            {
+              id: "model-fallback:pinned",
+              title: m(msg("Keep on current model")),
+              on: thread.modelFallbackDisabled === true,
+            },
+          ],
+        },
+      ]
+    : [];
   const secondaryMeta: RowMenuAction[] = [
     ...(thread.latestRun?.completedAt != null && threadRuntimeCanArchive(thread.runtime)
       ? [{ id: "mark-unread", title: m(msg("Mark unread")), image: "envelope.badge" }]
@@ -2123,7 +2182,7 @@ function threadRowMenu(input: {
     handOff,
     destructive: [DELETE],
   };
-  const trailingWithArchive = [...copy, ...autoSettle, ARCHIVE];
+  const trailingWithArchive = [...copy, ...autoSettle, ...modelFallback, ARCHIVE];
   const layout = (parts: Parameters<typeof layoutThreadListRowMenuActions<RowMenuAction>>[0]) =>
     layoutThreadListRowMenuActions<RowMenuAction>(parts, m).map(toMenuEntry);
   if (input.snoozed) {

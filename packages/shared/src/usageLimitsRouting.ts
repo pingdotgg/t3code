@@ -5,10 +5,12 @@
  * @module usageLimitsRouting
  */
 import type {
+  ModelSelection,
   ProviderInstanceId,
   ServerProvider,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
+  ServerSettings,
 } from "@t3tools/contracts";
 
 import {
@@ -32,6 +34,41 @@ export const ROUTED_ACCOUNT_DRIVERS: ReadonlySet<string> = new Set([
   "cursor",
   "antigravity",
 ]);
+
+/** The models a chat moves to, in order, when its own provider runs out. */
+export function resolveFallbackModelSelections(
+  settings:
+    | Pick<ServerSettings, "fallbackModelSelection" | "fallbackModelSelections">
+    | null
+    | undefined,
+): readonly ModelSelection[] {
+  if (!settings) return [];
+  if (settings.fallbackModelSelections.length > 0) return settings.fallbackModelSelections;
+  return settings.fallbackModelSelection ? [settings.fallbackModelSelection] : [];
+}
+
+/**
+ * The vendor family a model belongs to, whichever provider serves it, so a review can stay off
+ * the family it checks. Fable is its own family. Unknown models fall back to the driver.
+ */
+export function modelFamilyOf(
+  driver: ServerProvider["driver"] | string | undefined,
+  model: string,
+): string {
+  const slug = (model.split("/").at(-1) ?? model).toLowerCase();
+  if (slug.startsWith("claude-fable-")) return "fable";
+  if (slug.startsWith("claude-")) return "claude";
+  if (/^(gpt-|o1-|o3-|o4-|codex)/.test(slug)) return "gpt";
+  if (slug.startsWith("gemini-")) return "gemini";
+  return driver ?? model.split("/")[0] ?? model;
+}
+
+export function providerSupportsModel(provider: ServerProvider, model: string): boolean {
+  return (
+    provider.models.length === 0 ||
+    provider.models.some((entry) => entry.slug === model || entry.aliases?.includes(model))
+  );
+}
 
 /** Routed drivers that cloud box provisioning can run. */
 export const CLOUD_ACCOUNT_DRIVERS: ReadonlySet<string> = new Set([

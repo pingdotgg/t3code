@@ -27,6 +27,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -43,7 +44,6 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
@@ -55,13 +55,13 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ResourceCleanupService from "../orchestration-v2/ResourceCleanupService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
-import { EnvironmentControl } from "../environmentControl/EnvironmentControl.ts";
-import { ProjectService } from "../project/ProjectService.ts";
 import * as GuestShareService from "./GuestShareService.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const adapter = {
@@ -104,7 +104,6 @@ const layerConnect = (getHostname: Effect.Effect<string | null>) =>
       withLinkStateLock: (effect) => effect,
     }),
   );
-const unused = (name: string) => () => Effect.die(`Unused in GuestShareService.test: ${name}`);
 const provider = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
@@ -173,51 +172,12 @@ const layerProviders = Layer.effect(
     }),
   ),
 ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
-const layerProjects = Layer.succeed(
-  ProjectService,
-  ProjectService.of({
-    create: unused("ProjectService.create"),
-    bootstrap: unused("ProjectService.bootstrap"),
-    update: unused("ProjectService.update"),
-    finishClone: unused("ProjectService.finishClone"),
-    delete: unused("ProjectService.delete"),
-    getById: unused("ProjectService.getById"),
-    getByWorkspaceRoot: unused("ProjectService.getByWorkspaceRoot"),
+const layerSkillSources = Layer.succeed(
+  GuestShareService.GuestSkillSources,
+  GuestShareService.GuestSkillSources.of({
+    workspaceRoot: () => Effect.undefined,
     workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
-    snapshot: Effect.die("Unused in GuestShareService.test: ProjectService.snapshot"),
-    listPage: unused("ProjectService.listPage"),
-    getShell: unused("ProjectService.getShell"),
-    listShells: unused("ProjectService.listShells"),
-    topologyRevision: Effect.die(
-      "Unused in GuestShareService.test: ProjectService.topologyRevision",
-    ),
-  }),
-);
-const layerEnvironmentControl = Layer.succeed(
-  EnvironmentControl,
-  EnvironmentControl.of({
-    namespaceProxyOrigin: unused("EnvironmentControl.namespaceProxyOrigin"),
-    list: Effect.succeed([]),
-    provisionProviders: Effect.succeed([]),
-    controlConfig: Effect.succeed(null),
-    modalForkSource: () => Effect.succeed(null),
-    modalBoxes: Effect.succeed(null),
     provisionedSkills: Effect.succeed({ codex: [{ name: "provisioned", enabled: true }] }),
-    listProvisioned: () => Effect.succeed([]),
-    start: unused("EnvironmentControl.start"),
-    stop: unused("EnvironmentControl.stop"),
-    pause: unused("EnvironmentControl.pause"),
-    resume: unused("EnvironmentControl.resume"),
-    upgrade: unused("EnvironmentControl.upgrade"),
-    switchAccount: unused("EnvironmentControl.switchAccount"),
-    keep: unused("EnvironmentControl.keep"),
-    restore: unused("EnvironmentControl.restore"),
-    presence: unused("EnvironmentControl.presence"),
-    provision: unused("EnvironmentControl.provision"),
-    attach: unused("EnvironmentControl.attach"),
-    claim: unused("EnvironmentControl.claim"),
-    touch: unused("EnvironmentControl.touch"),
-    dispose: unused("EnvironmentControl.dispose"),
   }),
 );
 const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-guest-share-" });
@@ -247,13 +207,15 @@ const layerCleanup = Layer.effect(
   Layer.provide(layerConfig),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
-const layerAnalytics = Layer.succeed(
-  AnalyticsService.AnalyticsService,
-  AnalyticsService.AnalyticsService.of({
-    record: () => Effect.succeed(true),
-    flush: Effect.void,
-    recordOwners: () => Effect.void,
-  }),
+const layerAnalytics = AnalyticsService.layer.pipe(
+  Layer.provide(
+    ManagedPolicy.layerTest({
+      schemaVersion: 1,
+      organization: "Test",
+      limits: { telemetry: false },
+    }),
+  ),
+  Layer.provide(FetchHttpClient.layer),
 );
 const makeLayerTest = (
   getHostname: Effect.Effect<string | null> = Effect.succeed("env.t3.test"),
@@ -275,12 +237,11 @@ const makeLayerTest = (
     Layer.provide(settingsLayer),
     Layer.provide(configLayer),
   );
-  return GuestShareService.layer.pipe(
+  return GuestShareService.layerWithSkillSources.pipe(
     Layer.provide(threadManagementLayer),
     Layer.provideMerge(CommandOutputHub.layer.pipe(Layer.provideMerge(orchestrationLayer))),
     Layer.provide(layerProviders),
-    Layer.provide(layerProjects),
-    Layer.provide(layerEnvironmentControl),
+    Layer.provide(layerSkillSources),
     Layer.provideMerge(settingsLayer),
     Layer.provide(layerConnect(getHostname)),
     Layer.provide(layerAnalytics),

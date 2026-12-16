@@ -49,6 +49,7 @@ export class PeerMcpClient extends Context.Service<
       readonly tool: string;
       readonly arguments: Record<string, unknown>;
       readonly limits: PeerCallLimits;
+      readonly questionCursor?: string | undefined;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
       /** The scheduled task here the call is made for, sent as `T3-Scheduled-Task`. */
@@ -296,6 +297,9 @@ const make = Effect.gen(function* () {
             ...limitHeader,
             ...senderHeader,
             ...scheduledTaskHeader,
+            ...(input.questionCursor === undefined
+              ? {}
+              : { [McpInvocationContext.QUESTION_CURSOR_HEADER]: input.questionCursor }),
             ...labelHeader,
             "mcp-session-id": sessionId,
             "mcp-protocol-version": PROTOCOL_VERSION,

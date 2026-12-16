@@ -1,3 +1,5 @@
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+
 import {
   CommandId,
   ProviderDriverKind,
@@ -76,6 +78,7 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
+import { modelFamilyOf } from "@t3tools/shared/usageLimits";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -196,14 +199,12 @@ const THREAD_PULL_REQUEST_PREVIEW_LIMIT = 5;
 // chars: CJK text runs near one token per char, which a char budget lets through at 30k tokens.
 const THREAD_READ_RESULT_MAX_BYTES = 30_000;
 
-const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 function promptTitle(prompt: string): string {
   const line = prompt.split(/[\r\n\u2028\u2029]/, 1)[0]?.trim() ?? "";
   if (line.length <= 80) return line;
   // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
   let title = "";
-  for (const { segment } of titleGraphemes.segment(line)) {
+  for (const { segment } of graphemeSegmenter().segment(line)) {
     if (title.length + segment.length > 80) break;
     title += segment;
   }
@@ -350,7 +351,9 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     schedule: task.schedule,
     nextRunAt: task.nextRunAt,
     lastRunStatus:
-      task.lastRunQueued && task.lastRunStatus === "succeeded" ? "running" : task.lastRunStatus,
+      task.lastRunStatus === "succeeded" && (task.lastRunQueued || task.lastRunInProgress)
+        ? "running"
+        : task.lastRunStatus,
     ...(task.lastRunQueued ? { lastRunQueued: true } : {}),
     ...(task.webhook?.url == null || !mayRun || task.blockedByPolicy !== undefined
       ? {}
@@ -1098,7 +1101,7 @@ function threadTitle(input: {
   const kept: string[] = [];
   let length = 0;
   let next = "";
-  for (const { segment } of titleGraphemes.segment(detail)) {
+  for (const { segment } of graphemeSegmenter().segment(detail)) {
     if (length + segment.length > 77) {
       next = segment;
       break;
@@ -3697,6 +3700,15 @@ const make = Effect.gen(function* () {
         }
       }
       const parentNodeId = parentRun.rootNodeId;
+      const familyOf = (selection: ModelSelection) =>
+        modelFamilyOf(
+          providers.find((provider) => provider.instanceId === selection.instanceId)?.driver,
+          selection.model,
+        );
+      const parentFamily = familyOf(parent.thread.modelSelection);
+      // A review on another family stays there: routing never falls back onto the family it checks.
+      const crossFamilyReview =
+        input.role === "review" && familyOf(target.modelSelection) !== parentFamily;
       // The command commits the child's preparing run, which only this call
       // prepares, so a caller that goes away must not stop it in between.
       return yield* Effect.uninterruptibleMask((restore) =>
@@ -3716,6 +3728,9 @@ const make = Effect.gen(function* () {
               task: taskPrompt(input),
               ...(title === undefined ? {} : { title }),
               modelSelection: target.modelSelection,
+              ...(crossFamilyReview
+                ? { excludeFallbackFamily: parentFamily, modelFallbackDisabled: true }
+                : {}),
               runtimeMode,
               interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
@@ -4452,6 +4467,7 @@ const make = Effect.gen(function* () {
           projectId: target.thread.projectId,
           threadId: input.threadId,
           ...(input.runId === undefined ? {} : { runId: input.runId }),
+          ...(scope.questionCursor !== undefined ? { questionCursor: scope.questionCursor } : {}),
           timeoutMs,
           ...(input.untilDelegatedWorkSettled === true ? { untilDelegatedWorkSettled: true } : {}),
           ...(input.untilOutput === true ? { untilOutput: true } : {}),
@@ -4492,6 +4508,9 @@ const make = Effect.gen(function* () {
         threadId: input.threadId,
         runId: result.run?.id ?? null,
         status,
+        ...(result.pendingQuestionRequestIds === undefined
+          ? {}
+          : { pendingQuestionRequestIds: result.pendingQuestionRequestIds }),
         timedOut: result.timedOut,
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
         ...(result.resultRun === undefined

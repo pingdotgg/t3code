@@ -1,6 +1,9 @@
 import type { ScopedProjectRef } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import {
+  resolveFallbackModelSelections,
+  resolveNewThreadModelSelection,
+} from "@t3tools/shared/usageLimits";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
@@ -26,7 +29,7 @@ export function seedDraftModelSelection(draftId: DraftId, projectRef: ScopedProj
       (useComposerDraftStore.getState().stickyActiveProvider !== null || !settings
         ? null
         : resolveProjectDefaultProviderModelSelection(providers, settings, projectRef.projectId)),
-    fallbackSelection: settings?.fallbackModelSelection ?? null,
+    fallbackSelections: resolveFallbackModelSelections(settings),
     providers,
     ...(settings ? { settings } : {}),
     projectId: projectRef.projectId,

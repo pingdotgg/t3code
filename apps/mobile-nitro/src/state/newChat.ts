@@ -15,7 +15,10 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import {
+  resolveFallbackModelSelections,
+  resolveNewThreadModelSelection,
+} from "@t3tools/shared/usageLimits";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
@@ -161,7 +164,7 @@ export function defaultNewThreadModel(
     null;
   return resolveNewThreadModelSelection({
     defaultSelection,
-    fallbackSelection: config?.settings.fallbackModelSelection ?? null,
+    fallbackSelections: resolveFallbackModelSelections(config?.settings),
     providers: config?.providers ?? [],
     now: Date.now(),
     ...(config ? { settings: config.settings } : {}),
@@ -274,6 +277,10 @@ export async function startNewChat(input: {
       : {}),
     createdAt: new Date().toISOString(),
   });
+  if (outcome === null) {
+    chips.restore();
+    return { failure: mNow(msg("The task could not be saved to the outbox.")) };
+  }
   armLiveActivityForLocalWork({
     environmentId,
     threadTitle: title,

@@ -75,6 +75,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
           yield* mergeClaudeProcessEnvironment({ homePath, enabled: true }, undefined, host),
         ).toEqual({
           CLAUDE_CODE_ENTRYPOINT: "t3-code",
+          GIT_CONFIG_PARAMETERS: "'maintenance.auto=false' 'gc.auto=0'",
           KEEP: "1",
         });
         expect(
@@ -82,6 +83,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         ).toEqual({
           CLAUDE_CODE_ENTRYPOINT: "instance",
           CLAUDE_EFFORT: "low",
+          GIT_CONFIG_PARAMETERS: "'maintenance.auto=false' 'gc.auto=0'",
           KEEP: "1",
         });
 

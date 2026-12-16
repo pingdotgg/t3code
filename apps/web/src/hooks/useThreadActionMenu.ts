@@ -110,6 +110,7 @@ export function useThreadActionMenu(input: {
     pinThread,
     confirmAndUnpinThread,
     setThreadAutoSettle,
+    setThreadModelFallback,
     archiveThread,
     deleteThread,
     markThreadUnread,
@@ -175,6 +176,7 @@ export function useThreadActionMenu(input: {
         isPinned: thread.pinnedAt != null,
         isSettled: supports.settlement && thread.settledOverride === "settled",
         autoSettleEnabled: thread.autoSettleDisabledAt == null,
+        modelFallbackAllowed: thread.modelFallbackDisabled !== true,
         isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
         canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
         hasProvisionedCloudMachine: SidebarCloud.provisionedSandboxFor(threadRef) !== null,
@@ -325,6 +327,12 @@ export function useThreadActionMenu(input: {
         case "auto-settle:disabled":
           await reportFailure(m(msg("Failed to update auto-settle")), () =>
             setThreadAutoSettle(threadRef, action === "auto-settle:enabled"),
+          );
+          return;
+        case "model-fallback:allowed":
+        case "model-fallback:pinned":
+          await reportFailure(m(msg("Failed to update fallback models")), () =>
+            setThreadModelFallback(threadRef, action === "model-fallback:allowed"),
           );
           return;
         case "rename":

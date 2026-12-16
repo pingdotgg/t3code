@@ -1,5 +1,6 @@
 import type { ModelPreferences } from "@t3tools/contracts/settings";
 import {
+  codexMcpToolApprovalKey,
   DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
@@ -30,7 +31,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { deepMerge } from "./Struct.ts";
 import { fromLenientJson } from "./schemaJson.ts";
-import { createModelSelection, readCustomModelEntries } from "./model.ts";
+import { createModelSelection, modelSelectionsEqual, readCustomModelEntries } from "./model.ts";
 import {
   getBackgroundActivityBaseProfile,
   normalizeBackgroundActivitySettings,
@@ -420,6 +421,24 @@ export function setProjectMcpServer(
   };
 }
 
+/** Keeps the ordered list and its legacy single-entry mirror in step, whichever a client sent. */
+function fallbackModelSelectionsPatch(
+  patch: ServerSettingsPatch,
+): Pick<ServerSettings, "fallbackModelSelection" | "fallbackModelSelections"> | undefined {
+  if (patch.fallbackModelSelections !== undefined) {
+    const deduped = patch.fallbackModelSelections.filter(
+      (selection, index, all) =>
+        all.findIndex((other) => modelSelectionsEqual(other, selection)) === index,
+    );
+    return { fallbackModelSelections: deduped, fallbackModelSelection: deduped[0] ?? null };
+  }
+  if (patch.fallbackModelSelection === undefined) return undefined;
+  return {
+    fallbackModelSelection: patch.fallbackModelSelection,
+    fallbackModelSelections: patch.fallbackModelSelection ? [patch.fallbackModelSelection] : [],
+  };
+}
+
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
@@ -446,6 +465,8 @@ export function applyServerSettingsPatch(
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
     removeProjectMcpServer,
+    rememberCodexMcpToolApproval,
+    revokeCodexMcpToolApprovals,
     setAgentMcpServerOff,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
@@ -454,6 +475,19 @@ export function applyServerSettingsPatch(
     projectScriptOverrides: _legacyScripts,
     ...patchForMerge
   } = patch;
+  let codexMcpToolApprovals = current.codexMcpToolApprovals;
+  if (rememberCodexMcpToolApproval !== undefined) {
+    const key = codexMcpToolApprovalKey(rememberCodexMcpToolApproval);
+    if (!codexMcpToolApprovals.some((approval) => codexMcpToolApprovalKey(approval) === key)) {
+      codexMcpToolApprovals = [...codexMcpToolApprovals, rememberCodexMcpToolApproval];
+    }
+  }
+  if (revokeCodexMcpToolApprovals !== undefined) {
+    const revoked = new Set(revokeCodexMcpToolApprovals.map(codexMcpToolApprovalKey));
+    codexMcpToolApprovals = codexMcpToolApprovals.filter(
+      (approval) => !revoked.has(codexMcpToolApprovalKey(approval)),
+    );
+  }
   const currentBackgroundActivity = normalizeServerBackgroundActivitySettings(current);
   const backgroundActivityPatch =
     backgroundActivityProfile !== undefined
@@ -657,9 +691,7 @@ export function applyServerSettingsPatch(
     ...(patch.defaultModelSelection !== undefined
       ? { defaultModelSelection: patch.defaultModelSelection }
       : {}),
-    ...(patch.fallbackModelSelection !== undefined
-      ? { fallbackModelSelection: patch.fallbackModelSelection }
-      : {}),
+    ...fallbackModelSelectionsPatch(patch),
     ...(patch.speechPostProcessingModelSelection !== undefined
       ? { speechPostProcessingModelSelection: patch.speechPostProcessingModelSelection }
       : {}),
@@ -732,6 +764,7 @@ export function applyServerSettingsPatch(
   );
   const updated = {
     ...withIdleCompaction(nextWithReplacementsBase, patchedIdleCompaction(current, patch)),
+    codexMcpToolApprovals,
     ...deriveLegacyProjectOverrides(nextWithReplacementsBase),
     backgroundActivity: normalizedBackgroundActivity,
     automaticGitFetchInterval: resolvedBackgroundActivity.automaticGitFetchInterval,

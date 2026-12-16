@@ -683,6 +683,26 @@ export async function regenerateThreadTitle(input: Thread) {
   }
 }
 
+export async function setThreadModelFallback(input: Thread, allowed: boolean) {
+  const thread = liveThread(input);
+  impactHaptic();
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.updateMetadata,
+    {
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id, modelFallbackDisabled: !allowed },
+    },
+    { reportFailure: false },
+  );
+  if (result._tag === "Failure") {
+    alert(
+      m(msg("Could not update fallback models")),
+      failureText(result.cause, m(msg("The thread could not be updated."))),
+    );
+  }
+}
+
 export async function renameThread(input: Thread) {
   const thread = liveThread(input);
   const entered = await prompt({
@@ -809,8 +829,6 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
     threads: appAtomRegistry.get(steadyNavigationThreadShellsAtom),
     section,
     now: nowIso,
-    settlementEnvironmentIds: loaded,
-    snoozeEnvironmentIds: loaded,
   });
   const assignments = createThreadMovePlanner({
     allThreads: shells,

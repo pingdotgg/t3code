@@ -62,7 +62,7 @@ export function ProjectsScreen() {
     />
   );
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       <GroupedSection key="add">
         <GroupedRow
           icon="plus"
@@ -105,7 +105,7 @@ export function ProjectScreen() {
   const group = useAtomValue(projectGroupsAtom).find((entry) => entry.key === groupKey);
   if (group === undefined) {
     return (
-      <SettingsPage>
+      <SettingsPage lazy>
         <Note>{m(msg("This project is no longer on a connected environment."))}</Note>
       </SettingsPage>
     );
@@ -206,7 +206,7 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
   const trimmed = name.trim();
 
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       <GroupedSection title={m(msg("Project"))} footer={checkoutCount(members.length, m)}>
         <FieldRow
           placeholder={m(msg("Project name"))}

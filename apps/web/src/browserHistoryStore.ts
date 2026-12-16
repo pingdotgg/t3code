@@ -25,7 +25,7 @@ import {
   readProjects,
   readThreadShell,
   useProjects,
-  useQuietThreadShell,
+  useThreadWorkspace,
 } from "~/state/entities";
 import { readPrimaryEnvironmentId, usePrimaryEnvironmentId } from "~/state/environments";
 import { readPreparedConnection } from "~/state/session";
@@ -705,7 +705,7 @@ const EMPTY_HISTORY: ReadonlyArray<BrowserHistoryEntry> = [];
 
 function useThreadHistoryProjectKey(ref: ScopedThreadRef): string | null {
   const threadKey = scopedThreadKey(ref);
-  const shellProjectId = useQuietThreadShell(ref)?.projectId ?? null;
+  const shellProjectId = useThreadWorkspace(ref)?.projectId ?? null;
   const draftProjectKey = useComposerDraftStore((state) => {
     const draft = state.getDraftSessionByRef(ref);
     return draft ? scopedProjectKey(scopeProjectRef(draft.environmentId, draft.projectId)) : null;

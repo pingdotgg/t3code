@@ -173,18 +173,13 @@ vi.mock("./WorkspaceTabsContext", async () => {
   const { createContext, useContext } = await import("react");
   const Context = createContext<{
     readonly dispatch: () => undefined;
-    readonly isTabActive: () => boolean;
     readonly bottomClearance?: number;
   } | null>(null);
   return {
     WorkspaceTabsContext: Context,
     useWorkspaceTabs: () => ({ state: mocks.state, dispatch: () => undefined }),
     useWorkspaceTabControls: () =>
-      useContext(Context) ?? {
-        dispatch: () => undefined,
-        isTabActive: () => false,
-        bottomClearance: 16,
-      },
+      useContext(Context) ?? { dispatch: () => undefined, bottomClearance: 16 },
     useWorkspaceTabsSelector: <A>(select: (state: WorkspaceTabsState) => A) =>
       mocks.state ? select(mocks.state) : undefined,
   };

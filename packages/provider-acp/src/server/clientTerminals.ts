@@ -1,3 +1,4 @@
+import { agentGitOverrides } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as Channel from "effect/Channel";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -276,7 +277,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
                   shellCommands: options.shellCommands,
                   posixShell,
                   defaultCwd: options.defaultCwd,
-                  environment,
+                  environment: { ...environment, ...agentGitOverrides(environment, isWindows) },
                   forceKillAfter,
                 }),
               )

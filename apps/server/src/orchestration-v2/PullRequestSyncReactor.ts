@@ -955,15 +955,16 @@ export const make = Effect.gen(function* () {
     function* (threadId: ThreadId, item: CommandExecution) {
       if (isOrchestrationV2WorkActive(item.status) || !isPushCommand(item.input)) return;
       const threads = yield* projections.getThreadsWithPullRequests(threadId);
-      const answered = threads.some((thread) =>
-        (thread.pullRequests ?? []).some((link) => link.watch?.checksPending !== undefined),
+      const watching = threads.some((thread) =>
+        thread.pullRequests?.some((link) => link.watch !== undefined),
       );
-      if (!answered) return;
+      if (!watching) return;
       yield* engine.dispatch({
         type: "thread.pull-request-watch.checks-reopen",
         // Stable per command, so a repeated settlement clears an answer read since only once.
         commandId: CommandId.make(`server:pr-push-checks:${threadId}:${item.id}`),
         threadId,
+        afterPush: true,
       });
     },
     (effect, threadId) =>

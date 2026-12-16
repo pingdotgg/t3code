@@ -205,30 +205,47 @@ function needsHtmlParser(node: MarkdownImageHastNode, scope: HtmlScope): boolean
     ) {
       return true;
     }
-    inner = {
-      anchor: scope.anchor || tagName === "a",
-      paragraph: scope.paragraph || tagName === "p",
-      heading: scope.heading || heading,
-    };
-    const properties = node.properties ?? {};
-    for (const key of Object.keys(properties)) {
-      const value = properties[key];
-      const info = find(html, key);
-      if (
-        value === false ||
-        value === null ||
-        value === undefined ||
-        Number.isNaN(value) ||
-        (!value && info.boolean)
-      ) {
-        delete properties[key];
-      } else if (value === true && !info.boolean && !info.overloadedBoolean) {
-        properties[key] = "";
+    const nextAnchor = scope.anchor || tagName === "a";
+    const nextParagraph = scope.paragraph || tagName === "p";
+    const nextHeading = scope.heading || heading;
+    if (
+      nextAnchor !== scope.anchor ||
+      nextParagraph !== scope.paragraph ||
+      nextHeading !== scope.heading
+    ) {
+      inner = {
+        anchor: nextAnchor,
+        paragraph: nextParagraph,
+        heading: nextHeading,
+      };
+    }
+    const properties = node.properties;
+    if (properties !== undefined) {
+      // `delete` inside `for...in` is far slower in V8 than over a key snapshot.
+      for (const key of Object.keys(properties)) {
+        const value = properties[key];
+        const info = find(html, key);
+        if (
+          value === false ||
+          value === null ||
+          value === undefined ||
+          Number.isNaN(value) ||
+          (!value && info.boolean)
+        ) {
+          delete properties[key];
+        } else if (value === true && !info.boolean && !info.overloadedBoolean) {
+          properties[key] = "";
+        }
       }
     }
-    delete (node as { data?: unknown }).data;
+    if ("data" in node) delete (node as { data?: unknown }).data;
   }
-  return (node.children ?? []).some((child) => needsHtmlParser(child, inner));
+  const children = node.children;
+  if (children === undefined || children.length === 0) return false;
+  for (let i = 0; i < children.length; i += 1) {
+    if (needsHtmlParser(children[i]!, inner)) return true;
+  }
+  return false;
 }
 
 const TOP_SCOPE: HtmlScope = { anchor: false, paragraph: false, heading: false };
@@ -542,11 +559,14 @@ export function remarkAssistantInsights(this: Processor) {
   };
 }
 
-const imageSourceProcessor = unified()
-  .use(remarkParse)
-  .use(CHAT_MARKDOWN_REMARK_PLUGINS)
-  .use(remarkRehype, { allowDangerousHtml: true })
-  .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+function createImageSourceProcessor() {
+  return unified()
+    .use(remarkParse)
+    .use(CHAT_MARKDOWN_REMARK_PLUGINS)
+    .use(remarkRehype, { allowDangerousHtml: true })
+    .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+}
+let imageSourceProcessor: ReturnType<typeof createImageSourceProcessor> | undefined;
 
 interface ImageSourceNode {
   readonly type: string;
@@ -578,11 +598,15 @@ export function chatMarkdownImageSources(markdown: string): Array<string> {
     }
     node.children?.forEach(visit);
   };
-  visit(imageSourceProcessor.runSync(imageSourceProcessor.parse(markdown)) as ImageSourceNode);
+  const processor = (imageSourceProcessor ??= createImageSourceProcessor());
+  visit(processor.runSync(processor.parse(markdown)) as ImageSourceNode);
   return sources;
 }
 
-const linkDestinationProcessor = unified().use(remarkParse).use(remarkKeepWindowsPaths);
+function createLinkDestinationProcessor() {
+  return unified().use(remarkParse).use(remarkKeepWindowsPaths);
+}
+let linkDestinationProcessor: ReturnType<typeof createLinkDestinationProcessor> | undefined;
 
 // An angle destination cannot hold an unescaped `<` or `>`, or end on a lone backslash.
 const ANGLE_DESTINATION_CONTENT = /^(?:[^\\<>]|\\.)*$/;
@@ -593,7 +617,8 @@ export function decodeMarkdownLinkEscapes(href: string): string {
   if (href.includes("&")) {
     // The extractor drops angle brackets, and only that form keeps an unmatched `)` in the path.
     const destination = ANGLE_DESTINATION_CONTENT.test(href) ? `<${href}>` : href;
-    const paragraph = linkDestinationProcessor.parse(`[](${destination})`).children[0];
+    const processor = (linkDestinationProcessor ??= createLinkDestinationProcessor());
+    const paragraph = processor.parse(`[](${destination})`).children[0];
     const link = paragraph?.type === "paragraph" ? paragraph.children[0] : undefined;
     if (link?.type === "link") return link.url;
   }

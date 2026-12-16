@@ -28,10 +28,16 @@ import {
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
-import { environmentComposerContext } from "../../lib/composerContext";
+import {
+  assistantCitationDraftWithinLimit,
+  environmentComposerContext,
+} from "../../lib/composerContext";
 import { uuidv4 } from "../../lib/uuid";
 import {
+  type ComposerDraftInsertion,
   getComposerDraftSnapshot,
+  composerContextImportsAtom,
+  setComposerContextImporting,
   setComposerDraftContext,
   useComposerDraftSelection,
 } from "../../state/use-composer-drafts";
@@ -49,6 +55,7 @@ import {
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
 import {
+  providerSkillInstructions,
   dedupeProviderSkillsByName,
   dedupeSlashMenuItems,
   getProviderSkillsForSlashMenu,
@@ -78,6 +85,12 @@ import type { ModelOption } from "../../lib/modelOptions";
 import type { MessageResolver } from "../../i18n/messages";
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
 import { scoreSlashSkillQuery } from "./composerSlashSkillSearch";
+import { awaitAtomResult, settleAsyncResult } from "@t3tools/client-runtime/state/runtime";
+import * as Effect from "effect/Effect";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { projectEnvironment } from "../../state/projects";
+import { useStableCallback } from "../../lib/useStableCallback";
+import { startComposerDraftOperation } from "../../state/composerDraftOperations";
 
 const idleWorkspaceSnapshotRefreshAtom: Atom.Atom<unknown> = Atom.make<void>(undefined).pipe(
   Atom.withLabel("mobile:provider-workspace-snapshot-refresh:idle"),
@@ -460,7 +473,13 @@ export function useComposerCommandMenu({
     }
 
     if (trigger.kind === "skill") {
-      const enabledSkills = dedupeProviderSkillsByName(skills.filter(isProviderSkillUserInvocable));
+      const enabledSkills = dedupeProviderSkillsByName(
+        skills.filter(isProviderSkillUserInvocable),
+      ).filter(
+        (skill) =>
+          draftMessage[trigger.rangeStart] !== ":" ||
+          (skill.path !== undefined && !skill.path.startsWith("acp://")),
+      );
       const normalizedQuery = providerSkillSearchText(
         normalizeSearchQuery(trigger.query, { trimLeadingPattern: /^\p{Sc}+/u }),
       );
@@ -592,10 +611,110 @@ export function useComposerCommandMenu({
     return [];
   })();
 
-  const onSelect = (item: ComposerCommandItem) => {
+  const insertSkillText = useStableCallback(
+    (input: {
+      ownerKey: string;
+      workspaceKey: string;
+      prompt: string;
+      trigger: ComposerTrigger;
+      instructions: string | null;
+    }) => {
+      if (
+        ownerKey !== input.ownerKey ||
+        input.workspaceKey !== `${environmentId}:${projectCwd}` ||
+        draftMessage !== input.prompt ||
+        getComposerDraftSnapshot(input.ownerKey).text !== input.prompt ||
+        selection.start !== input.trigger.rangeEnd ||
+        selection.end !== input.trigger.rangeEnd
+      )
+        return;
+      if (input.instructions === null) {
+        Dialog.alert(
+          gt`Couldn't insert skill instructions. Choose a complete, readable local skill file.`,
+        );
+        return;
+      }
+      const next = replaceTextRange(
+        input.prompt,
+        input.trigger.rangeStart,
+        input.trigger.rangeEnd,
+        `${input.instructions}\n`,
+      );
+      if (!assistantCitationDraftWithinLimit(next.text)) {
+        Dialog.alert(
+          gt`These skill instructions would make the message too long to send. Shorten the draft or choose a shorter skill.`,
+        );
+        return;
+      }
+      setSelection({ start: next.cursor, end: next.cursor });
+      onChangeDraftMessage(next.text);
+    },
+  );
+  const onSelect = (item: ComposerCommandItem, live?: ComposerDraftInsertion) => {
     if (!trigger) return;
+    const text = live?.text ?? draftMessage;
+    let active = trigger;
+    if (live && text !== draftMessage) {
+      // A native flush can move the caret to another command. Follow the original token only.
+      const { rangeStart, rangeEnd } = trigger;
+      const prefix = text.startsWith(draftMessage.slice(0, rangeEnd));
+      const suffix = text.endsWith(draftMessage.slice(rangeStart));
+      // Repeated text can leave two plausible copies. Don't run a command on a guess.
+      if (prefix === suffix) return;
+      const offset = prefix ? 0 : text.length - draftMessage.length;
+      const end = rangeEnd + offset;
+      const extended = /\S/u.test(text[end] ?? "") && text[end] !== draftMessage[rangeEnd];
+      if (extended && live.end <= end) return;
+      const mapped = detectComposerMenuTrigger(text, extended ? live.end : end);
+      if (!mapped || mapped.kind !== trigger.kind || mapped.rangeStart !== rangeStart + offset)
+        return;
+      active = mapped;
+      if (
+        (item.type === "provider-slash-command" ||
+          (item.type === "slash-command" && item.command !== "model")) &&
+        !isTriggerAtPromptStart(text, active)
+      )
+        return;
+    }
+    if (item.type === "skill" && text[active.rangeStart] === ":") {
+      const skillPath = item.skill.path;
+      if (!environmentId || !projectCwd || !ownerKey || skillPath === undefined) return;
+      if (appAtomRegistry.get(composerContextImportsAtom)[ownerKey]) return;
+      const operation = startComposerDraftOperation(ownerKey);
+      const skillTrigger = active;
+      setComposerContextImporting(ownerKey, true);
+      void settleAsyncResult(() =>
+        Effect.runPromiseExit(
+          awaitAtomResult(
+            appAtomRegistry,
+            projectEnvironment.readFile({
+              environmentId,
+              input: { cwd: projectCwd, relativePath: skillPath },
+            }),
+            { refresh: true },
+          ).pipe(Effect.timeout("15 seconds")),
+          { signal: operation.signal },
+        ),
+      )
+        .then((result) => {
+          if (operation.signal.aborted) return;
+          insertSkillText({
+            ownerKey,
+            workspaceKey: `${environmentId}:${projectCwd}`,
+            prompt: text,
+            trigger: skillTrigger,
+            instructions:
+              result._tag === "Success" ? providerSkillInstructions(result.value) : null,
+          });
+        })
+        .finally(() => {
+          operation.finish();
+          setComposerContextImporting(ownerKey, false);
+        });
+      return;
+    }
     if (item.type === "environment") {
-      if (!ownerKey || trigger.kind !== "path") return;
+      if (!ownerKey || active.kind !== "path") return;
       const record = environmentComposerContext(item.environmentId, item.label);
       const existing = getComposerDraftSnapshot(ownerKey).context?.records ?? [];
       const alreadyAttached = existing.some((entry) => entry.contextId === record.contextId);
@@ -607,9 +726,9 @@ export function useComposerCommandMenu({
         return;
       }
       const result = replaceTextRange(
-        draftMessage,
-        trigger.rangeStart,
-        trigger.rangeEnd,
+        text,
+        active.rangeStart,
+        active.rangeEnd,
         `${formatComposerContextReference(record)} `,
       );
       onChangeDraftMessage(result.text);
@@ -624,7 +743,7 @@ export function useComposerCommandMenu({
       return;
     }
     if (item.type === "thread") {
-      if (!ownerKey || trigger.kind !== "path") return;
+      if (!ownerKey || active.kind !== "path") return;
       const shell = threadShells.find(
         (candidate) =>
           candidate.environmentId === item.thread.environmentId &&
@@ -642,9 +761,9 @@ export function useComposerCommandMenu({
         return;
       }
       const result = replaceTextRange(
-        draftMessage,
-        trigger.rangeStart,
-        trigger.rangeEnd,
+        text,
+        active.rangeStart,
+        active.rangeEnd,
         `${formatComposerContextReference(record)} `,
       );
       onChangeDraftMessage(result.text);
@@ -661,7 +780,7 @@ export function useComposerCommandMenu({
     if (item.type === "pull-request") {
       if (
         !ownerKey ||
-        trigger.kind !== "pull-request" ||
+        active.kind !== "pull-request" ||
         !items.some((candidate) => candidate.id === item.id)
       )
         return;
@@ -677,9 +796,9 @@ export function useComposerCommandMenu({
         return;
       }
       const result = replaceTextRange(
-        draftMessage,
-        trigger.rangeStart,
-        trigger.rangeEnd,
+        text,
+        active.rangeStart,
+        active.rangeEnd,
         `${formatComposerContextReference(record)} `,
       );
       onChangeDraftMessage(result.text);
@@ -693,7 +812,7 @@ export function useComposerCommandMenu({
     }
 
     const clearTriggerThen = (action: () => void) => {
-      const cleared = replaceTextRange(draftMessage, trigger.rangeStart, trigger.rangeEnd, "");
+      const cleared = replaceTextRange(text, active.rangeStart, active.rangeEnd, "");
       setSelection({ start: cleared.cursor, end: cleared.cursor });
       onChangeDraftMessage(cleared.text);
       action();
@@ -715,7 +834,7 @@ export function useComposerCommandMenu({
       return;
     }
 
-    const result = resolveComposerCommandSelection({ draftMessage, trigger, item });
+    const result = resolveComposerCommandSelection({ draftMessage: text, trigger: active, item });
     setSelection({ start: result.cursor, end: result.cursor });
     onChangeDraftMessage(result.text);
   };

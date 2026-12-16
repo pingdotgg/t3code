@@ -3532,6 +3532,8 @@
     " erneut zu versuchen."
   ],
   "bea831d808c58a30": "Server-Update fehlgeschlagen:",
+  "806f44c2bf6a1aa6": "T3 Code-Tools",
+  "4794fd5ae2302a97": [["count"], " immer erlaubt"],
   "7d58eea9b7b3617b": "Die Umgebungsdaten konnten nicht synchronisiert werden.",
   "1f18ce565b54190e": [
     [
@@ -3720,6 +3722,7 @@
     ]
   ],
   "a413c99814db28ad": "Genehmigung für Push-Hooks",
+  "c28f422543af48ca": "In diesem Projekt immer erlauben",
   "a27e1df3756e7612": "Push-Hooks dieses Repositorys ausführen?",
   "cd0fd292769f4198": "Hook-Datei",
   "86fd5e56fce46f08": "Konfigurierter Hook",
@@ -7987,6 +7990,7 @@
   "d83ad0e030e11756": "Projekt erstellt",
   "34a59f5a86403a52": "Thread konnte nicht in ein Projekt umgewandelt werden",
   "47ceb9578c6420dc": "Automatisches Erledigen konnte nicht aktualisiert werden",
+  "c6c814eac0fd7876": "Aktualisieren der Ausweichmodelle fehlgeschlagen",
   "d496164500ab1b6d": "Pfad nicht verfügbar",
   "aed3c03f29d8a756": "Dieser Thread hat keinen Arbeitsbereichspfad zum Kopieren.",
   "4bc62b1c19ddcfc8": ["Thread „", ["title"], "“ archivieren?"],
@@ -8716,6 +8720,9 @@
   "662e3aee2fab6995": "Verhalten beim automatischen Erledigen",
   "b342eb56e62beedd": "Einstellungen folgen",
   "8f769eaef1b7d7e8": "Nie",
+  "74f86f942a6d6bf5": "Wenn das Kontingent aufgebraucht ist",
+  "a3943385110987e7": "Ausweichmodelle erlauben",
+  "f0b98539e4c7738d": "Beim aktuellen Modell bleiben",
   "53f81ff92ff07943": "Thread-ID",
   "875235e18aff9e7e": "Thread archivieren",
   "22cdd22bba830acc": "Löschen",
@@ -10252,6 +10259,9 @@
     " Tokens"
   ],
   "5e304d3afa0b58f1": "Durch Umlenken abgebrochen",
+  "4e3942af3dfcf2dc": "Minikarte mit Systemaudio synchronisieren",
+  "73b77a70fe8f8de2": "Die sichtbare Minikarte reagiert automatisch auf alle Töne dieses Geräts, einschließlich Anrufen und Hinweisen. Zum Start ist Bildschirmzugriff erforderlich. Die Videoaufnahme stoppt sofort. Audio bleibt auf diesem Gerät und wird nie gespeichert.",
+  "823d3d690f50920d": "Die Synchronisierung mit Systemaudio konnte nicht gestartet werden. Überprüfe die Zugriffsrechte für Bildschirm und Systemaudio.",
   "a060187e70ab99ff": "Neues Modell",
   "9c02cb24883723b8": "Neu",
   "6be60e9733a1cef6": "Aus Favoriten entfernen",
@@ -11271,6 +11281,7 @@
   "17c5901350cb0438": "Du hast das Limit deines Workspaces für die Nutzung deines ChatGPT-Abos in anderen Apps erreicht.",
   "c91d9833437dbf90": "Der Zeitpunkt der Zurücksetzung ist vorbei. Versuche den Thread manuell erneut.",
   "47e24e1cc965deb3": "Automatisches Fortsetzen konnte nicht geändert werden",
+  "963ff2d630a46c2d": "Ausweichmodelle konnten nicht aktualisiert werden",
   "a1e2aa31871695e4": "Automatisches Fortsetzen abbrechen",
   "35caf7a3c7b51ac3": "Jetzt fortsetzen",
   "a6fa2e924e9b2ab2": "Bei Zurücksetzung fortsetzen",
@@ -15497,6 +15508,7 @@
   "7b11edc242a29002": "Im Review",
   "5fdab46eb9ca236f": "Verfasst",
   "bfe64d19a9ab2aa8": "Merge-Bereitschaft",
+  "414c9ade40857df8": "Nummer",
   "b6edb2d330721604": "Wartet auf mich",
   "331f9006b4859f9c": "Neueste angezeigt",
   "982b7558f3bba684": "Älteste angezeigt",
@@ -17573,6 +17585,9 @@
   "7e162f5e585f704e": "Thread: Stoppen",
   "fc6b079f314157b8": "Thread: Vorheriger",
   "1c49865d3474a6fc": "Thread: Nächster",
+  "b81f5fc9003057ee": "Thread: Vorherige Runde",
+  "173fd40dfa216f55": "Thread: Nächste Runde",
+  "30d79ff11cedf981": "Thread: Zwischen gelesen und ungelesen wechseln",
   "f3d8f81de0f3f663": "Thread: Erledigen",
   "81af34b9e2bb4ed7": "Thread: Anheften",
   "8298dd9ebe225f36": "Thread: Titel neu erzeugen",
@@ -18009,11 +18024,15 @@
   "7e8a1d4610743a59": "Standard-Arbeitsbereich auf Standard zurücksetzen",
   "8a0d63098b57730b": "Standard-Arbeitsbereich",
   "8c7ad7f810c97e18": "Nicht verfügbar",
-  "8ee7d7ae0ae8d019": "Wird für neue Threads verwendet, wenn das Nutzungskontingent des Anbieters des Standardmodells aufgebraucht ist.",
-  "63e5ae80405f2664": "Ausweichmodell auf Standard zurücksetzen",
   "c190142bc3ddfe92": "Ausweichmodell",
   "367731ba52fe87d8": "Keins",
+  "68e95f0d44a20a71": "Ausweichmodell nach oben verschieben",
+  "0684a0e8adf1f521": "Ausweichmodell nach unten verschieben",
+  "162656b55523f24f": "Ausweichmodell entfernen",
+  "c7a1a06f7985925f": "Werden der Reihe nach für neue Threads verwendet und wenn das Nutzungskontingent des Anbieters eines Threads aufgebraucht ist, außer der Thread bleibt bei seinem Modell.",
+  "7ea4677e030e6a5f": "Ausweichmodelle auf Standard zurücksetzen",
   "c79388eb51b3174d": "Ausweichmodell nicht gespeichert",
+  "fa77f0ef80246f62": ["Ausweichmodell ", ["position"]],
   "bd96d1be6b0a3e4e": "Neue Threads",
   "557c56510769a334": "Berechtigungen für neue Threads in diesem Projekt.",
   "68ed8b9e3bc92b69": "Standardberechtigungen für neue Threads. Projekte können sie überschreiben.",
@@ -18039,6 +18058,7 @@
   "f57d3bd76279358a": "Wie neue Worktrees Git-Submodule befüllen. Projekte und ihre t3.json können das überschreiben.",
   "cd0d6666e9f8a577": "Worktree-Submodule auf Standard zurücksetzen",
   "c6cf90f7bf8cd51f": "Worktree-Submodule",
+  "47f33ea20cb99b12": "Ausweichmodell hinzufügen",
   "2c2b437431e4cd1d": "Keine Anbieter verfügbar",
   "561c7b30cbf698ec": "Zuletzt ausgewählt",
   "114072624c01ed47": "Projektdateien werden durchsucht…",
@@ -20797,7 +20817,10 @@
   "c8d5543577ecec87": "Anweisungen für Thread-Titel auf Standard zurücksetzen",
   "4a1a459e284d0d3e": "Titel auf wenige Wörter beschränken. Mit dem Hauptthema beginnen.",
   "66029954dc3532cb": "MCP-Server",
-  "c5f83d20a9dc96d6": "MCP-Server gelten für die gesamte Umgebung. Wähle „Alle Projekte“, um sie zu ändern.",
+  "1ed037385c0ab77b": "Server dieses Projekts",
+  "c05d6d0dace18dc4": "Nur Agenten, die in diesem Projekt arbeiten, erhalten diese.",
+  "a9a28873cfcc18bd": "Diese Server gelten für die gesamte Umgebung. Wähle „Alle Projekte“, um sie zu ändern.",
+  "87fb3f6be3f8e816": ["Genehmigung für ", ["tool"], " widerrufen"],
   "f0636125267e255b": ["Abmelden fehlgeschlagen: ", ["server"]],
   "7f29049c25857579": ["Abgemeldet von ", ["server"]],
   "50c4ca8304c74866": [["server"], " konnte nicht entfernt werden"],
@@ -20833,8 +20856,10 @@
   "56f2dbd498ad43c7": "Konnte ihn nicht erreichen, um eine Anmeldung zu prüfen.",
   "6e26e63dc5feafca": "Nutzt Header",
   "f32721eb9465ffc3": "Nutzt die hier gesetzten Header. Jeder Agent erhält ihn.",
+  "2c61b7165fa9c4bb": "Nutzt die hier gesetzten Header. Jeder Agent in diesem Projekt erhält ihn.",
   "599789f783e8fee1": "Keine Anmeldung",
   "9eac33b5dfe37339": "Braucht keine Anmeldung. Jeder Agent erhält ihn.",
+  "c81395b5770debd2": "Braucht keine Anmeldung. Jeder Agent in diesem Projekt erhält ihn.",
   "df44fd2648fe2216": "Läuft auf diesem Rechner; Agenten starten ihn selbst.",
   "9707bea3eb79cb1a": "Unverschlüsseltes HTTP zu einem anderen Rechner; T3 Code sendet keine Anmeldung dorthin.",
   "87f474254f5564fe": "In den Einstellungen deaktiviert.",
@@ -20966,6 +20991,7 @@
     " nicht mehr verwenden; die Datei bleibt auf der Festplatte"
   ],
   "d810ec7c6078968a": [["name"], " löschen"],
+  "929573e3cfc82ae9": "Es kann immer nur ein Modell gleichzeitig heruntergeladen oder geändert werden. Warten Sie, bis der aktuelle Vorgang abgeschlossen ist, und versuchen Sie es dann erneut.",
   "07eef13e9bd59a25": "Wörter hinzufügen, durch Kommas getrennt",
   "79bd76f73cb78738": ["Ein Wort oder eine Phrase zu ", ["label"], " hinzufügen"],
   "77c7740b0f77268b": ["Alias für ", ["term"]],
@@ -21282,7 +21308,8 @@
   "cb8537abe04821da": "name symbol emoji bild checkout entfernen löschen",
   "6a8eb002d70c2a5f": "Standardmodell",
   "467875da50db85b7": "neuer thread projekt anbieter reasoning aufwand",
-  "7faaa0f1c83fec5b": "ausweich agent anbieter nutzung aufgebraucht neue threads",
+  "0284883ec4c4ee09": "Ausweichmodelle",
+  "3f2132592a4c5ccd": "ausweich agent anbieter nutzung aufgebraucht neue threads reihenfolge",
   "6d8e3d01a4c7a48f": "neuer thread standard laufzeitmodus beaufsichtigt genehmigungen änderungen automatisch annehmen vollzugriff",
   "07b88f0e514ec75b": "Farbschema",
   "814fc53dfb629524": "darstellung hell dunkel system modus",
@@ -23722,20 +23749,20 @@
     [
       "count",
       "plural",
-      {
-        "one": ["Removed in ", ["count"], " hour"],
-        "other": ["Removed in ", ["count"], " hours"]
-      }
+      [
+        ["one", ["Removed in ", ["count"], " hour"]],
+        ["other", ["Removed in ", ["count"], " hours"]]
+      ]
     ]
   ],
   "2cc7ffc78bba4f25": [
     [
       "count",
       "plural",
-      {
-        "one": ["Removed in ", ["count"], " day"],
-        "other": ["Removed in ", ["count"], " days"]
-      }
+      [
+        ["one", ["Removed in ", ["count"], " day"]],
+        ["other", ["Removed in ", ["count"], " days"]]
+      ]
     ]
   ],
   "3a9a42c6fa646c3d": "Kept",
@@ -23842,10 +23869,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " working chat"],
-        "other": [["count"], " working chats"]
-      }
+      [
+        ["one", [["count"], " working chat"]],
+        ["other", [["count"], " working chats"]]
+      ]
     ],
     "?"
   ],
@@ -23854,10 +23881,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " chat"],
-        "other": [["count"], " chats"]
-      }
+      [
+        ["one", [["count"], " chat"]],
+        ["other", [["count"], " chats"]]
+      ]
     ]
   ],
   "3e04770161628ecb": ["Sent to ", ["sent"], " of ", ["total"], " chats"],
@@ -23867,10 +23894,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " aktiver Chat hängt möglicherweise"],
-        "other": [["count"], " aktive Chats hängen möglicherweise"]
-      }
+      [
+        ["one", [["count"], " aktiver Chat hängt möglicherweise"]],
+        ["other", [["count"], " aktive Chats hängen möglicherweise"]]
+      ]
     ]
   ],
   "56d22d7c1b72e1f4": "Alle Status kopieren",
@@ -23881,10 +23908,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " aktiver Chat"],
-        "other": [["count"], " aktive Chats"]
-      }
+      [
+        ["one", [["count"], " aktiver Chat"]],
+        ["other", [["count"], " aktive Chats"]]
+      ]
     ]
   ],
   "c0e1f61c03995996": "Fleet-Board",
@@ -23910,15 +23937,16 @@
   "256148f1a73c1d67": "Thread-Status",
   "960c52b8d97eea57": [
     "Aktualisiert ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "bfcd232c96847018": "Veraltet: Der Agent hat einen Durchgang beendet, ohne es zu aktualisieren",
   "24c29dc81a9727f2": "Watch report from T3 Code",
   "e7b259a165f8665c": "Switching...",
   "17d92bc7d0d96b75": "Switch account",
+  "059aa3dd6b45276c": "Bei diesem Modell bleiben",
   "146138aaabaa26bc": "Waking up…",
   "8e4795b17c7394f4": [
     "Für ",
@@ -23929,17 +23957,17 @@
   "646ff18e0ba315d4": ["Phase ", ["stage"], " von 5: ", ["label"]],
   "164c63296a3d4a7a": [
     "Offene PRs: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "cabf89766b7449bf": [
     "+ ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " weitere"
   ],
   "ace3070cbeb32e31": "Weniger anzeigen",
@@ -23954,81 +23982,81 @@
   "8e757bef52493ad8": "Threads filtern…",
   "a199f6918cd06b5b": "Rechner",
   "90145810350a8ddc": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " von ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " verbunden"
   ],
   "754ec4c33ae929da": "Noch keine Rechner",
   "24016f2edd108619": [
     "(hängend: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     ")"
   ],
   "a7b5adcf1d705297": "Aktiv",
   "f5182f0c1ffa133d": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " arbeiten · ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " warten"
   ],
   "00805707e7ed5605": [
     "Hängend: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "6fb3eb1e0158e499": "keine hängen",
   "4ee642b724e9c184": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " offen"
   ],
   "6f3e68d9e5b7671c": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " rot"
   ],
   "440c8fb03c23f3ff": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " bestanden · ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " fehlgeschlagen · ",
-    {
-      "i": 3,
-      "v": "v"
-    },
+    [
+      ["i", 3],
+      ["v", "v"]
+    ],
     " ausstehend · ",
-    {
-      "i": 4,
-      "v": "v"
-    },
+    [
+      ["i", 4],
+      ["v", "v"]
+    ],
     " mit Konflikten"
   ],
   "59c46d0d663e3c45": "Braucht dich",
@@ -24036,37 +24064,37 @@
   "83c0eab512111049": "alles erledigt",
   "23013afba1ff6b49": [
     "Alle ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "0b9acfc11b5396a8": [
     "Braucht dich ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "3319567fd8d37ba0": [
     "Hängend ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "d150a16c8d58975d": "Fleet-Board",
   "21b5248adea8de85": [
     "Aktive Threads: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " auf Rechnern: ",
-    {
-      "i": 2,
-      "v": "v"
-    }
+    [
+      ["i", 2],
+      ["v", "v"]
+    ]
   ],
   "fcdded087d285db9": "Zurückgestellt",
   "2f57fb60c838108d": "Status kopieren",
@@ -24079,33 +24107,33 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " Subagent arbeitet, ist aber still geworden. Öffne ihn unten."],
-        "other": [["count"], " Subagents arbeiten, sind aber still geworden. Öffne sie unten."]
-      }
+      [
+        ["one", [["count"], " Subagent arbeitet, ist aber still geworden. Öffne ihn unten."]],
+        ["other", [["count"], " Subagents arbeiten, sind aber still geworden. Öffne sie unten."]]
+      ]
     ]
   ],
   "76ebeff087d8d544": "Stoppen",
   "f608a58d8de75e34": "Erledigen",
   "1cb7e9314951a54b": "Braucht dich",
   "47fedf856adfa7e8": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " von ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " Threads"
   ],
   "e5ff225a62d928d4": "Öffnen",
   "69ccb6a858467b23": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " (offline)"
   ],
   "491f4d10460234b1": "Chat öffnen",
@@ -24113,10 +24141,10 @@
   "595576742f378db8": "Status kopieren",
   "185e3b779b140406": [
     "Hängt möglicherweise: arbeitet, aber seit ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " ist nichts passiert. Öffne den Chat, um zu sehen, wo er stehen geblieben ist, oder stoppe ihn."
   ],
   "fadf481cb5115a45": "Ziel",
@@ -24126,46 +24154,46 @@
   "795e66c93c11575a": "Auslieferung",
   "3d742fc9deeadccd": [
     "Phase ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     "/5: ",
-    {
-      "i": 2,
-      "v": "v"
-    }
+    [
+      ["i", 2],
+      ["v", "v"]
+    ]
   ],
   "77a555de454039b2": "Noch keine Pull Requests",
   "78fd6b4fbfd33603": "Subagents",
   "1a224fab72467c32": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " laufen, ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " fertig, ",
-    {
-      "i": 3,
-      "v": "v"
-    },
+    [
+      ["i", 3],
+      ["v", "v"]
+    ],
     " fehlgeschlagen, ",
-    {
-      "i": 4,
-      "v": "v"
-    },
+    [
+      ["i", 4],
+      ["v", "v"]
+    ],
     " hängen"
   ],
   "85f1e1b8e9713552": [
     "Hängt, seit ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " still"
   ],
   "8e7ae3fc51d5c565": "Hybrid",
@@ -24205,10 +24233,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " Gastnachricht wartet auf dich"],
-        "other": [["count"], " Gastnachrichten warten auf dich"]
-      }
+      [
+        ["one", [["count"], " Gastnachricht wartet auf dich"]],
+        ["other", [["count"], " Gastnachrichten warten auf dich"]]
+      ]
     ]
   ],
   "0c86fa2f4a55ccbe": ["Arbeitet, aber seit ", ["duration"], " still"],
@@ -24229,10 +24257,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " core"],
-        "other": [["count"], " cores"]
-      }
+      [
+        ["one", [["count"], " core"]],
+        ["other", [["count"], " cores"]]
+      ]
     ]
   ],
   "2a6bc8a2f4e05c87": "Festplatte",
@@ -24243,19 +24271,19 @@
   "daf802fbb3946f23": "Starten",
   "002e08a6fe614f42": [
     "Cloud compute managed by ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "b22057a9ff79dbbf": "Cloud controls unavailable. The manager must be connected and configured.",
   "f3425f228269c2cc": [
     "Compute:",
     " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "231ae246bfa0654a": "Namespace-Host nicht überall entfernt",
   "8aa3e63837e48e5f": "Namespace-Host nicht überall gespeichert",
@@ -24308,10 +24336,10 @@
   "aba29e77e52bca46": "Delete",
   "fb68cf01a449afd9": [
     "Cloud machines · ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "2cd6e111a59cabdb": "Cloud machines could not be loaded. Refresh to try again.",
   "f00370b0b513b497": "Cloud machine connections",
@@ -24364,5 +24392,92 @@
   "89b3a2f026b680a3": "tab shortcut saved prompt status check progress empty composer insert",
   "956adcc722552806": "Entfernt",
   "8dfeb75b0dddc6a1": [["name"], ", ", ["status"]],
-  "b7767ed5e231a2b5": [["start"], " to now"]
+  "b7767ed5e231a2b5": [["start"], " to now"],
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Home-Bildschirm-Widget ", ["count"], "-mal festgelegt"]],
+        ["other", ["Home-Bildschirm-Widgets ", ["count"], "-mal festgelegt"]]
+      ]
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Versucht, ein Home-Bildschirm-Widget ", ["count"], "-mal festzulegen"]],
+        ["other", ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal festzulegen"]]
+      ]
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Home-Bildschirm-Widgets ", ["count"], "-mal aufgelistet"]],
+        ["other", ["Home-Bildschirm-Widgets ", ["count"], "-mal aufgelistet"]]
+      ]
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal aufzulisten"]],
+        ["other", ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal aufzulisten"]]
+      ]
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Home-Bildschirm-Widget ", ["count"], "-mal gelöscht"]],
+        ["other", ["Home-Bildschirm-Widgets ", ["count"], "-mal gelöscht"]]
+      ]
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Versucht, ein Home-Bildschirm-Widget ", ["count"], "-mal zu löschen"]],
+        ["other", ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal zu löschen"]]
+      ]
+    ]
+  ],
+  "c9dfe145a351c5d0": "Home-Bildschirm-Widget",
+  "f50e3d0a2b067ba7": "Home-Bildschirm-Widgets werden auf dieser Plattform nicht unterstützt. Die nächste Version der T3 Code-App für Handys kann dieses Widget hinzufügen.",
+  "a0a40e4f3b7652dd": [["label"], ": Einträge"],
+  "6bfbb7478e35f0f6": "Wörterbuch",
+  "08af79b31299d04c": [
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
+    [
+      ["t", "span"],
+      ["i", 2],
+      [
+        "c",
+        [
+          " über ",
+          [
+            ["i", 3],
+            ["v", "v"]
+          ]
+        ]
+      ]
+    ]
+  ],
+  "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
+  "215ec8bfe5df602c": "Die Skill-Anweisungen werden noch in diese Nachricht eingefügt.",
+  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen."
 }

@@ -1,6 +1,7 @@
 import * as Path from "effect/Path";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import { ServerConfig } from "../../config.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { recordCodexSteers } from "./CodexSteerReceipts.ts";
 import {
@@ -25,6 +26,8 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  ScheduledTaskId,
+  ServerSettingsError,
   ThreadId,
   TurnItemId,
   type ServerProviderModel,
@@ -40,6 +43,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
@@ -61,6 +65,7 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
+import { CODEX_DEFAULT_INSTANCE_ID, CODEX_DRIVER_KIND } from "./CodexAdapterSupport.ts";
 import * as CodexAdapter from "./CodexAdapter.ts";
 import {
   codexRpcError,
@@ -69,7 +74,7 @@ import {
   type FakeCodexClientOptions,
 } from "./CodexFakeClient.ts";
 
-const layerAdapterTest = AdapterHarness.testLayer();
+const layerAdapterTest = Layer.merge(AdapterHarness.testLayer(), ServerSettings.layerTest());
 const isProviderAdapterEventStreamError = Schema.is(
   ProviderAdapter.ProviderAdapterEventStreamError,
 );
@@ -447,13 +452,13 @@ describe("CodexAdapter rollback mapping", () => {
       const providerThreadId = ProviderThreadId.make("provider-thread-codex-rollback");
       const providerThread: OrchestrationV2ProviderThread = {
         id: providerThreadId,
-        driver: CodexAdapter.CODEX_DRIVER_KIND,
+        driver: CODEX_DRIVER_KIND,
         providerInstanceId: ProviderInstanceId.make("codex"),
         providerSessionId: ProviderSessionId.make("provider-session-codex-rollback"),
         appThreadId: ThreadId.make("thread-codex-rollback"),
         ownerNodeId: null,
         nativeThreadRef: {
-          driver: CodexAdapter.CODEX_DRIVER_KIND,
+          driver: CODEX_DRIVER_KIND,
           nativeId: "native-thread-codex-rollback",
           strength: "strong",
         },
@@ -476,7 +481,7 @@ describe("CodexAdapter rollback mapping", () => {
         nodeId: NodeId.make(`node-${id}`),
         runAttemptId: RunAttemptId.make(`run-attempt-${id}`),
         nativeTurnRef: {
-          driver: CodexAdapter.CODEX_DRIVER_KIND,
+          driver: CODEX_DRIVER_KIND,
           nativeId: `native-${id}`,
           strength: "strong",
         },
@@ -514,13 +519,13 @@ describe("CodexAdapter fork boundary", () => {
   const providerThreadId = ProviderThreadId.make("provider-thread-codex-fork-boundary");
   const makeProviderThread = (now: DateTime.Utc): OrchestrationV2ProviderThread => ({
     id: providerThreadId,
-    driver: CodexAdapter.CODEX_DRIVER_KIND,
+    driver: CODEX_DRIVER_KIND,
     providerInstanceId: ProviderInstanceId.make("codex"),
     providerSessionId: ProviderSessionId.make("provider-session-codex-fork-boundary"),
     appThreadId: ThreadId.make("thread-codex-fork-boundary"),
     ownerNodeId: null,
     nativeThreadRef: {
-      driver: CodexAdapter.CODEX_DRIVER_KIND,
+      driver: CODEX_DRIVER_KIND,
       nativeId: "native-thread-codex-fork-boundary",
       strength: "strong",
     },
@@ -545,8 +550,8 @@ describe("CodexAdapter fork boundary", () => {
     runAttemptId: RunAttemptId.make(`run-attempt-${id}`),
     nativeTurnRef:
       nativeId === null
-        ? { driver: CodexAdapter.CODEX_DRIVER_KIND, nativeId: null, strength: "none" }
-        : { driver: CodexAdapter.CODEX_DRIVER_KIND, nativeId, strength: "strong" },
+        ? { driver: CODEX_DRIVER_KIND, nativeId: null, strength: "none" }
+        : { driver: CODEX_DRIVER_KIND, nativeId, strength: "strong" },
     ordinal,
     status: "completed",
     startedAt: now,
@@ -595,7 +600,7 @@ const DEFAULT_CODEX_SETTINGS = Schema.decodeSync(CodexSettings)({});
 const CHATGPT_SHARING_LIMIT_MESSAGE =
   "stream disconnected before completion: The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.";
 const CODEX_TEST_MODEL_SELECTION = {
-  instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
+  instanceId: CODEX_DEFAULT_INSTANCE_ID,
   model: "gpt-5.4",
 } satisfies ModelSelection;
 const CODEX_TEST_RUNTIME_POLICY = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
@@ -622,8 +627,8 @@ const makeSourceTurn = (input: {
   runAttemptId: RunAttemptId.make(`run-attempt-${input.id}`),
   nativeTurnRef:
     input.nativeId === null
-      ? { driver: CodexAdapter.CODEX_DRIVER_KIND, nativeId: null, strength: "none" }
-      : { driver: CodexAdapter.CODEX_DRIVER_KIND, nativeId: input.nativeId, strength: "strong" },
+      ? { driver: CODEX_DRIVER_KIND, nativeId: null, strength: "none" }
+      : { driver: CODEX_DRIVER_KIND, nativeId: input.nativeId, strength: "strong" },
   ordinal: input.ordinal,
   status: "completed",
   startedAt: input.now,
@@ -636,7 +641,7 @@ const assistantMessages = (harness: AdapterHarness.AdapterHarness) =>
 const deriveCodexTurnId = (nativeTurnId: string) =>
   Effect.map(IdAllocator.IdAllocatorV2, (allocator) =>
     allocator.derive.providerTurn({
-      driver: CodexAdapter.CODEX_DRIVER_KIND,
+      driver: CODEX_DRIVER_KIND,
       nativeTurnId,
     }),
   );
@@ -670,7 +675,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     ? { ...baseServerConfig, attachmentsDir: options.attachmentsDir }
     : baseServerConfig;
   const adapter = yield* CodexAdapter.makeCodexAdapter({
-    instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
+    instanceId: CODEX_DEFAULT_INSTANCE_ID,
     settings: DEFAULT_CODEX_SETTINGS,
     environment: {},
     clientFactory: {
@@ -826,7 +831,7 @@ describe("CodexAdapter session lifecycle & initialize", () => {
           Effect.succeed(
             resolveProviderCompatibility(
               ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
-              CodexAdapter.CODEX_DRIVER_KIND,
+              CODEX_DRIVER_KIND,
               version,
             ),
           ),
@@ -1056,6 +1061,159 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   );
 
   it.effect.each([
+    { serverName: "t3-code-direct", offersAlways: false },
+    { serverName: "deploys", offersAlways: true },
+  ])(
+    "offers Always allow for $serverName tool approvals: $offersAlways",
+    ({ serverName, offersAlways }) =>
+      Effect.gen(function* () {
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: `mcp-persist-${serverName}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                yield* controller.sendServerRequest("mcpServer/elicitation/request", {
+                  threadId,
+                  turnId,
+                  serverName,
+                  mode: "form",
+                  message: `Allow the ${serverName} MCP server to run tool "delegate_task"?`,
+                  _meta: { persist: ["session", "always"] },
+                  requestedSchema: { type: "object", properties: {} },
+                });
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+        const turn = yield* thread.startTurn("Delegate a task.", {
+          runtimePolicy: { runtimeMode: "approval-required" },
+        });
+        const request = yield* turn.awaitRequest();
+        const item = harness.turnItems().findLast((entry) => entry.type === "approval_request");
+        const decisions =
+          item?.type === "approval_request"
+            ? (item.options ?? []).map((option) => option.decision)
+            : [];
+        assert.include(decisions, "acceptForSession");
+        assert.equal(decisions.includes("acceptAlways"), offersAlways);
+        yield* turn.respond({ requestId: request.id, decision: "cancel" });
+        yield* turn.awaitTerminal();
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("remembers a built-in tool across Codex sessions and asks again after revocation", () =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const responses: unknown[] = [];
+      let toolName = "delegate_task";
+      const open = Effect.fnUntraced(function* (scenario: string) {
+        yield* sessions.set({
+          environmentId: EnvironmentId.make("test"),
+          threadId: ThreadId.make(`thread-${scenario}`),
+          providerSessionId: `provider-session-${scenario}`,
+          providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: true,
+        });
+        return yield* openCodexHarness({
+          scenario,
+          runtimePolicy: { runtimeMode: "approval-required" },
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                const response = yield* controller.sendServerRequest(
+                  "mcpServer/elicitation/request",
+                  {
+                    threadId,
+                    turnId,
+                    serverName: "t3-code-direct",
+                    mode: "form",
+                    message: `Allow the t3-code-direct MCP server to run tool "${toolName}"?`,
+                    _meta: {
+                      codex_approval_kind: "mcp_tool_call",
+                      tool_name: toolName,
+                      persist: ["session", "always"],
+                    },
+                    requestedSchema: { type: "object", properties: {} },
+                  },
+                );
+                responses.push(response);
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+      });
+
+      const first = yield* open("mcp-approval-first");
+      const original = yield* first.thread.startTurn("Delegate a task.");
+      const request = yield* original.awaitRequest();
+      const item = first.harness.turnItems().findLast((entry) => entry.type === "approval_request");
+      assert.deepEqual(
+        item?.options?.find((option) => option.decision === "acceptAlways"),
+        {
+          decision: "acceptAlways",
+          label: "Always allow in this project",
+          scope: "project",
+        },
+      );
+      yield* original.respond({ requestId: request.id, decision: "acceptAlways" });
+      yield* original.awaitTerminal();
+
+      const saved = {
+        projectId: first.thread.appThread.projectId,
+        instanceId: CODEX_DEFAULT_INSTANCE_ID,
+        server: "t3-code-direct",
+        tool: "delegate_task",
+      } as const;
+      assert.deepEqual((yield* serverSettings.getSettings).codexMcpToolApprovals, [saved]);
+      const second = yield* open("mcp-approval-second");
+      yield* second.thread.turn("Delegate a task in a new thread.");
+      assert.isEmpty(second.harness.requests());
+      assert.deepEqual(responses, [
+        { action: "accept", content: {} },
+        { action: "accept", content: {} },
+      ]);
+
+      toolName = "t3_thread_wait";
+      const otherTool = yield* second.thread.startTurn("Wait for a thread.");
+      const waitRequest = yield* otherTool.awaitRequest();
+      yield* otherTool.respond({ requestId: waitRequest.id, decision: "cancel" });
+      yield* otherTool.awaitTerminal();
+
+      yield* serverSettings.updateSettings({ revokeCodexMcpToolApprovals: [saved] });
+      toolName = "delegate_task";
+      const afterRevoke = yield* second.thread.startTurn("Delegate again.");
+      const afterRevokeRequest = yield* afterRevoke.awaitRequest();
+      yield* afterRevoke.respond({ requestId: afterRevokeRequest.id, decision: "accept" });
+      yield* afterRevoke.awaitTerminal();
+      assert.isEmpty((yield* serverSettings.getSettings).codexMcpToolApprovals);
+
+      const readOnly = yield* open("mcp-approval-write-failure").pipe(
+        Effect.provideService(ServerSettings.ServerSettingsService, {
+          ...serverSettings,
+          updateSettings: () =>
+            Effect.fail(new ServerSettingsError({ operation: "write-file", settingsPath: "test" })),
+        }),
+      );
+      const unsaved = yield* readOnly.thread.startTurn("Delegate with read-only settings.");
+      const unsavedRequest = yield* unsaved.awaitRequest();
+      yield* unsaved.respond({ requestId: unsavedRequest.id, decision: "acceptAlways" });
+      yield* unsaved.awaitTerminal();
+      assert.deepEqual(responses.at(-1), { action: "accept", content: {} });
+      assert.isTrue(
+        readOnly.harness
+          .turnItems()
+          .some(
+            (entry) => entry.type === "system_notice" && entry.message.includes("delegate_task"),
+          ),
+      );
+      assert.isEmpty((yield* serverSettings.getSettings).codexMcpToolApprovals);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
     { runtimeMode: "full-access" as const, turnIdKind: "present" as const },
     { runtimeMode: "auto-accept-edits" as const, turnIdKind: "null" as const },
   ])(
@@ -1150,6 +1308,54 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    { name: "composer", options: { creationSource: "web" }, expected: "user" },
+    {
+      name: "a task created by the user",
+      options: { scheduledTaskId: ScheduledTaskId.make("scheduled-test") },
+      expected: "automation",
+    },
+    {
+      name: "a task created through MCP",
+      options: {
+        createdBy: "agent",
+        creationSource: "mcp",
+        scheduledTaskId: ScheduledTaskId.make("scheduled-mcp-test"),
+      },
+      expected: "automation",
+    },
+    {
+      name: "a message from an MCP tool",
+      options: { createdBy: "agent", creationSource: "mcp" },
+      expected: "agent",
+    },
+    {
+      name: "a message from another thread",
+      options: {
+        createdBy: "agent",
+        creationSource: "server",
+        senderThreadId: ThreadId.make("sender"),
+      },
+      expected: "agent",
+    },
+    {
+      name: "provider continuation",
+      options: { createdBy: "agent", creationSource: "provider" },
+      expected: undefined,
+    },
+  ] as const)("reports the Codex turn trigger for $name", ({ options, expected }) =>
+    Effect.gen(function* () {
+      const { thread, controller } = yield* openCodexHarness();
+      const turn = yield* thread.startTurn("Hello", options);
+      yield* turn.awaitTerminal();
+      const start = controller.requests().find((request) => request.method === "turn/start");
+      assert.isDefined(start);
+      const params = start.params as { readonly turnTrigger?: string };
+      if (expected === undefined) assert.notProperty(params, "turnTrigger");
+      else assert.equal(params.turnTrigger, expected);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("resumes Codex without a prompt for an existing conversation", () =>
     Effect.gen(function* () {
       const { harness, thread, controller } = yield* openCodexHarness({
@@ -1173,9 +1379,36 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       });
       yield* harness.awaitEventOf("turn.terminal");
       const startReq = controller.requests().find((request) => request.method === "turn/start");
-      assert.deepEqual((startReq?.params as { readonly input?: unknown })?.input, []);
+      const params = startReq?.params as { readonly input: unknown };
+      assert.deepEqual(params.input, []);
+      assert.notProperty(params, "turnTrigger");
       assert.equal(harness.terminals()[0]?.status, "completed");
       void now;
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("sends the restart continuation prompt to Codex when no goal is active", () =>
+    Effect.gen(function* () {
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "restart-continuation-without-goal",
+      });
+      const restartRunId = RunId.make("run-restart-continuation");
+      yield* thread.resume({
+        runtimePolicy: { runtimeMode: "approval-required" },
+        restartContinuationRunId: restartRunId,
+      });
+      const prompt =
+        "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running.";
+      yield* thread.turn(prompt, {
+        runId: restartRunId,
+        restartContinuationOfRunId: RunId.make("run-before-restart"),
+      });
+      const start = controller.requests().find((request) => request.method === "turn/start");
+      assert.isDefined(start);
+      const input = (
+        start?.params as { readonly input?: ReadonlyArray<{ readonly text?: string }> }
+      )?.input;
+      assert.isTrue(input?.some((item) => item.text?.includes(prompt)) ?? false);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -1562,15 +1795,16 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const config = startParams?.config ?? {};
       assert.equal(config[T3_THREAD_ENV_KEY], `thread-${scenario}`);
       assert.equal(config["mcp_servers.envprobe.env.T3CODE_THREAD_ID"], `thread-${scenario}`);
+      assert.equal(config["mcp_servers.envprobe.env.T3CODE_MCP_SERVER"], "1");
       assert.deepEqual(config["mcp_servers.shared"], {
         command: "node",
         args: ["shared.js"],
-        env: { SOURCE: "pilot", T3CODE_THREAD_ID: `thread-${scenario}` },
+        env: { SOURCE: "pilot", T3CODE_THREAD_ID: `thread-${scenario}`, T3CODE_MCP_SERVER: "1" },
       });
       assert.deepEqual(config["mcp_servers.managed"], {
         command: "node",
         args: [],
-        env: { T3CODE_THREAD_ID: `thread-${scenario}` },
+        env: { T3CODE_THREAD_ID: `thread-${scenario}`, T3CODE_MCP_SERVER: "1" },
       });
       assert.deepEqual(config["mcp_servers.switched"], {
         url: "https://example.com/mcp",
@@ -1610,15 +1844,17 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   it.effect("waits for native start before interrupting an acknowledged queued turn", () =>
     Effect.gen(function* () {
       let interruptSent = false;
-      const { thread, hasPendingBackgroundWork } = yield* openCodexHarness({
+      let interruptReleased = false;
+      const { harness, thread, controller, hasPendingBackgroundWork } = yield* openCodexHarness({
         scenario: "early-stop-await-native-start",
         client: {
           onRequest: (method, params, ctrl, fallback) => {
+            if (method === "thread/goal/set") return Effect.never;
             if (method === "turn/start") {
               const threadId = (params as { readonly threadId: string }).threadId;
               return ctrl
                 .schedule(
-                  Effect.sleep("1 second").pipe(
+                  Effect.sleep("70 seconds").pipe(
                     Effect.andThen(ctrl.emitTurnStarted({ threadId, turnId: "early-stop-turn" })),
                   ),
                 )
@@ -1644,8 +1880,20 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                 readonly turnId: string;
               };
               return ctrl
-                .schedule(ctrl.completeTurn({ threadId, turnId, status: "interrupted" }))
-                .pipe(Effect.as({}));
+                .schedule(
+                  Effect.delay(
+                    ctrl.completeTurn({ threadId, turnId, status: "interrupted" }),
+                    "15 seconds",
+                  ),
+                )
+                .pipe(
+                  Effect.andThen(Effect.never),
+                  Effect.ensuring(
+                    Effect.sync(() => {
+                      interruptReleased = true;
+                    }),
+                  ),
+                );
             }
             return fallback();
           },
@@ -1653,11 +1901,30 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       });
       const turn = yield* thread.startTurn("Run a command.");
       const providerTurnId = yield* deriveCodexTurnId("early-stop-turn");
-      const interrupt = yield* turn.interrupt({ providerTurnId }).pipe(Effect.forkScoped);
-      yield* TestClock.adjust("500 millis");
+      yield* controller.emitGoalUpdated({
+        threadId: thread.currentProviderThread().nativeThreadRef!.nativeId!,
+        status: "active",
+      });
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (event) => event.providerThread.goal?.status === "active",
+      );
+      const interrupt = yield* turn
+        .interrupt({ providerTurnId })
+        .pipe(Effect.flip, Effect.forkScoped);
+      yield* TestClock.adjust("10 seconds");
+      assert.isEmpty(harness.terminals());
       assert.isFalse(interruptSent, "Stop must not reach Codex before native turn/started");
-      yield* TestClock.adjust("500 millis");
-      yield* Fiber.join(interrupt);
+      assert.equal((yield* Fiber.join(interrupt))._tag, "ProviderAdapterInterruptTimeoutError");
+      assert.isTrue(controller.requests().some((r) => r.method === "thread/goal/set"));
+      yield* TestClock.adjust(59_999);
+      assert.isFalse(interruptSent);
+      yield* TestClock.adjust(1);
+      assert.isTrue(interruptSent);
+      yield* TestClock.adjust("10 seconds");
+      assert.isTrue(interruptReleased);
+      assert.isEmpty(harness.terminals());
+      yield* TestClock.adjust("5 seconds");
       assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
       assert.isFalse(yield* hasPendingBackgroundWork);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
@@ -1747,7 +2014,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const suggestion = yield* harness.awaitEventOf("prompt_suggestion.updated");
       assert.deepEqual(suggestion, {
         type: "prompt_suggestion.updated",
-        driver: CodexAdapter.CODEX_DRIVER_KIND,
+        driver: CODEX_DRIVER_KIND,
         threadId: thread.threadId,
         runId: first.runId,
         text: "add tests for subtract",
@@ -1755,7 +2022,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
 
       const fs = yield* FileSystem.FileSystem;
       const receipt = yield* fs.readFileString(
-        `${CodexSampleUsage.instanceDirectory(yield* Path.Path, serverConfig.stateDir, CodexAdapter.CODEX_DEFAULT_INSTANCE_ID)}/${encodeURIComponent(nativeThreadId())}.jsonl`,
+        `${CodexSampleUsage.instanceDirectory(yield* Path.Path, serverConfig.stateDir, CODEX_DEFAULT_INSTANCE_ID)}/${encodeURIComponent(nativeThreadId())}.jsonl`,
       );
       assert.include(receipt, '"response_id":"resp-suggest"');
       assert.include(receipt, '"cached_input_tokens":11264');
@@ -1767,10 +2034,12 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         .requests()
         .filter((request) => request.method === "thread/sample");
       assert.lengthOf(sampleRequests, 1);
-      assert.equal(
-        (sampleRequests[0]?.params as { readonly prompt?: string })?.prompt,
-        PROMPT_SUGGESTION_INSTRUCTION,
-      );
+      const sample = sampleRequests[0]?.params;
+      assert.isObject(sample);
+      assert.deepInclude(sample, {
+        prompt: PROMPT_SUGGESTION_INSTRUCTION,
+        turnTrigger: "automation",
+      });
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -2762,17 +3031,30 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       resumeError: "session saved is archived",
       failAt: "retry" as const,
     },
-  ])("$name", ({ resumeError, failAt }) =>
+    {
+      // regression: #56610 the unarchive succeeded, so the thread must be archived again
+      name: "archives again after an unarchived thread fails to resume",
+      resumeError: "session saved is archived",
+      retryError: "failed to load rollout",
+      failAt: "retry" as const,
+    },
+  ])("$name", ({ resumeError, retryError, failAt }) =>
     Effect.gen(function* () {
       let resumeAttempts = 0;
-      const { thread, controller, nativeThreadId } = yield* openCodexHarness({
+      const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
         scenario: `archived-resume-${failAt}`,
         client: {
           onRequest: (method, params, _ctrl, fallback) => {
             if (method === "thread/resume") {
               resumeAttempts += 1;
               if (resumeAttempts === 1 || failAt === "retry") {
-                return Effect.fail(codexRpcError(method, -32600, resumeError));
+                return Effect.fail(
+                  codexRpcError(
+                    method,
+                    -32600,
+                    resumeAttempts === 1 ? resumeError : (retryError ?? resumeError),
+                  ),
+                );
               }
               return Effect.succeed({
                 thread: {
@@ -2789,6 +3071,11 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           },
         },
       });
+      const archive = harness.session.unloadThread!({
+        providerThread: thread.currentProviderThread(),
+        archive: true,
+      });
+      if (failAt === "retry") yield* archive;
       if (failAt !== "none") {
         const error = yield* Effect.flip(thread.resume());
         assert.equal(error._tag, "ProviderAdapterResumeThreadError");
@@ -2801,11 +3088,139 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           controller.requests().filter((r) => r.method === "thread/unarchive").length,
           failAt === "resume" ? 0 : 1,
         );
+        if (failAt === "retry") {
+          yield* archive;
+          assert.equal(
+            controller.requests().filter((r) => r.method === "thread/archive").length,
+            2,
+          );
+        }
         return;
       }
       const resumed = yield* thread.resume();
       assert.equal(resumed.nativeThreadRef?.nativeId, nativeThreadId());
       assert.equal(DateTime.toEpochMillis(resumed.updatedAt), 1_782_622_450_000);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #56610 every parent idle pass re-archived finished delegated children
+  it.effect("archives a finished thread once across repeated archive unloads", () =>
+    Effect.gen(function* () {
+      const archived = new Set<string>();
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "codex-archive-once",
+        client: {
+          onRequest: (method, params, _ctrl, fallback) => {
+            if (method === "thread/archive") {
+              const threadId = (params as { readonly threadId: string }).threadId;
+              if (archived.has(threadId)) {
+                return Effect.fail(
+                  codexRpcError(method, -32600, `no rollout found for thread id ${threadId}`),
+                );
+              }
+              archived.add(threadId);
+              return Effect.succeed({});
+            }
+            return fallback();
+          },
+        },
+      });
+      yield* thread.turn("Finish.");
+      const unload = harness.session.unloadThread!({
+        providerThread: thread.currentProviderThread(),
+        archive: true,
+      });
+      yield* unload;
+      yield* unload;
+      yield* unload;
+      assert.equal(controller.requests().filter((r) => r.method === "thread/archive").length, 1);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #56610 a rollout archived before this session opened is refused once, not per pass
+  it.effect("stops archiving a thread whose rollout Codex no longer finds", () =>
+    Effect.gen(function* () {
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "codex-archive-rollout-gone",
+        client: {
+          onRequest: (method, params, _ctrl, fallback) =>
+            method === "thread/archive"
+              ? Effect.fail(
+                  codexRpcError(
+                    method,
+                    -32600,
+                    `no rollout found for thread id ${(params as { readonly threadId: string }).threadId}`,
+                  ),
+                )
+              : fallback(),
+        },
+      });
+      yield* thread.turn("Finish.");
+      const providerThread = thread.currentProviderThread();
+      const archive = harness.session.unloadThread!({ providerThread, archive: true });
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(archive)));
+      assert.isTrue(harness.session.isThreadArchived!(providerThread));
+      yield* archive;
+      assert.equal(controller.requests().filter((r) => r.method === "thread/archive").length, 1);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #56610 a fork that unarchives its source must not leave it recorded as archived
+  it.effect("archives a thread again after a fork unarchived it", () =>
+    Effect.gen(function* () {
+      const archived = new Set<string>();
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "codex-rearchive-after-fork",
+        client: {
+          onRequest: (method, params, _ctrl, fallback) => {
+            const threadId = (params as { readonly threadId?: string })?.threadId ?? "";
+            if (method === "thread/archive") {
+              if (archived.has(threadId)) {
+                return Effect.fail(
+                  codexRpcError(method, -32600, `no rollout found for thread id ${threadId}`),
+                );
+              }
+              archived.add(threadId);
+              return Effect.succeed({});
+            }
+            if (method === "thread/unarchive") archived.delete(threadId);
+            if (method === "thread/fork" && archived.has(threadId)) {
+              return Effect.fail(codexRpcError(method, -32600, `session ${threadId} is archived`));
+            }
+            if (method === "thread/turns/list") {
+              return Effect.succeed({
+                data: [{ id: "native-turn-first", items: [], status: "completed", error: null }],
+                nextCursor: null,
+              });
+            }
+            return fallback();
+          },
+        },
+      });
+      yield* thread.turn("Finish.");
+      const providerThread = thread.currentProviderThread();
+      const archive = harness.session.unloadThread!({ providerThread, archive: true });
+      const archiveRequests = () =>
+        controller.requests().filter((r) => r.method === "thread/archive").length;
+      yield* archive;
+      assert.isTrue(harness.session.isThreadArchived!(providerThread));
+
+      const firstTurn = makeSourceTurn({
+        id: "provider-turn-first",
+        ordinal: 1,
+        nativeId: "native-turn-first",
+        providerThreadId: providerThread.id,
+        now: yield* DateTime.now,
+      });
+      yield* thread.fork({
+        sourceProviderTurns: [firstTurn],
+        providerTurnId: firstTurn.id,
+        targetThreadId: ThreadId.make("thread-rearchive-fork-target"),
+      });
+      assert.isFalse(harness.session.isThreadArchived!(providerThread));
+      yield* archive;
+      yield* archive;
+      assert.equal(archiveRequests(), 2);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -2891,20 +3306,84 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     codexErrorInfo: "other",
   };
 
-  it.effect.each(["recover", "late-interrupt", "exhaust"] as const)(
-    "retries capacity and late-interrupt failures (%s)",
-    (mode) =>
+  it.effect.each([
+    { mode: "recover", maxRetries: 1, outcome: "completed" },
+    { mode: "exhaust", maxRetries: 5, outcome: "failed" },
+    { mode: "late-interrupt", maxRetries: 1, outcome: "completed" },
+    { mode: "unrecorded-prompt", maxRetries: 0, outcome: "failed" },
+    { mode: "no-progress", maxRetries: 1, outcome: "failed" },
+    { mode: "new-progress", maxRetries: 2, outcome: "completed" },
+    { mode: "reasoning-only", maxRetries: 2, outcome: "completed" },
+    { mode: "stop-preparing", maxRetries: 2, outcome: "interrupted" },
+    { mode: "stop-starting", maxRetries: 2, outcome: "interrupted" },
+    { mode: "stop-rejected", maxRetries: 2, outcome: "interrupted" },
+    { mode: "stop-unloaded", maxRetries: 2, outcome: "interrupted" },
+    { mode: "capacity-then-late", maxRetries: 2, outcome: "completed" },
+    { mode: "goal-progress", maxRetries: 2, outcome: "completed" },
+    { mode: "first-in-goal", maxRetries: 2, outcome: "completed" },
+    { mode: "progress-before-goal", maxRetries: 2, outcome: "completed" },
+    { mode: "progress-at-limit", maxRetries: 2, outcome: "failed" },
+  ] as const)(
+    "retries capacity and late-interrupt failures ($mode)",
+    ({ mode, maxRetries, outcome }) =>
       Effect.gen(function* () {
         let attempts = 0;
-        const maxRetries = mode === "exhaust" ? 5 : 1;
+        const err = mode === "recover" || mode === "exhaust" ? capacityError : lateInterruptError;
+        const progress =
+          err === lateInterruptError && maxRetries === 2 && mode !== "capacity-then-late";
+        const preparing = yield* Deferred.make<void>();
         const { harness, thread, controller } = yield* openCodexHarness({
-          scenario: `capacity-${mode}`,
+          scenario: `retry-${mode}`,
           client: {
+            onRequest: (method, params, ctrl, fallback) => {
+              if (mode === "stop-starting" && method === "turn/interrupt") {
+                const { threadId, turnId } = params as {
+                  readonly threadId: string;
+                  readonly turnId: string;
+                };
+                if (threadId !== "retry-child") {
+                  return ctrl
+                    .schedule(
+                      Effect.delay(
+                        ctrl.completeTurn({ threadId, turnId, status: "interrupted" }),
+                        "1 second",
+                      ),
+                    )
+                    .pipe(
+                      Effect.andThen(Effect.fail(codexRpcError(method, -32_000, "Stop failed"))),
+                    );
+                }
+              }
+              if (mode === "stop-unloaded" && attempts === 2 && method === "turn/start") {
+                attempts++;
+                return Deferred.succeed(preparing, undefined).pipe(Effect.andThen(Effect.never));
+              }
+              if (mode === "stop-rejected" && attempts === 2 && method === "turn/start") {
+                return Deferred.succeed(preparing, undefined).pipe(
+                  Effect.andThen(Effect.sleep("1 second")),
+                  Effect.andThen(Effect.fail(codexRpcError(method, -32603, "Start failed"))),
+                );
+              }
+              if (
+                attempts === 2 &&
+                ((mode === "stop-preparing" && method === "config/read") ||
+                  (mode === "stop-starting" && method === "turn/start"))
+              ) {
+                return Deferred.succeed(preparing, undefined).pipe(
+                  Effect.andThen(Effect.delay(fallback(), "70 seconds")),
+                );
+              }
+              return fallback();
+            },
+            onTurnInterrupt: ({ threadId, turnId, controller }) =>
+              controller.completeTurn({ threadId, turnId, status: "interrupted" }),
             onTurnStart: ({ threadId, turnId, controller }) =>
               Effect.gen(function* () {
                 const index = attempts++;
-                const err = mode === "late-interrupt" ? lateInterruptError : capacityError;
-                if (mode === "late-interrupt" && index === 0) {
+                if (mode === "stop-starting" && index === 2) return;
+                if (mode === "unrecorded-prompt") {
+                  yield* controller.emitAgentText({ threadId, turnId, text: "Progress" });
+                } else if (err === lateInterruptError && index === 0) {
                   yield* controller.emitItem({
                     phase: "completed",
                     threadId,
@@ -2916,19 +3395,86 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                     },
                   });
                 }
-                if (mode === "exhaust" || index === 0) {
+                const beforeGoal = mode === "progress-before-goal" && index === 1;
+                if (mode === "stop-starting" && index === 1) {
+                  yield* controller.emitSubagentStarted({
+                    parentThreadId: threadId,
+                    parentTurnId: turnId,
+                    childThreadId: "retry-child",
+                    childTurnId: "retry-child-turn",
+                  });
+                  yield* controller.emitCommand({
+                    threadId: "retry-child",
+                    turnId: "retry-child-turn",
+                    id: "retry-child-cmd",
+                    command: "sleep 30",
+                    processId: "57682",
+                    status: "inProgress",
+                  });
+                }
+                if (mode === "no-progress" && index === 1) {
+                  yield* controller.emitAgentText({ threadId, turnId, text: "" });
+                  yield* controller.emitNotification("item/plan/delta", {
+                    threadId,
+                    turnId,
+                    itemId: "empty-plan",
+                    delta: "",
+                  });
+                }
+                if (beforeGoal || (mode === "no-progress" && index === 0)) {
+                  yield* controller.emitAgentText({ threadId, turnId, text: "Progress" });
+                }
+                if (
+                  beforeGoal ||
+                  (mode === "goal-progress" && index === 1) ||
+                  (mode === "first-in-goal" && index === 0)
+                ) {
+                  yield* controller.emitGoalUpdated({ threadId, turnId, status: "active" });
+                  yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+                  turnId = "goal-follow-up";
+                  yield* controller.emitTurnStarted({ threadId, turnId });
+                  yield* controller.emitGoalUpdated({ threadId, turnId, status: "complete" });
+                }
+                if (mode === "first-in-goal" && index === 0) {
+                  yield* controller.emitAgentText({ threadId, turnId, text: "Progress" });
+                }
+                if (index === 1 && (mode === "reasoning-only" || mode === "no-progress")) {
+                  yield* controller.emitItem({
+                    phase: "completed",
+                    threadId,
+                    turnId,
+                    item: {
+                      type: "reasoning",
+                      id: "completion-only",
+                      summary: [mode === "reasoning-only" ? "Progress" : ""],
+                      content: [],
+                    },
+                  });
+                } else if (progress && index > 0 && !beforeGoal) {
+                  for (const status of ["inProgress", "completed"] as const) {
+                    yield* controller.emitCommand({
+                      threadId,
+                      turnId,
+                      id: `cmd-${index}`,
+                      command: `echo ${index}`,
+                      status,
+                    });
+                  }
+                }
+                if (index < maxRetries || outcome === "failed") {
+                  const error = mode === "capacity-then-late" && index === 0 ? capacityError : err;
                   yield* controller.emitError({
                     threadId,
                     turnId,
                     willRetry: false,
-                    message: err.message,
-                    codexErrorInfo: err.codexErrorInfo,
+                    message: error.message,
+                    codexErrorInfo: error.codexErrorInfo,
                   });
                   yield* controller.completeTurn({
                     threadId,
                     turnId,
                     status: "failed",
-                    error: err,
+                    error,
                   });
                   return;
                 }
@@ -2938,24 +3484,100 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         });
         const turn = yield* thread.startTurn("Continue.");
         for (let attempt = 1; attempt <= maxRetries; attempt++) {
-          yield* harness.awaitEventOf(
-            "turn_item.updated",
-            (event) =>
-              event.turnItem.type === "error" &&
-              event.turnItem.status === "running" &&
-              event.turnItem.retry?.attempt === attempt,
-          );
+          yield* harness
+            .awaitEventOf(
+              "turn_item.updated",
+              (event) =>
+                event.turnItem.type === "error" &&
+                event.turnItem.status === "running" &&
+                (mode === "capacity-then-late" && attempt === 2
+                  ? event.turnItem.retry?.maxAttempts === 2
+                  : event.turnItem.retry?.attempt === attempt),
+            )
+            .pipe(Effect.raceFirst(turn.awaitTerminal()));
           assert.isEmpty(harness.terminals());
-          yield* TestClock.adjust(Math.min(2_000 * 2 ** (attempt - 1), 30_000));
+          yield* TestClock.adjust(
+            mode === "capacity-then-late" ? 2_000 : Math.min(2_000 * 2 ** (attempt - 1), 30_000),
+          );
+        }
+        if (mode === "no-progress") yield* TestClock.adjust("4 seconds");
+        if (outcome === "interrupted") {
+          yield* Deferred.await(preparing);
+          const stop = yield* turn.interrupt().pipe(Effect.result, Effect.forkScoped);
+          yield* TestClock.adjust("10 seconds");
+          if (mode === "stop-unloaded") {
+            yield* harness.session.unloadThread!({
+              providerThread: thread.currentProviderThread(),
+            });
+            yield* thread.resume();
+            const next = yield* thread.startTurn("Next.");
+            assert.equal((yield* next.awaitTerminal()).status, "completed");
+            assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+            return;
+          }
+          if (mode === "stop-starting") {
+            assert.deepEqual(
+              controller
+                .requests()
+                .filter((r) => r.method === "turn/interrupt")
+                .map((r) => r.params),
+              [{ threadId: "retry-child", turnId: "retry-child-turn" }],
+            );
+            assert.isTrue(
+              controller
+                .requests()
+                .some((r) => r.method === "thread/backgroundTerminals/terminate"),
+            );
+          }
+          yield* TestClock.adjust("60 seconds");
+          const result = yield* Fiber.join(stop);
+          if (mode === "stop-starting") {
+            assert.equal(
+              result._tag === "Failure" && result.failure._tag,
+              "ProviderAdapterInterruptTimeoutError",
+            );
+            assert.lengthOf(
+              controller.requests().filter((r) => r.method === "turn/interrupt"),
+              2,
+            );
+            assert.isEmpty(harness.terminals());
+            yield* TestClock.adjust("1 second");
+          } else {
+            assert.equal(result._tag, "Success");
+          }
         }
         const terminal = yield* turn.awaitTerminal();
-        assert.equal(terminal.status, mode === "exhaust" ? "failed" : "completed");
-        assert.lengthOf(
-          controller.requests().filter((r) => r.method === "turn/start"),
-          1 + maxRetries,
-        );
+        assert.equal(terminal.status, outcome);
+        assert.lengthOf(harness.terminals(), 1);
+        const starts = controller.requests().filter((r) => r.method === "turn/start");
+        assert.lengthOf(starts, mode === "stop-preparing" ? 2 : 1 + maxRetries);
+        for (const start of starts.slice(1)) {
+          const params = start.params as { readonly input: unknown };
+          assert.deepEqual(params.input, []);
+          assert.notProperty(params, "turnTrigger");
+        }
         const retryItems = harness.turnItems().filter((item) => item.type === "error");
-        assert.lengthOf(new Set(retryItems.map((item) => item.id)), 1);
+        if (progress) {
+          assert.deepEqual(
+            retryItems.map((item) => [item.retry?.attempt, item.retry?.maxAttempts, item.status]),
+            [
+              [1, 2, "completed"],
+              [2, 2, outcome === "interrupted" ? "interrupted" : "completed"],
+            ],
+          );
+          assert.lengthOf(
+            harness
+              .turnItems()
+              .filter((item) => item.type === "command_execution" && item.status === "completed"),
+            mode === "progress-before-goal" ||
+              mode === "reasoning-only" ||
+              outcome === "interrupted"
+              ? 1
+              : 2,
+          );
+        } else {
+          assert.lengthOf(retryItems, maxRetries === 0 ? 0 : 1);
+        }
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

@@ -5,7 +5,6 @@ import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
 import {
   canSnooze,
-  collectSettlementEnvironmentIds,
   environmentAllowsThreadSettlement,
 } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
@@ -899,11 +898,6 @@ export function useThreadListActions(): {
       section,
       now: new Date().toISOString(),
       queuedThreadKeys: appAtomRegistry.get(queuedThreadKeysAtom),
-      settlementEnvironmentIds: collectSettlementEnvironmentIds(
-        configs,
-        shells.map((thread) => thread.environmentId),
-      ),
-      snoozeEnvironmentIds: new Set(configs.keys()),
     });
     const assignments = createThreadMovePlanner({
       allThreads: shells,

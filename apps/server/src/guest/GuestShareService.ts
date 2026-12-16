@@ -25,6 +25,7 @@ import {
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2TurnItem,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  type ProjectId,
   type ThreadGuestShare,
   ThreadId,
   TurnItemId,
@@ -36,7 +37,6 @@ import {
   resolveProviderSkillsForCwd,
 } from "@t3tools/shared/inlineSkills";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
-import { chatMarkdownImageSources } from "@t3tools/shared/markdownPipeline";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
@@ -198,6 +198,15 @@ interface GuestSessionInfo {
   readonly expiresAt: ThreadGuestShare["expiresAt"];
 }
 
+export class GuestSkillSources extends Context.Service<
+  GuestSkillSources,
+  {
+    readonly workspaceRoot: (projectId: ProjectId) => Effect.Effect<string | undefined>;
+    readonly workspaceScanDirectory: (cwd: string) => Effect.Effect<string>;
+    readonly provisionedSkills: EnvironmentControl["Service"]["provisionedSkills"];
+  }
+>()("t3/guest/GuestShareService/GuestSkillSources") {}
+
 export class GuestShareService extends Context.Service<
   GuestShareService,
   {
@@ -306,8 +315,7 @@ const make = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const commandOutputs = yield* CommandOutputHub.CommandOutputHub;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
-  const projects = yield* ProjectService;
-  const environmentControl = yield* EnvironmentControl;
+  const skillSources = yield* GuestSkillSources;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const managedEndpoint = yield* CloudManagedEndpointRuntime;
   const { attachmentsDir } = yield* ServerConfig.ServerConfig;
@@ -497,19 +505,14 @@ const make = Effect.gen(function* () {
     const { instanceId } = thread.modelSelection;
     const cwd =
       thread.worktreePath ??
-      (thread.projectId === null
-        ? undefined
-        : yield* projects.getById(thread.projectId).pipe(
-            Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
-            Effect.orElseSucceed(() => undefined),
-          ));
+      (thread.projectId === null ? undefined : yield* skillSources.workspaceRoot(thread.projectId));
     const providers =
       cwd === undefined
         ? yield* providerRegistry.getProviders
         : yield* providerRegistry.refreshWorkspaceSnapshot({
             instanceId,
             cwd,
-            scanCwd: yield* projects.workspaceScanDirectory(cwd),
+            scanCwd: yield* skillSources.workspaceScanDirectory(cwd),
           });
     const provider = providers.find((candidate) => candidate.instanceId === instanceId);
     if (!provider?.enabled) return [];
@@ -519,7 +522,7 @@ const make = Effect.gen(function* () {
     const available = resolveProviderSkillsForCwd(
       provider,
       cwd,
-      yield* environmentControl.provisionedSkills,
+      yield* skillSources.provisionedSkills,
     );
     return dedupeProviderSkillsByName(available.filter(isProviderSkillUserInvocable))
       .filter((skill) => !isSkillDisabled(disabledSkills, skill.name))
@@ -1028,12 +1031,16 @@ const make = Effect.gen(function* () {
     const { share } = yield* authorize(session, "session");
     const mimeType = guestHostImageType(path);
     if (mimeType === null) return yield* unavailable;
-    const sent = sentImageReplies.get(share.id)?.replies.values() ?? [];
+    const sent = [...(sentImageReplies.get(share.id)?.replies.values() ?? [])];
+    if (sent.length === 0) return yield* unavailable;
+    const { chatMarkdownImageSources } = yield* Effect.promise(
+      () => import("@t3tools/shared/markdownPipeline"),
+    );
     // Each sent reply is parsed once, on the first request that needs it.
     if (
       !repliesShowImage(
         path,
-        [...sent],
+        sent,
         (reply) => (reply.sources ??= chatMarkdownImageSources(reply.text)),
       )
     ) {
@@ -1068,4 +1075,24 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(GuestShareService, make);
+const layerSkillSourcesFromServer = Layer.effect(
+  GuestSkillSources,
+  Effect.gen(function* () {
+    const projects = yield* ProjectService;
+    const environmentControl = yield* EnvironmentControl;
+    return GuestSkillSources.of({
+      workspaceRoot: Effect.fn("GuestSkillSources.workspaceRoot")(function* (projectId) {
+        return yield* projects.getById(projectId).pipe(
+          Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
+          Effect.orElseSucceed(() => undefined),
+        );
+      }),
+      workspaceScanDirectory: projects.workspaceScanDirectory,
+      provisionedSkills: environmentControl.provisionedSkills,
+    });
+  }),
+);
+
+export const layerWithSkillSources = Layer.effect(GuestShareService, make);
+
+export const layer = layerWithSkillSources.pipe(Layer.provide(layerSkillSourcesFromServer));

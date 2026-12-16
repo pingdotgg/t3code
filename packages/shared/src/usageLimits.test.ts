@@ -21,6 +21,8 @@ import {
   paceOf,
   paceRemainingPercent,
   usageLimitDisplayPercent,
+  modelFamilyOf,
+  resolveFallbackModelSelections,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
@@ -52,6 +54,35 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
     ...overrides,
   };
 }
+
+describe("fallback model settings", () => {
+  const codex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
+  const claude = { instanceId: ProviderInstanceId.make("claude"), model: "claude-opus-5-5" };
+  it.each([
+    ["the list", { fallbackModelSelection: codex, fallbackModelSelections: [claude] }, [claude]],
+    [
+      "a legacy single entry",
+      { fallbackModelSelection: codex, fallbackModelSelections: [] },
+      [codex],
+    ],
+    ["nothing", { fallbackModelSelection: null, fallbackModelSelections: [] }, []],
+  ] as const)("reads %s", (_name, settings, expected) => {
+    expect(resolveFallbackModelSelections(settings)).toEqual(expected);
+  });
+  it.each([
+    ["claudeAgent", "claude-fable-5-2", "fable"],
+    ["antigravity", "claude-opus-5-5", "claude"],
+    ["cursor", "anthropic/claude-sonnet-5-5", "claude"],
+    ["opencode", "openai/GPT-6.1-sol", "gpt"],
+    ["codex", "o4-mini", "gpt"],
+    ["codex", "codex-mini-latest", "gpt"],
+    ["antigravity", "gemini-4-neon", "gemini"],
+    ["cursor", "composer-2.5", "cursor"],
+    [undefined, "deepseek/v4", "deepseek"],
+  ] as const)("puts %s %s in the %s family", (driver, model, family) => {
+    expect(modelFamilyOf(driver, model)).toBe(family);
+  });
+});
 
 describe("new thread model fallback", () => {
   const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
@@ -105,6 +136,76 @@ describe("new thread model fallback", () => {
         providers: [limited, { ...available, ...overrides }],
       }).selection,
     ).toEqual(selection);
+  });
+  it("walks the fallback list past a provider without room", () => {
+    const gemini = { instanceId: ProviderInstanceId.make("gemini"), model: "gemini-4-neon" };
+    const geminiProvider = provider({
+      instanceId: gemini.instanceId,
+      driver: ProviderDriverKind.make("antigravity"),
+    });
+    const spentClaude = { ...available, usageLimits: limited.usageLimits };
+    expect(
+      resolveNewThreadModelSelection({
+        ...defaults,
+        fallbackSelection: null,
+        fallbackSelections: [fallback, gemini],
+        providers: [limited, spentClaude, geminiProvider],
+      }).selection,
+    ).toEqual(gemini);
+  });
+  it("stays on a routed driver while another of its accounts has room", () => {
+    const spare = provider({ instanceId: ProviderInstanceId.make("codex-2") });
+    const configured = (driver: string, ...ids: string[]) =>
+      ids.map((id) => [id, { driver: ProviderDriverKind.make(driver), enabled: true, config: {} }]);
+    const routed = {
+      ...DEFAULT_SERVER_SETTINGS,
+      autoPickProviderAccounts: true,
+      providerInstances: Object.fromEntries([
+        ...configured("codex", "codex", "codex-2"),
+        ...configured("claudeAgent", "claude", "claude-2"),
+      ]),
+    };
+    expect(
+      resolveNewThreadModelSelection({ ...defaults, providers: [limited, spare, available] })
+        .selection,
+    ).toEqual(fallback);
+    expect(
+      resolveNewThreadModelSelection({
+        ...defaults,
+        settings: routed,
+        providers: [limited, spare, available],
+      }).selection,
+    ).toEqual(selection);
+    // A fallback counts as usable when any account of its routed driver has room.
+    const spentClaude = { ...available, usageLimits: limited.usageLimits };
+    const spareClaude = { ...available, instanceId: ProviderInstanceId.make("claude-2") };
+    expect(
+      resolveNewThreadModelSelection({
+        ...defaults,
+        settings: routed,
+        providers: [limited, spentClaude, spareClaude],
+      }).selection,
+    ).toEqual(fallback);
+    // A disabled default instance still falls back when every enabled account of its driver is exhausted.
+    const disabledDefault = provider({ enabled: false, usageLimits: undefined });
+    const spentSpare = { ...spare, usageLimits: limited.usageLimits };
+    const routedWithDisabledDefault = {
+      ...routed,
+      providerInstances: {
+        ...routed.providerInstances,
+        codex: { driver: ProviderDriverKind.make("codex"), enabled: false, config: {} },
+      },
+    };
+    expect(
+      resolveNewThreadModelSelection({
+        ...defaults,
+        settings: routedWithDisabledDefault,
+        providers: [disabledDefault, spentSpare, available],
+      }),
+    ).toEqual({
+      selection: fallback,
+      fallback: { provider: spentSpare, resetsAt: window.resetsAt },
+    });
   });
   it.each([undefined])("treats an unknown reset as exhausted: %s", (resetsAt) => {
     expect(

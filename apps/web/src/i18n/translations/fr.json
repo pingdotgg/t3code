@@ -3520,6 +3520,8 @@
     "."
   ],
   "bea831d808c58a30": "Échec de la mise à jour du serveur :",
+  "806f44c2bf6a1aa6": "Outils T3 Code",
+  "4794fd5ae2302a97": ["Toujours autorisés : ", ["count"]],
   "7d58eea9b7b3617b": "Impossible de synchroniser les données de l’environnement.",
   "1f18ce565b54190e": [
     [
@@ -3708,6 +3710,7 @@
     ]
   ],
   "a413c99814db28ad": "Approbation des hooks de push",
+  "c28f422543af48ca": "Toujours autoriser dans ce projet",
   "a27e1df3756e7612": "Exécuter les hooks de push de ce dépôt ?",
   "cd0fd292769f4198": "Fichier de hook",
   "86fd5e56fce46f08": "Hook configuré",
@@ -7972,6 +7975,7 @@
   "d83ad0e030e11756": "Projet créé",
   "34a59f5a86403a52": "Impossible de transformer le fil en projet",
   "47ceb9578c6420dc": "Échec de la mise à jour de la clôture automatique",
+  "c6c814eac0fd7876": "Échec de la mise à jour des modèles de secours",
   "d496164500ab1b6d": "Chemin indisponible",
   "aed3c03f29d8a756": "Ce fil n’a pas de chemin d’espace de travail à copier.",
   "4bc62b1c19ddcfc8": ["Archiver le fil « ", ["title"], " » ?"],
@@ -8712,6 +8716,9 @@
   "662e3aee2fab6995": "Comportement de la clôture automatique",
   "b342eb56e62beedd": "Suivre les paramètres",
   "8f769eaef1b7d7e8": "Jamais",
+  "74f86f942a6d6bf5": "Quand l'utilisation est épuisée",
+  "a3943385110987e7": "Autoriser les modèles de secours",
+  "f0b98539e4c7738d": "Rester sur le modèle actuel",
   "53f81ff92ff07943": "ID du fil",
   "875235e18aff9e7e": "Archiver le fil",
   "22cdd22bba830acc": "Supprimer",
@@ -10230,6 +10237,9 @@
     " tokens"
   ],
   "5e304d3afa0b58f1": "Interrompu par une réorientation",
+  "4e3942af3dfcf2dc": "Synchroniser la minicarte avec le son du système",
+  "73b77a70fe8f8de2": "Quand la minicarte est visible, elle suit automatiquement tous les sons de cet appareil, y compris les appels et les alertes. L’accès à l’écran est requis au démarrage. La vidéo s’arrête immédiatement. Le son reste sur cet appareil et n’est jamais enregistré.",
+  "823d3d690f50920d": "Impossible de démarrer la synchronisation avec l’audio du système. Vérifiez les autorisations d’accès à l’écran et à l’audio du système.",
   "a060187e70ab99ff": "Nouveau modèle",
   "9c02cb24883723b8": "Nouveau",
   "6be60e9733a1cef6": "Retirer des favoris",
@@ -11217,6 +11227,7 @@
   "17c5901350cb0438": "Vous avez atteint la limite de votre espace de travail pour l’utilisation de votre forfait ChatGPT dans d’autres apps.",
   "c91d9833437dbf90": "L’heure de réinitialisation est passée. Relancez le fil manuellement.",
   "47e24e1cc965deb3": "Impossible de modifier la reprise automatique",
+  "963ff2d630a46c2d": "Impossible de mettre à jour les modèles de secours",
   "a1e2aa31871695e4": "Annuler la reprise automatique",
   "35caf7a3c7b51ac3": "Reprendre maintenant",
   "a6fa2e924e9b2ab2": "Reprendre à la réinitialisation",
@@ -15511,6 +15522,7 @@
   "7b11edc242a29002": "En revue",
   "5fdab46eb9ca236f": "Créées par moi",
   "bfe64d19a9ab2aa8": "Prête à fusionner",
+  "414c9ade40857df8": "Numéro",
   "b6edb2d330721604": "Bloquées par moi",
   "331f9006b4859f9c": "Plus récentes affichées",
   "982b7558f3bba684": "Plus anciennes affichées",
@@ -17578,6 +17590,9 @@
   "7e162f5e585f704e": "Fil : arrêter",
   "fc6b079f314157b8": "Fil : précédent",
   "1c49865d3474a6fc": "Fil : suivant",
+  "b81f5fc9003057ee": "Fil : tour précédent",
+  "173fd40dfa216f55": "Fil : tour suivant",
+  "30d79ff11cedf981": "Fil : Basculer entre lu et non lu",
   "f3d8f81de0f3f663": "Fil : clore",
   "81af34b9e2bb4ed7": "Fil : épingler",
   "8298dd9ebe225f36": "Fil : régénérer le titre",
@@ -18020,11 +18035,15 @@
   "7e8a1d4610743a59": "Réinitialiser l’espace de travail par défaut à la valeur par défaut",
   "8a0d63098b57730b": "Espace de travail par défaut",
   "8c7ad7f810c97e18": "Indisponible",
-  "8ee7d7ae0ae8d019": "Utilisé pour les nouveaux fils quand le fournisseur du modèle par défaut a épuisé son utilisation.",
-  "63e5ae80405f2664": "Réinitialiser le modèle de secours à la valeur par défaut",
   "c190142bc3ddfe92": "Modèle de secours",
   "367731ba52fe87d8": "Aucun",
+  "68e95f0d44a20a71": "Monter le modèle de secours",
+  "0684a0e8adf1f521": "Descendre le modèle de secours",
+  "162656b55523f24f": "Supprimer le modèle de secours",
+  "c7a1a06f7985925f": "Essayés dans l'ordre pour les nouveaux fils, et quand le fournisseur d'un fil a épuisé son utilisation, sauf si le fil reste sur son modèle.",
+  "7ea4677e030e6a5f": "Réinitialiser les modèles de secours à la valeur par défaut",
   "c79388eb51b3174d": "Modèle de secours non enregistré",
+  "fa77f0ef80246f62": ["Modèle de secours ", ["position"]],
   "bd96d1be6b0a3e4e": "Nouveaux fils",
   "557c56510769a334": "Autorisations des nouveaux fils de ce projet.",
   "68ed8b9e3bc92b69": "Autorisations par défaut des nouveaux fils. Les projets peuvent les remplacer.",
@@ -18050,6 +18069,7 @@
   "f57d3bd76279358a": "Comment les nouveaux worktrees remplissent les sous-modules git. Les projets et leur t3.json peuvent le remplacer.",
   "cd0d6666e9f8a577": "Réinitialiser les sous-modules des worktrees à la valeur par défaut",
   "c6cf90f7bf8cd51f": "Sous-modules des worktrees",
+  "47f33ea20cb99b12": "Ajouter un modèle de secours",
   "2c2b437431e4cd1d": "Aucun fournisseur disponible",
   "561c7b30cbf698ec": "Dernière sélection",
   "114072624c01ed47": "Recherche dans les fichiers du projet…",
@@ -20841,7 +20861,10 @@
   "c8d5543577ecec87": "Réinitialiser les instructions de titre des fils à la valeur par défaut",
   "4a1a459e284d0d3e": "Limiter les titres à quelques mots. Commencer par le sujet principal.",
   "66029954dc3532cb": "Serveurs MCP",
-  "c5f83d20a9dc96d6": "Les serveurs MCP s'appliquent à tout l'environnement. Sélectionnez Tous les projets pour les modifier.",
+  "1ed037385c0ab77b": "Serveurs de ce projet",
+  "c05d6d0dace18dc4": "Seuls les agents qui travaillent dans ce projet les reçoivent.",
+  "a9a28873cfcc18bd": "Ces serveurs s'appliquent à tout l'environnement. Sélectionnez Tous les projets pour les modifier.",
+  "87fb3f6be3f8e816": ["Révoquer l’autorisation de ", ["tool"]],
   "f0636125267e255b": ["Impossible de se déconnecter de ", ["server"]],
   "7f29049c25857579": ["Déconnecté de ", ["server"]],
   "50c4ca8304c74866": ["Impossible de retirer ", ["server"]],
@@ -20877,8 +20900,10 @@
   "56f2dbd498ad43c7": "Impossible de le joindre pour vérifier s’il demande une connexion.",
   "6e26e63dc5feafca": "Utilise des en-têtes",
   "f32721eb9465ffc3": "Utilise les en-têtes définis ici. Chaque agent le reçoit.",
+  "2c61b7165fa9c4bb": "Utilise les en-têtes définis ici. Chaque agent de ce projet le reçoit.",
   "599789f783e8fee1": "Sans connexion",
   "9eac33b5dfe37339": "Aucune connexion requise. Chaque agent le reçoit.",
+  "c81395b5770debd2": "Aucune connexion requise. Chaque agent de ce projet le reçoit.",
   "df44fd2648fe2216": "S'exécute sur cette machine ; les agents le lancent eux-mêmes.",
   "9707bea3eb79cb1a": "HTTP non chiffré vers une autre machine ; T3 Code n'y enverra pas de connexion.",
   "87f474254f5564fe": "Désactivé dans les paramètres.",
@@ -21009,6 +21034,7 @@
     " ; le fichier reste sur le disque"
   ],
   "d810ec7c6078968a": ["Supprimer ", ["name"]],
+  "929573e3cfc82ae9": "Un seul modèle peut être téléchargé ou modifié à la fois. Attendez la fin de l’opération en cours, puis réessayez.",
   "07eef13e9bd59a25": "Ajoutez des mots, séparés par des virgules",
   "79bd76f73cb78738": ["Ajouter un mot ou une expression au ", ["label"]],
   "77c7740b0f77268b": ["Alias de ", ["term"]],
@@ -21328,7 +21354,8 @@
   "cb8537abe04821da": "nom icône emoji image extraction retirer supprimer",
   "6a8eb002d70c2a5f": "Modèle par défaut",
   "467875da50db85b7": "nouveau fil projet fournisseur effort de raisonnement",
-  "7faaa0f1c83fec5b": "secours agent fournisseur plus de quota nouveaux fils",
+  "0284883ec4c4ee09": "Modèles de secours",
+  "3f2132592a4c5ccd": "secours agent fournisseur plus de quota nouveaux fils ordre",
   "6d8e3d01a4c7a48f": "nouveau fil mode d’exécution par défaut supervisé approbations acceptation auto des modifications accès complet",
   "07b88f0e514ec75b": "Jeu de couleurs",
   "814fc53dfb629524": "apparence clair sombre système mode",
@@ -23767,20 +23794,20 @@
     [
       "count",
       "plural",
-      {
-        "one": ["Removed in ", ["count"], " hour"],
-        "other": ["Removed in ", ["count"], " hours"]
-      }
+      [
+        ["one", ["Removed in ", ["count"], " hour"]],
+        ["other", ["Removed in ", ["count"], " hours"]]
+      ]
     ]
   ],
   "2cc7ffc78bba4f25": [
     [
       "count",
       "plural",
-      {
-        "one": ["Removed in ", ["count"], " day"],
-        "other": ["Removed in ", ["count"], " days"]
-      }
+      [
+        ["one", ["Removed in ", ["count"], " day"]],
+        ["other", ["Removed in ", ["count"], " days"]]
+      ]
     ]
   ],
   "3a9a42c6fa646c3d": "Kept",
@@ -23887,10 +23914,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " working chat"],
-        "other": [["count"], " working chats"]
-      }
+      [
+        ["one", [["count"], " working chat"]],
+        ["other", [["count"], " working chats"]]
+      ]
     ],
     "?"
   ],
@@ -23899,10 +23926,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " chat"],
-        "other": [["count"], " chats"]
-      }
+      [
+        ["one", [["count"], " chat"]],
+        ["other", [["count"], " chats"]]
+      ]
     ]
   ],
   "3e04770161628ecb": ["Sent to ", ["sent"], " of ", ["total"], " chats"],
@@ -23912,10 +23939,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " chat actif est peut-être bloqué"],
-        "other": [["count"], " chats actifs sont peut-être bloqués"]
-      }
+      [
+        ["one", [["count"], " chat actif est peut-être bloqué"]],
+        ["other", [["count"], " chats actifs sont peut-être bloqués"]]
+      ]
     ]
   ],
   "56d22d7c1b72e1f4": "Copier tous les états",
@@ -23926,10 +23953,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " chat actif"],
-        "other": [["count"], " chats actifs"]
-      }
+      [
+        ["one", [["count"], " chat actif"]],
+        ["other", [["count"], " chats actifs"]]
+      ]
     ]
   ],
   "c0e1f61c03995996": "Tableau de la flotte",
@@ -23952,15 +23979,16 @@
   "256148f1a73c1d67": "État du fil",
   "960c52b8d97eea57": [
     "Mis à jour ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "bfcd232c96847018": "Obsolète : l’agent a terminé un tour sans le mettre à jour",
   "24c29dc81a9727f2": "Watch report from T3 Code",
   "e7b259a165f8665c": "Switching...",
   "17d92bc7d0d96b75": "Switch account",
+  "059aa3dd6b45276c": "Rester sur ce modèle",
   "146138aaabaa26bc": "Waking up…",
   "8e4795b17c7394f4": [
     "Aucun Mac n’est en cours d’exécution pour ",
@@ -23974,17 +24002,17 @@
   "646ff18e0ba315d4": ["Étape ", ["stage"], " sur 5 : ", ["label"]],
   "164c63296a3d4a7a": [
     "PR ouvertes : ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "cabf89766b7449bf": [
     "+ ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " de plus"
   ],
   "ace3070cbeb32e31": "Afficher moins",
@@ -23999,81 +24027,81 @@
   "8e757bef52493ad8": "Filtrer les fils…",
   "a199f6918cd06b5b": "Machines",
   "90145810350a8ddc": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " sur ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " connectées"
   ],
   "754ec4c33ae929da": "Aucune machine pour l’instant",
   "24016f2edd108619": [
     "(bloqués : ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     ")"
   ],
   "a7b5adcf1d705297": "Actifs",
   "f5182f0c1ffa133d": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " en cours · ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " en attente"
   ],
   "00805707e7ed5605": [
     "Bloqués : ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "6fb3eb1e0158e499": "aucun bloqué",
   "4ee642b724e9c184": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " ouvertes"
   ],
   "6f3e68d9e5b7671c": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " en rouge"
   ],
   "440c8fb03c23f3ff": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " réussis · ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " en échec · ",
-    {
-      "i": 3,
-      "v": "v"
-    },
+    [
+      ["i", 3],
+      ["v", "v"]
+    ],
     " en attente · ",
-    {
-      "i": 4,
-      "v": "v"
-    },
+    [
+      ["i", 4],
+      ["v", "v"]
+    ],
     " en conflit"
   ],
   "59c46d0d663e3c45": "Vous attend",
@@ -24081,36 +24109,36 @@
   "83c0eab512111049": "rien à faire",
   "23013afba1ff6b49": [
     "Tous ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "0b9acfc11b5396a8": [
     "Vous attend ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "3319567fd8d37ba0": [
     "Bloqués ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "d150a16c8d58975d": "Tableau de la flotte",
   "21b5248adea8de85": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " fils actifs sur ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " machines"
   ],
   "fcdded087d285db9": "Reportés",
@@ -24124,38 +24152,41 @@
     [
       "count",
       "plural",
-      {
-        "one": [
-          ["count"],
-          " sous-agent travaille mais est devenu silencieux. Ouvrez-le ci-dessous."
+      [
+        [
+          "one",
+          [["count"], " sous-agent travaille mais est devenu silencieux. Ouvrez-le ci-dessous."]
         ],
-        "other": [
-          ["count"],
-          " sous-agents travaillent mais sont devenus silencieux. Ouvrez-les ci-dessous."
+        [
+          "other",
+          [
+            ["count"],
+            " sous-agents travaillent mais sont devenus silencieux. Ouvrez-les ci-dessous."
+          ]
         ]
-      }
+      ]
     ]
   ],
   "76ebeff087d8d544": "Arrêter",
   "f608a58d8de75e34": "Clore",
   "1cb7e9314951a54b": "Vous attend",
   "47fedf856adfa7e8": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " fils sur ",
-    {
-      "i": 2,
-      "v": "v"
-    }
+    [
+      ["i", 2],
+      ["v", "v"]
+    ]
   ],
   "e5ff225a62d928d4": "Ouvrir",
   "69ccb6a858467b23": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " (hors ligne)"
   ],
   "491f4d10460234b1": "Ouvrir le chat",
@@ -24163,10 +24194,10 @@
   "595576742f378db8": "Copier l’état",
   "185e3b779b140406": [
     "Peut-être bloqué : en cours, mais rien ne s’est passé depuis ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     ". Ouvrez le chat pour voir où il s’est arrêté, ou arrêtez-le."
   ],
   "fadf481cb5115a45": "Objectif",
@@ -24176,46 +24207,46 @@
   "795e66c93c11575a": "Livraison",
   "3d742fc9deeadccd": [
     "Étape ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     "/5 : ",
-    {
-      "i": 2,
-      "v": "v"
-    }
+    [
+      ["i", 2],
+      ["v", "v"]
+    ]
   ],
   "77a555de454039b2": "Aucune pull request pour l’instant",
   "78fd6b4fbfd33603": "Sous-agents",
   "1a224fab72467c32": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " en cours, ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " terminés, ",
-    {
-      "i": 3,
-      "v": "v"
-    },
+    [
+      ["i", 3],
+      ["v", "v"]
+    ],
     " en échec, ",
-    {
-      "i": 4,
-      "v": "v"
-    },
+    [
+      ["i", 4],
+      ["v", "v"]
+    ],
     " bloqués"
   ],
   "85f1e1b8e9713552": [
     "Bloqué, silencieux depuis ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "8e7ae3fc51d5c565": "Hybride",
   "de3b74ab2069799a": "Kanban",
@@ -24254,10 +24285,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " message d’invité vous attend"],
-        "other": [["count"], " messages d’invités vous attendent"]
-      }
+      [
+        ["one", [["count"], " message d’invité vous attend"]],
+        ["other", [["count"], " messages d’invités vous attendent"]]
+      ]
     ]
   ],
   "0c86fa2f4a55ccbe": ["En cours, mais silencieux depuis ", ["duration"]],
@@ -24278,10 +24309,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " core"],
-        "other": [["count"], " cores"]
-      }
+      [
+        ["one", [["count"], " core"]],
+        ["other", [["count"], " cores"]]
+      ]
     ]
   ],
   "2a6bc8a2f4e05c87": "Disque",
@@ -24292,19 +24323,19 @@
   "daf802fbb3946f23": "Démarrer",
   "002e08a6fe614f42": [
     "Cloud compute managed by ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "b22057a9ff79dbbf": "Cloud controls unavailable. The manager must be connected and configured.",
   "f3425f228269c2cc": [
     "Compute:",
     " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "231ae246bfa0654a": "Hôte Namespace non supprimé partout",
   "8aa3e63837e48e5f": "Hôte Namespace non enregistré partout",
@@ -24357,10 +24388,10 @@
   "aba29e77e52bca46": "Delete",
   "fb68cf01a449afd9": [
     "Cloud machines · ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "2cd6e111a59cabdb": "Cloud machines could not be loaded. Refresh to try again.",
   "f00370b0b513b497": "Cloud machine connections",
@@ -24413,5 +24444,92 @@
   "89b3a2f026b680a3": "tab shortcut saved prompt status check progress empty composer insert",
   "956adcc722552806": "Supprimé",
   "8dfeb75b0dddc6a1": [["name"], ", ", ["status"]],
-  "b7767ed5e231a2b5": [["start"], " to now"]
+  "b7767ed5e231a2b5": [["start"], " to now"],
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Widget de l’écran d’accueil défini ", ["count"], " fois"]],
+        ["other", ["Widgets de l’écran d’accueil définis ", ["count"], " fois"]]
+      ]
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Tentative de définir un widget de l’écran d’accueil ", ["count"], " fois"]],
+        ["other", ["Tentative de définir des widgets de l’écran d’accueil ", ["count"], " fois"]]
+      ]
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Widgets de l’écran d’accueil listés ", ["count"], " fois"]],
+        ["other", ["Widgets de l’écran d’accueil listés ", ["count"], " fois"]]
+      ]
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Tentative de lister les widgets de l’écran d’accueil ", ["count"], " fois"]],
+        ["other", ["Tentative de lister les widgets de l’écran d’accueil ", ["count"], " fois"]]
+      ]
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Widget de l’écran d’accueil supprimé ", ["count"], " fois"]],
+        ["other", ["Widgets de l’écran d’accueil supprimés ", ["count"], " fois"]]
+      ]
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Tentative de supprimer un widget de l’écran d’accueil ", ["count"], " fois"]],
+        ["other", ["Tentative de supprimer des widgets de l’écran d’accueil ", ["count"], " fois"]]
+      ]
+    ]
+  ],
+  "c9dfe145a351c5d0": "Widget de l’écran d’accueil",
+  "f50e3d0a2b067ba7": "Les widgets de l’écran d’accueil ne sont pas pris en charge sur cette plateforme. La prochaine version de l’app T3 Code pour téléphone pourra ajouter ce widget.",
+  "a0a40e4f3b7652dd": ["Entrées du ", ["label"]],
+  "6bfbb7478e35f0f6": "dictionnaire",
+  "08af79b31299d04c": [
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
+    [
+      ["t", "span"],
+      ["i", 2],
+      [
+        "c",
+        [
+          " via ",
+          [
+            ["i", 3],
+            ["v", "v"]
+          ]
+        ]
+      ]
+    ]
+  ],
+  "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
+  "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
+  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon."
 }

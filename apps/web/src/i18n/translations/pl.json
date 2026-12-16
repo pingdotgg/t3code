@@ -4152,6 +4152,8 @@
     "."
   ],
   "bea831d808c58a30": "Aktualizacja serwera nie powiodła się:",
+  "806f44c2bf6a1aa6": "Narzędzia T3 Code",
+  "4794fd5ae2302a97": ["Zawsze dozwolone: ", ["count"]],
   "7d58eea9b7b3617b": "Nie udało się zsynchronizować danych środowiska.",
   "1f18ce565b54190e": [
     [
@@ -4361,6 +4363,7 @@
     ]
   ],
   "a413c99814db28ad": "Zatwierdzanie hooków push",
+  "c28f422543af48ca": "Zawsze zezwalaj w tym projekcie",
   "a27e1df3756e7612": "Uruchomić hooki push tego repozytorium?",
   "cd0fd292769f4198": "Plik hooka",
   "86fd5e56fce46f08": "Skonfigurowany hook",
@@ -8697,6 +8700,7 @@
   "d83ad0e030e11756": "Projekt utworzony",
   "34a59f5a86403a52": "Nie udało się przekształcić wątku w projekt",
   "47ceb9578c6420dc": "Nie udało się zaktualizować automatycznego dokańczania",
+  "c6c814eac0fd7876": "Aktualizacja modeli zapasowych nie powiodła się",
   "d496164500ab1b6d": "Ścieżka niedostępna",
   "aed3c03f29d8a756": "Ten wątek nie ma ścieżki obszaru roboczego do skopiowania.",
   "4bc62b1c19ddcfc8": ["Zarchiwizować wątek \\\"", ["title"], "\\\"?"],
@@ -9595,6 +9599,9 @@
   "662e3aee2fab6995": "Zachowanie automatycznego dokańczania",
   "b342eb56e62beedd": "Zgodnie z ustawieniami",
   "8f769eaef1b7d7e8": "Nigdy",
+  "74f86f942a6d6bf5": "Gdy limit się wyczerpie",
+  "a3943385110987e7": "Zezwalaj na modele zapasowe",
+  "f0b98539e4c7738d": "Zostań przy bieżącym modelu",
   "53f81ff92ff07943": "Identyfikator wątku",
   "875235e18aff9e7e": "Zarchiwizuj wątek",
   "22cdd22bba830acc": "Usuń",
@@ -11171,6 +11178,9 @@
     " tokenów"
   ],
   "5e304d3afa0b58f1": "Ucięte przez sterowanie",
+  "4e3942af3dfcf2dc": "Synchronizuj minimapę z dźwiękiem systemowym",
+  "73b77a70fe8f8de2": "Widoczna minimapa automatycznie reaguje na wszystkie dźwięki urządzenia, w tym rozmowy i powiadomienia. Uruchomienie wymaga dostępu do ekranu. Przechwytywanie obrazu kończy się natychmiast. Dźwięk pozostaje na urządzeniu i nigdy nie jest zapisywany.",
+  "823d3d690f50920d": "Nie udało się rozpocząć synchronizacji z dźwiękiem systemowym. Sprawdź uprawnienia dostępu do ekranu i dźwięku systemowego.",
   "a060187e70ab99ff": "Nowy model",
   "9c02cb24883723b8": "Nowy",
   "6be60e9733a1cef6": "Usuń z ulubionych",
@@ -12170,6 +12180,7 @@
   "17c5901350cb0438": "Osiągnąłeś limit obszaru roboczego na używanie planu ChatGPT w innych aplikacjach.",
   "c91d9833437dbf90": "Czas resetu minął. Ponów wątek ręcznie.",
   "47e24e1cc965deb3": "Nie udało się zmienić automatycznego wznawiania",
+  "963ff2d630a46c2d": "Nie udało się zaktualizować modeli zapasowych",
   "a1e2aa31871695e4": "Anuluj automatyczne wznawianie",
   "35caf7a3c7b51ac3": "Wznów teraz",
   "a6fa2e924e9b2ab2": "Wznów przy resecie",
@@ -16783,6 +16794,7 @@
   "7b11edc242a29002": "Recenzowanie",
   "5fdab46eb9ca236f": "Autorstwo",
   "bfe64d19a9ab2aa8": "Gotowość do scalenia",
+  "414c9ade40857df8": "Numer",
   "b6edb2d330721604": "Czekające na mnie",
   "331f9006b4859f9c": "Najnowsze",
   "982b7558f3bba684": "Najstarsze",
@@ -18943,6 +18955,9 @@
   "7e162f5e585f704e": "Wątek: Zatrzymaj",
   "fc6b079f314157b8": "Wątek: Poprzedni",
   "1c49865d3474a6fc": "Wątek: Następny",
+  "b81f5fc9003057ee": "Wątek: Poprzednia tura",
+  "173fd40dfa216f55": "Wątek: Następna tura",
+  "30d79ff11cedf981": "Wątek: Przełącz stan przeczytania",
   "f3d8f81de0f3f663": "Wątek: Dokończ",
   "81af34b9e2bb4ed7": "Wątek: Przypnij",
   "8298dd9ebe225f36": "Wątek: Wygeneruj ponownie tytuł",
@@ -19389,11 +19404,15 @@
   "7e8a1d4610743a59": "Resetuj domyślny workspace do wartości domyślnej",
   "8a0d63098b57730b": "Domyślny workspace",
   "8c7ad7f810c97e18": "Niedostępny",
-  "8ee7d7ae0ae8d019": "Używany dla nowych wątków, gdy dostawca domyślnego modelu wykorzystał limit.",
-  "63e5ae80405f2664": "Resetuj model zapasowy do wartości domyślnej",
   "c190142bc3ddfe92": "Model zapasowy",
   "367731ba52fe87d8": "Brak",
+  "68e95f0d44a20a71": "Przenieś model zapasowy w górę",
+  "0684a0e8adf1f521": "Przenieś model zapasowy w dół",
+  "162656b55523f24f": "Usuń model zapasowy",
+  "c7a1a06f7985925f": "Próbowane po kolei dla nowych wątków oraz gdy dostawca wątku wykorzysta limit, chyba że wątek ma zostać przy swoim modelu.",
+  "7ea4677e030e6a5f": "Resetuj modele zapasowe do wartości domyślnych",
   "c79388eb51b3174d": "Nie zapisano modelu zapasowego",
+  "fa77f0ef80246f62": ["Model zapasowy ", ["position"]],
   "bd96d1be6b0a3e4e": "Nowe wątki",
   "557c56510769a334": "Uprawnienia nowych wątków w tym projekcie.",
   "68ed8b9e3bc92b69": "Domyślne uprawnienia nowych wątków. Projekty mogą je nadpisać.",
@@ -19419,6 +19438,7 @@
   "f57d3bd76279358a": "Jak nowe worktree wypełniają submoduły gita. Projekty i ich t3.json mogą to nadpisać.",
   "cd0d6666e9f8a577": "Resetuj submoduły worktree do wartości domyślnej",
   "c6cf90f7bf8cd51f": "Submoduły worktree",
+  "47f33ea20cb99b12": "Dodaj model zapasowy",
   "2c2b437431e4cd1d": "Brak dostępnych dostawców",
   "561c7b30cbf698ec": "Ostatnio wybrane",
   "114072624c01ed47": "Przeszukiwanie plików projektu…",
@@ -22255,7 +22275,10 @@
   "c8d5543577ecec87": "Zresetuj instrukcje tytułów wątków do domyślnych",
   "4a1a459e284d0d3e": "Ograniczaj tytuły do kilku słów. Zaczynaj od głównego tematu.",
   "66029954dc3532cb": "Serwery MCP",
-  "c5f83d20a9dc96d6": "Serwery MCP dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
+  "1ed037385c0ab77b": "Serwery tego projektu",
+  "c05d6d0dace18dc4": "Dostają je tylko agenci pracujący w tym projekcie.",
+  "a9a28873cfcc18bd": "Te serwery dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
+  "87fb3f6be3f8e816": ["Cofnij zgodę na użycie ", ["tool"]],
   "f0636125267e255b": ["Nie udało się wylogować z ", ["server"]],
   "7f29049c25857579": ["Wylogowano z ", ["server"]],
   "50c4ca8304c74866": ["Nie udało się usunąć ", ["server"]],
@@ -22293,8 +22316,10 @@
   "56f2dbd498ad43c7": "Nie udało się z nim połączyć, aby sprawdzić logowanie.",
   "6e26e63dc5feafca": "Używa nagłówków",
   "f32721eb9465ffc3": "Używa ustawionych tu nagłówków. Każdy agent go dostaje.",
+  "2c61b7165fa9c4bb": "Używa ustawionych tu nagłówków. Każdy agent w tym projekcie go dostaje.",
   "599789f783e8fee1": "Bez logowania",
   "9eac33b5dfe37339": "Nie wymaga logowania. Każdy agent go dostaje.",
+  "c81395b5770debd2": "Nie wymaga logowania. Każdy agent w tym projekcie go dostaje.",
   "df44fd2648fe2216": "Działa na tym komputerze; agenci uruchamiają go sami.",
   "9707bea3eb79cb1a": "Nieszyfrowane HTTP do innego komputera; T3 Code nie wyśle tam logowania.",
   "87f474254f5564fe": "Wyłączony w ustawieniach.",
@@ -22423,6 +22448,7 @@
   "635dac88b4f0e978": ["Anuluj pobieranie ", ["name"]],
   "0387aace40c65bee": ["Przestań używać swojego pliku ", ["name"], "; plik zostaje na dysku"],
   "d810ec7c6078968a": ["Usuń ", ["name"]],
+  "929573e3cfc82ae9": "Jednocześnie można pobierać lub zmieniać tylko jeden model. Poczekaj na zakończenie bieżącej operacji i spróbuj ponownie.",
   "07eef13e9bd59a25": "Dodaj słowa oddzielone przecinkami",
   "79bd76f73cb78738": ["Dodaj słowo lub frazę do ", ["label"]],
   "77c7740b0f77268b": ["Alias dla ", ["term"]],
@@ -22748,7 +22774,8 @@
   "cb8537abe04821da": "nazwa ikona emoji obraz checkout usuń usuwanie",
   "6a8eb002d70c2a5f": "Domyślny model",
   "467875da50db85b7": "nowy wątek projekt dostawca wnioskowanie wysiłek",
-  "7faaa0f1c83fec5b": "zapasowy agent dostawca wyczerpany limit użycia nowe wątki",
+  "0284883ec4c4ee09": "Modele zapasowe",
+  "3f2132592a4c5ccd": "zapasowy agent dostawca wyczerpany limit użycia nowe wątki kolejność",
   "6d8e3d01a4c7a48f": "nowy wątek domyślny tryb Nadzorowany Automatyczne akceptowanie zmian Auto Pełny dostęp",
   "07b88f0e514ec75b": "Schemat kolorów",
   "814fc53dfb629524": "wygląd jasny ciemny systemowy tryb",
@@ -25338,20 +25365,20 @@
     [
       "count",
       "plural",
-      {
-        "one": ["Removed in ", ["count"], " hour"],
-        "other": ["Removed in ", ["count"], " hours"]
-      }
+      [
+        ["one", ["Removed in ", ["count"], " hour"]],
+        ["other", ["Removed in ", ["count"], " hours"]]
+      ]
     ]
   ],
   "2cc7ffc78bba4f25": [
     [
       "count",
       "plural",
-      {
-        "one": ["Removed in ", ["count"], " day"],
-        "other": ["Removed in ", ["count"], " days"]
-      }
+      [
+        ["one", ["Removed in ", ["count"], " day"]],
+        ["other", ["Removed in ", ["count"], " days"]]
+      ]
     ]
   ],
   "3a9a42c6fa646c3d": "Kept",
@@ -25458,10 +25485,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " working chat"],
-        "other": [["count"], " working chats"]
-      }
+      [
+        ["one", [["count"], " working chat"]],
+        ["other", [["count"], " working chats"]]
+      ]
     ],
     "?"
   ],
@@ -25470,10 +25497,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " chat"],
-        "other": [["count"], " chats"]
-      }
+      [
+        ["one", [["count"], " chat"]],
+        ["other", [["count"], " chats"]]
+      ]
     ]
   ],
   "3e04770161628ecb": ["Sent to ", ["sent"], " of ", ["total"], " chats"],
@@ -25483,12 +25510,12 @@
     [
       "count",
       "plural",
-      {
-        "few": [["count"], " pracujące czaty mogą być zawieszone"],
-        "many": [["count"], " pracujących czatów może być zawieszonych"],
-        "one": [["count"], " pracujący czat może być zawieszony"],
-        "other": [["count"], " pracującego czatu może być zawieszone"]
-      }
+      [
+        ["few", [["count"], " pracujące czaty mogą być zawieszone"]],
+        ["many", [["count"], " pracujących czatów może być zawieszonych"]],
+        ["one", [["count"], " pracujący czat może być zawieszony"]],
+        ["other", [["count"], " pracującego czatu może być zawieszone"]]
+      ]
     ]
   ],
   "56d22d7c1b72e1f4": "Kopiuj wszystkie statusy",
@@ -25499,12 +25526,12 @@
     [
       "count",
       "plural",
-      {
-        "few": [["count"], " pracujące czaty"],
-        "many": [["count"], " pracujących czatów"],
-        "one": [["count"], " pracujący czat"],
-        "other": [["count"], " pracującego czatu"]
-      }
+      [
+        ["few", [["count"], " pracujące czaty"]],
+        ["many", [["count"], " pracujących czatów"]],
+        ["one", [["count"], " pracujący czat"]],
+        ["other", [["count"], " pracującego czatu"]]
+      ]
     ]
   ],
   "c0e1f61c03995996": "Tablica floty",
@@ -25527,15 +25554,16 @@
   "256148f1a73c1d67": "Status wątku",
   "960c52b8d97eea57": [
     "Zaktualizowano ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "bfcd232c96847018": "Nieaktualne: agent zakończył turę bez aktualizacji",
   "24c29dc81a9727f2": "Watch report from T3 Code",
   "e7b259a165f8665c": "Switching...",
   "17d92bc7d0d96b75": "Switch account",
+  "059aa3dd6b45276c": "Zostań przy tym modelu",
   "146138aaabaa26bc": "Waking up…",
   "8e4795b17c7394f4": [
     "Dla hosta ",
@@ -25549,17 +25577,17 @@
   "646ff18e0ba315d4": ["Etap ", ["stage"], " z 5: ", ["label"]],
   "164c63296a3d4a7a": [
     "Otwarte PR-y: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "cabf89766b7449bf": [
     "+ ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " więcej"
   ],
   "ace3070cbeb32e31": "Pokaż mniej",
@@ -25574,119 +25602,119 @@
   "8e757bef52493ad8": "Filtruj wątki…",
   "a199f6918cd06b5b": "Komputery",
   "90145810350a8ddc": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " z ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " połączonych"
   ],
   "754ec4c33ae929da": "Brak komputerów",
   "24016f2edd108619": [
     "(zawieszone: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     ")"
   ],
   "a7b5adcf1d705297": "Aktywne",
   "f5182f0c1ffa133d": [
     "pracuje: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " · czeka: ",
-    {
-      "i": 2,
-      "v": "v"
-    }
+    [
+      ["i", 2],
+      ["v", "v"]
+    ]
   ],
   "00805707e7ed5605": [
     "Zawieszone: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "6fb3eb1e0158e499": "brak zawieszonych",
   "4ee642b724e9c184": [
     "otwarte: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "6f3e68d9e5b7671c": [
     "czerwone: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "440c8fb03c23f3ff": [
     "zaliczone: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " · nieudane: ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " · w toku: ",
-    {
-      "i": 3,
-      "v": "v"
-    },
+    [
+      ["i", 3],
+      ["v", "v"]
+    ],
     " · z konfliktami: ",
-    {
-      "i": 4,
-      "v": "v"
-    }
+    [
+      ["i", 4],
+      ["v", "v"]
+    ]
   ],
   "59c46d0d663e3c45": "Czeka na ciebie",
   "ed0919068f380a71": "do zrobienia",
   "83c0eab512111049": "nic do zrobienia",
   "23013afba1ff6b49": [
     "Wszystkie ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "0b9acfc11b5396a8": [
     "Czeka na ciebie ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "3319567fd8d37ba0": [
     "Zawieszone ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "d150a16c8d58975d": "Tablica floty",
   "21b5248adea8de85": [
     "Aktywne wątki: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     ", komputery: ",
-    {
-      "i": 2,
-      "v": "v"
-    }
+    [
+      ["i", 2],
+      ["v", "v"]
+    ]
   ],
   "fcdded087d285db9": "Uśpione",
   "2f57fb60c838108d": "Kopiuj statusy",
@@ -25699,35 +25727,35 @@
     [
       "count",
       "plural",
-      {
-        "few": [["count"], " subagenty pracują, ale umilkły. Otwórz je poniżej."],
-        "many": [["count"], " subagentów pracuje, ale umilkło. Otwórz je poniżej."],
-        "one": [["count"], " subagent pracuje, ale umilkł. Otwórz go poniżej."],
-        "other": [["count"], " subagenta pracuje, ale umilkło. Otwórz je poniżej."]
-      }
+      [
+        ["few", [["count"], " subagenty pracują, ale umilkły. Otwórz je poniżej."]],
+        ["many", [["count"], " subagentów pracuje, ale umilkło. Otwórz je poniżej."]],
+        ["one", [["count"], " subagent pracuje, ale umilkł. Otwórz go poniżej."]],
+        ["other", [["count"], " subagenta pracuje, ale umilkło. Otwórz je poniżej."]]
+      ]
     ]
   ],
   "76ebeff087d8d544": "Zatrzymaj",
   "f608a58d8de75e34": "Dokończ",
   "1cb7e9314951a54b": "Czeka na ciebie",
   "47fedf856adfa7e8": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " z ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " wątków"
   ],
   "e5ff225a62d928d4": "Otwórz",
   "69ccb6a858467b23": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " (offline)"
   ],
   "491f4d10460234b1": "Otwórz czat",
@@ -25735,10 +25763,10 @@
   "595576742f378db8": "Kopiuj status",
   "185e3b779b140406": [
     "Prawdopodobnie zawieszony: pracuje, ale od ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " nic się nie dzieje. Otwórz czat, aby zobaczyć, gdzie się zatrzymał, albo go zatrzymaj."
   ],
   "fadf481cb5115a45": "Cel",
@@ -25748,46 +25776,46 @@
   "795e66c93c11575a": "Dostarczenie",
   "3d742fc9deeadccd": [
     "Etap ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     "/5: ",
-    {
-      "i": 2,
-      "v": "v"
-    }
+    [
+      ["i", 2],
+      ["v", "v"]
+    ]
   ],
   "77a555de454039b2": "Brak pull requestów",
   "78fd6b4fbfd33603": "Subagenci",
   "1a224fab72467c32": [
     "w toku: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     ", gotowe: ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     ", nieudane: ",
-    {
-      "i": 3,
-      "v": "v"
-    },
+    [
+      ["i", 3],
+      ["v", "v"]
+    ],
     ", zawieszone: ",
-    {
-      "i": 4,
-      "v": "v"
-    }
+    [
+      ["i", 4],
+      ["v", "v"]
+    ]
   ],
   "85f1e1b8e9713552": [
     "Zawieszony, cisza od ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "8e7ae3fc51d5c565": "Hybrydowy",
   "de3b74ab2069799a": "Kanban",
@@ -25826,12 +25854,12 @@
     [
       "count",
       "plural",
-      {
-        "few": [["count"], " wiadomości od gości czekają na ciebie"],
-        "many": [["count"], " wiadomości od gości czeka na ciebie"],
-        "one": [["count"], " wiadomość od gościa czeka na ciebie"],
-        "other": [["count"], " wiadomości od gości czeka na ciebie"]
-      }
+      [
+        ["few", [["count"], " wiadomości od gości czekają na ciebie"]],
+        ["many", [["count"], " wiadomości od gości czeka na ciebie"]],
+        ["one", [["count"], " wiadomość od gościa czeka na ciebie"]],
+        ["other", [["count"], " wiadomości od gości czeka na ciebie"]]
+      ]
     ]
   ],
   "0c86fa2f4a55ccbe": ["Pracuje, ale milczy od ", ["duration"]],
@@ -25852,10 +25880,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " core"],
-        "other": [["count"], " cores"]
-      }
+      [
+        ["one", [["count"], " core"]],
+        ["other", [["count"], " cores"]]
+      ]
     ]
   ],
   "2a6bc8a2f4e05c87": "Dysk",
@@ -25866,19 +25894,19 @@
   "daf802fbb3946f23": "Uruchom",
   "002e08a6fe614f42": [
     "Cloud compute managed by ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "b22057a9ff79dbbf": "Cloud controls unavailable. The manager must be connected and configured.",
   "f3425f228269c2cc": [
     "Compute:",
     " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "231ae246bfa0654a": "Host Namespace nie został usunięty wszędzie",
   "8aa3e63837e48e5f": "Host Namespace nie został zapisany wszędzie",
@@ -25931,10 +25959,10 @@
   "aba29e77e52bca46": "Delete",
   "fb68cf01a449afd9": [
     "Cloud machines · ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "2cd6e111a59cabdb": "Cloud machines could not be loaded. Refresh to try again.",
   "f00370b0b513b497": "Cloud machine connections",
@@ -25987,5 +26015,104 @@
   "89b3a2f026b680a3": "tab shortcut saved prompt status check progress empty composer insert",
   "956adcc722552806": "Usunięte",
   "8dfeb75b0dddc6a1": [["name"], ", ", ["status"]],
-  "b7767ed5e231a2b5": [["start"], " to now"]
+  "b7767ed5e231a2b5": [["start"], " to now"],
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      [
+        ["few", ["Ustawiono widżety ekranu początkowego ", ["count"], " razy"]],
+        ["many", ["Ustawiono widżety ekranu początkowego ", ["count"], " razy"]],
+        ["one", ["Ustawiono widżet ekranu początkowego ", ["count"], " raz"]],
+        ["other", ["Ustawiono widżety ekranu początkowego ", ["count"], " razy"]]
+      ]
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      [
+        ["few", ["Próbowano ustawić widżety ekranu początkowego ", ["count"], " razy"]],
+        ["many", ["Próbowano ustawić widżety ekranu początkowego ", ["count"], " razy"]],
+        ["one", ["Próbowano ustawić widżet ekranu początkowego ", ["count"], " raz"]],
+        ["other", ["Próbowano ustawić widżety ekranu początkowego ", ["count"], " razy"]]
+      ]
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      [
+        ["few", ["Wyświetlono listę widżetów ekranu początkowego ", ["count"], " razy"]],
+        ["many", ["Wyświetlono listę widżetów ekranu początkowego ", ["count"], " razy"]],
+        ["one", ["Wyświetlono listę widżetów ekranu początkowego ", ["count"], " raz"]],
+        ["other", ["Wyświetlono listę widżetów ekranu początkowego ", ["count"], " razy"]]
+      ]
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      [
+        ["few", ["Próbowano wyświetlić listę widżetów ekranu początkowego ", ["count"], " razy"]],
+        ["many", ["Próbowano wyświetlić listę widżetów ekranu początkowego ", ["count"], " razy"]],
+        ["one", ["Próbowano wyświetlić listę widżetów ekranu początkowego ", ["count"], " raz"]],
+        ["other", ["Próbowano wyświetlić listę widżetów ekranu początkowego ", ["count"], " razy"]]
+      ]
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      [
+        ["few", ["Usunięto widżety ekranu początkowego ", ["count"], " razy"]],
+        ["many", ["Usunięto widżety ekranu początkowego ", ["count"], " razy"]],
+        ["one", ["Usunięto widżet ekranu początkowego ", ["count"], " raz"]],
+        ["other", ["Usunięto widżety ekranu początkowego ", ["count"], " razy"]]
+      ]
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      [
+        ["few", ["Próbowano usunąć widżety ekranu początkowego ", ["count"], " razy"]],
+        ["many", ["Próbowano usunąć widżety ekranu początkowego ", ["count"], " razy"]],
+        ["one", ["Próbowano usunąć widżet ekranu początkowego ", ["count"], " raz"]],
+        ["other", ["Próbowano usunąć widżety ekranu początkowego ", ["count"], " razy"]]
+      ]
+    ]
+  ],
+  "c9dfe145a351c5d0": "Widżet ekranu głównego",
+  "f50e3d0a2b067ba7": "Widżety ekranu głównego nie są obsługiwane na tej platformie. Następna wersja aplikacji T3 Code na telefon pozwoli dodać ten widżet.",
+  "a0a40e4f3b7652dd": [["label"], ": wpisy"],
+  "6bfbb7478e35f0f6": "słownik",
+  "08af79b31299d04c": [
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
+    [
+      ["t", "span"],
+      ["i", 2],
+      [
+        "c",
+        [
+          " przez ",
+          [
+            ["i", 3],
+            ["v", "v"]
+          ]
+        ]
+      ]
+    ]
+  ],
+  "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
+  "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",
+  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej."
 }

@@ -371,10 +371,10 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "fallback-model",
-    title: msg("Fallback model"),
+    title: msg("Fallback models"),
     to: "/settings/threads",
     scope: "environment-defaults",
-    searchTerms: [msg("fallback agent provider out of usage new threads")],
+    searchTerms: [msg("fallback agent provider out of usage new threads order")],
     environmentOnly: true,
   },
   {
@@ -476,6 +476,12 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Render math"),
     to: "/settings/appearance",
     searchTerms: [msg("latex tex katex equations formulas markdown")],
+  },
+  {
+    id: "minimap-system-audio",
+    title: msg("Sync minimap to system audio"),
+    to: "/settings/appearance",
+    desktopOnly: true,
   },
   {
     id: "panel-animations",

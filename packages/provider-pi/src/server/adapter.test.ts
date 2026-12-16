@@ -3213,10 +3213,19 @@ describe("PiAdapter", () => {
       ].join("\n");
       yield* fs.writeFileString(sessionFile, live);
       const fake = yield* makeFakePi({ initialSessionFile: sessionFile });
+      const footer =
+        "\n\n\x1b[38;2;136;136;136m✻ Turn took 4s (Total time 141h 29m 39s · 147 turns)\x1b[0m";
       const forkFake = yield* makeFakePi({
         onPrompt: (_record, emit) =>
           Effect.forEach(
-            [pi.assistantEnd("  add tests for subtract\n"), pi.settled()],
+            [
+              pi.assistantStart,
+              pi.textDelta("  add tests "),
+              pi.textDelta("for subtract"),
+              pi.textEnd("  add tests for subtract"),
+              pi.assistantEnd(`  add tests for subtract${footer}`),
+              pi.settled(),
+            ],
             (event) => emit(event),
             { discard: true },
           ),

@@ -119,6 +119,25 @@ describe("fallbackTextGenerationModelSelection", () => {
 });
 
 describe("serverSettings helpers", () => {
+  it("keeps the fallback model list and its legacy single entry in step", () => {
+    const codex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
+    const claude = { instanceId: ProviderInstanceId.make("claude"), model: "claude-opus-5-5" };
+    const listed = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      fallbackModelSelections: [claude, codex, { ...claude }],
+    });
+    expect([listed.fallbackModelSelections, listed.fallbackModelSelection]).toEqual([
+      [claude, codex],
+      claude,
+    ]);
+    const legacy = applyServerSettingsPatch(listed, { fallbackModelSelection: codex });
+    expect([legacy.fallbackModelSelections, legacy.fallbackModelSelection]).toEqual([
+      [codex],
+      codex,
+    ]);
+    const cleared = applyServerSettingsPatch(legacy, { fallbackModelSelections: [] });
+    expect([cleared.fallbackModelSelections, cleared.fallbackModelSelection]).toEqual([[], null]);
+  });
+
   it("translates a shipped client's idle compaction switch into a mode", () => {
     const off = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, { idleCompaction: "off" });
     expect([off.idleCompaction, off.compactIdleThreads]).toEqual(["off", false]);

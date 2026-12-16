@@ -9,7 +9,10 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+  type OrchestrationV2Command,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2LimitRecoveryUpdate,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -27,6 +30,7 @@ import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
@@ -35,6 +39,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import {
   makeRun,
@@ -406,5 +411,168 @@ describe("limitRecoveryCommand arming", () => {
           );
         }).pipe(Effect.provide(layerTest));
       }),
+  );
+});
+
+describe("limit recovery routing", () => {
+  const claude = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" };
+  const gemini = { instanceId: ProviderInstanceId.make("antigravity"), model: "gemini-4-neon" };
+  const checkedAt = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
+  const account = (selection: typeof claude, driver: string, usedPercent: number) =>
+    ({
+      instanceId: selection.instanceId,
+      driver: ProviderDriverKind.make(driver),
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt,
+      models: [],
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt,
+        windows: [
+          {
+            id: "weekly",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent,
+            resetsAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs + 3 * 24 * HOUR_MS)),
+          },
+        ],
+      },
+    }) satisfies ServerProvider;
+  const providers = [account(claude, "claudeAgent", 100), account(gemini, "antigravity", 10)];
+  const limited = (
+    resetInMs: number,
+    overrides: Partial<ProjectionStore.ProjectionLimitRecoveryCandidate> = {},
+  ): ProjectionStore.ProjectionLimitRecoveryCandidate => ({
+    ...failedThread(60_000, -resetInMs),
+    modelSelection: claude,
+    ...overrides,
+  });
+
+  /** One sweep over `thread`, returning what it armed and dispatched. */
+  const sweep = (
+    thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
+    fallbacks: ReadonlyArray<typeof gemini>,
+  ) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(nowMs);
+      const dispatched: Array<OrchestrationV2Command> = [];
+      const armed: Array<OrchestrationV2LimitRecoveryUpdate> = [];
+      const services = Layer.mergeAll(
+        Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+          getLimitRecoveryCandidates: () => Effect.succeed([thread]),
+          getLimitRecoveryWakeAt: () => Effect.succeed(null),
+        } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+        Layer.succeed(ThreadManagement.ThreadManagementService, {
+          dispatch: (command: OrchestrationV2Command) =>
+            Effect.sync(() => dispatched.push(command)).pipe(
+              Effect.as({ sequence: 0, storedEvents: [] }),
+            ),
+          hasReceipt: () => Effect.succeed(false),
+        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+        Layer.succeed(Orchestrator.OrchestratorV2, {
+          streamDomainEvents: Stream.empty,
+          autoArmLimitRecovery: (input: {
+            readonly limitRecovery: OrchestrationV2LimitRecoveryUpdate;
+          }) => Effect.sync(() => armed.push(input.limitRecovery)),
+        } as unknown as Orchestrator.OrchestratorV2["Service"]),
+        Layer.succeed(ProviderRegistry.ProviderRegistry, {
+          getProviders: Effect.succeed(providers),
+          refresh: () => Effect.succeed(providers),
+        } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
+        ServerSettings.layerTest({
+          autoResumeLimitedThreads: true,
+          fallbackModelSelections: [...fallbacks],
+          providerInstances: {
+            [claude.instanceId]: { driver: ProviderDriverKind.make("claudeAgent") },
+            [gemini.instanceId]: { driver: ProviderDriverKind.make("antigravity"), enabled: true },
+          },
+        }),
+      );
+      const run = yield* UsageLimitRecoveryWorker.makeSweep.pipe(Effect.provide(services));
+      yield* run().pipe(Effect.provide(services));
+      return { dispatched, armed };
+    }).pipe(Effect.scoped);
+
+  const moves = (dispatched: ReadonlyArray<OrchestrationV2Command>) =>
+    dispatched.flatMap((command) =>
+      command.type === "message.dispatch" && command.modelSelection !== undefined
+        ? [{ model: command.modelSelection.model, text: command.text }]
+        : [],
+    );
+
+  it.effect("waits out a limit that resets within half an hour on the same provider", () =>
+    Effect.gen(function* () {
+      const { dispatched, armed } = yield* sweep(limited(20 * 60_000), [gemini]);
+      assert.deepEqual(moves(dispatched), []);
+      assert.equal(armed[0]?.autoResume, true);
+    }),
+  );
+
+  it.effect("moves a chat with a longer wait to the first fallback model with room", () =>
+    Effect.gen(function* () {
+      const { dispatched } = yield* sweep(limited(2 * HOUR_MS), [gemini]);
+      const [move] = moves(dispatched);
+      assert.equal(move?.model, gemini.model);
+      assert.include(move?.text, "moved to another model with room");
+    }),
+  );
+
+  it.effect("keeps a chat pinned to its model waiting for its reset", () =>
+    Effect.gen(function* () {
+      const { dispatched } = yield* sweep(limited(2 * HOUR_MS, { modelFallbackDisabled: true }), [
+        gemini,
+      ]);
+      assert.deepEqual(moves(dispatched), []);
+    }),
+  );
+
+  it.effect.each([
+    {
+      name: "once fallback models are configured",
+      fallbacks: [gemini],
+      snooze: "recovery",
+      moved: true,
+    },
+    { name: "not while none is configured", fallbacks: [], snooze: "recovery", moved: false },
+    { name: "not while the user snoozed it", fallbacks: [gemini], snooze: "user", moved: false },
+  ] as const)("moves a chat already waiting for its reset $name", ({ fallbacks, snooze, moved }) =>
+    Effect.gen(function* () {
+      const base = limited(2 * HOUR_MS);
+      const resetAt = base.usageLimitResetAt!;
+      const requestId = CommandId.make("limit-arm:waiting");
+      const { dispatched } = yield* sweep(
+        {
+          ...base,
+          limitRecovery: {
+            requestId,
+            runId: base.latestRunId!,
+            resetAt,
+            autoResume: true,
+            snooze: true,
+          },
+          snoozedUntil:
+            snooze === "recovery"
+              ? DateTime.makeUnsafe(resetAt)
+              : DateTime.makeUnsafe(Date.parse(resetAt) + HOUR_MS),
+        },
+        fallbacks,
+      );
+      const [move] = moves(dispatched);
+      assert.equal(move?.model, moved ? gemini.model : undefined);
+      if (!moved) return;
+      // The snooze the recovery set is lifted first, under the request the move then names.
+      const [wake, switched] = dispatched;
+      assert.equal(wake?.type === "thread.metadata.update" && wake.limitRecovery?.snooze, false);
+      assert.equal(
+        switched?.type === "message.dispatch" && switched.usageLimitRecoveryRequestId,
+        wake?.commandId,
+      );
+    }),
   );
 });

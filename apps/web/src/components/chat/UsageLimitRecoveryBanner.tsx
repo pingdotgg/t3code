@@ -51,6 +51,11 @@ type RecoveryProps = {
     readonly environmentId: EnvironmentId;
     readonly input: EnvironmentProvisionSwitchAccountInput;
   } | null;
+  /** Whether the chat may move to a fallback model; null while there is none to move to. */
+  modelFallback: {
+    readonly allowed: boolean;
+    readonly onChange: (allowed: boolean) => Promise<void>;
+  } | null;
 };
 
 function parseEpochMs(isoDate: string | null): number | null {
@@ -112,7 +117,7 @@ function usageLimitRecoveryBannerItem(
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
   const recoveryActions =
-    canSchedule || props.accountSwitch !== null ? (
+    canSchedule || props.accountSwitch !== null || props.modelFallback !== null ? (
       <RecoveryActions key={`${runId}:${resetAt}`} canSchedule={canSchedule} {...props} />
     ) : null;
   const resumesUpcoming = resumes && !displayPassed;
@@ -173,6 +178,7 @@ function RecoveryActions({
   snoozedUntil,
   onChange,
   accountSwitch,
+  modelFallback,
   canSchedule,
 }: RecoveryProps & { canSchedule: boolean }) {
   const switchAccount = useAtomCommand(serverEnvironment.switchProvisionedAccount, {
@@ -216,6 +222,20 @@ function RecoveryActions({
           action === "resume"
             ? m(msg("Could not change auto-resume"))
             : m(msg("Could not snooze thread")),
+        description: thrownErrorMessage(cause, m) ?? m(msg("An error occurred.")),
+      });
+    }
+    setPending(false);
+  }
+  async function setModelFallback(allowed: boolean) {
+    if (modelFallback === null) return;
+    setPending(true);
+    try {
+      await modelFallback.onChange(allowed);
+    } catch (cause) {
+      toastManager.add({
+        type: "error",
+        title: m(msg("Could not update fallback models")),
         description: thrownErrorMessage(cause, m) ?? m(msg("An error occurred.")),
       });
     }
@@ -273,6 +293,15 @@ function RecoveryActions({
           onClick={() => void moveToAnotherAccount()}
         >
           {switching ? gt`Switching...` : gt`Switch account`}
+        </InlineButton>
+      ) : null}
+      {modelFallback !== null ? (
+        <InlineButton
+          touchTarget="padded"
+          disabled={pending || switching}
+          onClick={() => void setModelFallback(!modelFallback.allowed)}
+        >
+          {modelFallback.allowed ? gt`Keep on this model` : gt`Allow fallback models`}
         </InlineButton>
       ) : null}
     </span>

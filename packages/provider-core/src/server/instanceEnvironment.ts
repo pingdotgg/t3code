@@ -6,6 +6,28 @@ import * as Effect from "effect/Effect";
 
 import { expandHomeVariable } from "./pathExpansion.ts";
 
+// Git passes -c settings to child processes as shell-quoted entries in GIT_CONFIG_PARAMETERS.
+const agentGitParameters = "'maintenance.auto=false' 'gc.auto=0'";
+
+export function agentGitOverrides(
+  env: NodeJS.ProcessEnv = process.env,
+  windows = HostProcess.Platform.defaultValue() === "win32",
+): NodeJS.ProcessEnv {
+  const key = "GIT_CONFIG_PARAMETERS";
+  const names = windows
+    ? Object.keys(env)
+        .filter((name) => name.toUpperCase() === key)
+        .sort()
+    : [];
+  const inherited = env[names[0] ?? key] ?? "";
+  const alreadySet =
+    inherited === agentGitParameters || inherited.endsWith(" " + agentGitParameters);
+  const value = alreadySet ? inherited : [inherited, agentGitParameters].filter(Boolean).join(" ");
+  const overrides: NodeJS.ProcessEnv = { [key]: value };
+  for (const name of names) overrides[name] = value;
+  return overrides;
+}
+
 /**
  * Appends the vendor CLI install folders after PATH's own entries, so a CLI T3 Code just installed
  * resolves by name without a restart and never shadows the user's copy. A PATH-less env stays so.

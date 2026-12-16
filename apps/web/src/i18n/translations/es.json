@@ -3491,6 +3491,8 @@
     "."
   ],
   "bea831d808c58a30": "Falló la actualización del servidor:",
+  "806f44c2bf6a1aa6": "Herramientas de T3 Code",
+  "4794fd5ae2302a97": ["Siempre permitidas: ", ["count"]],
   "7d58eea9b7b3617b": "No se pudieron sincronizar los datos del entorno.",
   "1f18ce565b54190e": [
     [
@@ -3679,6 +3681,7 @@
     ]
   ],
   "a413c99814db28ad": "Aprobación de hooks de push",
+  "c28f422543af48ca": "Permitir siempre en este proyecto",
   "a27e1df3756e7612": "¿Ejecutar los hooks de push de este repositorio?",
   "cd0fd292769f4198": "Archivo de hook",
   "86fd5e56fce46f08": "Hook configurado",
@@ -7925,6 +7928,7 @@
   "d83ad0e030e11756": "Proyecto creado",
   "34a59f5a86403a52": "No se pudo convertir el hilo en un proyecto",
   "47ceb9578c6420dc": "No se pudo actualizar la resolución automática",
+  "c6c814eac0fd7876": "Error al actualizar los modelos de respaldo",
   "d496164500ab1b6d": "Ruta no disponible",
   "aed3c03f29d8a756": "Este hilo no tiene una ruta de espacio de trabajo para copiar.",
   "4bc62b1c19ddcfc8": ["¿Archivar el hilo \"", ["title"], "\"?"],
@@ -8665,6 +8669,9 @@
   "662e3aee2fab6995": "Resolución automática",
   "b342eb56e62beedd": "Según los ajustes",
   "8f769eaef1b7d7e8": "Nunca",
+  "74f86f942a6d6bf5": "Cuando se agote el uso",
+  "a3943385110987e7": "Permitir modelos de respaldo",
+  "f0b98539e4c7738d": "Mantener el modelo actual",
   "53f81ff92ff07943": "ID del hilo",
   "875235e18aff9e7e": "Archivar hilo",
   "22cdd22bba830acc": "Eliminar",
@@ -10159,6 +10166,9 @@
     " tokens"
   ],
   "5e304d3afa0b58f1": "Cortado por una redirección",
+  "4e3942af3dfcf2dc": "Sincronizar el minimapa con el audio del sistema",
+  "73b77a70fe8f8de2": "Cuando el minimapa esté visible, seguirá automáticamente todo el audio del dispositivo, incluidas llamadas y alertas. Para empezar se requiere acceso a la pantalla. El vídeo se detiene de inmediato. El audio permanece en el dispositivo y nunca se guarda.",
+  "823d3d690f50920d": "No se pudo iniciar la sincronización con el audio del sistema. Comprueba los permisos de acceso a la pantalla y al audio del sistema.",
   "a060187e70ab99ff": "Modelo nuevo",
   "9c02cb24883723b8": "Nuevo",
   "6be60e9733a1cef6": "Quitar de favoritos",
@@ -11140,6 +11150,7 @@
   "17c5901350cb0438": "Has alcanzado el límite de tu espacio de trabajo para usar tu plan de ChatGPT en otras apps.",
   "c91d9833437dbf90": "La hora de restablecimiento ya pasó. Vuelve a intentar el hilo manualmente.",
   "47e24e1cc965deb3": "No se pudo cambiar la reanudación automática",
+  "963ff2d630a46c2d": "No se pudieron actualizar los modelos de respaldo",
   "a1e2aa31871695e4": "Cancelar reanudación automática",
   "35caf7a3c7b51ac3": "Reanudar ahora",
   "a6fa2e924e9b2ab2": "Reanudar al restablecerse",
@@ -15433,6 +15444,7 @@
   "7b11edc242a29002": "Revisando",
   "5fdab46eb9ca236f": "Creadas por mí",
   "bfe64d19a9ab2aa8": "Lista para fusionar",
+  "414c9ade40857df8": "Número",
   "b6edb2d330721604": "Bloqueadas por mí",
   "331f9006b4859f9c": "Más recientes",
   "982b7558f3bba684": "Más antiguas",
@@ -17485,6 +17497,9 @@
   "7e162f5e585f704e": "Hilo: detener",
   "fc6b079f314157b8": "Hilo: anterior",
   "1c49865d3474a6fc": "Hilo: siguiente",
+  "b81f5fc9003057ee": "Hilo: turno anterior",
+  "173fd40dfa216f55": "Hilo: turno siguiente",
+  "30d79ff11cedf981": "Hilo: Alternar entre leído y no leído",
   "f3d8f81de0f3f663": "Hilo: resolver",
   "81af34b9e2bb4ed7": "Hilo: fijar",
   "8298dd9ebe225f36": "Hilo: regenerar título",
@@ -17929,11 +17944,15 @@
   "7e8a1d4610743a59": "Restablecer el espacio de trabajo predeterminado al valor predeterminado",
   "8a0d63098b57730b": "Espacio de trabajo predeterminado",
   "8c7ad7f810c97e18": "No disponible",
-  "8ee7d7ae0ae8d019": "Se usa para los nuevos hilos cuando el proveedor del modelo predeterminado se queda sin uso.",
-  "63e5ae80405f2664": "Restablecer el modelo alternativo al valor predeterminado",
   "c190142bc3ddfe92": "Modelo de respaldo",
   "367731ba52fe87d8": "Ninguno",
+  "68e95f0d44a20a71": "Subir modelo de respaldo",
+  "0684a0e8adf1f521": "Bajar modelo de respaldo",
+  "162656b55523f24f": "Quitar modelo de respaldo",
+  "c7a1a06f7985925f": "Se prueban en orden para los nuevos hilos y cuando el proveedor de un hilo se queda sin uso, salvo que el hilo se mantenga en su modelo.",
+  "7ea4677e030e6a5f": "Restablecer los modelos de respaldo al valor predeterminado",
   "c79388eb51b3174d": "No se guardó el modelo de respaldo",
+  "fa77f0ef80246f62": ["Modelo de respaldo ", ["position"]],
   "bd96d1be6b0a3e4e": "Nuevos hilos",
   "557c56510769a334": "Permisos para los nuevos hilos de este proyecto.",
   "68ed8b9e3bc92b69": "Permisos predeterminados para los nuevos hilos. Los proyectos pueden anularlos.",
@@ -17959,6 +17978,7 @@
   "f57d3bd76279358a": "Cómo rellenan los submódulos de git los nuevos worktrees. Los proyectos y su t3.json pueden anularlo.",
   "cd0d6666e9f8a577": "Restablecer los submódulos del worktree al valor predeterminado",
   "c6cf90f7bf8cd51f": "Submódulos de worktrees",
+  "47f33ea20cb99b12": "Añadir modelo de respaldo",
   "2c2b437431e4cd1d": "No hay proveedores disponibles",
   "561c7b30cbf698ec": "Última selección",
   "114072624c01ed47": "Buscando archivos del proyecto…",
@@ -20717,7 +20737,10 @@
   "c8d5543577ecec87": "Restablecer las instrucciones de títulos de hilos al valor predeterminado",
   "4a1a459e284d0d3e": "Limita los títulos a unas pocas palabras. Empieza por el tema principal.",
   "66029954dc3532cb": "Servidores MCP",
-  "c5f83d20a9dc96d6": "Los servidores MCP se aplican a todo el entorno. Selecciona Todos los proyectos para cambiarlos.",
+  "1ed037385c0ab77b": "Servidores de este proyecto",
+  "c05d6d0dace18dc4": "Solo los agentes que trabajan en este proyecto los reciben.",
+  "a9a28873cfcc18bd": "Estos servidores se aplican a todo el entorno. Selecciona Todos los proyectos para cambiarlos.",
+  "87fb3f6be3f8e816": ["Revocar la aprobación de ", ["tool"]],
   "f0636125267e255b": ["No se pudo cerrar la sesión en ", ["server"]],
   "7f29049c25857579": ["Sesión cerrada en ", ["server"]],
   "50c4ca8304c74866": ["No se pudo quitar ", ["server"]],
@@ -20753,8 +20776,10 @@
   "56f2dbd498ad43c7": "No se pudo contactar con él para comprobar si requiere inicio de sesión.",
   "6e26e63dc5feafca": "Usa encabezados",
   "f32721eb9465ffc3": "Usa los encabezados definidos aquí. Todos los agentes lo reciben.",
+  "2c61b7165fa9c4bb": "Usa los encabezados definidos aquí. Todos los agentes de este proyecto lo reciben.",
   "599789f783e8fee1": "Sin inicio de sesión",
   "9eac33b5dfe37339": "No necesita iniciar sesión. Todos los agentes lo reciben.",
+  "c81395b5770debd2": "No necesita iniciar sesión. Todos los agentes de este proyecto lo reciben.",
   "df44fd2648fe2216": "Se ejecuta en esta máquina; los agentes lo inician ellos mismos.",
   "9707bea3eb79cb1a": "HTTP sin cifrar a otra máquina; T3 Code no le enviará un inicio de sesión.",
   "87f474254f5564fe": "Desactivado en la configuración.",
@@ -20885,6 +20910,7 @@
     "; el archivo se queda en el disco"
   ],
   "d810ec7c6078968a": ["Eliminar ", ["name"]],
+  "929573e3cfc82ae9": "Solo se puede descargar o cambiar un modelo a la vez. Espera a que termine el actual y vuelve a intentarlo.",
   "07eef13e9bd59a25": "Añade palabras separadas por comas",
   "79bd76f73cb78738": ["Añadir una palabra o frase a ", ["label"]],
   "77c7740b0f77268b": ["Alias de ", ["term"]],
@@ -21197,7 +21223,8 @@
   "cb8537abe04821da": "nombre icono emoji imagen checkout quitar eliminar",
   "6a8eb002d70c2a5f": "Modelo predeterminado",
   "467875da50db85b7": "hilo nuevo proyecto proveedor esfuerzo de razonamiento",
-  "7faaa0f1c83fec5b": "alternativo agente proveedor sin uso hilos nuevos",
+  "0284883ec4c4ee09": "Modelos de respaldo",
+  "3f2132592a4c5ccd": "alternativo respaldo agente proveedor sin uso hilos nuevos orden",
   "6d8e3d01a4c7a48f": "hilo nuevo modo de ejecución predeterminado supervisado aprobaciones aceptar ediciones automáticamente acceso total",
   "07b88f0e514ec75b": "Esquema de colores",
   "814fc53dfb629524": "apariencia claro oscuro modo del sistema",
@@ -23659,20 +23686,20 @@
     [
       "count",
       "plural",
-      {
-        "one": ["Removed in ", ["count"], " hour"],
-        "other": ["Removed in ", ["count"], " hours"]
-      }
+      [
+        ["one", ["Removed in ", ["count"], " hour"]],
+        ["other", ["Removed in ", ["count"], " hours"]]
+      ]
     ]
   ],
   "2cc7ffc78bba4f25": [
     [
       "count",
       "plural",
-      {
-        "one": ["Removed in ", ["count"], " day"],
-        "other": ["Removed in ", ["count"], " days"]
-      }
+      [
+        ["one", ["Removed in ", ["count"], " day"]],
+        ["other", ["Removed in ", ["count"], " days"]]
+      ]
     ]
   ],
   "3a9a42c6fa646c3d": "Kept",
@@ -23779,10 +23806,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " working chat"],
-        "other": [["count"], " working chats"]
-      }
+      [
+        ["one", [["count"], " working chat"]],
+        ["other", [["count"], " working chats"]]
+      ]
     ],
     "?"
   ],
@@ -23791,10 +23818,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " chat"],
-        "other": [["count"], " chats"]
-      }
+      [
+        ["one", [["count"], " chat"]],
+        ["other", [["count"], " chats"]]
+      ]
     ]
   ],
   "3e04770161628ecb": ["Sent to ", ["sent"], " of ", ["total"], " chats"],
@@ -23804,10 +23831,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " chat activo podría estar colgado"],
-        "other": [["count"], " chats activos podrían estar colgados"]
-      }
+      [
+        ["one", [["count"], " chat activo podría estar colgado"]],
+        ["other", [["count"], " chats activos podrían estar colgados"]]
+      ]
     ]
   ],
   "56d22d7c1b72e1f4": "Copiar todos los estados",
@@ -23818,10 +23845,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " chat activo"],
-        "other": [["count"], " chats activos"]
-      }
+      [
+        ["one", [["count"], " chat activo"]],
+        ["other", [["count"], " chats activos"]]
+      ]
     ]
   ],
   "c0e1f61c03995996": "Tablero de la flota",
@@ -23844,15 +23871,16 @@
   "256148f1a73c1d67": "Estado del hilo",
   "960c52b8d97eea57": [
     "Actualizado ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "bfcd232c96847018": "Desactualizado: el agente terminó un turno sin actualizarlo",
   "24c29dc81a9727f2": "Watch report from T3 Code",
   "e7b259a165f8665c": "Switching...",
   "17d92bc7d0d96b75": "Switch account",
+  "059aa3dd6b45276c": "Mantener en este modelo",
   "146138aaabaa26bc": "Waking up…",
   "8e4795b17c7394f4": [
     "No hay ningún Mac en ejecución para ",
@@ -23863,17 +23891,17 @@
   "646ff18e0ba315d4": ["Etapa ", ["stage"], " de 5: ", ["label"]],
   "164c63296a3d4a7a": [
     "PR abiertas: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "cabf89766b7449bf": [
     "+ ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " más"
   ],
   "ace3070cbeb32e31": "Mostrar menos",
@@ -23888,81 +23916,81 @@
   "8e757bef52493ad8": "Filtrar hilos…",
   "a199f6918cd06b5b": "Máquinas",
   "90145810350a8ddc": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " de ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " conectadas"
   ],
   "754ec4c33ae929da": "Aún no hay máquinas",
   "24016f2edd108619": [
     "(colgados: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     ")"
   ],
   "a7b5adcf1d705297": "Activos",
   "f5182f0c1ffa133d": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " trabajando · ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " esperando"
   ],
   "00805707e7ed5605": [
     "Colgados: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "6fb3eb1e0158e499": "ninguno colgado",
   "4ee642b724e9c184": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " abiertas"
   ],
   "6f3e68d9e5b7671c": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " en rojo"
   ],
   "440c8fb03c23f3ff": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " pasando · ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " fallando · ",
-    {
-      "i": 3,
-      "v": "v"
-    },
+    [
+      ["i", 3],
+      ["v", "v"]
+    ],
     " pendientes · ",
-    {
-      "i": 4,
-      "v": "v"
-    },
+    [
+      ["i", 4],
+      ["v", "v"]
+    ],
     " con conflictos"
   ],
   "59c46d0d663e3c45": "Te necesita",
@@ -23970,36 +23998,36 @@
   "83c0eab512111049": "todo al día",
   "23013afba1ff6b49": [
     "Todos ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "0b9acfc11b5396a8": [
     "Te necesita ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "3319567fd8d37ba0": [
     "Colgados ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "d150a16c8d58975d": "Tablero de la flota",
   "21b5248adea8de85": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " hilos activos en ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " máquinas"
   ],
   "fcdded087d285db9": "Pospuestos",
@@ -24013,36 +24041,36 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " subagente trabaja, pero se ha quedado en silencio. Ábrelo abajo."],
-        "other": [
-          ["count"],
-          " subagentes trabajan, pero se han quedado en silencio. Ábrelos abajo."
+      [
+        ["one", [["count"], " subagente trabaja, pero se ha quedado en silencio. Ábrelo abajo."]],
+        [
+          "other",
+          [["count"], " subagentes trabajan, pero se han quedado en silencio. Ábrelos abajo."]
         ]
-      }
+      ]
     ]
   ],
   "76ebeff087d8d544": "Detener",
   "f608a58d8de75e34": "Resolver",
   "1cb7e9314951a54b": "Te necesita",
   "47fedf856adfa7e8": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " de ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " hilos"
   ],
   "e5ff225a62d928d4": "Abrir",
   "69ccb6a858467b23": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " (sin conexión)"
   ],
   "491f4d10460234b1": "Abrir chat",
@@ -24050,10 +24078,10 @@
   "595576742f378db8": "Copiar estado",
   "185e3b779b140406": [
     "Posiblemente colgado: está trabajando, pero no ha pasado nada en ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     ". Abre el chat para ver dónde se detuvo, o detenlo."
   ],
   "fadf481cb5115a45": "Objetivo",
@@ -24063,46 +24091,46 @@
   "795e66c93c11575a": "Entrega",
   "3d742fc9deeadccd": [
     "Etapa ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     "/5: ",
-    {
-      "i": 2,
-      "v": "v"
-    }
+    [
+      ["i", 2],
+      ["v", "v"]
+    ]
   ],
   "77a555de454039b2": "Aún no hay pull requests",
   "78fd6b4fbfd33603": "Subagentes",
   "1a224fab72467c32": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " en curso, ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " terminados, ",
-    {
-      "i": 3,
-      "v": "v"
-    },
+    [
+      ["i", 3],
+      ["v", "v"]
+    ],
     " fallidos, ",
-    {
-      "i": 4,
-      "v": "v"
-    },
+    [
+      ["i", 4],
+      ["v", "v"]
+    ],
     " colgados"
   ],
   "85f1e1b8e9713552": [
     "Colgado, en silencio ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "8e7ae3fc51d5c565": "Híbrido",
   "de3b74ab2069799a": "Kanban",
@@ -24141,10 +24169,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " mensaje de invitado te espera"],
-        "other": [["count"], " mensajes de invitados te esperan"]
-      }
+      [
+        ["one", [["count"], " mensaje de invitado te espera"]],
+        ["other", [["count"], " mensajes de invitados te esperan"]]
+      ]
     ]
   ],
   "0c86fa2f4a55ccbe": ["Trabajando, pero en silencio desde hace ", ["duration"]],
@@ -24165,10 +24193,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " core"],
-        "other": [["count"], " cores"]
-      }
+      [
+        ["one", [["count"], " core"]],
+        ["other", [["count"], " cores"]]
+      ]
     ]
   ],
   "2a6bc8a2f4e05c87": "Disco",
@@ -24179,19 +24207,19 @@
   "daf802fbb3946f23": "Iniciar",
   "002e08a6fe614f42": [
     "Cloud compute managed by ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "b22057a9ff79dbbf": "Cloud controls unavailable. The manager must be connected and configured.",
   "f3425f228269c2cc": [
     "Compute:",
     " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "231ae246bfa0654a": "El host de Namespace no se quitó de todos los entornos",
   "8aa3e63837e48e5f": "El host de Namespace no se guardó en todos los entornos",
@@ -24244,10 +24272,10 @@
   "aba29e77e52bca46": "Delete",
   "fb68cf01a449afd9": [
     "Cloud machines · ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "2cd6e111a59cabdb": "Cloud machines could not be loaded. Refresh to try again.",
   "f00370b0b513b497": "Cloud machine connections",
@@ -24300,5 +24328,92 @@
   "89b3a2f026b680a3": "tab shortcut saved prompt status check progress empty composer insert",
   "956adcc722552806": "Eliminado",
   "8dfeb75b0dddc6a1": [["name"], ", ", ["status"]],
-  "b7767ed5e231a2b5": [["start"], " to now"]
+  "b7767ed5e231a2b5": [["start"], " to now"],
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Configuró un widget de la pantalla de inicio ", ["count"], " vez"]],
+        ["other", ["Configuró widgets de la pantalla de inicio ", ["count"], " veces"]]
+      ]
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Intentó configurar un widget de la pantalla de inicio ", ["count"], " vez"]],
+        ["other", ["Intentó configurar widgets de la pantalla de inicio ", ["count"], " veces"]]
+      ]
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Listó los widgets de la pantalla de inicio ", ["count"], " vez"]],
+        ["other", ["Listó los widgets de la pantalla de inicio ", ["count"], " veces"]]
+      ]
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Intentó listar los widgets de la pantalla de inicio ", ["count"], " vez"]],
+        ["other", ["Intentó listar los widgets de la pantalla de inicio ", ["count"], " veces"]]
+      ]
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Eliminó un widget de la pantalla de inicio ", ["count"], " vez"]],
+        ["other", ["Eliminó widgets de la pantalla de inicio ", ["count"], " veces"]]
+      ]
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Intentó eliminar un widget de la pantalla de inicio ", ["count"], " vez"]],
+        ["other", ["Intentó eliminar widgets de la pantalla de inicio ", ["count"], " veces"]]
+      ]
+    ]
+  ],
+  "c9dfe145a351c5d0": "Widget de la pantalla de inicio",
+  "f50e3d0a2b067ba7": "Los widgets de la pantalla de inicio no son compatibles con esta plataforma. La próxima versión de la app de T3 Code para teléfonos podrá añadir este widget.",
+  "a0a40e4f3b7652dd": ["Entradas del ", ["label"]],
+  "6bfbb7478e35f0f6": "diccionario",
+  "08af79b31299d04c": [
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
+    [
+      ["t", "span"],
+      ["i", 2],
+      [
+        "c",
+        [
+          " a través de ",
+          [
+            ["i", 3],
+            ["v", "v"]
+          ]
+        ]
+      ]
+    ]
+  ],
+  "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
+  "215ec8bfe5df602c": "Aún se están insertando las instrucciones de la habilidad en este mensaje.",
+  "3f03e263cdc77407": "Vuelve a enviar cuando aparezcan en el borrador."
 }

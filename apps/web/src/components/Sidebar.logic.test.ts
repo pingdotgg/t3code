@@ -27,6 +27,7 @@ import {
   sidebarMarkerId,
   planSidebarGroupMove,
   planSidebarThreadDrop,
+  applySidebarThreadDrop,
   resolveSidebarReorderableThreadKeys,
   sortPinnedThreadsForSidebar,
   shouldNavigateAfterThreadPark,
@@ -38,7 +39,11 @@ import {
   threadGroupDestinations,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
-import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  scopeThreadRef,
+  scopedProjectKey,
+  scopedThreadKey,
+} from "@t3tools/client-runtime/environment";
 import {
   activeThreadSortKey,
   sortActiveThreadsByOrderKey,
@@ -713,19 +718,34 @@ describe("Working shelf (beta)", () => {
         const remote = EnvironmentId.make("remote");
         const offline = EnvironmentId.make("offline");
         const web = ProjectId.make("web");
-        const destinations = (members: ReadonlyArray<readonly [EnvironmentId, string]>) =>
+        const destinations = (
+          members: ReadonlyArray<readonly [EnvironmentId, string]>,
+          balancedProject?: ProjectId,
+        ) =>
           threadGroupDestinations({
             members: members.map(([environmentId, projectId]) => ({
               environmentId,
               projectId: ProjectId.make(projectId),
             })),
-            // The offline machine and the archived project take no new thread.
-            projectLabel: ({ environmentId, projectId }) =>
-              environmentId === offline || projectId === "archived" ? null : `Project ${projectId}`,
+            resolveDestination: (projectRef) => {
+              const { environmentId, projectId } = projectRef;
+              if (environmentId === offline || projectId === "archived") return null;
+              const balanced = projectId === balancedProject;
+              return {
+                key: balanced ? projectId : scopedProjectKey(projectRef),
+                projectRef,
+                projectLabel: `Project ${projectId}`,
+                balanced,
+              };
+            },
             environmentLabel: (environmentId) => `Machine ${environmentId}`,
           });
 
-        // One place to start: the menu item opens its draft with no submenu.
+        const localWeb = {
+          projectRef: { environmentId: local, projectId: web },
+          projectLabel: "Project web",
+          environmentLabel: null,
+        };
         expect(
           destinations([
             [local, "web"],
@@ -733,19 +753,24 @@ describe("Working shelf (beta)", () => {
             [offline, "web"],
             [local, "archived"],
           ]),
-        ).toEqual([
-          {
-            projectRef: { environmentId: local, projectId: web },
-            projectLabel: "Project web",
-            environmentLabel: null,
-          },
+        ).toEqual([localWeb]);
+        const copies = [
+          [local, "web"],
+          [remote, "web"],
+        ] as const;
+        expect(destinations(copies, web)).toEqual([localWeb]);
+        expect(destinations(copies).map((d) => d.environmentLabel)).toEqual([
+          "Machine local",
+          "Machine remote",
         ]);
         expect(
-          destinations([
-            [local, "web"],
-            [remote, "web"],
-          ]).map((destination) => `${destination.projectLabel} on ${destination.environmentLabel}`),
-        ).toEqual(["Project web on Machine local", "Project web on Machine remote"]);
+          destinations([...copies, [remote, "api"]], web).map((d) => d.environmentLabel),
+        ).toEqual([null, null]);
+        expect(
+          destinations([...copies, [remote, "api"], [local, "cli"]], web).map(
+            (d) => d.environmentLabel,
+          ),
+        ).toEqual([null, "Machine remote", "Machine local"]);
       });
 
       it("moves a group as one block, past another group and never into it", () => {
@@ -1164,5 +1189,47 @@ describe("fork sidebar row status", () => {
       resolveSidebarRowStatus({ ...idle, runtime }, { blockedReason: "workspace-missing" }),
     ).toBe("expired");
     expect(resolveSidebarRowStatus({ ...idle, runtime })).toBe("working");
+  });
+});
+
+describe("applySidebarThreadDrop", () => {
+  it("settling a group origin dragged below another group keeps the group below it", () => {
+    const groupA = { id: "a", name: "A" };
+    const groupB = { id: "b", name: "B" };
+    const lifecycle = {
+      pinnedAt: null,
+      pinOrderKey: null,
+      activeOrderKey: null,
+      snoozedAt: null,
+      snoozedUntil: null,
+      settledAt: null,
+      settledOverride: null,
+      unsettledAt: null,
+    };
+    const b1 = { ...lifecycle, id: "b1", createdAt: "2026-06-02T09:00:00.000Z", group: groupB };
+    // Reopened after B formed, then its heading was dragged below B.
+    const a1 = {
+      ...lifecycle,
+      id: "a1",
+      createdAt: "2026-06-01T09:00:00.000Z",
+      settledOverride: "active" as const,
+      unsettledAt: "2026-06-03T09:00:00.000Z",
+      activeOrderKey: pinOrderKeyBetween(activeThreadSortKey(b1), null)!,
+      activeOrderAt: "2026-06-04T09:00:00.000Z",
+      group: groupA,
+    };
+    const a2 = { ...lifecycle, id: "a2", createdAt: "2026-06-05T09:00:00.000Z", group: groupA };
+    expect(sortActiveThreadsByOrderKey([a1, b1, a2]).map((thread) => thread.id)).toEqual([
+      "b1",
+      "a1",
+      "a2",
+    ]);
+
+    const settled = applySidebarThreadDrop(a1, "settled", "2026-06-06T09:00:00.000Z");
+    expect(
+      sortActiveThreadsByOrderKey([b1, a2], undefined, [settled, b1, a2]).map(
+        (thread) => thread.id,
+      ),
+    ).toEqual(["b1", "a2"]);
   });
 });

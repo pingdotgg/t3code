@@ -89,7 +89,12 @@ it.layer(NodeServices.layer)("replaceOutdatedService", (it) => {
         expect(service.ensure).toHaveBeenCalledWith({
           file,
           command: [path.join(binDirectory, "opencode"), "serve", "--service"],
-          env: { ...environment, PATH: "/nowhere", ELECTRON_RUN_AS_NODE: undefined },
+          env: {
+            ...environment,
+            PATH: "/nowhere",
+            GIT_CONFIG_PARAMETERS: "'maintenance.auto=false' 'gc.auto=0'",
+            ELECTRON_RUN_AS_NODE: undefined,
+          },
         });
       }),
   );

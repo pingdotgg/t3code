@@ -1,15 +1,38 @@
 // oxlint-disable effecttsgo/node-builtin-import -- pure synchronous path containment helpers with no Effect context to yield Path from
 import * as NodePath from "node:path";
 
+export function hasVersionedText(extension: string) {
+  return (
+    extension === ".rtf" ||
+    extension === ".pptx" ||
+    extension === ".odp" ||
+    extension === ".ipynb" ||
+    extension === ".xlsx" ||
+    extension === ".docx" ||
+    extension === ".epub"
+  );
+}
+
+// Current first, followed by older sidecars that must still be removed with the attachment.
+function textSidecars(path: string): [string, ...string[]] {
+  const legacy = `${path}.txt`;
+  const extension = NodePath.extname(path).toLowerCase();
+  if (!hasVersionedText(extension)) return [legacy];
+  // Keep sidecars under <attachment id>.<extension>.txt for the pending-upload sweep.
+  const base = path.slice(0, -extension.length) + extension;
+  const v2 = `${base}-v2.txt`;
+  if (extension === ".docx" || extension === ".ipynb") return [`${base}-v3.txt`, v2, legacy];
+  return extension === ".rtf"
+    ? [`${base}-v6.txt`, `${base}-v5.txt`, `${base}-v4.txt`, `${base}-v3.txt`, v2, legacy]
+    : [v2, legacy];
+}
+
 export function extractedTextPath(path: string) {
-  // Keep the sidecar under <attachment id>.<extension>.txt for the pending-upload sweep.
-  return /\.rtf$/i.test(path) ? `${path.slice(0, -4)}.rtf-v2.txt` : `${path}.txt`;
+  return textSidecars(path)[0];
 }
 
 export function attachmentStoragePaths(path: string) {
-  const legacyText = `${path}.txt`;
-  const currentText = extractedTextPath(path);
-  return legacyText === currentText ? [path, currentText] : [path, currentText, legacyText];
+  return [path, ...textSidecars(path)];
 }
 
 export function normalizeAttachmentRelativePath(rawRelativePath: string): string | null {
