@@ -1840,39 +1840,21 @@ code {
       --chat-lane-pad: 3rem;
     }
   }
-  [data-chat-canvas][data-details-inline] {
+  [data-chat-canvas][data-details-open][data-canvas-fits] {
     --chat-lane-edge: calc(var(--chat-canvas) - var(--thread-details-panel-width) - 12px - 32px);
   }
-  /* apps/web's clampToSettledLane: while the canvas widens to where the inline card fits, the
-     column stays no further right than it will sit beside the card, so it never recentres and
-     snaps back. */
-  [data-chat-canvas][data-details-settling] {
-    --chat-settled: var(--chat-canvas-settled-width, var(--chat-canvas));
-    --chat-settled-right: min(
-      var(--chat-settled) - var(--thread-details-panel-width) - 12px - 32px,
-      var(--chat-lane-preview-right, var(--chat-settled))
-    );
-    --chat-settled-width: max(
-      0px,
-      min(
-        var(--chat-content-max-width),
-        var(--chat-settled) - 2 * var(--chat-lane-pad),
-        var(--chat-settled-right) - var(--chat-lane-pad)
-      )
-    );
+  /* apps/web's reserveWaitingCardLane: while a panel transition keeps the open card waiting,
+     the chat clears a stand-in whose reserve TrackChatCanvas interpolates over the live canvas
+     width, and its left edge stays within both ends' lanes. */
+  [data-chat-canvas][data-details-open][data-canvas-transition]:not([data-canvas-fits]) {
+    --chat-lane-edge: calc(var(--chat-canvas) - var(--chat-card-reserve) - 32px);
     --chat-lane-left: min(
+      var(--chat-lane-max-left),
       max(
         var(--chat-lane-pad),
         min(
           (var(--chat-canvas) - var(--chat-lane-width)) / 2,
           var(--chat-lane-right) - var(--chat-lane-width)
-        )
-      ),
-      max(
-        var(--chat-lane-pad),
-        min(
-          (var(--chat-settled) - var(--chat-settled-width)) / 2,
-          var(--chat-settled-right) - var(--chat-settled-width)
         )
       )
     );

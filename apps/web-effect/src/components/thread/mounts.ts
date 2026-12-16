@@ -21,6 +21,13 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import { MessagesSquare, Quote, Volume2 } from "lucide";
 import type { MinimapGutterBand } from "./messages.ts";
+import {
+  cardFitsAt,
+  cardLaneAnchor,
+  waitingCardLane,
+  type CanvasLane,
+  type LaneTransition,
+} from "./chatCanvasLane.ts";
 import { createPageScrollController, getTimelinePageScrollKey } from "./pageScroll.ts";
 import { watchAudioPlayback } from "../../lib/mediaAudible.ts";
 import { addMinimapAudioRail, removeMinimapAudioRail } from "../../lib/minimapAudioSync.ts";
@@ -1139,24 +1146,70 @@ const remPx = (view: Window, value: string) => {
     : amount;
 };
 
+// apps/web's panelWidthTransitions: only the layout panels; seeking unrelated transitions can
+// change their lifecycle.
+const panelWidthTransitions = (node: HTMLElement) =>
+  Array.from(
+    node.closest("[data-panel-animations]")?.querySelectorAll("[data-layout-panel]") ?? [],
+  ).flatMap((panel) =>
+    panel
+      .getAnimations()
+      .filter(
+        (animation): animation is CSSTransition =>
+          animation instanceof CSSTransition &&
+          animation.transitionProperty === "width" &&
+          animation.playState === "running",
+      ),
+  );
+
+// apps/web's measureTransitionWidths: seeks each transition to both ends. Opposite panel
+// transitions can reach their narrowest points at different times.
+const measureTransitionWidths = (node: HTMLElement, transitions: ReadonlyArray<CSSTransition>) => {
+  const times = transitions.map((animation) => animation.currentTime);
+  const endTimes = transitions.map((animation) =>
+    Number(animation.effect?.getComputedTiming().endTime ?? 0),
+  );
+  transitions.forEach((animation, index) => {
+    animation.currentTime = 0;
+    const startWidth = node.clientWidth;
+    animation.currentTime = endTimes[index] ?? 0;
+    if (startWidth < node.clientWidth) animation.currentTime = 0;
+  });
+  const narrowestWidth = node.clientWidth;
+  transitions.forEach((animation, index) => {
+    animation.currentTime = endTimes[index] ?? 0;
+  });
+  const endWidth = node.clientWidth;
+  transitions.forEach((animation, index) => {
+    animation.currentTime = times[index] ?? null;
+  });
+  return { narrowestWidth, endWidth };
+};
+
 /**
  * apps/web's ChatCanvas measurement: writes the canvas width the lane CSS works from, and reports
- * whether the inline details card fits beside a 40rem chat column (apps/web's
- * resolveThreadDetailsCardLayout); when it doesn't, the card opens as a popover instead.
+ * whether the inline details card fits beside a 40rem chat column throughout any running panel
+ * width transition; when it doesn't, the card opens as a popover instead.
  */
 export const TrackChatCanvas = Mount.makeStream(
   "TrackChatCanvas",
   { args: {} },
   (node: HTMLElement) =>
-    Stream.callback<{
-      readonly fits: boolean;
-      readonly tall: boolean;
-      readonly fitsSettled: boolean;
-    }>((queue) =>
+    Stream.callback<{ readonly fits: boolean; readonly tall: boolean }>((queue) =>
       Effect.acquireRelease(
         Effect.sync(() => {
           const view = node.ownerDocument.defaultView ?? window;
           let reported = "";
+          let disposed = false;
+          // Seeking forces layout, so it runs once when a transition starts, not every frame.
+          let transition:
+            | (LaneTransition & {
+                readonly animations: ReadonlyArray<CSSTransition>;
+                readonly narrowestWidth: number;
+              })
+            | null = null;
+          let last: { readonly width: number; readonly transition: LaneTransition | null } | null =
+            null;
           const measure = () => {
             const width = node.clientWidth;
             // A kept-alive thread in the background measures 0; its last layout stands.
@@ -1164,41 +1217,6 @@ export const TrackChatCanvas = Mount.makeStream(
             const timeline = node.querySelector<HTMLElement>("[data-thread-timeline]");
             const gutter = timeline ? (timeline.offsetWidth - timeline.clientWidth) / 2 : 0;
             const styles = view.getComputedStyle(node);
-            const card = remPx(view, styles.getPropertyValue("--thread-details-panel-width"));
-            const pad = remPx(
-              view,
-              view.matchMedia("(min-width: 640px)").matches ? "3rem" : "0.75rem",
-            );
-            const fitsAt = (canvas: number) =>
-              canvas - card - 12 - 32 - pad >= remPx(view, "40rem");
-            const fits = fitsAt(width);
-            // apps/web's measureTransitionWidths: while a panel's width eases, the canvas is
-            // measured at the transition's ends, and the wider one is where it settles.
-            const transitions = node.ownerDocument
-              .getAnimations()
-              .filter(
-                (animation): animation is CSSTransition =>
-                  animation instanceof CSSTransition &&
-                  animation.transitionProperty === "width" &&
-                  animation.playState === "running",
-              );
-            let widest = width;
-            if (transitions.length > 0) {
-              const times = transitions.map((animation) => animation.currentTime);
-              for (const end of ["start", "end"] as const) {
-                for (const animation of transitions) {
-                  animation.currentTime =
-                    end === "start"
-                      ? 0
-                      : Number(animation.effect?.getComputedTiming().endTime ?? 0);
-                }
-                widest = Math.max(widest, node.clientWidth);
-              }
-              transitions.forEach((animation, index) => {
-                animation.currentTime = times[index] ?? null;
-              });
-            }
-            const fitsSettled = !fits && widest > width && fitsAt(widest);
             // apps/web resolveThreadDetailsCardLayout: below 160px of height, above a floating
             // preview that overlaps it (--details-card-pip-top) or in a short window, the card
             // opens as a popover instead.
@@ -1210,17 +1228,69 @@ export const TrackChatCanvas = Mount.makeStream(
             const below = node.clientHeight - top - 12;
             const tall =
               (Number.isFinite(preview) ? Math.min(below, preview - top - 12) : below) >= 160;
+            const lane: CanvasLane = {
+              padding: remPx(
+                view,
+                view.matchMedia("(min-width: 640px)").matches ? "3rem" : "0.75rem",
+              ),
+              maxChatWidth: remPx(view, styles.getPropertyValue("--chat-content-max-width")),
+              minChatWidth: remPx(view, "40rem"),
+              cardWidth: remPx(view, styles.getPropertyValue("--thread-details-panel-width")),
+              roomy: below >= 160,
+            };
+            const animations = panelWidthTransitions(node);
+            if (
+              animations.length !== (transition?.animations.length ?? 0) ||
+              animations.some((animation, index) => animation !== transition?.animations[index])
+            ) {
+              const sampled =
+                animations.length > 0 ? measureTransitionWidths(node, animations) : null;
+              // A transition that replaces a running one starts from the frame it interrupted;
+              // one that starts before the first frame starts where it will end.
+              const settling = sampled && {
+                animations,
+                endWidth: sampled.endWidth,
+                narrowestWidth: transition
+                  ? Math.min(sampled.narrowestWidth, transition.narrowestWidth)
+                  : sampled.narrowestWidth,
+                from: cardLaneAnchor(
+                  lane,
+                  last?.width ?? sampled.endWidth,
+                  last?.transition ?? null,
+                ),
+              };
+              transition = settling;
+              // The last resize can arrive while the transitions still count as running.
+              if (settling) {
+                void Promise.allSettled(animations.map((animation) => animation.finished)).then(
+                  () => {
+                    if (!disposed && transition === settling) measure();
+                  },
+                );
+              }
+            }
+            last = { width, transition };
+            // While a panel animates the canvas, the card fits only if it fits at both ends.
+            const fits = cardFitsAt(lane, Math.min(transition?.narrowestWidth ?? width, width));
             // Batch all writes after reads so measuring doesn't force extra layouts.
             const write = (name: string, value: string) => {
               if (node.style.getPropertyValue(name) !== value) node.style.setProperty(name, value);
             };
             write("--chat-canvas-width", `${width}px`);
-            if (fitsSettled) write("--chat-canvas-settled-width", `${widest}px`);
             write("--chat-timeline-gutter", `${gutter}px`);
-            const key = `${fits}:${tall}:${fitsSettled}`;
+            if (transition) {
+              const waiting = waitingCardLane(lane, width, transition);
+              write("--chat-card-reserve", waiting.liveCardReserve);
+              write("--chat-lane-max-left", `${waiting.maxChatLeft}px`);
+            }
+            // The lane CSS switches on these in the frame they change; the view's own update
+            // lands frames later, which would make the chat jump as a transition starts.
+            node.toggleAttribute("data-canvas-fits", fits);
+            node.toggleAttribute("data-canvas-transition", transition !== null);
+            const key = `${fits}:${tall}`;
             if (key !== reported) {
               reported = key;
-              Queue.offerUnsafe(queue, { fits, tall, fitsSettled });
+              Queue.offerUnsafe(queue, { fits, tall });
             }
           };
           // The observer's first report comes after layout, before paint, so the mount doesn't force
@@ -1229,13 +1299,15 @@ export const TrackChatCanvas = Mount.makeStream(
           observer.observe(node);
           const preview = new MutationObserver(measure);
           preview.observe(node, { attributes: true, attributeFilter: ["style"] });
-          return { observer, preview };
+          return {
+            stop: () => {
+              disposed = true;
+              observer.disconnect();
+              preview.disconnect();
+            },
+          };
         }),
-        ({ observer, preview }) =>
-          Effect.sync(() => {
-            observer.disconnect();
-            preview.disconnect();
-          }),
+        ({ stop }) => Effect.sync(stop),
       ).pipe(Effect.andThen(Effect.never)),
     ),
 );

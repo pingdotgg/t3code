@@ -3554,6 +3554,8 @@ export const DiffViewNoDeps = Html.component({
       : "max-w-[70vw] max-[980px]:fixed max-[980px]:inset-y-0 max-[980px]:right-0 max-[980px]:left-auto max-[980px]:z-50 max-[980px]:h-dvh max-[980px]:max-h-none max-[980px]:w-[min(42vw,28rem)]! max-[980px]:min-w-80 max-[980px]:max-w-[28rem] max-[980px]:shadow-lg/5 max-[760px]:w-[min(88vw,24rem)]! max-[760px]:min-w-0 backdrop:bg-transparent";
     const panel = h.dialog
       .key("panel")
+      // Its width transition resizes the chat canvas (TrackChatCanvas).
+      .attr("data-layout-panel", "")
       // apps/web PreviewPanelShell's workspace area: F6 stops here after the details card.
       .attrs(workspaceAreaAttrs("panel", 4))
       .attr("aria-label", m(msg("Workspace panel")))

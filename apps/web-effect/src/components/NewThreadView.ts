@@ -4808,6 +4808,10 @@ export const NewThreadViewNoDeps = Html.component({
           .key("body")
           .attr("data-chat-canvas", "")
           .attr("data-details-inline", detailsInline ? "" : undefined)
+          .attr(
+            "data-details-open",
+            detailsAvailable && model.detailsOpen && model.detailsTall ? "" : undefined,
+          )
           .onMount(
             TrackChatCanvas({}).pipe(Mount.map((fit) => NewThreadMessage.ChangedCanvasFit(fit))),
           )

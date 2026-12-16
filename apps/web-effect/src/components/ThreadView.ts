@@ -506,8 +506,6 @@ export const ThreadViewModel = Schema.Struct({
   detailsPopoverOpen: Schema.Boolean,
   detailsFits: Schema.Boolean,
   detailsTall: Schema.Boolean,
-  /** The inline card fits once the right panel's width transition ends. */
-  detailsFitsSettled: Schema.optional(Schema.Boolean),
   titleMenuOpen: Schema.Boolean,
   titleSubmenu: Schema.NullOr(Schema.String),
   /** The title menu's Custom… snooze dialog is open. */
@@ -2716,15 +2714,12 @@ const ThreadViewBase = Html.component({
         $.model.detailsFits && $.model.detailsTall
           ? $.evolve({ detailsCardOpen: (v) => !v })
           : $.evolve({ detailsPopoverOpen: (v) => !v }),
-      ChangedCanvasFit: ($, { fits, tall, fitsSettled }) =>
-        $.model.detailsFits === fits &&
-        $.model.detailsTall === tall &&
-        ($.model.detailsFitsSettled ?? false) === (fitsSettled ?? false)
+      ChangedCanvasFit: ($, { fits, tall }) =>
+        $.model.detailsFits === fits && $.model.detailsTall === tall
           ? $.model
           : $.evolve({
               detailsFits: fits,
               detailsTall: tall,
-              detailsFitsSettled: fitsSettled ?? false,
               // As apps/web, the popover flag closes whenever the card's mode changes; an open
               // popover that turns out to fit beside a preview moves inline.
               detailsPopoverOpen:
@@ -4144,7 +4139,7 @@ const ThreadViewBase = Html.component({
       // The lane and a floating preview keep clear of where the inline card sits whenever it is
       // open and the canvas is wide enough, even while the preview leaves it too little height
       // and it shows as a popover (apps/web preferredDetailsCard).
-      const detailsPreferred = model.detailsFits && model.detailsCardOpen && !h.props.diffPanelOpen;
+      const detailsPreferred = model.detailsFits && model.detailsCardOpen;
       const inlineMode = model.detailsFits && model.detailsTall;
       const detailsInline = detailsPreferred && model.detailsTall;
       // The popover opens over the right panel too: from the sheet's own toggle at 980px and
@@ -4378,18 +4373,9 @@ const ThreadViewBase = Html.component({
           .attr("data-thread-view", "")
           .attr("data-chat-canvas", "")
           .attr("data-details-inline", detailsPreferred ? "" : undefined)
-          // apps/web's clampToSettledLane: a card that fits only once the panel's width
-          // transition ends appears then; until then the chat stays left of where it will sit.
-          .attr(
-            "data-details-settling",
-            !detailsPreferred &&
-              model.detailsCardOpen &&
-              !h.props.diffPanelOpen &&
-              model.detailsFitsSettled === true &&
-              model.detailsTall
-              ? ""
-              : undefined,
-          )
+          // With TrackChatCanvas's data-canvas-fits and data-canvas-transition, the lane CSS
+          // keeps clear of the card, or of a stand-in while it waits for a panel transition.
+          .attr("data-details-open", model.detailsCardOpen ? "" : undefined)
           .class("relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background")
           .onMount(
             TrackChatCanvas({}).pipe(Mount.map((fit) => ThreadViewMessage.ChangedCanvasFit(fit))),

@@ -93,12 +93,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   PressedUseArtifactTemplate: { template: ArtifactTemplate },
   ToggledDetailsCard: {},
   /** `fits`: the canvas is wide enough for the inline card; `tall`: enough height is left for it. */
-  ChangedCanvasFit: {
-    fits: Schema.Boolean,
-    tall: Schema.Boolean,
-    /** The card fits once a running panel width transition ends. */
-    fitsSettled: Schema.optional(Schema.Boolean),
-  },
+  ChangedCanvasFit: { fits: Schema.Boolean, tall: Schema.Boolean },
   DismissedDetailsPopover: {},
   RequestedTitleMenu: { open: Schema.Boolean },
   /** The desktop app's title press: the OS menu at the pointer. */
