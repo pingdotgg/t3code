@@ -30,7 +30,7 @@ function createSession(
   overrides?: Partial<
     Pick<
       VoiceInputSessionDependencies,
-      "canStart" | "configureRecording" | "releaseRecording" | "sampleRecording"
+      "canStart" | "configureRecording" | "deleteRecording" | "releaseRecording" | "sampleRecording"
     >
   >,
 ) {
@@ -482,5 +482,36 @@ describe("global voice input", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+  it("keeps a dictation whose environment transcription failed and retries the same audio", async () => {
+    const deleteRecording = vi.fn();
+    const { session, recorder, prepare } = createSession({ deleteRecording });
+    const transcribe = vi
+      .fn<PreparedVoiceTranscription["transcribe"]>()
+      .mockRejectedValueOnce(new Error("Voice transcription failed."))
+      .mockResolvedValue("spoken text");
+    prepare.mockImplementation(async () => ({ locale: "en-US", transcribe }));
+    let text = "";
+    await session.start(
+      createVoiceInputTarget(
+        "draft",
+        () => text,
+        (next) => {
+          text = next;
+        },
+        { start: 0, end: 0 },
+      ),
+    );
+    await session.controller.stop();
+    expect(session.controller.currentState.phase).toBe("error");
+    expect(deleteRecording).not.toHaveBeenCalled();
+
+    await session.retry();
+    expect(recorder.record).toHaveBeenCalledOnce();
+    expect(transcribe.mock.calls.map(([uri]) => uri)).toEqual([
+      "file:///voice.m4a",
+      "file:///voice.m4a",
+    ]);
+    expect(text).toBe("spoken text");
   });
 });
