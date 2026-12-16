@@ -259,6 +259,13 @@ describe("thread execution presentation", () => {
     expect(deriveResumableRunId(idleProviderError, deriveThreadRuntime(idleProviderError))).toBe(
       failed.id,
     );
+    const heldQueuedProviderError = {
+      ...providerError,
+      runs: [failed, { ...queued, queueHeld: true }],
+    };
+    expect(
+      deriveResumableRunId(heldQueuedProviderError, deriveThreadRuntime(heldQueuedProviderError)),
+    ).toBeNull();
   });
 
   it("keeps live activity attached to an executing run when a newer run is queued", () => {

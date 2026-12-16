@@ -4217,6 +4217,7 @@ export default function ChatView(props: ChatViewProps) {
                   retryableWorkspacePreparationRunIds={retryableWorkspacePreparationRunIds}
                   onRetryWorkspacePreparation={onRetryWorkspacePreparationStable}
                   retryableProviderErrorRunId={
+                    canOperateThread &&
                     canResume &&
                     missingWorkspace === null &&
                     serverRuntime?.lastErrorClass === "provider_error"
@@ -4224,7 +4225,13 @@ export default function ChatView(props: ChatViewProps) {
                       : null
                   }
                   onRetryProviderError={onComposerResumeStable}
-                  isRetryingProviderError={isResuming}
+                  isRetryingProviderError={
+                    isResuming ||
+                    isSendBusy ||
+                    isRevertingCheckpoint ||
+                    threadDetailLoading ||
+                    activeEnvironmentUnavailable
+                  }
                   {...(draftId
                     ? { onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocallyStable }
                     : {})}
