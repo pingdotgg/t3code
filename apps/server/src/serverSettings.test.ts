@@ -493,6 +493,73 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("persists the instance switch without the driver's legacy enabled flag", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const { settingsPath } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const instanceId = ProviderInstanceId.make("opencode");
+      const driver = ProviderDriverKind.make("opencode");
+      const config = { binaryPath: "/opt/opencode" };
+
+      for (const enabled of [true, false]) {
+        const updated = yield* service.updateProviderInstance({
+          operation: "upsert",
+          instanceId,
+          instance: { driver, enabled, config: { ...config, enabled: !enabled } },
+        });
+        const saved = yield* decodeServerSettingsJson(yield* fs.readFileString(settingsPath));
+        assert.deepEqual(saved.providerInstances[instanceId], { driver, enabled, config });
+        assert.deepEqual(
+          updated.providerInstances[instanceId],
+          saved.providerInstances[instanceId],
+        );
+      }
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("restores provider history only when neither saved flag is present", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const { settingsPath } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        INSERT INTO projection_thread_sessions
+          (thread_id, provider_name, provider_instance_id, status, updated_at)
+        VALUES
+          ('a', 'cursor', NULL, 'idle', '2026-01-01T00:00:00Z'),
+          ('b', 'opencode', NULL, 'idle', '2026-01-01T00:00:00Z'),
+          ('c', 'cursor', 'cursor_work', 'idle', '2026-01-01T00:00:00Z'),
+          ('d', 'opencode', 'opencode_work', 'idle', '2026-01-01T00:00:00Z')
+      `;
+      yield* fs.writeFileString(
+        settingsPath,
+        JSON.stringify({
+          providers: { cursor: { binaryPath: "/opt/cursor" } },
+          providerInstances: {
+            cursor: { driver: "cursor" },
+            opencode: { driver: "opencode", config: { enabled: false } },
+            cursor_work: { driver: "cursor", enabled: false, config: { enabled: true } },
+            opencode_work: { driver: "opencode", enabled: true, config: { enabled: false } },
+          },
+        }),
+      );
+
+      const { providerInstances } = yield* service.getSettings;
+      const cursor = providerInstances[ProviderInstanceId.make("cursor")];
+      assert.isTrue(cursor?.enabled);
+      assert.deepEqual(cursor?.config, {
+        binaryPath: "/opt/cursor",
+      });
+      assert.isFalse(providerInstances[ProviderInstanceId.make("opencode")]?.enabled);
+      assert.isFalse(providerInstances[ProviderInstanceId.make("cursor_work")]?.enabled);
+      assert.isTrue(providerInstances[ProviderInstanceId.make("opencode_work")]?.enabled);
+      const saved = yield* decodeServerSettingsJson(yield* fs.readFileString(settingsPath));
+      assert.deepEqual(saved.providerInstances, providerInstances);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("moves customized legacy provider settings into default instances on load", () =>
     Effect.gen(function* () {
       const serverConfig = yield* ServerConfig.ServerConfig;

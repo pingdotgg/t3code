@@ -120,32 +120,43 @@ const bootstrapThread = {
 };
 
 describe("isFreshFirstRunWorkspace", () => {
+  const startup = {
+    primaryEnvironmentId,
+    serverCwd: "/projects/current/",
+    bootstrapProjectId: bootstrapProject.id,
+    bootstrapThreadId: bootstrapThread.id,
+    bootstrapProjectCreated: true,
+    bootstrapThreadCreated: true,
+    projects: [bootstrapProject],
+    threads: [bootstrapThread],
+  };
+
+  it.each(["bootstrapProjectCreated", "bootstrapThreadCreated"] as const)(
+    "uses welcome provenance when %s is false before projects and threads load",
+    (flag) => {
+      expect(
+        isFreshFirstRunWorkspace({ ...startup, [flag]: false, projects: [], threads: [] }),
+      ).toBe(false);
+    },
+  );
+
   it("accepts only the unused project and thread created from the server cwd", () => {
+    expect(isFreshFirstRunWorkspace({ ...startup, projects: [], threads: [] })).toBe(true);
+    expect(isFreshFirstRunWorkspace(startup)).toBe(true);
     expect(
       isFreshFirstRunWorkspace({
-        primaryEnvironmentId,
-        serverCwd: "/projects/current/",
-        bootstrapProjectId: bootstrapProject.id,
-        bootstrapThreadId: bootstrapThread.id,
-        bootstrapProjectCreated: true,
-        bootstrapThreadCreated: true,
-        projects: [bootstrapProject],
-        threads: [bootstrapThread],
+        ...startup,
+        threads: [{ ...bootstrapThread, latestUserMessageAt: "2026-01-01T00:00:00Z" }],
       }),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("rejects an existing unused cwd project and thread reused by startup", () => {
     expect(
       isFreshFirstRunWorkspace({
-        primaryEnvironmentId,
-        serverCwd: "/projects/current",
-        bootstrapProjectId: bootstrapProject.id,
-        bootstrapThreadId: bootstrapThread.id,
+        ...startup,
         bootstrapProjectCreated: false,
         bootstrapThreadCreated: false,
-        projects: [bootstrapProject],
-        threads: [bootstrapThread],
       }),
     ).toBe(false);
   });

@@ -954,6 +954,29 @@ describe("ProviderInstanceRegistry secret environment", () => {
     });
   });
 
+  it.effect(
+    "follows the instance switch when legacy config disagrees during reconciliation",
+    () => {
+      const fixture = setup({ [secret.reference]: "sk-live" });
+      return Effect.gen(function* () {
+        const { registry, mutator } = yield* fixture.make;
+        const entry = fixture.configMap[instanceId]!;
+        const readsAtStartup = fixture.reads.length;
+        yield* mutator.reconcile({
+          [instanceId]: { ...entry, enabled: false, config: { enabled: true } },
+        });
+        expect((yield* registry.getInstance(instanceId))?.enabled).toBe(false);
+        expect(fixture.reads).toHaveLength(readsAtStartup);
+
+        yield* mutator.reconcile({
+          [instanceId]: { ...entry, enabled: true, config: { enabled: false } },
+        });
+        expect((yield* registry.getInstance(instanceId))?.enabled).toBe(true);
+        expect(fixture.created.at(-1)?.[0]?.value).toBe("sk-live");
+      });
+    },
+  );
+
   // An empty secret must not let a driver fall back to a credential the server inherited.
   it.effect.each([
     ["missing", {}],

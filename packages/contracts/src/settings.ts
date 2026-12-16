@@ -2027,6 +2027,11 @@ export const providerInstanceConfigEnabledFlag = (config: unknown): boolean | un
   return typeof enabled === "boolean" ? enabled : undefined;
 };
 
+// Driver schemas can add their default to config even when the user toggled the instance.
+export const providerInstanceEnabledSetting = (
+  instance: Pick<ProviderInstanceConfig, "enabled" | "config">,
+): boolean | undefined => instance.enabled ?? providerInstanceConfigEnabledFlag(instance.config);
+
 // Must match each driver's enabled decoding default.
 const DEFAULT_DISABLED_PROVIDER_DRIVERS: ReadonlySet<ProviderDriverKind> = new Set(
   ["cursor", "fx", "kiro", "muse", "pi", "opencode", "antigravity"].map((driver) =>
@@ -2048,11 +2053,7 @@ export const resolveProviderInstanceEnabled = (
   instance: Pick<ProviderInstanceConfig, "driver" | "enabled" | "config">,
 ): boolean => {
   if (instance.driver === "grok") return false;
-  const configEnabled = providerInstanceConfigEnabledFlag(instance.config);
-  if (instance.enabled === false || configEnabled === false) {
-    return false;
-  }
-  return instance.enabled ?? configEnabled ?? defaultEnabledForDriver(instance.driver);
+  return providerInstanceEnabledSetting(instance) ?? defaultEnabledForDriver(instance.driver);
 };
 
 export const resolveProjectProviderInstanceEnabled = (

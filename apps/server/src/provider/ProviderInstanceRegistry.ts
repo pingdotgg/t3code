@@ -1,6 +1,7 @@
 import {
   PROVIDER_DISPLAY_NAMES,
   providerInstanceConfigEnabledFlag,
+  providerInstanceEnabledSetting,
   ProviderInstanceId,
   type ProviderInstanceConfig,
   type ProviderInstanceConfigMap,
@@ -239,14 +240,8 @@ const carryCheckedSecret = <R>(
   };
 };
 
-/** Conflicting saved flags must preserve any explicit disable. */
-const resolveEntryEnabled = (entry: ProviderInstanceConfig, typedConfig: unknown): boolean => {
-  const rawConfigEnabled = providerInstanceConfigEnabledFlag(entry.config);
-  if (entry.enabled === false || rawConfigEnabled === false) {
-    return false;
-  }
-  return entry.enabled ?? providerInstanceConfigEnabledFlag(typedConfig) ?? true;
-};
+const resolveEntryEnabled = (entry: ProviderInstanceConfig, typedConfig: unknown): boolean =>
+  providerInstanceEnabledSetting(entry) ?? providerInstanceConfigEnabledFlag(typedConfig) ?? true;
 
 type BlockedReason = (driver: ProviderDriverKind) => string | undefined;
 
