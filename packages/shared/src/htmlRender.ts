@@ -289,78 +289,80 @@ export const HTML_RENDER_THEME_GUIDE = [
 
 // Reports closer together than this are one run: an animation, or a page and its frame resizing each other.
 const FIT_RUN_GAP_MS = 100;
-// Longer than the frames of a short transition, so only a long one is ever held for a frame.
-const FIT_RUN_LENGTH = 20;
+// A run is followed for this long, so a transition up to a second is never held.
+const FIT_RUN_MS = 1000;
 const FIT_SETTLE_MS = 150;
-// One report right after a probe can be the page's own change; this many in a row is the frame's doing.
-const FIT_PROBES = 3;
+// One report right after a probe can be the page's own change, so the test waits for this many in a row.
+const FIT_PROBES = 2;
 
 /** What a frame that follows its page's height reports has seen so far. */
 export interface HtmlRenderFit {
   /** The page height the frame is fitted to. */
   readonly height?: number;
   readonly at: number;
-  readonly run: number;
+  /** When the current run of reports began. */
+  readonly since: number;
   /** Probes in a row: held reports fitted after the page went quiet, each answered at once. */
   readonly probes?: number;
+  /** The height the frame had before the last probe. */
+  readonly before?: number | undefined;
   /**
-   * A report the frame did not follow, and the height before it. With `settleAt` the page gets
-   * the report once it has been quiet until then; without it the page answered every probe.
+   * The last report the frame did not follow. It is dealt with once the page has been quiet until
+   * `settleAt`; without one the page is sized from its frame and held for good. `expect` is set
+   * while the frame is back at `before`: the report the page gave there the first time.
    */
-  readonly held?: { readonly report: number; readonly from: number; readonly settleAt?: number };
+  readonly held?: {
+    readonly report: number;
+    readonly settleAt?: number;
+    readonly expect?: number;
+  };
 }
 
-export const HTML_RENDER_UNFITTED: HtmlRenderFit = { at: 0, run: 0 };
+export const HTML_RENDER_UNFITTED: HtmlRenderFit = { at: 0, since: 0 };
 
 /**
  * A page sized from its window and a frame that fits it resize each other without end, which looks
- * like an animation while the frame follows. So a long run of reports is held: an animation moves
- * on the same way and is followed again; a page that stops with its frame is fitted once more
- * (`htmlRenderFitSettle`), and held for good once it has answered `FIT_PROBES` such fits in a row.
+ * like an animation while the frame follows. So a long run of reports is held until the page is
+ * quiet (`htmlRenderFitSettle`). Timing cannot tell the two apart; putting the frame back can.
  */
 export function htmlRenderFitReport(
   fit: HtmlRenderFit,
   report: number,
   now: number,
 ): HtmlRenderFit {
-  const { held } = fit;
-  if (held !== undefined) {
-    if (report === held.report) return fit;
-    if (Math.sign(report - held.report) === Math.sign(held.report - held.from)) {
-      return { height: report, at: now, run: 0 };
-    }
-    return {
-      ...fit,
-      at: now,
-      held: {
-        report,
-        from: held.report,
-        ...(held.settleAt === undefined ? {} : { settleAt: now + FIT_SETTLE_MS }),
-      },
-    };
+  if (fit.held !== undefined) {
+    if (fit.held.settleAt === undefined) return fit;
+    return { ...fit, at: now, held: { ...fit.held, report, settleAt: now + FIT_SETTLE_MS } };
   }
   if (report === fit.height) return fit;
   const quick = now - fit.at < FIT_RUN_GAP_MS;
-  const run = quick ? fit.run + 1 : 1;
+  const since = quick ? fit.since : now;
   const probes = fit.probes ?? 0;
-  if (fit.height !== undefined && quick && (probes > 0 || run > FIT_RUN_LENGTH)) {
-    return {
-      ...fit,
-      at: now,
-      held: {
-        report,
-        from: fit.height,
-        ...(probes >= FIT_PROBES ? {} : { settleAt: now + FIT_SETTLE_MS }),
-      },
-    };
+  if (fit.height === undefined || !quick || (probes === 0 && now - since <= FIT_RUN_MS)) {
+    return { height: report, at: now, since };
   }
-  return { height: report, at: now, run };
+  const held = { report, settleAt: now + FIT_SETTLE_MS };
+  if (probes < FIT_PROBES || fit.before === undefined) return { ...fit, at: now, held };
+  // The page answered every probe. Back at the height before the last one, does it report the same again?
+  return { ...fit, height: fit.before, at: now, held: { ...held, expect: fit.height } };
 }
 
-/** Call at `held.settleAt`: the page was quiet since, so the frame takes the held report. */
+/**
+ * Call at `held.settleAt`: the page was quiet since. The frame takes the held report as a probe.
+ * After the test, a page that reported what it did before at that height is held for good.
+ */
 export function htmlRenderFitSettle(fit: HtmlRenderFit, now: number): HtmlRenderFit {
-  if (fit.held?.settleAt === undefined) return fit;
-  return { height: fit.held.report, at: now, run: 0, probes: (fit.probes ?? 0) + 1 };
+  const { held } = fit;
+  if (held?.settleAt === undefined) return fit;
+  if (held.expect === held.report) return { ...fit, held: { report: held.report } };
+  if (held.expect !== undefined) return { height: held.report, at: now, since: now };
+  return {
+    height: held.report,
+    before: fit.height,
+    at: now,
+    since: now,
+    probes: (fit.probes ?? 0) + 1,
+  };
 }
 
 export const HTML_RENDER_LAYOUT_GUIDE = [

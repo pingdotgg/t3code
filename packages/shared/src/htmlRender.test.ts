@@ -47,31 +47,45 @@ describe("htmlRenderFitReport", () => {
     }
     return fit;
   }
+  // A page whose height moves 40px a frame toward a target it reads from its frame.
+  const eases = (target: (frame: number) => number) => {
+    let height = 600;
+    return (frame: number) => (height += Math.max(-40, Math.min(40, target(frame) + 16 - height)));
+  };
 
   it.each([
-    ["grows with its frame", (frame: number) => frame + 36],
-    ["flips with its frame", (frame: number) => (frame > 650 ? 500 : 700)],
+    ["grows with its frame", () => (frame: number) => frame + 36],
+    ["flips with its frame", () => (frame: number) => (frame > 650 ? 500 : 700)],
     [
       "grows with its frame and flips on its own",
-      (frame: number, tick: number) => frame + (tick % 2 === 0 ? 36 : -4),
+      () => (frame: number, tick: number) => frame + (tick % 2 === 0 ? 36 : -4),
     ],
+    [
+      "eases to a height it picks from its frame",
+      () => eases((frame) => (frame > 650 ? 484 : 784)),
+    ],
+    ["eases to a height above its frame", () => eases((frame) => frame + 100)],
   ])("stops following a page that %s", (_name, page) => {
-    const fit = run(page, 600);
-    expect(fit.height).toBeLessThan(2000);
-    expect(fit.height).toBe(run(page, 300).height);
-    // A remounted frame opens at that height and gets the same report again.
-    expect(htmlRenderFitReport(fit, page(fit.height!, 600), 60_000).height).toBe(fit.height);
+    const fit = run(page(), 900);
+    expect(fit.height).toBeLessThan(3600);
+    expect(fit.height).toBe(run(page(), 300).height);
+    // A remounted frame opens at that height and stays there when the page reports again.
+    expect(htmlRenderFitReport(fit, fit.height! + 36, 60_000).height).toBe(fit.height);
   });
 
-  it("fits content that arrives right after a held report was fitted", () => {
+  it("fits content that keeps arriving right after each held report is dealt with", () => {
     let fit = htmlRenderFitReport(HTML_RENDER_UNFITTED, 216, 0);
-    for (let row = 1; row <= 21; row++) {
-      fit = htmlRenderFitReport(fit, 216 + row * 20, 1000 + row * 30);
+    let height = 216;
+    let now = 1000;
+    for (let row = 0; row < 40; row++) fit = htmlRenderFitReport(fit, (height += 20), (now += 30));
+    expect(fit.held).toBeDefined();
+    // Each lands 50ms after the frame took the last one.
+    for (const added of [20, 20, 20, 20, 300]) {
+      fit = htmlRenderFitSettle(fit, fit.held?.settleAt ?? now);
+      fit = htmlRenderFitReport(fit, (height += added), (now += 200));
     }
-    fit = htmlRenderFitSettle(fit, fit.held!.settleAt!);
-    expect(fit.height).toBe(636);
-    fit = htmlRenderFitReport(fit, 936, 1830);
-    expect(htmlRenderFitSettle(fit, fit.held!.settleAt!).height).toBe(936);
+    while (fit.held?.settleAt !== undefined) fit = htmlRenderFitSettle(fit, fit.held.settleAt);
+    expect(fit.height).toBe(height);
   });
 
   it.each([9, 20, 21, 22, 45, 120])(

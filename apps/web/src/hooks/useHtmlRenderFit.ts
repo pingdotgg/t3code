@@ -22,15 +22,21 @@ function rememberFit(key: string, fit: HtmlRenderFit) {
   }
 }
 
+// A remounted page has yet to report, so a held one counts as quiet only after its next report.
+function recallFit(key: string) {
+  const fit = rememberedFits.get(key);
+  return fit?.held?.settleAt === undefined
+    ? fit
+    : { ...fit, held: { ...fit.held, settleAt: Infinity } };
+}
+
 /**
  * The page height an html_render frame is fitted to, and the callback for the page's height
  * reports. `rememberAs` keeps the fit across remounts of the same render.
  */
 export function useHtmlRenderFit(rememberAs?: string) {
   const [fit, setFit] = useState(
-    () =>
-      (rememberAs === undefined ? undefined : rememberedFits.get(rememberAs)) ??
-      HTML_RENDER_UNFITTED,
+    () => (rememberAs === undefined ? undefined : recallFit(rememberAs)) ?? HTML_RENDER_UNFITTED,
   );
   // Reports can arrive faster than renders, and each one builds on the last.
   const latest = useRef(fit);
@@ -42,9 +48,9 @@ export function useHtmlRenderFit(rememberAs?: string) {
   };
   const settle = useEffectEvent(() => update(htmlRenderFitSettle(latest.current, Date.now())));
   const settleAt = fit.held?.settleAt;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- timer that fits a held report once the page has been quiet
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- timer that deals with a held report once the page has been quiet
   useEffect(() => {
-    if (settleAt === undefined) return;
+    if (settleAt === undefined || settleAt === Infinity) return;
     const timer = setTimeout(settle, settleAt - Date.now());
     return () => clearTimeout(timer);
   }, [settleAt]);
