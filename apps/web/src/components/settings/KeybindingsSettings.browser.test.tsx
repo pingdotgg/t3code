@@ -2,7 +2,7 @@ import "~/index.css";
 
 import { RegistryProvider } from "@effect/atom-react";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
@@ -158,11 +158,14 @@ it.each(["existing", "new"])(
             : "Add keybinding",
       })
       .click();
+    if (kind === "new") {
+      await page.getByRole("option", { name: /Start or Finish Dictation/ }).click();
+    }
     const input = screen.getByRole("textbox", {
       name:
         kind === "existing"
           ? "Keybinding for Composer: Start in Background"
-          : "Keybinding for new keybinding",
+          : "Keybinding for Composer: Start or Finish Dictation",
     });
     await input.click();
     await userEvent.keyboard("[AltRight>]j[/AltRight]");
