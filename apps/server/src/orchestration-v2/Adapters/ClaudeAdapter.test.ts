@@ -3665,6 +3665,21 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("sends a leading path as literal text without disabling slash commands", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ modelSelection: CLAUDE_TEST_RESTART_MODEL_SELECTION });
+      const turn = yield* h.startTurn("Find the trace files.");
+      const path = "/private/var/tmp/traces";
+      yield* h.steerTurn(turn, path);
+      yield* h.steerTurn(turn, `/review ${path}`);
+      const [, steer, command] = h.claude.offers();
+      assert.equal(steer?.message.content, path);
+      assert.equal(steer?.priority, "next");
+      assert.isTrue(steer?.client_composed);
+      assert.isUndefined(command?.client_composed);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #15708, #54965 Stop must warn about an unread steer, and foreground commands move to background when unread
   it.effect.each([
     {

@@ -3954,7 +3954,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ).trim();
     if (
       (prose.length > 0 && !isAttachmentOnlyBootstrapPrompt(prose)) ||
-      // false: a generated title replaced the seed; a pending request: one is on its way.
+      // false: title generation settled the seed; a pending request: one is on its way.
       // Anything else was chosen by the user or a launch and stays.
       !(thread.titleRenamed === false || thread.titleRegeneration != null)
     )
@@ -6341,7 +6341,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? {
                 ...thread,
                 ...(command.title === undefined
-                  ? {}
+                  ? thread.titleRenamed === true
+                    ? {}
+                    : { titleRenamed: false }
                   : { title: command.title, titleRenamed: false }),
                 ...(command.outcome === undefined
                   ? {}
