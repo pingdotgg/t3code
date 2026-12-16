@@ -1,12 +1,36 @@
 import * as Schema from "effect/Schema";
 import { getMessages, msg } from "gt-react";
-import { useLocalStorage, writeLocalStorageValue } from "~/hooks/useLocalStorage";
+import { useSyncExternalStore } from "react";
+import { isElectron } from "~/env";
+import {
+  readLocalStorageValue,
+  useLocalStorage,
+  writeLocalStorageValue,
+} from "~/hooks/useLocalStorage";
 import { toastManager } from "../ui/toast";
 
 // System output can include private calls. Permission belongs to this device only.
 const key = "t3code.minimapSystemAudio";
+// When storage rejects a write, the choice still applies until reload. The next toggle retries.
+let unsaved: boolean | undefined;
+const unsavedListeners = new Set<() => void>();
+const subscribeUnsaved = (listener: () => void) => {
+  unsavedListeners.add(listener);
+  return () => void unsavedListeners.delete(listener);
+};
+const isSyncEnabled = () => unsaved ?? readLocalStorageValue(key, isElectron, Schema.Boolean);
+
+function setMinimapAudioSync(enabled: boolean) {
+  writeLocalStorageValue(key, enabled, isElectron, Schema.Boolean);
+  unsaved =
+    readLocalStorageValue(key, isElectron, Schema.Boolean) === enabled ? undefined : enabled;
+  for (const listener of unsavedListeners) listener();
+}
+
 export function useMinimapAudioSync() {
-  return useLocalStorage(key, false, Schema.Boolean);
+  const [stored] = useLocalStorage(key, isElectron, Schema.Boolean);
+  const pending = useSyncExternalStore(subscribeUnsaved, () => unsaved);
+  return [pending ?? stored, setMinimapAudioSync] as const;
 }
 
 // The main window, linked threads and pop-outs share one renderer and one audio stream.
@@ -106,9 +130,11 @@ export function setMinimapAudioActive(rail: HTMLElement, active: boolean) {
   const { signal } = controller;
   const fail = async () => {
     if (signal.aborted) return;
-    // Don't keep requesting a denied permission every time the window gains focus.
     controller.abort();
-    writeLocalStorageValue(key, false, false, Schema.Boolean);
+    // Turning sync off while the request was pending is not a failure.
+    if (!isSyncEnabled()) return;
+    // Don't keep requesting a denied permission every time the window gains focus.
+    setMinimapAudioSync(false);
     toastManager.add({
       type: "error",
       title: (await getMessages())(
@@ -116,7 +142,8 @@ export function setMinimapAudioActive(rail: HTMLElement, active: boolean) {
       ),
     });
   };
-  const timeout = setTimeout(() => void fail(), 30000);
+  // macOS can wait nearly a minute for the first system audio permission.
+  const timeout = setTimeout(() => void fail(), 65_000);
   signal.addEventListener(
     "abort",
     () => {

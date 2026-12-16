@@ -674,6 +674,7 @@ export function ChunkedMarkdown(props: {
         // Keyboard scrolling only moves the focused element, and clicks keep Select All inside
         // the preview; F6 and opening the file (from the tree too) land here.
         tabIndex={-1}
+        aria-keyshortcuts="Space Shift+Space"
         data-workspace-focus-default
         data-file-content-focus
         className="h-full scrollbar-gutter-both outline-none"
