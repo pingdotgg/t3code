@@ -9889,10 +9889,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const args = ["fetch", "--quiet", "--", input.remoteName];
     const hostEnv = yield* HostProcess.Environment;
     // Without a low-speed limit curl waits on a stalled HTTPS socket until the command timeout.
-    const lowSpeedLimitEnv = gitConfigEnv(hostEnv, "http.lowSpeedLimit", "1000", hostPlatform);
+    // Only a socket idle for a minute trips it: slow downloads and servers that think for
+    // tens of seconds before answering still finish.
+    const lowSpeedLimitEnv = gitConfigEnv(hostEnv, "http.lowSpeedLimit", "1", hostPlatform);
     const lowSpeedEnv = {
       ...lowSpeedLimitEnv,
-      ...gitConfigEnv({ ...hostEnv, ...lowSpeedLimitEnv }, "http.lowSpeedTime", "30", hostPlatform),
+      ...gitConfigEnv({ ...hostEnv, ...lowSpeedLimitEnv }, "http.lowSpeedTime", "60", hostPlatform),
     };
     const options = {
       env: { ...STATUS_UPSTREAM_REFRESH_ENV, ...lowSpeedEnv },

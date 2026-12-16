@@ -2063,11 +2063,17 @@ it.effect("bounds a worktree base fetch that stalls on a dead HTTPS socket", () 
     yield* driver.fetchRemote({ cwd, remoteName: "origin", refName: "main" });
     assert.lengthOf(fetches, 1);
     // Without a low-speed limit, curl waits on a stalled socket until the 5-minute command timeout.
-    const settings = [...fetches[0]!.args, ...Object.values(fetches[0]!.env)]
-      .map(String)
-      .join("\n");
-    assert.match(settings, /http\.lowSpeedLimit/i);
-    assert.match(settings, /http\.lowSpeedTime/i);
+    // It must trip only on an idle socket: not on a slow download, nor on a server that
+    // thinks for 37 s before answering.
+    const env = fetches[0]!.env;
+    const config = new Map(
+      Array.from({ length: Number(env.GIT_CONFIG_COUNT ?? 0) }, (_, index) => [
+        String(env[`GIT_CONFIG_KEY_${index}`]),
+        String(env[`GIT_CONFIG_VALUE_${index}`]),
+      ]),
+    );
+    assert.equal(config.get("http.lowSpeedLimit"), "1");
+    assert.isAbove(Number(config.get("http.lowSpeedTime")), 37);
   }).pipe(
     Effect.provide(
       layerServerConfig.pipe(
