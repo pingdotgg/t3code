@@ -245,6 +245,11 @@ export function feedEntryHistoryEndOrdinal(entry: ThreadFeedEntry): number | und
   return entry.historyEndOrdinal;
 }
 
+export interface ThreadFeedStreamingTextSource {
+  readonly type: "assistant_message" | "reasoning";
+  readonly itemId: TurnItemId;
+}
+
 type ThreadFeedEntryContent =
   | Extract<
       RawThreadFeedEntry,
@@ -282,6 +287,7 @@ type ThreadFeedEntryContent =
       readonly live: boolean;
       readonly shimmer: boolean;
       readonly thought?: string;
+      readonly streamingThoughtItemId?: TurnItemId;
     }
   | {
       /** Images the agent opened in the tool group above, kept visible while the group is collapsed. */
@@ -314,6 +320,7 @@ type ThreadFeedEntryContent =
       readonly providerStartingLabel?: string;
       /** The starting provider's driver, whose logo replaces the thinking icon. */
       readonly providerStartingDriver?: string;
+      readonly streamingSource?: ThreadFeedStreamingTextSource;
     };
 
 export interface ThreadFeedLatestRun {
@@ -332,6 +339,10 @@ const WORK_LOG_LABEL_MAX_LENGTH = 200;
 
 function compactWorkEntryText(value: string): string {
   return truncate(value.replace(/\s+/gu, " "), WORK_LOG_LABEL_MAX_LENGTH);
+}
+
+export function formatLiveThoughtPreview(markdown: string): string {
+  return compactWorkEntryText(liveThoughtLine(markdown));
 }
 
 export function workEntryRowLabel(
@@ -1402,7 +1413,17 @@ interface ThreadFeedRunFold {
 export function failedFeedRunIds(
   feed: ReadonlyArray<ThreadFeedEntry>,
   latestRun: ThreadFeedLatestRun | null,
-) {
+  cache?: ThreadFeedCache,
+): ReadonlySet<RunId> {
+  const cached = cache?.presentation;
+  if (
+    cached !== null &&
+    cached !== undefined &&
+    cached.feed === feed &&
+    latestRunsEqual(cached.latestRun, latestRun)
+  ) {
+    return cached.failedRunIds;
+  }
   const failed = new Set<RunId>();
   if (latestRun?.status === "failed") failed.add(latestRun.runId);
   for (const entry of feed) {
@@ -1941,6 +1962,7 @@ interface ThreadFeedPresentationBuild {
   readonly firstCompactionItemRunEntry: ReadonlyMap<RunId, number>;
   /** Earliest presented row index holding a run-fold with subagent counts. */
   readonly firstAgentsRunFoldRow: number | null;
+  readonly failedRunIds: ReadonlySet<RunId>;
 }
 
 const feedPrefixReuseSource = new WeakMap<
@@ -2218,26 +2240,66 @@ function zenAnswerMessageIds(
   );
 }
 
-function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): string | null {
+function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): {
+  readonly line: string | null;
+  readonly streamingSource?: ThreadFeedStreamingTextSource;
+} | null {
+  let pendingStreamingSource: ThreadFeedStreamingTextSource | undefined;
   for (let index = feed.length - 1; index >= 0; index -= 1) {
     const entry = feed[index]!;
-    if (startsResponse(feed, index)) return null;
-    const texts =
-      entry.type === "message"
-        ? entry.message.role === "assistant"
-          ? [entry.message.text]
-          : []
-        : entry.type === "activity-group"
-          ? entry.activities
-              .filter((activity) => activity.workEntry.itemType === "reasoning")
-              .map((activity) => activity.workEntry.detail ?? "")
-          : [];
-    for (let textIndex = texts.length - 1; textIndex >= 0; textIndex -= 1) {
-      const line = compactWorkEntryText(liveThoughtLine(texts[textIndex]!));
-      if (line !== "") return line;
+    if (startsResponse(feed, index)) {
+      return pendingStreamingSource === undefined
+        ? null
+        : { line: null, streamingSource: pendingStreamingSource };
+    }
+    if (entry.type === "message") {
+      if (entry.message.role !== "assistant") continue;
+      const projected = entry.message.projectedItem;
+      const streamingSource =
+        entry.message.streaming && projected?.item.type === "assistant_message"
+          ? {
+              type: "assistant_message" as const,
+              itemId: projected.item.id,
+            }
+          : undefined;
+      const line = formatLiveThoughtPreview(entry.message.text);
+      if (line === "") {
+        pendingStreamingSource ??= streamingSource;
+        continue;
+      }
+      const effectiveSource = pendingStreamingSource ?? streamingSource;
+      return {
+        line,
+        ...(effectiveSource === undefined ? {} : { streamingSource: effectiveSource }),
+      };
+    }
+    if (entry.type !== "activity-group") continue;
+    for (let activityIndex = entry.activities.length - 1; activityIndex >= 0; activityIndex -= 1) {
+      const activity = entry.activities[activityIndex]!;
+      if (activity.workEntry.itemType !== "reasoning") continue;
+      const item = activity.projectedItem.item;
+      const streamingSource =
+        activity.lifecycleStatus === "inProgress" && item.type === "reasoning" && item.streaming
+          ? {
+              type: "reasoning" as const,
+              itemId: item.id,
+            }
+          : undefined;
+      const line = formatLiveThoughtPreview(activity.workEntry.detail ?? "");
+      if (line === "") {
+        pendingStreamingSource ??= streamingSource;
+        continue;
+      }
+      const effectiveSource = pendingStreamingSource ?? streamingSource;
+      return {
+        line,
+        ...(effectiveSource === undefined ? {} : { streamingSource: effectiveSource }),
+      };
     }
   }
-  return null;
+  return pendingStreamingSource === undefined
+    ? null
+    : { line: null, streamingSource: pendingStreamingSource };
 }
 
 export interface ThreadFeedDisplay {
@@ -2846,17 +2908,15 @@ export function deriveThreadFeedPresentation(
         isLiveSubagentTurnItem(projectedItem.item),
       ).length === waitingOn;
     if (!waitAlreadyShown || providerStartingLabel !== undefined) {
+      const zenPreview = waitingOn > 0 || !zen ? null : liveAnswerPreview(feed);
       result.push(
         thinkingRow(
           activeWorkStartedAt,
           activeRunId,
-          waitingOn > 0
-            ? waitingOnSubagentsLabel(waitingOn, resolve)
-            : zen
-              ? liveAnswerPreview(feed)
-              : null,
+          waitingOn > 0 ? waitingOnSubagentsLabel(waitingOn, resolve) : (zenPreview?.line ?? null),
           providerStartingLabel,
           latestRun?.providerStarting?.driver,
+          zenPreview?.streamingSource,
         ),
       );
     }
@@ -3007,6 +3067,7 @@ export function deriveThreadFeedPresentation(
       firstCompactionCommandRunEntry,
       firstCompactionItemRunEntry,
       firstAgentsRunFoldRow,
+      failedRunIds,
     };
   }
   return result;
@@ -3083,13 +3144,16 @@ function thinkingRow(
   label: string | null,
   providerStartingLabel: string | undefined,
   providerStartingDriver: string | undefined,
+  streamingSource?: ThreadFeedStreamingTextSource,
 ) {
   if (
     cachedThinkingRow?.createdAt !== createdAt ||
     cachedThinkingRow.runId !== runId ||
     (cachedThinkingRow.label ?? null) !== label ||
     cachedThinkingRow.providerStartingLabel !== providerStartingLabel ||
-    cachedThinkingRow.providerStartingDriver !== providerStartingDriver
+    cachedThinkingRow.providerStartingDriver !== providerStartingDriver ||
+    cachedThinkingRow.streamingSource?.type !== streamingSource?.type ||
+    cachedThinkingRow.streamingSource?.itemId !== streamingSource?.itemId
   ) {
     cachedThinkingRow = {
       type: "thinking",
@@ -3101,6 +3165,7 @@ function thinkingRow(
       ...(providerStartingLabel === undefined || providerStartingDriver === undefined
         ? {}
         : { providerStartingDriver }),
+      ...(streamingSource === undefined ? {} : { streamingSource }),
     };
   }
   return cachedThinkingRow;
@@ -3288,17 +3353,30 @@ function appendToolGroupRows(
     resolve,
     locale,
   );
-  const latestThought =
-    live && !expanded
-      ? activities.findLast(
-          (activity) =>
-            activity.workEntry.itemType === "reasoning" &&
-            (activity.workEntry.detail?.trim() ?? "") !== "",
-        )?.workEntry.detail
-      : undefined;
-  const thought = latestThought ? compactWorkEntryText(liveThoughtLine(latestThought)) : "";
+  let thought = "";
+  let streamingThoughtItemId: TurnItemId | undefined;
+  if (live && !expanded) {
+    for (let index = activities.length - 1; index >= 0; index -= 1) {
+      const activity = activities[index]!;
+      if (activity.workEntry.itemType !== "reasoning") continue;
+      const item = activity.projectedItem.item;
+      const ownStreamingItemId =
+        activity.lifecycleStatus === "inProgress" && item.type === "reasoning" && item.streaming
+          ? item.id
+          : undefined;
+      const preview = formatLiveThoughtPreview(activity.workEntry.detail ?? "");
+      if (preview === "") {
+        streamingThoughtItemId ??= ownStreamingItemId;
+        continue;
+      }
+      thought = preview;
+      streamingThoughtItemId ??= ownStreamingItemId;
+      break;
+    }
+  }
   const summary = live
-    ? (expanded || thought) && latestActivity.workEntry.itemType === "reasoning"
+    ? (expanded || thought || streamingThoughtItemId !== undefined) &&
+      latestActivity.workEntry.itemType === "reasoning"
       ? latestActivity.lifecycleStatus === "inProgress"
         ? resolve(msg("Thinking"))
         : resolve(msg("Thought"))
@@ -3367,6 +3445,7 @@ function appendToolGroupRows(
     ...(primarySourceKey ? { toolSourceKey: primarySourceKey } : {}),
     ...(summaryToolIcon ? { summaryToolIcon } : {}),
     ...(thought ? { thought } : {}),
+    ...(streamingThoughtItemId !== undefined ? { streamingThoughtItemId } : {}),
     hasFailure: (() => {
       const lastToolLike = activities.findLast((activity) => activity.toolLike);
       return (
