@@ -373,4 +373,20 @@ describe("resolveProviderInstanceInitials", () => {
       "OW",
     ]);
   });
+
+  it("gives two groups of colliding siblings different pairs", () => {
+    const entries = deriveProviderInstanceEntries([
+      acpInstance("acpRegistry_job_owen", "Job Harness · Owen"),
+      acpInstance("acpRegistry_job_angel", "Job Harness · Angel"),
+      acpInstance("acpRegistry_build_owen", "Build Harness · Owen"),
+      acpInstance("acpRegistry_build_angel", "Build Harness · Angel"),
+    ]);
+
+    expect(entries.map((entry) => resolveProviderInstanceInitials(entry, entries))).toEqual([
+      "OW",
+      "AN",
+      "BO",
+      "BA",
+    ]);
+  });
 });

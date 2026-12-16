@@ -65,40 +65,58 @@ export function providerInstanceInitials(label: string): string {
     .join("");
 }
 
-/**
- * Siblings sharing a logo can share initials too ("Job Harness · Owen" and "Job Harness · Angel"
- * are both JH), so their badges drop the words they all start with and read OW and AN. A sibling
- * already showing those letters ("Other Work") pushes the badge to a pair it does not use (JO).
- */
-export function resolveProviderInstanceInitials(
-  entry: ProviderInstanceBadgeEntry & { readonly displayName: string },
-  entries: Iterable<ProviderInstanceBadgeEntry & { readonly displayName: string }>,
-): string {
-  const initials = providerInstanceInitials(entry.displayName);
-  const siblingInitials = Array.from(entries)
-    .filter((candidate) => isBadgeSibling(entry, candidate))
-    .map((candidate) => [providerInstanceInitials(candidate.displayName), candidate] as const);
-  const colliding = siblingInitials
-    .filter(([candidateInitials]) => candidateInitials === initials)
-    .map(([, candidate]) =>
-      providerInstanceWords(candidate.displayName).map((word) => word.toLowerCase()),
-    );
-  if (colliding.length <= 1) return initials;
-  const [first = [], ...rest] = colliding;
+type ProviderInstanceInitialsEntry = ProviderInstanceBadgeEntry & {
+  readonly instanceId: string;
+  readonly displayName: string;
+};
+
+/** Pairs that tell one of several same-initials siblings apart, best first. */
+function distinguishingInitials(
+  entry: ProviderInstanceInitialsEntry,
+  group: ReadonlyArray<ProviderInstanceInitialsEntry>,
+): string[] {
+  const [first = [], ...rest] = group.map((candidate) =>
+    providerInstanceWords(candidate.displayName).map((word) => word.toLowerCase()),
+  );
   let shared = 0;
   while (shared < first.length && rest.every((words) => words[shared] === first[shared])) shared++;
   const words = providerInstanceWords(entry.displayName);
   const ownWords = words.slice(shared);
-  if (shared === 0 || ownWords.length === 0) return initials;
-  const taken = new Set(siblingInitials.map(([candidateInitials]) => candidateInitials));
+  if (shared === 0 || ownWords.length === 0) return [];
   const firstGlyph = (word: string) => providerInstanceGlyphs(word)[0]?.toUpperCase() ?? "";
-  return (
-    [
-      providerInstanceInitials(ownWords.join(" ")),
-      firstGlyph(words[0]!) + firstGlyph(ownWords[0]!),
-      firstGlyph(words[shared - 1]!) + firstGlyph(ownWords[0]!),
-    ].find((candidate) => candidate && !taken.has(candidate)) ?? initials
-  );
+  return [
+    providerInstanceInitials(ownWords.join(" ")),
+    firstGlyph(words[0]!) + firstGlyph(ownWords[0]!),
+    firstGlyph(words[shared - 1]!) + firstGlyph(ownWords[0]!),
+  ];
+}
+
+/**
+ * Siblings sharing a logo can share initials too ("Job Harness · Owen" and "Job Harness · Angel"
+ * are both JH), so their badges drop the words they all start with and read OW and AN. Every
+ * sibling is assigned at once, reserving each pick, so no two badges end up on the same pair.
+ */
+export function resolveProviderInstanceInitials(
+  entry: ProviderInstanceInitialsEntry,
+  entries: Iterable<ProviderInstanceInitialsEntry>,
+): string {
+  const initials = providerInstanceInitials(entry.displayName);
+  const siblings = Array.from(entries).filter((candidate) => isBadgeSibling(entry, candidate));
+  const siblingInitials = siblings.map((sibling) => providerInstanceInitials(sibling.displayName));
+  const taken = new Set(siblingInitials);
+  for (const [index, sibling] of siblings.entries()) {
+    const own = siblingInitials[index]!;
+    const group = siblings.filter((_, other) => siblingInitials[other] === own);
+    const resolved =
+      group.length > 1
+        ? (distinguishingInitials(sibling, group).find(
+            (candidate) => candidate && !taken.has(candidate),
+          ) ?? own)
+        : own;
+    taken.add(resolved);
+    if (sibling.instanceId === entry.instanceId) return resolved;
+  }
+  return initials;
 }
 
 export function normalizeProviderAccentColor(value: string | undefined): string | undefined {
