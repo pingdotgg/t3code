@@ -144,8 +144,9 @@ function parseGrokRecord(parsed: unknown): readonly UsageRecord[] {
   for (const entry of modelEntries) {
     const tokens = totalTokens(grokTotalsToUsage(entry.totals));
     if (tokens === 0) continue;
-    if (entry.totals.costUsdTicks !== null) {
-      usedTickedCostUsd += grokCostTicksToUsd(entry.totals.costUsdTicks) ?? 0;
+    const modelCostUsd = grokCostTicksToUsd(entry.totals.costUsdTicks);
+    if (modelCostUsd !== null) {
+      usedTickedCostUsd += modelCostUsd;
     } else {
       untickedTokenDenominator += tokens;
     }

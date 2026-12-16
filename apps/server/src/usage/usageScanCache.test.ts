@@ -302,7 +302,8 @@ describe("scan cache round trip", () => {
     );
   });
 
-  it.each(["s:p:grok-4.5"])("re-parses v16 Grok transcripts with key %s", (dedupeKey) => {
+  it.each([16, 20])("re-parses v%s Grok transcripts without dropping cached records", (version) => {
+    const dedupeKey = version === 16 ? "s:p:grok-4.5" : "s:p:1786000000000:grok-4.5";
     const original = cacheWith([
       ["/grok/updates.jsonl", 100, [record({ provider: "grok", model: "grok-4.5", dedupeKey })]],
     ]);
@@ -311,7 +312,7 @@ describe("scan cache round trip", () => {
       provider: "grok",
     });
     const encoded = parse(makeScanCacheWriter()(original, {}));
-    const restored = decodeScanCache({ ...encoded, version: 16 }, TEST_FORMAT_MAP);
+    const restored = decodeScanCache({ ...encoded, version }, TEST_FORMAT_MAP);
     expect(restored.get("/grok/updates.jsonl")).toEqual({
       ...original.get("/grok/updates.jsonl"),
       size: -1,

@@ -115,6 +115,21 @@ describe("parseGrokLine", () => {
     ).toBeUndefined();
   });
 
+  it("allocates the turn cost once when a model reports invalid cost ticks", () => {
+    const records = parseGrokLine(
+      turnCompleted({
+        usage: { costUsdTicks: GROK_COST_USD_TICKS_PER_DOLLAR },
+        modelUsage: {
+          "invalid-cost": { inputTokens: 25, costUsdTicks: -1 },
+          "missing-cost": { inputTokens: 75 },
+          "zero-cost": { inputTokens: 100, costUsdTicks: 0 },
+        },
+      }),
+    );
+
+    expect(records.map((record) => record.reportedCostUsd)).toEqual([0.25, 0.75, 0]);
+  });
+
   it("keeps later turns that reuse a prompt id after the session resumes in a new process", () => {
     const first = parseGrokLine(turnCompleted({ promptId: "t3-xai-prompt-1" }))[0];
     const resumed = parseGrokLine(

@@ -97,6 +97,7 @@ const MTIME_SLACK_MS = 36 * 60 * 60 * 1000;
 const MAX_HOURLY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 const STALE_TEMP_DIRECTORY_MS = 60 * 60 * 1000;
+const SCAN_CACHE_CHANGES_SUFFIX = ".changes";
 
 const TRANSCRIPT_READ_CONCURRENCY = 4;
 const TRANSCRIPT_DIR_CONCURRENCY = 4;
@@ -485,7 +486,7 @@ export const make = Effect.gen(function* () {
 
   const ratesCachePath = path.join(config.stateDir, "usage-model-rates.json");
   const scanCachePath = path.join(config.stateDir, SCAN_CACHE_FILE_NAME);
-  const changesPath = `${scanCachePath}.changes`;
+  const changesPath = scanCachePath + SCAN_CACHE_CHANGES_SUFFIX;
   const summaryCachePath = path.join(config.stateDir, SUMMARY_DISK_CACHE_FILE_NAME);
   const statFingerprint = (filePath: string) =>
     fileSystem.stat(filePath).pipe(
@@ -943,23 +944,25 @@ export const make = Effect.gen(function* () {
           Effect.flatMap((raw) => decodeScanCacheFile(raw)),
           Effect.catchCause(() => Effect.succeed(null)),
         );
-      let document = yield* readDocument(scanCachePath);
-      const current = document !== null;
+      let documentPath = scanCachePath;
+      let document = yield* readDocument(documentPath);
       for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
         if (document !== null) break;
-        document = yield* readDocument(path.join(config.stateDir, fileName));
+        documentPath = path.join(config.stateDir, fileName);
+        document = yield* readDocument(documentPath);
         cacheDirty = document !== null;
       }
       if (document === null) {
         scanCacheLoaded = true;
         return;
       }
+      const current = documentPath === scanCachePath;
       const snapshot = decodeSnapshot(document);
       const decoded = snapshot.files;
       let complete = snapshot.complete;
-      if (current && snapshot.id !== undefined) {
-        if (complete) base = scanCacheBase(snapshot.id, decoded);
-        const changes = yield* readDocument(changesPath);
+      if (snapshot.id !== undefined) {
+        if (current && complete) base = scanCacheBase(snapshot.id, decoded);
+        const changes = yield* readDocument(documentPath + SCAN_CACHE_CHANGES_SUFFIX);
         if (changes !== null) {
           const patch = decodeSnapshot(changes);
           if (patch.id === snapshot.id) {
@@ -1141,7 +1144,9 @@ export const make = Effect.gen(function* () {
   let supersededFilesRemoved = false;
   const removeSupersededCacheFiles = Effect.gen(function* () {
     for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
-      yield* fileSystem.remove(path.join(config.stateDir, fileName)).pipe(Effect.ignore);
+      const legacyPath = path.join(config.stateDir, fileName);
+      yield* fileSystem.remove(legacyPath).pipe(Effect.ignore);
+      yield* fileSystem.remove(legacyPath + SCAN_CACHE_CHANGES_SUFFIX).pipe(Effect.ignore);
     }
     // Atomic writes share the state dir with settings saves; the idle threshold spares live ones.
     const tempPrefixes = [

@@ -2349,8 +2349,8 @@ describe("UsageService", () => {
       }),
   );
 
-  it.effect.each([4, 14])(
-    "upgrades a v%s cache: reparses live Codex usage, keeps deleted rollouts, removes the old file",
+  it.effect.each([4, 14, 20])(
+    "upgrades a v%s cache while retaining deleted rollouts and removing superseded cache files",
     (version) =>
       Effect.gen(function* () {
         yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
@@ -2405,6 +2405,21 @@ describe("UsageService", () => {
             const document = decodeUnknownJsonString(await NodeFSP.readFile(cachePath, "utf8")) as {
               files: Record<string, { r: unknown[][]; mr: number; cs: Record<string, unknown> }>;
             };
+            if (version === 20) {
+              const { [livePath]: liveEntry, ...deletedEntries } = document.files;
+              assert.ok(liveEntry);
+              await NodeFSP.rm(cachePath);
+              await NodeFSP.writeFile(
+                legacyPath,
+                encodeUnknownJsonString({ ...document, version, files: { [livePath]: liveEntry } }),
+              );
+              await NodeFSP.writeFile(
+                `${legacyPath}.changes`,
+                encodeUnknownJsonString({ ...document, version, files: deletedEntries }),
+              );
+              await NodeFSP.rm(deleted);
+              return;
+            }
             for (const [path, file] of Object.entries(document.files)) {
               file.r = file.r.map((row) => [
                 ...row.slice(0, 6),
@@ -2440,14 +2455,16 @@ describe("UsageService", () => {
           assert.strictEqual(totalOutputTokens(summary), 30);
           assert.strictEqual(
             summary.buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0),
-            60 + 20 * (version === 4 ? 1 : 2),
+            60 + 20 * (version === 4 ? 1 : version === 14 ? 2 : 6),
           );
           yield* upgraded.awaitPersisted;
           assert.deepStrictEqual(
             (yield* Effect.promise(() => NodeFSP.readdir(stateDir)))
               .filter((name) => name.startsWith("usage-scan-cache"))
               .toSorted(),
-            [SCAN_CACHE_FILE_NAME, `${SCAN_CACHE_FILE_NAME}.active`],
+            version === 20
+              ? [SCAN_CACHE_FILE_NAME]
+              : [SCAN_CACHE_FILE_NAME, `${SCAN_CACHE_FILE_NAME}.active`],
           );
           assert.deepStrictEqual(
             (yield* Effect.promise(() => NodeFSP.readdir(stateDir))).filter((name) =>
