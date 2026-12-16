@@ -833,6 +833,103 @@ describe("AntigravityAdapter profile MCP wait", () => {
         }
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
+
+  // regression: #57798 a steer sent while the first prompt waits on profile MCP overtook it
+  it.live("sends a steer after the prompt that was already waiting on profile MCP", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const random = yield* SecureRandom.SecureRandom;
+      const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+      yield* fileSystem.makeDirectory(path.join(profileDirectory, "config"));
+      yield* fileSystem.writeFileString(
+        path.join(profileDirectory, "config", "mcp_config.json"),
+        '{"mcpServers":{"slow":{"command":"x"}}}',
+      );
+      const checked = Promise.withResolvers<void>();
+      let serverReady = false;
+      const server = yield* Effect.acquireRelease(
+        Effect.promise(
+          () =>
+            new Promise<NodeHttp.Server>((resolve) => {
+              const srv = NodeHttp.createServer((_request, response) => {
+                response.setHeader("Content-Type", "application/json");
+                response.end(
+                  encodeJson({
+                    states: [
+                      {
+                        spec: { serverName: "slow" },
+                        status: serverReady
+                          ? "MCP_SERVER_STATUS_READY"
+                          : "MCP_SERVER_STATUS_PENDING",
+                      },
+                    ],
+                  }),
+                );
+                checked.resolve();
+              });
+              srv.listen(0, "127.0.0.1", () => resolve(srv));
+            }),
+        ),
+        (srv) =>
+          Effect.sync(() => {
+            srv.close();
+            srv.closeAllConnections();
+          }),
+      );
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Expected an HTTP listener");
+
+      const sent: Array<string> = [];
+      const inner = {
+        prompt: (payload: { prompt: ReadonlyArray<{ text?: string }> }) =>
+          Effect.sync(() => sent.push(payload.prompt[0]?.text ?? "")).pipe(Effect.as(END_TURN)),
+        cancel: Effect.void,
+      } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
+      const flavor = makeAntigravityAcpAdapterFlavor({
+        instanceId: ProviderInstanceId.make("antigravity-mcp-order-test"),
+        random,
+        fileSystem,
+        path,
+        host: undefined as never,
+        selfInvocation: undefined as never,
+        makeRuntime: ({ profileMcpLogFile }) =>
+          Effect.gen(function* () {
+            yield* fileSystem.makeDirectory(path.dirname(profileMcpLogFile!), {
+              recursive: true,
+            });
+            yield* fileSystem.writeFileString(
+              profileMcpLogFile!,
+              `I1207 12:00:00.000000      50 server.go:1427] Language server listening on random port at ${address.port} for HTTP\n`,
+            );
+            return inner;
+          }).pipe(Effect.orDie),
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+        profileDirectory,
+      });
+      const runtime = yield* flavor.makeRuntime({
+        cwd: profileDirectory,
+        mcpServers: [],
+      } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+
+      const first = yield* Effect.forkChild(
+        runtime.prompt({ prompt: [{ type: "text", text: "A: the original prompt" }] }),
+        { startImmediately: true },
+      );
+      yield* Effect.promise(() => checked.promise);
+      // The profile MCP server settles between the first prompt's polls, as the steer arrives.
+      serverReady = true;
+      const steer = yield* Effect.forkChild(
+        runtime.prompt({ prompt: [{ type: "text", text: "B: a steer about A" }] }),
+        { startImmediately: true },
+      );
+      yield* Fiber.join(first);
+      yield* Fiber.join(steer);
+
+      assert.deepEqual(sent, ["A: the original prompt", "B: a steer about A"]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
 });
 
 describe("AntigravityAdapter session open", () => {
