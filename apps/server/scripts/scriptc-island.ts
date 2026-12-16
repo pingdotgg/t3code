@@ -315,6 +315,15 @@ const build = Effect.fn("scriptcIsland.build")(function* (input: {
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const isSameOrWithin = (parent: string, child: string) => {
+    const relative = path.relative(parent, child);
+    return (
+      relative === "" ||
+      (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+    );
+  };
+  const pathsOverlap = (left: string, right: string) =>
+    isSameOrWithin(left, right) || isSameOrWithin(right, left);
   const server = yield* serverDir;
   const repoRoot = path.resolve(server, "../..");
   const distDir = path.join(server, "dist");
@@ -558,6 +567,9 @@ import("t3-server").catch((error) => {
     return yield* fail("client dist has no index.html", clientDist.value);
   }
   const clientOut = path.join(runtimeDir, "island-deps", "client");
+  if (Option.isSome(clientDist) && pathsOverlap(clientDist.value, clientOut)) {
+    return yield* fail("client dist overlaps island output", clientDist.value);
+  }
   yield* fs.remove(clientOut, { recursive: true, force: true });
   if (Option.isSome(clientDist) && (yield* fs.exists(path.join(clientDist.value, "index.html")))) {
     yield* fs.makeDirectory(path.dirname(clientOut), { recursive: true });
