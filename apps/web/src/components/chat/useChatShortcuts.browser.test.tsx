@@ -655,7 +655,7 @@ it("lets the find input take Mod+Shift+G before the branch picker binding", asyn
   expect(branchOpens).toEqual(["open", "open"]);
 });
 
-// The real composer is a ProseMirror editor, which calls preventDefault on every Escape keydown.
+// The real composer is a ProseMirror editor that leaves an Escape it does not handle unclaimed.
 function ProseMirrorComposer() {
   const mount = (element: HTMLDivElement | null) => {
     if (!element) return;
@@ -669,6 +669,7 @@ function ProseMirrorComposer() {
     const view = new EditorView(element, {
       state: EditorState.create({ schema }),
       attributes: { "aria-label": "Composer" },
+      handleDOMEvents: { keydown: (_view, event) => event.key === "Escape" },
     });
     return () => view.destroy();
   };
@@ -677,6 +678,10 @@ function ProseMirrorComposer() {
 
 it("stops the run on bare Escape from an empty ProseMirror composer", async () => {
   const stops: string[] = [];
+  // Like clearing a sidebar thread selection, which listens on window before the chat mounts.
+  const claim = (event: KeyboardEvent) => event.preventDefault();
+  window.addEventListener("keydown", claim, { once: true });
+  using _claim = { [Symbol.dispose]: () => window.removeEventListener("keydown", claim) };
   await using screen = await render(
     <>
       <Chat composerKeys={[]} stops={stops} />
@@ -685,6 +690,8 @@ it("stops the run on bare Escape from an empty ProseMirror composer", async () =
     options,
   );
   await userEvent.click(screen.getByLabelText("Composer"));
+  await userEvent.keyboard("{Escape}");
+  expect(stops).toEqual([]);
   await userEvent.keyboard("{Escape}");
   expect(stops).toEqual(["main"]);
 });
