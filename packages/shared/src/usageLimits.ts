@@ -24,11 +24,30 @@ import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
 
-export function exhaustedUsageWindow(
-  provider: ServerProvider | undefined,
+const CLAUDE_SCOPED_WINDOW_PREFIX = "seven_day_";
+const claudeScopeToken = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+
+export function claudeScopedWindowId(displayName: string): string {
+  return `${CLAUDE_SCOPED_WINDOW_PREFIX}${claudeScopeToken(displayName)}`;
+}
+
+/** A model-scoped weekly allowance blocks only its own model; an unknown model is not blocked. */
+export function claudeWindowLimitsModel(
+  window: Pick<ServerProviderUsageWindow, "id">,
+  model: string | null,
+): boolean {
+  if (!window.id.startsWith(CLAUDE_SCOPED_WINDOW_PREFIX)) return true;
+  return (
+    model !== null &&
+    claudeScopeToken(model).includes(window.id.slice(CLAUDE_SCOPED_WINDOW_PREFIX.length))
+  );
+}
+
+function exhaustedUsageWindows(
+  provider: Pick<ServerProvider, "driver" | "models" | "usageLimits"> | undefined,
   now: number,
   model?: string,
-) {
+): readonly ServerProviderUsageWindow[] {
   const windows = provider?.usageLimits?.windows ?? [];
   const exhausted = windows.filter(
     (window) =>
@@ -41,19 +60,27 @@ export function exhaustedUsageWindow(
         !Number.isFinite(Date.parse(window.resetsAt)) ||
         Date.parse(window.resetsAt) > now),
   );
-  if (model === undefined) return exhausted[0];
+  if (model === undefined) return exhausted;
   switch (provider?.driver) {
+    case "claudeAgent":
+      return exhausted.filter((window) => claudeWindowLimitsModel(window, model));
     case "cursor": {
       const api = exhausted.find((window) => window.id === "apiPercentUsed");
       const auto = exhausted.find((window) => window.id === "autoPercentUsed");
-      return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
+      return /^(auto|default|grok|composer)/.test(model)
+        ? auto && api
+          ? [api, auto]
+          : []
+        : api
+          ? [api]
+          : [];
     }
     case "antigravity": {
       // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
       // A saved default is an alias of the model the instance advertises as its default.
       const slug = provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
       const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
-      return exhausted.find((window) => {
+      return exhausted.filter((window) => {
         const pool = window.id.match(/^(gemini|3p)-/)?.[1];
         return (
           pool === undefined ||
@@ -67,15 +94,74 @@ export function exhaustedUsageWindow(
       const hasPlanWindows = windows.some(
         (window) => window.id === "primary" || window.id === "secondary",
       );
-      return exhausted.find((window) => window.id !== "individual" || !hasPlanWindows);
+      return exhausted.filter((window) => window.id !== "individual" || !hasPlanWindows);
     }
     case "opencode":
-      return exhausted.find(
+      return exhausted.filter(
         (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
       );
     default:
-      return exhausted[0];
+      return exhausted;
   }
+}
+
+export function exhaustedUsageWindow(
+  provider: ServerProvider | undefined,
+  now: number,
+  model?: string,
+) {
+  return exhaustedUsageWindows(provider, now, model)[0];
+}
+
+function exhaustedHubPool(
+  provider: ServerProvider,
+  sources: UsageLimitSourceSnapshots | undefined,
+  now: number,
+  model?: string,
+): { readonly resetsAt: string | null } | null {
+  if (!sources?.length) return null;
+  const hubs = instanceHubs(provider, sources);
+  if (hubs.length === 0 || hubs.some((source) => source.error !== undefined)) return null;
+  const accounts = hubs
+    .flatMap((source) => source.accounts)
+    .filter(hubRoutes(hubs, provider.driver, model ?? null));
+  if (accounts.length === 0) return null;
+
+  let earliest: number | null = null;
+  let unknownReset = false;
+  for (const account of accounts) {
+    // An unreadable account may still have room in the hub pool.
+    if (account.usageLimits.unavailable) return null;
+    const spent = exhaustedUsageWindows(
+      { driver: account.driver, models: provider.models, usageLimits: account.usageLimits },
+      now,
+      model,
+    );
+    if (spent.length === 0) return null;
+    const resets = spent.map((window) => Date.parse(window.resetsAt ?? ""));
+    if (resets.some((reset) => !Number.isFinite(reset))) {
+      unknownReset = true;
+      continue;
+    }
+    const recoversAt = Math.max(...resets);
+    earliest = earliest === null ? recoversAt : Math.min(earliest, recoversAt);
+  }
+  return {
+    resetsAt:
+      unknownReset || earliest === null ? null : DateTime.formatIso(DateTime.makeUnsafe(earliest)),
+  };
+}
+
+function exhaustedProviderLimit(
+  provider: ServerProvider | undefined,
+  now: number,
+  model?: string,
+  usageLimitSources?: UsageLimitSourceSnapshots,
+): { readonly resetsAt: string | null } | null {
+  if (!provider) return null;
+  const native = exhaustedUsageWindow(provider, now, model);
+  if (native) return { resetsAt: native.resetsAt ?? null };
+  return exhaustedHubPool(provider, usageLimitSources, now, model);
 }
 
 export function resolveNewThreadModelSelection(input: {
@@ -83,6 +169,7 @@ export function resolveNewThreadModelSelection(input: {
   readonly explicitSelection?: ModelSelection | null;
   readonly fallbackSelection: ModelSelection | null;
   readonly providers: readonly ServerProvider[];
+  readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
   readonly now: number;
   readonly settings?: ServerSettings;
   readonly projectId?: ProjectId | null;
@@ -91,18 +178,28 @@ export function resolveNewThreadModelSelection(input: {
   const unchanged = { selection, fallback: null };
   if (input.explicitSelection || !selection || !input.fallbackSelection) return unchanged;
   const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
-  const window = exhaustedUsageWindow(provider, input.now, selection.model);
+  const exhausted = exhaustedProviderLimit(
+    provider,
+    input.now,
+    selection.model,
+    input.usageLimitSources,
+  );
   const fallback = input.providers.find(
     (entry) => entry.instanceId === input.fallbackSelection?.instanceId,
   );
   if (
     !provider ||
-    !window ||
+    !exhausted ||
     !fallback?.enabled ||
     !fallback.installed ||
     fallback.auth.status === "unauthenticated" ||
     !isProviderAvailable(fallback) ||
-    exhaustedUsageWindow(fallback, input.now, input.fallbackSelection.model) ||
+    exhaustedProviderLimit(
+      fallback,
+      input.now,
+      input.fallbackSelection.model,
+      input.usageLimitSources,
+    ) ||
     (input.settings &&
       !resolveProjectProviderInstanceEnabled(
         input.settings,
@@ -113,7 +210,7 @@ export function resolveNewThreadModelSelection(input: {
     return unchanged;
   return {
     selection: input.fallbackSelection,
-    fallback: { provider, resetsAt: window.resetsAt ?? null },
+    fallback: { provider, resetsAt: exhausted.resetsAt },
   };
 }
 

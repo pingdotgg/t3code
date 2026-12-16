@@ -14,7 +14,8 @@ export function seedDraftModelSelection(draftId: DraftId, projectRef: ScopedProj
   if (hasExplicitComposerModelSelection(store.getComposerDraft(draftId))) return;
   store.applyStickyState(draftId);
   const project = readProject(projectRef);
-  const settings = readEnvironment(projectRef.environmentId)?.serverConfig?.settings;
+  const serverConfig = readEnvironment(projectRef.environmentId)?.serverConfig;
+  const settings = serverConfig?.settings;
   const providers = readEnvironmentProviders(projectRef.environmentId) ?? [];
   const defaultSelection = settings
     ? resolveProjectSettings(settings, projectRef.projectId, project ?? undefined).settings
@@ -28,6 +29,7 @@ export function seedDraftModelSelection(draftId: DraftId, projectRef: ScopedProj
         : resolveProjectDefaultProviderModelSelection(providers, settings, projectRef.projectId)),
     fallbackSelection: settings?.fallbackModelSelection ?? null,
     providers,
+    usageLimitSources: serverConfig?.usageLimitSources,
     ...(settings ? { settings } : {}),
     projectId: projectRef.projectId,
     now: Date.now(),

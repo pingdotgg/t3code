@@ -4,6 +4,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  type ServerProviderUsageWindow,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -179,6 +180,148 @@ describe("new thread model fallback", () => {
       ).toEqual(usesFallback ? fallback : defaultSelection);
     },
   );
+
+  describe("CLIProxy hub usage limit sources", () => {
+    const hubOrigin = "http://127.0.0.1:8317";
+    const proxiedCodex = provider({
+      auth: { status: "authenticated", endpoint: hubOrigin },
+      usageLimits: {
+        checkedAt: limited.checkedAt,
+        windows: [],
+        unavailable: { reason: "unsupported" },
+      },
+    });
+    const hubSource = (
+      accounts: Array<{
+        id: string;
+        driver?: ServerProvider["driver"];
+        models?: readonly string[];
+        windows: ServerProviderUsageWindow[];
+        unavailable?: { reason: "probeFailed" };
+      }>,
+      origin = hubOrigin,
+      error?: string,
+    ) => [
+      {
+        id: UsageLimitSourceId.make("cliproxy"),
+        kind: "cliproxy" as const,
+        label: "CLIProxy",
+        origin,
+        checkedAt: limited.checkedAt,
+        ...(error ? { error } : {}),
+        accounts: accounts.map((account) => ({
+          id: account.id,
+          driver: account.driver ?? ProviderDriverKind.make("codex"),
+          ...(account.models ? { models: account.models } : {}),
+          usageLimits: {
+            checkedAt: limited.checkedAt,
+            windows: account.windows,
+            ...(account.unavailable ? { unavailable: account.unavailable } : {}),
+          },
+        })),
+      },
+    ];
+
+    it("falls back when all routed hub accounts are exhausted and reports earliest pool recovery", () => {
+      const result = resolveNewThreadModelSelection({
+        ...defaults,
+        providers: [proxiedCodex, available],
+        usageLimitSources: hubSource([
+          {
+            id: "acct-1.json",
+            windows: [
+              { ...window, id: "primary", usedPercent: 100, resetsAt: "2026-09-03T13:00:00.000Z" },
+              {
+                ...window,
+                id: "secondary",
+                usedPercent: 100,
+                resetsAt: "2026-09-05T12:00:00.000Z",
+              },
+            ],
+          },
+          {
+            id: "acct-2.json",
+            windows: [
+              { ...window, id: "primary", usedPercent: 100, resetsAt: "2026-09-03T15:00:00.000Z" },
+            ],
+          },
+        ]),
+      });
+      expect(result.selection).toEqual(fallback);
+      expect(result.fallback?.resetsAt).toBe("2026-09-03T15:00:00.000Z");
+    });
+
+    it("keeps default when any routed hub account still has quota or is unreadable", () => {
+      for (const usageLimitSources of [
+        hubSource([
+          { id: "acct-1.json", windows: [{ ...window, id: "primary", usedPercent: 100 }] },
+          { id: "acct-2.json", windows: [{ ...window, id: "primary", usedPercent: 40 }] },
+        ]),
+        hubSource([
+          { id: "acct-1.json", windows: [{ ...window, id: "primary", usedPercent: 100 }] },
+          {
+            id: "acct-2.json",
+            windows: [],
+            unavailable: { reason: "probeFailed" },
+          },
+        ]),
+        hubSource(
+          [{ id: "acct-1.json", windows: [{ ...window, id: "primary", usedPercent: 100 }] }],
+          "http://127.0.0.1:9999",
+        ),
+        hubSource(
+          [{ id: "acct-1.json", windows: [{ ...window, id: "primary", usedPercent: 100 }] }],
+          hubOrigin,
+          "hub unreachable",
+        ),
+      ]) {
+        expect(
+          resolveNewThreadModelSelection({
+            ...defaults,
+            providers: [proxiedCodex, available],
+            usageLimitSources,
+          }).selection,
+        ).toEqual(selection);
+      }
+    });
+
+    it.each([
+      { spentClaudeWindow: "five_hour", usesFallback: false },
+      { spentClaudeWindow: "seven_day_opus", usesFallback: true },
+    ])(
+      "checks the fallback's own hub pool (Claude $spentClaudeWindow spent)",
+      ({ spentClaudeWindow, usesFallback }) => {
+        const proxiedFallback = provider({
+          instanceId: fallback.instanceId,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          auth: { status: "authenticated", endpoint: hubOrigin },
+          usageLimits: {
+            checkedAt: limited.checkedAt,
+            windows: [],
+            unavailable: { reason: "unsupported" },
+          },
+        });
+        expect(
+          resolveNewThreadModelSelection({
+            ...defaults,
+            providers: [proxiedCodex, proxiedFallback],
+            usageLimitSources: hubSource([
+              {
+                id: "codex-1.json",
+                driver: ProviderDriverKind.make("codex"),
+                windows: [{ ...window, id: "primary", usedPercent: 100 }],
+              },
+              {
+                id: "claude-1.json",
+                driver: ProviderDriverKind.make("claudeAgent"),
+                windows: [{ ...window, id: spentClaudeWindow, usedPercent: 100 }],
+              },
+            ]),
+          }).selection,
+        ).toEqual(usesFallback ? fallback : selection);
+      },
+    );
+  });
 });
 
 describe("pace", () => {

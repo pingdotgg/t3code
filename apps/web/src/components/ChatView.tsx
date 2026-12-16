@@ -1029,6 +1029,8 @@ export default function ChatView(props: ChatViewProps) {
           ),
         fallbackSelection: settings.fallbackModelSelection,
         providers: providersByEnvironment.get(draftThread.environmentId) ?? [],
+        usageLimitSources: environmentById.get(draftThread.environmentId)?.serverConfig
+          ?.usageLimitSources,
         settings,
         projectId: draftThread.projectId,
         now: Date.parse(`${nowMinute}:00Z`),
