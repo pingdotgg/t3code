@@ -6,6 +6,8 @@ import type {
   ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 /** Bounds consecutive comment-only wakes to stop bot reply loops; check, conflict, or push news resets it. */
 export const PULL_REQUEST_WATCH_WAKE_LIMIT = 10;
@@ -49,6 +51,35 @@ function isReviewAcknowledgement(remark: PullRequestComment): boolean {
       remark.body.slice(0, 1_000),
     )
   );
+}
+
+// Keep validation details and conditions in the comparison, including fields added by Mergify.
+const decodeQueuePayload = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.StructWithRest(
+      Schema.Struct({
+        version: Schema.Literal(1),
+        state: Schema.Literals(["queued", "checking", "paused", "frozen", "bisecting", "dequeued"]),
+        queued_at: Schema.String.check(
+          Schema.makeFilter((value) => Number.isFinite(Date.parse(value))),
+        ),
+      }),
+      [Schema.Record(Schema.String, Schema.Unknown)],
+    ),
+  ),
+);
+
+// A departure is actionable queue progress with no active entry. Invalid messages are ordinary replies.
+function queueEntry(comment: PullRequestComment): string | null | undefined {
+  const raw = comment.body
+    .split("-*- Mergify Payload -*-")[1]
+    ?.split("-*- Mergify Payload End -*-")[0];
+  if (!raw) return undefined;
+  const decoded = decodeQueuePayload(raw);
+  if (Option.isNone(decoded)) return undefined;
+  if (decoded.value.state === "dequeued") return null;
+  const { estimated_time_of_merge: _eta, position: _position, ...entry } = decoded.value;
+  return JSON.stringify([comment.id, entry]);
 }
 
 export function evaluatePullRequestWatch(
@@ -242,7 +273,49 @@ export function evaluatePullRequestWatch(
       remark.author?.login.toLowerCase() !== own
     );
   });
-  const actionable = fresh.filter((remark) => !isReviewAcknowledgement(remark));
+  const mergify = (remark: PullRequestComment) =>
+    remark.kind === "issue-comment" && /^mergify(?:\[bot\])?$/i.test(remark.author?.login ?? "");
+  let mergeQueueEntry = headMoved ? undefined : watch.mergeQueueEntry;
+  const transitions = new Set<PullRequestComment>();
+  let latestQueue: PullRequestComment | undefined;
+  // Every session counts as queue progress, but only the newest update sets admission.
+  for (const remark of fresh) {
+    if (!mergify(remark) || !remark.body.includes("-*- Mergify Payload -*-")) continue;
+    const entry = queueEntry(remark);
+    if (entry !== undefined) transitions.add(remark);
+    if (!latestQueue || Date.parse(activeAt(remark)) > Date.parse(activeAt(latestQueue))) {
+      latestQueue = remark;
+      mergeQueueEntry = entry ?? undefined;
+    }
+  }
+  // GitHub CheckRuns have no description. Require both an active queue comment and a live check.
+  const admitted =
+    mergeQueueEntry !== undefined &&
+    checks.some((check) => check.name === "Mergify Merge Queue" && check.status === "pending");
+  let mergeProtections = headMoved ? undefined : watch.mergeProtections;
+  const actionable = fresh.filter((remark) => {
+    if (isReviewAcknowledgement(remark)) return false;
+    if (!mergify(remark)) return true;
+    if (
+      remark === latestQueue &&
+      mergeQueueEntry &&
+      !headMoved &&
+      watch.mergeQueueEntry === mergeQueueEntry
+    )
+      return false;
+    if (!remark.body.startsWith("# Merge Protections")) return true;
+    const rows = remark.body.split(/\r?\n/).filter((line) => /^\|\s*[🔴🟠🟢]/u.test(line));
+    if (!rows.length) return true;
+    transitions.add(remark);
+    const blocked = rows.filter((row) => !/^\|\s*🟢/u.test(row));
+    const conditions = remark.body.split(/\r?\n/).filter((line) => /^- \[[ xX]\]/.test(line));
+    const state = JSON.stringify([remark.id, ...rows.toSorted(), ...conditions.toSorted()]);
+    const changed = mergeProtections !== state;
+    mergeProtections = state;
+    return (
+      changed && !(admitted && blocked.length && blocked.every((row) => /Auto\\?-queue/i.test(row)))
+    );
+  });
   if (actionable.length > 0) changes.push({ kind: "remarks", remarks: actionable });
   const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
   const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);
@@ -285,7 +358,12 @@ export function evaluatePullRequestWatch(
 
   const commentsOnly = changes.length > 0 && changes.every((change) => change.kind === "remarks");
   const progress = headMoved || (changes.length > 0 && !commentsOnly);
-  const wakes = (progress ? 0 : watch.wakes) + (commentsOnly ? 1 : 0);
+  // Queue transitions are progress for a merge watch. Ordinary bot replies still count.
+  const queueProgress =
+    watch.until === "merged" &&
+    commentsOnly &&
+    actionable.every((remark) => transitions.has(remark));
+  const wakes = (progress ? 0 : watch.wakes) + (commentsOnly && !queueProgress ? 1 : 0);
   return {
     changes,
     next: {
@@ -299,6 +377,8 @@ export function evaluatePullRequestWatch(
       approvalAnnounced,
       remarksThrough,
       remarkIds,
+      ...(mergeProtections && { mergeProtections }),
+      ...(mergeQueueEntry && { mergeQueueEntry }),
       conflicting,
       rebaseRequired,
       mergeQueueRemovalId,

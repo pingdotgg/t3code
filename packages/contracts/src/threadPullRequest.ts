@@ -104,6 +104,9 @@ export const ThreadPullRequestWatch = Schema.Struct({
   remarksThrough: IsoDateTime,
   /** Reported remarks at remarksThrough, so late arrivals at that timestamp still count. */
   remarkIds: Schema.Array(TrimmedNonEmptyString),
+  /** Last Mergify protection table on this head, independent of edit time and ETA. */
+  mergeProtections: Schema.optional(TrimmedNonEmptyString),
+  mergeQueueEntry: Schema.optional(TrimmedNonEmptyString),
   conflicting: Schema.Boolean,
   rebaseRequired: Schema.optional(Schema.Boolean),
   /** Last removal seen; null after an empty read, absent before the first read. */

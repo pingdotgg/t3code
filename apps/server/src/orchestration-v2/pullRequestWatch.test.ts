@@ -875,3 +875,119 @@ describe("evaluatePullRequestWatch", () => {
     );
   });
 });
+
+describe("watching a pull request through the merge queue", () => {
+  it("consumes equal protection edits but surfaces a changed blocker", () => {
+    const comment = {
+      ...remark("mergify[bot]", "2026-10-02T12:01:00.000Z"),
+      kind: "issue-comment" as const,
+      body: "# Merge Protections\n| 🔴 | **🚦 Auto\\-queue** | you |",
+    };
+    const first = evaluatePullRequestWatch(watch(), detail(), [comment]);
+    assert.equal(first.changes.length, 1);
+    const edited = {
+      ...comment,
+      editedAt: "2026-10-02T12:02:00.000Z",
+      body: comment.body + "\nETA changed",
+    };
+    const next = evaluatePullRequestWatch(first.next, detail(), [edited]);
+    assert.deepEqual(next.changes, []);
+    assert.equal(next.next.remarksThrough, edited.editedAt);
+    const queued = detail({
+      checks: [check("Mergify Merge Queue", "pending")],
+    });
+    assert.equal(evaluatePullRequestWatch(watch(), queued, [comment]).changes.length, 1);
+    const admitted = evaluatePullRequestWatch(watch(), queued, [
+      {
+        ...comment,
+        id: "queue",
+        editedAt: "2026-10-02T12:00:30.000Z",
+        body: `<!-- -*- Mergify Payload -*- ${JSON.stringify({ version: 1, state: "checking", queued_at: STARTED })} -*- Mergify Payload End -*- -->`,
+      },
+    ]);
+    assert.deepEqual(evaluatePullRequestWatch(admitted.next, queued, [comment]).changes, []);
+    assert.equal(
+      evaluatePullRequestWatch(next.next, queued, [
+        {
+          ...edited,
+          editedAt: "2026-10-02T12:03:00.000Z",
+          body: comment.body + "\n| 🔴 | Review | you |",
+        },
+      ]).changes.length,
+      1,
+    );
+  });
+  it("keeps queue transitions out of the merge watch reply limit", () => {
+    const tired = watch({ until: "merged", wakes: 9 });
+    const comment = {
+      ...remark("mergify[bot]", "2026-10-02T12:03:00.000Z"),
+      kind: "issue-comment" as const,
+      body: "# Merge Protections\n| 🔴 | Review | you |",
+    };
+    const result = evaluatePullRequestWatch(tired, detail(), [comment]);
+    assert.equal(result.exhausted, false);
+    assert.equal(result.changes.length, 1);
+    assert.isTrue(
+      evaluatePullRequestWatch(tired, detail(), [{ ...comment, body: "ordinary reply" }]).exhausted,
+    );
+    assert.isTrue(evaluatePullRequestWatch(watch({ wakes: 9 }), detail(), [comment]).exhausted);
+  });
+});
+
+it("ignores Mergify estimate edits but wakes for validation and removal", () => {
+  const update = (
+    minute: number,
+    state: string,
+    draft: number | null,
+    conditions: string[] = [],
+  ) => ({
+    ...remark("mergify[bot]", STARTED),
+    kind: "issue-comment" as const,
+    editedAt: `2026-10-02T12:0${minute}:00.000Z`,
+    body: `<!-- -*- Mergify Payload -*- ${JSON.stringify({ version: 1, state, queued_at: STARTED, estimated_time_of_merge: minute, position: minute, speculative_check_pr: draft, required_conditions: conditions })} -*- Mergify Payload End -*- -->`,
+  });
+  const first = evaluatePullRequestWatch(watch(), detail(), [update(1, "checking", null)]);
+  const estimate = evaluatePullRequestWatch(first.next, detail(), [update(2, "checking", null)]);
+  assert.deepEqual(estimate.changes, []);
+  assert.equal(
+    evaluatePullRequestWatch(estimate.next, detail(), [update(3, "checking", null, ["build"])])
+      .changes.length,
+    1,
+  );
+  const validation = evaluatePullRequestWatch(estimate.next, detail(), [
+    update(3, "checking", 123),
+  ]);
+  assert.equal(validation.changes.length, 1);
+  const tired = { ...validation.next, until: "merged" as const, wakes: 9 };
+  const departure = update(4, "dequeued", 123);
+  const removed = evaluatePullRequestWatch(tired, detail(), [departure]);
+  assert.equal(removed.changes.length, 1);
+  assert.isUndefined(removed.next.mergeQueueEntry);
+  assert.isFalse(removed.exhausted);
+  const second = { ...update(5, "dequeued", 456), id: "second-session" };
+  const batch = evaluatePullRequestWatch(tired, detail(), [second, departure]);
+  assert.deepEqual(batch.changes, [{ kind: "remarks", remarks: [second, departure] }]);
+  assert.isFalse(batch.exhausted);
+  assert.isUndefined(batch.next.mergeQueueEntry);
+  const rejoined = { ...update(5, "checking", 456), id: "second-session" };
+  const active = evaluatePullRequestWatch(tired, detail(), [rejoined, departure]);
+  assert.isFalse(active.exhausted);
+  assert.equal(
+    active.next.mergeQueueEntry,
+    evaluatePullRequestWatch(tired, detail(), [rejoined]).next.mergeQueueEntry,
+  );
+  assert.isTrue(
+    evaluatePullRequestWatch(tired, detail(), [
+      second,
+      { ...departure, body: departure.body.replace("dequeued", "unknown") },
+    ]).exhausted,
+  );
+  for (const body of [
+    departure.body.replace("dequeued", "unknown"),
+    departure.body.replace(STARTED, "invalid"),
+    departure.body.replace('"version":1', '"version":2'),
+  ]) {
+    const unknown = evaluatePullRequestWatch(tired, detail(), [{ ...departure, body }]);
+    assert.isTrue(unknown.exhausted);
+  }
+});
