@@ -2385,6 +2385,8 @@ export const layer: Layer.Layer<
           const createdAt = yield* DateTime.now;
           const handoff = yield* contextHandoffService.prepareProviderHandoff({
             threadId: projection.thread.id,
+            // A head fork inherits no parent rows, so omitted items are read from the parent.
+            ...(headFork ? { sourceThreadId: nativeForkTransfer.sourceThreadId } : {}),
             targetRunId: run.id,
             transferId: nativeForkTransfer.id,
             fromProviderThreadIds: [sourceProviderThread.id],

@@ -141,7 +141,11 @@ describe("Spec: Provider turn startup", () => {
               ]).flat(),
               Story.call(Provider.forkThread, { threadId: side }),
               Story.fail(Provider.forkThread, Provider.forkError("native session expired")),
-              ...Story.turnStarts(side, /EARLY_FINDING[\s\S]*What did the parent find\?$/),
+              // Omitted parent items are read from the parent; the side chat inherits none.
+              ...Story.turnStarts(
+                side,
+                /^(?=[\s\S]*threadId:"thread:first-turn-parent")[\s\S]*EARLY_FINDING[\s\S]*What did the parent find\?$/,
+              ),
             ],
         Story.runs(parent, ["running"]),
         Story.projection(side, ({ contextTransfers, turnItems }) => {
