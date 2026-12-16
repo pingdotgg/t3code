@@ -2394,12 +2394,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const usageLogin = adapterOptions.usageLogin?.();
         const isUsageLoginCurrent = (retryLogin?: ServerProviderAuth) => {
           const current = adapterOptions.usageLogin?.();
+          // A sibling can confirm a new login before this alias finishes probing.
+          const confirmed =
+            retryLogin?.email && retryLogin.workspaceId
+              ? `${retryLogin.email}\0${retryLogin.workspaceId}`
+              : undefined;
+          if (confirmed && usageLogin?.account && usageLogin.account !== confirmed) return false;
           if (usageLogin === current) return true;
           if (!usageLogin?.account) return false;
           // During credential renewal a timed retry still belongs to the last
           // confirmed login. Never use that fallback for terminal or usage data.
           if (current?.account) return usageLogin.account === current.account;
-          return usageLogin.account === `${retryLogin?.email}\0${retryLogin?.workspaceId}`;
+          return usageLogin.account === confirmed;
         };
         const scope = yield* Scope.Scope;
         const resolvedRuntime =

@@ -277,11 +277,15 @@ function enqueue(parent: ThreadId, job: Job) {
   return job;
 }
 
+function recentLaunches(account: Account) {
+  return account.launches.values().reduce((n, launch) => (launch.previousLogin ? n : n + 1), 0);
+}
+
 function limit(account: Account, now: number, until = now) {
   account.pressure = transition(account.pressure, now, {
     type: "limited",
     until,
-    recent: account.launches.size,
+    recent: recentLaunches(account),
   });
 }
 
@@ -589,11 +593,12 @@ const make = Effect.gen(function* () {
     let occupied = 0;
     const starting = new Map<Account, number>();
     for (const account of accounts.values()) {
-      for (const [id, { launchedAt, acceptedAt }] of account.launches) {
+      for (const [id, { launchedAt, acceptedAt, previousLogin }] of account.launches) {
         const until = (acceptedAt ?? launchedAt) + OBSERVATION_MS;
         if (until > now) deadline = Math.min(deadline, until);
         if (acceptedAt === undefined) {
           if (until > now) occupied++;
+          if (previousLogin) continue;
           starting.set(account, (starting.get(account) ?? 0) + 1);
         } else if (until <= now) {
           account.launches.delete(id);
@@ -634,7 +639,7 @@ const make = Effect.gen(function* () {
         }
         continue;
       }
-      if (pressure.phase === "recovering" && launches.size >= pressure.limit) continue;
+      if (pressure.phase === "recovering" && recentLaunches(account) >= pressure.limit) continue;
       if (pressure.phase === "recovering" && pressure.nextAt > now) {
         deadline = Math.min(deadline, pressure.nextAt);
         continue;
@@ -727,9 +732,15 @@ const make = Effect.gen(function* () {
       for (const report of current ?? []) updateLogin(account, report);
       const auth = account.login?.auth ?? source.provider?.auth;
       const retryLogin = !restoring && item.status === "running" ? auth : undefined;
+      const sessionCurrent = context?.isUsageLoginCurrent?.(retryLogin);
+      if (sessionCurrent === false) return yield* signal;
+      // A running retry from a fresh session can precede its own alias's login report.
       if (
-        context?.isUsageLoginCurrent?.(retryLogin) === false ||
-        (!restoring && source.provider && auth && loginChanged(source.provider.auth, auth))
+        !restoring &&
+        !(sessionCurrent && retryLogin?.email && retryLogin.workspaceId) &&
+        source.provider &&
+        auth &&
+        loginChanged(source.provider.auth, auth)
       )
         return yield* signal;
       if (!checkQuota && !modelCooldown) {
