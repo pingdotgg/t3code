@@ -89,6 +89,29 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
     }),
   );
 
+  it.effect("loads a locked list whose items were written before a field existed", () =>
+    Effect.gen(function* () {
+      const host = { id: "mac-1", label: "Mac 1", target: "ci@mac-1" };
+      const policy = yield* loadFrom(
+        JSON.stringify({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          // Device hosts had no `kind` before Expo hosts.
+          settings: { deviceHosts: { value: [host], locked: true } },
+        }),
+      );
+      const effective = policy.settings.applyLocks(DEFAULT_SERVER_SETTINGS);
+      assert.deepEqual(effective.deviceHosts, [{ kind: "ssh", ...host }]);
+      // A client that sends the locked value back is not refused.
+      assert.equal(
+        policy.settings.vetWrite(DEFAULT_SERVER_SETTINGS, effective, {
+          deviceHosts: effective.deviceHosts,
+        })._tag,
+        "Allowed",
+      );
+    }),
+  );
+
   it.effect("tells clients which capabilities the policy switches off", () =>
     Effect.gen(function* () {
       const policy = yield* loadFrom(
