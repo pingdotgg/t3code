@@ -198,12 +198,6 @@ export function claudeUsageResponseToLimits(input: {
     );
     overageIncluded ??= entry.display_name;
   }
-  for (const name of ["Opus", "Sonnet"] as const) {
-    const window = response.rate_limits[name === "Opus" ? "seven_day_opus" : "seven_day_sonnet"];
-    if (typeof window?.utilization !== "number") continue;
-    const scoped = scopedWindow(name, window.utilization, isoFromString(window.resets_at));
-    if (!windows.some(({ id }) => id === scoped.id)) windows.push(scoped);
-  }
   const spendPercent = readSpendPercent(response.rate_limits);
   const extra = response.rate_limits.extra_usage;
   if (spendPercent !== undefined) {
