@@ -2083,24 +2083,35 @@ it.effect("bounds a worktree base fetch that stalls on a dead HTTPS socket", () 
   ),
 );
 
-it.effect("retries a worktree base fetch once after a transient network stall", () =>
+it.effect.each([
+  {
+    name: "a stalled connection",
+    stderr:
+      "error: RPC failed; curl 28 Operation too slow. Less than 1 bytes/sec transferred the last 60 seconds\nfatal: expected flush after ref listing",
+  },
+  {
+    name: "a dropped connection",
+    stderr:
+      "fatal: unable to access 'https://example.com/repo.git/': GnuTLS recv error (-110): The TLS connection was non-properly terminated.",
+  },
+] as const)("retries a worktree base fetch once after $name", (scenario) =>
   Effect.gen(function* () {
     const attempts = yield* Ref.make(0);
+    const lowSpeedConfigured: Array<boolean> = [];
     const spawner = ChildProcessSpawner.make((command) =>
       Effect.gen(function* () {
         if (!ChildProcess.isStandardCommand(command))
           return yield* Effect.die("expected Git command");
         if (!command.args.includes("fetch")) return makeNonRepositoryHandle();
         const attempt = yield* Ref.updateAndGet(attempts, (count) => count + 1);
+        lowSpeedConfigured.push(
+          Object.values(command.options.env ?? {}).includes("http.lowSpeedLimit"),
+        );
         if (attempt > 1) return makeSuccessfulHandle("");
         return ChildProcessSpawner.makeHandle({
           ...makeNonRepositoryHandle(),
           exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(128)),
-          stderr: Stream.encodeText(
-            Stream.make(
-              "error: RPC failed; curl 28 Operation too slow. Less than 1000 bytes/sec transferred the last 30 seconds\nfatal: expected flush after ref listing",
-            ),
-          ),
+          stderr: Stream.encodeText(Stream.make(scenario.stderr)),
         });
       }),
     );
@@ -2110,6 +2121,8 @@ it.effect("retries a worktree base fetch once after a transient network stall", 
     const cwd = yield* makeTmpDir();
     yield* driver.fetchRemote({ cwd, remoteName: "origin", refName: "main" });
     assert.equal(yield* Ref.get(attempts), 2);
+    // A server that is slow to answer must not trip the same limit on the rerun.
+    assert.deepEqual(lowSpeedConfigured, [true, false]);
   }).pipe(
     Effect.provide(
       layerServerConfig.pipe(

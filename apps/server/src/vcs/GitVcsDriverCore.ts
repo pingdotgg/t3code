@@ -882,12 +882,13 @@ function fetchFailureDetail(stderr: string): string | undefined {
   return undefined;
 }
 
-// curl error 28: the low-speed limit aborted a stalled transfer, or a connection timed out.
-function isNetworkStallFailure(stderr: string): boolean {
+// A stalled transfer the low-speed limit aborted, a timeout, or a connection dropped mid-transfer
+// (curl 18, 28, 56 and 92); usually a brief network hiccup that a rerun gets past.
+function isTransientNetworkFailure(stderr: string): boolean {
   return stderr
     .split(/\r?\n/)
     .some((line) =>
-      /^(?:error: RPC failed; curl 28 |fatal: unable to access '[^']*': (?:Operation too slow|Operation timed out|Connection timed out)\b)/i.test(
+      /^(?:error: RPC failed; curl (?:18|28|56|92) |fatal: unable to access '[^']*': (?:Operation too slow|Operation timed out|Connection timed out|Recv failure|Connection reset by peer|GnuTLS recv error|OpenSSL SSL_read|Empty reply from server)\b)/i.test(
         line.trim(),
       ),
     );
@@ -9887,6 +9888,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const fetchRemote = Effect.fn("fetchRemote")(function* (input: GitVcsDriver.GitFetchRemoteInput) {
     const args = ["fetch", "--quiet", "--", input.remoteName];
+    const startedAt = yield* Clock.currentTimeMillis;
     const hostEnv = yield* HostProcess.Environment;
     // Without a low-speed limit curl waits on a stalled HTTPS socket until the command timeout.
     // Only a socket idle for a minute trips it: slow downloads and servers that think for
@@ -9901,10 +9903,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       fallbackErrorDetail: `git fetch ${input.remoteName} failed`,
       timeoutMs: FETCH_REMOTE_TIMEOUT_MS,
     };
-    // Another fetch in the same repository, such as the background status
-    // poll, can win the race for a remote-tracking ref. The loser fails, but
-    // the ref is free again by the time a rerun needs it, so retry once. A
-    // stalled or timed-out connection is usually a brief hiccup; it gets one rerun too.
+    // A fetch that lost a ref race to another fetch (say, the status poll) is rerun once. So is a
+    // network failure, without the low-speed limit and within the rest of the budget, so a
+    // server that is merely slow to answer still finishes.
     const runFetch = (fetchArgs: readonly string[]) => {
       const run = executeGitWithStableDiagnostics(
         "GitVcsDriver.fetchRemote",
@@ -9915,12 +9916,25 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           allowNonZeroExit: true,
         },
       );
+      const rerunAfterNetworkFailure = Clock.currentTimeMillis.pipe(
+        Effect.flatMap((now) =>
+          executeGitWithStableDiagnostics("GitVcsDriver.fetchRemote", input.cwd, fetchArgs, {
+            ...options,
+            env: STATUS_UPSTREAM_REFRESH_ENV,
+            timeoutMs: Math.max(FETCH_REMOTE_TIMEOUT_MS - (now - startedAt), 1),
+            allowNonZeroExit: true,
+          }),
+        ),
+      );
       return run.pipe(
-        Effect.filterOrElse(
-          (result) =>
-            result.exitCode === 0 ||
-            !(isRefLockFailure(result.stderr) || isNetworkStallFailure(result.stderr)),
-          (_result) => run,
+        Effect.flatMap((result) =>
+          result.exitCode === 0
+            ? Effect.succeed(result)
+            : isRefLockFailure(result.stderr)
+              ? run
+              : isTransientNetworkFailure(result.stderr)
+                ? rerunAfterNetworkFailure
+                : Effect.succeed(result),
         ),
       );
     };
