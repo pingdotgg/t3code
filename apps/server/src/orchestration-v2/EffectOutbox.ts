@@ -277,6 +277,11 @@ export class EffectOutboxError extends Schema.TaggedError<EffectOutboxError>()(
 
 const isEffectOutboxError = Schema.is(EffectOutboxError);
 
+export interface ClaimOptions {
+  readonly lane?: EffectLane;
+  readonly delegateFilter?: "foreground" | "independent" | undefined;
+}
+
 export interface EffectOutboxV2Shape {
   readonly awaitAvailable: (lane: EffectLane) => Effect.Effect<void>;
   /** Wakes up to `count` idle workers in each given lane (every lane by default). */
@@ -322,16 +327,15 @@ export interface EffectOutboxV2Shape {
     { readonly requeued: number; readonly cancelled: number },
     EffectOutboxError
   >;
-  readonly claimNext: (input: {
-    readonly workerId: string;
-    readonly lane?: EffectLane;
-    readonly excludeRestartContinuations?: boolean;
-    readonly foregroundOnly?: boolean;
-  }) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
-  readonly nextClaimableAt: (input?: {
-    readonly lane?: EffectLane;
-    readonly foregroundOnly?: boolean;
-  }) => Effect.Effect<Option.Option<DateTime.Utc>, EffectOutboxError>;
+  readonly claimNext: (
+    input: ClaimOptions & {
+      readonly workerId: string;
+      readonly excludeRestartContinuations?: boolean;
+    },
+  ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
+  readonly nextClaimableAt: (
+    input?: ClaimOptions,
+  ) => Effect.Effect<Option.Option<DateTime.Utc>, EffectOutboxError>;
   readonly setResendWaiting: (input: {
     readonly effectId: string;
     readonly workerId: string;
@@ -435,7 +439,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       availableBefore?: string,
       excludeRestartContinuations = false,
       lane?: EffectLane,
-      foregroundOnly = false,
+      delegateFilter?: ClaimOptions["delegateFilter"],
     ) =>
       sql`
         ${
@@ -445,7 +449,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         }
         AND candidate.status = 'pending'
         AND ${
-          foregroundOnly
+          delegateFilter
             ? sql`NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs r
                 JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
@@ -453,6 +457,17 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                   ON m.message_id = json_extract(r.payload_json, '$.userMessageId')
                 WHERE candidate.effect_type IN ('provider-turn.start', 'provider-turn.restart')
                   AND r.run_id = json_extract(candidate.payload_json, '$.runId')
+                  AND ${
+                    delegateFilter === "foreground"
+                      ? sql`1 = 1`
+                      : sql`(r.provider_instance_id, json_extract(r.payload_json, '$.modelSelection.model')) IN (
+                        SELECT busy.provider_instance_id, json_extract(busy.payload_json, '$.modelSelection.model')
+                        FROM orchestration_v2_effect_outbox running
+                        JOIN orchestration_v2_projection_runs busy ON busy.run_id = json_extract(running.payload_json, '$.runId')
+                        WHERE running.status = 'running' AND running.effect_type IN ('provider-turn.start', 'provider-turn.restart')
+                          AND busy.status = 'starting'
+                      )`
+                  }
                   AND json_extract(m.payload_json, '$.createdBy') = 'agent'
                   AND (json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
                     OR json_extract(t.payload_json, '$.delegatedFrom') IS NOT NULL)
@@ -744,12 +759,12 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       ),
       // The worker polls for the next effect even when there is no work to claim.
       claimNext: Effect.fnUntraced(
-        function* ({ workerId, lane, excludeRestartContinuations = false, foregroundOnly }) {
+        function* ({ workerId, lane, excludeRestartContinuations = false, delegateFilter }) {
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
           const eligible = sql`
             FROM orchestration_v2_effect_outbox AS candidate
-            WHERE ${claimableCandidatePredicate(nowIso, excludeRestartContinuations, lane, foregroundOnly)}
+            WHERE ${claimableCandidatePredicate(nowIso, excludeRestartContinuations, lane, delegateFilter)}
               AND ${excludeRestartContinuations ? sql`candidate.effect_type != 'provider-runtime.continue'` : sql`1 = 1`}
           `;
           const first = sql`ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id LIMIT 1`;
@@ -823,14 +838,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         ),
       ),
       nextClaimableAt: Effect.fnUntraced(
-        function* ({
-          lane,
-          foregroundOnly,
-        }: { readonly lane?: EffectLane; readonly foregroundOnly?: boolean } = {}) {
+        function* ({ lane, delegateFilter }: ClaimOptions = {}) {
           const rows = yield* sql<{ readonly available_at: string | null }>`
             SELECT candidate.available_at AS available_at
             FROM orchestration_v2_effect_outbox AS candidate
-            WHERE ${claimableCandidatePredicate(undefined, false, lane, foregroundOnly)}
+            WHERE ${claimableCandidatePredicate(undefined, false, lane, delegateFilter)}
             ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id
             LIMIT 1
           `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));

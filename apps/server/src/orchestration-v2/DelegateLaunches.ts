@@ -319,7 +319,7 @@ function nextJob(account: Account) {
   // The checkout lease serializes starts. Keep its remaining waiters in parent order here.
   const waiting = new Set<string>();
   for (const launch of account.launches.values()) {
-    if (launch.phase === "granted" && launch.checkout) waiting.add(launch.checkout);
+    if (launch.checkout) waiting.add(launch.checkout);
   }
   let selected: { parent: ThreadId; jobs: Set<Job>; job: Job } | undefined;
   let requeued = false;
@@ -797,6 +797,7 @@ const make = Effect.gen(function* () {
           if (occupied >= slot.capacity || local >= slot.capacity) return false;
           launch.launchedAt = now;
           launch.phase = "starting";
+          launch.checkout = undefined;
           account.pressure = transition(pressure, now, { type: "launch" });
           yield* signal;
           return true;

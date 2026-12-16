@@ -824,10 +824,9 @@ export interface OrchestrationEffectWorkerV2Shape {
     input?: Omit<ClaimFilter, "excludeRestartContinuations">,
   ) => Effect.Effect<boolean, OrchestrationEffectWorkerError>;
   readonly runRecoveryOnce: Effect.Effect<boolean, OrchestrationEffectWorkerError>;
-  readonly nextClaimableAt: (input?: {
-    readonly lane?: EffectOutbox.EffectLane;
-    readonly foregroundOnly?: boolean;
-  }) => Effect.Effect<Option.Option<DateTime.Utc>, OrchestrationEffectWorkerError>;
+  readonly nextClaimableAt: (
+    input?: EffectOutbox.ClaimOptions,
+  ) => Effect.Effect<Option.Option<DateTime.Utc>, OrchestrationEffectWorkerError>;
   readonly drain: (maxEffects?: number) => Effect.Effect<number, OrchestrationEffectWorkerError>;
 }
 
@@ -1162,7 +1161,12 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
         const override = options.lanes?.[lane];
         const config = { ...DEFAULT_EFFECT_LANE_OPTIONS[lane], ...override };
         const hardSemaphore = yield* Semaphore.make(config.hardCap);
-        const reserveForeground = lane === "turns" && config.hardCap > 1;
+        // Parked starts keep a hard permit. Leave room for other providers and a foreground turn.
+        const delegateFilter = (free: number) => {
+          if (lane !== "turns" || config.hardCap <= 1) return;
+          if (free <= 1) return "foreground";
+          if (free === 2 && config.hardCap > 2) return "independent";
+        };
         let inFlight = 0;
 
         const runWorker = Effect.gen(function* () {
@@ -1171,15 +1175,14 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
             const outcome = yield* Effect.uninterruptibleMask((restore) =>
               Effect.gen(function* () {
                 yield* restore(hardSemaphore.take(1));
-                // Parked delegates still own a hard permit. Keep the last one for foreground work.
+                const filter = delegateFilter(config.hardCap - inFlight);
                 inFlight++;
-                const foregroundOnly = reserveForeground && inFlight === config.hardCap;
                 const slot = yield* Deferred.make<"worked" | "idle" | "failed">();
                 yield* restore(
                   worker
                     .runOnce({
                       lane,
-                      foregroundOnly,
+                      delegateFilter: filter,
                       launchSlot:
                         lane === "turns"
                           ? {
@@ -1236,7 +1239,7 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
             const nextClaimableAt = yield* worker
               .nextClaimableAt({
                 lane,
-                foregroundOnly: reserveForeground && inFlight >= config.hardCap - 1,
+                delegateFilter: delegateFilter(config.hardCap - inFlight),
               })
               .pipe(
                 Effect.catchCause((cause) =>
