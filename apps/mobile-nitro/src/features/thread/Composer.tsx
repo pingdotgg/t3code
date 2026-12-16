@@ -530,11 +530,6 @@ export function useComposerQuoteLocked(ref: ScopedThreadRef) {
   return useSyncExternalStore(globalVoiceSession.subscribe, () => hasQueuedDictationSend(key));
 }
 
-/** Stops dictation into the thread's composer, e.g. before a queued message's edit takes it over. */
-export function cancelComposerDictation(ref: ScopedThreadRef): void {
-  globalVoiceSession.cancel(draftKeyOf(ref));
-}
-
 /** Puts `text` in the thread's composer now if it is on screen, else its saved draft. */
 export function queueComposerDraft(
   ref: ScopedThreadRef,
@@ -542,6 +537,11 @@ export function queueComposerDraft(
   mode: "replace" | "append" = "replace",
 ): void {
   const key = draftKeyOf(ref);
+  // Callers build `text` from the thread's draft, which a composer editing a queued message is not showing.
+  if (composerDraftKey(ref) !== key) {
+    setComposerDraftText(key, text);
+    return;
+  }
   if (mode === "replace") globalVoiceSession.cancel(key);
   const loader = draftLoaders.get(key);
   if (loader) loader.replace(text);

@@ -31,6 +31,7 @@ import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
+import { globalVoiceSession } from "../features/voice/voiceSession.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
 import {
@@ -266,6 +267,8 @@ function discardEditDraft(ref: ThreadRef, runId: RunId) {
  */
 function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const key = threadKey(ref);
+  // Dictation begun in the edit would otherwise land in the thread's draft, and send it if queued.
+  globalVoiceSession.cancel(key);
   const editKey = queuedEditDraftKey(key, edit.runId);
   const draft = readComposerDraft(editKey);
   const attachments = readDraftAttachments(editKey);
@@ -293,6 +296,9 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
 export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const key = threadKey(ref);
   const previous = queuedRunEdits.get(key);
+  // The queue's row for the open edit asks again; that edit keeps what was typed and attached.
+  if (previous?.runId === edit.runId) return;
+  globalVoiceSession.cancel(key);
   if (previous !== null) discardEditDraft(ref, previous.runId);
   discardEditDraft(ref, edit.runId);
   setComposerDraftText(queuedEditDraftKey(key, edit.runId), edit.originalText);
