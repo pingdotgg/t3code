@@ -25,7 +25,7 @@ function setMinimapAudioSync(enabled: boolean) {
   unsaved =
     readLocalStorageValue(key, isElectron, Schema.Boolean) === enabled ? undefined : enabled;
   for (const listener of unsavedListeners) listener();
-  if (!enabled) session?.controller.abort();
+  if (!enabled && session && !session.requesting) session.controller.abort();
 }
 
 export function useMinimapAudioSync() {
@@ -137,8 +137,9 @@ async function syncSystemAudio(current: Session, stop: () => void) {
   } as MediaStreamConstraints);
   for (const video of stream.getVideoTracks()) video.stop();
   current.requesting = false;
-  if (signal.aborted) {
+  if (signal.aborted || !isSyncEnabled()) {
     for (const audio of stream.getAudioTracks()) audio.stop();
+    current.controller.abort();
     return;
   }
   const [track] = stream.getAudioTracks();
