@@ -22,8 +22,7 @@ export function policyBlock<Code extends string>(
     readonly code: Code;
   },
 ): PolicyBlock<Code> | null {
-  // `jiraAgent` joins the policy limits with the Jira contracts.
-  const denied = ManagedPolicy.deniedBy(policy, agent.capability as "linearAgent");
+  const denied = ManagedPolicy.deniedBy(policy, agent.capability);
   if (denied !== undefined) {
     return { organization: denied, reason: `${agent.name} is off`, code: agent.code };
   }

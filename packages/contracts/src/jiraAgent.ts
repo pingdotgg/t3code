@@ -20,6 +20,8 @@ import { RuntimeMode } from "./providerPolicy.ts";
 
 /** Path (under the public base URL) a Jira webhook is delivered to; a secret token follows. */
 export const JIRA_AGENT_HOOK_PREFIX = "jira-agent";
+/** Route (under the public base URL) the public-URL self-test asks. */
+export const JIRA_AGENT_PING_PATH = "/api/jira-agent/ping";
 /** Events a Jira webhook for the agent subscribes to. */
 export const JIRA_AGENT_WEBHOOK_EVENTS = [
   "jira:issue_created",

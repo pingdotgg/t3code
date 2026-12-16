@@ -59,6 +59,7 @@ T3 Code is an open-source control plane for coding agents. It gives the coding a
 - [Subagents and delegation](./subagents.md) — Parallel T3-delegated and provider-native subagents.
 - [Pipelines](./pipelines.md) — Saved chains of agent steps across providers, each feeding the next.
 - [Linear agent](./linear-agent.md) — Assign or @mention J4 Code in Linear to start a chat or pipeline and follow it in the issue.
+- [Jira agent](./jira-agent.md) — Assign, label or `/j4`-comment a Jira issue to start a chat or pipeline and follow it in the issue.
 - [Context in portable handoffs](./portable-handoffs.md) — How conversation context transfers across provider switches and forks.
 - [Files in question answers](./question-attachments.md) — Attaching files and images when answering agent questions.
 - [Terminal](./terminal.md) — Integrated host terminals, scrollback limits, custom shells, and fish config.

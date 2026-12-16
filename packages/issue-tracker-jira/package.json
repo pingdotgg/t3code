@@ -7,6 +7,14 @@
       "types": "./src/server/driver.ts",
       "import": "./src/server/driver.ts"
     },
+    "./server/adf": {
+      "types": "./src/server/adf.ts",
+      "import": "./src/server/adf.ts"
+    },
+    "./server/wiki": {
+      "types": "./src/server/wiki.ts",
+      "import": "./src/server/wiki.ts"
+    },
     "./server/JiraApi": {
       "types": "./src/server/JiraApi.ts",
       "import": "./src/server/JiraApi.ts"

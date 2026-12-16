@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as JiraAgentPoller from "./JiraAgentPoller.ts";
+import * as JiraAgentSiteLimiter from "./JiraAgentSiteLimiter.ts";
 import * as JiraAgentStore from "./JiraAgentStore.ts";
 import { accountRow, memoryStore } from "./testKit.ts";
 
@@ -179,6 +180,7 @@ const harness = (script: {
     Layer.provideMerge(memoryStore),
     Layer.provide(jira),
     Layer.provide(hooks),
+    Layer.provide(JiraAgentSiteLimiter.layer),
   );
   return { calls, received, layer };
 };

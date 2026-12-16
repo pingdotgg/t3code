@@ -5,11 +5,7 @@
  * `JiraAgentPollerHooks`. A webhook calls `wake`, which runs the same `processIssue` path.
  */
 import type { IssueTrackerAccountId } from "@t3tools/contracts";
-import {
-  isUnauthorized,
-  siteOrigin,
-  type JiraAgentIssue,
-} from "@t3tools/issue-tracker-jira/server/JiraApi";
+import { isUnauthorized, type JiraAgentIssue } from "@t3tools/issue-tracker-jira/server/JiraApi";
 import { JiraApi } from "@t3tools/issue-tracker-jira/server/JiraApi";
 import { IssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
 import type { IssueTrackerError } from "@t3tools/source-control-core/server/IssueTracker";
@@ -21,8 +17,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 
-import { TokenBucket } from "../issueAgent/tokenBucket.ts";
 import { detectEvents, type IssueEvent } from "./JiraAgentIngress.ts";
+import * as JiraAgentSiteLimiter from "./JiraAgentSiteLimiter.ts";
+import { siteKey } from "./JiraAgentSiteLimiter.ts";
 import * as JiraAgentStore from "./JiraAgentStore.ts";
 import { accountKey, type AgentAccountRow } from "./JiraAgentStore.ts";
 
@@ -32,12 +29,8 @@ export const POLL_INTERVAL_MS = 30_000;
 /** The safety sweep that replaces the fast poll while webhooks arrive. */
 export const SWEEP_INTERVAL_MS = 5 * 60_000;
 export const WEBHOOK_RECENT_MS = 10 * 60_000;
-export const SITE_RATE_PER_SECOND = 5;
-export const SITE_BURST = 10;
 const SEARCH_PAGE = 50;
 const MAX_SEARCH_PAGES = 20;
-const RATE_LIMIT_RETRIES = 3;
-const RATE_LIMIT_FALLBACK_MS = 5_000;
 const DELIVERY_TTL_MS = 7 * 24 * 60 * 60_000;
 const OUTBOX_TTL_MS = 7 * 24 * 60 * 60_000;
 const MIRROR_TTL_MS = 30 * 24 * 60 * 60_000;
@@ -184,18 +177,11 @@ interface Wake {
   readonly receivedAt: number | undefined;
 }
 
-const siteKey = (site: string): string => {
-  const origin = siteOrigin(site);
-  return (origin === null ? site : new URL(origin).host).toLowerCase();
-};
-
 const make = Effect.gen(function* () {
   const store = yield* JiraAgentStore.JiraAgentStore;
   const api = yield* JiraApi;
   const hooks = yield* JiraAgentPollerHooks;
   const wakes = yield* Queue.unbounded<Wake>();
-  const buckets = new Map<string, TokenBucket>();
-  const penalties = new Map<string, number>();
   const nextDue = new Map<string, number>();
   let lastPruneAt = 0;
 
@@ -204,42 +190,7 @@ const make = Effect.gen(function* () {
     effect: Effect.Effect<A, E, R>,
   ) => effect.pipe(Effect.provideService(IssueTrackerAccount, accountId));
 
-  const gate = Effect.fn("JiraAgentPoller.gate")(function* (site: string) {
-    while (true) {
-      const now = yield* Clock.currentTimeMillis;
-      let bucket = buckets.get(site);
-      if (bucket === undefined) {
-        bucket = new TokenBucket(SITE_RATE_PER_SECOND, SITE_BURST, now);
-        buckets.set(site, bucket);
-      }
-      const wait = Math.max(bucket.take(now), (penalties.get(site) ?? 0) - now);
-      if (wait <= 0) return;
-      yield* Effect.sleep(wait);
-    }
-  });
-
-  /** One API call under the site's bucket; a 429 holds every call to the site until `retryAt`. */
-  const call = <A, R>(
-    site: string,
-    operation: Effect.Effect<A, IssueTrackerError, R>,
-    attempt = 0,
-  ): Effect.Effect<A, IssueTrackerError, R> =>
-    gate(site).pipe(
-      Effect.andThen(operation),
-      Effect.catchIf(
-        (error: IssueTrackerError) =>
-          error.reason === "rate-limited" && attempt < RATE_LIMIT_RETRIES,
-        (error) =>
-          Clock.currentTimeMillis.pipe(
-            Effect.tap((now) =>
-              Effect.sync(() => {
-                penalties.set(site, error.retryAt ?? now + RATE_LIMIT_FALLBACK_MS);
-              }),
-            ),
-            Effect.andThen(call(site, operation, attempt + 1)),
-          ),
-      ),
-    );
+  const { call } = yield* JiraAgentSiteLimiter.JiraAgentSiteLimiter;
 
   const markNeedsReconnect = Effect.fn("JiraAgentPoller.markNeedsReconnect")(function* (
     accountId: IssueTrackerAccountId | null,
