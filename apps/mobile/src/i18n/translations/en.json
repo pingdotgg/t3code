@@ -5144,6 +5144,8 @@
   "378c3404c430fc05": "Same as /side",
   "eaaa76956055b6b6": "Fork from the last response",
   "08aa54cb113f64b1": "Start a fresh session",
+  "391827e2ecaa3170": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
+  "88c21a3b13f8aa9d": "These skill instructions would make the message too long to send. Shorten the draft or choose a shorter skill.",
   "2a6969164260cdee": "Pull requests are unavailable for this project.",
   "4c31c24e9cbabe31": "{title} fork",
   "9f25f4ea2965cbf9": "Could not confirm fork",

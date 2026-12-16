@@ -5142,6 +5142,8 @@
   "378c3404c430fc05": "Samma som /side",
   "eaaa76956055b6b6": "Forka från det senaste svaret",
   "08aa54cb113f64b1": "Starta en ny session",
+  "391827e2ecaa3170": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
+  "88c21a3b13f8aa9d": "Färdighetens instruktioner skulle göra meddelandet för långt att skicka. Korta ner utkastet eller välj en kortare färdighet.",
   "2a6969164260cdee": "Pull requests är inte tillgängliga för det här projektet.",
   "4c31c24e9cbabe31": "Fork av {title}",
   "9f25f4ea2965cbf9": "Kunde inte bekräfta forken",

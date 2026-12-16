@@ -5142,6 +5142,8 @@
   "378c3404c430fc05": "Wie /side",
   "eaaa76956055b6b6": "Ab der letzten Antwort forken",
   "08aa54cb113f64b1": "Neue Sitzung starten",
+  "391827e2ecaa3170": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
+  "88c21a3b13f8aa9d": "Diese Skill-Anweisungen würden die Nachricht zu lang zum Senden machen. Kürze den Entwurf oder wähle einen kürzeren Skill.",
   "2a6969164260cdee": "Pull Requests sind für dieses Projekt nicht verfügbar.",
   "4c31c24e9cbabe31": "Fork von {title}",
   "9f25f4ea2965cbf9": "Fork konnte nicht bestätigt werden",

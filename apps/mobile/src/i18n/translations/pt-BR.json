@@ -5136,6 +5136,8 @@
   "378c3404c430fc05": "Igual a /side",
   "eaaa76956055b6b6": "Criar fork a partir da última resposta",
   "08aa54cb113f64b1": "Iniciar uma sessão nova",
+  "391827e2ecaa3170": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
+  "88c21a3b13f8aa9d": "Essas instruções da habilidade deixariam a mensagem longa demais para enviar. Encurte o rascunho ou escolha uma habilidade mais curta.",
   "2a6969164260cdee": "Os pull requests não estão disponíveis para este projeto.",
   "4c31c24e9cbabe31": "Fork de {title}",
   "9f25f4ea2965cbf9": "Não foi possível confirmar a ramificação",

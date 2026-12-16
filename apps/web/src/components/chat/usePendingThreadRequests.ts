@@ -653,6 +653,21 @@ export function usePendingThreadRequests(input: {
     const { activePendingProgress, activePendingResolvedAnswers } =
       readPendingUserInputDraft(draftScope);
     if (!activePendingProgress) return;
+    if (
+      activeThreadId &&
+      activePendingProgress.activeQuestion &&
+      notifyIfDraftWorkPending(
+        questionAttachmentDraftId(
+          environmentId,
+          activeThreadId,
+          activePendingUserInput.requestId,
+          activePendingProgress.activeQuestion.id,
+        ),
+        m,
+      )
+    ) {
+      return;
+    }
     if (activePendingProgress.isLastQuestion) {
       if (
         activeThreadId &&

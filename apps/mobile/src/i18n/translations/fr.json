@@ -5136,6 +5136,8 @@
   "378c3404c430fc05": "Identique à /side",
   "eaaa76956055b6b6": "Créer un fork depuis la dernière réponse",
   "08aa54cb113f64b1": "Démarrer une nouvelle session",
+  "391827e2ecaa3170": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
+  "88c21a3b13f8aa9d": "Ces instructions de la compétence rendraient le message trop long pour être envoyé. Raccourcissez le brouillon ou choisissez une compétence plus courte.",
   "2a6969164260cdee": "Les pull requests ne sont pas disponibles pour ce projet.",
   "4c31c24e9cbabe31": "Fork de {title}",
   "9f25f4ea2965cbf9": "Impossible de confirmer la duplication",

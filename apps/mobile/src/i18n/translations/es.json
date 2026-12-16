@@ -5135,6 +5135,8 @@
   "378c3404c430fc05": "Igual que /side",
   "eaaa76956055b6b6": "Bifurcar desde la última respuesta",
   "08aa54cb113f64b1": "Iniciar una sesión nueva",
+  "391827e2ecaa3170": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
+  "88c21a3b13f8aa9d": "Estas instrucciones de la habilidad harían que el mensaje fuera demasiado largo para enviarlo. Acorta el borrador o elige una habilidad más corta.",
   "2a6969164260cdee": "Las pull requests no están disponibles para este proyecto.",
   "4c31c24e9cbabe31": "Bifurcación de {title}",
   "9f25f4ea2965cbf9": "No se pudo confirmar la bifurcación",
