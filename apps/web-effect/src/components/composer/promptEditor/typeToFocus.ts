@@ -64,6 +64,25 @@ const ESCAPE_LAYER = `${FLOATING_LAYER},dialog[data-sheet]:modal`;
 /** An open layer Escape dismisses before it stops a turn, the narrow right panel included. */
 export const openEscapeLayer = (document?: Document) => queryOnScreen(ESCAPE_LAYER, document);
 
+/**
+ * apps/web useDictationShortcut's openLayerOutside: an open menu or popup, a find bar holding
+ * focus, or the thread find bar of the focused chat takes Escape before dictation does.
+ */
+export const escapeTakenBeforeDictation = (
+  active: Element | null,
+  document: Document | undefined = globalThis.document,
+) => {
+  if (openFloatingLayer(document) !== null) return true;
+  if (active?.closest('[role="search"]')) return true;
+  const pane = active?.closest("[data-side-chat-pane]") ?? null;
+  for (const bar of document?.querySelectorAll("[data-thread-find-bar]") ?? []) {
+    if (bar.closest("[hidden]") === null && bar.closest("[data-side-chat-pane]") === pane) {
+      return true;
+    }
+  }
+  return false;
+};
+
 const LAYER_BLOCKED_COMMANDS: ReadonlySet<string> = new Set([
   "rightPanel.close",
   "rightPanel.toggle",

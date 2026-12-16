@@ -276,7 +276,10 @@ import {
 import { HeldSendFailures, HeldUpload, type HeldSendFailure } from "./composer/heldSends.ts";
 import { PendingFileDrops } from "./composer/pendingFileDrops.ts";
 import { MountPromptEditor, type PromptEditorEvent } from "./composer/promptEditor/PromptEditor.ts";
-import { shouldTypeToFocusComposer } from "./composer/promptEditor/typeToFocus.ts";
+import {
+  escapeTakenBeforeDictation,
+  shouldTypeToFocusComposer,
+} from "./composer/promptEditor/typeToFocus.ts";
 import { citationPath, OpenCitationSource } from "../lib/markdown/citations.ts";
 import {
   type ComposerCatalog,
@@ -10689,8 +10692,14 @@ export const ComposerNoDeps = ComposerDef.make({
             // With a side chat open, only the chat the press belongs to acts on it.
             const sideChat = props.sideChat === true ? (props.threadId ?? null) : null;
             if (!composerOwnsPress(sideChat, active)) return undefined;
-            // apps/web: Escape cancels dictation unless a dialog over the composer takes it.
-            if (press.key === "Escape" && !press.modal && dictating(model)) {
+            // apps/web: Escape cancels dictation unless a dialog, drawer, menu or find bar takes it.
+            if (
+              press.key === "Escape" &&
+              !press.modal &&
+              dictating(model) &&
+              model.panel !== "stash" &&
+              !escapeTakenBeforeDictation(active)
+            ) {
               return ComposerMessage.CancelledVoice();
             }
             // apps/web: the open stash takes its keys from the page, its drawer and the prompt, but

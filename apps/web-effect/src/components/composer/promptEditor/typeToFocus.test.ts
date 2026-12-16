@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  escapeTakenBeforeDictation,
   isShortcutBlockedByOpenLayer,
   openConfirmation,
   openEscapeLayer,
@@ -87,5 +88,29 @@ describe("shouldTypeToFocusComposer", () => {
     assert.isFalse(press(" ", false));
     assert.isFalse(press(" ", true));
     assert.isTrue(press("a", false));
+  });
+});
+
+describe("escapeTakenBeforeDictation", () => {
+  // `closest` answers from `ancestors`, by selector.
+  const node = (ancestors: Readonly<Record<string, object>>) =>
+    ({ closest: (selector: string) => ancestors[selector] ?? null }) as unknown as Element;
+  const pane = {};
+  const page = (findBars: ReadonlyArray<Element>) =>
+    ({
+      querySelectorAll: (selector: string) =>
+        selector === "[data-thread-find-bar]" ? findBars : [],
+    }) as unknown as Document;
+
+  it("leaves Escape to a find bar or the focused chat's thread find, as apps/web (#57030, #57159)", () => {
+    const prompt = node({});
+    assert.isFalse(escapeTakenBeforeDictation(prompt, page([])));
+    assert.isTrue(escapeTakenBeforeDictation(node({ '[role="search"]': {} }), page([])));
+    assert.isTrue(escapeTakenBeforeDictation(prompt, page([node({})])));
+    const sideChatPrompt = node({ "[data-side-chat-pane]": pane });
+    assert.isFalse(escapeTakenBeforeDictation(sideChatPrompt, page([node({})])));
+    assert.isTrue(
+      escapeTakenBeforeDictation(sideChatPrompt, page([node({ "[data-side-chat-pane]": pane })])),
+    );
   });
 });
