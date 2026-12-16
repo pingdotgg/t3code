@@ -8191,8 +8191,8 @@ export const ComposerNoDeps = ComposerDef.make({
           : current.trim().length === 0
             ? inserted
             : thread === undefined
-              ? `${current.replace(/\s+$/, "")}\n\n${inserted}`
-              : `${current.replace(/\s+$/, "")} ${inserted}`;
+              ? `${current.trimEnd()}\n\n${inserted}`
+              : `${current.trimEnd()} ${inserted}`;
       const step = writeDraft($, next, next.length)
         .evolve({
           panel: "none",
