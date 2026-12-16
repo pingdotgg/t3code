@@ -406,12 +406,25 @@ function quietRows<Row>(
 const shellKey = (thread: EnvironmentThreadShell) =>
   threadKey({ environmentId: thread.environmentId, threadId: thread.id });
 
+const sameQuietThreadShellAndOpens = (
+  previous: EnvironmentThreadShell,
+  next: EnvironmentThreadShell,
+) => sameData(previous.source.opens, next.source.opens) && sameQuietThreadShell(previous, next);
+
 /**
  * A quiet list of its own over `source`. It starts from live rows each time a reader mounts it,
  * so a picker that opens mid-run sorts by current timestamps rather than ones the shared list held.
+ * `followOpens` is for a list that ranks by recorded opens, so a pick on another client moves it.
  */
-export function quietThreadShellList(source: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>) {
-  return quietRows(source, shellKey, sameQuietThreadShell);
+export function quietThreadShellList(
+  source: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>,
+  options?: { readonly followOpens?: boolean },
+) {
+  return quietRows(
+    source,
+    shellKey,
+    options?.followOpens === true ? sameQuietThreadShellAndOpens : sameQuietThreadShell,
+  );
 }
 
 /** The server's side of `sameQuietThreadShell`. `running`: the run of `after` is active. */
