@@ -278,7 +278,8 @@ export class PullRequestService extends Context.Service<
       mode?: "conversation" | ProviderRemarkCursor,
     ) => Effect.Effect<ProviderChangeRequestActivity, PullRequestError>;
     /** Emits when the host reports a change; empty where the host has no event feed. */
-    readonly changes: (input: PullRequestRef) => Stream.Stream<void>;
+    /** Resolves the project when run, so a caller's shared project reads cover it. */
+    readonly changes: (input: PullRequestRef) => Effect.Effect<Stream.Stream<void>>;
     /** Whether the project's checkout is on a forge T3 reads change requests from. */
     readonly servesProject: (projectId: ProjectId) => Effect.Effect<boolean>;
     /** The project as `servesProject` sees it: identity resolved, its forge refined. */
@@ -1062,7 +1063,12 @@ const make = Effect.gen(function* () {
       const key = JSON.stringify([filter.projectId, filter.projectIds, filter.host]);
       const existing = shared.reads.get(key);
       if (existing !== undefined) return existing;
-      return Effect.cached(readWorkspaceProjects(filter)).pipe(
+      return Effect.cached(
+        readWorkspaceProjects(filter).pipe(
+          // Drop a failed read before any waiter sees it, so the next lookup reads again.
+          Effect.tapCause(() => Effect.sync(() => shared.reads.delete(key))),
+        ),
+      ).pipe(
         Effect.tap((read) => Effect.sync(() => shared.reads.set(key, read))),
         Effect.flatten,
       );
@@ -1174,9 +1180,10 @@ const make = Effect.gen(function* () {
       (project) =>
         project.repositoryIdentity != null
           ? Effect.succeed(project)
-          : repositoryIdentities
-              .resolve(project.workspaceRoot)
-              .pipe(Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity }))),
+          : repositoryIdentities.resolve(project.workspaceRoot).pipe(
+              Effect.orElseSucceed(() => null),
+              Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity })),
+            ),
       { concurrency: REPOSITORY_CONCURRENCY },
     );
     // A multi-repository project's folder is usually not a repository itself: each tracked
@@ -1187,15 +1194,14 @@ const make = Effect.gen(function* () {
         Effect.forEach(
           project.trackedFolders ?? [],
           (folder) =>
-            repositoryIdentities
-              .resolve(folder.path)
-              .pipe(
-                Effect.map((repositoryIdentity) =>
-                  repositoryIdentity === null
-                    ? []
-                    : [{ ...project, workspaceRoot: folder.path, repositoryIdentity }],
-                ),
+            repositoryIdentities.resolve(folder.path).pipe(
+              Effect.orElseSucceed(() => null),
+              Effect.map((repositoryIdentity) =>
+                repositoryIdentity === null
+                  ? []
+                  : [{ ...project, workspaceRoot: folder.path, repositoryIdentity }],
               ),
+            ),
           { concurrency: REPOSITORY_CONCURRENCY },
         ).pipe(Effect.map((folders) => [project, ...folders.flat()])),
       { concurrency: REPOSITORY_CONCURRENCY },
@@ -1495,20 +1501,18 @@ const make = Effect.gen(function* () {
     );
 
   const changes: PullRequestService["Service"]["changes"] = (input) =>
-    Stream.unwrap(
-      requireProject(input).pipe(
-        Effect.map((project) =>
-          project.api.changeRequestEvents === undefined
-            ? Stream.empty
-            : project.api.changeRequestEvents({
-                cwd: project.project.workspaceRoot,
-                repository: project.repository,
-                host: project.host,
-                number: input.number,
-              }),
-        ),
-        Effect.orElseSucceed(() => Stream.empty),
+    requireProject(input).pipe(
+      Effect.map((project) =>
+        project.api.changeRequestEvents === undefined
+          ? Stream.empty
+          : project.api.changeRequestEvents({
+              cwd: project.project.workspaceRoot,
+              repository: project.repository,
+              host: project.host,
+              number: input.number,
+            }),
       ),
+      Effect.orElseSucceed(() => Stream.empty),
     );
 
   // Access can change after page load; recheck every write.

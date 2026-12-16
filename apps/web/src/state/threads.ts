@@ -1,4 +1,5 @@
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import {
   type EnvironmentCatalogState,
@@ -37,9 +38,18 @@ export const olderSettledThreads = createOlderSettledThreadAtoms(
 export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
-  environmentShell.statusAtom,
   environmentShell.commandHistoryAtom,
 );
+/** Scoped keys of threads, across environments, with a change kept on the device until sync. */
+export const pendingSyncThreadKeysAtom = Atom.make((get): ReadonlySet<string> => {
+  const keys = new Set<string>();
+  for (const environmentId of enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))) {
+    for (const threadId of get(threadEnvironment.pendingSyncAtom(environmentId))) {
+      keys.add(scopedThreadKey(scopeThreadRef(environmentId, threadId)));
+    }
+  }
+  return keys;
+}).pipe(Atom.withLabel("web-pending-sync-thread-keys"));
 const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 export const environmentThreadStateAtom = environmentThreads.stateAtom;
 export const evictEnvironmentThreadCache = environmentThreads.evictThread;

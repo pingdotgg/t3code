@@ -32,6 +32,7 @@ import {
 
 import {
   useComposerDraftStore,
+  type ComposerThreadTarget,
   type DraftId,
   type DraftSandboxTarget,
 } from "../composerDraftStore";
@@ -112,6 +113,7 @@ interface BranchToolbarBranchSelectorProps {
   onSandboxBranchChange?: ((branch: string) => void) | undefined;
   onCheckoutPullRequestRequest?: (reference: string) => void;
   onComposerFocusRequest?: () => void;
+  composerTarget?: ComposerThreadTarget | undefined;
 }
 
 const WORKTREE_CHANGE_BLOCKED_MESSAGE = msg("Stop the current turn to switch worktrees.");
@@ -145,6 +147,7 @@ export function BranchToolbarBranchSelector({
   onSandboxBranchChange,
   onCheckoutPullRequestRequest,
   onComposerFocusRequest,
+  composerTarget,
 }: BranchToolbarBranchSelectorProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -1068,6 +1071,7 @@ export function BranchToolbarBranchSelector({
             branchPr={branchPr}
             branchSourceControlProvider={branchStatusQuery.data?.sourceControlProvider}
             onActed={() => branchStatusQuery.refresh()}
+            composerTarget={composerTarget}
           />
         ) : null}
         {displayMode === "panel" ? <ThreadDetailsThreadIssueRows threadRef={threadRef} /> : null}

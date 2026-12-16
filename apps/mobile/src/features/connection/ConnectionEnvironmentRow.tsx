@@ -81,10 +81,7 @@ export function ConnectionEnvironmentRow(props: {
     environmentPresentations.presentationAtom(props.environment.environmentId),
   );
   const canRetry = presentation !== null && hasSavedBearerRoute(presentation.entry);
-  const { diagnosis, state: connectionState } = useConnectionDiagnosis(
-    props.environment.environmentId,
-    presentation,
-  );
+  const { diagnosis } = useConnectionDiagnosis(props.environment.environmentId, presentation);
   const environmentLabel = useEnvironmentDisplayLabel(
     props.environment.environmentId,
     props.environment.environmentLabel,
@@ -161,9 +158,9 @@ export function ConnectionEnvironmentRow(props: {
           {diagnosis ? (
             <>
               <Text className="text-xs text-danger-foreground">{diagnosis.headline}</Text>
-              {connectionState.attempt > 0 ? (
+              {diagnosis.retryAttempt !== null ? (
                 <Text className="text-xs text-foreground-muted">
-                  {gt`Retrying · attempt ${{ attempt: connectionState.attempt }}`}
+                  {gt`Retrying · attempt ${{ attempt: diagnosis.retryAttempt }}`}
                 </Text>
               ) : null}
             </>

@@ -85,14 +85,14 @@ export const RelayHyperdrive = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;
   const { runtimeRole } = yield* PlanetscaleDatabase;
   return yield* Cloudflare.Hyperdrive.Connection("RelayHyperdrive", {
-    // Hyperdrive pools connections itself, so a PgBouncer in front of Postgres only adds work.
-    // Hyperdrive opens every connection the limit allows, and Postgres burns more CPU per query
-    // as backends grow: 150 cost ~10 points of CPU, while about 54 were busy at peak.
-    // A fork's small database has fewer connection slots than this limit; its PgBouncer shares them.
+    // Hyperdrive opens every connection the limit allows; Postgres burns more CPU per query as
+    // backends grow (150 cost ~10 points on PS-320; at 80 the busiest regional pool queued on
+    // PS-640). It pools itself, so PgBouncer only adds work, except on a fork's small database,
+    // which has fewer connection slots than this limit.
     origin: relayDatabase.pooled ? runtimeRole.pooledOrigin : runtimeRole.origin,
     caching: {
       disabled: true,
     },
-    originConnectionLimit: relayDatabaseMode(stage) === "shared-database" ? 80 : 40,
+    originConnectionLimit: relayDatabaseMode(stage) === "shared-database" ? 120 : 40,
   });
 });

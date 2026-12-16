@@ -236,6 +236,34 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks("see main.c:12: for details")).toEqual([]);
   });
 
+  it.each([
+    ["In file included from main.c:1:", "main.c:1", 22],
+    ["In file included from b.h:1,", "b.h:1", 22],
+    ["                 from main.c:1:", "main.c:1", 22],
+  ])("opens the including file of the gcc or clang line %j at its line", (line, text, start) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it("leaves a bare name after a from that is not an include chain unlinked", () => {
+    expect(extractTerminalLinks("copied from notes.md:3,")).toEqual([]);
+  });
+
+  it("leaves an include chain location unlinked on a row the viewport cuts off", () => {
+    expect(extractTerminalLinks("In file included from notes.md:3,", undefined, true)).toEqual([]);
+  });
+
+  it("opens the source of a gdb frame at its line", () => {
+    expect(extractTerminalLinks("#1  0x0000555555555154 in main () at m.c:6")).toEqual([
+      { kind: "path", text: "m.c:6", start: 37, end: 42 },
+    ]);
+  });
+
+  it("leaves a bare name after an at that is not a gdb frame unlinked", () => {
+    expect(extractTerminalLinks("failed at notes.md:3")).toEqual([]);
+  });
+
   it("opens the script of a GNU sed error at its line", () => {
     expect(extractTerminalLinks("sed: file fix.sed line 2: unterminated `s' command")).toEqual([
       { kind: "path", text: "fix.sed:2", start: 10, end: 17 },
@@ -254,6 +282,16 @@ describe("extractTerminalLinks", () => {
 
   it("links nothing in an awk error about an inline program", () => {
     expect(extractTerminalLinks('gawk: cmd. line:1: BEGIN { print "x }')).toEqual([]);
+  });
+
+  it("opens the script of a psql error at its line", () => {
+    expect(extractTerminalLinks('psql:bad.sql:2: ERROR:  syntax error at or near "selec"')).toEqual(
+      [{ kind: "path", text: "bad.sql:2", start: 5, end: 14 }],
+    );
+  });
+
+  it("leaves a psql location unlinked on a row the viewport cuts off", () => {
+    expect(extractTerminalLinks("psql:bad.sql:2: ERROR:", undefined, true)).toEqual([]);
   });
 
   it.each([
@@ -296,11 +334,43 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["Main.hx:3: characters 5-8 : Unknown identifier : foo", "Main.hx:3"],
+    ["Main.hx:5: hello", "Main.hx:5"],
+  ])("opens the Haxe file in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
+    ["deploy.sh:2: command not found: foo_missing_cmd", "deploy.sh:2"],
+    ["build.zsh:2: parse error near `\\n'", "build.zsh:2"],
+    ["setup.bash:2: command not found: foo_missing_cmd", "setup.bash:2"],
+  ])("opens the zsh script in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
     ["scanner.l:2: unrecognized rule", "scanner.l:2"],
     ["lexer.ll:3: undefined definition {nodef}", "lexer.ll:3"],
   ])("opens the flex scanner in %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
+    ["configure.ac:12: error: possibly undefined macro: AC_FOO", "configure.ac:12"],
+    ["Makefile.am:3: error: 'foo_SOURCES' is used but 'foo' is undefined", "Makefile.am:3"],
+    ["m4:macros.m4:5: Warning: too many arguments to builtin `len'", "macros.m4:5"],
+    ["hello.cob:5: error: syntax error, unexpected Identifier", "hello.cob:5"],
+    ["PAYROLL.CBL:12: warning: line not terminated by a newline", "PAYROLL.CBL:12"],
+  ])("opens the Autotools or COBOL file in %j at its line", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
     ]);
   });
 
@@ -524,6 +594,15 @@ describe("extractTerminalLinks", () => {
     },
   );
 
+  it.each(["app/(home,search)/[user].tsx:3:5", "(home,search)/[user].tsx:3:5"])(
+    "keeps the Expo Router shared route %s whole in a tsc error",
+    (text) => {
+      expect(
+        extractTerminalLinks(`${text}: error TS2322: Type 'number' is not assignable`),
+      ).toEqual([{ kind: "path", text, start: 0, end: text.length }]);
+    },
+  );
+
   it.each([["./src/a.js:1:function inner() {", "./src/a.js:1:function", "./src/a.js:1"]])(
     "keeps %s whole and offers its location as the fallback",
     (line, text, fallback) => {
@@ -626,6 +705,12 @@ describe("extractTerminalLinks", () => {
       "src/Program.fs:10:5",
     ],
     ["src/Module.vb(10,5)", ": error BC30451: 'x' is not declared.", "src/Module.vb:10:5"],
+    [
+      "Program.cs(12,5)",
+      ": warning CA1822: Member 'Run' does not access instance data",
+      "Program.cs:12:5",
+    ],
+    ["src/Foo.cs(3,1)", ": warning IDE0005: Using directive is unnecessary.", "src/Foo.cs:3:1"],
     ["main.d(12,5)", ": Error: undefined identifier `x`", "main.d:12:5"],
     ["source/app.d(3)", ": Deprecation: use `y` instead", "source/app.d:3"],
     ["main.pas(12,5)", ' Error: Identifier not found "x"', "main.pas:12:5"],

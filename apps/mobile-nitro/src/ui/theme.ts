@@ -368,25 +368,6 @@ function androidDockedNavColors(colors: MobileThemeVariables) {
   };
 }
 
-/** The wide-window side rail, on the header surface. */
-function androidRailColors(colors: MobileThemeVariables) {
-  const containerColor = flattenThemeColor(colors["--color-header"], colors["--color-screen"]);
-  const indicatorColor = themeColorWithContrast(
-    flattenThemeColor(colors["--color-secondary"], containerColor),
-    containerColor,
-    1.5,
-  );
-  return {
-    containerColor,
-    indicatorColor,
-    selectedColor: themeColorWithContrast(
-      flattenThemeColor(colors["--color-secondary-foreground"], indicatorColor),
-      [indicatorColor, containerColor],
-    ),
-    unselectedColor: flattenThemeColor(colors["--color-header-foreground"], containerColor),
-  };
-}
-
 /** Native popup menus: a grouped card over the page, with the selected row in the accent color. */
 function androidMenuColors(v: MobileThemeVariables) {
   const screen = v["--color-screen"];
@@ -420,7 +401,6 @@ export function buildAndroidChromeConfigJson(input: {
   const subtleBg = flattenThemeColor(v["--color-subtle"], headerBg);
   const borderColor = flattenThemeColor(v["--color-border"], headerBg);
   const docked = androidDockedNavColors(v);
-  const rail = androidRailColors(v);
   return JSON.stringify({
     dark: theme.appearance === "dark",
     headerBg,
@@ -433,10 +413,6 @@ export function buildAndroidChromeConfigJson(input: {
     dockedIndicator: docked.indicatorColor,
     dockedSelected: docked.selectedColor,
     dockedUnselected: docked.unselectedColor,
-    railContainer: rail.containerColor,
-    railIndicator: rail.indicatorColor,
-    railSelected: rail.selectedColor,
-    railUnselected: rail.unselectedColor,
     actionBg: v["--color-primary"],
     actionFg: v["--color-primary-foreground"],
     inputText: flattenThemeColor(v["--color-foreground"], screen),

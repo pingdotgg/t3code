@@ -126,7 +126,7 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
-import { threadErrorText } from "@t3tools/client-runtime/state/threads";
+import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
@@ -528,7 +528,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   const selectedThreadDetailState = useSelectedThreadDetailState();
   const detailError = selectedThreadDetailState.error;
   const [errorBeforeConnected, setErrorBeforeConnected] = useState(() =>
-    routeConnectionState === "connected" ? Option.none<string>() : detailError,
+    routeConnectionState === "connected" ? Option.none<ThreadSyncError>() : detailError,
   );
   if (routeConnectionState !== "connected" && errorBeforeConnected !== detailError) {
     setErrorBeforeConnected(detailError);
@@ -1484,7 +1484,10 @@ function ThreadRouteContent(
       : projectThreadContentPresentation(
           {
             hasDetail: selectedThreadDetail !== null,
-            detailError: Option.getOrNull(selectedThreadDetailState.error),
+            detailError: Option.match(selectedThreadDetailState.error, {
+              onNone: () => null,
+              onSome: (error) => threadErrorText(error, m),
+            }),
             detailDeleted: selectedThreadDetailState.status === "deleted",
             connectionState: routeConnectionState,
             resolve: m,
