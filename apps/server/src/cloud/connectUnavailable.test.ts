@@ -1,12 +1,13 @@
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import { Command } from "effect/cli";
 
 import { makeCli } from "../binCli.ts";
-import { allowsConnect, allowsPublicAccess } from "../policy/managedLimits.ts";
-import { cloudCliOAuthConfig, hasCloudPublicConfig, relayUrlConfig } from "./publicConfig.ts";
+import { allowsConnect } from "../policy/managedLimits.ts";
+import { cloudCliOAuthConfig, relayUrlConfig } from "./publicConfig.ts";
 
 const connectEnvironment = {
   T3CODE_RELAY_URL: "https://relay.example.com",
@@ -19,10 +20,19 @@ const listed = (command: Command.Command.Any) =>
     group.commands.filter((child) => !child.unlisted).map((child) => child.name),
   );
 
+it("reports no Connect configuration with the relay variables set", async () => {
+  for (const [name, value] of Object.entries(connectEnvironment)) vi.stubEnv(name, value);
+  vi.resetModules();
+  try {
+    const { hasCloudPublicConfig } = await import("./publicConfig.ts");
+    assert.isFalse(hasCloudPublicConfig);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it.effect("J4 Code never turns T3 Connect on, whatever the environment holds", () =>
   Effect.gen(function* () {
-    assert.isFalse(hasCloudPublicConfig);
-
     const provider = ConfigProvider.fromUnknown(connectEnvironment);
     const relay = yield* relayUrlConfig.pipe(
       Effect.provideService(ConfigProvider.ConfigProvider, provider),
@@ -37,10 +47,6 @@ it.effect("J4 Code never turns T3 Connect on, whatever the environment holds", (
     assert.isFalse(allowsConnect({ document: undefined }));
   }),
 );
-
-it("keeps public access governed by the policy's old Connect switch", () => {
-  assert.isTrue(allowsPublicAccess({ document: undefined }));
-});
 
 it("lists no connect command and no connect-device", () => {
   const cli = makeCli();

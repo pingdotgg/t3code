@@ -671,8 +671,10 @@ const layerScheduledTaskWebhookOriginChanges = Layer.effect(
   ScheduledTaskWebhookOriginChanges,
   Effect.gen(function* () {
     const publicAccess = yield* PublicAccess.PublicAccess;
-    // The first emission is the current value; a subscriber lists on its own.
+    // Only the URL shapes webhook URLs. The first value is the current one; a subscriber lists on its own.
     return publicAccess.changes.pipe(
+      Stream.map((status) => status.effectiveUrl),
+      Stream.changes,
       Stream.drop(1),
       Stream.map(() => undefined),
     );
@@ -967,6 +969,7 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(layerExternalLauncher),
   Layer.provideMerge(RemoteOpenTargets.layer),
   Layer.provideMerge(DirectEndpoints.layer.pipe(Layer.provide(layerServerEnvironment))),
+  Layer.provideMerge(PublicAccess.layerFeed),
   Layer.provideMerge(layerPublicAccess),
   Layer.provideMerge(ServerLifecycleEvents.layer),
   // GitVcsDriver.layer is memoized and some of its build sites live outside this file, so the
@@ -1199,7 +1202,10 @@ const layerMakeServer = Layer.unwrap(
             const server = yield* HttpServer.HttpServer;
             const address = server.address;
             if (typeof address === "string" || !("port" in address)) return;
-            yield* publicAccess.supervise(address.port);
+            yield* publicAccess.supervise({
+              host: loopbackUrlHostForAddress(address),
+              port: address.port,
+            });
           }),
         );
       }),

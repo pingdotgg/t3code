@@ -1916,28 +1916,48 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
       }).pipe(Effect.provide(layerServerSettings(policy))),
     );
 
-    it.effect("refuses a public URL write when the policy forbids public access", () =>
+    const refusingLimits: ReadonlyArray<NonNullable<ManagedPolicyDocument["limits"]>> = [
+      { connect: false },
+      { clients: ["desktop"] },
+    ];
+    it.effect.each(refusingLimits)(
+      "refuses a public URL write when the policy forbids public access: %j",
+      (limits) =>
+        Effect.gen(function* () {
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+
+          const rejected = yield* service
+            .updateSettings({ publicAccess: { url: "https://t3.example.com" } })
+            .pipe(Effect.flip);
+          assert.equal(rejected.operation, "write-managed-setting");
+          assert.equal(rejected.managedSetting, "publicAccess");
+          assert.isUndefined((yield* service.getSettings).publicAccess);
+
+          yield* service.updateSettings({ defaultAutoPull: true });
+          yield* service.updateSettings({ publicAccess: null });
+        }).pipe(
+          Effect.provide(
+            layerServerSettings({ schemaVersion: 1, organization: "Example Corp", limits }),
+          ),
+        ),
+    );
+
+    it.effect("stores a public URL as its origin and refuses an invalid one", () =>
       Effect.gen(function* () {
         const service = yield* ServerSettingsModule.ServerSettingsService;
 
+        yield* service.updateSettings({ publicAccess: { url: "https://t3.example.com/" } });
+        assert.deepEqual((yield* service.getSettings).publicAccess, {
+          url: "https://t3.example.com",
+        });
         const rejected = yield* service
-          .updateSettings({ publicAccess: { url: "https://t3.example.com" } })
+          .updateSettings({ publicAccess: { tunnel: { provider: "tailscale-funnel", port: 443 } } })
           .pipe(Effect.flip);
-        assert.equal(rejected.operation, "write-managed-setting");
-        assert.equal(rejected.managedSetting, "publicAccess");
-        assert.isUndefined((yield* service.getSettings).publicAccess);
-
-        yield* service.updateSettings({ defaultAutoPull: true });
-        yield* service.updateSettings({ publicAccess: null });
-      }).pipe(
-        Effect.provide(
-          layerServerSettings({
-            schemaVersion: 1,
-            organization: "Example Corp",
-            limits: { connect: false },
-          }),
-        ),
-      ),
+        assert.equal(rejected.operation, "normalize");
+        assert.deepEqual((yield* service.getSettings).publicAccess, {
+          url: "https://t3.example.com",
+        });
+      }).pipe(Effect.provide(layerServerSettings())),
     );
 
     it.effect("lays locks over the user's own and per-project values without persisting them", () =>

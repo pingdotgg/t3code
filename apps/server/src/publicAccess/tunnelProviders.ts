@@ -3,10 +3,54 @@
  * public URL out of its output. Each provider notes the CLI version it was checked against; a
  * parser that finds nothing leaves the helper in `failed`, never hanging.
  */
-import type { PublicAccessTunnelProvider, PublicAccessTunnelSettings } from "@t3tools/contracts";
+import type {
+  PublicAccessSettings,
+  PublicAccessTunnelProvider,
+  PublicAccessTunnelSettings,
+} from "@t3tools/contracts";
+import { normalizePublicUrl } from "@t3tools/shared/publicUrl";
 
 const DEFAULT_FUNNEL_PORT = 8443;
-export const FUNNEL_PORTS: ReadonlyArray<number> = [443, 8443, 10000];
+// Not 443: Tailscale Serve may hold it, and `tailscale funnel --https=443 off` drops every handler there.
+export const FUNNEL_PORTS: ReadonlyArray<number> = [8443, 10000];
+
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
+// zrok 2 names a reserved share `<namespace>:<name>`.
+const ZROK_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*(?::[A-Za-z0-9][A-Za-z0-9._-]*)?$/u;
+
+/** What the setting says is wrong with it, or null. Shared by the CLI, the service and settings writes. */
+export function validatePublicAccess(value: PublicAccessSettings): string | null {
+  if (value.url !== undefined) {
+    const parsed = normalizePublicUrl(value.url);
+    if (!parsed.ok) return parsed.reason;
+  }
+  const tunnel = value.tunnel;
+  if (tunnel?.name !== undefined) {
+    if (tunnel.provider === "zrok" ? !ZROK_NAME.test(tunnel.name) : !NAME.test(tunnel.name)) {
+      return tunnel.provider === "zrok"
+        ? "The name may only hold letters, digits, dots, dashes and underscores, with one colon after a zrok 2 namespace."
+        : "The name may only hold letters, digits, dots, dashes and underscores.";
+    }
+  }
+  if (tunnel?.provider === "tailscale-funnel" && tunnel.port !== undefined) {
+    if (!FUNNEL_PORTS.includes(tunnel.port)) {
+      return `Tailscale Funnel runs on port ${FUNNEL_PORTS.join(" or ")} here.`;
+    }
+  }
+  return null;
+}
+
+/** The setting as stored: validated, with the URL reduced to its origin. */
+export function normalizePublicAccess(
+  value: PublicAccessSettings,
+):
+  | { readonly ok: true; readonly value: PublicAccessSettings }
+  | { readonly ok: false; readonly reason: string } {
+  const problem = validatePublicAccess(value);
+  if (problem !== null) return { ok: false, reason: problem };
+  const parsed = value.url === undefined ? undefined : normalizePublicUrl(value.url);
+  return { ok: true, value: parsed?.ok === true ? { ...value, url: parsed.url } : value };
+}
 
 // Checked by hand: cloudflared 2026.12.0 prints the trycloudflare.com URL in a banner.
 // zrok 2 (`zrok2` 2.x) was checked by hand against its --help: it has no `share reserved`, a
@@ -20,7 +64,13 @@ export interface TunnelCommand {
   }>;
 }
 
-const loopbackTarget = (port: number) => `http://127.0.0.1:${port}`;
+/** Where the server listens, as a URL host (`127.0.0.1`, `[::1]`) and port. */
+export interface LocalTarget {
+  readonly host: string;
+  readonly port: number;
+}
+
+const loopbackTarget = ({ host, port }: LocalTarget) => `http://${host}:${port}`;
 
 /** Providers that run for as long as the tunnel does. Funnel is configured once and detaches. */
 export type ForegroundTunnel = Omit<PublicAccessTunnelSettings, "provider"> & {
@@ -29,7 +79,7 @@ export type ForegroundTunnel = Omit<PublicAccessTunnelSettings, "provider"> & {
 
 export function foregroundTunnelCommand(
   tunnel: ForegroundTunnel,
-  localPort: number,
+  local: LocalTarget,
 ): TunnelCommand {
   switch (tunnel.provider) {
     case "cloudflared":
@@ -37,7 +87,7 @@ export function foregroundTunnelCommand(
         candidates: [
           {
             executable: "cloudflared",
-            args: ["tunnel", "--no-autoupdate", "--url", loopbackTarget(localPort)],
+            args: ["tunnel", "--no-autoupdate", "--url", loopbackTarget(local)],
           },
         ],
       };
@@ -48,7 +98,7 @@ export function foregroundTunnelCommand(
             executable: "ngrok",
             args: [
               "http",
-              String(localPort),
+              loopbackTarget(local),
               "--log",
               "stdout",
               "--log-format",
@@ -59,7 +109,7 @@ export function foregroundTunnelCommand(
         ],
       };
     case "zrok": {
-      const target = loopbackTarget(localPort);
+      const target = loopbackTarget(local);
       const name = tunnel.name;
       return {
         candidates: [
@@ -92,12 +142,16 @@ export function funnelPort(tunnel: PublicAccessTunnelSettings): number {
   return tunnel.port ?? DEFAULT_FUNNEL_PORT;
 }
 
-export const funnelOnArgs = (tunnel: PublicAccessTunnelSettings, localPort: number) => [
+export const funnelOnArgs = (tunnel: PublicAccessTunnelSettings, local: LocalTarget) => [
   "funnel",
   "--bg",
   `--https=${funnelPort(tunnel)}`,
-  loopbackTarget(localPort),
+  loopbackTarget(local),
 ];
+
+/** `tailscale funnel` asks for approval in the admin console when Funnel is not enabled yet. */
+export const funnelNeedsApproval = (output: string) =>
+  /https:\/\/login\.tailscale\.com\//u.test(output);
 
 /** Turns off only the Funnel route on its own port, so Tailscale Serve on 443 stays. */
 export const funnelOffArgs = (port: number) => ["funnel", `--https=${port}`, "off"];
@@ -129,7 +183,8 @@ export function parseTunnelUrl(
 ): string | null {
   switch (provider) {
     case "cloudflared": {
-      const match = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/u.exec(line);
+      // `api.trycloudflare.com` is the endpoint that hands out quick tunnels, quoted in its errors.
+      const match = /https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/u.exec(line);
       return match === null ? null : match[0];
     }
     case "ngrok": {
@@ -177,7 +232,12 @@ export function funnelUrlFor(magicDnsName: string, port: number): string {
   return port === 443 ? `https://${magicDnsName}` : `https://${magicDnsName}:${port}`;
 }
 
-/** Names the failure for the UI without quoting CLI output, which can carry tokens. */
-export function describeTunnelExit(provider: PublicAccessTunnelProvider, code: number): string {
-  return `${provider} stopped (exit code ${code}). Check that you are signed in to it, then try again.`;
+/**
+ * Names the failure without quoting CLI output, which can carry tokens. Clients show it after the
+ * provider's name, so it does not repeat it.
+ */
+export function describeTunnelExit(tunnel: PublicAccessTunnelSettings, code: number): string {
+  return tunnel.provider === "cloudflared"
+    ? `Stopped (exit code ${code}). Check this machine's internet connection, then try again.`
+    : `Stopped (exit code ${code}). Check that you are signed in to the tunnel's CLI, then try again.`;
 }

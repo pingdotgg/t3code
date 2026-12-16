@@ -9,7 +9,10 @@ import {
   parseTunnelUrl,
   readZrokUrl,
   tunnelUrlIsStable,
+  validatePublicAccess,
 } from "./tunnelProviders.ts";
+
+const local = { host: "127.0.0.1", port: 3773 };
 
 describe("tunnel output parsers", () => {
   it("reads the cloudflared quick tunnel banner", () => {
@@ -21,6 +24,12 @@ describe("tunnel output parsers", () => {
     expect(parseTunnelUrl("cloudflared", banner[1]!)).toBe(
       "https://senators-declared-hartford-few.trycloudflare.com",
     );
+    expect(
+      parseTunnelUrl(
+        "cloudflared",
+        '2026-12-16T11:46:55Z ERR failed to request quick Tunnel: Post "https://api.trycloudflare.com/tunnel": dial tcp: lookup api.trycloudflare.com: no such host',
+      ),
+    ).toBeNull();
   });
 
   it("reads the ngrok started-tunnel log line only", () => {
@@ -41,6 +50,14 @@ describe("tunnel output parsers", () => {
     expect(readZrokUrl(state, " https://abc123xyz.share.zrok.io")).toBe(
       "https://abc123xyz.share.zrok.io",
     );
+    // zrok 1 `share reserved` prints the reserved name's endpoint the same way.
+    const reserved = { armed: false };
+    expect(
+      readZrokUrl(
+        reserved,
+        "[   0.412]    INFO main.(*shareReservedCommand).run: access your zrok share at the following endpoints:\n https://hooks.share.zrok.io",
+      ),
+    ).toBe("https://hooks.share.zrok.io");
     const json = { armed: false };
     expect(
       readZrokUrl(
@@ -67,15 +84,12 @@ https://my-mac.tail1234.ts.net:8443/
 });
 
 describe("tunnel commands", () => {
-  it("points every provider at loopback", () => {
-    expect(foregroundTunnelCommand({ provider: "cloudflared" }, 3773).candidates[0]?.args).toEqual([
-      "tunnel",
-      "--no-autoupdate",
-      "--url",
-      "http://127.0.0.1:3773",
-    ]);
+  it("points every provider at the server's loopback address", () => {
+    expect(foregroundTunnelCommand({ provider: "cloudflared" }, local).candidates[0]?.args).toEqual(
+      ["tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:3773"],
+    );
     const zrok = (name?: string) =>
-      foregroundTunnelCommand({ provider: "zrok", ...(name === undefined ? {} : { name }) }, 3773)
+      foregroundTunnelCommand({ provider: "zrok", ...(name === undefined ? {} : { name }) }, local)
         .candidates;
     expect(zrok()).toEqual([
       { executable: "zrok", args: ["share", "public", "http://127.0.0.1:3773", "--headless"] },
@@ -97,11 +111,13 @@ describe("tunnel commands", () => {
       },
     ]);
     expect(
-      foregroundTunnelCommand({ provider: "ngrok", name: "me.ngrok-free.app" }, 3773).candidates[0]
-        ?.args,
+      foregroundTunnelCommand(
+        { provider: "ngrok", name: "me.ngrok-free.app" },
+        { host: "[::1]", port: 3773 },
+      ).candidates[0]?.args,
     ).toEqual([
       "http",
-      "3773",
+      "http://[::1]:3773",
       "--log",
       "stdout",
       "--log-format",
@@ -112,7 +128,7 @@ describe("tunnel commands", () => {
   });
 
   it("turns Funnel on at 8443 and off on that port only", () => {
-    expect(funnelOnArgs({ provider: "tailscale-funnel" }, 3773)).toEqual([
+    expect(funnelOnArgs({ provider: "tailscale-funnel" }, local)).toEqual([
       "funnel",
       "--bg",
       "--https=8443",
@@ -126,5 +142,20 @@ describe("tunnel commands", () => {
     expect(tunnelUrlIsStable({ provider: "zrok" })).toBe(false);
     expect(tunnelUrlIsStable({ provider: "zrok", name: "hooks" })).toBe(true);
     expect(tunnelUrlIsStable({ provider: "tailscale-funnel" })).toBe(true);
+  });
+});
+
+describe("validatePublicAccess", () => {
+  it.each([
+    [{ tunnel: { provider: "zrok", name: "hooks" } }, true],
+    [{ tunnel: { provider: "zrok", name: "public:hooks" } }, true],
+    [{ tunnel: { provider: "zrok", name: "a:b:c" } }, false],
+    [{ tunnel: { provider: "ngrok", name: "ns:me.ngrok.app" } }, false],
+    [{ tunnel: { provider: "ngrok", name: "me ngrok" } }, false],
+    [{ tunnel: { provider: "tailscale-funnel", port: 10000 } }, true],
+    [{ tunnel: { provider: "tailscale-funnel", port: 443 } }, false],
+    [{ url: "https://hooks.example.com/path" }, false],
+  ] as const)("%j is valid: %s", (value, valid) => {
+    expect(validatePublicAccess(value) === null).toBe(valid);
   });
 });

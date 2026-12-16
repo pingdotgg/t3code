@@ -18,7 +18,7 @@ export const PublicAccessTunnelSettings = Schema.Struct({
   provider: PublicAccessTunnelProvider,
   /** Reserved zrok share, ngrok static domain, or nothing for an ephemeral URL. Ignored by Funnel and cloudflared. */
   name: Schema.optionalKey(TrimmedNonEmptyString),
-  /** Funnel's public HTTPS port: 443, 8443 or 10000. Ignored by the other providers. */
+  /** Funnel's public HTTPS port: 8443 or 10000. Ignored by the other providers. */
   port: Schema.optionalKey(PortSchema),
 });
 export type PublicAccessTunnelSettings = typeof PublicAccessTunnelSettings.Type;

@@ -1966,12 +1966,11 @@ export const layer = Layer.effect(
         Effect.gen(function* () {
           // Subscribe before reading to buffer concurrent changes.
           const subscription = yield* PubSub.subscribe(changesPubSub);
-          return Stream.concat(
-            Stream.fromEffect(list()),
-            Stream.merge(Stream.fromSubscription(subscription), webhookOriginChanges).pipe(
-              Stream.mapEffect(() => list()),
-            ),
-          );
+          // The origin stream starts with the first list, so a URL change during it is not lost.
+          return Stream.merge(
+            Stream.succeed(undefined),
+            Stream.merge(Stream.fromSubscription(subscription), webhookOriginChanges),
+          ).pipe(Stream.mapEffect(() => list()));
         }),
       );
 

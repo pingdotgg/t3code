@@ -1,4 +1,3 @@
-import { publicAccessJson, publicAccessRows, readCliPublicAccess } from "./publicAccess.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -37,6 +36,7 @@ import {
 import { resolveHostCliCommand } from "./invocation.ts";
 import * as CliService from "./service.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
+import { publicAccessJson, publicAccessRows, readCliPublicAccess } from "./publicAccess.ts";
 
 type Route = "connect" | "lan";
 type Routes = Readonly<Record<Route, boolean>>;
@@ -146,6 +146,7 @@ const resolveHints = Effect.fn("cli.up.resolve_hints")(function* (baseDir: Optio
     up: yield* command("up"),
     upNoLan: yield* command("up", ["--no-lan"]),
     connect: yield* command("connect"),
+    publicUrl: yield* command("environment public-url"),
   };
 });
 type Hints = Effect.Success<ReturnType<typeof resolveHints>>;
@@ -284,7 +285,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       cause: "routes",
       userMessage: `No terminal. Choose access with ${
         before.connect === null ? "--lan" : "--connect or --lan"
-      }, or use --yes for the default. See \`t3 up --help\`.`,
+      }, or use --yes to keep the current settings. See \`t3 up --help\`.`,
     });
   }
   if (routes.connect && !current.connect) yield* requireConnectAllowed;
@@ -474,7 +475,7 @@ export const upCommand = Command.make("up", {
   ),
   yes: Flag.Boolean("yes").pipe(
     Flag.withDescription(
-      "Ask nothing. Keep the access settings; a new machine gets LAN access. A restart stops running agent turns.",
+      "Ask nothing. Keep the access settings; a new machine stays local-only (add --lan for LAN access). A restart stops running agent turns.",
     ),
     Flag.withDefault(false),
   ),
@@ -614,7 +615,14 @@ export const statusCommand = Command.make("status", {
       yield* Console.log(
         setup.service.otherBaseDir !== undefined
           ? `This machine\n${formatSetup(setup, hints)}`
-          : `This machine\n${formatSetup(setup, hints)}${publicRows}\n\nChange access: \`${hints.up}\`. Set a public URL: \`t3 environment public-url\`.`,
+          : `This machine\n${formatSetup(setup, hints)}${publicRows}\n\nChange access: \`${hints.up}\`.${
+              Option.exists(
+                publicAccess,
+                (info) => info.effectiveUrl !== null || info.refusedBy !== undefined,
+              )
+                ? ""
+                : ` Set a public URL: \`${hints.publicUrl} <url>\`.`
+            }`,
       );
     }),
   ),

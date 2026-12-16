@@ -1,4 +1,3 @@
-import { readCliPublicAccess, type CliPublicAccess } from "./publicAccess.ts";
 import {
   type AuthEnvironmentScope,
   AuthStandardClientScopes,
@@ -50,6 +49,7 @@ import {
 import { authScopesFlag } from "./authScopes.ts";
 import { baseDirFlag, DurationFromString } from "./config.ts";
 import { hostShellWord, resolveHostCliCommand } from "./invocation.ts";
+import { readCliPublicAccess } from "./publicAccess.ts";
 
 const WELL_KNOWN_ENVIRONMENT_PATH = "/.well-known/t3/environment";
 const PAIR_PROBE_TIMEOUT = Duration.millis(2_500);
@@ -574,7 +574,14 @@ export const pairCommand = Command.make("pair", {
 
       const notes: Array<string> = [];
       let pairingBaseUrl: string;
-      let publicAccess: CliPublicAccess;
+      // An unreadable settings.json leaves pairing on the direct address, as `t3 status` shows it.
+      const publicUrl =
+        flags.tailscale || flags.local
+          ? null
+          : yield* readCliPublicAccess(flags.baseDir).pipe(
+              Effect.map((info) => info.effectiveUrl),
+              Effect.orElseSucceed(() => null),
+            );
       if (flags.tailscale) {
         // Serve stays on after this command exits, so refuse before turning it on.
         const policy = yield* ManagedPolicy.ManagedPolicy.pipe(Effect.provide(ManagedPolicy.layer));
@@ -590,11 +597,8 @@ export const pairCommand = Command.make("pair", {
         });
         pairingBaseUrl = resolved.baseUrl;
         notes.push(...resolved.notes);
-      } else if (
-        !flags.local &&
-        (publicAccess = yield* readCliPublicAccess(flags.baseDir)).effectiveUrl !== null
-      ) {
-        pairingBaseUrl = publicAccess.effectiveUrl ?? "";
+      } else if (publicUrl !== null) {
+        pairingBaseUrl = publicUrl;
         notes.push(
           `This link uses the public URL ${pairingBaseUrl}. Re-run with --local for the direct address.`,
         );
@@ -609,8 +613,12 @@ export const pairCommand = Command.make("pair", {
             "This URL is only reachable from this machine. To reach it from your other devices, run `t3 up`, or re-run with --tailscale.",
           );
         } else if (target.state.privateNetworkOnly) {
+          const { command } = yield* resolveHostCliCommand(
+            "environment public-url",
+            Option.match(flags.baseDir, { onNone: () => [], onSome: (dir) => ["--base-dir", dir] }),
+          );
           notes.push(
-            "This URL works only from this machine's local network. From elsewhere, re-run with --tailscale or set a public URL (`t3 environment public-url`).",
+            `This URL works only from this machine's local network. From elsewhere, re-run with --tailscale or set a public URL (\`${command}\`).`,
           );
         }
         if (target.variant === "dev" && target.state.devUrl === undefined) {

@@ -6,12 +6,14 @@
  * @module PublicAccess
  */
 import {
-  PublicAccessSettings,
+  type PublicAccessSettings,
+  PublicAccessTunnelProvider,
   PublicAccessTunnelSettings,
   type PublicAccessStatus,
   ServerPublicAccess,
 } from "@t3tools/contracts";
 import { normalizePublicUrl } from "@t3tools/shared/publicUrl";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -37,21 +39,25 @@ import * as ServerSettings from "../serverSettings.ts";
 import {
   describeTunnelExit,
   foregroundTunnelCommand,
-  FUNNEL_PORTS,
+  funnelNeedsApproval,
   funnelOffArgs,
   funnelOnArgs,
   funnelPort,
   funnelUrlFor,
+  normalizePublicAccess,
   parseFunnelUrl,
   parseTunnelUrl,
   readZrokUrl,
+  validatePublicAccess,
   type ForegroundTunnel,
+  type LocalTarget,
   type TunnelCommand,
 } from "./tunnelProviders.ts";
 
 /** The file `t3 status` and `t3 pair` read while the server runs. */
 export const PUBLIC_ACCESS_STATE_FILE = "public-access.json";
-const FUNNEL_MARKER_FILE = "public-access-funnel.json";
+/** The Funnel port this host opened; Funnel outlives the server. */
+export const FUNNEL_MARKER_FILE = "public-access-funnel.json";
 const CHILD_MARKER_FILE = "public-access-child.json";
 
 const URL_WAIT = Duration.seconds(45);
@@ -59,7 +65,12 @@ const MAX_CONSECUTIVE_FAILURES = 5;
 const HEALTHY_RUN = Duration.minutes(1);
 const FUNNEL_TIMEOUT = Duration.seconds(30);
 
-const ChildMarker = Schema.Struct({ pid: Schema.Int, provider: Schema.String });
+/** The arguments let a later start tell the CLI it ran from another process that reuses the PID. */
+const ChildMarker = Schema.Struct({
+  pid: Schema.Int,
+  provider: PublicAccessTunnelProvider,
+  args: Schema.Array(Schema.String),
+});
 const encodeChildMarker = Schema.encodeEffect(Schema.fromJsonString(ChildMarker));
 const decodeChildMarker = Schema.decodeEffect(Schema.fromJsonString(ChildMarker));
 const encodeStateJson = Schema.encodeEffect(Schema.fromJsonString(ServerPublicAccess));
@@ -73,26 +84,6 @@ export class PublicAccessError extends Schema.TaggedError<PublicAccessError>()(
   override get message(): string {
     return this.detail;
   }
-}
-
-type PublicAccessSettingsValue = PublicAccessSettings;
-
-/** What the setting says is wrong with it, or null. Shared by the CLI and the service. */
-export function validatePublicAccess(value: PublicAccessSettingsValue): string | null {
-  if (value.url !== undefined) {
-    const parsed = normalizePublicUrl(value.url);
-    if (!parsed.ok) return parsed.reason;
-  }
-  const tunnel = value.tunnel;
-  if (tunnel?.name !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(tunnel.name)) {
-    return "The name may only hold letters, digits, dots, dashes and underscores.";
-  }
-  if (tunnel?.provider === "tailscale-funnel" && tunnel.port !== undefined) {
-    if (!FUNNEL_PORTS.includes(tunnel.port)) {
-      return `Tailscale Funnel only serves ports ${FUNNEL_PORTS.join(", ")}.`;
-    }
-  }
-  return null;
 }
 
 const isMissingCli = (cause: unknown) =>
@@ -114,30 +105,29 @@ export class PublicAccess extends Context.Service<
     readonly changes: Stream.Stream<ServerPublicAccess>;
     /** Writes the setting; `null` clears it. A tunnel starts or stops by itself. */
     readonly set: (
-      value: PublicAccessSettingsValue | null,
+      value: PublicAccessSettings | null,
     ) => Effect.Effect<
       ServerPublicAccess,
       PublicAccessError | ManagedLimits.ManagedPolicyRefusedError
     >;
-    /** Keeps the configured tunnel running against `localPort` until the scope closes. */
-    readonly supervise: (localPort: number) => Effect.Effect<void, never, Scope.Scope>;
+    /**
+     * Keeps the configured tunnel pointed at `local` until the scope closes, then stops it and
+     * turns off the Funnel it opened.
+     */
+    readonly supervise: (local: LocalTarget) => Effect.Effect<void, never, Scope.Scope>;
   }
->()("t3/publicAccess/PublicAccess") {
-  /** For tests of consumers: a fixed URL and nothing running. */
-  static readonly layerTest = (url: string | null = null) =>
-    Layer.succeed(PublicAccess, {
-      resolveUrl: Effect.succeed(Option.fromNullishOr(url)),
-      status: Effect.succeed<ServerPublicAccess>({
-        ...(url === null ? {} : { effectiveUrl: url }),
-        tunnel: { state: "off" },
-      }),
-      changes: Stream.empty,
-      set: Effect.fn("PublicAccess.set")(function* () {
-        return yield* Effect.die("not supported in tests");
-      }),
-      supervise: Effect.fn("PublicAccess.supervise")(function* () {}),
-    });
-}
+>()("t3/publicAccess/PublicAccess") {}
+
+/** What the config stream reads; without a server (in tests) public access is off. */
+export class PublicAccessFeed extends Context.Reference<{
+  readonly status: Effect.Effect<ServerPublicAccess>;
+  readonly changes: Stream.Stream<ServerPublicAccess>;
+}>("t3/publicAccess/PublicAccessFeed", {
+  defaultValue: () => ({
+    status: Effect.succeed<ServerPublicAccess>({ tunnel: { state: "off" } }),
+    changes: Stream.empty,
+  }),
+}) {}
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -160,7 +150,7 @@ const make = Effect.gen(function* () {
   );
 
   const snapshotOf = (
-    setting: PublicAccessSettingsValue | undefined,
+    setting: PublicAccessSettings | undefined,
     tunnel: PublicAccessStatus,
   ): ServerPublicAccess => {
     if (!allowed) {
@@ -215,11 +205,11 @@ const make = Effect.gen(function* () {
   const spawnFirst = Effect.fn("PublicAccess.spawnFirst")(function* (
     candidates: TunnelCommand["candidates"],
   ) {
-    for (const { executable, args } of candidates) {
+    for (const candidate of candidates) {
       const spawned = yield* spawner
-        .spawn(ChildProcess.make(executable, [...args], { stdin: "ignore" }))
+        .spawn(ChildProcess.make(candidate.executable, [...candidate.args], { stdin: "ignore" }))
         .pipe(
-          Effect.asSome,
+          Effect.map((handle) => Option.some({ handle, args: candidate.args })),
           Effect.catchDefect((cause) =>
             isMissingCli(cause) ? Effect.succeedNone : Effect.die(cause),
           ),
@@ -233,12 +223,17 @@ const make = Effect.gen(function* () {
   /** One run of a foreground tunnel CLI: resolves with how it ended. */
   const runOnce = Effect.fn("PublicAccess.runOnce")(function* (
     tunnel: ForegroundTunnel,
-    localPort: number,
+    local: LocalTarget,
   ) {
-    const command = foregroundTunnelCommand(tunnel, localPort);
-    const child = yield* spawnFirst(command.candidates);
-    if (Option.isNone(child)) return { kind: "cli-missing" as const };
-    yield* encodeChildMarker({ pid: Number(child.value.pid), provider: tunnel.provider }).pipe(
+    const command = foregroundTunnelCommand(tunnel, local);
+    const spawned = yield* spawnFirst(command.candidates);
+    if (Option.isNone(spawned)) return { kind: "cli-missing" as const };
+    const child = spawned.value.handle;
+    yield* encodeChildMarker({
+      pid: Number(child.pid),
+      provider: tunnel.provider,
+      args: spawned.value.args,
+    }).pipe(
       Effect.flatMap((text) => fileSystem.writeFileString(childMarker, text)),
       Effect.ignore,
     );
@@ -259,10 +254,10 @@ const make = Effect.gen(function* () {
     };
     const lines = (stream: Stream.Stream<Uint8Array, unknown>) =>
       stream.pipe(Stream.decodeText(), Stream.splitLines, Stream.runForEach(onLine), Effect.ignore);
-    yield* Effect.forkScoped(lines(child.value.stdout));
-    yield* Effect.forkScoped(lines(child.value.stderr));
+    yield* Effect.forkScoped(lines(child.stdout));
+    yield* Effect.forkScoped(lines(child.stderr));
     const startedAt = yield* Clock.currentTimeMillis;
-    const exited = child.value.exitCode.pipe(
+    const exited = child.exitCode.pipe(
       Effect.map((code) => ({ kind: "exited" as const, code: Number(code) })),
       Effect.orElseSucceed(() => ({ kind: "exited" as const, code: -1 })),
     );
@@ -280,16 +275,18 @@ const make = Effect.gen(function* () {
 
   const runForeground = Effect.fn("PublicAccess.runForeground")(function* (
     tunnel: ForegroundTunnel,
-    localPort: number,
+    local: LocalTarget,
   ) {
     let failures = 0;
     while (true) {
       yield* setTunnel({ state: "starting", provider: tunnel.provider });
-      const outcome = yield* runOnce(tunnel, localPort).pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("Tunnel helper could not start", { cause }).pipe(
-            Effect.as({ kind: "spawn-failed" as const }),
-          ),
+      const outcome = yield* runOnce(tunnel, local).pipe(
+        Effect.catchCauseIf(
+          (cause) => !Cause.hasInterruptsOnly(cause),
+          (cause) =>
+            Effect.logWarning("Tunnel helper could not start", { cause }).pipe(
+              Effect.as({ kind: "spawn-failed" as const }),
+            ),
         ),
       );
       if (outcome.kind === "cli-missing") {
@@ -301,10 +298,10 @@ const make = Effect.gen(function* () {
       failures += 1;
       const error =
         outcome.kind === "no-url"
-          ? `${tunnel.provider} did not report a public URL within ${Duration.toSeconds(URL_WAIT)} seconds.`
+          ? `Did not report a public URL within ${Duration.toSeconds(URL_WAIT)} seconds.`
           : outcome.kind === "exited"
-            ? describeTunnelExit(tunnel.provider, outcome.code)
-            : `${tunnel.provider} could not be started.`;
+            ? describeTunnelExit(tunnel, outcome.code)
+            : "Could not be started.";
       yield* setTunnel({ state: "failed", provider: tunnel.provider, error });
       if (failures >= MAX_CONSECUTIVE_FAILURES) return;
       yield* Effect.sleep(Duration.seconds(Math.min(2 ** failures, 30)));
@@ -315,8 +312,9 @@ const make = Effect.gen(function* () {
 
   const runTailscale = Effect.fn("PublicAccess.runTailscale")(
     function* (args: ReadonlyArray<string>) {
-      const child = yield* spawnFirst([{ executable: tailscaleExecutable, args }]);
-      if (Option.isNone(child)) return Option.none<{ code: number; output: string }>();
+      const spawned = yield* spawnFirst([{ executable: tailscaleExecutable, args }]);
+      if (Option.isNone(spawned)) return Option.none<{ code: number; output: string }>();
+      const child = spawned.value.handle;
       const collect = (stream: Stream.Stream<Uint8Array, unknown>) =>
         stream.pipe(
           Stream.decodeText(),
@@ -327,7 +325,7 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => ""),
         );
       const [stdout, stderr, code] = yield* Effect.all(
-        [collect(child.value.stdout), collect(child.value.stderr), child.value.exitCode],
+        [collect(child.stdout), collect(child.stderr), child.exitCode],
         { concurrency: "unbounded" },
       );
       return Option.some({ code: Number(code), output: `${stdout}\n${stderr}` });
@@ -355,35 +353,67 @@ const make = Effect.gen(function* () {
     yield* fileSystem.remove(funnelMarker).pipe(Effect.ignore);
   });
 
+  const stopOwnFunnel = Effect.gen(function* () {
+    const port = yield* readFunnelMarker;
+    if (port === null) return;
+    yield* runTailscale(funnelOffArgs(port)).pipe(Effect.ignore);
+    yield* fileSystem.remove(funnelMarker).pipe(Effect.ignore);
+  });
+
   const runFunnel = Effect.fn("PublicAccess.runFunnel")(function* (
     tunnel: PublicAccessTunnelSettings,
-    localPort: number,
+    local: LocalTarget,
   ) {
     const port = funnelPort(tunnel);
+    const fail = (error: string) =>
+      setTunnel({ state: "failed", provider: "tailscale-funnel", error });
     yield* setTunnel({ state: "starting", provider: "tailscale-funnel" });
     if (config.tailscaleServeEnabled && port === config.tailscaleServePort) {
-      return yield* setTunnel({
-        state: "failed",
-        provider: "tailscale-funnel",
-        error: `Port ${port} is used by Tailscale Serve. Pick another Funnel port (8443 or 10000).`,
-      });
+      return yield* fail(
+        `Port ${port} is used by Tailscale Serve. Pick another Funnel port (8443 or 10000).`,
+      );
     }
-    const ran = yield* runTailscale(funnelOnArgs(tunnel, localPort)).pipe(
-      Effect.orElseSucceed(() => Option.none<{ code: number; output: string }>()),
+    // Remembered before Funnel turns on: a run cut short or timed out may still have turned it
+    // on, and turning off a port nothing serves is harmless.
+    yield* fileSystem.writeFileString(funnelMarker, String(port)).pipe(Effect.ignore);
+    const ran = yield* runTailscale(funnelOnArgs(tunnel, local)).pipe(
+      Effect.map(
+        Option.match({
+          onNone: () => ({ kind: "cli-missing" as const }),
+          onSome: (result) => ({ kind: "ran" as const, ...result }),
+        }),
+      ),
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterruptsOnly(cause),
+        (cause) =>
+          Effect.succeed(
+            Cause.findErrorOption(cause).pipe(Option.exists(Cause.isTimeoutError))
+              ? { kind: "timeout" as const }
+              : { kind: "error" as const },
+          ),
+      ),
     );
-    if (Option.isNone(ran)) {
+    if (ran.kind === "cli-missing") {
+      yield* fileSystem.remove(funnelMarker).pipe(Effect.ignore);
       return yield* setTunnel({ state: "cli-missing", provider: "tailscale-funnel" });
     }
-    if (ran.value.code !== 0) {
-      return yield* setTunnel({
-        state: "failed",
-        provider: "tailscale-funnel",
-        error:
-          "Tailscale could not turn on Funnel. Check that you are signed in and that Funnel is allowed for this device in your tailnet's access controls.",
-      });
+    const approval = `Funnel may need approval for this device: run \`tailscale funnel ${port}\` once in a terminal.`;
+    if (ran.kind === "timeout") {
+      return yield* fail(
+        `Tailscale did not answer within ${Duration.toSeconds(FUNNEL_TIMEOUT)} seconds. ${approval}`,
+      );
+    }
+    if (ran.kind === "error") return yield* fail("Tailscale could not be started.");
+    if (funnelNeedsApproval(ran.output)) {
+      return yield* fail(`Funnel is not enabled for this device yet. ${approval}`);
+    }
+    if (ran.code !== 0) {
+      return yield* fail(
+        "Tailscale could not turn on Funnel. Check that you are signed in and that Funnel is allowed for this device in your tailnet's access controls.",
+      );
     }
     const url =
-      parseFunnelUrl(ran.value.output) ??
+      parseFunnelUrl(ran.output) ??
       (yield* readTailscaleStatus.pipe(
         Effect.map((tailscale) =>
           tailscale.magicDnsName === null ? null : funnelUrlFor(tailscale.magicDnsName, port),
@@ -393,29 +423,26 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => null),
       ));
     if (url === null) {
-      return yield* setTunnel({
-        state: "failed",
-        provider: "tailscale-funnel",
-        error: "Funnel is on, but Tailscale did not report this device's public name.",
-      });
+      return yield* fail("Funnel is on, but Tailscale did not report this device's public name.");
     }
-    yield* fileSystem.writeFileString(funnelMarker, String(port)).pipe(Effect.ignore);
     yield* setTunnel({ state: "running", provider: "tailscale-funnel", url });
   });
 
   const runTunnelFor = Effect.fn("PublicAccess.runTunnelFor")(
-    function* (setting: PublicAccessSettingsValue | undefined, localPort: number) {
+    function* (setting: PublicAccessSettings | undefined, local: LocalTarget) {
       const tunnel = allowed ? setting?.tunnel : undefined;
-      yield* reconcileFunnel(tunnel?.provider === "tailscale-funnel" ? funnelPort(tunnel) : null);
+      const problem = tunnel === undefined ? null : validatePublicAccess({ tunnel });
+      yield* reconcileFunnel(
+        tunnel?.provider === "tailscale-funnel" && problem === null ? funnelPort(tunnel) : null,
+      );
       if (tunnel === undefined) return yield* setTunnel({ state: "off" });
-      const problem = validatePublicAccess({ tunnel });
       if (problem !== null) {
         return yield* setTunnel({ state: "failed", provider: tunnel.provider, error: problem });
       }
       if (tunnel.provider === "tailscale-funnel") {
-        yield* runFunnel(tunnel, localPort);
+        yield* runFunnel(tunnel, local);
       } else {
-        yield* runForeground({ ...tunnel, provider: tunnel.provider }, localPort);
+        yield* runForeground({ ...tunnel, provider: tunnel.provider }, local);
       }
       // A tunnel that ended stays in its final state until the setting changes.
       return yield* Effect.never;
@@ -433,13 +460,17 @@ const make = Effect.gen(function* () {
     if (text === "") return;
     yield* fileSystem.remove(childMarker).pipe(Effect.ignore);
     const marker = yield* decodeChildMarker(text).pipe(Effect.option);
-    if (Option.isNone(marker) || marker.value.pid <= 1) return;
-    const { pid, provider } = marker.value;
-    const names = ["cloudflared", "ngrok", "zrok", "zrok2"].filter((name) =>
-      name.startsWith(provider),
-    );
+    if (Option.isNone(marker) || marker.value.pid <= 1 || marker.value.args.length === 0) return;
+    const { pid, provider, args } = marker.value;
+    if (provider === "tailscale-funnel") return;
+    const names = foregroundTunnelCommand(
+      { provider },
+      { host: "127.0.0.1", port: 0 },
+    ).candidates.map((candidate) => candidate.executable);
     const ps = yield* spawner
-      .spawn(ChildProcess.make("ps", ["-o", "command=", "-p", String(pid)], { stdin: "ignore" }))
+      .spawn(
+        ChildProcess.make("ps", ["-ww", "-o", "command=", "-p", String(pid)], { stdin: "ignore" }),
+      )
       .pipe(
         Effect.flatMap((handle) =>
           handle.stdout.pipe(
@@ -453,8 +484,9 @@ const make = Effect.gen(function* () {
         Effect.scoped,
         Effect.orElseSucceed(() => ""),
       );
-    const executable = ps.trim().split(/\s+/u)[0]?.split("/").at(-1) ?? "";
-    if (!names.includes(executable)) return;
+    const command = ps.trim();
+    const executable = command.split(/\s+/u)[0]?.split("/").at(-1) ?? "";
+    if (!names.includes(executable) || !command.includes(args.join(" "))) return;
     yield* Effect.try({
       try: () => process.kill(pid, "SIGTERM"),
       catch: (cause) => new PublicAccessError({ detail: String(cause) }),
@@ -462,8 +494,13 @@ const make = Effect.gen(function* () {
     yield* Effect.logInfo("Stopped a tunnel left running by an earlier server", { provider, pid });
   });
 
-  const supervise = Effect.fn("PublicAccess.supervise")(function* (localPort: number) {
+  const supervise = Effect.fn("PublicAccess.supervise")(function* (local: LocalTarget) {
     yield* reapStaleChild;
+    // Added before the fibers below, so it runs after they stop. A server killed outright leaves
+    // the Funnel to the reconcile on its next start.
+    yield* Effect.addFinalizer(() =>
+      fileSystem.remove(stateFile).pipe(Effect.ignore, Effect.andThen(stopOwnFunnel)),
+    );
     const changed = yield* settings.subscribeChanges;
     const initial = yield* readSetting;
     yield* Stream.concat(
@@ -471,7 +508,7 @@ const make = Effect.gen(function* () {
       changed.pipe(Stream.map((next) => next.publicAccess)),
     ).pipe(
       Stream.changesWith((a, b) => sameTunnel(a?.tunnel, b?.tunnel)),
-      Stream.switchMap((setting) => Stream.fromEffect(runTunnelFor(setting, localPort))),
+      Stream.switchMap((setting) => Stream.fromEffect(runTunnelFor(setting, local))),
       Stream.runDrain,
       Effect.forkScoped,
     );
@@ -481,19 +518,14 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const set = Effect.fn("PublicAccess.set")(function* (value: PublicAccessSettingsValue | null) {
+  const set = Effect.fn("PublicAccess.set")(function* (value: PublicAccessSettings | null) {
     if (!allowed) return yield* ManagedLimits.refusePublicAccess(policy);
-    if (value !== null) {
-      const problem = validatePublicAccess(value);
-      if (problem !== null) return yield* new PublicAccessError({ detail: problem });
+    const normalized = value === null ? null : normalizePublicAccess(value);
+    if (normalized !== null && !normalized.ok) {
+      return yield* new PublicAccessError({ detail: normalized.reason });
     }
-    const parsedUrl = value?.url === undefined ? undefined : normalizePublicUrl(value.url);
-    const normalized =
-      value === null
-        ? null
-        : { ...value, ...(parsedUrl?.ok === true ? { url: parsedUrl.url } : {}) };
     yield* settings
-      .updateSettings({ publicAccess: normalized })
+      .updateSettings({ publicAccess: normalized === null ? null : normalized.value })
       .pipe(Effect.mapError((cause) => new PublicAccessError({ detail: cause.message })));
     return yield* status;
   });
@@ -508,3 +540,11 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(PublicAccess, make);
+
+export const layerFeed = Layer.effect(
+  PublicAccessFeed,
+  Effect.gen(function* () {
+    const { status, changes } = yield* PublicAccess;
+    return { status, changes };
+  }),
+);
