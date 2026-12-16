@@ -304,15 +304,17 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
-  func prompt(title: String, initialValue: String, confirmTitle: String) throws
-    -> any Promise<String?>
-  {
+  func prompt(
+    title: String, message: String, placeholder: String, initialValue: String, confirmTitle: String
+  ) throws -> any Promise<String?> {
     return .async { @MainActor in
       guard let presenter = topViewController() else { return nil }
       return await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
-        let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
+        let alert = UIAlertController(
+          title: title, message: message.isEmpty ? nil : message, preferredStyle: .alert)
         alert.addTextField { field in
           field.text = initialValue
+          field.placeholder = placeholder.isEmpty ? nil : placeholder
           field.clearButtonMode = .whileEditing
         }
         alert.addAction(UIAlertAction(title: Self.cancelTitle, style: .cancel) { _ in
