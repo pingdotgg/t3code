@@ -572,9 +572,11 @@ describe("issue toolkit handlers", () => {
     ),
   );
 
-  describe("issue keys", () => {
-    const key = "eng-7";
-    it.effect("links a Linear issue by lowercase key so linkedThreads and URL calls match", () =>
+  describe.each([
+    ["links a Linear issue by canonical key so linkedThreads and URL calls match", "ENG-7"],
+    ["links a Linear issue by lowercase key so linkedThreads and URL calls match", "eng-7"],
+  ] as const)("%s", (title, key) => {
+    it.effect(title, () =>
       Effect.scoped(
         Effect.gen(function* () {
           const url = "https://linear.app/acme/issue/ENG-7/seven";
