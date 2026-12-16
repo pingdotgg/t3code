@@ -192,7 +192,7 @@ const THREAD_PULL_REQUEST_PREVIEW_LIMIT = 5;
 const THREAD_READ_RESULT_MAX_BYTES = 30_000;
 
 function promptTitle(prompt: string): string {
-  const line = prompt.split(/[\r\n\u2028\u2029]/, 1)[0]?.trim() ?? "";
+  const line = firstLineTitle(prompt) ?? "";
   if (line.length <= 80) return line;
   // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
   let title = "";
