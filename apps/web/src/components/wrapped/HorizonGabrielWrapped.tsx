@@ -193,7 +193,7 @@ const HG_CSS = `
 .hg-root .hg-chrome .hz-transport{pointer-events:auto}
 .hg-root .hg-chrome .hz-tbtn{color:var(--hg-chrome);background:color-mix(in srgb,var(--hg-bg) 86%,var(--hg-chrome));border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
 .hg-root .hg-chrome .hz-tbtn:hover{background:color-mix(in srgb,var(--hg-bg) 76%,var(--hg-chrome))}
-.hg-root .hg-chrome .hz-tbtn:focus,.hg-root .hg-chrome .hz-tbtn:focus-visible{outline:none}
+.hg-root .hg-chrome .hz-tbtn:focus-visible{outline:2px solid var(--hg-chrome);outline-offset:2px}
 .hg-root .hg-chrome .hz-ring-svg{inset:0}
 .hg-root .hg-chrome .hz-ver{background:color-mix(in srgb,var(--hg-bg) 84%,var(--hg-chrome));border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
 .hg-root .hg-chrome .hz-ver button{color:var(--hg-dim);font-weight:600}
@@ -2348,11 +2348,11 @@ export function HorizonGabrielWrapped({
         e.preventDefault();
         goTo(cur.i - 1);
       } else if (e.key === " " || e.code === "Space") {
+        /* A control reached with Tab keeps its own Space. Pointer clicks never leave focus on one
+           (see the root's onClick), so for everyone else Space is play/pause. */
+        if (document.activeElement?.closest("button, a[href], input, select, textarea")) return;
         e.preventDefault();
         e.stopPropagation();
-        if (document.activeElement instanceof HTMLElement) {
-          document.activeElement.blur();
-        }
         toggle();
       }
     };
@@ -2398,7 +2398,16 @@ export function HorizonGabrielWrapped({
   };
 
   return (
-    <div className="hz-root hg-root">
+    <div
+      className="hz-root hg-root"
+      onClick={(e) => {
+        /* A pointer click (detail > 0) must not leave a control focused, or the next Space would
+           press it again and draw its focus ring. */
+        if (e.detail > 0 && document.activeElement instanceof HTMLButtonElement) {
+          document.activeElement.blur();
+        }
+      }}
+    >
       <style>{HZ_CSS + HG_CSS}</style>
 
       <div

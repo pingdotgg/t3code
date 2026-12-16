@@ -141,6 +141,10 @@ export const WrappedModelUsage = Schema.Struct({
 });
 export type WrappedModelUsage = typeof WrappedModelUsage.Type;
 
+/** Ranks models by the metric Wrapped shows (records), so every cutoff keeps the same ones. */
+export const compareWrappedModelUsage = (a: WrappedModelUsage, b: WrappedModelUsage): number =>
+  b.records - a.records || b.tokens - a.tokens || b.costUsd - a.costUsd;
+
 export const WrappedDailyUsage = Schema.Struct({
   day: UsageDay,
   tokens: NonNegativeInt,

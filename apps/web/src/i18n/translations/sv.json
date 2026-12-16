@@ -23518,5 +23518,8 @@
   "f82c97d018455f9f": "Starta Wrapped",
   "28de21c5967a60ff": "Inga prompter",
   "fe8402d57690f680": "ännu.",
-  "aed763efb0a6d555": "Ny tråd"
+  "aed763efb0a6d555": "Ny tråd",
+  "14b02799ac52c2eb": [["name"], ": klar"],
+  "9182216541e2b1e0": [["name"], ": läser fortfarande in"],
+  "18c244507f0e3256": [["name"], ": inte tillgänglig"]
 }

@@ -229,7 +229,7 @@ function buildHorizonModels(
 ): readonly WrappedHorizonModelEntry[] {
   if (ranked.length === 0 || totalValue <= 0) return [];
   const topFour = ranked.slice(0, 4);
-  const restValue = ranked.slice(4).reduce((sum, item) => sum + item.value, 0);
+  const restValue = Math.max(0, totalValue - topFour.reduce((sum, item) => sum + item.value, 0));
   const rawEntries: Array<{
     readonly name: string;
     readonly provider: UsageProviderKind | null;
@@ -409,7 +409,11 @@ export function buildWrappedStoryModel(summary: WrappedMergedSummary): WrappedSt
     .filter((item) => item.value > 0)
     .sort((a, b) => b.value - a.value);
 
-  const totalModelValue = rankedModels.reduce((acc, item) => acc + item.value, 0);
+  /* The summary keeps only the top models, so shares are taken over all usage, not the kept rows. */
+  const totalModelValue = Math.max(
+    rankedModels.reduce((acc, item) => acc + item.value, 0),
+    modelUsesTokens ? summary.totalTokens : u.records,
+  );
   let modelHabit: WrappedModelHabitVariant | null = null;
   const modelRows: WrappedModelRow[] = [];
 
@@ -430,9 +434,10 @@ export function buildWrappedStoryModel(summary: WrappedMergedSummary): WrappedSt
     }
 
     const topThree = rankedModels.slice(0, modelHabit === "duet" ? 2 : 3);
-    const restValue = rankedModels
-      .slice(topThree.length)
-      .reduce((acc, item) => acc + item.value, 0);
+    const restValue = Math.max(
+      0,
+      totalModelValue - topThree.reduce((acc, item) => acc + item.value, 0),
+    );
 
     topThree.forEach((entry, idx) => {
       modelRows.push({

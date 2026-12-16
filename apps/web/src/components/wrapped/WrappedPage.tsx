@@ -1,6 +1,6 @@
 /* oxlint-disable shadcn/no-arbitrary-values -- Wrapped editorial shell matches the Graphic Wrapped nightly obsidian + indigo/violet horizon system */
 import { useNavigate } from "@tanstack/react-router";
-import { T, Var } from "gt-react";
+import { T, Var, useGT } from "gt-react";
 import { useState } from "react";
 
 import { isElectron } from "~/env";
@@ -101,6 +101,41 @@ function GraphicWrappedShell({
   );
 }
 
+/* The three states differ only in opacity, so a screen reader gets the state in words. */
+function DeviceName({
+  env,
+  className,
+}: {
+  readonly env: EnvironmentWrappedStatus;
+  readonly className: string;
+}) {
+  const gt = useGT();
+  const isDone = env.summary !== null && !env.isPending;
+  const isLoading = env.isConnected && (env.isPending || (!isDone && !env.hasError));
+  const name = env.label;
+  const status = isDone
+    ? gt`${{ name }}: ready`
+    : isLoading
+      ? gt`${{ name }}: still loading`
+      : gt`${{ name }}: not available`;
+  return (
+    <div
+      className={cn(
+        "leading-none font-medium tracking-[-0.015em]",
+        className,
+        isDone
+          ? "text-[#F4EFE6]/85"
+          : isLoading
+            ? "animate-pulse text-[#F4EFE6]/65"
+            : "text-[#F4EFE6]/35",
+      )}
+    >
+      <span aria-hidden="true">{name}</span>
+      <span className="sr-only">{status}</span>
+    </div>
+  );
+}
+
 function WrappedLaunchScreen({
   environments,
   readyCount,
@@ -153,25 +188,13 @@ function WrappedLaunchScreen({
         {/* Desktop device list anchored cleanly above the horizon on the right */}
         {environments.length > 0 ? (
           <div className="hidden max-w-sm flex-col items-end gap-1.5 pb-4 sm:flex">
-            {environments.map((env) => {
-              const isDone = env.summary !== null && !env.isPending;
-              const isLoading = env.isConnected && (env.isPending || (!isDone && !env.hasError));
-              return (
-                <div
-                  key={env.environmentId}
-                  className={cn(
-                    "text-[clamp(14px,1.2vw,18px)] leading-none font-medium tracking-[-0.015em]",
-                    isDone
-                      ? "text-[#F4EFE6]/85"
-                      : isLoading
-                        ? "animate-pulse text-[#F4EFE6]/65"
-                        : "text-[#F4EFE6]/35",
-                  )}
-                >
-                  {env.label}
-                </div>
-              );
-            })}
+            {environments.map((env) => (
+              <DeviceName
+                key={env.environmentId}
+                env={env}
+                className="text-[clamp(14px,1.2vw,18px)]"
+              />
+            ))}
           </div>
         ) : null}
       </div>
@@ -202,25 +225,9 @@ function WrappedLaunchScreen({
 
         {/* Mobile device list */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 sm:hidden">
-          {environments.map((env) => {
-            const isDone = env.summary !== null && !env.isPending;
-            const isLoading = env.isConnected && (env.isPending || (!isDone && !env.hasError));
-            return (
-              <span
-                key={env.environmentId}
-                className={cn(
-                  "text-sm leading-none font-medium tracking-[-0.015em]",
-                  isDone
-                    ? "text-[#F4EFE6]/85"
-                    : isLoading
-                      ? "animate-pulse text-[#F4EFE6]/65"
-                      : "text-[#F4EFE6]/35",
-                )}
-              >
-                {env.label}
-              </span>
-            );
-          })}
+          {environments.map((env) => (
+            <DeviceName key={env.environmentId} env={env} className="text-sm" />
+          ))}
         </div>
 
         {/* Action bar */}

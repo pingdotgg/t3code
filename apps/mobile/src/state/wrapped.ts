@@ -107,7 +107,8 @@ export function useWrapped(year: number, timeZone: string): WrappedView {
   let isPending = false;
 
   for (const env of environments) {
-    if (env.isPending) isPending = true;
+    // A machine that is not connected is left out of the recap, so it must not hold the spinner.
+    if (env.isPending && env.isConnected) isPending = true;
     if (env.summary !== null) {
       ready.push({
         environmentId: env.environmentId,

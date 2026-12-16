@@ -1,4 +1,5 @@
 import {
+  compareWrappedModelUsage,
   type EnvironmentId,
   type UsageAccessRequest,
   type UsageDay,
@@ -562,7 +563,7 @@ export function mergeWrappedSummaries(
     (a, b) => b.tokens - a.tokens || b.costUsd - a.costUsd,
   );
   const models: WrappedModelUsage[] = Array.from(modelMap.values())
-    .sort((a, b) => b.tokens - a.tokens || b.costUsd - a.costUsd)
+    .sort(compareWrappedModelUsage)
     .slice(0, 8);
   const dailyUsage: WrappedDailyUsage[] = Array.from(dailyUsageMap.entries())
     .map(([day, stats]) => ({

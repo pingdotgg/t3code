@@ -23377,5 +23377,8 @@
   "f82c97d018455f9f": "Start Wrapped",
   "28de21c5967a60ff": "No prompts",
   "fe8402d57690f680": "yet.",
-  "aed763efb0a6d555": "New thread"
+  "aed763efb0a6d555": "New thread",
+  "14b02799ac52c2eb": [["name"], ": ready"],
+  "9182216541e2b1e0": [["name"], ": still loading"],
+  "18c244507f0e3256": [["name"], ": not available"]
 }

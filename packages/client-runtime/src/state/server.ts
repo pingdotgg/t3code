@@ -16,6 +16,7 @@ import {
   type ServerLifecycleStreamReadyEvent,
   ServerSelfUpdateError,
   applyWorkflowRunsUpdate,
+  compareWrappedModelUsage,
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateResult,
   resolveProviderInstanceEnabled,
@@ -254,6 +255,19 @@ export function mergeIncrementalDiagnosticsBuckets<
   return merged;
 }
 
+/** A server older than Wrapped rejects the method with this defect (effect RpcServer). */
+function isUnknownRequestTag(cause: Cause.Cause<unknown>): boolean {
+  return cause.reasons.some((reason) => {
+    if (!Cause.isDieReason(reason)) return false;
+    const defect = reason.defect;
+    const message =
+      typeof defect === "object" && defect !== null && "message" in defect
+        ? defect.message
+        : defect;
+    return typeof message === "string" && message.startsWith("Unknown request tag");
+  });
+}
+
 function wrappedSummaryFromUsageFallback(
   summary: UsageSummary,
   input: WrappedSummaryInput,
@@ -356,7 +370,7 @@ function wrappedSummaryFromUsageFallback(
     .map(([provider, s]) => ({ provider, ...s }))
     .sort((a, b) => b.tokens - a.tokens || b.costUsd - a.costUsd);
   const models: WrappedModelUsage[] = Array.from(modelMap.values())
-    .sort((a, b) => b.tokens - a.tokens || b.costUsd - a.costUsd)
+    .sort(compareWrappedModelUsage)
     .slice(0, 12);
   const dailyUsage: WrappedDailyUsage[] = Array.from(dailyMap.entries())
     .map(([day, s]) => ({ day, ...s }))
@@ -1986,9 +2000,10 @@ export function createServerEnvironmentAtoms<R, E>(
           });
         }
         // Always run a full live lookup across every connected environment (local + T3 Connect).
-        // If a remote T3 Connect server is on an older build without server.getWrappedSummary,
-        // fall back to server.getUsageSummary so its tokens/cost/models still merge into Wrapped.
-        const primary = yield* Effect.result(
+        // Only a server on an older build without server.getWrappedSummary falls back to
+        // server.getUsageSummary, so its tokens/cost/models still merge into Wrapped. A failed
+        // read or a dropped connection stays a failure.
+        const primary = yield* Effect.exit(
           request(WS_METHODS.serverGetWrappedSummary, {
             ...input,
             provisional: false,
@@ -1996,12 +2011,12 @@ export function createServerEnvironmentAtoms<R, E>(
             maxStaleMs,
           }),
         );
-        if (primary._tag === "Success") {
-          return primary.success;
+        if (Exit.isSuccess(primary)) {
+          return primary.value;
         }
-        const wrappedError = primary.failure;
-        if (wrappedError._tag !== "RpcClientError") {
-          return yield* wrappedError;
+        const wrappedCause = primary.cause;
+        if (!isUnknownRequestTag(wrappedCause)) {
+          return yield* Effect.failCause(wrappedCause);
         }
         return yield* request(WS_METHODS.serverGetUsageSummary, {
           sinceDay: UsageDay.make(`${input.year}-01-01`),
@@ -2013,7 +2028,7 @@ export function createServerEnvironmentAtoms<R, E>(
           maxStaleMs,
         }).pipe(
           Effect.map((usage) => wrappedSummaryFromUsageFallback(usage, input)),
-          Effect.catchTags({ UsageReadError: () => Effect.fail(wrappedError) }),
+          Effect.catchTags({ UsageReadError: () => Effect.failCause(wrappedCause) }),
         );
       }),
     }),

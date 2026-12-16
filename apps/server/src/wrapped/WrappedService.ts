@@ -2,6 +2,7 @@ import {
   WRAPPED_CONTRACT_VERSION,
   UsageDay,
   WrappedReadError,
+  compareWrappedModelUsage,
   type UsageSummary,
   type WrappedDailyActivity,
   type WrappedDailyUsage,
@@ -370,7 +371,7 @@ function aggregateUsageSummaryForWrapped(summary: UsageSummary): WrappedUsageSta
     .toSorted((a, b) => b.tokens - a.tokens || b.costUsd - a.costUsd);
 
   const models: WrappedModelUsage[] = Array.from(modelMap.values())
-    .toSorted((a, b) => b.tokens - a.tokens || b.costUsd - a.costUsd)
+    .toSorted(compareWrappedModelUsage)
     .slice(0, MAX_TOP_MODELS);
 
   const dailyUsage: WrappedDailyUsage[] = Array.from(dailyMap.entries())
