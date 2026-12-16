@@ -728,6 +728,13 @@ type MessagesTimelineRowContent =
       createdAt: string;
       status: "running" | "completed" | "failed";
     } & BotMessageCall)
+  | ({
+      /** A `desktop_observe` or `desktop_act` call, shown as a card of what the agent did. */
+      kind: "desktop-call";
+      id: string;
+      createdAt: string;
+      status: "running" | "completed" | "failed";
+    } & DesktopCall)
   | {
       kind: "mcp-app";
       id: string;
@@ -919,7 +926,7 @@ function deriveSupersededAttemptFolds(
       timelineEntryIsPersistentResourceCard(entry) ||
       liveSubagentEntryIds.has(entry.id) ||
       (entry.kind === "work" &&
-        (entry.entry.itemType === "system_notice" || botMessageCallOf(entry.entry) !== null))
+        (entry.entry.itemType === "system_notice" || standaloneToolCall(entry.entry)))
     ) {
       continue;
     }
@@ -1399,7 +1406,7 @@ function deriveTurnFolds(input: {
       if (timelineEntryFailedItem(entry) !== null) continue;
       if (entry.kind === "work" && entry.entry.itemType === "notification") continue;
       if (entry.kind === "work" && entry.entry.questionAnswer !== undefined) continue;
-      if (entry.kind === "work" && botMessageCallOf(entry.entry) !== null) continue;
+      if (entry.kind === "work" && standaloneToolCall(entry.entry)) continue;
       hiddenEntryIds.add(entry.id);
     }
     if (hiddenEntryIds.size === 0) {
@@ -1720,6 +1727,143 @@ function botMessageRow(
   };
 }
 
+/** Rows that stand alone instead of folding into the tool-call log. */
+function standaloneToolCall(entry: WorkLogEntry): boolean {
+  return botMessageCallOf(entry) !== null || desktopCallOf(entry) !== null;
+}
+
+export interface DesktopCallLine {
+  readonly line: string;
+  readonly status: "done" | "failed" | "skipped" | "pending";
+  readonly detail: string | null;
+  readonly seconds: number | null;
+  readonly found: { readonly x: number; readonly y: number } | null;
+}
+
+interface DesktopCall {
+  readonly tool: "observe" | "act";
+  readonly display: number;
+  /** `desktop_act`'s lines, with results once they arrive. */
+  readonly lines: ReadonlyArray<DesktopCallLine>;
+  readonly observed: {
+    readonly frontApp: string | null;
+    readonly width: number;
+    readonly height: number;
+    readonly marks: number;
+  } | null;
+  readonly stopped: string | null;
+  readonly error: string | null;
+  /** Changes whenever anything shown changes. */
+  readonly key: string;
+}
+
+type ParsedDesktopCall = DesktopCall & { readonly failed: boolean };
+
+const parsedDesktopCalls = new WeakMap<object, ParsedDesktopCall | null>();
+const DESKTOP_LINE_STATUSES = new Set(["done", "failed", "skipped"]);
+
+function desktopNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function parseDesktopCall(
+  tool: "observe" | "act",
+  input: unknown,
+  output: unknown,
+): ParsedDesktopCall {
+  const args = readBotMessageResult(input).data;
+  const result = readBotMessageResult(output);
+  const data = result.failed ? null : result.data;
+  const display = desktopNumber(args?.display) ?? desktopNumber(data?.display) ?? 0;
+  const commands =
+    typeof args?.commands === "string"
+      ? args.commands
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter((line) => line !== "")
+      : [];
+  const reported = Array.isArray(data?.results) ? data.results : [];
+  const lines: Array<DesktopCallLine> = commands.map((line, index) => {
+    const entry = botMessageRecord(reported[index]);
+    const status = entry?.status;
+    const found = botMessageRecord(entry?.found);
+    const fx = desktopNumber(found?.x);
+    const fy = desktopNumber(found?.y);
+    return {
+      line,
+      status:
+        typeof status === "string" && DESKTOP_LINE_STATUSES.has(status)
+          ? (status as DesktopCallLine["status"])
+          : "pending",
+      detail: botMessageString(entry?.detail),
+      seconds: desktopNumber(entry?.seconds),
+      found: fx === null || fy === null ? null : { x: fx, y: fy },
+    };
+  });
+  const screenshot = botMessageRecord(data?.screenshot);
+  const observed =
+    tool === "observe" && data !== null
+      ? {
+          frontApp: botMessageString(data.frontApp),
+          width: desktopNumber(screenshot?.width) ?? 0,
+          height: desktopNumber(screenshot?.height) ?? 0,
+          marks: Array.isArray(data.ink) ? data.ink.length : 0,
+        }
+      : null;
+  const stopped = botMessageString(data?.stopped);
+  const error = result.failed
+    ? (botMessageString(result.data?.message) ??
+      botMessageString(result.data?.error) ??
+      botMessageString(result.data?.reason))
+    : null;
+  return {
+    tool,
+    display,
+    lines,
+    observed,
+    stopped,
+    error,
+    failed: result.failed,
+    key: JSON.stringify([lines, observed, stopped, error]),
+  };
+}
+
+function desktopCallOf(entry: WorkLogEntry): ParsedDesktopCall | null {
+  const item = entry.projectedItem?.item ?? entry.structuredPayload;
+  if (item?.type !== "dynamic_tool" || item.toolName == null) return null;
+  const tool = item.toolName.endsWith("desktop_act")
+    ? "act"
+    : item.toolName.endsWith("desktop_observe")
+      ? "observe"
+      : null;
+  if (tool === null) return null;
+  let parsed = parsedDesktopCalls.get(item);
+  if (parsed === undefined) {
+    parsed = parseDesktopCall(tool, item.input, item.output);
+    parsedDesktopCalls.set(item, parsed);
+  }
+  return parsed;
+}
+
+function desktopCallRow(
+  entry: Extract<TimelineEntry, { kind: "work" }>,
+  call: ParsedDesktopCall,
+  running: boolean,
+): Extract<MessagesTimelineRow, { kind: "desktop-call" }> {
+  const item = entry.entry.projectedItem?.item ?? entry.entry.structuredPayload;
+  const failed =
+    call.failed || workEntryDisplayIndicatesToolFailure(entry.entry) || item?.status === "failed";
+  const { failed: _failed, ...shown } = call;
+  return {
+    kind: "desktop-call",
+    id: entry.id,
+    historyEndOrdinal: timelineEntryHistoryOrdinal(entry),
+    createdAt: entry.createdAt,
+    status: failed ? "failed" : running && item?.status !== "completed" ? "running" : "completed",
+    ...shown,
+  };
+}
+
 // Hide delegation rows only when task ids identify durable child cards; prompts can repeat.
 function withoutSubagentDelegationRows(entries: ReadonlyArray<TimelineEntry>) {
   const childrenByRun = new Map<RunId, Set<string>>();
@@ -1780,7 +1924,7 @@ function workShownAsFinalAnswerOnly(
   const work = entry.entry;
   const item = work.projectedItem?.item;
   return (
-    botMessageCallOf(work) !== null ||
+    standaloneToolCall(work) ||
     (item?.type === "approval_request" &&
       pendingApprovalRequestIds?.has(item.requestId) === true) ||
     work.questionAnswer !== undefined ||
@@ -1896,7 +2040,7 @@ function timelineRowEntries(
       (entry) =>
         entry.kind !== "work" ||
         !workEntryHiddenByToolCallVisibility(entry.entry, visibility) ||
-        botMessageCallOf(entry.entry) !== null ||
+        standaloneToolCall(entry.entry) ||
         // Keep deferred-turn anchors so their fold stays reachable even when tool calls are hidden.
         entry.entry.projectedItem?.item.deferredWork?.deferredTurn === true,
     );
@@ -2090,7 +2234,7 @@ export function deriveMessagesTimelineRows(
       const entry = timelineEntries[index]!;
       if (
         entry.kind !== "work" ||
-        botMessageCallOf(entry.entry) !== null ||
+        standaloneToolCall(entry.entry) ||
         isHiddenDeferredTurnAnchor(entry.entry) ||
         entry.entry.tone === "error" ||
         entry.entry.sourceActivityKind === "runtime.error" ||
@@ -2430,6 +2574,13 @@ export function deriveMessagesTimelineRows(
         );
         continue;
       }
+      const desktopCall = desktopCallOf(timelineEntry.entry);
+      if (desktopCall !== null) {
+        nextRows.push(
+          desktopCallRow(timelineEntry, desktopCall, workEntryIsInActiveRun(timelineEntry.entry)),
+        );
+        continue;
+      }
       if (
         isPendingApproval(timelineEntry.entry) ||
         (timelineEntry.entry.itemType === "error" &&
@@ -2458,7 +2609,7 @@ export function deriveMessagesTimelineRows(
           if (
             !nextEntry ||
             nextEntry.kind !== "work" ||
-            botMessageCallOf(nextEntry.entry) !== null ||
+            standaloneToolCall(nextEntry.entry) ||
             standaloneTrailingWorkEntryIds.has(nextEntry.id) ||
             isHiddenDeferredTurnAnchor(nextEntry.entry) ||
             nextEntry.entry.sourceActivityKind === "context-compaction" ||
@@ -3282,6 +3433,11 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.text === bb.text &&
         a.error === bb.error
       );
+    }
+
+    case "desktop-call": {
+      const bd = b as typeof a;
+      return a.createdAt === bd.createdAt && a.status === bd.status && a.key === bd.key;
     }
 
     case "mcp-app": {

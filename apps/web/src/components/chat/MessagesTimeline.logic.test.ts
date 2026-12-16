@@ -2749,6 +2749,102 @@ describe("linked timeline resources", () => {
     expect(rows.some((row) => row.kind === "work" || row.kind === "work-live")).toBe(false);
   });
 
+  it("shows desktop calls as cards with each line's result", () => {
+    const desktop = (
+      id: string,
+      toolName: string,
+      status: "running" | "completed",
+      input: unknown,
+      output?: unknown,
+    ): TimelineEntry => ({
+      id,
+      kind: "work",
+      createdAt: "2026-09-08T10:00:02Z",
+      entry: {
+        id,
+        runId,
+        createdAt: "2026-09-08T10:00:02Z",
+        label: "Desktop",
+        tone: "tool",
+        itemType: "dynamic_tool",
+        toolLifecycleStatus: status === "running" ? "inProgress" : "completed",
+        projectedItem: {
+          item: {
+            id,
+            runId,
+            type: "dynamic_tool",
+            status,
+            toolName,
+            input,
+            ...(output === undefined ? {} : { output }),
+          },
+        } as OrchestrationV2ProjectedTurnItem,
+      },
+    });
+    const rows = deriveMessagesTimelineRows({
+      ...common,
+      isWorking: true,
+      runningRunId: runId,
+      timelineEntries: [
+        desktop(
+          "look",
+          "mcp__t3-code__desktop_observe",
+          "completed",
+          {},
+          {
+            structuredContent: {
+              display: 0,
+              frontApp: "Slack",
+              ink: [{ id: "#1" }],
+              screenshot: { mimeType: "image/jpeg", width: 1568, height: 1014 },
+            },
+          },
+        ),
+        desktop(
+          "act",
+          "mcp__t3-code__desktop_act",
+          "completed",
+          { commands: 'click "Send"\nopen "Nope"\nclear' },
+          {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  results: [
+                    { line: 'click "Send"', status: "done", seconds: 0.5, found: { x: 9, y: 8 } },
+                    { line: 'open "Nope"', status: "failed", detail: "No app.", seconds: 0.1 },
+                    { line: "clear", status: "skipped" },
+                  ],
+                }),
+              },
+            ],
+          },
+        ),
+        desktop("busy", "mcp__t3-code__desktop_act", "running", { commands: "wait 1" }),
+      ],
+      expandedRunIds: new Set([runId]),
+    });
+    expect(rows.filter((row) => row.kind === "desktop-call")).toMatchObject([
+      {
+        id: "look",
+        tool: "observe",
+        observed: { frontApp: "Slack", width: 1568, height: 1014, marks: 1 },
+      },
+      {
+        id: "act",
+        tool: "act",
+        status: "completed",
+        lines: [
+          { line: 'click "Send"', status: "done", seconds: 0.5, found: { x: 9, y: 8 } },
+          { line: 'open "Nope"', status: "failed", detail: "No app." },
+          { line: "clear", status: "skipped" },
+        ],
+      },
+      { id: "busy", status: "running", lines: [{ line: "wait 1", status: "pending" }] },
+    ]);
+    expect(rows.some((row) => row.kind === "work" || row.kind === "work-live")).toBe(false);
+  });
+
   it("counts delegate_task children while their delegation rows trail the run", () => {
     const child = (id: string): TimelineEntry => ({
       id,
