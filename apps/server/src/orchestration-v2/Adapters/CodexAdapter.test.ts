@@ -1315,6 +1315,15 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       expected: "automation",
     },
     {
+      name: "a task created through MCP",
+      options: {
+        createdBy: "agent",
+        creationSource: "mcp",
+        scheduledTaskId: ScheduledTaskId.make("scheduled-mcp-test"),
+      },
+      expected: "automation",
+    },
+    {
       name: "a message from an MCP tool",
       options: { createdBy: "agent", creationSource: "mcp" },
       expected: "agent",
