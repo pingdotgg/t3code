@@ -71,6 +71,8 @@ import { MessageCopyButton } from "./MessageCopyButton";
 import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { formatBytes } from "../../lib/formatBytes";
+import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
+import { useAttachmentUploadProgress } from "../../hooks/useAttachmentUploadProgress";
 import {
   asKnownContextRecord,
   resolveUserMessageContext,
@@ -284,6 +286,12 @@ function UserVideoAttachment({
   const assetUrl = useAssetUrlState(ctx.activeThreadEnvironmentId, resource);
   const refreshAssetUrl = useAssetUrlRefresh(ctx.activeThreadEnvironmentId, resource);
   const src = assetUrl._tag === "Success" ? assetUrl.url : (file.previewUrl ?? null);
+  // Until the server acknowledges the send, the row carries the composer's attachment id,
+  // whose upload is still tracked under that id.
+  const upload = useAttachmentUploadStore((state) =>
+    downloadable === false ? state.uploadsByImageId[id] : undefined,
+  );
+  const uploadProgress = useAttachmentUploadProgress(id, upload);
 
   if (asset === null && src === null) {
     return (
@@ -325,12 +333,20 @@ function UserVideoAttachment({
       actionsSource={asset ? { kind: "video", name: file.name, src, asset } : undefined}
     />
   );
-  return standalone ? (
-    <div className={cn(MEDIA_EDGE_CLASS_NAME, "overflow-hidden rounded-2xl", cornerClassName)}>
+  return (
+    <div
+      className={cn(
+        "relative",
+        standalone && cn(MEDIA_EDGE_CLASS_NAME, "overflow-hidden rounded-2xl", cornerClassName),
+      )}
+    >
       {player}
+      {uploadProgress !== null && (
+        <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-background/85 px-1 text-center text-3xs text-foreground">
+          {uploadProgress}
+        </span>
+      )}
     </div>
-  ) : (
-    player
   );
 }
 
