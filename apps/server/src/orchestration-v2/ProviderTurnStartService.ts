@@ -3492,6 +3492,7 @@ export const layer: Layer.Layer<
                 run.activeAttemptId,
                 input.launchSlot,
                 run.modelSelection.model,
+                thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
               );
             }
           }

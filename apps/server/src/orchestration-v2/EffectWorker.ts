@@ -811,8 +811,11 @@ const retryWhileLocked = <A>(settlement: Effect.Effect<A, EffectOutbox.EffectOut
     Effect.retry(settlement, { schedule: lockRetrySchedule, while: isLockTimeout }),
   );
 
-type ClaimFilter = Omit<Parameters<EffectOutbox.EffectOutboxV2Shape["claimNext"]>[0], "workerId"> & {
-  readonly launchSlot?: LaunchSlot;
+type ClaimFilter = Omit<
+  Parameters<EffectOutbox.EffectOutboxV2Shape["claimNext"]>[0],
+  "workerId"
+> & {
+  readonly launchSlot?: LaunchSlot | undefined;
 };
 
 export interface OrchestrationEffectWorkerV2Shape {
@@ -823,6 +826,7 @@ export interface OrchestrationEffectWorkerV2Shape {
   readonly runRecoveryOnce: Effect.Effect<boolean, OrchestrationEffectWorkerError>;
   readonly nextClaimableAt: (input?: {
     readonly lane?: EffectOutbox.EffectLane;
+    readonly foregroundOnly?: boolean;
   }) => Effect.Effect<Option.Option<DateTime.Utc>, OrchestrationEffectWorkerError>;
   readonly drain: (maxEffects?: number) => Effect.Effect<number, OrchestrationEffectWorkerError>;
 }
@@ -1158,7 +1162,8 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
         const override = options.lanes?.[lane];
         const config = { ...DEFAULT_EFFECT_LANE_OPTIONS[lane], ...override };
         const hardSemaphore = yield* Semaphore.make(config.hardCap);
-        const claimFilter = { lane } as const;
+        const reserveForeground = lane === "turns" && config.hardCap > 1;
+        let inFlight = 0;
 
         const runWorker = Effect.gen(function* () {
           while (true) {
@@ -1166,32 +1171,45 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
             const outcome = yield* Effect.uninterruptibleMask((restore) =>
               Effect.gen(function* () {
                 yield* restore(hardSemaphore.take(1));
+                // Parked delegates still own a hard permit. Keep the last one for foreground work.
+                inFlight++;
+                const foregroundOnly = reserveForeground && inFlight === config.hardCap;
                 const slot = yield* Deferred.make<"worked" | "idle" | "failed">();
                 yield* restore(
-                  worker.runOnce({
-                    lane,
-                    launchSlot: lane === "turns" ? {
-                      capacity: Math.max(1, Math.min(config.concurrency, config.hardCap) - 1),
-                      release: Deferred.succeed(slot, "worked"),
-                    } : undefined,
-                  }).pipe(
-                    Effect.map((worked) => (worked ? ("worked" as const) : ("idle" as const))),
-                    Effect.catchCause((cause) =>
-                      Effect.logWarning("Orchestration effect worker failed", cause).pipe(
-                        Effect.as("failed" as const),
+                  worker
+                    .runOnce({
+                      lane,
+                      foregroundOnly,
+                      launchSlot:
+                        lane === "turns"
+                          ? {
+                              capacity: Math.max(
+                                1,
+                                Math.min(config.concurrency, config.hardCap) - 1,
+                              ),
+                              release: Deferred.succeed(slot, "worked"),
+                            }
+                          : undefined,
+                    })
+                    .pipe(
+                      Effect.map((worked) => (worked ? ("worked" as const) : ("idle" as const))),
+                      Effect.catchCause((cause) =>
+                        Effect.logWarning("Orchestration effect worker failed", cause).pipe(
+                          Effect.as("failed" as const),
+                        ),
                       ),
                     ),
-                  ),
                 ).pipe(
-                  Effect.onExit((exit) =>
-                    hardSemaphore
+                  Effect.onExit((exit) => {
+                    inFlight--;
+                    return hardSemaphore
                       .release(1)
                       .pipe(
                         Effect.andThen(
                           Deferred.succeed(slot, Exit.isSuccess(exit) ? exit.value : "idle"),
                         ),
-                      ),
-                  ),
+                      );
+                  }),
                   Effect.forkIn(scope),
                 );
                 // After this wait the slot claims other work while the execution keeps its running
@@ -1216,7 +1234,10 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
             }
 
             const nextClaimableAt = yield* worker
-              .nextClaimableAt(claimFilter)
+              .nextClaimableAt({
+                lane,
+                foregroundOnly: reserveForeground && inFlight >= config.hardCap - 1,
+              })
               .pipe(
                 Effect.catchCause((cause) =>
                   Effect.logWarning(

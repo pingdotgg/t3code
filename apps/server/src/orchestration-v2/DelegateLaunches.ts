@@ -141,6 +141,7 @@ export interface LaunchSlot {
 }
 
 interface Job {
+  readonly checkout: string | undefined;
   readonly instanceId: ProviderInstanceId;
   readonly model: string | undefined;
   account: Account;
@@ -254,7 +255,12 @@ interface Account {
   requeued?: boolean;
   readonly launches: Map<
     RunAttemptId,
-    { launchedAt: number; acceptedAt?: number; phase: "granted" | "starting" | "stale" }
+    {
+      launchedAt: number;
+      acceptedAt?: number;
+      phase: "granted" | "starting" | "stale";
+      checkout: string | undefined;
+    }
   >;
 }
 
@@ -310,12 +316,18 @@ function modelBlocked({ modelResets }: Account, model: string | undefined) {
 }
 
 function nextJob(account: Account) {
+  // The checkout lease serializes starts. Keep its remaining waiters in parent order here.
+  const waiting = new Set<string>();
+  for (const launch of account.launches.values()) {
+    if (launch.phase === "granted" && launch.checkout) waiting.add(launch.checkout);
+  }
   let selected: { parent: ThreadId; jobs: Set<Job>; job: Job } | undefined;
   let requeued = false;
   for (const [parent, jobs] of account.pending) {
     for (const job of jobs) {
       if (job.order !== undefined) requeued = true;
       if (selected && (job.order ?? Infinity) >= (selected.job.order ?? Infinity)) continue;
+      if (job.checkout && waiting.has(job.checkout)) continue;
       if (modelBlocked(account, job.model)) continue;
       if (!account.requeued) return { parent, jobs, job };
       selected = { parent, jobs, job };
@@ -334,6 +346,7 @@ export class DelegateLaunches extends Context.Service<
       attemptId: RunAttemptId,
       slot: LaunchSlot,
       model?: string,
+      checkout?: string,
     ) => Effect.Effect<Effect.Effect<boolean>, EffectOutboxError, Scope.Scope>;
     readonly accepted: (attemptId: RunAttemptId) => Effect.Effect<void>;
     readonly observe: (
@@ -688,7 +701,7 @@ const make = Effect.gen(function* () {
       accounts.set(key, account);
       occupied++;
       starting.set(account, local + 1);
-      launches.set(job.attemptId, { launchedAt: now, phase: "granted" });
+      launches.set(job.attemptId, { launchedAt: now, phase: "granted", checkout: job.checkout });
       deadline = Math.min(deadline, now + OBSERVATION_MS);
       yield* Deferred.succeed(job.ready, undefined);
     }
@@ -702,7 +715,7 @@ const make = Effect.gen(function* () {
 
   return DelegateLaunches.of({
     acquire: Effect.fn("DelegateLaunches.acquire")(
-      function* (instanceId, parent, attemptId, slot, model) {
+      function* (instanceId, parent, attemptId, slot, model, checkout) {
         const ready = yield* Deferred.make<void>();
         const { key, provider } = yield* accountKey(instanceId);
         const job = yield* Effect.acquireRelease(
@@ -711,7 +724,16 @@ const make = Effect.gen(function* () {
             if (provider) updateLogin(account, provider);
             const previous = granted.get(slot);
             const order = previous?.attemptId === attemptId ? previous.order : undefined;
-            return enqueue(parent, { instanceId, model, account, attemptId, slot, ready, order });
+            return enqueue(parent, {
+              instanceId,
+              model,
+              account,
+              attemptId,
+              slot,
+              ready,
+              order,
+              checkout,
+            });
           }),
           (job) =>
             Effect.gen(function* () {
