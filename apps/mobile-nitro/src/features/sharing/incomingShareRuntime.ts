@@ -28,12 +28,13 @@ import {
 } from "./incomingShareModel.ts";
 
 const INITIAL_SHARE_CHECK_DELAY_MS = 350;
+type ShareResult = "done" | "waitingForTarget" | "reselect";
 
 let installed = false;
 let running = false;
 const pendingShares: ParsedIncomingShare[] = [];
 let pendingClearFingerprint: string | null = null;
-let waitingForTarget = false;
+let shareResult: ShareResult = "done";
 
 function resolveNewChatEnvironmentId(): EnvironmentId | null {
   const draft = appAtomRegistry.get(newChatDraftAtom);
@@ -48,7 +49,8 @@ function resolveNewChatEnvironmentId(): EnvironmentId | null {
 async function applyShareToTarget(
   share: ParsedIncomingShare,
   target: ScopedThreadRef,
-): Promise<void> {
+  isCurrent = () => true,
+): Promise<"done" | "reselect"> {
   const key = `${target.environmentId}:${target.threadId}`;
   // The user did not include this share when they pressed Send. Keep it with the transcript for review.
   globalVoiceSession.cancelPendingSend(key);
@@ -60,11 +62,14 @@ async function applyShareToTarget(
       await new Promise<void>(onComposerDraftsReady);
     }
   }
+  if (!isCurrent()) return "reselect";
   const { warnings } = await addSharedAttachmentFiles({
     key,
     environmentId: target.environmentId,
     fileURLs: share.fileURLs,
+    isCurrent,
   });
+  if (!isCurrent()) return "reselect";
   if (share.text) {
     // An import can fail and retry, or a new dictation can queue Send while we wait.
     globalVoiceSession.cancelPendingSend(key);
@@ -74,6 +79,7 @@ async function applyShareToTarget(
   if (warnings.length > 0) {
     void showAlert(m(msg("Some shared content was skipped")), warnings.join("\n"));
   }
+  return "done";
 }
 
 async function cleanupShareFiles(uris: ReadonlyArray<string>): Promise<void> {
@@ -81,35 +87,40 @@ async function cleanupShareFiles(uris: ReadonlyArray<string>): Promise<void> {
   await Promise.all(uris.map((uri) => platform.removeFileAtUri(uri).catch(() => undefined)));
 }
 
-async function presentShare(share: ParsedIncomingShare): Promise<boolean> {
+async function presentShare(share: ParsedIncomingShare, reselect: boolean): Promise<ShareResult> {
   const activeRoute = appAtomRegistry.get(activeNavigationRouteAtom);
-  // If an existing thread is currently open on screen, let the user pick current thread vs new chat.
-  if (activeRoute.name === "Thread" && activeRoute.threadRef !== null) {
-    const choice = await chooseOption(m(msg("Add shared content")), [
-      { title: m(msg("Current thread")), selected: false },
-      { title: m(msg("New chat")), selected: false },
-    ]);
-    if (choice === 0) {
-      await applyShareToTarget(share, activeRoute.threadRef);
-      return true;
+  const thread = activeRoute.name === "Thread" ? activeRoute.threadRef : null;
+  let draft = appAtomRegistry.get(newChatDraftAtom);
+  if (thread !== null || reselect) {
+    const options = [{ title: m(msg("New chat")), selected: false }];
+    if (thread !== null) options.unshift({ title: m(msg("Current thread")), selected: false });
+    const choice = await chooseOption(m(msg("Add shared content")), options);
+    if (choice < 0) return "done";
+    if (choice === 0 && thread !== null) return applyShareToTarget(share, thread);
+    if (activeRoute.name === "NewChat" && appAtomRegistry.get(newChatDraftAtom) !== draft) {
+      return "reselect";
     }
-    if (choice < 0) return false;
   }
 
-  let draft = appAtomRegistry.get(newChatDraftAtom);
   if (activeRoute.name !== "NewChat" || draft === null) {
     beginNewChat();
     draft = appAtomRegistry.get(newChatDraftAtom);
   }
   const environmentId = resolveNewChatEnvironmentId();
+  openNewChatWithDraft();
   if (draft === null || environmentId === null) {
-    openNewChatWithDraft();
-    return false;
+    return "waitingForTarget";
   }
 
-  openNewChatWithDraft();
-  await applyShareToTarget(share, { environmentId, threadId: draft.threadId });
-  return true;
+  // Compose can replace the one unsent draft while a read or a file import is pending.
+  const { threadId } = draft;
+  return applyShareToTarget(
+    share,
+    { environmentId, threadId },
+    () =>
+      appAtomRegistry.get(newChatDraftAtom)?.threadId === threadId &&
+      resolveNewChatEnvironmentId() === environmentId,
+  );
 }
 
 // Both platforms keep one batch. Snapshot each arrival even while the picker or an import is open.
@@ -137,9 +148,9 @@ async function ingestShares(): Promise<void> {
     while (true) {
       const share = pendingShares[0];
       if (!share) return;
-      const applied = await presentShare(share);
-      waitingForTarget = !applied && resolveNewChatEnvironmentId() === null;
-      if (waitingForTarget) return;
+      shareResult = await presentShare(share, shareResult === "reselect");
+      if (shareResult === "reselect") continue;
+      if (shareResult === "waitingForTarget") return;
 
       await cleanupShareFiles(share.allFileURIs);
       pendingShares.shift();
@@ -177,7 +188,7 @@ export function installIncomingShareRuntime(): () => void {
 
   // If a share arrived before any environment loaded, deliver it once the catalog settles.
   const stopCatalog = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, (catalog) => {
-    if (catalog.isReady && waitingForTarget && catalog.entries.size > 0) {
+    if (catalog.isReady && shareResult === "waitingForTarget" && catalog.entries.size > 0) {
       triggerIngest();
     }
   });

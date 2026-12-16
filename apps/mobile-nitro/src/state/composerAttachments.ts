@@ -827,6 +827,7 @@ async function importSharedAttachments(input: {
   readonly key: string;
   readonly environmentId: EnvironmentId;
   readonly fileURLs: ReadonlyArray<string>;
+  readonly isCurrent: () => boolean;
 }): Promise<{ readonly addedCount: number; readonly warnings: ReadonlyArray<string> }> {
   if (input.fileURLs.length === 0) return { addedCount: 0, warnings: [] };
   const remaining = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(input.key).length;
@@ -884,6 +885,10 @@ async function importSharedAttachments(input: {
     }
   }
   discardAttachmentFiles(rejected.map((picked) => ({ ...picked, id: "", kind: "file" })));
+  if (!input.isCurrent()) {
+    discardAttachmentFiles(accepted);
+    return { addedCount: 0, warnings: [] };
+  }
   if (accepted.length > 0) {
     setDraft(input.key, input.environmentId, [...readDraftAttachments(input.key), ...accepted]);
   }
