@@ -566,6 +566,7 @@ interface SidebarVirtualNavBridge {
 
 const NOOP_REVEAL_ROW = () => {};
 const NOOP_SET_FOCUSED_ROW_ID = () => {};
+const EMPTY_PINNED_INDICES: readonly number[] = [];
 
 function SidebarVirtualLeaseBoundary({
   enabled,
@@ -2625,7 +2626,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const headingIndex = sidebarListItems.findIndex(
         (item) => sidebarListItemId(item) === activeKey,
       );
-      for (const item of sidebarListItems.slice(headingIndex + 1)) {
+      for (let i = headingIndex + 1; headingIndex >= 0 && i < sidebarListItems.length; i += 1) {
+        const item = sidebarListItems[i]!;
         if (item.kind !== "thread" || !members.has(item.key)) break;
         if (item.hidden) continue;
         const row = list?.querySelector(`li[data-thread-item="${CSS.escape(item.key)}"]`);
@@ -4095,8 +4097,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const isVirtualized =
     !isSearchingThreads && virtualEntries.length > SIDEBAR_VIRTUALIZATION_THRESHOLD;
-  const pinnedVirtualIndices = ((): number[] => {
-    if (!isVirtualized) return [];
+  const pinnedVirtualIndices = ((): readonly number[] => {
+    if (!isVirtualized) return EMPTY_PINNED_INDICES;
     const pinned: number[] = [];
     const draggedMemberKeys =
       draggedOutline === undefined ? null : new Set(draggedOutline.members.map(threadShellKey));
@@ -4131,7 +4133,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
       }
     }
-    return pinned;
+    return pinned.length === 0 ? EMPTY_PINNED_INDICES : pinned;
   })();
 
   return (

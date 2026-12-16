@@ -97,18 +97,36 @@ export function computeVirtualOffsets(
   measuredStrides: ReadonlyMap<string, SidebarMeasuredStride>,
   groupStrides: ReadonlyMap<string, number> = EMPTY_GROUP_STRIDES,
 ): number[] {
-  const offsets = new Array<number>(items.length + 1);
+  const count = items.length;
+  const offsets = new Array<number>(count + 1);
   offsets[0] = 0;
-  for (let i = 0; i < items.length; i += 1) {
+  const hasMeasured = measuredStrides.size > 0;
+  const hasGroups = groupStrides.size > 0;
+  let total = 0;
+  let lastGroup: string | undefined;
+  let lastGroupStride: number | undefined;
+  for (let i = 0; i < count; i += 1) {
     const item = items[i]!;
-    const cached = measuredStrides.get(item.key);
-    const measured =
-      cached !== undefined && cached.strideGroup === item.strideGroup ? cached.stride : undefined;
-    const stride =
-      measured ??
-      (item.strideGroup !== undefined ? groupStrides.get(item.strideGroup) : undefined) ??
-      item.estimatedStride;
-    offsets[i + 1] = offsets[i]! + stride;
+    let stride: number | undefined;
+    if (hasMeasured) {
+      const cached = measuredStrides.get(item.key);
+      if (cached !== undefined && cached.strideGroup === item.strideGroup) {
+        stride = cached.stride;
+      }
+    }
+    if (stride === undefined) {
+      const group = item.strideGroup;
+      if (hasGroups && group !== undefined) {
+        if (group !== lastGroup) {
+          lastGroup = group;
+          lastGroupStride = groupStrides.get(group);
+        }
+        stride = lastGroupStride;
+      }
+      stride ??= item.estimatedStride;
+    }
+    total += stride;
+    offsets[i + 1] = total;
   }
   return offsets;
 }
@@ -174,35 +192,66 @@ export function buildVirtualSegments(
   const clampedStart = Math.max(0, Math.min(startIndex, count - 1));
   const clampedEnd = Math.max(clampedStart, Math.min(endIndex, count - 1));
 
-  const indexSet = new Set<number>();
-  for (let i = clampedStart; i <= clampedEnd; i += 1) indexSet.add(i);
-  for (const pinned of pinnedIndices) {
-    if (pinned >= 0 && pinned < count) indexSet.add(pinned);
+  let beforePinned: number[] | null = null;
+  let afterPinned: number[] | null = null;
+  for (let i = 0; i < pinnedIndices.length; i += 1) {
+    const pinned = pinnedIndices[i]!;
+    if (pinned < 0 || pinned >= count) continue;
+    if (pinned < clampedStart) {
+      if (beforePinned === null) beforePinned = [pinned];
+      else beforePinned.push(pinned);
+    } else if (pinned > clampedEnd) {
+      if (afterPinned === null) afterPinned = [pinned];
+      else afterPinned.push(pinned);
+    }
   }
-  const mounted = [...indexSet].sort((a, b) => a - b);
+  if (beforePinned !== null && beforePinned.length > 1) beforePinned.sort((a, b) => a - b);
+  if (afterPinned !== null && afterPinned.length > 1) afterPinned.sort((a, b) => a - b);
 
   const segments: SidebarVirtualSegment[] = [];
   let cursor = 0;
   let beforeSpacerSlot = 0;
   let afterSpacerSlot = 0;
-  for (const index of mounted) {
-    if (index > cursor) {
-      const span = offsets[index]! - offsets[cursor]!;
-      const height = span - gapPx;
-      if (height > 0) {
-        const key =
-          index <= clampedStart
-            ? `__vspacer:before:${beforeSpacerSlot++}`
-            : `__vspacer:after:${afterSpacerSlot++}`;
-        segments.push({ kind: "spacer", key, height });
+  if (beforePinned !== null) {
+    for (let i = 0; i < beforePinned.length; i += 1) {
+      const index = beforePinned[i]!;
+      if (index < cursor) continue;
+      if (index > cursor) {
+        const height = offsets[index]! - offsets[cursor]! - gapPx;
+        if (height > 0) {
+          segments.push({ kind: "spacer", key: `__vspacer:before:${beforeSpacerSlot++}`, height });
+        }
       }
+      segments.push({ kind: "item", index });
+      cursor = index + 1;
     }
+  }
+  if (clampedStart > cursor) {
+    const height = offsets[clampedStart]! - offsets[cursor]! - gapPx;
+    if (height > 0) {
+      segments.push({ kind: "spacer", key: `__vspacer:before:${beforeSpacerSlot++}`, height });
+    }
+  }
+  for (let index = clampedStart; index <= clampedEnd; index += 1) {
     segments.push({ kind: "item", index });
-    cursor = index + 1;
+  }
+  cursor = clampedEnd + 1;
+  if (afterPinned !== null) {
+    for (let i = 0; i < afterPinned.length; i += 1) {
+      const index = afterPinned[i]!;
+      if (index < cursor) continue;
+      if (index > cursor) {
+        const height = offsets[index]! - offsets[cursor]! - gapPx;
+        if (height > 0) {
+          segments.push({ kind: "spacer", key: `__vspacer:after:${afterSpacerSlot++}`, height });
+        }
+      }
+      segments.push({ kind: "item", index });
+      cursor = index + 1;
+    }
   }
   if (cursor < count) {
-    const span = offsets[count]! - offsets[cursor]!;
-    const height = span - gapPx;
+    const height = offsets[count]! - offsets[cursor]! - gapPx;
     if (height > 0) {
       segments.push({ kind: "spacer", key: `__vspacer:after:${afterSpacerSlot++}`, height });
     }
@@ -394,9 +443,11 @@ export function useSidebarVirtualizer<TItem extends SidebarVirtualItemDescriptor
 
     if (shouldUpdateVirtualRange(currentOffsets, currentRange, scrollOffset, viewportHeight)) {
       const next = findVisibleVirtualRange(currentOffsets, scrollOffset, viewportHeight);
-      rangeRef.current = next;
-      onWindowShiftStable();
-      store.setWindowRange(next);
+      if (next.startIndex !== currentRange.startIndex || next.endIndex !== currentRange.endIndex) {
+        rangeRef.current = next;
+        onWindowShiftStable();
+        store.setWindowRange(next);
+      }
     }
   });
 
