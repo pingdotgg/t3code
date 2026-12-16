@@ -1,4 +1,4 @@
-import { mFallback, msg, select, part } from "gt-i18n";
+import { mSource, msg, select, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type {
   EnvironmentId,
@@ -91,20 +91,17 @@ export function isShownUnderParent(
  * `movedCopyKeysAtom` dropped it because the continuation was archived or deleted.
  */
 export function movedThreadCopyKeys(
-  threads: Iterable<
+  threads: ReadonlyArray<
     Pick<EnvironmentThreadShell, "environmentId" | "id"> & {
       readonly handoff?: EnvironmentThreadShell["handoff"];
     }
   >,
 ): ReadonlySet<string> {
   const departed: Array<{ readonly key: string; readonly continuesAs: string }> = [];
-  const listed = new Set<string>();
   for (const thread of threads) {
-    const key = threadKey({ environmentId: thread.environmentId, threadId: thread.id });
-    listed.add(key);
     if (thread.handoff?.state === "departed") {
       departed.push({
-        key,
+        key: threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
         continuesAs: threadKey({
           environmentId: thread.handoff.environmentId,
           threadId: thread.handoff.threadId,
@@ -112,6 +109,12 @@ export function movedThreadCopyKeys(
       });
     }
   }
+  if (departed.length === 0) return new Set();
+  const listed = new Set(
+    threads.map((thread) =>
+      threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+    ),
+  );
   return new Set(departed.flatMap((copy) => (listed.has(copy.continuesAs) ? [copy.key] : [])));
 }
 
@@ -290,7 +293,7 @@ const sameRequests = (
 
 export function childThreadInputsTitle(
   children: ReadonlyArray<Pick<EnvironmentThreadShell, "hasPendingApprovals" | "lineage">>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const approvals = children.filter((child) => child.hasPendingApprovals).length;
   const need = approvals === 0 ? "input" : approvals === children.length ? "approval" : "you";
@@ -403,7 +406,20 @@ function quietRows<Row>(
 const shellKey = (thread: EnvironmentThreadShell) =>
   threadKey({ environmentId: thread.environmentId, threadId: thread.id });
 
+/**
+ * A quiet list of its own over `source`. It starts from live rows each time a reader mounts it,
+ * so a picker that opens mid-run sorts by current timestamps rather than ones the shared list held.
+ */
+export function quietThreadShellList(source: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>) {
+  return quietRows(source, shellKey, sameQuietThreadShell);
+}
+
 /** The server's side of `sameQuietThreadShell`. `running`: the run of `after` is active. */
+export interface ThreadWorkspace {
+  readonly projectId: OrchestrationV2ThreadShell["projectId"];
+  readonly worktreePath: OrchestrationV2ThreadShell["worktreePath"];
+}
+
 export function sameQuietThread(
   before: OrchestrationV2ThreadShell,
   after: OrchestrationV2ThreadShell,
@@ -751,6 +767,21 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-quiet-thread-shell:${key}`));
   });
 
+  // Workspace pickers read only where the thread's files live, so runs, visits and
+  // status changes leave them alone.
+  const threadWorkspaceAtomFamily = Atom.family((key: string) => {
+    let previous: ThreadWorkspace | null = null;
+    return Atom.make((get) => {
+      const shell = get(threadShellAtomFamily(key));
+      if (shell === null) return (previous = null);
+      if (previous?.projectId === shell.projectId && previous.worktreePath === shell.worktreePath) {
+        return previous;
+      }
+      previous = { projectId: shell.projectId, worktreePath: shell.worktreePath };
+      return previous;
+    }).pipe(Atom.withLabel(`environment-thread-workspace:${key}`));
+  });
+
   const hasChildThreadInputsAtom = Atom.make((get) => {
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       if (get(environmentThreadsAtom(environmentId)).some(asksParent)) return true;
@@ -862,6 +893,7 @@ export function createEnvironmentThreadShellAtoms(input: {
             thread.title === next[index]?.title &&
             thread.hasPendingApprovals === next[index]?.hasPendingApprovals &&
             thread.hasPendingUserInput === next[index]?.hasPendingUserInput &&
+            thread.pendingGuestMessageCount === next[index]?.pendingGuestMessageCount &&
             thread.pendingSubagentRequest === next[index]?.pendingSubagentRequest,
         )
       ) {
@@ -1196,6 +1228,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       threadShellsForProjectRefsAtomFamily(projectRefCollectionKey(refs)),
     threadShellAtom: (ref: ScopedThreadRef) => threadShellAtomFamily(threadKey(ref)),
     quietThreadShellAtom: (ref: ScopedThreadRef) => quietThreadShellAtomFamily(threadKey(ref)),
+    threadWorkspaceAtom: (ref: ScopedThreadRef) => threadWorkspaceAtomFamily(threadKey(ref)),
     childThreadInputsAtom: (ref: ScopedThreadRef) => childThreadInputsAtomFamily(threadKey(ref)),
     descendantSubagentsAtom: (ref: ScopedThreadRef) =>
       descendantSubagentsAtomFamily(threadKey(ref)),
