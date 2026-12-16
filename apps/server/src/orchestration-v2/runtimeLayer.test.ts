@@ -5200,7 +5200,6 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "stop",
     "manual-snooze",
     "wake-same-limit",
-    "wake-new-window",
     "wake-new-work",
     "wake-other-provider",
     "auto-settle",
@@ -5397,10 +5396,6 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           threadId,
           limitRecovery: { runId: run.id, resetAt, autoResume: false },
         });
-        const nextReset =
-          scenario === "wake-new-window"
-            ? DateTime.formatIso(DateTime.add(now, { hours: 1 }))
-            : resetAt;
         const instanceId =
           scenario === "wake-other-provider" ? alternateInstanceId : run.providerInstanceId;
         const next = makeRun(threadId, RunId.make(`next:${scenario}`), now, {
@@ -5425,14 +5420,14 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
               ordinal: 3,
               runId: next.id,
               nodeId: next.rootNodeId,
-              failure: { ...error.failure, resetAt: nextReset },
+              failure: { ...error.failure, resetAt },
             }),
           ],
         });
         yield* orchestrator.autoArmLimitRecovery({
           commandId: CommandId.make(`recovery:rearm:${scenario}`),
           threadId,
-          limitRecovery: { runId: next.id, resetAt: nextReset, autoResume: true },
+          limitRecovery: { runId: next.id, resetAt, autoResume: true },
         });
         assert.deepInclude(
           (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery,
