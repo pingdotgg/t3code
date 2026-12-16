@@ -1,8 +1,17 @@
-import { RunId } from "@t3tools/contracts";
+import {
+  MessageId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  type OrchestrationV2Run,
+  type OrchestrationV2RunStatus,
+} from "@t3tools/contracts";
+import { DateTime } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   nextThreadAnnouncement,
+  offeredPromptSuggestion,
   type ThreadActivitySnapshot,
   type ThreadAnnouncementMemory,
 } from "./threadActivityAnnouncement.ts";
@@ -55,5 +64,49 @@ describe("nextThreadAnnouncement", () => {
         idle(secondRun, "completed"),
       ]),
     ).toEqual(["Needs approval", "Needs your input", "Done"]);
+  });
+});
+
+const run = (id: RunId, ordinal: number, status: OrchestrationV2RunStatus): OrchestrationV2Run => ({
+  id,
+  threadId: ThreadId.make("thread-1"),
+  ordinal,
+  providerInstanceId: ProviderInstanceId.make("codex"),
+  modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+  providerThreadId: null,
+  userMessageId: MessageId.make("message-1"),
+  rootNodeId: null,
+  activeAttemptId: null,
+  status,
+  requestedAt: DateTime.makeUnsafe(ordinal * 1000),
+  startedAt: DateTime.makeUnsafe(ordinal * 1000),
+  completedAt: DateTime.makeUnsafe(ordinal * 1000 + 500),
+  checkpointId: null,
+  contextHandoffId: null,
+});
+
+describe("offeredPromptSuggestion", () => {
+  const suggestion = { runId: firstRun, text: "Run the tests" };
+  const latest = (runId: RunId, status: OrchestrationV2RunStatus) => ({
+    runId,
+    status,
+    startedAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  it("offers the suggestion again once a rewind rolls back the stopped run after it", () => {
+    const runs = [run(firstRun, 1, "completed"), run(secondRun, 2, "rolled_back")];
+    expect(offeredPromptSuggestion(suggestion, latest(secondRun, "rolled_back"), runs)).toBe(
+      suggestion,
+    );
+  });
+
+  it("hides the suggestion when the rewind rolled back its own run", () => {
+    const runs = [run(firstRun, 1, "rolled_back"), run(secondRun, 2, "rolled_back")];
+    expect(offeredPromptSuggestion(suggestion, latest(secondRun, "rolled_back"), runs)).toBeNull();
+  });
+
+  it("waits for detail to show the rollback before offering it", () => {
+    const runs = [run(firstRun, 1, "completed"), run(secondRun, 2, "interrupted")];
+    expect(offeredPromptSuggestion(suggestion, latest(secondRun, "rolled_back"), runs)).toBeNull();
   });
 });
