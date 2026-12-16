@@ -420,18 +420,18 @@ it.effect(
         const defaultFirst = yield* Queue.take(defaultReceived);
         expect(defaultFirst.kind).toBe("snapshot");
         if (defaultFirst.kind === "snapshot") {
+          expect(defaultFirst.snapshotHash).toBeUndefined();
           expect(defaultFirst.turnItemsOmitLocalVisible).toBeUndefined();
           expect(defaultFirst.projection.turnItems).toHaveLength(1);
         }
         yield* Fiber.interrupt(defaultSub);
 
         const received = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
-        const subscription = yield* a.relay
-          .subscribe({ ...input, acceptCompactTurnItems: true, acceptDedupedBodies: true })
-          .pipe(
-            Stream.runForEach((item) => Queue.offer(received, item)),
-            Effect.forkScoped,
-          );
+        const compact = { ...input, acceptCompactTurnItems: true, acceptDedupedBodies: true };
+        const subscription = yield* a.relay.subscribe({ ...compact, ifSnapshotMatches: null }).pipe(
+          Stream.runForEach((item) => Queue.offer(received, item)),
+          Effect.forkScoped,
+        );
 
         const first = yield* Queue.take(received);
         expect(first.kind).toBe("snapshot");
@@ -441,6 +441,20 @@ it.effect(
           const restored = boundedSnapshotProjection(first);
           expect(restored.turnItems).toHaveLength(1);
           expect(restored.turnItems[0]?.id).toBe(turnItem.id);
+          const ifSnapshotMatches = first.snapshotHash;
+          if (!ifSnapshotMatches) throw new Error("Missing linked snapshot hash");
+          const next = (acceptCompactTurnItems: boolean) =>
+            a.relay
+              .subscribe({ ...compact, acceptCompactTurnItems, ifSnapshotMatches })
+              .pipe(Stream.take(1), Stream.runCollect);
+          expect(yield* next(true)).toEqual([{ kind: "synchronized" }]);
+          expect((yield* Ref.get(seenUrls)).at(-1)).toContain(
+            `ifSnapshotMatches=${ifSnapshotMatches}`,
+          );
+          // A different wire representation at the same sequence must replace the snapshot.
+          expect(yield* next(false)).toMatchObject([
+            { kind: "snapshot", snapshotSequence: first.snapshotSequence },
+          ]);
         }
 
         // Live event must flush immediately through HTTP compression while the SSE stream stays open.
@@ -477,6 +491,7 @@ it.effect(
         expect(compactStreamUrl).toContain("compactTurnItems=1");
         expect(compactStreamUrl).toContain("dedupeBodies=1");
         expect(compactStreamUrl).toContain("compactIds=1");
+        expect(compactStreamUrl).not.toContain("ifSnapshotMatches");
         expect(historyUrl).toContain("compactIds=1");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),

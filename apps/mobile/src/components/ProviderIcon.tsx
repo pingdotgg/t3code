@@ -195,7 +195,7 @@ export function ProviderInstanceIcon(props: {
         borderRadius: tab.borderRadius + tab.ring,
         borderWidth: tab.ring,
         ...(props.surfaceColor ? { borderColor: props.surfaceColor } : {}),
-        backgroundColor: accentColor ?? (isDarkMode ? "#454545" : "#d0d0d4"),
+        backgroundColor: accentColor ?? (isDarkMode ? "#454545" : "#e4e4e7"),
         alignItems: "center",
         justifyContent: "center",
         ...(corner ? {} : { marginLeft: -tab.overlap, marginBottom: -tab.drop }),

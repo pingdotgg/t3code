@@ -400,7 +400,7 @@ async function odfHtml(
   const level = node.name === "text:h" ? Number(node.attrs["text:outline-level"]) : NaN;
   const tag =
     Number.isSafeInteger(level) && level >= 1 ? `h${Math.min(level, 6)}` : tags[node.name];
-  if (tag === "span" && childHidden) return children;
+  if (tag === "span" && (childHidden || !children)) return children;
   const { marks, normalWeight, normalStyle } = style ?? {
     marks: [],
     normalWeight: false,
@@ -480,7 +480,10 @@ async function odfHtml(
       if (max > 1 && Number.isSafeInteger(span) && span > 1)
         attributes += ` ${name}="${Math.min(span, max)}"`;
     }
-  const markup = `<${tag}${attributes}>${content}</${tag}>`;
+  // Writer shows a paragraph with no text as a blank line, but hides one whose text is all hidden;
+  // an empty <p> collapses into the margins around it.
+  const blank = paragraph && !children && !text(node);
+  const markup = `<${tag}${attributes}>${blank ? "<br>" : content}</${tag}>`;
   reserveMarkup(count * markup.length - children.length);
   return markup.repeat(count);
 }

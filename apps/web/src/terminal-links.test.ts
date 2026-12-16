@@ -190,6 +190,16 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["make: *** [Makefile:2: all] Error 1", "Makefile:2"],
+    ["make: [Makefile:2: all] Error 1 (ignored)", "Makefile:2"],
+  ])("opens the makefile of the GNU Make recipe failure %j at its line", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line).filter((match) => match.start === start)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it.each([
     ["In deploy.sh line 3:", "deploy.sh", "deploy.sh:3"],
     ["In install.bash line 12:", "install.bash", "install.bash:12"],
   ])("opens the file of the ShellCheck finding %j at its line", (line, path, text) => {
@@ -285,6 +295,15 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["scanner.l:2: unrecognized rule", "scanner.l:2"],
+    ["lexer.ll:3: undefined definition {nodef}", "lexer.ll:3"],
+  ])("opens the flex scanner in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
   it("opens the Java file in a javac diagnostic at its line", () => {
     expect(
       extractTerminalLinks(
@@ -324,12 +343,13 @@ describe("extractTerminalLinks", () => {
     },
   );
 
-  it.each(["Makefile:2: warning: overriding recipe", "see Makefile:2: *** missing separator"])(
-    "leaves the makefile in %j unlinked",
-    (line) => {
-      expect(extractTerminalLinks(line)).toEqual([]);
-    },
-  );
+  it.each([
+    "Makefile:2: warning: overriding recipe",
+    "see Makefile:2: *** missing separator",
+    "make[1]: *** [Makefile:2: all] Error 1",
+  ])("leaves the makefile in %j unlinked", (line) => {
+    expect(extractTerminalLinks(line)).toEqual([]);
+  });
 
   it.each([
     "│   on my main.tf line 5, in resource",
@@ -495,6 +515,15 @@ describe("extractTerminalLinks", () => {
     );
   });
 
+  it.each(["src/routes/{-$locale}/about.tsx:3:5", "src/routes/files/{$}.tsx:3:5"])(
+    "keeps the TanStack Router param route %s whole in a tsc error",
+    (text) => {
+      expect(
+        extractTerminalLinks(`${text} - error TS2322: Type 'number' is not assignable`),
+      ).toEqual([{ kind: "path", text, start: 0, end: text.length }]);
+    },
+  );
+
   it.each([["./src/a.js:1:function inner() {", "./src/a.js:1:function", "./src/a.js:1"]])(
     "keeps %s whole and offers its location as the fallback",
     (line, text, fallback) => {
@@ -597,6 +626,9 @@ describe("extractTerminalLinks", () => {
       "src/Program.fs:10:5",
     ],
     ["src/Module.vb(10,5)", ": error BC30451: 'x' is not declared.", "src/Module.vb:10:5"],
+    ["main.d(12,5)", ": Error: undefined identifier `x`", "main.d:12:5"],
+    ["source/app.d(3)", ": Deprecation: use `y` instead", "source/app.d:3"],
+    ["main.pas(12,5)", ' Error: Identifier not found "x"', "main.pas:12:5"],
   ])(
     "offers the closing location in the compiler diagnostic %s as the fallback",
     (text, rest, fallback) => {
