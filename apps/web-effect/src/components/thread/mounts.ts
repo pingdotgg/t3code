@@ -22,6 +22,8 @@ import {
 import { MessagesSquare, Quote, Volume2 } from "lucide";
 import type { MinimapGutterBand } from "./messages.ts";
 import { createPageScrollController, getTimelinePageScrollKey } from "./pageScroll.ts";
+import { watchAudioPlayback } from "../../lib/mediaAudible.ts";
+import { addMinimapAudioRail, removeMinimapAudioRail } from "../../lib/minimapAudioSync.ts";
 
 import { findRangesIn, revealFolded } from "../../lib/findRuns.ts";
 import { focusedSelection } from "../../lib/ownerWindow.ts";
@@ -882,6 +884,60 @@ export const TrackMinimapGutter = Mount.makeStream(
             observer?.disconnect();
             attributes?.disconnect();
           }),
+      ).pipe(Effect.andThen(Effect.never)),
+    ),
+);
+
+/**
+ * apps/web observeMinimapWave: the wave beside a persistent minimap shows only while this window
+ * is visible and focused, and marks itself `data-in-view` while on screen; the CSS plays it only
+ * while something is audible. With `sync`, the rail also follows system audio while the wave is
+ * on screen and motion is allowed, and "failed" reports that the stream could not start.
+ */
+export const ObserveMinimapWave = Mount.makeStream(
+  "ObserveMinimapWave",
+  { args: { sync: Schema.Boolean } },
+  (wave: HTMLElement, initial) =>
+    Stream.callback<"failed">((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const view = wave.ownerDocument.defaultView;
+          const rail = wave.parentElement;
+          if (!view || !rail) return null;
+          const motion = initial.sync ? view.matchMedia("(prefers-reduced-motion: reduce)") : null;
+          const stopAudible = watchAudioPlayback();
+          let following = false;
+          const update = () => {
+            const { document } = view;
+            wave.hidden = document.visibilityState !== "visible" || !document.hasFocus();
+            if (!motion) return;
+            const follow = !wave.hidden && wave.hasAttribute("data-in-view") && !motion.matches;
+            if (follow === following) return;
+            following = follow;
+            if (follow) addMinimapAudioRail(rail, () => Queue.offerUnsafe(queue, "failed"));
+            else removeMinimapAudioRail(rail);
+          };
+          update();
+          motion?.addEventListener("change", update);
+          view.document.addEventListener("visibilitychange", update);
+          view.addEventListener("focus", update);
+          view.addEventListener("blur", update);
+          const observer = new view.IntersectionObserver((entries) => {
+            wave.toggleAttribute("data-in-view", entries.at(-1)?.isIntersecting ?? false);
+            update();
+          });
+          observer.observe(wave);
+          return () => {
+            motion?.removeEventListener("change", update);
+            view.document.removeEventListener("visibilitychange", update);
+            view.removeEventListener("focus", update);
+            view.removeEventListener("blur", update);
+            observer.disconnect();
+            removeMinimapAudioRail(rail);
+            stopAudible();
+          };
+        }),
+        (stop) => Effect.sync(() => stop?.()),
       ).pipe(Effect.andThen(Effect.never)),
     ),
 );

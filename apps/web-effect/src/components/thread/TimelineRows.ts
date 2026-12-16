@@ -18,7 +18,7 @@ import { markdownPlainText } from "../../lib/wordsMarkdown.ts";
 import { type MinimapGutterBand, ThreadViewMessage } from "./messages.ts";
 import type { ThreadRow } from "../../domain/thread/timeline.ts";
 import { LucideIcon, PlainButton } from "../../ui/index.ts";
-import { TrackMinimapGutter } from "./mounts.ts";
+import { ObserveMinimapWave, TrackMinimapGutter } from "./mounts.ts";
 
 type H = Html.H<ThreadViewMessage>;
 
@@ -138,6 +138,8 @@ export function renderMinimap(
     readonly hoverRowId: string | null;
     readonly currentRowId: string | null;
     readonly gutter: MinimapGutterBand;
+    /** Whether the wave follows system audio (desktop only, Settings → Appearance). */
+    readonly syncAudio: boolean;
   },
 ) {
   const turns = minimapTurns(rows);
@@ -236,9 +238,25 @@ export function renderMinimap(
               navigationRoom ? "max-w-10" : "max-w-2",
               state.gutter === "none" ? "pointer-events-none" : "pointer-events-auto",
             )
+            .attr("data-minimap-rail", "")
             .attr("style", `height:${height}`)
             .children(
               step("previous", previous),
+              persistent &&
+                h.span
+                  // A new wave for a new mode: the system audio stream starts and stops with it.
+                  .key(state.syncAudio ? "synced-wave" : "wave")
+                  .attr("aria-hidden", "true")
+                  .class(
+                    "minimap-wave pointer-events-none absolute -inset-y-px right-0 left-[min(0.5rem,33.333%)] max-w-3 overflow-hidden",
+                  )
+                  // One 2px stripe per strip: the wave shows through each strip's line.
+                  .style({ maskSize: `100% calc((100% - 2px) / ${turns.length - 1})` })
+                  .onMount(
+                    ObserveMinimapWave({ sync: state.syncAudio }).pipe(
+                      Mount.map(() => ThreadViewMessage.FailedMinimapAudioSync()),
+                    ),
+                  ),
               turns.map((turn, index) =>
                 PlainButton(h, {
                   onPress: ThreadViewMessage.SelectedMinimapTurn({ rowId: turn.id }),
@@ -269,6 +287,7 @@ export function renderMinimap(
                     h.span
                       .attr("aria-hidden", "true")
                       .attr("data-minimap-strip", "")
+                      .style({ "--beat": `var(--beat-${5 - Math.abs((index % 10) - 5)}, 0.333)` })
                       .attr("data-in-view", index === current ? "true" : "false")
                       .class(
                         "pointer-events-none absolute top-1/2 left-0 h-0.5 w-6 origin-left -translate-y-1/2 rounded-full transition-transform duration-150 after:absolute after:inset-0 after:rounded-full after:bg-foreground/55 after:opacity-0 after:transition-opacity after:duration-150 data-[in-view=true]:after:opacity-100",

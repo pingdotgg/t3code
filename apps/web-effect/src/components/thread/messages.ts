@@ -188,6 +188,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   /** An arrow, Home or End on a focused minimap strip: preview that turn and focus its strip. */
   SteppedMinimapTurn: { rowId: Schema.String },
   ChangedMinimapGutter: { band: MinimapGutterBand },
+  /** The minimap could not start following system audio, so sync turns off. */
+  FailedMinimapAudioSync: {},
   RequestedComposerInsert: { text: Schema.String },
   /** A response's Reply: the composer's next message replies to it (apps/web replyToResponse). */
   RequestedComposerReply: {

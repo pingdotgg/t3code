@@ -223,6 +223,7 @@ import {
 import type { SidebarMenuItem } from "./sidebar/sidebarMenus.ts";
 import { nativeItem } from "./sidebar/sidebarNativeMenu.ts";
 import { isElectron } from "../lib/desktop.ts";
+import { MinimapSystemAudio } from "../lib/minimapAudioSync.ts";
 import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import { StartNativeFileDrag } from "./desktop/drag/nativeFileDrag.ts";
 import { ThreadDetailsCard } from "./thread/ThreadDetailsCard.ts";
@@ -2223,6 +2224,7 @@ const ThreadViewBase = Html.component({
   events: ThreadViewEvents,
   reads: {
     i18n: I18n,
+    minimapSystemAudio: MinimapSystemAudio,
     lastInvokedScripts: StoredLastInvokedScripts,
     dismissedBranchMismatches: DismissedBranchMismatches,
     dismissedThreadHandoffs: DismissedThreadHandoffs,
@@ -3204,6 +3206,17 @@ const ThreadViewBase = Html.component({
       HoveredMinimapTurn: ($, { rowId }) =>
         rowId === $.model.minimapHover ? $ : $.evolve({ minimapHover: rowId }),
       ChangedMinimapGutter: ($, { band }) => $.evolve({ minimapGutter: band }),
+      FailedMinimapAudioSync: ($) =>
+        $.run(MinimapSystemAudio.set(false)).send(
+          Toast.Owner,
+          Toast.add({
+            id: "minimap-system-audio",
+            variant: "error",
+            title: messagesFor($.reads.i18n.locale)(
+              msg("Could not start system audio sync. Check screen and system audio permissions."),
+            ),
+          }),
+        ),
       SteppedMinimapTurn: ($, { rowId }) =>
         $.evolve({ minimapHover: rowId }).run(
           HtmlCommand.focus(MinimapStripRef.at(rowId), () => Component.noop),
@@ -4455,6 +4468,7 @@ const ThreadViewBase = Html.component({
                 hoverRowId: model.minimapHover,
                 currentRowId: minimapTurnAt(snapshot.rows, model.firstVisibleRowId),
                 gutter: model.minimapGutter,
+                syncAudio: isElectron && h.reads.minimapSystemAudio,
               }),
 
             // Mounted only while this thread is on screen so hidden kept threads don't retain
