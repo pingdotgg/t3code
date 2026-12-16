@@ -1033,6 +1033,40 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
+  it.effect("hands pointer lock back to the person once they press the page themselves", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      const replies = yield* watchReplies(host);
+      const press = (type: string) => debuggee.tab.webContents.emit("input-event", {}, { type });
+
+      const delivered = debuggee.nextSend();
+      yield* host.handleCommandLine(
+        encodeJson({
+          type: "cdp",
+          ...key,
+          message: encodeJson({
+            id: 1,
+            method: "Input.dispatchMouseEvent",
+            sessionId: "t3-preview-page",
+            params: { type: "mousePressed", x: 1, y: 1 },
+          }),
+        }),
+      );
+      yield* Effect.promise(() => delivered);
+      // Electron reports the relayed press itself as input to the guest.
+      press("mouseDown");
+      expect(host.relayedInputLately(debuggee.tab.webContents)).toBe(true);
+      debuggee.release();
+      expect(yield* Queue.take(replies)).toBe(1);
+      press("mouseMove");
+      expect(host.relayedInputLately(debuggee.tab.webContents)).toBe(true);
+      press("mouseDown");
+      expect(host.relayedInputLately(debuggee.tab.webContents)).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
   const startNavigation =
     (isSameDocument: boolean) => (debuggee: ReturnType<typeof makeDebuggee>) =>
       debuggee.tab.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument });

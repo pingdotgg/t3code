@@ -33,6 +33,8 @@ const AGENT_INPUT_COMMAND =
 /** Relayed input that can activate the page; a pointer travelling over a stream does not. */
 const RELAYED_GESTURE_COMMAND = /"method":"Input\./;
 const POINTER_TRAVEL_COMMAND = /"type":"mouse(?:Moved|Wheel)"/;
+/** Electron input that activates a page; reported for relayed and local input alike. */
+const GESTURE_INPUT_TYPES = new Set(["mouseDown", "rawKeyDown", "keyDown", "touchStart"]);
 /** The same commands as above, by method, for the relay's sends. */
 const AGENT_INPUT_METHOD = /^(?:Input\.|Page\.navigate$|Runtime\.(?:evaluate|callFunctionOn)$)/;
 const AGENT_INPUT_WINDOW_MS = 5_000;
@@ -156,6 +158,8 @@ interface AttachedTab {
   agentInputAt: number;
   /** When relayed input that can activate the page last reached it; T3's own evaluations never do. */
   relayedGestureAt: number;
+  /** Relayed input being dispatched now; a gesture the guest takes outside these is the person's. */
+  relayedGesturesInFlight: number;
   /** When the agent last drove the page with no person's input through a viewer since. */
   agentLedAt: number;
   focusEmulated: boolean;
@@ -210,6 +214,7 @@ interface AttachedTab {
     state: "sent" | "blocked" | "approved";
   } | null;
   readonly onPreventUnload: (event: Electron.Event) => void;
+  readonly onInputEvent: (event: Electron.Event, input: Electron.InputEvent) => void;
   readonly onNavigationStarted: (
     event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
   ) => void;
@@ -652,21 +657,30 @@ export const make = Effect.gen(function* () {
         }
         if (LEAVE_METHODS.has(method)) tab.leave = { method, params, state: "sent" };
       }
-      const result = await (method === "Page.getFrameTree" && received !== undefined
-        ? debuggee.sendCommand(method, params, sessionId).then((result) => {
-            received();
-            return result;
-          })
-        : sendPageCommand(
-            webContents,
-            debuggee,
-            method,
-            params,
-            sessionId,
-            routeMouse,
-            checkInput,
-            routeKeys,
-          ));
+      const gesture = method.startsWith("Input.") && !POINTER_TRAVEL.has(params["type"]);
+      if (gesture) {
+        tab.relayedGesturesInFlight += 1;
+        tab.relayedGestureAt = performance.now();
+      }
+      const result = await (
+        method === "Page.getFrameTree" && received !== undefined
+          ? debuggee.sendCommand(method, params, sessionId).then((result) => {
+              received();
+              return result;
+            })
+          : sendPageCommand(
+              webContents,
+              debuggee,
+              method,
+              params,
+              sessionId,
+              routeMouse,
+              checkInput,
+              routeKeys,
+            )
+      ).finally(() => {
+        if (gesture) tab.relayedGesturesInFlight -= 1;
+      });
       if (method === "Network.clearBrowserCookies") await cookiesCleared?.();
       return result;
     };
@@ -855,6 +869,7 @@ export const make = Effect.gen(function* () {
     tab.debuggee.debugger.off("message", tab.onMessage);
     tab.debuggee.webContents.off("did-navigate", tab.onNewDocument);
     tab.debuggee.webContents.off("will-prevent-unload", tab.onPreventUnload);
+    tab.debuggee.webContents.off("input-event", tab.onInputEvent);
     tab.debuggee.webContents.off("did-start-navigation", tab.onNavigationStarted);
     // Input routed to a frame would wait for a detach event the tab no longer hears.
     const listeners = [...tab.frameDetachListeners.values()].flatMap((set) => [...set]);
@@ -883,6 +898,7 @@ export const make = Effect.gen(function* () {
       downloadCompletions: new Map(),
       agentInputAt: Number.NEGATIVE_INFINITY,
       relayedGestureAt: Number.NEGATIVE_INFINITY,
+      relayedGesturesInFlight: 0,
       agentLedAt: Number.NEGATIVE_INFINITY,
       focusEmulated: false,
       focusChange: null,
@@ -939,6 +955,11 @@ export const make = Effect.gen(function* () {
         else if (tab.leave?.state === "sent" && !event.defaultPrevented)
           tab.leave.state = "blocked";
       },
+      onInputEvent: (_event, input) => {
+        if (tab.relayedGesturesInFlight === 0 && GESTURE_INPUT_TYPES.has(input.type)) {
+          tab.relayedGestureAt = Number.NEGATIVE_INFINITY;
+        }
+      },
       onNavigationStarted: (event) => {
         if (!event.isMainFrame) return;
         if (!event.isSameDocument) tab.navigation++;
@@ -965,6 +986,7 @@ export const make = Effect.gen(function* () {
     debuggee.debugger.on("message", tab.onMessage);
     debuggee.webContents.on("did-navigate", tab.onNewDocument);
     debuggee.webContents.on("will-prevent-unload", tab.onPreventUnload);
+    debuggee.webContents.on("input-event", tab.onInputEvent);
     debuggee.webContents.on("did-start-navigation", tab.onNavigationStarted);
     const announce = () => {
       emit({ type: "attached", ...key });
