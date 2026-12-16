@@ -504,17 +504,19 @@ const make = Effect.gen(function* () {
             const inStore = skipped !== null && (target === skipped || inside(skipped, target));
             if (inStore && !inspectRepositories) return empty;
             const stat = yield* fs.lstat(target);
-            if (stat.type !== "Directory") {
-              return stat.type === "File" && !bytesExceeded
-                ? { ...empty, bytes: reclaimableFileBytes(stat) }
-                : empty;
+            if (stat.type === "SymbolicLink") return empty;
+            if (stat.type === "Directory") {
+              // Only directories are walked further, so only they need the symlinked-parent check.
+              if ((yield* fs.realPath(target)) !== target) return null;
+              if (!inStore && !bytesExceeded) {
+                const names = yield* fs.readDirectory(target);
+                return { target, bytes: 0, names, children: names, directoriesOnly: false };
+              }
+              // Excluded from reclaimed bytes; only walk its directories for nested-repo safety.
+              return yield* readDirectoriesOnly(target);
             }
-            if ((yield* fs.realPath(target)) !== target) return null;
-            if (!inStore && !bytesExceeded) {
-              const names = yield* fs.readDirectory(target);
-              return { target, bytes: 0, names, children: names, directoriesOnly: false };
-            }
-            return yield* readDirectoriesOnly(target);
+            if (bytesExceeded || stat.type !== "File") return empty;
+            return { ...empty, bytes: reclaimableFileBytes(stat) };
           }),
           { concurrency: "unbounded" },
         );
