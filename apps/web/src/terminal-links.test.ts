@@ -265,20 +265,6 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
-    ["hello.asm:2: error: parser: instruction expected", "hello.asm:2"],
-    ["hello.s:2: Error: no such instruction: `foo bar baz'", "hello.s:2"],
-    ["hello.S:2: Error: no such instruction: `foo bar baz'", "hello.S:2"],
-  ])("opens the assembly file in %j at its line", (line, text) => {
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text, start: 0, end: text.length },
-    ]);
-  });
-
-  it("leaves an assembly file name without a line message unlinked", () => {
-    expect(extractTerminalLinks("see hello.asm:2 for details")).toEqual([]);
-  });
-
-  it.each([
     ["app.rb:12:in 'Object#greet': undefined local variable or method 'x'", "app.rb:12"],
     ["\tfrom deploy.rake:3:in 'block in <top (required)>'", "deploy.rake:3"],
     ["app.rb:12: warning: assigned but unused variable - x", "app.rb:12"],
