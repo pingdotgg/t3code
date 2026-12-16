@@ -16,6 +16,7 @@ import * as Equal from "effect/Equal";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { forkParked } from "../serverActivation.ts";
+import type { PurposeClassifier } from "../textGeneration/TextGenerators.ts";
 import { evaluateThreadPurpose } from "../textGeneration/ThreadPurpose.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
 
@@ -24,7 +25,7 @@ type Completed = { threadId: ThreadId; runId: RunId };
 const update = Effect.fn("ThreadPurposeReactor.update")(function* (
   { threadId, runId }: Completed,
   target: { id: ProviderInstanceId | { port: number }; model: string },
-  classifier: ProviderInstanceId | undefined,
+  classifier: PurposeClassifier | undefined,
 ) {
   const engine = yield* OrchestratorV2;
   const { thread, runs } = yield* engine.getThreadRecords(threadId, ["runs"], {
@@ -87,6 +88,7 @@ const desktopTarget = Effect.gen(function* () {
       port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 })),
       model: Schema.NonEmptyString,
       jevGenerator: Schema.optional(ProviderInstanceId),
+      jevSocket: Schema.optional(Schema.Boolean),
     }),
   );
   const settings = yield* fs.readFileString(path.join(config.baseDir, "thread-purpose.json")).pipe(
@@ -97,7 +99,9 @@ const desktopTarget = Effect.gen(function* () {
   return {
     id: { port: settings.port },
     model: settings.model,
-    classifier: settings.jevGenerator,
+    classifier: settings.jevSocket
+      ? { socketPath: path.join(config.baseDir, "purpose-jev.sock") }
+      : settings.jevGenerator,
   };
 });
 

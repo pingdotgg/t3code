@@ -1,3 +1,10 @@
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Exercise the real Unix socket transport.
+import * as NodeHttp from "node:http";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
@@ -334,4 +341,41 @@ it.effect("Jev selects the transition, and only local Qwen writes the card", () 
       latest: "The bridge is open, which route now?",
     });
   }),
+);
+
+it.effect("uses the Jev socket without a T3 key and reports an offline socket", () =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "win32") return;
+    const fs = yield* FileSystem.FileSystem;
+    const socketPath = (yield* Path.Path).join(yield* fs.makeTempDirectoryScoped(), "j");
+    const service = yield* TextGenerators.TextGenerators;
+    const classify = service.classifyPurpose(
+      { socketPath },
+      { focus: "Compare piano rentals", paused: null, history: [], latest: "Draft the playbill" },
+    );
+    const calls: unknown[] = [];
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const route = HttpRouter.add(
+          "POST",
+          "/v1/systemone",
+          Effect.gen(function* () {
+            const req = yield* HttpServerRequest.HttpServerRequest;
+            calls.push([req.method, req.url, req.headers.authorization]);
+            return HttpServerResponse.jsonUnsafe({
+              answers: { transition: { type: "choice", choice: "pause", confidence: 0.9 } },
+            });
+          }),
+        );
+        yield* Layer.build(
+          HttpRouter.serve(route, { disableListenLog: true }).pipe(
+            Layer.provide(NodeHttpServer.layer(NodeHttp.createServer, { path: socketPath })),
+          ),
+        );
+        expect((yield* classify).choice).toBe("pause");
+      }),
+    );
+    expect(calls).toEqual([["POST", "/v1/systemone", undefined]]);
+    yield* Effect.flip(classify);
+  }).pipe(Effect.provide(Layer.merge(layer({}), NodeServices.layer))),
 );

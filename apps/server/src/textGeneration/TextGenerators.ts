@@ -8,6 +8,7 @@ import {
   type TextGeneratorModel,
   textGeneratorForSelection,
 } from "@t3tools/contracts";
+import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Context from "effect/Context";
@@ -32,6 +33,8 @@ import {
 
 import { PurposeChoice, type PurposeEvidence, transitionQuestion } from "./threadPurposeChoice.ts";
 
+export type PurposeClassifier = ProviderInstanceId | { readonly socketPath: string };
+
 /** Text generators configured in settings: model APIs that generate text but cannot run agents. */
 export class TextGenerators extends Context.Service<
   TextGenerators,
@@ -41,7 +44,7 @@ export class TextGenerators extends Context.Service<
       id: ProviderInstanceId,
     ) => Effect.Effect<TextGenerationOperations.Runner | undefined>;
     readonly classifyPurpose: (
-      id: ProviderInstanceId,
+      id: PurposeClassifier,
       state: PurposeEvidence,
     ) => Effect.Effect<typeof PurposeChoice.Type, TextGeneratorRequestError>;
     readonly localQwen: (
@@ -239,13 +242,16 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const classifyPurpose = Effect.fn("TextGenerators.classifyPurpose")(function* (
-    id: ProviderInstanceId,
-    state: PurposeEvidence,
+  const classifierRequest = Effect.fn("TextGenerators.classifierRequest")(function* (
+    id: PurposeClassifier,
   ) {
+    if (allowListed)
+      return yield* new TextGeneratorRequestError({ detail: "Text generators disabled." });
+    if (typeof id !== "string") {
+      return HttpClientRequest.post("http://localhost/v1/systemone");
+    }
     const config = yield* readConfig(id);
     if (
-      allowListed ||
       !config?.enabled ||
       config.kind !== "openaiCompatible" ||
       config.baseUrl.replace(/\/$/u, "") !== "https://api.typesafe.ai/v1" ||
@@ -256,9 +262,17 @@ export const make = Effect.gen(function* () {
       });
     }
     const { apiKey } = yield* connect(config);
-    const questions = { transition: transitionQuestion(state.paused !== null) };
-    const request = HttpClientRequest.post("https://api.typesafe.ai/v1/systemone").pipe(
+    return HttpClientRequest.post("https://api.typesafe.ai/v1/systemone").pipe(
       HttpClientRequest.bearerToken(apiKey),
+    );
+  });
+
+  const classifyPurpose = Effect.fn("TextGenerators.classifyPurpose")(function* (
+    id: PurposeClassifier,
+    state: PurposeEvidence,
+  ) {
+    const questions = { transition: transitionQuestion(state.paused !== null) };
+    const request = (yield* classifierRequest(id)).pipe(
       HttpClientRequest.bodyJsonUnsafe({ model: "jev-1.13.0", state, questions }),
     );
     const result = yield* sendJson(
@@ -266,7 +280,11 @@ export const make = Effect.gen(function* () {
       request,
       Schema.Struct({ answers: Schema.Struct({ transition: PurposeChoice }) }),
     ).pipe(
-      Effect.provideService(HttpClient.HttpClient, http),
+      Effect.provide(
+        typeof id === "string"
+          ? Layer.succeed(HttpClient.HttpClient, http)
+          : NodeHttpClient.layerNodeHttpOptions({ socketPath: id.socketPath }),
+      ),
       Effect.timeoutOrElse({
         duration: "10 seconds",
         orElse: () => Effect.fail(new TextGeneratorRequestError({ detail: "Jev timed out." })),
