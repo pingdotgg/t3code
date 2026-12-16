@@ -3,6 +3,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
+import { getMessages } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, stubGlobal } from "../../test/render";
@@ -456,6 +457,7 @@ it.each([
         },
       }),
     );
+    await getMessages();
     await Promise.resolve();
     expect(TestNotification.sent).toEqual([]);
     expect(state.toast).not.toHaveBeenCalled();
