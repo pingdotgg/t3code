@@ -8,6 +8,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
@@ -417,6 +418,105 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       yield* fs.writeFileString(profile.tokenPath, "synthetic-token-fixture");
       yield* prepareAntigravityProfile({ profileDirectory: profile.geminiHome });
       expect(yield* fs.readFileString(profile.tokenPath)).toBe("synthetic-token-fixture");
+    }),
+  );
+
+  // A Windows Node path cannot preflight the browser helper as a POSIX host.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "caches successful browser helper preflights per executable and platform and retries failures",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+        let spawns = 0;
+        let failNext = true;
+        const flakySpawner = ChildProcessSpawner.make((command) =>
+          Effect.suspend(() => {
+            spawns += 1;
+            if (failNext) {
+              failNext = false;
+              return Effect.fail(
+                PlatformError.systemError({
+                  _tag: "Unknown",
+                  module: "ChildProcess",
+                  method: "spawn",
+                }),
+              );
+            }
+            return spawner.spawn(command);
+          }),
+        );
+        const prepare = (name: string, platform: NodeJS.Platform = "linux") =>
+          prepareAntigravityProfile({
+            profileDirectory: path.join(temporaryDirectory, name),
+            userHome: path.join(temporaryDirectory, "home"),
+            runtimeExecutablePath: process.execPath,
+            platform,
+          }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, flakySpawner));
+
+        expect((yield* prepare("failure").pipe(Effect.flip))._tag).toBe("AcpTransportError");
+        expect(spawns).toBe(1);
+
+        yield* Effect.all([prepare("a"), prepare("b")], { concurrency: "unbounded" });
+        expect(spawns).toBe(2);
+        yield* prepare("c");
+        expect(spawns).toBe(2);
+        yield* prepare("darwin", "darwin");
+        expect(spawns).toBe(3);
+      }),
+  );
+
+  it.effect("skips rewriting unchanged profile settings and copied config files", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+      const userHome = path.join(temporaryDirectory, "home");
+      const profileDirectory = path.join(temporaryDirectory, "profile");
+      const userGemini = path.join(userHome, ".gemini");
+      const userAgents = path.join(userGemini, "AGENTS.md");
+      const userMcp = path.join(userGemini, "config", "mcp_config.json");
+      yield* fs.makeDirectory(path.dirname(userMcp), { recursive: true });
+      yield* fs.writeFileString(userAgents, "global agents rule");
+      yield* fs.writeFileString(userMcp, "{}");
+      const writes: string[] = [];
+      const trackedFs = FileSystem.FileSystem.of({
+        ...fs,
+        writeFileString: (file, data, options) =>
+          Effect.suspend(() => {
+            writes.push(file);
+            return fs.writeFileString(file, data, options);
+          }),
+      });
+      const prepare = () =>
+        prepareAntigravityProfile({ profileDirectory, userHome, platform: "win32" }).pipe(
+          Effect.provideService(FileSystem.FileSystem, trackedFs),
+        );
+
+      yield* prepare();
+      expect(writes.toSorted()).toEqual(
+        [
+          path.join(profileDirectory, ".t3-rule-copies.json"),
+          path.join(profileDirectory, "AGENTS.md"),
+          path.join(profileDirectory, "antigravity-acp", "settings.json"),
+          path.join(profileDirectory, "config", "mcp_config.json"),
+        ].toSorted(),
+      );
+
+      const firstWriteCount = writes.length;
+      yield* prepare();
+      expect(writes).toHaveLength(firstWriteCount);
+
+      yield* fs.writeFileString(userAgents, "updated agents rule");
+      yield* prepare();
+      expect(writes.slice(firstWriteCount).toSorted()).toEqual(
+        [
+          path.join(profileDirectory, ".t3-rule-copies.json"),
+          path.join(profileDirectory, "AGENTS.md"),
+        ].toSorted(),
+      );
     }),
   );
 
