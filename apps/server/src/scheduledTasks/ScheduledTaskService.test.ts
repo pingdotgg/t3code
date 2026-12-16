@@ -1018,6 +1018,24 @@ it.effect("only opted-in retries hold a completed thread and Stop pauses only th
         threadId,
         commandId: CommandId.make("stop-retry"),
       });
+      // A timer already claimed the retry, but Stop reached the thread first.
+      const rejected = yield* Effect.flip(
+        threads.sendToThread({
+          commandId: CommandId.make("late-retry"),
+          projectId,
+          threadId,
+          messageId: MessageId.make("message:late-retry"),
+          scheduledTaskId: ScheduledTaskId.make("retry"),
+          requireAwaitedRetry: true,
+          text: "Retry verification",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "web",
+          mode: "auto",
+        }),
+      );
+      assert.equal(rejected._tag, "OrchestratorDispatchError");
+      assert.lengthOf((yield* threads.getThreadRecords(threadId, ["runs"])).runs, 1);
       assert.deepStrictEqual((yield* threads.getThreadShell(threadId))?.pendingBackgroundTasks, []);
       assert.deepStrictEqual(
         (yield* tasks.list()).tasks.filter((t) => t.enabled).map((t) => t.title),

@@ -8429,6 +8429,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
 
+    // Stop can win the thread lock after the scheduler claims a due retry.
+    if (command.requireAwaitedRetry) {
+      const retries = yield* projectionStore
+        .getAwaitedRetries(command.threadId)
+        .pipe(mapDispatchError(command));
+      if (!retries.some((retry) => retry.id === command.scheduledTaskId)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The scheduled retry is no longer active.",
+        });
+      }
+    }
+
     if (projection.thread.lastVisitedAt === null && !isNativeMaintenanceCommand(command)) {
       const now = yield* DateTime.now;
       // Null keeps imported history read. The first fresh dispatch establishes

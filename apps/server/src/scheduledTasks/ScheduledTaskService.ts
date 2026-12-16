@@ -1619,6 +1619,9 @@ export const layer = Layer.effect(
               messageId,
               scheduledTaskId: active.id,
               text: prompt,
+              ...(trigger === "scheduled" && active.awaitedRetry
+                ? { requireAwaitedRetry: true as const }
+                : {}),
               attachments: [],
               mode: boundMode,
               ...(threadMode === "fresh_session" ? { freshContext: true } : {}),

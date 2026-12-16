@@ -3880,6 +3880,7 @@ export const OrchestrationV2Command = Schema.Union([
     guestMessageId: Schema.optional(GuestMessageId),
     ...OrchestrationV2CreationFields,
     scheduledTaskId: Schema.optional(ScheduledTaskId),
+    requireAwaitedRetry: Schema.optional(Schema.Literal(true)),
     senderThreadId: Schema.optional(ThreadId),
     linkedSender: Schema.optional(OrchestrationV2LinkedSender),
     senderClient: Schema.optional(OrchestrationV2SenderClient),
