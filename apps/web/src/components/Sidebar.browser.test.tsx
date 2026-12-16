@@ -12,6 +12,7 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
+import { getProjectOrderKey } from "@t3tools/client-runtime/state/project-grouping";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import * as shelfHooks from "../state/olderSettledShelf";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -39,7 +40,11 @@ import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
-import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
+import {
+  __setClientSettingsForTests,
+  getClientSettings,
+  persistClientSettingsPatch,
+} from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { I18nProvider } from "../i18n/I18nProvider";
 import {
@@ -1530,5 +1535,68 @@ describe("sidebar thread project name", () => {
     await expect
       .element(screen.getByRole("button", { name: "Thread 0, storefront" }))
       .toBeInTheDocument();
+  });
+});
+
+describe("split project sidebar", () => {
+  it("lists recent activity independently of folder order and restores the divider", async () => {
+    using stack = new DisposableStack();
+    const previous = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previous));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: true,
+    });
+    const web = project("web");
+    const docs = project("docs");
+    const previousOrder = useUiStateStore.getState().projectOrder;
+    stack.defer(() => useUiStateStore.setState({ projectOrder: previousOrder }));
+    useUiStateStore.setState({ projectOrder: [getProjectOrderKey(docs), getProjectOrderKey(web)] });
+    vi.mocked(useProjects).mockReturnValue([web, docs]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      {
+        ...threadShell(web.id, 0),
+        activeOrderKey: "a",
+        latestUserMessageAt: "2026-08-01T00:00:00Z",
+        latestUserAuthoredMessageAt: "2026-08-01T00:00:00Z",
+      },
+      {
+        ...threadShell(web.id, 1),
+        activeOrderKey: "b",
+        latestUserMessageAt: "2026-08-03T00:00:00Z",
+        latestUserAuthoredMessageAt: "2026-08-03T00:00:00Z",
+      },
+      { ...threadShell(docs.id, 2), latestUserMessageAt: "2026-08-02T00:00:00Z" },
+    ]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const setSplit = (enabled: boolean) =>
+      act(() => persistClientSettingsPatch({ boringSidebarSplitView: enabled }, async () => {}));
+    const activity = screen.getByTestId("sidebar-activity-row");
+    const folders = screen.getByTestId("sidebar-row-folder");
+    await expect.element(activity.first()).not.toBeInTheDocument();
+    await expect.element(folders.first()).toHaveAccessibleName(/^Thread 1,/);
+    await setSplit(true);
+    await expect.element(activity.nth(0)).toHaveAccessibleName(/^Thread 1,/);
+    await expect.element(activity.nth(1)).toHaveAccessibleName(/^Thread 2,/);
+    await expect.element(activity.nth(2)).toHaveAccessibleName(/^Thread 0,/);
+    await expect.element(folders.first()).toHaveAccessibleName(/^Thread 2,/);
+    await expect.element(folders.nth(1)).toHaveAccessibleName(/^Thread 0,/);
+    const divider = screen.getByRole("separator", { name: "Resize activity" });
+    await act(() => (divider.element() as HTMLElement).focus());
+    await userEvent.keyboard("{End}");
+    await expect.element(divider).toHaveAttribute("aria-valuenow", "100");
+    await userEvent.keyboard("{Home}");
+    await expect.element(divider).toHaveAttribute("aria-valuenow", "0");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(divider).toHaveAttribute("aria-valuenow", "40");
+    await setSplit(false);
+    await expect.element(activity.first()).not.toBeInTheDocument();
+    await expect.element(folders.first()).toHaveAccessibleName(/^Thread 1,/);
   });
 });

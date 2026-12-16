@@ -157,6 +157,21 @@ function BoringSidebarRow() {
     >
       {settings.boringSidebarEnabled ? (
         <div className="mt-2 mb-2 border-l-2 border-border/60 ps-3">
+          <SettingsRow
+            {...searchableSetting("boring-sidebar-split-view")}
+            devicePreference
+            className="px-0 py-2 sm:px-0"
+            description={gt`Show recent thread activity above project folders. Folders keep their manual order.`}
+            control={
+              <Switch
+                checked={settings.boringSidebarSplitView}
+                onCheckedChange={(checked) =>
+                  updateSettings({ boringSidebarSplitView: Boolean(checked) })
+                }
+                aria-label={gt`Split view`}
+              />
+            }
+          />
           <BoringSidebarMultilineRow />
         </div>
       ) : null}

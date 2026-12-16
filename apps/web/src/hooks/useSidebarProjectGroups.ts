@@ -165,10 +165,10 @@ export function sortLogicalProjectsByRanks<
     .map(({ project }) => project);
 }
 
-export function useSidebarProjectGroups() {
+export function useSidebarProjectGroups(sortOverride?: SidebarProjectSortOrder) {
   const projects = useProjects();
   const projectOrder = useUiStateStore((store) => store.projectOrder);
-  const sortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
+  const sortOrder = useClientSettings((s) => sortOverride ?? s.sidebarProjectSortOrder);
   const ranks = useProjectSortRanks(sortOrder, "visible");
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const environments = useEnvironmentIdentities();

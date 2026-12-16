@@ -6,30 +6,34 @@ export interface ResizeBounds {
 }
 
 interface ResizeSession {
-  width: number;
-  edge: "left" | "right";
+  size: number;
+  edge: "left" | "right" | "bottom";
   /** The first `resize` argument is clamped; the second retains pointer intent. */
   bounds: ResizeBounds;
-  resize: (width: number, rawWidth: number) => number;
+  resize: (size: number, rawSize: number) => number;
   cancelOnInterrupt?: boolean;
-  finish: (width: number, moved: boolean) => void;
+  finish: (size: number, moved: boolean) => void;
   cleanup?: (committed: boolean) => void;
 }
 
-function clampToBounds(width: number, bounds: ResizeBounds): number {
-  return Math.max(bounds.min, Math.min(bounds.max, width));
+function clampToBounds(size: number, bounds: ResizeBounds): number {
+  return Math.max(bounds.min, Math.min(bounds.max, size));
 }
 
 interface ActiveDrag<T extends HTMLElement> {
   session: ResizeSession;
   target: T;
   pointerId: number;
-  startX: number;
-  pendingX: number;
-  width: number;
+  startPosition: number;
+  pendingPosition: number;
+  size: number;
   moved: boolean;
   frame: number | null;
   onBlur: () => void;
+}
+
+function position(event: PointerEvent, session: ResizeSession) {
+  return session.edge === "bottom" ? event.clientY : event.clientX;
 }
 
 function createResizeDrag<T extends HTMLElement>() {
@@ -38,10 +42,11 @@ function createResizeDrag<T extends HTMLElement>() {
   const flush = () => {
     const active = drag;
     if (!active) return;
-    const delta = (active.pendingX - active.startX) * (active.session.edge === "left" ? -1 : 1);
+    const delta =
+      (active.pendingPosition - active.startPosition) * (active.session.edge === "left" ? -1 : 1);
     if (Math.abs(delta) > 2) active.moved = true;
-    const rawWidth = active.session.width + delta;
-    active.width = active.session.resize(clampToBounds(rawWidth, active.session.bounds), rawWidth);
+    const rawSize = active.session.size + delta;
+    active.size = active.session.resize(clampToBounds(rawSize, active.session.bounds), rawSize);
   };
 
   const finish = (commit: boolean) => {
@@ -62,14 +67,14 @@ function createResizeDrag<T extends HTMLElement>() {
     doc.body.style.removeProperty("cursor");
     doc.body.style.removeProperty("user-select");
     active.session.cleanup?.(commit);
-    if (commit) active.session.finish(active.width, active.moved);
+    if (commit) active.session.finish(active.size, active.moved);
   };
 
   const end = (event: PointerEvent<T>, usePosition: boolean) => {
     const active = drag;
     if (!active || active.pointerId !== event.pointerId) return;
     event.preventDefault();
-    if (usePosition) active.pendingX = event.clientX;
+    if (usePosition) active.pendingPosition = position(event, active.session);
     finish(usePosition || !active.session.cancelOnInterrupt);
   };
 
@@ -100,22 +105,22 @@ function createResizeDrag<T extends HTMLElement>() {
         session,
         target: event.currentTarget,
         pointerId: event.pointerId,
-        startX: event.clientX,
-        pendingX: event.clientX,
-        width: session.width,
+        startPosition: position(event, session),
+        pendingPosition: position(event, session),
+        size: session.size,
         moved: false,
         frame: null,
         onBlur,
       };
-      doc.body.style.cursor = "col-resize";
+      doc.body.style.cursor = session.edge === "bottom" ? "row-resize" : "col-resize";
       doc.body.style.userSelect = "none";
     },
     onPointerMove(event: PointerEvent<T>) {
       const active = drag;
       if (!active || active.pointerId !== event.pointerId) return;
       event.preventDefault();
-      active.pendingX = event.clientX;
-      if (Math.abs(event.clientX - active.startX) > 2) active.moved = true;
+      active.pendingPosition = position(event, active.session);
+      if (Math.abs(active.pendingPosition - active.startPosition) > 2) active.moved = true;
       if (active.frame !== null) return;
       active.frame = requestAnimationFrame(() => {
         active.frame = null;

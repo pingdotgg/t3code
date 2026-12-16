@@ -582,6 +582,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta thread group tint colour background highlight sidebar")],
   },
   {
+    id: "boring-sidebar-split-view",
+    title: msg("Split view"),
+    to: "/settings/labs",
+    targetId: "boring-sidebar",
+    searchTerms: [msg("sidebar activity project folders working")],
+  },
+  {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
     to: "/settings/labs",
