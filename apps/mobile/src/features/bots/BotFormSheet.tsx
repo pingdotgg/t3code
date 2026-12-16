@@ -54,6 +54,7 @@ import {
   botFormState,
   machineRowDescription,
   morningBriefWallSummary,
+  morningBriefWallWarning,
   roomScheduleEditorDraft,
 } from "./botsScreenModel";
 
@@ -200,11 +201,10 @@ export function BotFormSheet({ route }: StaticScreenProps<BotFormParams>) {
   // Derive the brief wall notice from `current.tools` so live settings changes cannot drift the copy from what Save submits.
   const currentBriefMcp = current.tools?.mcp ?? [];
   const briefWallWarning =
-    briefTemplate !== null && currentBriefMcp.length === 0 ? briefTemplate.wallNote : null;
-  const briefWallSummary =
-    briefTemplate !== null && currentBriefMcp.length > 0
-      ? morningBriefWallSummary(currentBriefMcp)
+    briefTemplate !== null
+      ? morningBriefWallWarning(currentBriefMcp, briefTemplate.wallNote)
       : null;
+  const briefWallSummary = briefTemplate !== null ? morningBriefWallSummary(currentBriefMcp) : null;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const update = (patch: Partial<BotFormDraft>) => {

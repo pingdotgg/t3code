@@ -203,6 +203,21 @@ export function morningBriefWallSummary(mcp: ReadonlyArray<string>): string | nu
   return `It reads only ${mcp.join(" and ")}, nothing else of the project's.`;
 }
 
+/**
+ * Warns whenever the morning brief draft's MCP wall is empty, even if live settings later turn on a server while an
+ * edited draft still submits `mcp: []`.
+ */
+export function morningBriefWallWarning(
+  mcp: ReadonlyArray<string>,
+  templateWallNote: string | null,
+): string | null {
+  if (mcp.length > 0) return null;
+  return (
+    templateWallNote ??
+    "This draft still gives @brief no MCP servers, so it would read nothing. Reopen Set up the morning brief to pick up the project's current servers."
+  );
+}
+
 /** What a machine row in the bot form says about where the bot's runs go (fork/workflows/BOTS.md, "Placement"). */
 export function machineRowDescription(choice: BotMachineChoice): string {
   if (choice.value === "auto")

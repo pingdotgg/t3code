@@ -114,6 +114,12 @@ describe("pages and deletes", () => {
     expect(merged.next).toBeNull();
   });
 
+  it("keeps the current recording state when a stale page arrives after a toggle", () => {
+    const toggledOff = list([item(2)], { next: item(2).key, total: 2, recording: false });
+    const stalePage = list([item(1)], { total: 2, recording: true });
+    expect(withNextPage(toggledOff, stalePage).recording).toBe(false);
+  });
+
   it("takes a deleted item out, counting it only when the server removed it", () => {
     const shown = list([item(2), item(1)]);
     expect(withoutItem(shown, item(1).key, true)).toMatchObject({ total: 1 });
@@ -147,5 +153,20 @@ describe("the secure window", () => {
     const ios: Array<boolean> = [];
     secureWhileOpen("ios", (on) => ios.push(on))();
     expect(ios).toEqual([]);
+  });
+
+  it("reasserts secure on each Android open, keeps it until the last closes, and ignores repeat closes", () => {
+    const calls: Array<boolean> = [];
+    const closeFirst = secureWhileOpen("android", (on) => calls.push(on));
+    const closeSecond = secureWhileOpen("android", (on) => calls.push(on));
+    expect(calls).toEqual([true, true]);
+
+    closeFirst();
+    closeFirst();
+    expect(calls).toEqual([true, true]);
+
+    closeSecond();
+    closeSecond();
+    expect(calls).toEqual([true, true, false]);
   });
 });

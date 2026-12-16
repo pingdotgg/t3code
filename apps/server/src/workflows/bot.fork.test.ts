@@ -312,6 +312,10 @@ const setup = Effect.fn("botForkTest.setup")(function* (
       return [] as ReturnType<typeof BotSeen.seenOf>;
     });
   let recallFails: string | null = null;
+  let providerLookup = (
+    instanceId: string,
+  ): Effect.Effect<WorkflowProviderInfo | null, WorkflowThreadError> =>
+    Effect.succeed(providersByInstance.get(instanceId) ?? null);
 
   const fakeThreads = WorkflowThreads.of({
     usage: (threadId) => Effect.succeed(usageByThread.get(threadId) ?? makeUsage(0.4)),
@@ -319,7 +323,7 @@ const setup = Effect.fn("botForkTest.setup")(function* (
       Effect.sync(() => {
         threadPosts.push(input);
       }),
-    provider: (instanceId) => Effect.succeed(providersByInstance.get(instanceId) ?? null),
+    provider: (instanceId) => providerLookup(instanceId),
     machines: ({ project }) => {
       const read = machinesOf(project);
       return read === "fails"
@@ -387,6 +391,9 @@ const setup = Effect.fn("botForkTest.setup")(function* (
     },
     setRecallFails: (reason: string | null) => {
       recallFails = reason;
+    },
+    setProviderLookup: (next: typeof providerLookup) => {
+      providerLookup = next;
     },
     setWorkHandler: (
       handler: ((input: { readonly step: string; readonly runId: string }) => Schema.Json) | null,
@@ -1794,6 +1801,65 @@ describe("bot owner's memory", () => {
           const staleEnd = yield* workflows.waitFor(staleRun.runId, (run) => run.endedAt !== null);
           assert.equal((staleEnd.result as { readonly status: string }).status, "answered");
           assert.deepStrictEqual(yield* workflows.stored("push/reports/brief"), []);
+        }).pipe(Effect.provide(harness.runtime));
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.live(
+    "captures bot configuration and generation together before threads.provider resolves",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* setup(
+          new Map(),
+          new Map([["ia", { driver: "acpRegistry", acpAgentId: "invincible-agent" }]]),
+        );
+        harness.setWorkHandler(() => ({
+          answer: "Stale provider-race brief.",
+          remember: ["Stale memory line from old bot."],
+          forget: [],
+          question: null,
+          handoff: null,
+        }));
+        const providerReached = yield* Deferred.make<void>();
+        const providerRelease = yield* Deferred.make<void>();
+        harness.setProviderLookup((instanceId) =>
+          Effect.gen(function* () {
+            yield* Deferred.succeed(providerReached, undefined);
+            yield* Deferred.await(providerRelease);
+            return instanceId === "ia"
+              ? { driver: "acpRegistry", acpAgentId: "invincible-agent" }
+              : null;
+          }),
+        );
+        yield* Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* workflows.storeSet("bots/brief", {
+            project: harness.project,
+            agent: { instanceId: "ia", model: "m1", ceiling: true },
+            instructions: "Write the morning brief.",
+            budget: { taskUsd: 1, dayUsd: 50 },
+            notify: true,
+          });
+          yield* workflows.storeSet("bots/brief/generation", "gen-before-provider");
+          yield* workflows.storeSet(`rooms/${harness.project}`, {
+            threadId: "room-brief",
+            keeper: false,
+          });
+
+          const started = yield* workflows.start(
+            "bot",
+            { name: "brief", project: harness.project, text: "Provider race?" },
+            { idempotencyKey: "record-generation-race" },
+          );
+          yield* Deferred.await(providerReached);
+          // Delete and recreate @brief with a new generation while record's provider lookup is in flight.
+          yield* workflows.storeSet("bots/brief/generation", "gen-after-recreate");
+          yield* Deferred.succeed(providerRelease, undefined);
+
+          const end = yield* workflows.waitFor(started.runId, (run) => run.endedAt !== null);
+          assert.equal((end.result as { readonly status: string }).status, "answered");
+          assert.deepStrictEqual(yield* workflows.stored("push/reports/brief"), []);
+          assert.deepStrictEqual(yield* workflows.stored("bots/brief/memory"), []);
         }).pipe(Effect.provide(harness.runtime));
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );

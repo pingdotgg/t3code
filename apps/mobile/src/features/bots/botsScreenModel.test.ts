@@ -9,6 +9,7 @@ import {
   canSetupMorningBrief,
   machineRowDescription,
   morningBriefWallSummary,
+  morningBriefWallWarning,
   roomScheduleEditorDraft,
   roomSentSummary,
 } from "./botsScreenModel";
@@ -432,5 +433,13 @@ describe("the morning brief on the phone", () => {
       "It reads only github and work-mail, nothing else of the project's.",
     );
     expect(morningBriefWallSummary([])).toBeNull();
+  });
+
+  it("keeps warning when the brief draft has an empty MCP wall even if live settings clear wallNote", () => {
+    const templateNote = "This project has no GitHub or mail server turned on.";
+    expect(morningBriefWallWarning([], templateNote)).toBe(templateNote);
+    expect(morningBriefWallWarning([], null)).toMatch(/no MCP servers.*Reopen/u);
+    expect(morningBriefWallWarning(["github"], templateNote)).toBeNull();
+    expect(morningBriefWallWarning(["github"], null)).toBeNull();
   });
 });
