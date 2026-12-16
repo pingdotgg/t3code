@@ -473,6 +473,11 @@ describe("workflowSaidStart", () => {
     expect(workflowSaidStart("Line one\r\nLine two", 12)).toBeNull();
     expect(workflowSaidStart("Line one\rLine two", 12)).toBeNull();
   });
+
+  it("keeps a skin tone just past the limit with its emoji", () => {
+    const said = `${"字".repeat(8)}👍🏽${"字".repeat(40)}`;
+    expect(workflowSaidStart(said, 10)).toBe(`${"字".repeat(8)}…`);
+  });
 });
 
 describe("buildWorkflowTimeline", () => {
