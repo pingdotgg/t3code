@@ -27,6 +27,7 @@ import {
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import { acquireRelayClientForLink } from "./connect.ts";
+import { resolveHostCliCommand } from "./invocation.ts";
 
 const managedExecutable = {
   status: "available",
@@ -71,6 +72,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       recordedPid: number,
       options?: {
         readonly portFreed?: boolean;
+        readonly invalidCredential?: boolean;
         readonly command?: "unlink" | "status";
         readonly linkMode?: "managed" | "publish_only";
         /** Linked from desktop, web, or mobile: no CLI-desired link is stored. */
@@ -111,6 +113,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           path: `${baseDir}/userdata/server-runtime.json`,
           state: { ...state, pid: recordedPid },
         });
+        if (options?.invalidCredential) {
+          // Fail relay unlink before any outbound request.
+          yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
+          yield* fs.writeFileString(`${baseDir}/userdata/secrets/cloud-cli-oauth-token.bin`, "{");
+        }
         if (options?.command === "status") {
           // Status asks the server for reachability only for a managed link.
           yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
@@ -148,7 +155,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           })),
         );
 
-        return { requests, warnings, printed: (yield* TestConsole.logLines).join("\n") };
+        return { baseDir, requests, warnings, printed: (yield* TestConsole.logLines).join("\n") };
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -187,13 +194,23 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       }),
     );
 
+    it.effect("keeps the unlink retry scoped to the selected T3 home", () =>
+      Effect.gen(function* () {
+        const { baseDir, warnings } = yield* runConnect(deadPid, { invalidCredential: true });
+        const { command } = yield* resolveHostCliCommand("connect unlink", ["--base-dir", baseDir]);
+        assert.include(warnings.join("\n"), command);
+      }),
+    );
+
     it.effect("asks a running server to stop its tunnel", () =>
       Effect.gen(function* () {
-        const { requests, printed, warnings } = yield* runConnect(process.pid);
+        const { baseDir, requests, printed, warnings } = yield* runConnect(process.pid);
 
         assert.deepEqual(requests, ["POST /api/connect/unlink"]);
         assert.include(printed, "T3 Connect is disabled locally.");
         assert.notInclude(warnings.join("\n"), "cloudflared process");
+        const { command } = yield* resolveHostCliCommand("connect login", ["--base-dir", baseDir]);
+        assert.include(warnings.join("\n"), command);
       }),
     );
   },
