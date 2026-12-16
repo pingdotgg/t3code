@@ -88,53 +88,57 @@ export function HtmlRenderFrame(props: {
     <div ref={observeBox} className="group/html-render relative" style={{ height }}>
       {src !== null ? (
         <>
-          <HtmlRenderDocument
-            src={src}
-            title={title}
-            threadRef={props.threadRef}
-            className="block size-full"
-            containScroll
-            onContentHeight={(height) => {
-              rememberContentHeight(attachmentId, height);
-              setContentHeight(height);
-            }}
-            onFullscreenChange={onFullscreenChange}
-          />
-          <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
-            <SharedTooltipTrigger
-              render={
-                <Button
-                  aria-label={gt`Open full screen`}
-                  size="icon-xs"
-                  variant="glass"
-                  onClick={async () => {
-                    const url =
-                      loaded !== null && loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
-                        ? src
-                        : await refresh().catch(() => null);
-                    if (url !== null) {
-                      const fullscreenUrl = new URL(url, window.location.href);
-                      fullscreenUrl.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");
-                      setExpandedSrc(fullscreenUrl.href);
-                    } else
-                      toastManager.add({
-                        type: "error",
-                        title: gt`Page unavailable`,
-                        description: gt`Reconnect to the environment and try again.`,
-                      });
-                  }}
-                />
-              }
-              label={
-                <>
-                  <T>Open full screen</T>
-                </>
-              }
-              side="left"
-            >
-              <Maximize2Icon className="size-3.5" />
-            </SharedTooltipTrigger>
-          </div>
+          {!expanded ? (
+            <>
+              <HtmlRenderDocument
+                src={src}
+                title={title}
+                threadRef={props.threadRef}
+                className="block size-full"
+                containScroll
+                onContentHeight={(height) => {
+                  rememberContentHeight(attachmentId, height);
+                  setContentHeight(height);
+                }}
+                onFullscreenChange={onFullscreenChange}
+              />
+              <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      aria-label={gt`Open full screen`}
+                      size="icon-xs"
+                      variant="glass"
+                      onClick={async () => {
+                        const url =
+                          loaded !== null && loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
+                            ? src
+                            : await refresh().catch(() => null);
+                        if (url !== null) {
+                          const fullscreenUrl = new URL(url, window.location.href);
+                          fullscreenUrl.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");
+                          setExpandedSrc(fullscreenUrl.href);
+                        } else
+                          toastManager.add({
+                            type: "error",
+                            title: gt`Page unavailable`,
+                            description: gt`Reconnect to the environment and try again.`,
+                          });
+                      }}
+                    />
+                  }
+                  label={
+                    <>
+                      <T>Open full screen</T>
+                    </>
+                  }
+                  side="left"
+                >
+                  <Maximize2Icon className="size-3.5" />
+                </SharedTooltipTrigger>
+              </div>
+            </>
+          ) : null}
           {expandedSrc !== null ? (
             <HtmlRenderDialog
               src={expandedSrc}
