@@ -26,7 +26,7 @@ export function reviewPositionInPatch(
   let newLine = 0;
   const located = (position: PullRequestReviewPosition): ReviewPatchPosition =>
     renamedFrom === undefined ? { position } : { position, oldPath: renamedFrom };
-  for (const text of patch.split("\n")) {
+  for (const text of patch.split(/\r?\n/)) {
     if (text.startsWith("diff --git ")) {
       oldPath = null;
       renamedFrom = undefined;

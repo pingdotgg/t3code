@@ -64,7 +64,9 @@ export function sortSettledThreads<T extends SettledThreadTimestampInput & { rea
 ): T[] {
   return threads
     .map((thread) => {
-      const timestamp = resolveSettledThreadTimestamp(thread);
+      const settled = toSortableTimestamp(thread.settledAt ?? undefined);
+      if (settled !== null) return { thread, timestampMs: settled };
+      const timestamp = resolveThreadActivityTimestamp(thread);
       return { thread, timestampMs: timestamp === null ? 0 : Date.parse(timestamp) };
     })
     .sort(
@@ -373,7 +375,8 @@ function groupMemberKeys<T extends GroupedOrderRow>(
       : firstPlace;
     for (const thread of members) {
       let key = thread === first ? firstPlace : ownKey(thread);
-      if (key === null && thread !== first) {
+      // A first member with no place of its own lists like the rest: below the keyed members.
+      if (key === null) {
         const base = own
           .filter((row) => row.at < createdAt(thread))
           .reduce((max, row) => later(max, row.key), floor);

@@ -49,6 +49,9 @@ export const TERMINAL_OUTPUT_TAIL_CHARS = 64 * 1024;
 
 const LIVE_LINES = 64;
 
+// Bound the temporary split even for a flood of blank lines.
+const MAX_PLAIN_LINES = 65_536;
+
 const MAX_PENDING_ESCAPE = 64;
 
 const ESC = "\u001b";
@@ -131,8 +134,19 @@ function* previousRunCharacters(runs: Line, index: number, end: number): Generat
   }
 }
 
+// Redraws re-measure the same glyphs on every overwrite, and the Unicode lookups dominate replay.
+const nonAsciiWidths = new Map<number, number>();
+
 function characterWidth(character: string): number {
-  return ZERO_WIDTH.test(character) ? 0 : eastAsianWidth(character.codePointAt(0)!);
+  const code = character.codePointAt(0)!;
+  if (code < 128) return 1;
+  let width = nonAsciiWidths.get(code);
+  if (width === undefined) {
+    width = ZERO_WIDTH.test(character) ? 0 : eastAsianWidth(code);
+    if (nonAsciiWidths.size >= 4_096) nonAsciiWidths.clear();
+    nonAsciiWidths.set(code, width);
+  }
+  return width;
 }
 
 function textWidth(text: string): number {
@@ -161,10 +175,12 @@ function sliceLine(
   includeLeadingMarks = start === 0 && end > 0,
 ): Array<Run> {
   const out: Array<Run> = [];
+  if (start >= end && !includeLeadingMarks) return out;
   let col = 0;
   let base = 0;
   let baseEnd = 0;
   for (const run of line) {
+    if (col > end) break;
     if (ASCII.test(run.text)) {
       const runEnd = col + run.text.length;
       if (runEnd > start && col < end) {
@@ -180,6 +196,7 @@ function sliceLine(
     }
     let text = "";
     for (const character of run.text) {
+      if (col > end) break;
       const width = characterWidth(character);
       if (width > 0) {
         base = col;
@@ -245,12 +262,19 @@ function trimLineStart(runs: Array<Run>, count: number): number {
   return removedWidth;
 }
 
-function writeLine(line: Line, col: number, text: string, pen: string): Line {
+function writeLine(
+  line: Line,
+  col: number,
+  text: string,
+  pen: string,
+  width: number,
+  insert: boolean,
+): Line {
   const length = lineWidth(line);
   if (col === length) {
     const runs = line.slice();
     pushRun(runs, { pen, text });
-    lineWidths.set(runs, length + textWidth(text));
+    lineWidths.set(runs, length + width);
     lineLengths.set(runs, lineLength(line) + text.length);
     return runs;
   }
@@ -258,7 +282,8 @@ function writeLine(line: Line, col: number, text: string, pen: string): Line {
   for (const run of sliceLine(line, 0, Math.min(col, length), true)) pushRun(runs, run);
   if (col > length) pushRun(runs, { pen: "", text: " ".repeat(col - length) });
   pushRun(runs, { pen, text });
-  for (const run of sliceLine(line, col + textWidth(text), length, false)) pushRun(runs, run);
+  for (const run of sliceLine(line, insert ? col : col + width, length, false)) pushRun(runs, run);
+  lineWidths.set(runs, insert ? length + width : Math.max(length, col + width));
   return runs;
 }
 
@@ -534,7 +559,7 @@ class Terminal {
     this.saved = screen.saved;
   }
 
-  write(text: string): void {
+  write(text: string, insert = false): void {
     let line = this.lines[this.row]!;
     const length = lineWidth(line);
     const width = textWidth(text);
@@ -544,10 +569,10 @@ class Terminal {
       lineWidths.set(line, length + width);
       lineLengths.set(line, units + text.length);
     } else {
-      line = writeLine(line, this.col, text, this.pen);
+      line = writeLine(line, this.col, text, this.pen, width, insert);
       this.owned.add(line);
     }
-    this.col += width;
+    if (!insert) this.col += width;
     if (line.length > MAX_LINE_RUNS) {
       // Flatten old runs so later trimming stays cheap.
       const keep = line.length - MAX_LINE_RUNS / 8;
@@ -584,14 +609,14 @@ class Terminal {
 
   scrollOut(): number {
     const line = this.lines.shift()!;
-    this.settle(line);
+    this.settle(serializeLine(line));
     this.row -= 1;
     if (this.saved !== null) this.saved = { ...this.saved, row: Math.max(0, this.saved.row - 1) };
     return lineLength(line);
   }
 
-  settle(line: Line): void {
-    this.settledTail += `${serializeLine(line)}\n`;
+  settle(text: string): void {
+    this.settledTail += `${text}\n`;
     if (this.settledHead.length + this.settledTail.length > 2 * this.maxChars) {
       [this.settledHead, this.settledTail = ""] = terminalOutputTailParts(
         [this.settledHead, this.settledTail],
@@ -625,6 +650,10 @@ class Terminal {
     const numbers = params === "" ? [] : csiParams(params);
     const count = Math.max(1, numbers[0] || 1);
     switch (final) {
+      case "@":
+        if (this.col < lineWidth(this.lines[this.row]!))
+          this.write(" ".repeat(Math.min(count, this.maxChars)), true);
+        return;
       case "A":
         return this.moveTo(this.row - count, this.col);
       case "B":
@@ -639,10 +668,25 @@ class Terminal {
         return this.moveTo(this.row - count, 0);
       case "G":
         return this.moveTo(this.row, count - 1);
+      case "Z":
+        // Backtab from an exact stop moves to the preceding stop.
+        return this.moveTo(
+          this.row,
+          (Math.ceil(this.col / SAVED_TAB_WIDTH) - count) * SAVED_TAB_WIDTH,
+        );
+      case "d":
+        return this.moveTo(count - 1, this.col);
       case "H":
       case "f":
         // Rows count from the top of the window: there is no fixed screen height.
         return this.moveTo(count - 1, Math.max(1, numbers[1] || 1) - 1);
+      case "X": {
+        const line = this.lines[this.row]!;
+        const width = Math.min(count, lineWidth(line) - this.col);
+        if (width > 0)
+          this.lines[this.row] = writeLine(line, this.col, " ".repeat(width), "", width, false);
+        return;
+      }
       case "K":
         this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, numbers[0] ?? 0);
         return;
@@ -691,15 +735,46 @@ class Terminal {
   }
 
   private control(code: number): boolean {
-    if (code === 0x0a) this.newline();
+    if (code === 0x0a || code === 0x0b || code === 0x0c) this.newline();
     else if (code === 0x0d) this.col = 0;
     else if (code === 0x08) this.col = Math.max(0, this.col - 1);
     else return code === 0x07 || code === 0x00; // BEL and NUL padding have no screen effect.
     return true;
   }
 
+  private feedPlainLines(input: string): boolean {
+    const lines = input.split(input.includes("\r") ? /\r?\n/ : "\n", MAX_PLAIN_LINES);
+    if (lines.length === MAX_PLAIN_LINES || lines.some((line) => line.length > this.maxChars)) {
+      return false;
+    }
+
+    // Only the first line can overwrite existing cells.
+    if (lines[0]) this.write(lines[0]);
+    const overflow = Math.max(0, this.lines.length + lines.length - 1 - LIVE_LINES);
+    for (const line of this.lines.splice(0, overflow)) this.settle(serializeLine(line));
+    for (let i = 1; i < lines.length; i += 1) {
+      const text = lines[i]!;
+      if (i < lines.length - LIVE_LINES) this.settle(text);
+      else this.lines.push(text === "" ? [] : [{ pen: "", text }]);
+    }
+    this.row = this.lines.length - 1;
+    this.col = lineWidth(this.lines[this.row]!);
+    return true;
+  }
+
   /** Applies `input`; returns the unfinished escape left at its end. */
   feed(input: string): string {
+    if (
+      this.pen === "" &&
+      this.saved === null &&
+      this.row === this.lines.length - 1 &&
+      input.includes("\n") &&
+      // CR before LF is redundant. Leave lone CR and a pending high surrogate to the parser.
+      !/[^\t\n\r -~\xa0-\u{10ffff}]|\r(?!\n)|[\ud800-\udbff]$/u.test(input) &&
+      this.feedPlainLines(input)
+    ) {
+      return "";
+    }
     let printable = 0;
     const flush = (end: number) => {
       if (end > printable) this.write(input.slice(printable, end));
@@ -725,7 +800,7 @@ class Terminal {
         let sequence = ESC + (c1 ?? "") + rest;
         if (sequence[1] === "[") {
           // Apply controls now and leave them out of the CSI, including any pending fragment.
-          sequence = sequence.replace(/[\0\u0007\b\n\r]/gu, (control) => {
+          sequence = sequence.replace(/[\0\u0007\b\n\v\f\r]/gu, (control) => {
             this.control(control.charCodeAt(0));
             return "";
           });
@@ -1174,19 +1249,20 @@ export function terminalOutputSpans(
   return spans;
 }
 
-// Colours and the cursor, erase and mode controls a saved transcript cannot replay.
-const CSI_PATTERN = new RegExp(`${ESC}\\[[0-?]*[ -/]*[@-~]`, "gu");
+// Colours and the cursor, erase and mode controls a saved transcript cannot replay, plus
+// charset designations (`tput sgr0` emits ESC ( B) and cursor save/restore and keypad modes.
+const PLAIN_TEXT_ESCAPES = new RegExp(`${ESC}(?:\\[[0-?]*[ -/]*[@-~]|[ -/]+[0-~]|[78=>])`, "gu");
 
 export function terminalOutputPlainText(text: string): string {
-  return text.replace(CSI_PATTERN, "");
+  return text.replace(PLAIN_TEXT_ESCAPES, "");
 }
 
 // tqdm redraws a progress bar after a carriage return; JupyterLab shows only what the last
 // redraws leave on the line. Walking the frames from the last keeps this linear.
 function lastFrame(line: string): string {
+  if (!line.includes("\r")) return line;
   const frames = line.split("\r");
   let row = frames.pop()!;
-  if (frames.length === 0) return row;
   // A tab can skip over cells left by an earlier frame.
   if (line.includes("\t")) return replaySavedLine(line, "redraw") ?? row;
   let width = textWidth(row);
@@ -1250,6 +1326,12 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
     col = next;
   };
 
+  const restoreColumn = () => {
+    if (savedCol === undefined) return;
+    if (savedCol !== col) plainParts = undefined;
+    moveTo(savedCol);
+  };
+
   const clearBoundary = (at: number) => {
     if (columns[at] !== 1) return;
     suffixes.delete(at - 1);
@@ -1273,7 +1355,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
 
   const erase = (mode: number): boolean => {
     plainParts = undefined;
-    base = undefined;
+    if (mode !== 0) base = undefined;
     wrotePrefix = false;
     if (mode === 2) {
       eraseBudget -= length;
@@ -1326,10 +1408,56 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         const distance = first || 1;
         if (command === "K" && (first === 0 || first === 1 || first === 2)) {
           if (!erase(first)) return undefined;
+        } else if (command === "X" && col < length) {
+          plainParts = undefined;
+          const end = Math.min(length, col + distance);
+          clearBoundary(col);
+          clearBoundary(end);
+          if (!clearRange(col, end)) return undefined;
+        } else if (command === "@" && col < length) {
+          plainParts = undefined;
+          eraseBudget -= length - col + distance + prefixes.size + suffixes.size;
+          if (eraseBudget < 0) return undefined;
+          clearBoundary(col);
+          const end = length + distance;
+          if (end > columns.length) {
+            const grown = new Uint32Array(Math.max(end, columns.length * 2));
+            grown.set(columns);
+            columns = grown;
+          }
+          columns.copyWithin(col + distance, col, length);
+          columns.fill(0, col, col + distance);
+          // Marks written at the cursor stay with the glyph before it.
+          const shift = (marks: Map<number, string>, from: number) => {
+            const moved = [...marks].filter(([at]) => at >= from);
+            for (const [at] of moved) marks.delete(at);
+            for (const [at, text] of moved) marks.set(at + distance, text);
+          };
+          shift(prefixes, col + 1);
+          shift(suffixes, col);
+          length = end;
+          base = undefined;
+          wrotePrefix = false;
+          if (col < clearedPrefix) {
+            clearedPrefix = col;
+            dirtyEnd = Math.min(dirtyEnd, col);
+            if (dirtyStart >= dirtyEnd) {
+              dirtyStart = Infinity;
+              dirtyEnd = 0;
+            }
+          }
         } else if (command === "s") savedCol = col;
-        else if (command === "u" && savedCol !== undefined) moveTo(savedCol);
+        else if (command === "u") restoreColumn();
         else if (command === "E" || command === "F") moveTo(0);
-        else if ("CDGHf".includes(command!)) {
+        else if (command === "Z") {
+          // Backtab from an exact stop moves to the preceding stop.
+          const next = Math.max(0, (Math.ceil(col / SAVED_TAB_WIDTH) - distance) * SAVED_TAB_WIDTH);
+          if (next !== col) {
+            plainParts = undefined;
+            moveTo(next);
+          }
+        } else if ("CDGHf".includes(command!)) {
+          if ("CDG".includes(command!)) plainParts = undefined;
           const next =
             command === "C"
               ? col + distance
@@ -1364,7 +1492,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
           terminator?.[0] === ESC ? terminator.index : terminator ? end.lastIndex : line.length;
       } else if (esc) {
         if (replayEdits && introducer === "7") savedCol = col;
-        else if (replayEdits && introducer === "8" && savedCol !== undefined) moveTo(savedCol);
+        else if (replayEdits && introducer === "8") restoreColumn();
         const escapeStart = introducerIndex - 1;
         const size = escapeLength(line, escapeStart);
         index = size === -1 ? line.length : escapeStart + size;
@@ -1381,7 +1509,10 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
       base = undefined;
       wrotePrefix = false;
       if (point === 0x0d) col = 0;
-      else if (point === 0x08) col = Math.max(0, col - 1);
+      else if (point === 0x08) {
+        plainParts = undefined;
+        col = Math.max(0, col - 1);
+      }
       continue;
     }
     if (point === 0x7f) continue;
@@ -1421,7 +1552,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
     length = Math.max(length, end);
   }
 
-  // An apparent erase inside a control string does not activate horizontal replay.
+  // An apparent edit inside a control string does not activate horizontal replay.
   if (plainParts) {
     plainParts.push(line.slice(plainStart));
     return plainParts.join("");
