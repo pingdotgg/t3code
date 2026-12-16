@@ -26,6 +26,7 @@ import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, confirm } from "../../ui/uikit.ts";
+import { useChatTypography } from "./chatTypography.ts";
 import { GuestMessageName, guestPendingBorderColor } from "./guestMessageStyle.tsx";
 
 const NO_GUEST_SHARE_ATOM = Atom.make<ThreadGuestShare | null>(null);
@@ -151,6 +152,7 @@ export function ThreadGuestPendingMessage(props: {
 }) {
   const { threadRef, guestName, message } = props;
   const theme = useTheme();
+  const textStyle = useChatTypography();
   const m = useMessages();
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const [busy, setBusy] = useState(false);
@@ -208,7 +210,7 @@ export function ThreadGuestPendingMessage(props: {
         }}
       >
         {message.text ? (
-          <Text fontSize={16} lineHeight={22} color={theme.foreground}>
+          <Text {...textStyle.body} color={theme.foreground}>
             {message.text}
           </Text>
         ) : null}

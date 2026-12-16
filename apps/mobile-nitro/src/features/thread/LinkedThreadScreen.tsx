@@ -29,10 +29,12 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
+import { useChatTypography } from "./chatTypography.ts";
 
 /** One feed entry, reading rows only: what needs the thread's environment is left out. */
 function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
   const theme = useTheme();
+  const textStyle = useChatTypography();
   const { entry } = props;
   if (entry.type === "activity-group") {
     return (
@@ -40,7 +42,7 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
         {entry.activities.map((activity) => (
           <Text
             key={activity.id}
-            fontSize={12}
+            {...textStyle.monoLabel}
             color={activity.status === "failure" ? theme.danger : theme.muted}
             numberOfLines={1}
             iosRenderer="label"
@@ -57,7 +59,7 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
     <View
       layout={{
         alignSelf: "flex-end",
-        marginLeft: 40,
+        maxWidth: "88%",
         paddingLeft: 14,
         paddingRight: 14,
         paddingTop: 10,
@@ -65,7 +67,7 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
       }}
       style={{ background: theme.userBubble, cornerRadius: 18 }}
     >
-      <Text fontSize={14} color={theme.userBubbleForeground} numberOfLines={0}>
+      <Text {...textStyle.footnote} color={theme.userBubbleForeground} numberOfLines={0}>
         {entry.message.text}
       </Text>
     </View>

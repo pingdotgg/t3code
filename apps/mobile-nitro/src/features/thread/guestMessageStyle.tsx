@@ -1,6 +1,7 @@
 import { Text, View } from "nitro-ui-renderer";
 
 import { useTheme } from "../../ui/theme.ts";
+import { useChatTypography } from "./chatTypography.ts";
 
 // Web's 14% fuchsia mix over the bubble color, without needing a per-theme token.
 const GUEST_TINT_COLOR = "rgba(217, 70, 239, 0.14)";
@@ -10,9 +11,10 @@ const GUEST_PENDING_BORDER_DARK = "rgba(240, 171, 252, 0.4)";
 /** The guest's name above their message, where "Sent by T3 Code" sits for server messages. */
 export function GuestMessageName(props: { readonly name: string }) {
   const theme = useTheme();
+  const textStyle = useChatTypography();
   return (
     <Text
-      fontSize={11}
+      {...textStyle.caption}
       fontWeight="medium"
       color={theme.request}
       numberOfLines={1}

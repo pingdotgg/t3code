@@ -78,6 +78,7 @@ import {
   markdownParts,
   rewriteInlineMarkdownImageUrls,
 } from "../markdown/markdownDocument.ts";
+import { useChatTypography } from "./chatTypography.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { openThreadPullRequest } from "./git/threadGit.ts";
 import { hasMentionCandidates, type MentionLinkTarget, useMentionLinks } from "./mentionLinks.ts";
@@ -1066,16 +1067,11 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
 
 function ImageCaption(props: { readonly alt: string }) {
   const theme = useTheme();
+  const textStyle = useChatTypography();
   const trimmed = props.alt.trim();
   if (trimmed.length === 0) return null;
   return (
-    <Text
-      fontSize={12}
-      lineHeight={16}
-      color={theme.muted}
-      numberOfLines={0}
-      layout={CAPTION_LAYOUT}
-    >
+    <Text {...textStyle.label} color={theme.muted} numberOfLines={0} layout={CAPTION_LAYOUT}>
       {trimmed}
     </Text>
   );
@@ -1087,6 +1083,7 @@ function ImageUnavailableBox(props: {
   readonly alt: string;
 }) {
   const theme = useTheme();
+  const textStyle = useChatTypography();
   const m = useMessages();
   const size = displaySize(props.width, undefined);
   return (
@@ -1095,7 +1092,7 @@ function ImageUnavailableBox(props: {
         layout={{ ...size, alignItems: "center", justifyContent: "center", padding: 12 }}
         style={{ background: theme.codeBackground, cornerRadius: 10 }}
       >
-        <Text fontSize={12} color={theme.muted} textAlign="center" numberOfLines={0}>
+        <Text {...textStyle.label} color={theme.muted} textAlign="center" numberOfLines={0}>
           {props.detail
             ? m(msg`Image unavailable. ${{ detail: props.detail }}`)
             : m(msg("Image unavailable"))}
@@ -1116,6 +1113,7 @@ function MessageImage(props: {
   readonly onLinkPress: (url: string) => void;
 }) {
   const theme = useTheme();
+  const textStyle = useChatTypography();
   const navigation = useNavigation<Navigation>();
   const width = useTimelineEmbedWidth();
   const { threadRef, mediaContext, image, gallery, onLinkPress } = props;
@@ -1127,7 +1125,7 @@ function MessageImage(props: {
   if (resolved.kind === "file-link") {
     return (
       <Pressable onPress={() => onLinkPress(resolved.href)}>
-        <Text fontSize={15} lineHeight={22} color={theme.variables["--color-md-link"]}>
+        <Text {...textStyle.body} color={theme.variables["--color-md-link"]}>
           {resolved.label}
         </Text>
       </Pressable>
