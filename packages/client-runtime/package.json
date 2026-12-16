@@ -303,6 +303,10 @@
       "types": "./src/delayedStatus.ts",
       "default": "./src/delayedStatus.ts"
     },
+    "./state/bot": {
+      "types": "./src/state/bot.ts",
+      "default": "./src/state/bot.ts"
+    },
     "./state/connections": {
       "types": "./src/state/connections.ts",
       "default": "./src/state/connections.ts"

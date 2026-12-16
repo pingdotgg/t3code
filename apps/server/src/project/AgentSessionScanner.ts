@@ -52,6 +52,7 @@ import {
   createTranscriptJsonSelector,
   TranscriptJsonLimitError,
 } from "./AgentSessionJson.ts";
+import { resolveBotFolder } from "./ManagedProjectFolders.ts";
 
 const TRANSCRIPT_PREFIX_BYTES = 32 * 1024;
 
@@ -1065,10 +1066,26 @@ export const make = Effect.gen(function* () {
         normalizeForWorktreeMatch(ancestor, foldWorktreeCase),
       ),
     );
-  const isT3OwnedPath = (candidatePath: string, t3Dirs = configuredT3Dirs) =>
-    normalizeForWorktreeMatch(candidatePath, foldWorktreeCase).startsWith(
-      normalizeForWorktreeMatch(t3Dirs.baseDir, foldWorktreeCase),
-    ) || isT3ManagedWorktree(candidatePath, t3Dirs.worktreesDir, foldWorktreeCase);
+  // The bot folder follows its setting, so every scan resolves it again.
+  let botFolders: ReadonlyArray<string> = [];
+  const refreshBotFolders = Effect.gen(function* () {
+    const { botDirectory } = yield* serverSettings.getSettings.pipe(
+      Effect.orElseSucceed(() => ({ botDirectory: "" })),
+    );
+    const folder = resolveBotFolder(botDirectory, serverConfig.baseDir, path, homeDir);
+    botFolders = folder === null ? [] : [folder, yield* realPathOf(folder)];
+  });
+  // Only the bot folder itself: it may be a parent of the user's own projects.
+  const isT3OwnedPath = (candidatePath: string, t3Dirs = configuredT3Dirs) => {
+    const candidate = normalizeForWorktreeMatch(candidatePath, foldWorktreeCase);
+    return (
+      candidate.startsWith(normalizeForWorktreeMatch(t3Dirs.baseDir, foldWorktreeCase)) ||
+      botFolders.some(
+        (folder) => candidate === normalizeForWorktreeMatch(folder, foldWorktreeCase),
+      ) ||
+      isT3ManagedWorktree(candidatePath, t3Dirs.worktreesDir, foldWorktreeCase)
+    );
+  };
   const isExcludedProjectPath = (candidatePath: string, t3Dirs = configuredT3Dirs) =>
     isScratchPath(candidatePath) || isT3OwnedPath(candidatePath, t3Dirs);
 
@@ -1962,6 +1979,7 @@ export const make = Effect.gen(function* () {
   });
 
   const collectCandidates = Effect.fn("AgentSessionScanner.collectCandidates")(function* () {
+    yield* refreshBotFolders;
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-settings", cause })),
     );
@@ -2250,6 +2268,7 @@ export const make = Effect.gen(function* () {
   ) {
     const root = path.resolve(expandHomePath(workspaceRoot, homeDir));
     const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
+    yield* refreshBotFolders;
     if (isExcludedProjectPath(root) || isExcludedProjectPath(realRoot, realT3Dirs)) {
       return Stream.empty;
     }

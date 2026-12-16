@@ -31,6 +31,7 @@ import {
   ForwardCompatibleUnion,
   ForwardCompatibleUnionArray,
   hasUnknownUnionTag,
+  isBotThreadId,
   isUnknownUnionMember,
   NonNegativeInt,
   PlanId,
@@ -2855,16 +2856,18 @@ export function isLiveSubagentShell(
 /**
  * A settled top-level thread settled before `beforeMs`. Shells that omit older settled threads
  * count every such thread, so the server and clients share this one rule. A task delegated from a
- * linked environment never is: only the client knows whether it lists it under its parent.
+ * linked environment never is: only the client knows whether it lists it under its parent. Nor is
+ * the bot thread, which every snapshot keeps.
  */
 export function isOlderSettledThreadShell(
   thread: Pick<
     OrchestrationV2ThreadShell,
-    "lineage" | "delegatedFrom" | "settledOverride" | "settledAt"
+    "id" | "lineage" | "delegatedFrom" | "settledOverride" | "settledAt"
   >,
   beforeMs: number,
 ): boolean {
   return (
+    !isBotThreadId(thread.id) &&
     isListedThreadLineage(thread.lineage) &&
     thread.delegatedFrom == null &&
     thread.settledOverride === "settled" &&

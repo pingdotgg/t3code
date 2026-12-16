@@ -1,4 +1,5 @@
 import {
+  isBotThreadId,
   isListedThreadLineage,
   type EnvironmentId,
   type EnvironmentMachineKind,
@@ -91,6 +92,7 @@ export function matchComposerThreadItems(
       (shell.environmentId === input.environmentId ||
         input.linkedEnvironments.has(shell.environmentId)) &&
       !(shell.environmentId === input.environmentId && shell.id === input.excludeThreadId) &&
+      !isBotThreadId(shell.id) &&
       shell.archivedAt === null &&
       shell.handoff?.state !== "departed" &&
       shell.delegatedFrom == null &&

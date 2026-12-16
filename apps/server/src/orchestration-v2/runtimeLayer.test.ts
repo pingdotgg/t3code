@@ -486,6 +486,7 @@ const layerManagedProjectFoldersNoop = Layer.succeed(ManagedProjectFolders.Manag
   settledScratchRoot: Effect.succeedNone,
   ensureScratchProject: Effect.die("unused ensureScratchProject"),
   isScratchProject: () => Effect.succeed(false),
+  botFolder: Effect.succeedNone,
   folderForThread: () => Effect.succeedNone,
   namedProjectsRoot: "/projects",
   createNamedProject: () => Effect.die("unused createNamedProject"),
@@ -4611,12 +4612,22 @@ const layerScratchPromotionTest = ThreadWorkspaceService.layer.pipe(
       settledScratchRoot: Effect.succeedSome(SCRATCH_ROOT),
       ensureScratchProject: Effect.succeed({ projectId: SCRATCH_PROJECT_ID }),
       isScratchProject: (projectId) => Effect.succeed(projectId === SCRATCH_PROJECT_ID),
+      botFolder: Effect.succeedNone,
       folderForThread: () => Effect.succeedNone,
       namedProjectsRoot: "/projects",
       createNamedProject: () => Effect.die("unused createNamedProject"),
     }),
   ),
-  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provide(
+    Layer.mergeAll(
+      NodeServices.layer,
+      NodeCrypto.layer,
+      ServerSettings.layerTest(),
+      Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("runtime-layer-promotion")),
+      }),
+    ),
+  ),
   Layer.provideMerge(layerProjectDeletionTest),
 );
 

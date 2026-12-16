@@ -2,7 +2,9 @@ import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  botThreadId,
   CommandId,
+  EnvironmentId,
   ProjectId,
   ThreadId,
   VcsProcessSpawnError,
@@ -98,6 +100,7 @@ const withScratch = <A, E>(
     E,
     | ManagedProjectFolders.ManagedProjectFolders
     | ProjectService.ProjectService
+    | ServerSettings.ServerSettingsService
     | NodeServices.NodeServices
     | Scope.Scope
   >,
@@ -280,6 +283,49 @@ it.effect("gives each Scratch thread its own folder, named from its message", ()
         }),
       );
       assert.match(path.basename(accented), /^\d{4}-\d{2}-\d{2}-tim-kiem-skill-/);
+    }),
+  ),
+);
+
+it.effect("resolves the bot folder outside the No project folder", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const baseDir = path.resolve("/t3");
+    const home = path.resolve("/home/user");
+    const resolve = (setting: string) =>
+      ManagedProjectFolders.resolveBotFolder(setting, baseDir, path, home);
+    assert.equal(resolve(""), path.join(baseDir, "bot"));
+    assert.equal(resolve("~/bot"), path.join(home, "bot"));
+    assert.equal(resolve(path.join(baseDir, "scratch-bot")), path.join(baseDir, "scratch-bot"));
+    assert.isNull(resolve("relative/bot"));
+    assert.isNull(resolve(path.join(baseDir, "scratch")));
+    assert.isNull(resolve(path.join(baseDir, "scratch", "bot")));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("gives the bot thread the folder its setting names, never a scratch subfolder", () =>
+  withScratch(({ baseDir }) =>
+    Effect.gen(function* () {
+      const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { projectId } = yield* scratch.ensureScratchProject;
+      const bot = {
+        projectId,
+        threadId: botThreadId(EnvironmentId.make("environment:bot")),
+        text: "Bot",
+      };
+
+      assert.deepEqual(yield* scratch.folderForThread(bot), Option.some(path.join(baseDir, "bot")));
+      const custom = path.join(baseDir, "elsewhere", "bot");
+      yield* settings.updateSettings({ botDirectory: custom });
+      assert.deepEqual(yield* scratch.folderForThread(bot), Option.some(custom));
+      assert.isTrue(yield* fileSystem.exists(custom));
+
+      yield* settings.updateSettings({ botDirectory: path.join(baseDir, "scratch", "bot") });
+      const refused = yield* scratch.folderForThread(bot).pipe(Effect.flip);
+      assert.equal(refused._tag, "BotFolderUnavailableError");
     }),
   ),
 );

@@ -1145,6 +1145,10 @@ export const ServerConfig = Schema.Struct({
   /** A secret request card may be answered with a secret provider reference. */
   secretRequestReferences: Schema.optionalKey(Schema.Boolean),
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Present while No project is available and the `botDirectory` setting names a usable folder. */
+  bot: Schema.optionalKey(
+    Schema.Struct({ threadId: ThreadId, workspaceRoot: TrimmedNonEmptyString }),
+  ),
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
   /**
    * The latest stall long enough to notice, sent only for a few minutes after

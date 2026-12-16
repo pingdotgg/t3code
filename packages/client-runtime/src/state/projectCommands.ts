@@ -1,7 +1,10 @@
 import { msg } from "gt-i18n";
 import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
 import {
+  botThreadId,
+  CommandId,
   type EnvironmentId,
+  ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
   type ProjectReadFileResult,
   type ScopedProjectRef,
@@ -87,6 +90,36 @@ export class ScratchProjectNotLoadedError extends Schema.TaggedError<ScratchProj
 }
 
 const FILE_CACHE_IDLE_TTL_MS = 5 * 60_000;
+
+export type EnsureBotThreadInput = Pick<
+  EnvironmentRpcInput<typeof ORCHESTRATION_V2_WS_METHODS.launchThread>,
+  "modelSelection" | "runtimeMode" | "interactionMode" | "creationSource"
+>;
+
+const ensureBotThread = Effect.fn("ProjectCommands.ensureBotThread")(function* (
+  input: EnsureBotThreadInput,
+  _registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+) {
+  const threadId = botThreadId(environmentId);
+  const { projectId } = yield* request(WS_METHODS.projectsEnsureScratch, {});
+  const random = yield* SecureRandom.SecureRandom;
+  yield* request(ORCHESTRATION_V2_WS_METHODS.launchThread, {
+    ...input,
+    commandId: CommandId.make(yield* random.uuidV4()),
+    threadId,
+    projectId,
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- stored thread title, like the server's "No project"
+    title: "Bot",
+    workspaceStrategy: { type: "root" },
+  }).pipe(
+    Effect.catchTags({
+      OrchestrationV2ThreadLaunchError: (error) =>
+        error.threadIdTaken === true ? Effect.void : Effect.fail(error),
+    }),
+  );
+  return threadId;
+});
 
 export function createProjectEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | SecureRandom.SecureRandom | R, E>,
@@ -220,6 +253,13 @@ export function createProjectEnvironmentAtoms<R, E>(
             ),
           ),
         ),
+      scheduler: projectScheduler,
+      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
+    }),
+    // Creates the environment's bot thread, empty, in No project; an existing one is left as it is.
+    ensureBotThread: createEnvironmentCommand(runtime, {
+      label: "environment-data:projects:ensure-bot-thread",
+      execute: ensureBotThread,
       scheduler: projectScheduler,
       concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
     }),
