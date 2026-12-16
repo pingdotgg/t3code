@@ -1492,6 +1492,24 @@ function referencedCommandAlias(token: string): string | null {
   return reference?.[1] ?? reference?.[2] ?? null;
 }
 
+const SHELL_ASSIGNMENT_PREFIX = /^[A-Za-z_][A-Za-z0-9_]*(?:\+?=|(\[))/u;
+
+function isShellAssignmentToken(token: string): boolean {
+  const match = SHELL_ASSIGNMENT_PREFIX.exec(token);
+  if (!match) return false;
+  if (!match[1]) return true;
+  const open = match[0].length - 1;
+  let depth = 0;
+  for (let index = open; index < token.length; index += 1) {
+    if (token[index] === "[") depth += 1;
+    else if (token[index] === "]") {
+      depth -= 1;
+      if (depth === 0) return index > open + 1 && /^\+?=/u.test(token.slice(index + 1));
+    }
+  }
+  return false;
+}
+
 function literalCommandAliasProgramName(command: string): string | null {
   const aliases = new Map<string, string>();
   let remainingCommand: string | null = command;
@@ -1513,7 +1531,7 @@ function literalCommandAliasProgramName(command: string): string | null {
         commandIndex = indexAfterRedirection;
         continue;
       }
-      if (/^[A-Za-z_][A-Za-z0-9_]*\+?=/u.test(tokens[commandIndex] ?? "")) {
+      if (isShellAssignmentToken(tokens[commandIndex] ?? "")) {
         commandIndex += 1;
         continue;
       }
@@ -1663,7 +1681,7 @@ function wrappedShellCommandProgramName(
   if (targetIndex === null) return null;
   const target = tokens[targetIndex];
   if (target === undefined) return null;
-  if (/^[A-Za-z_][A-Za-z0-9_]*\+?=/u.test(target)) return null;
+  if (isShellAssignmentToken(target)) return null;
 
   const wrappedProgram = commandProgramNameInternal(
     serializeShellTokens(tokens, targetIndex, redirections),
@@ -1782,7 +1800,7 @@ function parseCommandProgramName(
       index = indexAfterRedirection;
       continue;
     }
-    if (/^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(token)) {
+    if (isShellAssignmentToken(token)) {
       sawAssignment = true;
       index += 1;
       continue;
