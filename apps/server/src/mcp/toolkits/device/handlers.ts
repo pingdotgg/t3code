@@ -15,6 +15,7 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { AGENT_DEVICE_TARGET_FLAG } from "../../../device/AgentDeviceShim.ts";
 import * as DeviceService from "../../../device/DeviceService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
@@ -39,7 +40,7 @@ const commandWord = (value: string, platform: NodeJS.Platform) =>
     ? "& '" + value.replace(/['\u2018-\u201b]/g, "$&$&") + "'"
     : shellWord(value);
 
-/** `targetArgs` are the flags the command still needs; a bound launcher needs none. */
+/** `targetArgs` binds the stable launcher to one device and session. */
 function agentDeviceQuickStart(
   device: DeviceSummary,
   targetArgs = agentDeviceTargetArgs(device),
@@ -72,9 +73,7 @@ function agentDeviceQuickStart(
           : "The Android snapshot helper installs itself on first use.";
   return [
     `The user is watching ${device.name} (${device.version}) in the Device panel.`,
-    target === ""
-      ? `Drive it with ${executable}. It is bound to this device and session, so it needs no --platform, --udid, --serial, --config or --session flags. Use this exact path; login shells may reset PATH.`
-      : `Drive it with ${executable}. Use this exact path; login shells may reset PATH. Always pass ${target}.`,
+    `Drive it with ${executable}. Use this exact path; login shells may reset PATH. Always pass ${target}; it binds the command to this device and session, so no --platform, --udid, --serial, --config or --session flags are needed.`,
     // Screenshots and input need the session agent-device's open starts, and an iOS snapshot also
     // needs its app. device_open does not run open itself: on iOS that can start a minutes-long
     // XCTest runner build.
@@ -92,12 +91,8 @@ function agentDeviceQuickStart(
     `  ${run("install <app> <path-to-.app-or-.apk>")}`,
     `Prefer snapshot refs over coordinates. Run ${executable} help <command> for flags and ${executable} help workflow for guides.`,
     "Do not use simctl, idb, adb or ssh for those actions. They stay fine for builds, installs, code sync, Metro, port forwards, logs, test runners and what this command cannot do; come back to it for every UI action and screenshot so the user can watch.",
-    "Each device_open returns its own command; opening another device does not retarget this one.",
-    ...(target === ""
-      ? [
-          "The command is removed when the device closes or T3 Code restarts. If it is missing, call device_open again.",
-        ]
-      : []),
+    "Each device_open returns its own target; opening another device does not retarget this one.",
+    "The target is removed when the device closes or T3 Code restarts. If it is missing, call device_open again.",
     platformNotes,
   ].join("\n");
 }
@@ -388,10 +383,10 @@ const handlers = {
             "The device was closed while device_open was preparing it. Call device_open again only if you still need it.",
         });
       }
-      const command = launcher.value;
+      const { command, target: targetId } = launcher.value;
       return {
         device,
-        agentDevice: { command, targetArgs, session: agent.session },
+        agentDevice: { command, target: targetId, targetArgs, session: agent.session },
         quickStart: [
           ...(holders.length > 0
             ? [
@@ -402,7 +397,7 @@ const handlers = {
             : []),
           agentDeviceQuickStart(
             device,
-            [],
+            [AGENT_DEVICE_TARGET_FLAG, targetId],
             command,
             hostKind === "simlock"
               ? {

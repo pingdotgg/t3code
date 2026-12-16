@@ -148,11 +148,15 @@ it.effect("answers the returned launcher as agent-device does before and after o
     const { devices = [], deviceHosts } = deviceCase({}).setup.world ?? {};
     const tools = yield* makeDeviceTools({ devices, deviceHosts }, base.environment);
     const opened = json((yield* tools.call("device_open", { hostId: MAC, deviceId: IPHONE })).text);
-    const { command, targetArgs, session: bound } = opened.agentDevice;
+    const { command, targetArgs, session: bound, target } = opened.agentDevice;
     // This ref's launcher: a bound one names its session; the shared one takes device_open's flags.
     const session: string = bound ?? targetArgs[targetArgs.indexOf("--session") + 1];
     const line = (args: string) =>
-      bound === undefined ? `${command} ${args} ${targetArgs.join(" ")}` : `${command} ${args}`;
+      target !== undefined
+        ? `${command} ${args} --t3-target ${target}`
+        : bound === undefined
+          ? `${command} ${args} ${targetArgs.join(" ")}`
+          : `${command} ${args}`;
     const history: Array<ShellCall> = [];
     const answer = (args: string) => tools.sessionError(history, line(args));
     const ran = (args: string, output: string) =>

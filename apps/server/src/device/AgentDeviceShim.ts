@@ -4,12 +4,25 @@ import { resolveNodeExecutable } from "@t3tools/shared/nodeRuntime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+<<<<<<< HEAD
 import { rawAsset } from "../rawAsset.ts";
+=======
+import * as PlatformError from "effect/PlatformError";
+import * as Schema from "effect/Schema";
+>>>>>>> 07098f79c9 (fix(server): return stable agent-device wrapper path with explicit target flag)
 
 const SHIM_DIR = "device/bin";
 const TARGETS_DIR = "device/targets";
+export const AGENT_DEVICE_TARGET_FLAG = "--t3-target";
+const TARGET_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
 const STALE_RUNTIME =
   "This agent-device command is out of date because T3 Code moved or updated its runtime. Call device_open again for a fresh one.";
+const STALE_TARGET =
+  "This agent-device target is no longer active because the device was closed or T3 Code restarted. Call device_open again.";
+
+const encodeTarget = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Struct({ targetArgs: Schema.Array(Schema.String) })),
+);
 
 const quoteShell = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 
@@ -173,23 +186,24 @@ const launcherTemplate = rawAsset("device/agentDeviceLauncher.raw.mjs");
 // agent-device 0.21.31 refuses some bound flags per command; connect/disconnect/auth/daemon would
 // replace T3's connection; device status reads this machine's claims. It reports a sandboxed shell and a
 // dropped tunnel alike, so check first, at --daemon-base-url if given, as agent-device prefers it.
-const launcherSource = (node: string, entryPath: string, boundArgs: ReadonlyArray<string>) =>
+const launcherSource = (node: string, entryPath: string, targetsDir: string) =>
   launcherTemplate.replace("__options__", () =>
     JSON.stringify({
       entry: entryPath,
-      bound: boundArgs,
+      targetsDir,
+      targetFlag: AGENT_DEVICE_TARGET_FLAG,
       valueFlags: VALUE_FLAGS,
       staleRuntime: STALE_RUNTIME,
+      staleTarget: STALE_TARGET,
       node,
     }),
   );
 
-/** Writes a launcher into `dir` and returns the executable agents run. */
+/** Writes the shared launcher into `dir` and returns the executable agents run. */
 const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (input: {
   readonly stateDir: string;
   readonly dir: string;
   readonly entryPath: string;
-  readonly boundArgs: ReadonlyArray<string>;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -197,7 +211,10 @@ const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (inpu
   const node = yield* resolveNodeExecutable("Device automation");
   yield* ensureDeviceDirectory(input.stateDir, input.dir);
   const launcherPath = path.join(input.dir, "agent-device-launcher.mjs");
-  yield* fs.writeFileString(launcherPath, launcherSource(node, input.entryPath, input.boundArgs));
+  yield* fs.writeFileString(
+    launcherPath,
+    launcherSource(node, input.entryPath, path.join(input.stateDir, TARGETS_DIR)),
+  );
   if (platform === "win32") {
     const script = `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nif not exist "${node}" (echo ${STALE_RUNTIME} 1>&2 & exit /b 1)\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"${node}" "${launcherPath}" %*\r\n`;
     const scriptPath = path.join(input.dir, "agent-device.cmd");
@@ -211,7 +228,7 @@ const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (inpu
   return scriptPath;
 });
 
-/** The unbound launcher: every call needs the device's target flags. */
+/** The unbound launcher: every call needs `--t3-target <id>` or explicit target flags. */
 export const ensureAgentDeviceShim = Effect.fn("AgentDeviceShim.ensure")(function* (input: {
   readonly entryPath: string;
   readonly stateDir: string;
@@ -222,14 +239,13 @@ export const ensureAgentDeviceShim = Effect.fn("AgentDeviceShim.ensure")(functio
     stateDir: input.stateDir,
     dir: shimDir,
     entryPath: input.entryPath,
-    boundArgs: [],
   });
   return shimDir;
 });
 
 /**
- * A launcher for one agent-device session with its target flags built in, so
- * agents pass none, and a shell that does not word-split a variable cannot mangle them.
+ * Writes one session's target flags to `<stateDir>/device/targets/<session>.json` and returns
+ * the stable shared executable path so binary+subcommand approval rules persist across sessions.
  */
 export const bindAgentDeviceLauncher = Effect.fn("AgentDeviceShim.bind")(function* (input: {
   readonly entryPath: string;
@@ -237,16 +253,30 @@ export const bindAgentDeviceLauncher = Effect.fn("AgentDeviceShim.bind")(functio
   readonly session: string;
   readonly targetArgs: ReadonlyArray<string>;
 }) {
+  if (!TARGET_ID_PATTERN.test(input.session)) {
+    return yield* PlatformError.badArgument({
+      module: "AgentDeviceShim",
+      method: "bind",
+      description: "Invalid agent-device target id",
+    });
+  }
+  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  const targetsDir = path.join(input.stateDir, TARGETS_DIR);
+  yield* ensureDeviceDirectory(input.stateDir, targetsDir);
+  const targetFile = path.join(targetsDir, `${input.session}.json`);
+  const content = yield* encodeTarget({ targetArgs: input.targetArgs }).pipe(Effect.orDie);
+  yield* fs.writeFileString(targetFile, content);
+  if (platform !== "win32") yield* fs.chmod(targetFile, 0o600);
   return yield* writeLauncher({
     stateDir: input.stateDir,
-    dir: path.join(input.stateDir, TARGETS_DIR, input.session),
+    dir: path.join(input.stateDir, SHIM_DIR),
     entryPath: input.entryPath,
-    boundArgs: input.targetArgs,
   });
 });
 
-/** Removes the bound launchers of agent-device sessions not in `live`. */
+/** Removes the target bindings of agent-device sessions not in `live`. */
 export const pruneAgentDeviceLaunchers = Effect.fn("AgentDeviceShim.prune")(function* (input: {
   readonly stateDir: string;
   readonly live: ReadonlySet<string>;
@@ -254,10 +284,11 @@ export const pruneAgentDeviceLaunchers = Effect.fn("AgentDeviceShim.prune")(func
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const dir = path.join(input.stateDir, TARGETS_DIR);
-  const sessions = yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed(() => []));
+  const entries = yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed(() => []));
+  const keep = new Set(Array.from(input.live, (session) => `${session}.json`));
   yield* Effect.forEach(
-    sessions.filter((session) => !input.live.has(session)),
-    (session) => fs.remove(path.join(dir, session), { recursive: true, force: true }),
+    entries.filter((entry) => !keep.has(entry)),
+    (entry) => fs.remove(path.join(dir, entry), { recursive: true, force: true }),
     { discard: true },
   ).pipe(Effect.ignore);
 });

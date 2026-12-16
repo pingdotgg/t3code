@@ -1,16 +1,55 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
-const { entry, bound, valueFlags, staleRuntime, node } = __options__;
+import * as NodePath from "node:path";
+const { entry, targetsDir, targetFlag, valueFlags, staleRuntime, staleTarget, node } = __options__;
+const targetIdPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
 const refused = new Map([
   ["cdp", ["--platform", "--udid", "--config", "--session"]],
   ["connection", ["--platform", "--udid"]],
 ]);
 const managed = ["connect", "disconnect", "auth", "daemon"];
-const args = process.argv.slice(2);
-const end = args.indexOf("--");
-const options = end < 0 ? args : args.slice(0, end);
+const rawArgs = process.argv.slice(2);
+const rawEnd = rawArgs.indexOf("--");
+const rawOptions = rawEnd < 0 ? rawArgs : rawArgs.slice(0, rawEnd);
+const tail = rawEnd < 0 ? [] : rawArgs.slice(rawEnd);
 const valued = new Set(valueFlags);
+const options = [];
+let targetId;
+for (let index = 0; index < rawOptions.length; index++) {
+  const arg = rawOptions[index];
+  if (arg === targetFlag) {
+    if (targetId !== undefined) {
+      console.error("Pass " + targetFlag + " at most once.");
+      process.exit(1);
+    }
+    const value = rawOptions[++index];
+    if (!value || !targetIdPattern.test(value)) {
+      console.error("Invalid " + targetFlag + " target id.");
+      process.exit(1);
+    }
+    targetId = value;
+    continue;
+  }
+  if (arg.startsWith(targetFlag + "=")) {
+    if (targetId !== undefined) {
+      console.error("Pass " + targetFlag + " at most once.");
+      process.exit(1);
+    }
+    const value = arg.slice(targetFlag.length + 1);
+    if (!value || !targetIdPattern.test(value)) {
+      console.error("Invalid " + targetFlag + " target id.");
+      process.exit(1);
+    }
+    targetId = value;
+    continue;
+  }
+  options.push(arg);
+  if (!arg.includes("=") && valued.has(arg) && index + 1 < rawOptions.length) {
+    options.push(rawOptions[++index]);
+  }
+}
+const args = [...options, ...tail];
 let name = "";
 for (let index = 0; index < args.length; index++) {
   const arg = args[index];
@@ -43,6 +82,26 @@ if (!informational && name === "device") {
   );
   process.exit(1);
 }
+let bound = [];
+if (!informational && targetId !== undefined) {
+  try {
+    const parsed = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(targetsDir, targetId + ".json"), "utf8"),
+    );
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      !Array.isArray(parsed.targetArgs) ||
+      !parsed.targetArgs.every((arg) => typeof arg === "string")
+    ) {
+      throw new Error("Invalid target file");
+    }
+    bound = parsed.targetArgs;
+  } catch {
+    console.error(staleTarget);
+    process.exit(1);
+  }
+}
 const skip = refused.get(name) ?? [];
 if (!informational)
   for (let index = 0; index + 1 < bound.length; index += 2)
@@ -51,7 +110,7 @@ if (!informational)
       !options.some((arg) => arg === bound[index] || arg.startsWith(bound[index] + "="))
     )
       options.push(bound[index], bound[index + 1]);
-const command = end < 0 ? options : [...options, ...args.slice(end)];
+const command = [...options, ...tail];
 const hasValue = (flag) => {
   const index = options.indexOf(flag);
   return (
