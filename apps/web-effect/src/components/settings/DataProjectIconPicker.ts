@@ -1,4 +1,5 @@
 import { UiSchema } from "effect/ui";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Html } from "effect/ui/html";
 import { ProjectIconColor, ProjectIconOverride } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -282,6 +283,45 @@ export const DataProjectIconPicker = DataProjectIconPickerDef.make({
             ],
     ];
     if (h.props.inline === true) return h.div.class("space-y-4").children(...panes);
+    const name = h.props.projectName;
+    const previewIcon = iconFromDraft(draft) ?? {
+      kind: "monogram" as const,
+      text: automatic.text,
+      color: draft.color,
+    };
+    // apps/web's ProjectIconPickerDialog preview: the icon as it will draw, beside the name.
+    const preview =
+      h.props.forGroup !== true &&
+      h.div.class("flex items-center gap-3 rounded-xl border bg-muted/40 p-3").children(
+        h.span
+          .class(
+            "flex size-11 shrink-0 items-center justify-center rounded-lg border bg-background",
+          )
+          .children(
+            ProjectIcon(h, {
+              title: name,
+              icon: previewIcon,
+              size: previewIcon.kind === "monogram" ? 32 : 24,
+            }),
+          ),
+        h.div
+          .class("min-w-0")
+          .children(
+            h.div
+              .class("truncate text-sm font-medium")
+              .attr("dir", textDirection(name))
+              .children(name),
+            h.div
+              .class("truncate text-xs text-muted-foreground")
+              .children(
+                previewIcon.kind === "lucide"
+                  ? iconLabel(previewIcon.name)
+                  : previewIcon.kind === "emoji"
+                    ? m(msg("Emoji"))
+                    : m(msg("Monogram")),
+              ),
+          ),
+      );
     return Dialog.Root(h, {
       key: "project-icon-picker",
       props: { open: true },
@@ -298,7 +338,7 @@ export const DataProjectIconPicker = DataProjectIconPickerDef.make({
             ),
             Dialog.Panel(h)
               .class("flex min-h-0 flex-col")
-              .children(...panes),
+              .children(preview, ...panes),
             Dialog.Footer(h).children(
               Button(h, {
                 variant: "outline",

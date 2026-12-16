@@ -56,3 +56,15 @@ it.effect("Enter in the letters or custom emoji field saves the icon, as apps/we
     });
   }).pipe(Effect.provide(LayersFixtures.makeTest())),
 );
+
+it.effect(
+  "the project icon dialog previews the icon beside a right-to-left name in its own direction, as apps/web (#56554)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(underI18n(DataProjectIconPicker), {
+        projectName: "مشروع الإطلاق",
+        current: null,
+      });
+      yield* play.expect(Locator.text("مشروع الإطلاق")).toHaveAttribute("dir", "rtl");
+    }).pipe(Effect.provide(LayersFixtures.makeTest())),
+);
