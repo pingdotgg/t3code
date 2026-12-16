@@ -1925,6 +1925,71 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each(["report", "stop"] as const)(
+    "keeps a background script without a shell alive after its turn until %s",
+    (end) =>
+      Effect.gen(function* () {
+        const jobID = "cm_script";
+        const gate = makeProviderReplayGate(["script-result"]);
+        const offer =
+          yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
+        const { thread, session } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            ...toolOk(
+              "call-script",
+              "execute",
+              { code: "work()" },
+              [{ type: "text", text: "Running" }],
+              { jobID },
+            ),
+            execOk(),
+            ...(end === "stop"
+              ? req("job.cancel", { id: jobID })
+              : [
+                  ev(
+                    "session.inbox.enqueued",
+                    {
+                      sessionID: SESSION,
+                      inboxID: "msg_script",
+                      item: {
+                        type: "synthetic",
+                        delivery: "steer",
+                        payload: {
+                          text: "Script done",
+                          metadata: { source: "codemode", jobID, state: "completed" },
+                        },
+                      },
+                    },
+                    "script-result",
+                  ),
+                  execStart(),
+                  delivered("msg_script"),
+                  textEnded("msg_reply", "All done"),
+                  execOk(),
+                ]),
+          ],
+          { replayGate: gate },
+        ).pipe(offerLayer((request) => Deferred.succeed(offer, request).pipe(Effect.asVoid)));
+        const { turn } = yield* thread.turn("hi");
+        const providerThread = thread.currentProviderThread();
+        yield* session.unloadThread!({ providerThread });
+        assert.isTrue(yield* session.hasPendingBackgroundWorkForThread!(providerThread));
+        assert.deepEqual(
+          providerThread.pendingBackgroundTasks?.map((task) => task.taskId),
+          [jobID],
+        );
+        if (end === "stop") yield* turn.interrupt({ requestRuntimeRestart: true });
+        else {
+          gate.release("script-result");
+          const continuation = yield* startContinuation(thread, yield* Deferred.await(offer));
+          assert.equal((yield* continuation.awaitTerminal()).status, "completed");
+        }
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+      }),
+  );
+
   it.effect("keeps a rejected steer unconfirmed through Stop", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([

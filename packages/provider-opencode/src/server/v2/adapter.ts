@@ -354,6 +354,7 @@ interface ThreadState {
   providerThread: OrchestrationV2ProviderThread;
   publishedBackgroundWork?: boolean;
   sessionScopedBackground?: boolean;
+  readonly scriptJobs: Set<string>;
   readonly imageJobs: Map<
     string,
     {
@@ -1084,6 +1085,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ): ThreadState => ({
       sessionId,
       providerThread,
+      scriptJobs: new Set(),
       imageJobs: new Map(),
       goalRevision: 0,
       goalFresh: false,
@@ -1217,6 +1219,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     let replaying: Wake | undefined;
 
     const owesWork = (state: ThreadState) =>
+      state.scriptJobs.size > 0 ||
       [...shells.values()].some((shell) => shell.state === state && shell.running) ||
       [...state.imageJobs.values()].some((job) => job.status === "running") ||
       state.wakes.length > 0 ||
@@ -1605,6 +1608,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }),
           );
           if (projected) return;
+        }
+      }
+      if (tool.name === "execute" && status === "completed") {
+        // A fast script can enqueue its result before the tool returns its job ID.
+        const id = stringField(result?.metadata, "jobID");
+        if (
+          id !== undefined &&
+          ![...state.reports.values()].some((entry) => entry.childId === id)
+        ) {
+          state.scriptJobs.add(id);
+          yield* syncRosterAncestors(state);
         }
       }
       if (tool.name === "experimental_image_generate" && status === "completed") {
@@ -1996,6 +2010,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const syncRoster = Effect.fnUntraced(function* (state: ThreadState) {
+      const sessions = sessionsOf(state);
       const roster: Array<import("@t3tools/contracts").OrchestrationV2PendingBackgroundTask> =
         runningCalls(state)
           .filter((call) => call.background)
@@ -2008,7 +2023,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               : { childThreadId: call.child.subagent.appThread.id }),
           }));
       for (const [taskId, shell] of shells) {
-        if (shell.running && sessionsOf(state).includes(shell.state)) {
+        if (shell.running && sessions.includes(shell.state)) {
           roster.push({
             taskId,
             kind: "command",
@@ -2021,7 +2036,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           });
         }
       }
-      const imageTasks = sessionsOf(state).flatMap((session) =>
+      for (const session of sessions) {
+        for (const taskId of session.scriptJobs) {
+          roster.push({ taskId, kind: "background_task", description: "Code Mode script" });
+        }
+      }
+      const imageTasks = sessions.flatMap((session) =>
         [...session.imageJobs.entries()].flatMap(([taskId, job]) =>
           job.status === "running"
             ? [
@@ -2213,6 +2233,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       });
       shell.turn.tools.delete(shell.toolId);
       shell.published = true;
+    });
+
+    const stopScript = Effect.fn("OpenCode2Adapter.stopScript")(function* (
+      state: ThreadState,
+      id: string,
+    ) {
+      if (!state.scriptJobs.has(id)) return;
+      yield* connection.cancelScript(id).pipe(Effect.timeout(INVENTORY_TIMEOUT));
+      state.scriptJobs.delete(id);
+      state.stoppedChildren.add(id);
+      yield* syncRosterAncestors(state);
     });
 
     const stopShell = Effect.fn("OpenCode2Adapter.stopShell")(function* (id: string) {
@@ -3479,6 +3510,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         readonly metadata?: Readonly<Record<string, unknown>> | undefined;
       },
     ) {
+      if (stringField(payload.metadata, "source") === "codemode") {
+        const id = stringField(payload.metadata, "jobID");
+        if (id === undefined) return;
+        state.scriptJobs.delete(id);
+        state.reports.set(inboxId, {
+          inboxId,
+          childId: id,
+          text: payload.text,
+          report: {
+            kind: "background_task",
+            label: "Code Mode script",
+            outcome: reportOutcome(stringField(payload.metadata, "state")),
+          },
+        });
+        return;
+      }
       if (stringField(payload.metadata, "source") === "shell") {
         const id = stringField(payload.metadata, "shellID");
         const shell = id === undefined ? undefined : shells.get(id);
@@ -3925,6 +3972,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       for (const state of threads.values()) {
         for (const call of runningCalls(state)) yield* settleCall(call, "failed");
+        state.scriptJobs.clear();
         for (const [jobID, job] of state.imageJobs) {
           if (job.status !== "running") continue;
           yield* imageReport(state, { text: message, metadata: { jobID, state: "error" } });
@@ -4089,6 +4137,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
 
+    const recoverScripts = Effect.fn("OpenCode2Adapter.recoverScripts")(function* (
+      state: ThreadState,
+    ) {
+      const { data } = yield* connection
+        .runningScripts(state.sessionId)
+        .pipe(Effect.timeout(INVENTORY_TIMEOUT));
+      const running = new Set(
+        data.filter((job) => job.sessionID === state.sessionId).map((job) => job.id),
+      );
+      yield* lock.withPermit(
+        Effect.gen(function* () {
+          for (const id of state.scriptJobs) {
+            if (!running.has(id)) state.scriptJobs.delete(id);
+          }
+          yield* syncRosterAncestors(state);
+        }),
+      );
+    });
+
     const reconcile = Effect.fn("OpenCode2Adapter.reconcile")(function* () {
       // Read deepest sessions first; subagent turns end before their waiting parents.
       const running = [...threads]
@@ -4150,6 +4217,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         );
       }
       for (const state of threads.values()) {
+        if (state.scriptJobs.size > 0) {
+          yield* recoverScripts(state).pipe(Effect.ignore({ log: true }));
+        }
         yield* lock
           .withPermit(recoverImages(state).pipe(Effect.timeout(INVENTORY_TIMEOUT)))
           .pipe(Effect.ignore({ log: true }));
@@ -5106,6 +5176,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       const calls = runningCalls(state).filter((call) => call.background);
       const callers = sessionsOf(state);
+      for (const caller of callers) {
+        for (const id of caller.scriptJobs) {
+          yield* lock.withPermit(stopScript(caller, id)).pipe(Effect.ignore({ log: true }));
+        }
+      }
       // Ended subagent calls can run again to answer their own background reports.
       const followUps = callers.filter(
         (caller) =>
@@ -5916,14 +5991,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           providerThread.nativeThreadRef == null
             ? undefined
             : threads.get(providerThread.nativeThreadRef.nativeId ?? "");
-        if (state === undefined || shell === undefined || !sessionsOf(state).includes(shell.state))
-          return;
-        yield* lock.withPermit(stopShell(taskId)).pipe(
+        if (state === undefined) return;
+        const sessions = sessionsOf(state);
+        const script = sessions.find((session) => session.scriptJobs.has(taskId));
+        if (!script && (shell === undefined || !sessions.includes(shell.state))) return;
+        yield* lock.withPermit(script ? stopScript(script, taskId) : stopShell(taskId)).pipe(
           Effect.mapError(
             (cause) =>
               new ProviderAdapter.ProviderAdapterProtocolError({
                 driver,
-                detail: "Could not stop the OpenCode shell.",
+                detail: script
+                  ? "Could not stop the OpenCode script."
+                  : "Could not stop the OpenCode shell.",
                 cause,
               }),
           ),
