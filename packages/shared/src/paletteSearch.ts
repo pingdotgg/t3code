@@ -18,6 +18,7 @@ const COMBINING_MARKS = /\p{M}/gu;
 const COMBINING_ACCENTS = /[\u0300-\u036f]/g;
 // A decomposed accent ("e\u0301") stays in folded text; a query is folded composed, without it.
 const COMBINING_ACCENT = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\ufe20-\ufe2f]/;
+const KANA_VOICING_MARK = /[\u3099\u309a]/;
 const COMBINING_ACCENT_ALL = new RegExp(COMBINING_ACCENT.source, "g");
 // Emoji and other symbols can be searched for, so they start words too.
 const SYMBOL = /\p{So}/u;
@@ -157,6 +158,14 @@ function skipAccents(characters: ArrayLike<string>, from: number): number {
 
 function foldSearchField(source: string): SearchField {
   const wordStarts = new Uint8Array(source.length);
+  // ASCII without contractions splits into acronyms, camelCase words and digit runs.
+  if (!/['\u0080-\uffff]/.test(source)) {
+    const words = /[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+/g;
+    for (let match = words.exec(source); match; match = words.exec(source)) {
+      wordStarts[match.index] = 1;
+    }
+    return { text: source.toLowerCase(), wordStarts, accented: false };
+  }
   const characters = Array.from(source);
   // A decomposed accent takes its letter's place, so "Cafe\u0301Tools" splits as "CaféTools" does.
   let beforePrevious = "";
@@ -176,7 +185,11 @@ function foldSearchField(source: string): SearchField {
     }
     index += character.length;
   }
-  return { text: foldInPlace(source), wordStarts, accented: COMBINING_ACCENT.test(source) };
+  return {
+    text: foldInPlace(source),
+    wordStarts,
+    accented: COMBINING_ACCENT.test(source) || KANA_VOICING_MARK.test(source),
+  };
 }
 
 function prepareSearchField(source: string): SearchField {
@@ -390,8 +403,11 @@ function matchToken(
  */
 function matchJoinedWords(field: SearchField, token: string): TokenMatch | null {
   const prefixEnd = (at: number, end: number, text: string) => {
+    // Skipped marks only lengthen a match, so a longer prefix cannot fit; checking first
+    // keeps a long query from being walked against every word of a decomposed title.
+    if (text.length > end - at) return -1;
     if (!field.accented) {
-      return text.length <= end - at && field.text.startsWith(text, at) ? at + text.length : -1;
+      return field.text.startsWith(text, at) ? at + text.length : -1;
     }
     const matchEnd = wordEndAt(field.text, text, at);
     return matchEnd !== -1 && matchEnd <= end ? matchEnd : -1;
@@ -543,6 +559,17 @@ function wordEndAt(text: string, word: string, at: number): number {
     if (word[index] !== text[end]) return -1;
     if (!COMBINING_ACCENT.test(text[end]!)) afterLetter = ALPHANUMERIC.test(text[end]!);
     end++;
+    // The query composes "ト\u3099" to "ド" before folding. Consume the mark only
+    // for pairs that actually compose, keeping the highlight in source offsets. A mark
+    // the query holds next is its own: halfwidth "ｶ" folds to "カ" but never composed.
+    if (
+      end < text.length &&
+      KANA_VOICING_MARK.test(text[end]!) &&
+      word[index + 1] !== text[end] &&
+      text.slice(end - 1, end + 1).normalize("NFC").length === 1
+    ) {
+      end++;
+    }
   }
   return afterLetter ? skipAccents(text, end) : end;
 }
@@ -744,11 +771,17 @@ export const INDEX_DROPPED_ACCENTS =
 const DROPPED_ACCENT = new RegExp(`[${INDEX_DROPPED_ACCENTS}]`);
 const inside = `(?:(?<=[\\p{L}\\p{N}])${DROPPED_ACCENT.source}+)?`;
 
-// `word` as a pattern that also reads it with dropped accents on its letters.
-function accentedWordPattern(word: string): string {
-  return Array.from(word, (character) => character.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(
-    inside,
-  );
+// `word` as a pattern that also reads it with dropped accents on its letters, and
+// with decomposed kana voicing marks when `voiced`. As in `wordEndAt`, a mark
+// belongs to a kana only when the pair composes: "カ\u309a" is not "カ".
+function accentedWordPattern(word: string, voiced = false): string {
+  return Array.from(word, (character) => {
+    const escaped = character.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const marks = voiced
+      ? ["\u3099", "\u309a"].filter((mark) => (character + mark).normalize("NFC").length === 1)
+      : [];
+    return marks.length > 0 ? `${escaped}[${marks.join("")}]?` : escaped;
+  }).join(inside);
 }
 
 // Whitespace without a blank line: find in thread searches each paragraph apart.
@@ -756,10 +789,14 @@ const WITHIN_PARAGRAPH_GAP = String.raw`(?=\s)[^\S\n]*(?:\n[^\S\n]*)?`;
 const NO_BLANK_LINE = String.raw`(?![^\S\n]*\n[^\S\n]*\n)`;
 
 // An exact pattern leaves word boundaries to `findPhrase`.
-function wordsTogether(words: ReadonlyArray<string>, exact: boolean): RegExp | null {
+function wordsTogether(
+  words: ReadonlyArray<string>,
+  exact: boolean,
+  voiced = false,
+): RegExp | null {
   // A word that folds to nothing would match anywhere.
   if (words.length < 2 || words.some((word) => word.length === 0)) return null;
-  const escaped = words.map(accentedWordPattern);
+  const escaped = words.map((word) => accentedWordPattern(word, voiced));
   return exact
     ? new RegExp(
         `${escaped.join(`${between}${NO_BLANK_LINE}\\s{1,${EXACT_PHRASE_GAP}}`)}${accents("")}`,
@@ -1140,9 +1177,10 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
     const folded = words.map((word) => foldInPlace(word));
     const bare = folded.map(stripCombiningAccents);
     const searched = foldInPlace(text);
+    const voiced = KANA_VOICING_MARK.test(text);
     const ranges: SearchRange[] = [];
     for (const phraseWords of bare.join(" ") === folded.join(" ") ? [folded] : [folded, bare]) {
-      const phrase = wordsTogether(phraseWords, true);
+      const phrase = wordsTogether(phraseWords, true, voiced);
       if (phrase === null) continue;
       for (
         let found = findPhrase(text, searched, phrase);
@@ -1167,7 +1205,9 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
   }
   if (tokens.size === 0) return [];
   const field = foldSearchField(text);
-  const decomposed = DROPPED_ACCENT.test(text);
+  // Titles match decomposed kana ("ト\u3099" for "ド"), so their highlights read through the mark.
+  const voiced = KANA_VOICING_MARK.test(text);
+  const decomposed = voiced || DROPPED_ACCENT.test(text);
   const ranges: SearchRange[] = [];
   for (const [token, needsWordStart] of tokens) {
     const isInteriorHexHit = makeInteriorHexHitCheck(text);
@@ -1175,17 +1215,17 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
     // A token that opens with punctuation brings its own boundary, as in scoring.
     const ownBoundary = !ALPHANUMERIC.test(token[0]!) && !SYMBOL.test(token[0]!);
     let lit = 0;
-    const searched = decomposed ? new RegExp(accentedWordPattern(token), "gu") : token;
+    const searched = decomposed ? new RegExp(accentedWordPattern(token, voiced), "gu") : token;
     for (const { start, end } of tokenHits(field.text, searched)) {
       if (start < lit) continue;
-      // An exact single word lights up only as a whole word, as it matches.
-      const skipped = exact
-        ? !startsWordAt(text, start) || !endsWordAt(end)
-        : needsWordStart && !ownBoundary && !field.wordStarts[start];
-      if (skipped || isInteriorHexHit(start, end)) continue;
       // Keep trailing decomposed accents inside the highlight so splitSearchText never detaches them.
       const matchEnd =
         end > start && ALPHANUMERIC.test(text[end - 1] ?? "") ? skipAccents(text, end) : end;
+      // An exact single word lights up only as a whole word, as it matches.
+      const skipped = exact
+        ? !startsWordAt(text, start) || !endsWordAt(matchEnd)
+        : needsWordStart && !ownBoundary && !field.wordStarts[start];
+      if (skipped || isInteriorHexHit(start, end)) continue;
       ranges.push({ start, end: matchEnd });
       lit = matchEnd;
     }
@@ -1400,6 +1440,12 @@ const canonicalLink = (link: string) => {
   return THROUGH_LAST_ITEM_ROUTE.exec(bare)?.[0] ?? bare;
 };
 
+/** Whether references name the same item as a link, so a Files-tab URL matches the item's URL. */
+export const referencesNameLink = (references: ReadonlyArray<string>, link: string) => {
+  const canonical = canonicalLink(link);
+  return references.some((reference) => canonicalLink(reference) === canonical);
+};
+
 type LinkedItemQuery =
   | { readonly kind?: "pr" | "issue"; readonly key: string }
   | { readonly scoped: string }
@@ -1433,20 +1479,35 @@ function parseLinkedItemQuery(normalizedQuery: string): LinkedItemQuery | null {
   return parsed;
 }
 
+const linkedItemQueryNames = (
+  query: LinkedItemQuery,
+  key: string,
+  kind: "pr" | "issue",
+  references: ReadonlyArray<string>,
+) =>
+  "key" in query
+    ? query.key === key && (query.kind ?? kind) === kind
+    : "scoped" in query
+      ? references.some((reference) => reference.toLowerCase() === query.scoped)
+      : references.some((reference) => canonicalLink(reference) === query.link);
+
+/** The pull request named by the whole search query, using the same matching as search ranking. */
+export function findNamedThreadPullRequest<
+  T extends NonNullable<ThreadSearchSubject["pullRequests"]>[number],
+>(normalizedQuery: string, pullRequests: ReadonlyArray<T> | undefined): T | undefined {
+  if (!pullRequests?.length) return undefined;
+  const query = parseLinkedItemQuery(normalizedQuery);
+  if (query === null) return undefined;
+  return pullRequests.find((pullRequest) =>
+    linkedItemQueryNames(query, String(pullRequest.number), "pr", pullRequest.references ?? []),
+  );
+}
+
 /** The linked pull request or issue the whole query names, as a hint for the result row. */
 function linkedItemHint(
   normalizedQuery: string,
   thread: ThreadSearchSubject,
 ): SearchMatchHint | undefined {
-  if (!thread.pullRequests?.length && !thread.issues?.length) return undefined;
-  const query = parseLinkedItemQuery(normalizedQuery);
-  if (query === null) return undefined;
-  const names = (key: string, kind: "pr" | "issue", references: ReadonlyArray<string>) =>
-    "key" in query
-      ? query.key === key && (query.kind ?? kind) === kind
-      : "scoped" in query
-        ? references.some((reference) => reference.toLowerCase() === query.scoped)
-        : references.some((reference) => canonicalLink(reference) === query.link);
   const hint = (
     field: "pull-request" | "issue",
     label: string,
@@ -1458,15 +1519,17 @@ function linkedItemHint(
     text: title ? `${name} ${title}` : name,
     ranges: [{ start: 0, end: name.length }],
   });
-  for (const pullRequest of thread.pullRequests ?? []) {
-    if (names(String(pullRequest.number), "pr", pullRequest.references ?? [])) {
-      return hint("pull-request", "PR", `#${pullRequest.number}`, pullRequest.title);
-    }
+  const pullRequest = findNamedThreadPullRequest(normalizedQuery, thread.pullRequests);
+  if (pullRequest !== undefined) {
+    return hint("pull-request", "PR", `#${pullRequest.number}`, pullRequest.title);
   }
-  for (const issue of thread.issues ?? []) {
+  if (!thread.issues?.length) return undefined;
+  const query = parseLinkedItemQuery(normalizedQuery);
+  if (query === null) return undefined;
+  for (const issue of thread.issues) {
     const key = issue.displayKey.toLowerCase().replace(/^#/, "");
     const scoped = issue.displayKey.startsWith("#") ? [issue.scope + issue.displayKey] : [];
-    if (names(key, "issue", [issue.url, ...scoped])) {
+    if (linkedItemQueryNames(query, key, "issue", [issue.url, ...scoped])) {
       return hint("issue", "Issue", issue.displayKey, issue.title);
     }
   }
@@ -1524,6 +1587,8 @@ export interface ThreadSearchMatch {
   readonly groupQuality: number;
   /** Linked to the pull request or issue the query names; see `rankSearchGroups`. */
   readonly linked?: boolean;
+  /** Settled threads yield equal-score ties to active ones; see `rankSearchGroups`. */
+  readonly settled?: boolean;
   /** Use past the cap; breaks ties between equal scores. */
   readonly use: number;
 }
@@ -1728,11 +1793,12 @@ export function scoreThreadSearch(
     ...(pick ? { pickedAt: pick.at } : {}),
     ...(pick?.query === pickedQuery(normalizedQuery) ? { pickedExactly: true } : {}),
     ...(linkedHint ? { linked: true } : {}),
+    ...(thread.settled ? { settled: true } : {}),
   };
 }
 
 /** When the user last used a thread: their last message or their last open. */
-export function threadRecentUse(thread: ThreadSearchSubject): number {
+export function threadRecentUse(thread: Pick<ThreadSearchSubject, "activityAt" | "opens">): number {
   return Math.max(thread.activityAt ?? 0, thread.opens?.openedAt ?? 0);
 }
 
@@ -1832,6 +1898,7 @@ export function rankSearchGroups<
     readonly pickedExactly?: boolean;
     readonly groupQuality?: number;
     readonly wholeWords?: boolean;
+    readonly settled?: boolean;
     readonly use?: number;
     readonly linked?: boolean;
   },
@@ -1873,6 +1940,7 @@ export function rankSearchGroups<
           (right.match.pickedAt ?? 0) - (left.match.pickedAt ?? 0) ||
           wholeWord(right.match) - wholeWord(left.match) ||
           right.match.score - left.match.score ||
+          Number(left.match.settled ?? false) - Number(right.match.settled ?? false) ||
           (right.match.use ?? 0) - (left.match.use ?? 0),
       );
       const best = Math.max(

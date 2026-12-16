@@ -44,6 +44,7 @@ describe("composerSubmissionIntentForKey", () => {
     context: {},
     platform: "Linux",
     isSoftwareKeyboardOpen: false,
+    hasSoftwareKeyboard: false,
     isDraftThread: false,
   };
   const enter = {
@@ -170,12 +171,18 @@ describe("composerSubmissionIntentForKey", () => {
 
   it.each([
     { isSoftwareKeyboardOpen: true },
-    { event: { ...enter, code: "" } },
+    { hasSoftwareKeyboard: true, event: { ...enter, code: "" } },
     { event: { ...enter, isComposing: true } },
     { event: { ...enter, keyCode: 229 } },
     { event: { ...enter, repeat: true } },
   ])("does not submit with %j", (override) => {
     expect(composerSubmissionIntentForKey({ ...input, event: enter, ...override })).toBeNull();
+  });
+
+  it("submits an Enter that a dictation or macro tool injects with an empty code", () => {
+    expect(composerSubmissionIntentForKey({ ...input, event: { ...enter, code: "" } })).toBe(
+      "foreground",
+    );
   });
 
   it("falls through Ctrl+Enter to foreground submit when no queued message intercepted it", () => {
@@ -214,6 +221,7 @@ describe("detectComposerTrigger", () => {
       ["@src", "path", "src"],
       ["#123", "pull-request", "123"],
       ["$review", "skill", "review"],
+      [":review", "skill", "review"],
       ["/model", "slash-command", "model"],
     ]) {
       const prefix = `日本語${space}`;
