@@ -132,12 +132,35 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
     }
     throw cause;
   }
+  deleteTrees(fs, asides, movedLinks);
+}
+
+/** Deletes a `.removing-*` folder that a removal moved aside but never finished deleting. */
+export function removeLeftoverContents(folder: string) {
+  const fs = unpatchedFs();
+  const links: string[] = [];
+  const findLinks = (directory: string) => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const target = NodePath.join(directory, entry.name);
+      if (entry.isSymbolicLink()) links.push(target);
+      else if (entry.isDirectory()) findLinks(target);
+    }
+  };
+  findLinks(folder);
+  deleteTrees(fs, [folder], links);
+}
+
+function deleteTrees(
+  fs: typeof NodeFS,
+  folders: ReadonlyArray<string>,
+  links: ReadonlyArray<string>,
+) {
   // A link into the worktree, such as a junction Next.js keeps in `.next`, now points nowhere.
   // Electron 44's rmSync on Windows returns without deleting anything from a tree that holds one.
-  for (const link of movedLinks) fs.unlinkSync(link);
-  for (const aside of asides) {
-    fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3 });
-    if (fs.existsSync(aside)) throw new Error(`'${aside}' is still there after deleting it`);
+  for (const link of links) fs.unlinkSync(link);
+  for (const folder of folders) {
+    fs.rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
+    if (fs.existsSync(folder)) throw new Error(`'${folder}' is still there after deleting it`);
   }
 }
 
