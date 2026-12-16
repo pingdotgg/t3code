@@ -22,17 +22,23 @@ Linear sends events to your host, so it needs a public `https://` address that r
 server. J4 Code uses the host's one public address, the same one pairing links and other webhooks
 use. Set it, or start a tunnel, in **Settings → Sharing & access → Public access** or with
 `t3 environment public-url` and `t3 environment tunnel`; see [Expose this host](./expose-host.md)
-for the options. The setup shows the current address and a button that opens those settings. **Check**
-tests that the address answers and reaches this host, and shows the latency or why it failed.
+for the options. The setup shows the current public URL and a button that opens those settings. **Check**
+tests that the public URL answers and reaches this host, and shows the latency or why it failed.
 
 A tunnel started with `cloudflared` quick mode or `ngrok` without a static domain gets a new address
 on every start. Prefer a reserved zrok name, an ngrok static domain, Tailscale Funnel, or your own
 domain.
 
-If the address changes later, for example after a tunnel restart, or goes away, the Linear settings
-and the setup show a notice. Linear keeps posting to the old address until you replace the webhook
-URL and the callback URLs in the Linear app with the new ones shown there. Then click **I updated
-the Linear app**. While the host has no address, `t3 linear status` says so.
+If the public URL changes later, for example after a tunnel restart, the Linear settings and the
+setup show a notice. Linear keeps posting to the old URL until you replace the webhook URL and the
+callback URLs in the Linear app with the new ones shown there. Then click **I updated the Linear
+app**. On the command line, `t3 linear setup` prints the new URLs and asks you to confirm, without
+asking for the app's secrets again. `t3 linear status` reports a changed public URL too.
+
+While a tunnel is starting, the host has no public URL for a moment. The settings say the tunnel is
+starting, and the agent receives events again once it is up. If the tunnel fails, or its command is
+not installed, or no public URL is set, the notice says so and links to Public access.
+`t3 linear status` reports the same.
 
 ## 2. Create the Linear app
 
@@ -131,7 +137,8 @@ work has started, open the thread or the pipeline run from there.
 - Issue and comment text is untrusted. J4 passes it to the agent as quoted data, and neutralizes
   `$`, `@` and `/` so it cannot trigger commands, mentions or file references.
 - Organizations can disable it with `limits.linearAgent: false` in a
-  [managed policy](managed-policy.md). It is also unavailable without public access.
+  [managed policy](managed-policy.md). It is also unavailable when a managed policy turns off public
+  access or webhook tasks.
 - Webhooks are verified: the signature, a 60 second freshness window, duplicate rejection and the
   secret path token. Anything else is refused.
 - If Linear revokes the app, or removes its access to a team, the workspace or team stops working
@@ -154,8 +161,10 @@ work has started, open the thread or the pipeline run from there.
 Run these on the host while J4 Code is running:
 
 - `t3 linear setup`: the same steps as above, with hidden input for secrets.
-- `t3 linear status`: state, public URL check, workspaces and routes.
+- `t3 linear status`: state, public URL and its check, the tunnel, workspaces and routes.
 - `t3 linear disconnect <org>`: disconnect a workspace by id, key or name. This ends its active
   sessions and deletes its team routes, like **Disconnect workspace**.
 
-They refuse when the agent is blocked by policy or missing public access.
+`t3 linear setup` refuses when a managed policy blocks the agent or turns off public access.
+`t3 linear status` and `t3 linear disconnect` still work then, so you can see the state and revoke
+access.

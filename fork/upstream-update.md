@@ -46,8 +46,9 @@ only commits. `main` stays as it was.
   Start chat / Run pipeline from any tracker's issue to upstream's Issues (`issue-launch` in
   client-runtime, `issueLaunch.ts` in shared, `IssueLaunchService`, the Issues page and panel, the
   mobile and Nitro issue screens). Keep upstream's Issues behaviour and re-apply those additions.
-  Never bring back a separate Linear page, route, tab, package or connection. In upstream files keep
-  the composer context kinds `issue` and the legacy `linear-issue` (old messages still hold it), the
+  Never bring back a separate Linear page, route, tab, package or connection (the Linear agent's
+  own app install is not one; see Linear agent). In upstream files keep the composer context kinds
+  `issue` and the legacy `linear-issue` (old messages still hold it), the
   `issueBranchTemplates` server setting, `issueLaunch` in the server config, `issueType` in the issue
   detail, and the optional `issue` on `start_pipeline` and `t3_thread_launch`.
 - **Host capacity.** Admits new turns only while the machine has headroom and shows waiting turns as
@@ -174,9 +175,14 @@ only commits. `main` stays as it was.
   limit. The schema rule below applies: `LinearAgentSchema.ts` is never a numbered migration and
   runs from `Migrations.ts` after the others.
 
-  The Linear agent has no public-URL setting of its own: `linearAgent/publicBaseUrl.ts` reads
-  `PublicAccess.resolveUrl` (the fork's public access). Setting the URL is done only in Public
-  access.
+  The Linear agent has no public-URL setting of its own: its host, OAuth and service modules read
+  `PublicAccess.resolveUrl` (the fork's public access) when they need the URL. Setting the URL is
+  done only in Public access, and the Linear agent's clients read the tunnel state from the server
+  config's `publicAccess`.
+
+  The Linear agent's own OAuth app installs and its `/api/linear-agent/*` routes are intended. They
+  are not the "separate Linear connection" the Linear and issue launch bullet bans: that rule is
+  about Linear issue browsing, which stays on upstream's issue tracker connection.
 
 - **J4 Code releases.** `fork/` and `.github/workflows/fork-*.yml`. See [README.md](README.md).
 - **J4 Code Nitro.** `rebrand.ts source` rebrands `apps/mobile-nitro` and strips T3 Connect from it
