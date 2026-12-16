@@ -1,3 +1,4 @@
+import { stripLeadingImageReferences } from "./composerContextReferences.ts";
 import { parseMarkdownFileLink, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { trimMessageText } from "./model.ts";
 
@@ -193,12 +194,12 @@ export function detectComposerTrigger(
   return detectComposerPathTrigger(token, tokenStart, cursor);
 }
 
-/** Sending trims the message, so a trigger after only whitespace still starts it. */
+/** Initial image attachments can precede the first word of the message. */
 export function isTriggerAtPromptStart(
   text: string,
   trigger: Pick<ComposerTrigger, "rangeStart">,
 ): boolean {
-  return text.slice(0, trigger.rangeStart).trim() === "";
+  return stripLeadingImageReferences(text.slice(0, trigger.rangeStart)) === "";
 }
 
 export function replaceTextRange(
@@ -228,6 +229,8 @@ export function isClearComposerCommand(text: string): boolean {
 
 /** `/side [prompt]`, or its alias `/btw [prompt]`, as the whole message. */
 export function parseSideChatCommand(text: string): { prompt: string } | null {
-  const match = /^\/(?:side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());
+  const match = /^\/(?:side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(
+    stripLeadingImageReferences(text),
+  );
   return match ? { prompt: trimMessageText(match[1] ?? "") } : null;
 }

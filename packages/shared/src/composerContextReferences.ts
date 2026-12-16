@@ -27,6 +27,7 @@ const CONTEXT_LINK = new RegExp(
   String.raw`(!?)\[([^[\]\n]{0,${MAX_LINK_LABEL_LENGTH}})\]\((${COMPOSER_CONTEXT_HREF_PREFIX}[^\s)]{1,200})\)`,
   "g",
 );
+const LEADING_CONTEXT_LINK = new RegExp(`^${CONTEXT_LINK.source}`);
 
 // The digest alone distinguishes producer ids sharing the truncated 48-character slug.
 function fnv1a64(value: string): string {
@@ -290,13 +291,18 @@ export function restoreAttachmentOnlyBootstrapPrompt(
     : text;
 }
 
+/** Read only the prefix: the composer checks for local commands on every keystroke. */
+export function stripLeadingImageReferences(text: string): string {
+  let rest = text.trimStart();
+  while (true) {
+    const match = LEADING_CONTEXT_LINK.exec(rest);
+    if (!match || parseComposerContextHref(match[3]!)?.kind !== "image") return rest;
+    rest = rest.slice(match[0].length).trimStart();
+  }
+}
+
 export function isImageReferencesOnly(text: string): boolean {
-  const references = collectComposerContextReferences(text);
-  return (
-    references.length > 0 &&
-    references.every((reference) => reference.kind === "image") &&
-    replaceComposerContextReferences(text, () => "").trim() === ""
-  );
+  return text.trim().length > 0 && stripLeadingImageReferences(text) === "";
 }
 
 export function replaceComposerContextReferences(

@@ -314,13 +314,16 @@ export function clipboardImageNotReady(input: {
 /** The images of a message copied with its text: they attach while the text pastes as text. */
 export function imagesToAttachBesidePastedText(input: {
   readonly files: ReadonlyArray<File>;
+  readonly types: ReadonlyArray<string>;
   readonly plainText: string;
   readonly bypassAutoAttachment?: boolean;
   readonly htmlHasImageAndText: boolean;
 }): File[] {
-  if (input.bypassAutoAttachment || input.plainText.length === 0 || !input.htmlHasImageAndText) {
-    return [];
-  }
+  if (input.bypassAutoAttachment || input.plainText.length === 0) return [];
+  // Rich text sources can include a bitmap of the text itself. Only attach it if the
+  // HTML includes an image, or the clipboard carries just plain text and files.
+  const plainTextAndFiles = input.types.every((type) => type === "text/plain" || type === "Files");
+  if (!input.htmlHasImageAndText && !plainTextAndFiles) return [];
   return input.files.filter(isPastedImageFile);
 }
 

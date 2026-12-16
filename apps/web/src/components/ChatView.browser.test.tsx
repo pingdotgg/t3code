@@ -189,7 +189,7 @@ it("a first New worktree send reaches launch while Git status is pending", async
   await expect.element(editor).toHaveTextContent("Start without waiting for status");
 });
 
-it.each(["image only", "text with an image"] as const)(
+it.each(["image only", "text with an image", "mixed paste"] as const)(
   "a failed first send (%s) keeps the new draft and lets the user copy any failed message text",
   async (kind) => {
     using _environment = installFakeEnvironment([]);
@@ -221,18 +221,29 @@ it.each(["image only", "text with an image"] as const)(
     // The send needs the project, which arrives with the shell snapshot.
     await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
 
-    // Each case starts blank, so the pasted image sits beside the text rather than inline.
     expect(editor.element().textContent).toBe("");
     await userEvent.click(editor);
     const clipboardData = new DataTransfer();
+    if (kind === "mixed paste") {
+      await insertText("Question. ");
+      clipboardData.setData("text/plain", "Describe this");
+      clipboardData.setData("text/html", 'Describe this<img src="shot.png">');
+    }
     clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
     editor
       .element()
       .dispatchEvent(
         new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
       );
-    await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
-    if (kind === "text with an image") await insertText("Describe this");
+    await expect.element(page.getByRole("button", { name: "Preview shot.png" })).toBeEnabled();
+    const chip = editor.getByRole("button", { name: /^Image attachment, shot\.png,/ });
+    if (kind === "mixed paste") {
+      await expect.element(editor).toHaveTextContent("Question. Describe this");
+      expect(chip.query()).toBeNull();
+    } else {
+      await expect.element(chip).toBeVisible();
+      if (kind === "text with an image") await insertText("Describe this");
+    }
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
     await userEvent.keyboard("next draft");
@@ -404,6 +415,10 @@ it("a file picked after the phone composer collapses still attaches", async () =
   input!.dispatchEvent(new Event("change", { bubbles: true }));
 
   await expect.element(page.getByRole("img", { name: "picked.png" })).toBeVisible();
+  await expect.element(editor).toHaveFocus();
+  await expect
+    .element(editor.getByRole("button", { name: /^Image attachment, picked\.png,/ }))
+    .toBeVisible();
 });
 
 it("a stashed prompt ending in a file chip restores with the chip", async () => {
@@ -610,6 +625,7 @@ it("/side sends the draft's attachments and context, and keeps them when it does
 
   const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
   const image = page.getByRole("img", { name: "shot.png" });
+  const chip = editor.getByRole("button", { name: /^Image attachment, shot\.png,/ });
   const sendImageToSideChat = async () => {
     await userEvent.click(editor);
     const clipboardData = new DataTransfer();
@@ -620,7 +636,11 @@ it("/side sends the draft's attachments and context, and keeps them when it does
         new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
       );
     await expect.element(image).toBeVisible();
-    await insertText("/side what is this?");
+    await expect.element(chip).toBeVisible();
+    await userEvent.keyboard("/");
+    await expect.element(page.getByText("/btw", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("/side", { exact: true })).toBeVisible();
+    await insertText("side what is this?");
     await userEvent.keyboard("{Enter}");
     await expect.element(image).not.toBeInTheDocument();
   };
@@ -673,10 +693,11 @@ it("/side sends the draft's attachments and context, and keeps them when it does
   );
   await rejectPendingCommand("Side chats are paused.");
   await expect.element(image).toBeVisible();
+  await expect.element(chip).toBeVisible();
   await vi.waitFor(() =>
     expect((editor.element() as HTMLElement).innerText.split("\n").filter(Boolean)).toEqual([
       "next draft",
-      "/side what is this?",
+      expect.stringContaining("/side what is this?"),
     ]),
   );
 });

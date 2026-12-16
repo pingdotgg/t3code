@@ -95,10 +95,22 @@ describe("composer attachment files", () => {
       true,
     );
     // A QQ or WeChat message has its text beside an <img> in the HTML: the image attaches too.
-    const message = { files: [image], plainText: "Look at this", htmlHasImageAndText: true };
+    const message = {
+      files: [image],
+      types: ["Files", "text/plain", "text/html"],
+      plainText: "Look at this",
+      htmlHasImageAndText: true,
+    };
     expect(shouldHandleComposerAttachmentPaste(message)).toBe(false);
     expect(imagesToAttachBesidePastedText(message)).toEqual([image]);
     expect(imagesToAttachBesidePastedText({ ...message, htmlHasImageAndText: false })).toEqual([]);
+    expect(
+      imagesToAttachBesidePastedText({
+        ...message,
+        types: ["Files", "text/plain"],
+        htmlHasImageAndText: false,
+      }),
+    ).toEqual([image]);
     expect(imagesToAttachBesidePastedText({ ...message, bypassAutoAttachment: true })).toEqual([]);
   });
 

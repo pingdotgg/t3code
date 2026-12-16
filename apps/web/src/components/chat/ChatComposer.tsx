@@ -3686,7 +3686,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       pendingUserInputs,
       supportsQuestionAttachments,
       isLiteralPendingAnswer,
-      projectSelectionRequired,
       questionAttachmentTarget,
       attachmentTargetKey,
       attachmentDraftTarget,
@@ -3713,11 +3712,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const addComposerAttachmentsAndFocus = (files: File[]) => {
     if (speechInput.freezesEditor) return;
     const draftKey = attachmentTargetKeyRef.current;
-    // Inserting a chip refocuses the editor after the draft renders. Intake can finish after a
-    // switch to another chat; leave that chat's focus alone.
+    // A captured image insertion updates the document without focusing the collapsed editor.
     void addComposerAttachments(files).then((inserted) => {
       const sameDraft = composerMountedRef.current && attachmentTargetKeyRef.current === draftKey;
-      if (!inserted && sameDraft) focusComposer();
+      if (!sameDraft) return;
+      if (isComposerCollapsedMobile) expandMobileComposer();
+      else if (!inserted) focusComposer();
     });
   };
 
@@ -3906,6 +3906,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (pastedContextHasFiles) return;
     const imagesBesideText = imagesToAttachBesidePastedText({
       files,
+      types: event.clipboardData.types,
       plainText,
       bypassAutoAttachment,
       // Text that resolved to chips is the message, not the URL a Copy Image puts beside its <img>.
@@ -3913,7 +3914,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         htmlImageContent === "image-and-text" ||
         (pastedContext && htmlImageContent === "only-image"),
     });
-    if (imagesBesideText.length > 0) void addComposerAttachments(imagesBesideText);
+    if (imagesBesideText.length > 0) {
+      void addComposerAttachments(imagesBesideText, { skipImageInlineChip: true });
+    }
     if (pastedContext) return;
     if (!foldPastedText(paste.text, bypassAutoAttachment)) {
       return;
