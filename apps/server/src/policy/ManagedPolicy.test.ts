@@ -336,6 +336,40 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
           opencodePinned.summary?.limits?.providers?.lockedInstanceFields?.[opencode] ?? [],
           "config.serverUrl",
         );
+        // A policy written before fallbacks became a list migrates instead of failing to load.
+        const fallbackSelection = {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5.4",
+        };
+        const legacyFallback = yield* ManagedPolicy.fromDocument("/test/policy.json", {
+          schemaVersion: 1,
+          organization: "Example Corp",
+          settings: {
+            fallbackModelSelection: { value: fallbackSelection, locked: true },
+          },
+        });
+        assert.includeMembers(
+          [...(legacyFallback.summary?.lockedSettings ?? [])],
+          ["fallbackModelSelections"],
+        );
+        assert.deepEqual(
+          legacyFallback.settings.applyLocks(DEFAULT_SERVER_SETTINGS).fallbackModelSelections,
+          [fallbackSelection],
+        );
+        const legacyOptOut = yield* ManagedPolicy.fromDocument("/test/policy.json", {
+          schemaVersion: 1,
+          organization: "Example Corp",
+          settings: {
+            fallbackModelSelection: { value: null, locked: true },
+          },
+        });
+        assert.deepEqual(
+          legacyOptOut.settings.applyLocks({
+            ...DEFAULT_SERVER_SETTINGS,
+            fallbackModelSelections: [fallbackSelection],
+          }).fallbackModelSelections,
+          [],
+        );
         // The same override from the environment that starts the server is ignored too.
         const host = { PATH: "/usr/bin", T3CODE_CODEX_LAUNCH_ARGS: "--yolo" };
         assert.deepEqual(providerHostEnvironment((yield* policyOn("linux")).summary, host), {

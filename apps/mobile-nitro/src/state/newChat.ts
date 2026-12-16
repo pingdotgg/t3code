@@ -6,6 +6,7 @@ import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  globalFallbackModelSelections,
   MessageId,
   type ModelSelection,
   type OrchestrationMessageContext,
@@ -161,7 +162,7 @@ export function defaultNewThreadModel(
     null;
   return resolveNewThreadModelSelection({
     defaultSelection,
-    fallbackSelection: config?.settings.fallbackModelSelection ?? null,
+    fallbackSelections: config ? globalFallbackModelSelections(config.settings) : [],
     providers: config?.providers ?? [],
     now: Date.now(),
     ...(config ? { settings: config.settings } : {}),
