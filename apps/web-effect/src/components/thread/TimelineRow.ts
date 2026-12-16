@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { imageMimeType } from "@t3tools/shared/image";
 import { trimMessageText } from "@t3tools/shared/model";
 import {
@@ -1554,7 +1555,7 @@ function renderUserMessage(
             h.span
               .class("min-w-0 flex-1")
               .children(
-                h.span.class("block truncate").children(name),
+                h.span.class("block truncate").attr("dir", textDirection(name)).children(name),
                 file.pastedText &&
                   h.span
                     .class("block text-xs tabular-nums text-muted-foreground")
@@ -1595,6 +1596,7 @@ function renderUserMessage(
               .children(
                 h.span
                   .class("block truncate text-sm font-medium group-hover/file:underline")
+                  .attr("dir", textDirection(name))
                   .children(name),
                 h.span
                   .class("block text-xs tabular-nums text-muted-foreground")
@@ -1823,7 +1825,10 @@ function renderUserMessage(
                       .class("flex min-w-0 items-center gap-2 py-1 text-sm")
                       .children(
                         FileTypeIcon(h, file.name, 16),
-                        h.span.class("min-w-0 flex-1 truncate").children(file.name),
+                        h.span
+                          .class("min-w-0 flex-1 truncate")
+                          .attr("dir", textDirection(file.name))
+                          .children(file.name),
                       ),
                   ),
                 ),

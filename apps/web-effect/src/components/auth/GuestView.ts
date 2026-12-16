@@ -1,4 +1,4 @@
-import { markdownProseDirection } from "@t3tools/shared/textDirection";
+import { markdownProseDirection, textDirection } from "@t3tools/shared/textDirection";
 import { Command, Component, Head, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
@@ -544,22 +544,21 @@ export const GuestView = Html.component({
           .children(
             files.length === 0
               ? null
-              : h.ul
-                  .class("flex flex-wrap gap-1.5")
-                  .children(
-                    files.map((file) =>
-                      h.li
-                        .key(file.id)
+              : h.ul.class("flex flex-wrap gap-1.5").children(
+                  files.map((file) =>
+                    h.li.key(file.id).children(
+                      h.a
+                        .attr("href", attachmentUrl(shareId, file.id))
+                        .attr("target", "_blank")
+                        .attr("rel", "noreferrer")
+                        .class("inline-flex items-center gap-1 text-xs underline")
                         .children(
-                          h.a
-                            .attr("href", attachmentUrl(shareId, file.id))
-                            .attr("target", "_blank")
-                            .attr("rel", "noreferrer")
-                            .class("inline-flex items-center gap-1 text-xs underline")
-                            .children(Icons.paperclip(h, 11), file.name),
+                          Icons.paperclip(h, 11),
+                          h.span.attr("dir", textDirection(file.name)).children(file.name),
                         ),
                     ),
                   ),
+                ),
             text === "" ? null : h.span.children(text),
           );
 
