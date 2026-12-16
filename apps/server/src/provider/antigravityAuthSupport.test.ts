@@ -578,12 +578,12 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       yield* fs.makeDirectory(cli, { recursive: true });
       const settings = path.join(cli, "settings.json");
       const prepare = prepareAntigravityProfile({
-        profileDirectory: path.join(userHome, "profile"),
+        profileDirectory: path.join(userHome, "profiles", "private"),
         userHome,
       });
       const permissions = {
         allow: [
-          `read_file(${cli})`,
+          `read_file(${path.join(userHome, "profiles", "private-tools")})`,
           `write_file(${path.join(userHome, "cache")})`,
           "read_url(github.com)",
         ],
@@ -603,6 +603,12 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
               "read_file(*)",
               "read_url(*)",
               `write_file(${path.parse(userHome).root})`,
+              `read_file(${path.dirname(userHome)})`,
+              `write_file(${userHome})`,
+              `write_file(${path.dirname(cli)})`,
+              `read_file(${settings})`,
+              `write_file(${path.join(userHome, "profiles")})`,
+              `read_file(${path.join(userHome, "profiles", "private", "GEMINI.md")})`,
             ],
           },
         }),

@@ -166,7 +166,10 @@ function antigravityProfileSettings(
   })}\n`;
 }
 
-const readSandboxPermissions = Effect.fn("readSandboxPermissions")(function* (userHome: string) {
+const readSandboxPermissions = Effect.fn("readSandboxPermissions")(function* (
+  userHome: string,
+  profile: AntigravityProfile,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const file = path.join(userHome, ".gemini", "antigravity-cli", "settings.json");
@@ -181,10 +184,22 @@ const readSandboxPermissions = Effect.fn("readSandboxPermissions")(function* (us
   );
   if (!permissions?.allow) return permissions;
 
-  // Keep restrictions, but never import CLI command approvals or grants for all files or hosts.
+  // Compare complete path segments so a CLI grant cannot cover either profile or its parents.
+  const directory = (value: string) => {
+    const absolute = path.join(path.resolve(value), path.sep);
+    return profile.platform === "linux" ? absolute : absolute.toLowerCase();
+  };
+  const protectedPaths = [directory(path.join(userHome, ".gemini")), directory(profile.geminiHome)];
   const allow = permissions.allow.filter((rule) => {
     const target = /^(?:read|write)_file\(([^*]+)\)$/.exec(rule)?.[1];
-    if (target) return path.isAbsolute(target) && path.resolve(target) !== path.parse(target).root;
+    if (target) {
+      if (!path.isAbsolute(target)) return false;
+      const grant = directory(target);
+      return (
+        grant !== directory(path.parse(target).root) &&
+        !protectedPaths.some((root) => root.startsWith(grant) || grant.startsWith(root))
+      );
+    }
     return /^read_url\([a-zA-Z0-9][a-zA-Z0-9.-]*\)$/.test(rule);
   });
   return { ...permissions, allow };
@@ -605,7 +620,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         );
     }
   }
-  const permissions = yield* readSandboxPermissions(userHome);
+  const permissions = yield* readSandboxPermissions(userHome, profile);
   yield* fs
     .writeFileString(
       path.join(acpDirectory, "settings.json"),
