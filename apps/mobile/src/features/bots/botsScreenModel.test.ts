@@ -6,7 +6,9 @@ import {
   botFormState,
   botsRouteProject,
   botsScreenState,
+  canSetupMorningBrief,
   machineRowDescription,
+  morningBriefWallSummary,
   roomScheduleEditorDraft,
   roomSentSummary,
 } from "./botsScreenModel";
@@ -339,5 +341,93 @@ describe("the bot form's machine rows", () => {
     expect(machineRowDescription({ value: "env-ultra", label: "Ultra", linked: true })).toBe(
       "Only Ultra: a run it can't take is refused, never sent elsewhere.",
     );
+  });
+});
+
+describe("the morning brief on the phone", () => {
+  it("prefills a daily 07:30 room schedule when dailyAt is valid, and drops invalid times", () => {
+    const base = createDraft(ProjectId.make("project-other"), null);
+    const daily = roomScheduleEditorDraft(base, {
+      threadId: ThreadId.make("bot-room:7d88b54f"),
+      projectId: ProjectId.make("project-web"),
+      prompt: "@brief your morning brief, please",
+      dailyAt: "07:30",
+    });
+    expect(daily.schedule).toEqual({
+      ...base.schedule,
+      mode: "fixed_time",
+      timeOfDay: "07:30",
+      weekdays: [0, 1, 2, 3, 4, 5, 6],
+    });
+    const invalid = roomScheduleEditorDraft(base, {
+      threadId: ThreadId.make("bot-room:7d88b54f"),
+      projectId: ProjectId.make("project-web"),
+      prompt: "@brief your morning brief, please",
+      dailyAt: "25:99",
+    });
+    expect(invalid.schedule).toEqual(base.schedule);
+  });
+
+  it("offers Morning brief only when ready, writable, connected, and @brief does not exist yet", () => {
+    const ready = botsScreenState({
+      data: list,
+      error: null,
+      isPending: false,
+      canOperate: true,
+      connected: true,
+    });
+    expect(canSetupMorningBrief(ready)).toBe(true);
+    expect(
+      canSetupMorningBrief(
+        botsScreenState({
+          data: list,
+          error: null,
+          isPending: false,
+          canOperate: false,
+          connected: true,
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      canSetupMorningBrief(
+        botsScreenState({
+          data: list,
+          error: null,
+          isPending: false,
+          canOperate: true,
+          connected: false,
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      canSetupMorningBrief(
+        botsScreenState({
+          data: {
+            ...list,
+            bots: [
+              {
+                name: "brief",
+                record: null,
+                problems: [],
+                spentToday: null,
+                dayReached: null,
+                activeRuns: [],
+              },
+            ],
+          },
+          error: null,
+          isPending: false,
+          canOperate: true,
+          connected: true,
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("summarizes the brief's MCP wall servers when any are enabled", () => {
+    expect(morningBriefWallSummary(["github", "work-mail"])).toBe(
+      "It reads only github and work-mail, nothing else of the project's.",
+    );
+    expect(morningBriefWallSummary([])).toBeNull();
   });
 });

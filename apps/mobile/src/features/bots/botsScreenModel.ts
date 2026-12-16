@@ -142,15 +142,33 @@ export function botFormState(input: {
   };
 }
 
+const DAILY_TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/u;
+const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6] as const;
+
 /**
  * The new-task form "Schedule a message" opens (fork/workflows/BOTS.md, "Schedules"): bound to the room's thread,
  * continuing it, in the project's own checkout (a room's runs go through bots.send and use no workspace of the task's),
- * named "Room: …" and with the message as its prompt.
+ * named "Room: …" and with the message as its prompt. When `dailyAt` is a valid HH:MM time (the morning brief's 07:30),
+ * it prefills a daily fixed-time schedule; an invalid time is ignored.
  */
 export function roomScheduleEditorDraft(
   base: ScheduledTaskDraft,
-  room: { readonly threadId: ThreadId; readonly projectId: ProjectId; readonly prompt: string },
+  room: {
+    readonly threadId: ThreadId;
+    readonly projectId: ProjectId;
+    readonly prompt: string;
+    readonly dailyAt?: string;
+  },
 ): ScheduledTaskDraft {
+  const schedule =
+    room.dailyAt !== undefined && DAILY_TIME.test(room.dailyAt)
+      ? {
+          ...base.schedule,
+          mode: "fixed_time" as const,
+          timeOfDay: room.dailyAt,
+          weekdays: [...EVERY_DAY],
+        }
+      : base.schedule;
   return {
     ...base,
     title: roomScheduleTitle(room.prompt),
@@ -159,7 +177,24 @@ export function roomScheduleEditorDraft(
     threadId: room.threadId,
     threadMode: "continue",
     workspace: "root",
+    schedule,
   };
+}
+
+/** Whether the Morning brief button is enabled on the phone's Bots screen (matches web V6a). */
+export function canSetupMorningBrief(state: BotsScreenState): boolean {
+  return (
+    state.kind === "ready" &&
+    !state.readOnly &&
+    !state.offline &&
+    !state.list.bots.some((bot) => bot.name === "brief")
+  );
+}
+
+/** Describes the project MCP servers @brief is walled to, matching web's Morning brief banner; null when none. */
+export function morningBriefWallSummary(mcp: ReadonlyArray<string>): string | null {
+  if (mcp.length === 0) return null;
+  return `It reads only ${mcp.join(" and ")}, nothing else of the project's.`;
 }
 
 /** What a machine row in the bot form says about where the bot's runs go (fork/workflows/BOTS.md, "Placement"). */
