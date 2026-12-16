@@ -1416,7 +1416,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
           if (!clearRange(col, end)) return undefined;
         } else if (command === "@" && col < length) {
           plainParts = undefined;
-          eraseBudget -= length + distance + prefixes.size + suffixes.size;
+          eraseBudget -= length - col + distance + prefixes.size + suffixes.size;
           if (eraseBudget < 0) return undefined;
           clearBoundary(col);
           const end = length + distance;
