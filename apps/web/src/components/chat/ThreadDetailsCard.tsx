@@ -85,13 +85,13 @@ export function ThreadDetailsCard({
     const measure = () => {
       const frame = element.closest<HTMLElement>("[data-thread-details-card]");
       const next = element.offsetHeight + (frame ? frame.offsetHeight - frame.clientHeight : 0);
-      // PR and issue lists, servers, repositories, tasks, lineage, side chats and automations scroll as they grow.
-      // Counting them toward density would hide the section and workspace controls when the user asks to see more.
-      const lists = element.querySelectorAll<HTMLElement>(
-        "[data-thread-relationships-panel], [data-thread-side-chats-panel], [data-thread-details-pr-list], [data-thread-details-issue-list], [data-thread-automations-panel], [data-thread-details-server-overflow], [data-thread-details-repository-overflow], [data-thread-details-task-list]",
+      // Lists can grow and machine load appears with the first sample. Let the card scroll
+      // instead of hiding unrelated controls. Include the load block's divider in its height.
+      const scrollable = element.querySelectorAll<HTMLElement>(
+        '[data-thread-relationships-panel], [data-thread-side-chats-panel], [data-thread-details-pr-list], [data-thread-details-issue-list], [data-thread-automations-panel], [data-thread-details-server-overflow], [data-thread-details-repository-overflow], [data-thread-details-task-list], [data-thread-details-unit]:has(> [data-thread-details-block-id="machineLoad"])',
       );
       const fittingHeight =
-        next - Array.from(lists).reduce((sum, list) => sum + list.offsetHeight, 0);
+        next - Array.from(scrollable).reduce((sum, item) => sum + item.offsetHeight, 0);
       setMeasurements((current) => {
         const heights = current.key === measurementKey ? current.heights : { full: 0, compact: 0 };
         return current.key === measurementKey && heights[density] === fittingHeight
