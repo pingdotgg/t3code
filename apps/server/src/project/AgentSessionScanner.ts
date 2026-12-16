@@ -20,6 +20,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as NodeStream from "@effect/platform-node/NodeStream";
+import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -38,6 +39,7 @@ import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { CLAUDE_COMPACTION_TITLE } from "../orchestration-v2/Adapters/claudePreparedCompaction.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -137,6 +139,13 @@ const TranscriptRecord = Schema.Struct({
   isMeta: Schema.optional(Schema.Boolean),
   isCompactSummary: Schema.optional(Schema.Boolean),
   message: Schema.optional(TranscriptMessage),
+  attachment: Schema.optional(
+    Schema.Struct({
+      type: Schema.optional(Schema.String),
+      prompt: TranscriptMessage.fields.content,
+      commandMode: Schema.optional(Schema.String),
+    }),
+  ),
   payload: Schema.optional(
     Schema.Struct({
       id: Schema.optional(Schema.String),
@@ -392,10 +401,11 @@ function foldClaudeFields(fields: ClaudeFields, record: DecodedTranscriptRecord)
   };
 }
 
-// Codex records setup context as user text ahead of the real request. Skip
-// these leading blocks when deriving a title; imported messages keep them.
+// Codex records setup context, attached image tags and the outcome of `/review`
+// as user text ahead of the real request. Skip these leading blocks when deriving
+// a title; imported messages keep them.
 const CODEX_TITLE_PREAMBLE =
-  /^(?:\s*(?:<(recommended_plugins|environment_context|user_instructions|INSTRUCTIONS|in-app-browser-context|external_codex_apps_open_page)(?:\s[^>]*)?>[\s\S]*?<\/\1>|# AGENTS\.md instructions\b[^\n]*|## My request for Codex:))+/;
+  /^(?:\s*(?:<(recommended_plugins|environment_context|user_instructions|INSTRUCTIONS|in-app-browser-context|external_codex_apps_open_page|image|user_action)(?:\s[^>]*)?>[\s\S]*?<\/\1>|# AGENTS\.md instructions\b[^\n]*|## My request for Codex:))+/;
 
 // Codex appends an entry per rename; like Codex, the newest nonempty name wins.
 function parseCodexThreadNames(contents: string): ReadonlyMap<string, string> {
@@ -499,9 +509,21 @@ function claudeUserText(text: string): { readonly text: string; readonly titleTe
   );
 }
 
+// Claude Code saves a prompt the user sent during a turn as a queued command, not a user turn.
+function claudeRole(record: DecodedTranscriptRecord): "user" | "assistant" | undefined {
+  if (record.type === "user" || record.type === "assistant") return record.type;
+  return record.type === "attachment" &&
+    record.attachment?.type === "queued_command" &&
+    record.attachment.commandMode === "prompt"
+    ? "user"
+    : undefined;
+}
+
 function claudeVisibleText(record: DecodedTranscriptRecord) {
-  const text = extractText(record.message?.content);
-  return record.type === "user" ? claudeUserText(text) : { text, titleText: text };
+  const text = extractText(
+    record.type === "attachment" ? record.attachment?.prompt : record.message?.content,
+  );
+  return claudeRole(record) === "user" ? claudeUserText(text) : { text, titleText: text };
 }
 
 /** Saved titles can be the raw markup of a user turn, such as the command that opened the session. */
@@ -515,19 +537,37 @@ function claudeTitle(title: string | undefined): string | undefined {
 // envelope; title them after the prompt inside it.
 const WAKE_ENVELOPE = /^\s*<wake(?:\s[^>]*)?>([\s\S]*?)(?:<\/wake>|$)/;
 
-// Claude Desktop project context can precede the actual request.
-const CLAUDE_PROJECT_TITLE_PREAMBLE =
-  /^<project id="chan_[^"\s]+" type="project">(?:[\s\S]*?<\/project>\s*|$)/;
+// Claude records injected reminders, IDE context (the open file or selection)
+// and Claude Desktop project context as user text ahead of the real request.
+// Skip these leading blocks when deriving a title; imported messages keep them,
+// since a user can quote a reminder too.
+const CLAUDE_TITLE_PREAMBLE =
+  /^(?:\s*(?:<(system-reminder|ide_opened_file|ide_selection)>[\s\S]*?<\/\1>|<project id="chan_[^"\s]+" type="project">(?:[\s\S]*?<\/project>|$)))+/;
+
+// Pi stores `/skill:name request` as the skill file in a `<skill>` block, then the request.
+// Same pattern as Pi's own parseSkillBlock.
+const PI_SKILL_BLOCK =
+  /^<skill name="([^"]+)" location="[^"]+">\n[\s\S]*?\n<\/skill>(?:\n\n([\s\S]+))?$/;
 
 const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
+function piRequestText(text: string): string {
+  const skill = PI_SKILL_BLOCK.exec(text);
+  return skill ? skill[2]?.trim() || `/skill:${skill[1]}` : text;
+}
+
+// Codex records each `!` shell run as a whole user message in this envelope, and
+// recognizes it by the opening tag alone: the output may contain the closing one.
+const CODEX_SHELL_COMMAND = /^\s*<user_shell_command>/;
+
 function deriveTitle(source: AgentSessionSource, text: string): string | undefined {
+  if (source === "codex" && CODEX_SHELL_COMMAND.test(text)) return undefined;
   const request = (
     source === "codex"
       ? text.replace(CODEX_TITLE_PREAMBLE, "")
       : source === "claudeAgent"
-        ? text.replace(CLAUDE_PROJECT_TITLE_PREAMBLE, "")
-        : text
+        ? text.replace(CLAUDE_TITLE_PREAMBLE, "")
+        : piRequestText(text)
   ).replace(WAKE_ENVELOPE, "$1");
   const line = request.trim().split("\n")[0] ?? "";
   if (line.length <= 100) return line.trim() || undefined;
@@ -595,6 +635,8 @@ function parseAgentSessionRecords(
   claudeFields: ClaudeFields,
   droppedMessageCount: number,
 ): AgentSessionThread | "empty" | null {
+  if (input.source === "claudeAgent" && claudeFields.customTitle === CLAUDE_COMPACTION_TITLE)
+    return "empty";
   const fallbackTimestamp = DateTime.formatIso(DateTime.makeUnsafe(input.lastActiveAtMs));
   // Claude filenames are session IDs. Codex rollout filenames include extra
   // timestamp text, so only transcript metadata can provide a resumable ID.
@@ -724,18 +766,18 @@ function parseAgentSessionRecords(
       continue;
     }
     if (input.source === "claudeAgent") {
-      if (isHiddenClaudeRecord(record)) continue;
-      if (record.type !== "user" && record.type !== "assistant") continue;
+      const role = claudeRole(record);
+      if (isHiddenClaudeRecord(record) || role === undefined) continue;
       const { text, titleText } = claudeVisibleText(record);
       if (text.length === 0) continue;
-      if (record.type === "assistant") {
+      if (role === "assistant") {
         if (record.message?.model?.trim() === CLAUDE_SYNTHETIC_MODEL)
           hasClaudeSyntheticReply = true;
         else hasClaudeModelReply = true;
       }
       retainMessage(
         {
-          role: record.type,
+          role,
           text,
           createdAt: normalizeTimestamp(record.timestamp, fallbackTimestamp),
           codexResponseUser: false,
@@ -840,9 +882,12 @@ function parseAgentSessionRecords(
   };
 }
 
+const nonBlankCwd = (value: unknown): string | null =>
+  typeof value === "string" && value.trim().length > 0 ? value : null;
+
 function extractDecodedCwd(record: DecodedTranscriptRecord): string | null {
-  const cwd = record.cwd?.trim() || record.payload?.cwd?.trim();
-  return cwd && cwd.length > 0 ? cwd : null;
+  // A recorded working directory is a literal path, not a pasted form value.
+  return nonBlankCwd(record.cwd) ?? nonBlankCwd(record.payload?.cwd);
 }
 
 function shouldRetainDecodedRecord(
@@ -852,7 +897,7 @@ function shouldRetainDecodedRecord(
   // Any Pi entry can be a link on the active branch.
   if (source === "pi") return true;
   if (source === "claudeAgent") {
-    if (isHiddenClaudeRecord(record) || (record.type !== "user" && record.type !== "assistant")) {
+    if (isHiddenClaudeRecord(record) || claudeRole(record) === undefined) {
       return false;
     }
     // Same rule as the parser, so Claude Code's own output never takes a history window slot.
@@ -878,7 +923,7 @@ function createClaudeHistoryWindow() {
   return {
     // Takes a record shouldRetainDecodedRecord kept; returns the bytes it released.
     push: (record: DecodedTranscriptRecord, bytes: number): number => {
-      if (firstUser === undefined && record.type === "user") firstUser = record;
+      if (firstUser === undefined && claudeRole(record) === "user") firstUser = record;
       recent.push({ record, bytes });
       if (recent.length <= MAX_IMPORTED_MESSAGES) return 0;
       const evicted = recent.shift();
@@ -917,9 +962,7 @@ function extractCwd(parsed: unknown, source: AgentSessionSource): string | null 
 
   const record = parsed as Record<string, unknown>;
   if (source === "pi") {
-    return record.type === "session" && typeof record.cwd === "string"
-      ? record.cwd.trim() || null
-      : null;
+    return record.type === "session" ? nonBlankCwd(record.cwd) : null;
   }
   if (typeof record.cwd === "string" && record.cwd.trim().length > 0) {
     return record.cwd;
@@ -1036,8 +1079,18 @@ export const make = Effect.gen(function* () {
   const isExcludedProjectPath = (candidatePath: string, t3Dirs = configuredT3Dirs) =>
     isScratchPath(candidatePath) || isT3OwnedPath(candidatePath, t3Dirs);
 
-  const listDirectory = (directory: string) =>
-    fileSystem.readDirectory(directory).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+  const listDirectory = (directory: string, contents: "folders" | "files" | "pi" = "files") =>
+    fileSystem.readDirectoryEntries(directory).pipe(
+      Effect.map((entries) => {
+        if (contents === "folders") return directoryCandidateNames(entries);
+        return entries
+          .filter(({ name, type }) =>
+            contents === "pi" ? type !== "File" || name.endsWith(".jsonl") : type !== "Directory",
+          )
+          .map(({ name }) => name);
+      }),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    );
 
   const statOption = (target: string) =>
     fileSystem.stat(target).pipe(Effect.asSome, Effect.orElseSucceed(Option.none));
@@ -1608,20 +1661,20 @@ export const make = Effect.gen(function* () {
       const projectsDir = path.join(homePath, "projects");
       let operationsRemaining = operationBudget;
       let truncated = false;
-      const readDirectory = (directory: string) => {
+      const readDirectory = (directory: string, contents: "files" | "folders" = "files") => {
         if (operationsRemaining <= 0) {
           truncated = true;
           return Effect.succeed<ReadonlyArray<string>>([]);
         }
         operationsRemaining -= 1;
-        return listDirectory(directory);
+        return listDirectory(directory, contents);
       };
       // Folder names carry no date, so read the newest folders first: a budget that runs out
       // then drops the oldest sessions. Dating has its own allowance, apart from the reads.
       let datesRemaining = operationBudget;
       const dated: Array<{ readonly name: string; readonly mtimeMs: number }> = [];
       const undated: Array<string> = [];
-      for (const name of yield* readDirectory(projectsDir)) {
+      for (const name of yield* readDirectory(projectsDir, "folders")) {
         if (datesRemaining <= 0) {
           undated.push(name);
           continue;
@@ -1724,7 +1777,7 @@ export const make = Effect.gen(function* () {
     projectRoots: ReadonlyArray<string> | undefined,
   ) {
     if (projectRoots === undefined) return cwd;
-    const resolved = path.resolve(expandHomePath(cwd.trim(), homeDir));
+    const resolved = path.resolve(expandHomePath(cwd, homeDir));
     if (!isScratchPath(resolved) || isT3OwnedPath(resolved)) return cwd;
     const realCwd = yield* realPathOf(resolved);
     return isT3OwnedPath(realCwd, realT3Dirs) ? cwd : projectRoots[0]!;
@@ -1737,27 +1790,27 @@ export const make = Effect.gen(function* () {
       const transcripts: Array<TranscriptCandidate> = [];
       let operationsRemaining = operationBudget;
       let truncated = false;
-      const readDirectory = (directory: string) => {
+      const readDirectory = (directory: string, contents: "files" | "folders" = "files") => {
         if (operationsRemaining <= 0) {
           truncated = true;
           return Effect.succeed<ReadonlyArray<string>>([]);
         }
         operationsRemaining -= 1;
-        return listDirectory(directory);
+        return listDirectory(directory, contents);
       };
-      for (const year of (yield* readDirectory(sessionsDir)).toSorted().toReversed()) {
+      for (const year of (yield* readDirectory(sessionsDir, "folders")).toSorted().toReversed()) {
         if (operationsRemaining <= 0) {
           truncated = true;
           break;
         }
-        for (const month of (yield* readDirectory(path.join(sessionsDir, year)))
+        for (const month of (yield* readDirectory(path.join(sessionsDir, year), "folders"))
           .toSorted()
           .toReversed()) {
           if (operationsRemaining <= 0) {
             truncated = true;
             break;
           }
-          for (const day of (yield* readDirectory(path.join(sessionsDir, year, month)))
+          for (const day of (yield* readDirectory(path.join(sessionsDir, year, month), "folders"))
             .toSorted()
             .toReversed()) {
             if (operationsRemaining <= 0) {
@@ -1823,7 +1876,7 @@ export const make = Effect.gen(function* () {
         return Effect.succeed<ReadonlyArray<string>>([]);
       }
       operationsRemaining -= 1;
-      return listDirectory(directory);
+      return listDirectory(directory, directory === sessionsDir ? "pi" : "files");
     };
     const transcripts: Array<TranscriptCandidate> = [];
     for (const entry of yield* readDirectory(sessionsDir)) {
@@ -1925,31 +1978,15 @@ export const make = Effect.gen(function* () {
     }));
   });
 
-  const collectCandidates = Effect.fn("AgentSessionScanner.collectCandidates")(function* () {
+  const resolveHomes = Effect.fn("AgentSessionScanner.resolveHomes")(function* () {
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-settings", cause })),
     );
 
-    const runtimeRows = yield* runtimes
-      .list()
-      .pipe(
-        Effect.mapError(
-          (cause) => new AgentSessionScanError({ operation: "read-projects", cause }),
-        ),
-      );
-    const importedByFile = Map.groupBy(
-      runtimeRows.flatMap((runtime) => {
-        const payload = decodeImportedTranscriptPayload(runtime.runtimePayload);
-        if (Option.isNone(payload) || payload.value.cwd === undefined) return [];
-        const cwd = payload.value.cwd;
-        return (payload.value.importedTranscripts ?? []).map((source) => ({ cwd, source }));
-      }),
-      ({ source }) => `${source.providerInstanceId}\0${source.filePath}`,
-    );
-    const raw: Array<RawCandidate> = [];
-    let truncated = false;
-    let metadataTruncated = false;
-
+    const bySource = new Map<
+      AgentSessionSource,
+      Array<{ homePath: string; providerInstanceId: ProviderInstanceId }>
+    >();
     for (const source of ["claudeAgent", "codex", "pi"] as const) {
       const instances: Array<{
         readonly instanceId: ProviderInstanceId;
@@ -1993,10 +2030,12 @@ export const make = Effect.gen(function* () {
             instance.environment,
             hostEnvironment,
           ).pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
-          homePath = resolvePiSessionsDir(
+          homePath = yield* resolvePiSessionsDir(
             environment,
             piHome(environment, homeDir, platform),
-            path,
+          ).pipe(
+            Effect.provideService(Path.Path, path),
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
           );
         } else if (source === "claudeAgent") {
           const config = decodeClaudeSettings(instance.config ?? {});
@@ -2027,6 +2066,34 @@ export const make = Effect.gen(function* () {
         homes.push({ homePath, providerInstanceId: instanceId });
       }
 
+      bySource.set(source, homes);
+    }
+    return bySource;
+  });
+
+  const collectCandidates = Effect.fn("AgentSessionScanner.collectCandidates")(function* () {
+    const homesBySource = yield* resolveHomes();
+    const runtimeRows = yield* runtimes
+      .list()
+      .pipe(
+        Effect.mapError(
+          (cause) => new AgentSessionScanError({ operation: "read-projects", cause }),
+        ),
+      );
+    const importedByFile = Map.groupBy(
+      runtimeRows.flatMap((runtime) => {
+        const payload = decodeImportedTranscriptPayload(runtime.runtimePayload);
+        if (Option.isNone(payload) || payload.value.cwd === undefined) return [];
+        const cwd = payload.value.cwd;
+        return (payload.value.importedTranscripts ?? []).map((source) => ({ cwd, source }));
+      }),
+      ({ source }) => `${source.providerInstanceId}\0${source.filePath}`,
+    );
+    const raw: Array<RawCandidate> = [];
+    let truncated = false;
+    let metadataTruncated = false;
+
+    for (const [source, homes] of homesBySource) {
       const transcriptCandidates: Array<TranscriptCandidate> = [];
       const discover =
         source === "claudeAgent"
@@ -2118,13 +2185,13 @@ export const make = Effect.gen(function* () {
     >();
     const directoryProjects = yield* resolveDirectoryProjects(
       raw.flatMap((candidate) => {
-        const expanded = expandHomePath(candidate.cwd.trim(), homeDir);
+        const expanded = expandHomePath(candidate.cwd, homeDir);
         return path.isAbsolute(expanded) ? [path.resolve(expanded)] : [];
       }),
     );
 
     for (const candidate of raw) {
-      const expanded = expandHomePath(candidate.cwd.trim(), homeDir);
+      const expanded = expandHomePath(candidate.cwd, homeDir);
       if (!path.isAbsolute(expanded)) continue;
       const project = directoryProjects.get(path.resolve(expanded));
       if (project === undefined || project === null) continue;
@@ -2140,6 +2207,7 @@ export const make = Effect.gen(function* () {
         });
         continue;
       }
+      if (existing.path !== existing.path.trim()) existing.path = project.path;
       if (!existing.sources.includes(candidate.source)) {
         existing.sources.push(candidate.source);
       }
@@ -2167,9 +2235,14 @@ export const make = Effect.gen(function* () {
 
     const candidates: Array<AgentSessionProjectCandidate> = [];
     for (const [key, entry] of merged.entries()) {
+      // Project roots trim edge whitespace on the wire, so only an identity match can
+      // associate an otherwise unrepresentable path with an existing project.
+      const storedPath = entry.path === entry.path.trim();
       const importedProject =
-        importedProjectsByRoot.get(normalizeProjectPathForComparison(entry.path)) ??
-        importedProjectsByRoot.get(key);
+        (storedPath
+          ? importedProjectsByRoot.get(normalizeProjectPathForComparison(entry.path))
+          : undefined) ?? importedProjectsByRoot.get(key);
+      if (!storedPath && importedProject === undefined) continue;
       const candidatePath = importedProject?.workspaceRoot ?? entry.path;
       candidates.push({
         path: candidatePath,
@@ -2214,14 +2287,27 @@ export const make = Effect.gen(function* () {
     const cutoffMs = nowMs - RECENT_THREAD_WINDOW_MS;
 
     // Imports recorded since a budget-truncated collection can free budget for transcripts it cut off.
-    if (cachedCandidates === null || cachedCandidates.metadataTruncated) {
+    const cached = cachedCandidates;
+    let candidates: RawCandidate[];
+    if (cached === null || cached.metadataTruncated) {
       cachedCandidates = yield* collectCandidates();
+      candidates = cachedCandidates.candidates;
+    } else {
+      const homes = yield* resolveHomes();
+      candidates = cached.candidates.filter((candidate) =>
+        homes
+          .get(candidate.source)
+          ?.some(
+            (home) =>
+              home.providerInstanceId === candidate.providerInstanceId &&
+              home.homePath === candidate.homePath,
+          ),
+      );
     }
-    const { candidates } = cachedCandidates;
 
     // The scan counts a linked worktree's sessions toward its main checkout, so import them with it.
     const candidateDirectories = candidates.flatMap((candidate) => {
-      const expanded = expandHomePath(candidate.cwd.trim(), homeDir);
+      const expanded = expandHomePath(candidate.cwd, homeDir);
       return path.isAbsolute(expanded) ? [path.resolve(expanded)] : [];
     });
     const directoryProjects = yield* resolveDirectoryProjects(candidateDirectories);
@@ -2278,7 +2364,7 @@ export const make = Effect.gen(function* () {
       readonly transcript: RawCandidate["transcripts"][number] & { readonly mtimeMs: number };
     }> = [];
     for (const candidate of candidates) {
-      const expanded = expandHomePath(candidate.cwd.trim(), homeDir);
+      const expanded = expandHomePath(candidate.cwd, homeDir);
       if (!path.isAbsolute(expanded)) continue;
       const resolved = path.resolve(expanded);
       if (!(yield* belongsToRoot(resolved))) continue;
@@ -2446,7 +2532,7 @@ export const make = Effect.gen(function* () {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
           const expandedCwd = expandHomePath(
-            (yield* projectCwd(snapshot.cwd.value, transcript.projectRoots)).trim(),
+            yield* projectCwd(snapshot.cwd.value, transcript.projectRoots),
             homeDir,
           );
           if (!path.isAbsolute(expandedCwd) || !(yield* belongsToRoot(path.resolve(expandedCwd)))) {

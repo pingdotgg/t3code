@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Credential leases coordinate Node server processes.
+// oxlint-disable effecttsgo/node-builtin-import -- Credential leases coordinate Node server processes.
 import * as NodePath from "node:path";
 import { lock } from "proper-lockfile";
 import { ProviderSetupError, type ProviderInstanceId } from "@t3tools/contracts";
