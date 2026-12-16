@@ -338,6 +338,7 @@ function editSelectedLines(
   const roots: Array<{ index: number; width: number }> = [];
   const children: Array<{ index: number; width: number; parent: number; root: number }> = [];
   const open: Array<{ index: number; width: number; root: number }> = [];
+  let flatBullets = true;
   let endLine = 0;
   let endFromLineEnd = 0;
   let endAtLineStart = false;
@@ -352,6 +353,7 @@ function editSelectedLines(
     // A selection ending at the start of a line does not select that line.
     if (lineEnd >= start && lineStart < end) {
       const parsed = parseListMarker(value.slice(lineStart, lineEnd));
+      if (!parsed || parsed.marker.indent || parsed.marker.kind === "ordered") flatBullets = false;
       if (!parsed || isInsideInlineToken(tokens, lineStart)) {
         open.length = 0;
       } else {
@@ -407,13 +409,24 @@ function editSelectedLines(
   // Children follow a root moved deeper at once, so a later sibling does not take one for
   // its previous sibling; after a root moves shallower they wait, so none looks like a parent.
   const movedDeeper = (root: number) => (shifts.get(root) ?? 0) > 0;
-  roots.sort((left, right) => left.width - right.width || left.index - right.index);
-  for (const root of roots) {
-    editAt(root.index);
-    if (!movedDeeper(root.index)) continue;
-    for (const child of children) if (child.root === root.index) moveChild(child);
+  // Without a preceding sibling, every top-level bullet takes the same two-space indent.
+  if (
+    editLine === indentListLine &&
+    start === 0 &&
+    end === value.length &&
+    tokens.length === 0 &&
+    flatBullets
+  ) {
+    next = "  " + value.replace(/\n(?!$)/g, "\n  ");
+  } else {
+    roots.sort((left, right) => left.width - right.width || left.index - right.index);
+    for (const root of roots) {
+      editAt(root.index);
+      if (!movedDeeper(root.index)) continue;
+      for (const child of children) if (child.root === root.index) moveChild(child);
+    }
+    for (const child of children) if (!movedDeeper(child.root)) moveChild(child);
   }
-  for (const child of children) if (!movedDeeper(child.root)) moveChild(child);
   if (next === value) return null;
   let prefix = 0;
   while (prefix < value.length && value[prefix] === next[prefix]) prefix += 1;
