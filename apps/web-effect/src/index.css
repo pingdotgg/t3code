@@ -1784,6 +1784,13 @@ code {
   padding-left: var(--workspace-titlebar-content-left);
 }
 
+/* Focus rings are box-shadows, which forced colors removes. Unlayered so it beats layered outline-none. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid;
+  }
+}
+
 /* apps/web: while a drag previews collapsing the sidebar, the header follows at once. */
 [data-sidebar-drag-state] .workspace-titlebar {
   transition: none !important;
