@@ -10,7 +10,7 @@ import * as NodePath from "node:path";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import { workspaceFixture } from "../orchestration-v2/testkit/workspaceFixtures.ts";
+import { workspaceFixture } from "../../testkit/workspaceFixtures.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as GitWorkflowService from "./GitWorkflowService.ts";
 import { assertCheckoutIdle, busyThreadsInCheckout } from "./sharedCheckoutGuard.ts";

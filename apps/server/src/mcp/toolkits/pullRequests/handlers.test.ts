@@ -40,11 +40,8 @@ import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementSer
 import {
   type PullRequestTestThread,
   v2PullRequestThread,
-} from "../../../orchestration-v2/testkit/pullRequestFixtures.ts";
-import {
-  workspaceFixture,
-  workspaceThreadFixture,
-} from "../../../orchestration-v2/testkit/workspaceFixtures.ts";
+} from "../../../../testkit/PullRequestFixtures.ts";
+import { workspaceFixture, workspaceThreadFixture } from "../../../../testkit/workspaceFixtures.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";

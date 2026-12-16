@@ -1,3 +1,5 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   ContextTransferId,
@@ -11,25 +13,56 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
+  WorkspaceRevisionId,
 } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
+import * as Tracer from "effect/Tracer";
 
+import * as ServerConfig from "../config.ts";
+import * as DatabaseStorage from "../persistence/DatabaseStorage.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import { workspaceFixture, workspaceThreadFixture } from "../../testkit/workspaceFixtures.ts";
+import {
+  makeDynamicToolItem,
+  makeMessage,
+  makeNode,
+  makePersistenceLayers,
+  makeProviderThread,
+  makeRun,
+  makeThread as makeFixtureThread,
+  messageUpdatedEvent,
+  nodeUpdatedEvent,
+  providerThreadUpdatedEvent,
+  runEvent,
+  TEST_MODEL_SELECTION,
+  TEST_PROVIDER_DRIVER,
+  TEST_PROVIDER_INSTANCE_ID,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
+import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 
 const database = SqlitePersistence.layerMemory;
 const eventStoreProvided = EventStore.layer.pipe(Layer.provideMerge(database));
@@ -1618,4 +1651,853 @@ it.effect(
         }).pipe(Effect.provide(layerTest)),
       { discard: true },
     ),
+);
+
+const { layerAll: compactionReplayLayer } = makePersistenceLayers();
+
+it.effect("retains historical workspace revisions through event pruning", () =>
+  Effect.gen(function* () {
+    const eventStore = yield* EventStore.EventStoreV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const original = workspaceFixture();
+    const current = workspaceFixture({
+      id: WorkspaceRevisionId.make("workspace:2"),
+      previousRevisionId: original.id,
+    });
+    const thread = workspaceThreadFixture();
+    const now = thread.createdAt;
+    yield* eventStore.append({
+      events: [
+        threadCreated(thread, now),
+        ...[original, original, current, current].map((workspace, index) => ({
+          id: EventId.make(`workspace-history:${index}`),
+          type: "thread.metadata-updated" as const,
+          threadId: thread.id,
+          occurredAt: now,
+          payload: { ...thread, workspace, title: `Update ${index}` },
+        })),
+      ],
+    });
+    const replay = yield* ProjectionReplay.ProjectionReplay;
+    assert.isTrue((yield* replay.rebuild).valid);
+    yield* maintenance.pruneEventStore();
+    yield* TestClock.adjust("2 days");
+    yield* maintenance.pruneEventStore();
+    assert.deepEqual(yield* store.getWorkspaceRevision(thread.id, original.id), original);
+    assert.deepEqual(yield* store.getWorkspaceRevision(thread.id, current.id), current);
+    assert.deepEqual((yield* store.getThread(thread.id)).workspace, current);
+  }).pipe(Effect.provide(compactionReplayLayer)),
+);
+
+it.effect("rebuilds event history one bounded page at a time", () =>
+  Effect.gen(function* () {
+    const eventStore = yield* EventStore.EventStoreV2;
+    const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:foundation-paged-rebuild");
+    const thread = makeThread(threadId, now);
+    const eventCount = 1_005;
+    yield* eventStore.append({
+      events: [
+        threadCreated(thread, now),
+        ...Array.from({ length: eventCount - 1 }, (_, index) => ({
+          id: EventId.make(`event:paged-rebuild:${index + 1}`),
+          type: "thread.metadata-updated" as const,
+          threadId,
+          occurredAt: now,
+          payload: { ...thread, title: `Rebuilt update ${index + 1}` },
+        })),
+      ],
+    });
+    let applied = 0;
+    let failAfterFirstPage = false;
+    const appliedAtRead: Array<number> = [];
+    const layerObservedStores = Layer.mergeAll(
+      Layer.succeed(EventStore.EventStoreV2, {
+        ...eventStore,
+        read: (input) =>
+          Stream.suspend(() => {
+            appliedAtRead.push(applied);
+            if (failAfterFirstPage && applied >= 500) {
+              return Stream.fail(
+                new EventStore.EventStoreReadEventsError({ afterSequence: input?.afterSequence }),
+              );
+            }
+            return eventStore.read(input);
+          }),
+      }),
+      Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+        ...projectionStore,
+        apply: (event) =>
+          projectionStore.apply(event).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                applied += 1;
+              }),
+            ),
+          ),
+      }),
+    );
+    const rebuild = Effect.gen(function* () {
+      const maintenance = yield* ProjectionReplay.ProjectionReplay;
+      return yield* maintenance.rebuild;
+    }).pipe(
+      Effect.provide(Layer.fresh(ProjectionReplay.layer.pipe(Layer.provide(layerObservedStores)))),
+    );
+    const rebuilt = yield* rebuild;
+    assert.isTrue(rebuilt.valid);
+    assert.equal(applied, eventCount);
+    assert.deepEqual(appliedAtRead, [0, 500, 1_000]);
+    assert.equal(
+      (yield* projectionStore.getThreadProjection(threadId)).thread.title,
+      "Rebuilt update 1004",
+    );
+    applied = 0;
+    failAfterFirstPage = true;
+    const failed = yield* Effect.exit(rebuild);
+    assert.equal(failed._tag, "Failure");
+    assert.equal(applied, 500);
+    assert.equal(
+      (yield* projectionStore.getThreadProjection(threadId)).thread.title,
+      "Rebuilt update 1004",
+    );
+    const maintenance = yield* ProjectionReplay.ProjectionReplay;
+    assert.isTrue((yield* maintenance.verify).valid);
+  }).pipe(Effect.provide(compactionReplayLayer)),
+);
+
+const seedCompaction = Effect.fnUntraced(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO orchestration_v2_legacy_imports (
+    thread_id, source_updated_at, shell_imported_at, transcript_imported_at, imported_message_count
+  ) VALUES ('imported', '2026-10-17', '2026-10-17', '2026-10-17', 0)`;
+  yield* sql`WITH RECURSIVE history(n) AS (
+    SELECT 1 UNION ALL SELECT n + 1 FROM history WHERE n < 151
+  ) INSERT INTO orchestration_events (
+    event_id, aggregate_kind, stream_id, stream_version, event_type,
+    occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+  ) SELECT 'event-' || n, 'thread', 'thread', n,
+    CASE WHEN n IN (1, 51, 101) THEN 'message.updated' ELSE 'thread.visited' END,
+    '2026-10-17', 'server', '{"id":"message"}', '{}', 2 FROM history`;
+  yield* sql`INSERT INTO orchestration_v2_projection_metadata (
+    projection_name, schema_version, last_sequence, updated_at
+  ) VALUES
+    ('event-log-prune-mark', 2, 151, '1969-12-30T00:00:00.000Z'),
+    ('thread-projections', 2, 151, '1969-12-30T00:00:00.000Z')
+  ON CONFLICT(projection_name) DO UPDATE SET last_sequence = excluded.last_sequence`;
+  yield* sql`WITH RECURSIVE history(n) AS (
+    SELECT 1 UNION ALL SELECT n + 1 FROM history WHERE n < 100
+  ) INSERT INTO orchestration_command_receipts (
+    rowid, command_id, aggregate_kind, aggregate_id, accepted_at, result_sequence, status, command_type
+  ) SELECT n * 2, 'command-' || n, 'thread', 'imported', '2026-10-17', 0, 'accepted', 'legacy' FROM history`;
+});
+
+it.effect("discovers on the reader worker and deletes on the writer", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const filename = path.join(yield* fs.makeTempDirectoryScoped(), "fixture.sqlite");
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* seedCompaction();
+      // Establish the reader before recording statements.
+      yield* sql`SELECT 1`.pipe(NodeSqliteClient.readOnly);
+      const recorded: Array<{ readonly span: Tracer.Span; readonly sql: string }> = [];
+      const observer: Statement.Transformer = (statement, _sql, _fiber, span) => {
+        const [query] = statement.compile();
+        recorded.push({ span, sql: query });
+        return Effect.succeed(statement);
+      };
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const result = yield* maintenance
+        .pruneEventStore()
+        .pipe(
+          Effect.provideService(Statement.CurrentTransformer, observer),
+          Effect.provideService(Statement.SpanPropagationEnabled, true),
+        );
+      assert.equal(result.deletedEventCount, 150);
+      assert.equal(result.deletedReceiptCount, 100);
+      const statements = recorded.map(({ span, sql }) => ({
+        readOnly: span.attributes.get("db.connection") === "reader",
+        sql,
+      }));
+      const writer = statements.filter((statement) => !statement.readOnly);
+      // Cold-compaction and deleted-thread scans also run as read queries outside reader workers.
+      assert.isTrue(
+        statements.some(
+          ({ readOnly, sql }) =>
+            readOnly &&
+            sql.includes("FROM orchestration_events AS event") &&
+            /\bSELECT\b/.test(sql),
+        ),
+      );
+      assert.isTrue(
+        statements.some(
+          ({ readOnly, sql }) =>
+            readOnly && sql.includes("FROM orchestration_command_receipts AS receipt"),
+        ),
+      );
+      assert.isTrue(
+        writer.every(
+          ({ sql }) =>
+            !sql.includes("FROM orchestration_events AS event") &&
+            !sql.includes("FROM orchestration_command_receipts AS receipt"),
+        ),
+      );
+      assert.isTrue(writer.some(({ sql }) => sql.includes("DELETE FROM orchestration_events")));
+      assert.isTrue(
+        writer.some(({ sql }) => sql.includes("DELETE FROM orchestration_command_receipts")),
+      );
+    }).pipe(
+      Effect.provide(
+        ProjectionMaintenance.layer.pipe(
+          Layer.provideMerge(SqlitePersistence.layerFromPath(filename)),
+        ),
+      ),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("does not reread receipts an earlier pass found nothing to prune in", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const filename = path.join(yield* fs.makeTempDirectoryScoped(), "fixture.sqlite");
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`WITH RECURSIVE receipts(n) AS (
+        SELECT 1 UNION ALL SELECT n + 1 FROM receipts WHERE n < 120
+      ) INSERT INTO orchestration_command_receipts (
+        command_id, aggregate_kind, aggregate_id, accepted_at, result_sequence, status, command_type
+      ) SELECT 'command-' || n, 'thread', 'thread', '2026-10-17', 0, 'accepted', 'thread.turn.start'
+        FROM receipts`;
+      yield* sql`SELECT 1`.pipe(NodeSqliteClient.readOnly);
+      const recorded: Array<{ readonly span: Tracer.Span; readonly sql: string }> = [];
+      const observer: Statement.Transformer = (statement, _sql, _fiber, span) => {
+        const [query] = statement.compile();
+        recorded.push({ span, sql: query });
+        return Effect.succeed(statement);
+      };
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      yield* maintenance.pruneEventStore();
+      recorded.length = 0;
+      yield* maintenance
+        .pruneEventStore()
+        .pipe(
+          Effect.provideService(Statement.CurrentTransformer, observer),
+          Effect.provideService(Statement.SpanPropagationEnabled, true),
+        );
+      const receiptPages = recorded.filter(
+        ({ span, sql }) =>
+          span.attributes.get("db.connection") === "reader" &&
+          sql.includes("FROM orchestration_command_receipts AS receipt"),
+      );
+      assert.isAtMost(receiptPages.length, 1);
+    }).pipe(
+      Effect.provide(
+        ProjectionMaintenance.layer.pipe(
+          Layer.provideMerge(SqlitePersistence.layerFromPath(filename)),
+        ),
+      ),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("paces scheduled compaction while preserving retention state and fixed scan bounds", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const clock = yield* Clock.Clock;
+    yield* seedCompaction();
+    const completed = yield* Deferred.make<void>();
+    const pauseStarted = yield* Deferred.make<void>();
+    let activeNanos = 0n;
+    let eventPages = 0;
+    const pauses: number[] = [];
+    const compactionSpans: Tracer.Span[] = [];
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options);
+        if (span.name === "ProjectionMaintenance.pruneEventStore") compactionSpans.push(span);
+        const end = span.end.bind(span);
+        span.end = (time, exit) => {
+          end(time, exit);
+          const query = span.attributes.get("db.query.text");
+          if (typeof query !== "string" || !query.includes("LIMIT")) return;
+          if (query.includes("FROM orchestration_events AS event")) {
+            eventPages++;
+          } else if (!query.includes("FROM orchestration_command_receipts AS receipt")) return;
+          activeNanos += 30_000_000n;
+        };
+        return span;
+      },
+    });
+    yield* Effect.gen(function* () {
+      yield* DatabaseStorage.DatabaseStorage;
+      yield* TestClock.adjust("1 minute");
+      yield* Effect.raceFirst(Deferred.await(pauseStarted), Deferred.await(completed));
+      yield* TestClock.adjust("269 millis");
+      assert.equal(eventPages, 1);
+      assert.deepEqual(pauses, [270]);
+      assert.deepEqual(
+        compactionSpans.map((span) => span.status._tag),
+        ["Started"],
+      );
+      yield* sql`INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type,
+          occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+        ) VALUES ('after-start', 'thread', 'thread', 152, 'thread.visited', '2026-10-17', 'server', '{}', '{}', 2)`;
+      yield* sql`INSERT INTO orchestration_command_receipts (
+          command_id, aggregate_kind, aggregate_id, accepted_at, result_sequence, status, command_type
+        ) VALUES ('after-start', 'thread', 'imported', '2026-10-17', 0, 'accepted', 'legacy')`;
+      yield* TestClock.adjust("10 seconds");
+      yield* Deferred.await(completed);
+    }).pipe(
+      Effect.provide(
+        DatabaseStorage.layer.pipe(
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "compaction-" })),
+          Layer.provide(NodeServices.layer),
+        ),
+      ),
+      Effect.withTracer(tracer),
+      Effect.provideService(Clock.Clock, {
+        ...clock,
+        monotonicTimeNanos: Effect.sync(() => activeNanos),
+        sleep: (duration) => {
+          const millis = Duration.toMillis(duration);
+          if (millis === 2) return Effect.yieldNow;
+          if (millis < 60_000) {
+            pauses.push(millis);
+            Deferred.doneUnsafe(pauseStarted, Effect.void);
+          } else if (millis === 6 * 60 * 60_000) {
+            Deferred.doneUnsafe(completed, Effect.void);
+          }
+          return clock.sleep(duration);
+        },
+      }),
+    );
+    assert.deepEqual(pauses, Array(8).fill(270));
+    assert.deepEqual(
+      compactionSpans.map((span) => span.status._tag),
+      ["Ended"],
+    );
+    assert.deepEqual(yield* sql`SELECT sequence FROM orchestration_events ORDER BY sequence`, [
+      { sequence: 152 },
+    ]);
+    assert.deepEqual(yield* sql`SELECT command_id FROM orchestration_command_receipts`, [
+      { command_id: "after-start" },
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(compactionReplayLayer)),
+);
+
+it.layer(compactionReplayLayer)("ProjectionMaintenanceV2 and ProjectionReplay", (it) => {
+  it.effect("prunes covered history, imported v1 events, and legacy receipts", () =>
+    Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const sql = yield* SqlClient.SqlClient;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const nowIso = DateTime.formatIso(now);
+      const threadId = ThreadId.make("thread:maintenance-compact");
+      const thread = makeFixtureThread(threadId, now);
+      const messageId = MessageId.make("message:maintenance-compact");
+      const nodeId = NodeId.make("node:maintenance-compact");
+
+      const threadStateEvent = (
+        suffix: string,
+        type: "thread.visited" | "thread.metadata-updated" | "thread.tags-updated",
+      ): OrchestrationV2DomainEvent => ({
+        id: EventId.make(`event:maintenance-compact:${suffix}`),
+        type,
+        threadId,
+        providerInstanceId: TEST_PROVIDER_INSTANCE_ID,
+        occurredAt: now,
+        payload: { ...thread, lastVisitedAt: now },
+      });
+      const userMessageEvent = (suffix: string, text: string) =>
+        messageUpdatedEvent(
+          `event:maintenance-compact:${suffix}`,
+          makeMessage(threadId, messageId, now, { role: "user", text }),
+        );
+      const nodeStateEvent = (suffix: string, status: "running" | "completed") =>
+        nodeUpdatedEvent(
+          `event:maintenance-compact:${suffix}`,
+          makeNode(threadId, nodeId, now, { status }),
+        );
+      const itemStateEvent = (suffix: string, text: string) =>
+        turnItemUpdatedEvent(`event:maintenance-compact:${suffix}`, {
+          id: TurnItemId.make("turn-item:maintenance-compact"),
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "assistant_message",
+          messageId,
+          text,
+          streaming: false,
+        });
+
+      yield* eventSink.write({
+        events: [
+          threadCreatedEvent("event:maintenance-compact:create", thread),
+          threadStateEvent("meta", "thread.metadata-updated"),
+          threadStateEvent("visit-1", "thread.visited"),
+          userMessageEvent("message-1", "streaming"),
+          nodeStateEvent("node-1", "running"),
+          itemStateEvent("item-1", "streaming"),
+          itemStateEvent("item-middle", "still streaming"),
+          ...Array.from({ length: 501 }, (_, index) =>
+            threadStateEvent(`history-${index}`, "thread.visited"),
+          ),
+          threadStateEvent("tags-1", "thread.tags-updated"),
+          threadStateEvent("visit-2", "thread.visited"),
+          userMessageEvent("message-2", "final"),
+          nodeStateEvent("node-2", "completed"),
+          itemStateEvent("item-2", "final"),
+          // Older clients skip tag events, so these must not remove the rename above.
+          threadStateEvent("tags-2", "thread.tags-updated"),
+        ],
+      });
+      const beforeCompaction = yield* projections.getThreadProjection(threadId);
+
+      const importedV1ThreadId = "thread:maintenance-compact-v1-imported";
+      const pendingV1ThreadId = "thread:maintenance-compact-v1-pending";
+      const insertV1Event = (streamId: string, version: number) => sql`
+        INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type,
+          occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+        )
+        VALUES (
+          ${`event:v1:${streamId}:${version}`}, 'thread', ${streamId}, ${version},
+          'thread.message-appended', ${nowIso}, 'user', '{}', '{}', 1
+        )
+      `;
+      yield* insertV1Event(importedV1ThreadId, 1);
+      yield* insertV1Event(importedV1ThreadId, 2);
+      yield* insertV1Event(pendingV1ThreadId, 1);
+      yield* sql`
+        INSERT INTO orchestration_v2_legacy_imports (
+          thread_id, source_updated_at, shell_imported_at, transcript_imported_at,
+          imported_message_count, last_error
+        )
+        VALUES
+          (${importedV1ThreadId}, ${nowIso}, ${nowIso}, ${nowIso}, 2, NULL),
+          (${pendingV1ThreadId}, ${nowIso}, ${nowIso}, NULL, 0, NULL)
+        ON CONFLICT(thread_id) DO NOTHING
+      `;
+      yield* sql`
+        INSERT INTO orchestration_command_receipts (
+          command_id, aggregate_kind, aggregate_id, accepted_at, result_sequence, status, command_type
+        )
+        VALUES
+          ('command:maintenance-compact:legacy', 'thread', ${importedV1ThreadId}, ${nowIso}, 1, 'accepted', 'legacy'),
+          ('command:maintenance-compact:pending', 'thread', ${pendingV1ThreadId}, ${nowIso}, 1, 'accepted', 'legacy')
+        ON CONFLICT(command_id) DO NOTHING
+      `;
+
+      const marked = yield* maintenance.pruneEventStore();
+      yield* TestClock.adjust("1 day");
+      const summary = yield* maintenance.pruneEventStore();
+      assert.isAtLeast(summary.deletedEventCount, 504);
+      assert.equal(marked.deletedReceiptCount + summary.deletedReceiptCount, 1);
+
+      const remaining = yield* sql<{ readonly event_id: string }>`
+        SELECT event_id FROM orchestration_events
+        WHERE aggregate_kind = 'thread' AND stream_id = ${threadId}
+        ORDER BY sequence ASC
+      `;
+      assert.deepEqual(
+        remaining.map((row) => row.event_id),
+        ["event:maintenance-compact:create", "event:maintenance-compact:tags-2"],
+      );
+
+      const remainingV1 = yield* sql<{ readonly stream_id: string }>`
+        SELECT stream_id FROM orchestration_events
+        WHERE application_event_version = 1
+          AND stream_id IN (${importedV1ThreadId}, ${pendingV1ThreadId})
+      `;
+      assert.deepEqual(
+        remainingV1.map((row) => row.stream_id),
+        [pendingV1ThreadId],
+      );
+
+      const remainingReceipts = yield* sql<{ readonly command_id: string }>`
+        SELECT command_id FROM orchestration_command_receipts
+        WHERE command_id IN ('command:maintenance-compact:legacy', 'command:maintenance-compact:pending')
+      `;
+      assert.deepEqual(
+        remainingReceipts.map((row) => row.command_id),
+        ["command:maintenance-compact:pending"],
+      );
+
+      yield* sql`
+        INSERT INTO orchestration_command_receipts (
+          command_id, aggregate_kind, aggregate_id, accepted_at, result_sequence, status, command_type
+        )
+        VALUES ('command:maintenance-compact:ordinary', 'thread', ${threadId}, ${nowIso}, 1, 'accepted', 'thread.turn.start')
+      `;
+      yield* sql`
+        UPDATE orchestration_v2_legacy_imports SET transcript_imported_at = ${nowIso}
+        WHERE thread_id = ${pendingV1ThreadId}
+      `;
+      const afterImport = yield* maintenance.pruneEventStore();
+      assert.equal(afterImport.deletedReceiptCount, 1);
+      assert.deepEqual(yield* projections.getThreadProjection(threadId), beforeCompaction);
+    }),
+  );
+
+  it.effect("verifies and rebuilds projections with cross-thread subagent relations", () =>
+    Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const replay = yield* ProjectionReplay.ProjectionReplay;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const parentThreadId = ThreadId.make("thread:maintenance-cross-thread:parent");
+      const childThreadId = ThreadId.make("thread:maintenance-cross-thread:child");
+      const childProviderThreadId = ProviderThreadId.make(
+        "provider-thread:maintenance-cross-thread:child",
+      );
+      const subagentId = NodeId.make("subagent:maintenance-cross-thread");
+      const spawnTransferId = ContextTransferId.make("transfer:maintenance-cross-thread:spawn");
+      const resultTransferId = ContextTransferId.make("transfer:maintenance-cross-thread:result");
+
+      yield* eventSink.write({
+        events: [
+          threadCreatedEvent(
+            "event:maintenance-cross:parent",
+            makeFixtureThread(parentThreadId, now),
+          ),
+          threadCreatedEvent(
+            "event:maintenance-cross:child",
+            makeFixtureThread(childThreadId, now, {
+              createdBy: "agent",
+              creationSource: "provider",
+              lineage: {
+                parentThreadId,
+                relationshipToParent: "subagent",
+                rootThreadId: parentThreadId,
+              },
+            }),
+          ),
+          {
+            id: EventId.make("event:maintenance-cross:subagent"),
+            type: "subagent.updated",
+            threadId: parentThreadId,
+            nodeId: subagentId,
+            providerInstanceId: TEST_PROVIDER_INSTANCE_ID,
+            occurredAt: now,
+            payload: {
+              id: subagentId,
+              threadId: parentThreadId,
+              runId: null,
+              parentNodeId: NodeId.make("node:maintenance-cross:parent"),
+              origin: "app_owned",
+              createdBy: "agent",
+              driver: TEST_PROVIDER_DRIVER,
+              providerInstanceId: TEST_PROVIDER_INSTANCE_ID,
+              providerThreadId: childProviderThreadId,
+              childThreadId,
+              nativeTaskRef: null,
+              prompt: "Inspect the child flow",
+              title: "Cross-thread child",
+              model: TEST_MODEL_SELECTION.model,
+              status: "completed",
+              result: "done",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          },
+          {
+            id: EventId.make("event:maintenance-cross:spawn-transfer"),
+            type: "context-transfer.created",
+            threadId: childThreadId,
+            providerInstanceId: TEST_PROVIDER_INSTANCE_ID,
+            occurredAt: now,
+            payload: {
+              id: spawnTransferId,
+              type: "subagent_spawn",
+              sourceThreadId: parentThreadId,
+              targetThreadId: childThreadId,
+              sourcePoint: { threadId: parentThreadId },
+              basePoint: null,
+              sourceProviderInstanceId: TEST_PROVIDER_INSTANCE_ID,
+              targetProviderInstanceId: TEST_PROVIDER_INSTANCE_ID,
+              targetRunId: null,
+              status: "consumed",
+              resolution: null,
+              createdBy: "agent",
+              error: null,
+              createdAt: now,
+              updatedAt: now,
+              consumedAt: now,
+            },
+          },
+          providerThreadUpdatedEvent(
+            "event:maintenance-cross:provider-thread",
+            makeProviderThread(childThreadId, childProviderThreadId, now),
+            now,
+            parentThreadId,
+          ),
+          {
+            id: EventId.make("event:maintenance-cross:result-transfer"),
+            type: "context-transfer.created",
+            threadId: parentThreadId,
+            providerInstanceId: TEST_PROVIDER_INSTANCE_ID,
+            occurredAt: now,
+            payload: {
+              id: resultTransferId,
+              type: "subagent_result",
+              sourceThreadId: childThreadId,
+              targetThreadId: parentThreadId,
+              sourcePoint: { threadId: childThreadId },
+              basePoint: null,
+              sourceProviderInstanceId: TEST_PROVIDER_INSTANCE_ID,
+              targetProviderInstanceId: TEST_PROVIDER_INSTANCE_ID,
+              targetRunId: null,
+              status: "consumed",
+              resolution: null,
+              createdBy: "system",
+              error: null,
+              createdAt: now,
+              updatedAt: now,
+              consumedAt: now,
+            },
+          },
+        ],
+      });
+
+      const assertCrossThreadProjection = Effect.gen(function* () {
+        const parent = yield* projectionStore.getThreadProjection(parentThreadId);
+        const child = yield* projectionStore.getThreadProjection(childThreadId);
+        const expectedTransferIds = [spawnTransferId, resultTransferId].toSorted();
+        assert.deepEqual(
+          parent.contextTransfers.map((transfer) => transfer.id).toSorted(),
+          expectedTransferIds,
+        );
+        assert.deepEqual(
+          child.contextTransfers.map((transfer) => transfer.id).toSorted(),
+          expectedTransferIds,
+        );
+        assert.deepEqual(
+          parent.providerThreads.map((providerThread) => providerThread.id),
+          [childProviderThreadId],
+        );
+        assert.equal(child.thread.activeProviderThreadId, childProviderThreadId);
+      });
+
+      yield* assertCrossThreadProjection;
+      assert.isTrue((yield* replay.verify).valid);
+      yield* sql`
+        UPDATE orchestration_v2_projection_provider_threads SET payload_json = '{}'
+        WHERE provider_thread_id = ${childProviderThreadId}
+      `;
+      assert.deepEqual(
+        new Set((yield* replay.verify).unreadableThreadIds),
+        new Set([parentThreadId, childThreadId]),
+      );
+      assert.isTrue((yield* replay.rebuild).valid);
+      yield* assertCrossThreadProjection;
+    }),
+  );
+
+  it.effect(
+    "allocates collision-free item positions beyond 100 items and rebuilds equivalently",
+    () =>
+      Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const replay = yield* ProjectionReplay.ProjectionReplay;
+        const sql = yield* SqlClient.SqlClient;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread:maintenance-many-items");
+        const runId = RunId.make("run:maintenance-many-items");
+        const providerThreadId = ProviderThreadId.make("provider-thread:maintenance-many-items");
+
+        const items = Array.from({ length: 151 }, (_, index) =>
+          makeDynamicToolItem(threadId, TurnItemId.make(`turn-item:many:${index}`), now, {
+            runId,
+            ordinal: index % 3,
+            toolName: `tool-${index}`,
+            input: { index },
+            output: { completed: true },
+          }),
+        );
+
+        yield* eventSink.write({
+          events: [
+            threadCreatedEvent("event:maintenance-many:thread", makeFixtureThread(threadId, now)),
+            providerThreadUpdatedEvent(
+              "event:maintenance-many:provider-thread",
+              makeProviderThread(threadId, providerThreadId, now, { status: "active" }),
+            ),
+            runEvent("event:maintenance-many:run", "run.created", makeRun(threadId, runId, now)),
+            ...items.map((item, index) =>
+              turnItemUpdatedEvent(`event:maintenance-many:item:${index}`, item),
+            ),
+          ],
+        });
+
+        const beforeUpdate = yield* projectionStore.getThreadProjection(threadId);
+        assert.equal(beforeUpdate.thread.activeProviderThreadId, providerThreadId);
+        const ordinals = beforeUpdate.turnItems.map((item) => item.ordinal);
+        assert.lengthOf(ordinals, 151);
+        assert.equal(new Set(ordinals).size, 151);
+        assert.isTrue(ordinals.every((ordinal) => ordinal > 1_000_000));
+        assert.isTrue(
+          ordinals.every((ordinal, index) => index === 0 || ordinal > ordinals[index - 1]!),
+        );
+
+        yield* eventSink.write({
+          events: [
+            turnItemUpdatedEvent("event:maintenance-many:update", {
+              ...items[0]!,
+              ordinal: 99_999_999,
+              title: "Updated",
+            }),
+          ],
+        });
+        const afterUpdate = yield* projectionStore.getThreadProjection(threadId);
+        assert.equal(afterUpdate.turnItems[0]?.ordinal, ordinals[0]);
+        assert.equal((yield* projectionStore.getThreadShell(threadId))?.itemCount, 151);
+        assert.isTrue((yield* replay.verify).valid);
+
+        yield* sql`
+          UPDATE orchestration_v2_projection_turn_items SET payload_json = '{}'
+          WHERE turn_item_id = ${items[75]!.id}
+        `;
+        const broken = yield* replay.verify;
+        assert.isFalse(broken.valid);
+        assert.deepEqual(broken.unreadableThreadIds, [threadId]);
+
+        const rebuilt = yield* replay.rebuild;
+        assert.isTrue(rebuilt.valid);
+        assert.lengthOf((yield* projectionStore.getThreadProjection(threadId)).turnItems, 151);
+        assert.equal((yield* projectionStore.getThreadShell(threadId))?.itemCount, 151);
+      }),
+  );
+});
+
+it.effect.each(["events", "receipts"] as const)(
+  "allows writes while compaction waits for the reader to discover obsolete %s",
+  (kind) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "compaction-reader-" });
+      const database = SqlitePersistence.layerFromPath(path.join(directory, "statev2.sqlite"));
+      const maintenanceLayer = ProjectionMaintenance.layer.pipe(Layer.provideMerge(database));
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+        const now = DateTime.formatIso(yield* DateTime.now);
+        yield* sql`
+          INSERT INTO orchestration_v2_legacy_imports (
+            thread_id, source_updated_at, shell_imported_at, transcript_imported_at,
+            imported_message_count, last_error
+          ) VALUES ('imported', ${now}, ${now}, ${now}, 1, NULL)
+        `;
+        for (const streamId of ["imported", "pending"]) {
+          if (kind === "events") {
+            yield* sql`
+              INSERT INTO orchestration_events (
+                event_id, aggregate_kind, stream_id, stream_version, event_type,
+                occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+              ) VALUES (
+                ${streamId}, 'thread', ${streamId}, 1, 'thread.message-appended',
+                ${now}, 'user', '{}', '{}', 1
+              )
+            `;
+          } else {
+            yield* sql`
+              INSERT INTO orchestration_command_receipts (
+                command_id, aggregate_kind, aggregate_id, accepted_at, result_sequence,
+                status, command_type
+              ) VALUES (${streamId}, 'thread', ${streamId}, ${now}, 1, 'accepted', 'legacy')
+            `;
+          }
+        }
+        yield* sql`CREATE TABLE concurrent_writes (value TEXT)`;
+
+        const readerHeld = yield* Deferred.make<void>();
+        const releaseReader = yield* Deferred.make<void>();
+        const discoveryStarted = yield* Deferred.make<Tracer.Span>();
+        const observeDiscovery: Statement.Transformer = (statement, _sql, _fiber, span) => {
+          const [query] = statement.compile();
+          const pageQuery =
+            kind === "events" ? /^\s*SELECT\s+event\.sequence/ : /^\s*SELECT\s+receipt\.rowid/;
+          return pageQuery.test(query)
+            ? Deferred.succeed(discoveryStarted, span).pipe(
+                Effect.andThen(Deferred.await(readerHeld)),
+                Effect.as(statement),
+              )
+            : Effect.succeed(statement);
+        };
+
+        const compacted = yield* Deferred.make<void>();
+        const compaction = yield* maintenance.pruneEventStore().pipe(
+          Effect.provideService(Statement.CurrentTransformer, observeDiscovery),
+          Effect.provideService(Statement.SpanPropagationEnabled, true),
+          Effect.tap(() => Deferred.succeed(compacted, undefined)),
+          Effect.forkChild,
+        );
+        const discoverySpan = yield* Deferred.await(discoveryStarted);
+
+        const reader = yield* sql
+          .withTransaction(
+            Deferred.succeed(readerHeld, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseReader)),
+            ),
+          )
+          .pipe(NodeSqliteClient.readOnly, Effect.forkChild);
+        yield* Deferred.await(readerHeld);
+
+        yield* sql`INSERT INTO concurrent_writes VALUES ('committed')`;
+        assert.isFalse(yield* Deferred.isDone(compacted));
+        assert.deepEqual(yield* sql`SELECT value FROM concurrent_writes`, [{ value: "committed" }]);
+
+        if (kind === "events") {
+          yield* sql`
+            INSERT INTO orchestration_events (
+              event_id, aggregate_kind, stream_id, stream_version, event_type,
+              occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+            ) VALUES (
+              'after-bound', 'thread', 'imported', 2, 'thread.message-appended',
+              ${now}, 'user', '{}', '{}', 1
+            )
+          `;
+        } else {
+          yield* sql`
+            INSERT INTO orchestration_command_receipts (
+              command_id, aggregate_kind, aggregate_id, accepted_at, result_sequence,
+              status, command_type
+            ) VALUES ('after-bound', 'thread', 'imported', ${now}, 1, 'accepted', 'legacy')
+          `;
+        }
+
+        yield* Deferred.succeed(releaseReader, undefined);
+        yield* Fiber.join(reader);
+        const result = yield* Fiber.join(compaction);
+        assert.equal(discoverySpan.attributes.get("db.connection"), "reader");
+        assert.equal(result.deletedEventCount, kind === "events" ? 1 : 0);
+        assert.equal(result.deletedReceiptCount, kind === "receipts" ? 1 : 0);
+        const retained =
+          kind === "events"
+            ? yield* sql`SELECT event_id AS id FROM orchestration_events ORDER BY sequence`
+            : yield* sql`SELECT command_id AS id FROM orchestration_command_receipts ORDER BY rowid`;
+        assert.deepEqual(retained, [{ id: "pending" }, { id: "after-bound" }]);
+      }).pipe(Effect.provide(maintenanceLayer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

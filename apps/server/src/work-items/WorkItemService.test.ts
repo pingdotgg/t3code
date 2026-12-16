@@ -53,7 +53,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import { threadShellFromProjection } from "../orchestration-v2/ProjectionStore.ts";
-import { workspaceThreadFixture } from "../orchestration-v2/testkit/workspaceFixtures.ts";
+import { workspaceThreadFixture } from "../../testkit/workspaceFixtures.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Providers from "../provider/ProviderInstanceRegistry.ts";

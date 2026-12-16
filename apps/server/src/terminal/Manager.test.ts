@@ -48,7 +48,7 @@ import { expect, vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import { workspaceFixture } from "../orchestration-v2/testkit/workspaceFixtures.ts";
+import { workspaceFixture } from "../../testkit/workspaceFixtures.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -64,7 +64,7 @@ import {
   makePrepareTerminalLaunch,
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
-import { layerNoTaskFolders } from "../orchestration-v2/ProviderTurnStartService.testkit.ts";
+import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { terminalOutputStream } from "./OutputProtocol.ts";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";

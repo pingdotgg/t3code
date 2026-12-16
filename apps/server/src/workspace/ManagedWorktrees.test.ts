@@ -34,12 +34,9 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import { planWorkspaceBinding } from "../orchestration-v2/WorkspaceBinding.ts";
-import {
-  workspaceFixture,
-  workspaceThreadFixture,
-} from "../orchestration-v2/testkit/workspaceFixtures.ts";
+import { workspaceFixture, workspaceThreadFixture } from "../../testkit/workspaceFixtures.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -589,7 +586,7 @@ it.live("releases idle providers only for eligible automatic cleanup and retains
       status: "ready",
       cwd: resources[0]!.checkoutRoot,
       model: null,
-      capabilities: CodexProviderCapabilitiesV2,
+      capabilities: CodexProviderCapabilities,
       createdAt: "2026-10-28T00:00:00Z",
       updatedAt: "2026-10-28T00:00:00Z",
       lastError: null,
@@ -1275,7 +1272,7 @@ it.live("preloads provider sessions and terminals once for a multi-group listing
         status: "ready",
         cwd,
         model: null,
-        capabilities: CodexProviderCapabilitiesV2,
+        capabilities: CodexProviderCapabilities,
         createdAt: "2026-10-28T00:00:00Z",
         updatedAt: "2026-10-28T00:00:00Z",
         lastError: null,

@@ -1,4 +1,4 @@
-import type { ProviderAdapterV2RuntimePolicy } from "./ProviderAdapter.ts";
+import type { ProviderAdapterRuntimePolicy } from "./ProviderAdapter.ts";
 
 /** Session-invariant; harnesses with a native system-prompt append can carry it once per session. */
 export const PULL_REQUEST_LINKING_INSTRUCTIONS = `<pull_request_linking>
@@ -16,7 +16,7 @@ export function buildRuntimeInstructions(runtime: {
   readonly pullRequestLinking?: boolean;
   /** Adds the folder list of a multi-folder thread. */
   readonly runtimePolicy?:
-    | Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspaceFolders">
+    | Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspaceFolders">
     | undefined;
 }): string {
   const harness = toSingleLine(runtime.harness);
@@ -66,7 +66,7 @@ const folderPath = (value: string) =>
 
 /** Lists a multi-folder thread's folders. Empty for single-folder threads, so their text is unchanged. */
 export function buildWorkspaceInstructions(
-  runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspaceFolders">,
+  runtimePolicy: Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspaceFolders">,
 ): string {
   const workspace = runtimePolicy.workspaceFolders;
   if (workspace === undefined || workspace.folders.length === 0) return "";

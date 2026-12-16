@@ -19,7 +19,7 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
-import { workspaceFixture } from "../orchestration-v2/testkit/workspaceFixtures.ts";
+import { workspaceFixture } from "../../testkit/workspaceFixtures.ts";
 import * as WorkspaceRepositoryResolver from "./WorkspaceRepositoryResolver.ts";
 import * as WorkspaceRestore from "./WorkspaceRestore.ts";
 

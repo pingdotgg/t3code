@@ -1,5 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EventId, ProviderSessionId, ProviderDriverKind } from "@t3tools/contracts";
@@ -16,10 +16,7 @@ import * as TerminalManager from "../terminal/Manager.ts";
 import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
 import { emptyProjection } from "../orchestration-v2/ProjectionStore.ts";
 import { planWorkspaceBinding } from "../orchestration-v2/WorkspaceBinding.ts";
-import {
-  workspaceFixture,
-  workspaceThreadFixture,
-} from "../orchestration-v2/testkit/workspaceFixtures.ts";
+import { workspaceFixture, workspaceThreadFixture } from "../../testkit/workspaceFixtures.ts";
 import * as WorkspaceRepositoryResolver from "./WorkspaceRepositoryResolver.ts";
 import * as WorkspaceRecovery from "./WorkspaceRecovery.ts";
 import { RestoreJournal } from "./WorkspaceRestore.ts";
@@ -54,7 +51,7 @@ it.effect(
             status: "ready",
             cwd: workspace.resources[0]!.checkoutRoot,
             model: "test",
-            capabilities: CodexProviderCapabilitiesV2,
+            capabilities: CodexProviderCapabilities,
             createdAt: thread.createdAt,
             updatedAt: thread.updatedAt,
             lastError: null,
