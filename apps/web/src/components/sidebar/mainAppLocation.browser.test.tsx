@@ -1,4 +1,4 @@
-import type { AnyRouter } from "@tanstack/react-router";
+import { useRouter, type AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -6,6 +6,7 @@ import { render } from "../../../test/render";
 import {
   startMainAppLocationTracking,
   useCloseAppModal,
+  useLeaveImporterForward,
   useNavigateToMainApp,
 } from "./mainAppLocation";
 
@@ -14,10 +15,20 @@ const THREAD_PATH = "/environment-one/thread-one";
 function ReturnControls() {
   const closeAppModal = useCloseAppModal();
   const navigateToMainApp = useNavigateToMainApp();
+  const leaveImporterForward = useLeaveImporterForward();
+  const router = useRouter();
   return (
     <>
       <button type="button" onClick={() => void closeAppModal()}>
         Close modal
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          void leaveImporterForward(({ replace }) => router.navigate({ to: "/", replace }))
+        }
+      >
+        Leave importer
       </button>
       <button type="button" onClick={() => void navigateToMainApp()}>
         Back to app
@@ -153,5 +164,30 @@ describe("main app return location", () => {
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
     router.history.forward();
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
+  });
+
+  it("leaves no stop on Settings for history back after leaving the importer forward", async () => {
+    await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
+    const router = screen.router!;
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+
+    await settled(router, router.navigate({ href: "/settings/about" }));
+    await settled(router, router.navigate({ href: "/welcome#agents:environment-one" }));
+    await userEvent.click(screen.getByRole("button", { name: "Leave importer" }));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
+
+    router.history.back();
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
+  });
+
+  it("leaves a first-run importer forward by replacing it", async () => {
+    await using screen = await render(<ReturnControls />, { router: "/welcome" });
+    const router = screen.router!;
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+
+    const before = router.history.length;
+    await userEvent.click(screen.getByRole("button", { name: "Leave importer" }));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
+    expect(router.history.length).toBe(before);
   });
 });
