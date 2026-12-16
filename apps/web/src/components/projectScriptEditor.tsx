@@ -351,7 +351,7 @@ function ProjectScriptEditorForm({
       setKeybinding("");
       return;
     }
-    const next = keybindingFromKeyboardEvent(event, navigator.platform);
+    const next = keybindingFromKeyboardEvent(event, navigator.platform, { layoutCharacter: true });
     if (!next) return;
     setKeybinding(next);
   };
@@ -513,6 +513,7 @@ function ProjectScriptEditorForm({
                 </Popover>
                 <Input
                   id="script-name"
+                  dir="auto"
                   ref={nameInputRef}
                   placeholder={gt({ context: "example action name" })`Test`}
                   value={name}
