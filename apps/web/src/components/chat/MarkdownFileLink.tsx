@@ -14,7 +14,8 @@ import { useGT, useMessages } from "gt-react";
 import { FolderIcon } from "lucide-react";
 
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextMenuSource";
-import { readLocalApi } from "../../localApi";
+import { isElectron } from "../../env";
+import { ensureLocalApi, readLocalApi } from "../../localApi";
 import { cn } from "../../lib/utils";
 import { shouldOpenMarkdownFileLinkInEditor } from "../../markdown-links";
 import type { markdownFileCopyPaths } from "../../markdownFileHostPath";
@@ -56,6 +57,7 @@ interface MarkdownFileLinkProps {
   resolveDragPath: () => Promise<string>;
   resolveCopyPaths: () => Promise<ReturnType<typeof markdownFileCopyPaths>>;
   openInEditorMenuLabel: string;
+  resolveRemoteHtmlUrl?: (() => Promise<string>) | undefined;
   onOpenInBrowser?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
   onOpenMedia?: (() => void) | undefined;
   onReveal?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
@@ -86,6 +88,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   resolveOpenInDiff,
   openInEditorMenuLabel,
   onOpenInBrowser,
+  resolveRemoteHtmlUrl,
   onOpenMedia,
   onReveal,
   revealLabel,
@@ -148,12 +151,17 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     handleOpenInEditor();
   };
 
-  const handleOpenInBrowser = () => {
-    if (!onOpenInBrowser) {
-      return;
-    }
+  const resolveSystemUrl = isElectron ? resolveRemoteHtmlUrl : undefined;
+  const handleOpenInBrowser = (target: "integrated" | "system" = "integrated") => {
     void (async () => {
       try {
+        if (target === "system") {
+          if (!resolveSystemUrl) return;
+          // The asset URL already uses the client's route, including any SSH tunnel.
+          await ensureLocalApi().shell.openExternal(await resolveSystemUrl());
+          return;
+        }
+        if (!onOpenInBrowser) return;
         const result = await onOpenInBrowser();
         if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
           return;
@@ -224,10 +232,20 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     })();
   };
 
-  const handleCopy = (resolveValue: () => Promise<string>, title: string) => {
+  const handleCopy = (
+    resolveValue: () => Promise<string>,
+    title: "Relative path" | "Full path" | "URL",
+  ) => {
     const failureTitle =
-      title === "Relative path" ? gt`Failed to copy relative path` : gt`Failed to copy full path`;
-    const value = resolveValue().then((text) => formatFilePathForClipboard(text, targetPath));
+      title === "URL"
+        ? gt`Failed to copy URL to the clipboard.`
+        : title === "Relative path"
+          ? gt`Failed to copy relative path`
+          : gt`Failed to copy full path`;
+    const value =
+      title === "URL"
+        ? resolveValue()
+        : resolveValue().then((text) => formatFilePathForClipboard(text, targetPath));
     // Start the write before workspace lookup finishes so Safari retains the user gesture.
     const write = !focusedClipboard()?.writeText
       ? // Plain http has no async clipboard; the helper falls back to a copy command.
@@ -241,7 +259,11 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         : value.then((text) => focusedClipboard().writeText(text));
     void Promise.all([write, value]).catch((error) => {
       reportMarkdownActionFailure(
-        { operation: "copy-file-path", target: targetPath, copyTarget: title },
+        {
+          operation: title === "URL" ? "copy-link" : "copy-file-path",
+          target: targetPath,
+          copyTarget: title,
+        },
         error,
       );
       toastManager.add(
@@ -275,6 +297,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
           ...(onOpenInBrowser
             ? ([{ id: "open-in-browser", label: gt`Open in integrated browser` }] as const)
             : []),
+          ...(resolveSystemUrl
+            ? ([{ id: "open-external", label: gt`Open in system browser` }] as const)
+            : []),
+          ...(resolveRemoteHtmlUrl ? ([{ id: "copy-url", label: gt`Copy URL` }] as const) : []),
           ...(onReveal && revealLabel ? ([{ id: "reveal", label: revealLabel }] as const) : []),
           ...(onDownload && !isDirectory
             ? ([
@@ -301,6 +327,14 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       }
       if (clicked === "open-in-browser") {
         handleOpenInBrowser();
+        return;
+      }
+      if (clicked === "open-external") {
+        handleOpenInBrowser("system");
+        return;
+      }
+      if (clicked === "copy-url" && resolveRemoteHtmlUrl) {
+        handleCopy(resolveRemoteHtmlUrl, "URL");
         return;
       }
       if (clicked === "reveal") {
@@ -359,10 +393,12 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   const handlePrimaryClick = (event: ReactMouseEvent<HTMLElement>) => {
     event.preventDefault();
     event.stopPropagation();
-    if (onOpen && shouldOpenMarkdownFileLinkInEditor(event)) {
-      handleOpenInEditor();
+    if ((onOpen || resolveSystemUrl) && shouldOpenMarkdownFileLinkInEditor(event)) {
+      if (onOpen) handleOpenInEditor();
+      else handleOpenInBrowser("system");
       return;
     }
+    if (!hasPrimaryAction) return handleContextMenu(event);
     if (useBrowserPrimaryAction) {
       handleOpenInBrowser();
       return;
@@ -417,7 +453,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       className={cn(MARKDOWN_FILE_LINK_CLASS_NAME, "select-text")}
       data-markdown-copy={copyMarkdown}
       data-spoken-file={spoken ? "" : undefined}
-      onClick={handleContextMenu}
+      onClick={handlePrimaryClick}
       onContextMenu={handleContextMenu}
       onKeyDown={openContextMenuFromKeyboard}
     >
@@ -443,7 +479,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         className="select-text"
         aria-haspopup={hasPrimaryAction ? undefined : "menu"}
         data-markdown-copy={copyMarkdown}
-        onClick={hasPrimaryAction ? handlePrimaryClick : handleContextMenu}
+        onClick={handlePrimaryClick}
         onAuxClick={preventMiddleClick}
         onContextMenu={handleContextMenu}
         onKeyDown={openContextMenuFromKeyboard}
@@ -485,6 +521,7 @@ function areMarkdownFileLinkPropsEqual(
     previous.resolveOpenInDiff === next.resolveOpenInDiff &&
     previous.openInEditorMenuLabel === next.openInEditorMenuLabel &&
     previous.onOpenInBrowser === next.onOpenInBrowser &&
+    previous.resolveRemoteHtmlUrl === next.resolveRemoteHtmlUrl &&
     previous.onOpenMedia === next.onOpenMedia &&
     previous.onReveal === next.onReveal &&
     previous.resolveCopyPaths === next.resolveCopyPaths &&

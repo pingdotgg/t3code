@@ -208,6 +208,7 @@ import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { isPreviewAvailableFor } from "../browser/previewRuntime";
 import { isPreviewSupportedInRuntime } from "../previewStateStore";
 import {
+  createFilePreviewUrl,
   isBrowserPreviewFile,
   openFileInPreview,
   openUrlInPreview,
@@ -700,6 +701,7 @@ function useChatMarkdownState(
   const environmentId = threadRef?.environmentId ?? explicitEnvironmentId ?? null;
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
+  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
   const remoteOpen = useRemoteOpenResolution(environmentId);
   const downloadFile = useFileDownload(environmentId);
@@ -1209,6 +1211,24 @@ function useChatMarkdownState(
                   cwd,
                   resolveHostPath().then(({ absolutePath }) => absolutePath),
                 )
+            : undefined
+        }
+        resolveRemoteHtmlUrl={
+          threadRef && !isClientHost && canReadFiles && /\.html?$/i.test(fileLinkMeta.filePath)
+            ? async () => {
+                const { absolutePath } = await resolveHostPath();
+                const connection = readPreparedConnection(threadRef.environmentId);
+                if (!connection) throw new Error(gt`Environment is not connected.`);
+                const result = await createFilePreviewUrl({
+                  threadRef,
+                  filePath: absolutePath,
+                  workspaceRoot: cwd,
+                  httpBaseUrl: connection.httpBaseUrl,
+                  createAssetUrl,
+                });
+                if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+                return result.value;
+              }
             : undefined
         }
         onOpenInBrowser={
