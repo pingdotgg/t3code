@@ -34,6 +34,12 @@ import { environmentSession, readPreparedConnection } from "../../state/session"
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import {
+  beginCopyImageToastRun,
+  COPY_IMAGE_TOAST_ID,
+  runDelayedProgressToast,
+  SUCCESS_TIMEOUT_MS,
+} from "./copyImageToast";
 import { downloadMedia, readMediaBlob, readMediaPng } from "./mediaContent";
 import { focusedClipboard } from "../../threadPopoutStore";
 
@@ -160,6 +166,7 @@ export function MediaActions({
     setTooltipOpen(false);
     let failureTitle = m(msg("Could not open media menu"));
     let progressToast: ReturnType<typeof toastManager.add> | undefined;
+    let copyImageToast = false;
     const result = await settlePromise(async () => {
       const isImage = source.kind === "image";
       const unavailable = !canReadMedia || (source.src === null && source.asset === undefined);
@@ -240,18 +247,45 @@ export function MediaActions({
       } else if (action === "open-file") {
         assertCanReadMedia();
         source.onOpenFile?.();
-      } else if (action === "save" || action === "copy-image") {
+      } else if (action === "save") {
         progressToast = toastManager.add({
           type: "loading",
-          title:
-            action === "save"
-              ? isImage
-                ? m(msg("Preparing image download…"))
-                : m(msg("Preparing video download…"))
-              : m(msg("Copying image…")),
+          title: isImage
+            ? m(msg("Preparing image download…"))
+            : m(msg("Preparing video download…")),
         });
-        await (action === "save" ? save() : copyImage());
+        await save();
         toastManager.close(progressToast);
+      } else if (action === "copy-image") {
+        copyImageToast = true;
+        const run = beginCopyImageToastRun();
+        try {
+          await runDelayedProgressToast(copyImage, {
+            isCurrent: run.isCurrent,
+            onLoading: () => {
+              toastManager.add({
+                id: COPY_IMAGE_TOAST_ID,
+                type: "loading",
+                title: m(msg("Copying image…")),
+                description: undefined,
+                data: undefined,
+              });
+            },
+            onSuccess: () => {
+              toastManager.add({
+                id: COPY_IMAGE_TOAST_ID,
+                type: "success",
+                title: m(msg("Image copied")),
+                timeout: SUCCESS_TIMEOUT_MS,
+                description: undefined,
+                data: undefined,
+              });
+            },
+          });
+        } catch (error) {
+          if (!run.isCurrent()) return;
+          throw error;
+        }
       }
     });
     if (AsyncResult.isFailure(result)) {
@@ -261,7 +295,9 @@ export function MediaActions({
         title: failureTitle,
         description: thrownErrorMessage(error, m) ?? m(msg("The media action failed.")),
       });
-      if (progressToast) toastManager.update(progressToast, toast);
+      if (copyImageToast) {
+        toastManager.add({ ...toast, id: COPY_IMAGE_TOAST_ID, timeout: undefined });
+      } else if (progressToast) toastManager.update(progressToast, toast);
       else toastManager.add(toast);
     }
     menuOpen.current = false;

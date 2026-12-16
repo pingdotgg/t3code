@@ -13,6 +13,14 @@ const state = vi.hoisted(() => ({
   clipboard: vi.fn(),
   copyText: vi.fn(),
   menuFinished: null as (() => void) | null,
+  addedToasts: [] as Array<{
+    id?: string;
+    type?: string;
+    title?: unknown;
+    timeout?: number;
+  }>,
+  updatedToasts: [] as Array<{ id: string; toast: unknown }>,
+  closedToasts: [] as string[],
 }));
 
 vi.mock("gt-react", async (importOriginal) => {
@@ -58,11 +66,18 @@ vi.mock("../ui/tooltip", () => ({
 vi.mock("../ui/toast", () => ({
   stackedThreadToast: <A,>(toast: A) => toast,
   toastManager: {
-    add: (toast: { type: string }) => {
+    add: (toast: { id?: string; type: string }) => {
+      state.addedToasts.push(toast);
       if (toast.type !== "loading") state.menuFinished?.();
-      return "toast";
+      return toast.id ?? "toast";
     },
-    update: () => state.menuFinished?.(),
+    update: (id: string, toast: unknown) => {
+      state.updatedToasts.push({ id, toast });
+      state.menuFinished?.();
+    },
+    close: (id: string) => {
+      state.closedToasts.push(id);
+    },
   },
 }));
 
@@ -119,6 +134,9 @@ beforeEach(() => {
   state.openFile.mockReset();
   state.copyText.mockReset().mockResolvedValue(true);
   state.menuFinished = null;
+  state.addedToasts.length = 0;
+  state.updatedToasts.length = 0;
+  state.closedToasts.length = 0;
   class TestClipboardItem {
     constructor(readonly items: Record<string, Promise<Blob>>) {}
   }
@@ -160,6 +178,186 @@ it("copies through the desktop main process, which works while the window is unf
   expect(state.png).toHaveBeenCalledWith("https://host.test/image.png");
   expect(writeClipboardPng).toHaveBeenCalledWith(new TextEncoder().encode("png"));
   expect(state.clipboard).not.toHaveBeenCalled();
+});
+
+function nextMenuFinish() {
+  let finish!: () => void;
+  const done = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  state.menuFinished = finish;
+  return done;
+}
+
+it("confirms image copy success without flashing a loading toast", async () => {
+  vi.useFakeTimers();
+  try {
+    state.showMenu.mockResolvedValue("copy-image");
+    const done = nextMenuFinish();
+    openMenu({
+      kind: "image",
+      name: "image.png",
+      src: "https://host.test/image.png",
+    });
+    await done;
+    await Promise.resolve();
+
+    expect(state.clipboard).toHaveBeenCalledTimes(1);
+    expect(state.addedToasts).toEqual([
+      expect.objectContaining({
+        id: "copy-image-feedback",
+        type: "success",
+        title: "Image copied",
+        timeout: 3000,
+      }),
+    ]);
+
+    await vi.advanceTimersByTimeAsync(500);
+    expect(state.addedToasts.some((toast) => toast.type === "loading")).toBe(false);
+    expect(state.addedToasts.filter((toast) => toast.type === "success")).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("shows the copy error and cancels the delayed loading toast", async () => {
+  vi.useFakeTimers();
+  try {
+    state.showMenu.mockResolvedValue("copy-image");
+    state.clipboard.mockRejectedValue(new Error("clipboard denied"));
+    const done = nextMenuFinish();
+    openMenu({
+      kind: "image",
+      name: "image.png",
+      src: "https://host.test/image.png",
+    });
+    await done;
+    await Promise.resolve();
+
+    expect(state.addedToasts).toEqual([
+      expect.objectContaining({ type: "error", title: "Could not copy image" }),
+    ]);
+    expect(state.updatedToasts).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(500);
+    expect(state.addedToasts.some((toast) => toast.type === "loading")).toBe(false);
+    expect(state.addedToasts.filter((toast) => toast.type === "error")).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("an older copy cannot overwrite a newer copy's feedback", async () => {
+  vi.useFakeTimers();
+  try {
+    state.showMenu.mockResolvedValue("copy-image");
+    let resolveSlowCopy!: () => void;
+    state.clipboard
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveSlowCopy = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(undefined);
+
+    openMenu({
+      kind: "image",
+      name: "image.png",
+      src: "https://host.test/image.png",
+    });
+    await vi.advanceTimersByTimeAsync(0);
+
+    const done = nextMenuFinish();
+    openMenu({
+      kind: "image",
+      name: "image.png",
+      src: "https://host.test/image.png",
+    });
+    await done;
+
+    expect(state.addedToasts).toEqual([
+      expect.objectContaining({
+        id: "copy-image-feedback",
+        type: "success",
+        title: "Image copied",
+      }),
+    ]);
+
+    await vi.advanceTimersByTimeAsync(500);
+    resolveSlowCopy();
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(state.addedToasts).toHaveLength(1);
+    expect(state.updatedToasts).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("clears error details when a copy is retried after a slow failure", async () => {
+  vi.useFakeTimers();
+  try {
+    state.showMenu.mockResolvedValue("copy-image");
+    let rejectSlowCopy!: (error: Error) => void;
+    state.clipboard
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectSlowCopy = reject;
+          }),
+      )
+      .mockResolvedValueOnce(undefined);
+
+    openMenu({
+      kind: "image",
+      name: "image.png",
+      src: "https://host.test/image.png",
+    });
+    await vi.advanceTimersByTimeAsync(150);
+    expect(state.addedToasts).toEqual([
+      expect.objectContaining({
+        id: "copy-image-feedback",
+        type: "loading",
+        title: "Copying image…",
+      }),
+    ]);
+
+    const failed = nextMenuFinish();
+    rejectSlowCopy(new Error("clipboard denied"));
+    await failed;
+
+    expect(state.addedToasts.at(-1)).toEqual(
+      expect.objectContaining({
+        id: "copy-image-feedback",
+        type: "error",
+        title: "Could not copy image",
+        description: "clipboard denied",
+      }),
+    );
+
+    const succeeded = nextMenuFinish();
+    openMenu({
+      kind: "image",
+      name: "image.png",
+      src: "https://host.test/image.png",
+    });
+    await succeeded;
+
+    const successToast = state.addedToasts.at(-1);
+    expect(successToast).toEqual(
+      expect.objectContaining({
+        id: "copy-image-feedback",
+        type: "success",
+        title: "Image copied",
+        timeout: 3000,
+      }),
+    );
+    expect(successToast).toHaveProperty("description", undefined);
+    expect(successToast).toHaveProperty("data", undefined);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it.each(["workspace-file"] as const)(
