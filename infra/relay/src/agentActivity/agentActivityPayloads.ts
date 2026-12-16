@@ -19,6 +19,8 @@ export const MAX_AGENT_ACTIVITY_ROW_TTL_MS = Math.max(
   RUNNING_AGENT_ACTIVITY_ROW_TTL_MS,
   WAITING_AGENT_ACTIVITY_ROW_TTL_MS,
 );
+// Unread results stay until read, but a missed tombstone must not pin them forever.
+export const RETAINED_AGENT_ACTIVITY_ROW_TTL_MS = WAITING_AGENT_ACTIVITY_ROW_TTL_MS;
 
 export function agentActivityExpiresAt(
   state: Pick<RelayAgentActivityState, "phase" | "updatedAt">,
