@@ -1,8 +1,9 @@
 import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
 
+import { buildBugReportUrl } from "./bugReportUrl.ts";
+
 const FALLBACK_TRIAGE_COMMAND = "npx t3 triage";
 const DOWNLOAD_URL = "https://github.com/holisticbiscuit/biscuit-code/releases/latest";
-const ISSUE_URL = "https://github.com/holisticbiscuit/biscuit-code/issues/new";
 const LAST_FAILURE_KEY = "t3code:boot-failed-at";
 const REPEAT_FAILURE_MS = 5 * 60_000;
 const MAX_CAUSES = 3;
@@ -130,7 +131,7 @@ function clientPlatform(bridge: DesktopBridge | undefined) {
   }
 }
 
-function readEnvironment(bridge: DesktopBridge | undefined): BootErrorEnvironment {
+export function readEnvironment(bridge: DesktopBridge | undefined): BootErrorEnvironment {
   const version = import.meta.env.APP_VERSION;
   return {
     version,
@@ -350,12 +351,13 @@ export function showBootError(error: unknown) {
     ),
   );
 
-  const issue = new URL(ISSUE_URL);
-  issue.searchParams.set("template", "bug_report.yml");
-  issue.searchParams.set("title", "T3 Code failed to start");
-  issue.searchParams.set("area", "apps/web");
-  issue.searchParams.set("version", `${environment.version} (${environment.channel})`);
-  issue.searchParams.set("environment", `${environment.surface}, ${environment.platform}`);
+  const issue = buildBugReportUrl({
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- boot failure page renders before the i18n runtime loads
+    title: "T3 Code failed to start",
+    area: "apps/web",
+    version: `${environment.version} (${environment.channel})`,
+    environment: `${environment.surface}, ${environment.platform}`,
+  }).url;
   const link = (href: string, textContent: string) =>
     element("a", { href, textContent, target: "_blank", rel: "noreferrer" });
   const nightly = environment.channel === "nightly";
@@ -386,7 +388,7 @@ export function showBootError(error: unknown) {
       }),
       element("div", { id: "boot-error-report" }, [
         copyDetails,
-        link(issue.href, "File a bug report on GitHub"),
+        link(issue, "File a bug report on GitHub"),
       ]),
     ]),
   ]);

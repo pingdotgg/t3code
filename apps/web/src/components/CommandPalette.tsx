@@ -132,6 +132,7 @@ import { readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
+import { openBugReport } from "../bugReportStore";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import { threadEnvironment } from "../state/threads";
@@ -1627,6 +1628,16 @@ function OpenCommandPaletteDialog(props: {
       run: () => startScratchThread(scratchTargetEnvironmentId),
     });
   }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:report-bug",
+    searchTerms: ["bug", "report", "issue", "github", "feedback", "broken"],
+    title: gt`Report a bug on GitHub`,
+    description: gt`Preview scrubbed diagnostics, then open a prefilled issue`,
+    icon: <BugIcon className={ITEM_ICON_CLASS} />,
+    run: async () => openBugReport(primaryEnvironmentId),
+  });
 
   if (triageEnvironmentId !== null && canTriage) {
     actionItems.push({

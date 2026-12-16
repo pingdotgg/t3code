@@ -10,6 +10,7 @@ import { RefreshIcon } from "~/components/ui/refresh-icon";
 import {
   AlertTriangleIcon,
   CopyIcon,
+  BugIcon,
   FolderOpenIcon,
   InfoIcon,
   ChevronDownIcon,
@@ -36,6 +37,7 @@ import { cn } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
 import { useOpenInPreferredEditor } from "../../editorPreferences";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
+import { openBugReport } from "../../bugReportStore";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
@@ -1121,6 +1123,23 @@ function DiagnosticsSettingsBody() {
               label={
                 <>
                   <T>Open logs folder</T>
+                </>
+              }
+            />
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  onClick={() => openBugReport(environmentId)}
+                  aria-label={gt`Report a bug`}
+                >
+                  <BugIcon />
+                </Button>
+              }
+              label={
+                <>
+                  <T>Report a bug</T>
                 </>
               }
             />

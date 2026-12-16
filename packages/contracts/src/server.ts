@@ -911,6 +911,10 @@ export const ServerTraceDiagnosticsResult = Schema.Struct({
 });
 export type ServerTraceDiagnosticsResult = typeof ServerTraceDiagnosticsResult.Type;
 
+/** The newest server log lines, already scrubbed of secrets and paths, for a bug report. */
+export const ServerBugReportLogResult = Schema.Struct({ lines: Schema.Array(Schema.String) });
+export type ServerBugReportLogResult = typeof ServerBugReportLogResult.Type;
+
 export const ServerProcessSignal = Schema.Literals(["SIGINT", "SIGKILL"]);
 export type ServerProcessSignal = typeof ServerProcessSignal.Type;
 

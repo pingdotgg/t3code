@@ -15,6 +15,7 @@ import { useStableCallback } from "./hooks/useStableCallback";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 
 import { ElectronBrowserHost } from "./browser/ElectronBrowserHost";
+import { BugReportDialog } from "./components/BugReportDialog";
 import { QuitHoldOverlay } from "./components/QuitHoldOverlay";
 import { I18nProvider } from "./i18n/I18nProvider";
 import { AppAtomRegistryProvider } from "./rpc/atomRegistry";
@@ -60,6 +61,7 @@ export function AppRoot({ router }: { readonly router: AppRouter }) {
         <AppNotifications router={router} />
         <RouterProvider router={router} />
         <ElectronBrowserHost />
+        <BugReportDialog />
         <QuitHoldOverlay />
       </AppAtomRegistryProvider>
     </I18nProvider>
