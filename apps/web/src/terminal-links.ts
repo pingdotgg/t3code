@@ -460,19 +460,16 @@ function* spacedFolderCandidates(line: string, separatedLine: string, folder: st
   }
 }
 
-// Pytest IDs can contain unmatched brackets. The result or failure separator marks
-// the end of the node ID. Keep offsets intact for links in the diagnostic that follows.
+// Pytest result IDs can contain spaces and unmatched brackets. For a command
+// without a result separator, keep each argument's mask within that argument.
 function maskPytestParameters(line: string): string {
   if (!line.includes(".py::")) return line;
-  return line.replace(
-    /\.py::[\p{L}\p{M}\p{N}_:]+\[.*?(?:\](?=\s+(?:-|PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS|RERUN)(?:\s|$))|$)/gu,
-    (field) => {
-      const start = field.indexOf("[");
-      const end = field.lastIndexOf("]") + 1;
-      if (end <= start) return field;
-      return field.slice(0, start) + " ".repeat(end - start) + field.slice(end);
-    },
-  );
+  const result =
+    /^(\s*(?:(?:FAILED|ERROR)\s+)?\S+?\.py::[\p{L}\p{M}\p{N}_:]+)(\[.*?\])(?=\s+(?:-|PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS|RERUN)(?:\s|$))/u;
+  const standalone = /^(\S+?\.py::[\p{L}\p{M}\p{N}_:]+)(\[(?:[^[\]]|\[[^\]]*\])*\])$/u;
+  const argument = /(\.py::[\p{L}\p{M}\p{N}_:]+)(\[\S*\])/gu;
+  const mask = (_: string, node: string, params: string) => node + " ".repeat(params.length);
+  return line.replace(result, mask).replace(standalone, mask).replace(argument, mask);
 }
 
 // `continues` says the line goes on past the text given, as a wrapped row cut off by the viewport
