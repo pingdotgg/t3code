@@ -279,4 +279,22 @@ async function start() {
   poll();
   setInterval(poll, 2000);
 }
-void start();
+// Unpacked upgrades can serve new files while Chrome still uses the old popup manifest.
+if (chrome.runtime.getManifest().action?.default_popup) {
+  document.body.style.width = "320px";
+  const reload = element("button", "Reload extension");
+  reload.className = "primary";
+  reload.onclick = () => chrome.runtime.reload();
+  document.body.replaceChildren(
+    element("h1", "Switch to the side panel"),
+    element(
+      "p",
+      "Keep Developer mode on and reload T3 Share Tab once to finish updating. This closes the popup and disconnects any shared tabs.",
+    ),
+    reload,
+    element("p", "Then open a webpage and press Alt+Shift+Y again."),
+  );
+  reload.focus();
+} else {
+  void start();
+}
