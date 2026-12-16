@@ -1216,6 +1216,112 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     return { threadId, key, watch, snapshotSyncedAt };
   });
 
+  it.effect.each(["handoff", "renew", "monitor"] as const)(
+    "re-linking inherited PR watches in a later task: %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const { threadId, key } = yield* createWatchedThread(`relink-${mode}`);
+        const shell = orchestrator.getThreadShell(threadId);
+        const own = (number: number, stage: string) =>
+          orchestrator.dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`${threadId}-${stage}-${number}`),
+            threadId,
+            ...key,
+            number,
+            watching: true,
+            until: "merged",
+            link: { url: `https://github.com/pingdotgg/t3code/pull/${number}`, source: "agent" },
+          });
+        yield* own(7, "old");
+        yield* own(8, "old");
+        const original = (yield* shell)!.pullRequests!;
+        yield* TestClock.adjust("3 days");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          ...(mode === "monitor"
+            ? {
+                createdBy: "agent" as const,
+                creationSource: "server" as const,
+                notification: {
+                  source: { kind: "monitor" as const },
+                  outcome: "updated" as const,
+                  summary: "Review",
+                },
+              }
+            : { createdBy: "user" as const, creationSource: "web" as const }),
+          commandId: CommandId.make(`${threadId}-task`),
+          threadId,
+          messageId: MessageId.make(`${threadId}-message`),
+          text: "Resolve conflicts",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const run = (yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs.at(-1)!;
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.checks-reopen",
+          commandId: CommandId.make(`${threadId}-push`),
+          threadId,
+        });
+        if (mode === "renew") yield* own(8, "renew");
+        for (const { number } of original) {
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`${threadId}-link-${number}`),
+            threadId,
+            ...key,
+            number,
+            watching: true,
+            until: "checks",
+            relinkRunId: run.id,
+          });
+        }
+        const now = yield* DateTime.now;
+        yield* eventSink.commitCommand({
+          commandId: CommandId.make(`${threadId}-end`),
+          threadId,
+          commandType: "provider-runtime.reconcile",
+          acceptedAt: now,
+          events: [
+            {
+              id: EventId.make(`${threadId}-end`),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", completedAt: now },
+            },
+          ],
+          effects: [],
+        });
+        const held = Effect.map(
+          shell,
+          (s) => s?.pendingBackgroundTasks?.filter((task) => task.awaited).length,
+        );
+        assert.equal(yield* held, 2);
+        for (const { number, watch } of original) {
+          // An in-flight host read carries the old merge preference.
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request-watch.sync",
+            commandId: CommandId.make(`${threadId}-green-${number}`),
+            threadId,
+            ...key,
+            number,
+            startedAt: watch!.startedAt,
+            watch: { ...watch!, headSha: "new", passed: true, checksPending: false },
+          });
+        }
+        const expected = mode === "handoff" ? 0 : mode === "renew" ? 1 : 2;
+        assert.equal(yield* held, expected);
+        assert.equal((yield* shell)?.pendingBackgroundTasks?.length, 2);
+        assert.isTrue((yield* (yield* ProjectionReplay.ProjectionReplay).rebuild).valid);
+        assert.equal(yield* held, expected);
+      }),
+  );
+
   it.effect("holds a wake queued before a push until the watch reads the new head", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

@@ -943,6 +943,28 @@ const make = Effect.gen(function* () {
     return result;
   });
 
+  const relinkWatched = Effect.fnUntraced(function* (
+    thread: OrchestrationV2ThreadShell,
+    link: ThreadPullRequestLink,
+  ) {
+    if (link.watch?.until !== "merged" || thread.activeRunId === null) return;
+    const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
+    if (scope.thread?.threadId !== thread.id) return;
+    yield* engine
+      .dispatch({
+        type: "thread.pull-request.watch",
+        commandId: yield* commandId("mcp-pr-relink", thread.id),
+        threadId: thread.id,
+        host: link.host,
+        repository: link.repository,
+        number: link.number,
+        watching: true,
+        until: "checks",
+        relinkRunId: thread.activeRunId,
+      })
+      .pipe(Effect.catchCause(dispatchFailure(PullRequestLinkFailedError)));
+  });
+
   const linkToThread = Effect.fn("PullRequestsToolkit.linkToThread")(function* (
     thread: OrchestrationV2ThreadShell,
     target: ResolvedTarget,
@@ -981,8 +1003,10 @@ const make = Effect.gen(function* () {
         const existing = threadPullRequestsOf(thread).find((link) =>
           threadPullRequestKeysEqual(link, target),
         );
-        if (existing && existing.source !== "stack-dismissed")
+        if (existing && existing.source !== "stack-dismissed") {
+          yield* relinkWatched(thread, existing);
           return { ...target, alreadyLinked: true, ...next };
+        }
         const alreadyLinked = yield* engine
           .dispatch({
             type: "thread.pull-request.link",
@@ -1020,6 +1044,11 @@ const make = Effect.gen(function* () {
           );
         const fresh = targets.filter((target) => !isLinked(target));
         const alreadyLinked = targets.filter(isLinked);
+        for (const link of visibleThreadPullRequests(links)) {
+          if (alreadyLinked.some((target) => threadPullRequestKeysEqual(link, target))) {
+            yield* relinkWatched(thread, link);
+          }
+        }
         yield* Effect.forEach(fresh, (target) =>
           Effect.gen(function* () {
             yield* engine.dispatch({

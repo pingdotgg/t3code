@@ -1027,7 +1027,7 @@ function syncedPullRequestWatch(
 ): ThreadPullRequestWatch | undefined {
   if (command.watch === null) return undefined;
   // Only the agent sets `until`, so a read in flight keeps what the watch has now.
-  const watch = withUntil(command.watch, existing?.until ?? "checks");
+  const watch = withUntil(command.watch, existing?.until ?? "checks", existing?.mergeWaitRunId);
   // A push cleared the answer while this read was in flight, so its answer is the old head's.
   if (command.checksPendingBefore === undefined || existing?.checksPending !== undefined) {
     return watch;
@@ -1038,10 +1038,12 @@ function syncedPullRequestWatch(
 function withUntil(
   watch: ThreadPullRequestWatch,
   until: PullRequestWatchUntil | undefined,
+  mergeWaitRunId?: RunId,
 ): ThreadPullRequestWatch {
-  if (until === undefined || until === (watch.until ?? "checks")) return watch;
-  if (until === "merged") return { ...watch, until };
-  const { until: _checks, ...rest } = watch;
+  if (until === undefined) return watch;
+  if (until === "merged") return { ...watch, until, mergeWaitRunId };
+  if (watch.until === undefined) return watch;
+  const { until: _checks, mergeWaitRunId: _owner, ...rest } = watch;
   return rest;
 }
 
@@ -5036,6 +5038,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is a subagent; its parent thread watches pull requests.`,
       });
     }
+    // A re-link after a push in a new user task should wait for its checks. A monitor
+    // fixing feedback is still working on the original task, including its merge.
+    let mergeWaitRunId: RunId | undefined;
+    if (command.type === "thread.pull-request.watch" && command.relinkRunId !== undefined) {
+      const id = command.relinkRunId;
+      const watch = threadPullRequestsOf(thread).find(
+        (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, command),
+      )?.watch;
+      if (
+        !command.watching ||
+        command.until !== "checks" ||
+        watch?.until !== "merged" ||
+        watch.mergeWaitRunId === id
+      )
+        return;
+      const { runs, messages } = yield* projectionStore
+        .getThreadRecords(thread.id, ["runs", "messages"], {
+          runIds: [id],
+          messageRunIds: [id],
+          messageRoles: ["user"],
+        })
+        .pipe(mapDispatchError(command));
+      const run = runs[0];
+      const message = messages.find((item) => item.id === run?.userMessageId);
+      if (
+        !run ||
+        !isLiveRun(run) ||
+        message?.createdBy !== "user" ||
+        (message.creationSource !== "web" && message.creationSource !== "mobile") ||
+        message.notification !== undefined ||
+        message.scheduledTaskId !== undefined ||
+        isNativeMaintenanceCommand(message) ||
+        DateTime.toEpochMillis(run.requestedAt) <= Date.parse(watch.startedAt)
+      )
+        return;
+    }
     // Agent watches use the latest executed run to catch calls racing Stop; users can still watch.
     if (
       command.type === "thread.pull-request.watch" &&
@@ -5046,6 +5084,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .getThreadRecords(command.threadId, ["runs"])
         .pipe(mapDispatchError(command));
       const latest = latestExecutedRun(runs);
+      if (command.until === "merged") mergeWaitRunId = latest?.id;
       if (latest !== null && (yield* stopReachedRun(command, command.threadId, latest.id))) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -6215,6 +6254,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       wakes: 0,
                     },
                     command.until,
+                    mergeWaitRunId,
                   );
           if (watch === existing.watch && links === linked) return thread;
           const final =
@@ -18823,6 +18863,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.visit" ||
           // A read can answer a watch again before a push's reopen lands; nothing is left to clear.
           command.type === "thread.pull-request-watch.checks-reopen" ||
+          // A re-link racing a stop or a renewed merge wait has nothing to release.
+          (command.type === "thread.pull-request.watch" && command.relinkRunId !== undefined) ||
           command.type === "thread.interrupt.unresponsive" ||
           command.type === "thread.stop" ||
           (command.type === "run.interrupt" && command.allowAlreadySettled === true) ||

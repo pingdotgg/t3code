@@ -154,6 +154,7 @@ function makeLink(
 }
 
 interface HarnessOptions {
+  readonly activeRunId?: RunId;
   readonly thread?: PullRequestTestThread;
   readonly project?: OrchestrationProjectShell;
   readonly reject?: (command: OrchestrationCommand) => string | null;
@@ -242,7 +243,11 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       Orchestrator.OrchestratorV2.of({
         ...realOrchestrator,
         getThreadShell: (id) =>
-          Effect.succeed(id === thread.id ? v2PullRequestThread(thread) : null),
+          Effect.succeed(
+            id === thread.id
+              ? { ...v2PullRequestThread(thread), activeRunId: options.activeRunId ?? null }
+              : null,
+          ),
         dispatch,
       }),
     ),
@@ -528,6 +533,40 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         });
         expect(onGitHub.url).toBe("https://github.com/acme/web/pull/9");
       }),
+    );
+
+    it.effect(
+      "rechecks only the current thread's inherited merge waits on single and batch links",
+      () =>
+        Effect.gen(function* () {
+          const activeRunId = RunId.make("active");
+          const watch = {
+            startedAt: "2026-08-10T00:00:00.000Z",
+            headSha: "old",
+            failedChecks: [],
+            passed: true,
+            passedChecks: [],
+            remarksThrough: "2026-08-10T00:00:00.000Z",
+            remarkIds: [],
+            conflicting: false,
+            wakes: 0,
+          };
+          const a = makeLink(1, { watch: { ...watch, until: "merged" } });
+          const b = makeLink(2, { watch: { ...watch, until: "merged" } });
+          const c = makeLink(3, { watch });
+          const harness = yield* makeHarness({ thread: makeThread([a, b, c]), activeRunId });
+          yield* harness.call("link_pull_request", { url: a.url });
+          yield* harness.call("link_pull_requests", { urls: [b.url, c.url] });
+          expect(yield* Ref.get(harness.commands)).toMatchObject(
+            [1, 2].map((number) => ({
+              type: "thread.pull-request.watch",
+              number,
+              watching: true,
+              until: "checks",
+              relinkRunId: activeRunId,
+            })),
+          );
+        }),
     );
 
     it.effect("treats a duplicate link as alreadyLinked rather than an error", () =>

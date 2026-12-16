@@ -310,7 +310,10 @@ export function evaluatePullRequestWatch(
         }),
       checksAwaitedSince,
       checksPending,
-      ...(watch.until !== undefined && { until: watch.until }),
+      ...(watch.until !== undefined && {
+        until: watch.until,
+        mergeWaitRunId: watch.mergeWaitRunId,
+      }),
     },
     exhausted: commentsOnly && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
   };
@@ -543,12 +546,11 @@ export function pullRequestWatchMessage(input: {
   readonly report: PullRequestWatchReport;
 }): { readonly text: string; readonly notification: OrchestrationV2Notification } {
   const { changes, exhausted, next } = input.report;
-  const checksPassed = changes.every((change) => change.kind === "checks-passed");
-  const waitingForChecks = next.checksPending === true && checksPassed;
-  const waitingForMerge =
-    next.until === "merged" &&
-    next.checksPending === false &&
-    changes.some((change) => change.kind === "checks-passed");
+  const checksPassed =
+    changes.length > 0 && changes.every((change) => change.kind === "checks-passed");
+  const waitingForChecks =
+    next.checksPending === true && changes.some((change) => change.kind === "checks-passed");
+  const waitingForMerge = !exhausted && next.until === "merged" && next.checksPending === false;
   const context = {
     baseBranch: input.baseBranch,
     commit: input.headSha === null ? "" : ` on ${input.headSha.slice(0, 7)}`,

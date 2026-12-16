@@ -395,9 +395,13 @@ export const ListThreadPullRequestsResult = Schema.Struct({
 });
 export type ListThreadPullRequestsResult = typeof ListThreadPullRequestsResult.Type;
 
+const RELINK_WATCH_HINT =
+  ' Re-linking in a new user task resets an earlier merge wait to checks. If you still own the merge, use watch_pull_request with until: "merged".';
+
 const LinkPullRequestTool = Tool.make("link_pull_request", {
   description:
-    "Link a PR to this thread. T3 shows its status. For several PRs, use `link_pull_requests`.",
+    "Link a PR to this thread. T3 shows its status. For several PRs, use `link_pull_requests`." +
+    RELINK_WATCH_HINT,
   parameters: PullRequestTargetInput,
   success: LinkPullRequestResult,
   failure: PullRequestToolError,
@@ -411,7 +415,8 @@ const LinkPullRequestTool = Tool.make("link_pull_request", {
 
 const LinkPullRequestsTool = Tool.make("link_pull_requests", {
   description:
-    "Link several PRs to a thread. Use it instead of one `link_pull_request` per PR. URLs that are not PRs come back in `invalidUrls`.",
+    "Link several PRs to a thread. Use it instead of one `link_pull_request` per PR. URLs that are not PRs come back in `invalidUrls`." +
+    RELINK_WATCH_HINT,
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId.annotate({ description: "Thread. Default: this thread." })),

@@ -7,6 +7,7 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  RunId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import {
@@ -127,6 +128,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
   checksPending: Schema.optional(Schema.Boolean),
   /** How long the watch holds its thread. Absent means until every check finished. */
   until: Schema.optional(Schema.Literal("merged")),
+  /** The run that explicitly took responsibility for merging, if known. */
+  mergeWaitRunId: Schema.optional(RunId),
 });
 export type ThreadPullRequestWatch = typeof ThreadPullRequestWatch.Type;
 
