@@ -187,6 +187,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 
 import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
 import FilePreviewPanel from "./FilePreviewPanel";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
@@ -1016,6 +1017,45 @@ describe("rendered Markdown keyboard scrolling", () => {
     await userEvent.click(heading);
     await userEvent.keyboard("{PageDown}");
     await vi.waitFor(() => expect(scroller().scrollTop).toBeGreaterThan(0));
+  });
+
+  it("pages with Space and Shift+Space instead of typing into the composer", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    const typed: string[] = [];
+    const redirect = (event: KeyboardEvent) => {
+      if (!shouldTypeToFocusComposer(event)) return;
+      event.preventDefault();
+      typed.push(event.key);
+    };
+    await using _screen = await render(
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        {markdownPreview(false, longMarkdown, "long.md")}
+      </div>,
+    );
+    window.addEventListener("keydown", redirect, true);
+    using _redirect = {
+      [Symbol.dispose]: () => window.removeEventListener("keydown", redirect, true),
+    };
+    const heading = await vi.waitFor(() => {
+      const first = document.querySelector("h2");
+      expect(first).not.toBeNull();
+      return first!;
+    });
+    await userEvent.click(heading);
+    // Space pages with a smooth scroll; a key pressed mid-animation stops short of the edge.
+    const scrollEnd = () =>
+      new Promise((resolve) => scroller().addEventListener("scrollend", resolve, { once: true }));
+    const settled = scrollEnd();
+    await userEvent.keyboard(" ");
+    await settled;
+    expect(typed).toEqual([]);
+    const paged = scroller().scrollTop;
+    expect(paged).toBeGreaterThan(0);
+    await userEvent.keyboard("{Shift>} {/Shift}");
+    // The smooth scroll back can end a few pixels short of the top under load.
+    await vi.waitFor(() => expect(scroller().scrollTop).toBeLessThan(paged));
+    expect(typed).toEqual([]);
   });
 
   it.each([
