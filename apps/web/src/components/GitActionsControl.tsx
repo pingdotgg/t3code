@@ -548,13 +548,22 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
   const publishRepositoryPrefill = publishAccount ? `${publishAccount}/` : "";
   const publishRepository = publishRepositoryOverride ?? publishRepositoryPrefill;
   const currentPublishProvider = publishProviderOption(publishProvider);
-  const publishHost = currentPublishProvider.definition.publishHost(
+  const definitionPublishHost = currentPublishProvider.definition.publishHost(
     Option.getOrNull(
-      sourceControlDiscovery.data?.sourceControlProviders.find(
-        (provider) => provider.kind === publishProvider,
-      )?.auth.host ?? Option.none(),
+      publishSourceControlProviders.find((provider) => provider.kind === publishProvider)?.auth
+        .host ?? Option.none(),
     ),
   );
+  // A definition without a fixed host leaves it to the checkout, as creation does.
+  const checkoutPublishHost = useEnvironmentQuery(
+    props.open && props.environmentId !== null && definitionPublishHost === null
+      ? sourceControlEnvironment.publishHost({
+          environmentId: props.environmentId,
+          input: { cwd: props.gitCwd, provider: publishProvider },
+        })
+      : null,
+  );
+  const publishHost = definitionPublishHost ?? checkoutPublishHost.data?.host ?? null;
   const publishPathPlaceholder = currentPublishProvider.pathPlaceholder;
   const publishProviderLabel = currentPublishProvider.label;
   const publishedProvider = publishResult
@@ -574,6 +583,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
     publishRepositoryAction.isAllowed &&
     hasReadyPublishProvider &&
     selectedPublishProviderReadiness.ready &&
+    !checkoutPublishHost.isPending &&
     !publishRepositoryAction.isPending &&
     publishRepositoryOwner.length > 0 &&
     publishRepositoryName.length > 0;
@@ -591,6 +601,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
         provider: publishProvider,
         repository: publishRepository.trim(),
         visibility: publishVisibility,
+        ...(definitionPublishHost === null && publishHost ? { expectedHost: publishHost } : {}),
         remoteName: publishRemoteName.trim() || "origin",
         protocol: publishProtocol,
       });
@@ -738,9 +749,16 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                 {t("Repository")}
               </label>
               <div className="flex items-stretch overflow-hidden rounded-md border border-input bg-background focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-ring">
-                <span className="flex shrink-0 items-center gap-1.5 border-r border-input bg-muted/50 px-2.5 font-mono text-xs text-muted-foreground">
-                  <currentPublishProvider.Icon className="size-3.5" />
-                  {publishHost}/
+                <span className="flex max-w-1/2 shrink-0 items-center gap-1.5 border-r border-input bg-muted/50 px-2.5 font-mono text-xs text-muted-foreground">
+                  <currentPublishProvider.Icon className="size-3.5 shrink-0" />
+                  {publishHost && (
+                    <SharedTooltipTrigger
+                      render={<span className="truncate" />}
+                      label={publishHost}
+                    >
+                      {publishHost}/
+                    </SharedTooltipTrigger>
+                  )}
                 </span>
                 <input
                   ref={repositoryInputRef}

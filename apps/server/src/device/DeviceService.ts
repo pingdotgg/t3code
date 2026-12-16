@@ -583,7 +583,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const readiness: DeviceService["Service"]["readiness"] = Effect.fn("DeviceService.readiness")(
     function* (hostId) {
       const host = yield* resolveHost(hostId);
-      if (!(yield* readDeviceSettings).enabled) {
+      if (!(yield* applySettings).enabled) {
         return yield* new DeviceHostUnavailableError({
           hostId: host.id,
           hostLabel: host.label,
@@ -645,7 +645,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
 
   const agentReadinessIfSupported: DeviceService["Service"]["agentReadinessIfSupported"] =
     Effect.fn("DeviceService.agentReadinessIfSupported")(function* (hostId) {
-      const deviceSettings = yield* readDeviceSettings;
+      const deviceSettings = yield* applySettings;
       if (!deviceSettings.enabled || !deviceSettings.agentAccessEnabled) return null;
       const host = yield* resolveHost(hostId);
       const summary = yield* host.summary;
@@ -778,8 +778,50 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     );
   });
 
+  let appliedSettings = initialSettings;
+  const applySettings = Effect.gen(function* () {
+    const next = yield* readDeviceSettings;
+    const previous = appliedSettings;
+    if (
+      previous.enabled === next.enabled &&
+      previous.agentAccessEnabled === next.agentAccessEnabled &&
+      previous.onboardingCompleted === next.onboardingCompleted
+    )
+      return next;
+    if (previous.enabled === next.enabled) {
+      if (previous.agentAccessEnabled && !next.agentAccessEnabled) {
+        yield* Effect.forEach(hosts.values(), (host) => host.stopAgent, { discard: true });
+      }
+      yield* publish((state) => ({
+        ...state,
+        agentAccessEnabled: next.agentAccessEnabled,
+        onboardingCompleted: next.onboardingCompleted,
+      }));
+    } else {
+      if (!next.enabled) {
+        yield* Effect.forEach(hosts.values(), (host) => host.stop, { discard: true });
+        failedListings.clear();
+        discoveryDetails.clear();
+      }
+      yield* publish((state) => ({
+        ...state,
+        hostStatus: next.enabled ? "idle" : "disabled",
+        hostStatusDetail: undefined,
+        hostStatuses: {},
+        devices: next.enabled ? state.devices : [],
+        sessions: next.enabled ? state.sessions : [],
+        bootingDevices: next.enabled ? state.bootingDevices : [],
+        agentAccessEnabled: next.agentAccessEnabled,
+        onboardingCompleted: next.onboardingCompleted,
+      }));
+    }
+    appliedSettings = next;
+    return next;
+  });
+  const syncSettings = lifecycleLock.withPermit(applySettings);
+
   const list: DeviceService["Service"]["list"] = Effect.gen(function* () {
-    if (!(yield* readDeviceSettings).enabled) return (yield* SynchronizedRef.get(stateRef)).state;
+    if (!(yield* syncSettings).enabled) return (yield* SynchronizedRef.get(stateRef)).state;
     yield* Effect.forEach(
       hosts.values(),
       (host) => {
@@ -871,10 +913,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
 
   const configure: DeviceService["Service"]["configure"] = Effect.fn("DeviceService.configure")(
     function* (input) {
-      const currentSettings = yield* readDeviceSettings;
-      const nextEnabled = input.enabled ?? currentSettings.enabled;
-      const nextAgentAccess = input.agentAccessEnabled ?? currentSettings.agentAccessEnabled;
-      yield* lifecycleLock.withPermit(
+      const next = yield* lifecycleLock.withPermit(
         Effect.gen(function* () {
           yield* settings
             .updateSettings({
@@ -896,27 +935,10 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                   }),
               ),
             );
-          if (!nextEnabled) {
-            yield* Effect.forEach(hosts.values(), (host) => host.stop, { discard: true });
-            failedListings.clear();
-            discoveryDetails.clear();
-          } else if (input.agentAccessEnabled === false) {
-            yield* Effect.forEach(hosts.values(), (host) => host.stopAgent, { discard: true });
-          }
-          yield* publish((state) => ({
-            ...state,
-            hostStatus: nextEnabled ? "idle" : "disabled",
-            hostStatusDetail: undefined,
-            hostStatuses: {},
-            devices: nextEnabled ? state.devices : [],
-            sessions: nextEnabled ? state.sessions : [],
-            bootingDevices: nextEnabled ? state.bootingDevices : [],
-            agentAccessEnabled: nextAgentAccess,
-            onboardingCompleted: input.onboardingCompleted ?? state.onboardingCompleted,
-          }));
+          return yield* applySettings;
         }),
       );
-      if (nextEnabled && nextAgentAccess && input.agentAccessEnabled === true) {
+      if (next.enabled && next.agentAccessEnabled && input.agentAccessEnabled === true) {
         yield* agentReadinessIfSupported();
       }
       return yield* list;
@@ -1824,6 +1846,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       releaseIdleClaim,
     }),
     setHostStatus,
+    syncSettings,
     withLifecycleLock: lifecycleLock.withPermit,
     refreshHosts: Effect.gen(function* () {
       const summaries = yield* Effect.forEach(hosts.values(), (host) => host.summary);
@@ -1881,7 +1904,7 @@ export const make = Effect.gen(function* () {
       deviceId?: DeviceId,
     ) {
       const file = yield* configPath(hostId, deviceId);
-      yield* writeAgentDeviceConfig(file, endpoint);
+      yield* writeAgentDeviceConfig(config.stateDir, file, endpoint);
       return file;
     },
     Effect.provideService(FileSystem.FileSystem, fs),
@@ -2204,7 +2227,9 @@ export const make = Effect.gen(function* () {
   };
   yield* reconcile(configuredHosts(yield* settings.getSettings));
   yield* changes.pipe(
-    Stream.runForEach((value) => reconcile(configuredHosts(value))),
+    Stream.runForEach((value) =>
+      service.syncSettings.pipe(Effect.ignore, Effect.andThen(reconcile(configuredHosts(value)))),
+    ),
     Effect.forkIn(scope),
   );
   yield* Effect.addFinalizer(() =>

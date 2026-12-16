@@ -1,4 +1,4 @@
-import { type ComponentProps, useLayoutEffect, useRef } from "react";
+import { type ClipboardEvent, type ComponentProps, useLayoutEffect, useRef } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
@@ -38,6 +38,7 @@ export function MiddleTruncate({
   }, [head]);
   return (
     <span
+      onCopy={copyWithoutSegmentBreak}
       {...(effectiveShowTitle ? { title: value } : {})}
       data-privacy={dataPrivacy}
       className={cn(
@@ -67,6 +68,19 @@ export function MiddleTruncate({
       )}
     </span>
   );
+}
+
+// The head and tail are flex items, so Chromium copies a line break between them. A
+// selection wholly inside the value has no other text to keep, so copy its text as one run.
+function copyWithoutSegmentBreak(event: ClipboardEvent<HTMLElement>) {
+  const selection = event.currentTarget.ownerDocument.getSelection();
+  if (selection?.rangeCount !== 1) return;
+  const range = selection.getRangeAt(0);
+  if (!event.currentTarget.contains(range.commonAncestorContainer)) return;
+  const text = range.toString();
+  if (!text) return;
+  event.clipboardData.setData("text/plain", text);
+  event.preventDefault();
 }
 
 // Fitting heads one by one forces a layout per row, since each read follows the previous

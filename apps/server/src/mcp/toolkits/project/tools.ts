@@ -262,8 +262,7 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
 export const ProjectToolkit = Toolkit.make(
   Tool.make("t3_branch_issues_list", {
     ...shared,
-    description:
-      "List a branch's linked issues (T3 for GitHub; MEP ONES included on Meituan Code).",
+    description: "List branch linked issues (GitHub in T3; MEP ONES on Meituan Code).",
     parameters: Schema.Struct({
       environmentId: OrchestratorMcpEnvironmentTarget,
       ...BranchIssuesInput.fields,
@@ -275,8 +274,7 @@ export const ProjectToolkit = Toolkit.make(
     .annotate(Tool.Destructive, false),
   Tool.make("t3_branch_issue_read", {
     ...shared,
-    description:
-      "Read the title, state and body of a GitHub issue or MEP ONES work item for this repo.",
+    description: "Read title, state and body of a repo GitHub issue or MEP ONES item.",
     parameters: Schema.Struct({
       environmentId: OrchestratorMcpEnvironmentTarget,
       ...BranchIssueDetailInput.fields,
@@ -289,7 +287,7 @@ export const ProjectToolkit = Toolkit.make(
   Tool.make("t3_branch_issues_update", {
     ...shared,
     description:
-      "Link or unlink an issue URL on a pushed branch (1 per branch; unlink first). GitHub links stay in T3 without closing issues; Meituan Code updates MEP ONES.",
+      "Link or unlink a pushed branch's issue URL (1 per branch; unlink first). GitHub stays in T3 without closing; Meituan Code updates MEP ONES.",
     parameters: Schema.Struct({
       environmentId: OrchestratorMcpEnvironmentTarget,
       ...BranchIssuesUpdateInput.fields,

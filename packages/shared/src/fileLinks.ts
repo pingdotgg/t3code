@@ -10,7 +10,8 @@ import {
 
 const POSITION_SUFFIX_CAPTURE_PATTERN = /:(\d+)(?::(\d+)|-(\d+))?$/;
 
-const POSITION_HASH_PATTERN = /^#L(\d+)(?:C(\d+)|-L?(\d+))?$/i;
+// GitHub's selection anchors may carry columns on both ends: `#L12C5-L14C2`.
+const POSITION_HASH_PATTERN = /^#L(\d+)(?:C(\d+))?(?:-L?(\d+)(?:C\d+)?)?$/i;
 
 /**
  * Keeps paths percent-encoded to avoid double decoding. `localhost` and `localHostname` (the

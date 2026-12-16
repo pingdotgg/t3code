@@ -247,6 +247,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.branchIssuesUpdate]: "source-control",
   [WS_METHODS.sourceControlCloneRepository]: "source-control",
   [WS_METHODS.sourceControlPublishRepository]: "source-control",
+  [WS_METHODS.sourceControlPublishHost]: "source-control",
   [WS_METHODS.sourceControlSignInStart]: "source-control",
   [WS_METHODS.sourceControlToolsSubscribe]: "source-control",
   [WS_METHODS.meituanToolsSubscribe]: "source-control",

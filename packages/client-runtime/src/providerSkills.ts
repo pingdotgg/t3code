@@ -1,5 +1,6 @@
 import {
   type EnvironmentId,
+  type ProjectReadFileResult,
   isProviderWorkspaceSnapshotCurrent,
   isProviderWorkspaceSnapshotPending,
   PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS,
@@ -11,8 +12,16 @@ import {
 import { Atom } from "effect/reactivity";
 
 import { deadlineStore } from "./clock.ts";
+import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { getProviderClient } from "./providerClients.ts";
 import { type AtomCommand, runAtomCommand } from "./state/runtime.ts";
+
+export function providerSkillInstructions(
+  file: Pick<ProjectReadFileResult, "contents" | "exists" | "truncated">,
+): string | null {
+  if (file.exists === false || file.truncated) return null;
+  return maskMarkdownFrontmatter(file.contents).trim() || null;
+}
 
 export type ProviderSkillSourceKind = "app" | "repo" | "project" | "personal" | "system" | "other";
 

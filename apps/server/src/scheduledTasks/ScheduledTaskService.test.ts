@@ -279,7 +279,7 @@ it.effect(
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-const restartAfterInterruptedRun = (accepted: boolean) =>
+const restartAfterInterruptedRun = (accepted: boolean, schedule: "once" | "interval" = "once") =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const runAt = "2026-09-09T12:00:00.000Z";
@@ -291,7 +291,10 @@ const restartAfterInterruptedRun = (accepted: boolean) =>
         next: runAt,
         enabled: 1,
         status: "running",
-        scheduleJson: `{"type":"once","runAt":"${runAt}"}`,
+        scheduleJson:
+          schedule === "once"
+            ? `{"type":"once","runAt":"${runAt}"}`
+            : '{"type":"interval","everyMs":3600000}',
       },
       runAt,
     );
@@ -348,6 +351,22 @@ it.effect("a one-time run a restart interrupted after dispatch is not sent again
   }),
 );
 
+it.effect("an interval run a restart interrupted before dispatch still sends its prompt", () =>
+  Effect.gen(function* () {
+    const { launches, row } = yield* restartAfterInterruptedRun(false, "interval");
+    assert.deepEqual(launches, ["Run task"]);
+    assert.notEqual(row?.last_run_status, "failed");
+  }),
+);
+
+it.effect("a restart does not resend an interval run with an accepted receipt", () =>
+  Effect.gen(function* () {
+    const { launches, row } = yield* restartAfterInterruptedRun(true, "interval");
+    assert.deepEqual(launches, []);
+    // The next run stays on the hourly cadence of the slot that was due.
+    assert.equal(row?.next_run_at, "2026-09-09T13:00:00.000Z");
+  }),
+);
 const restartAfterInterruptedFixedTimeRun = (options: {
   readonly accepted: boolean;
   readonly slotAlreadyCompleted?: boolean;
@@ -525,6 +544,7 @@ it.effect("thread cleanup notifies subscribers and a finishing run cannot recrea
 it.effect.each([
   { status: "failed", error: "Weekly usage limit reached", heldWarning: false },
   { status: "interrupted", error: "The run was stopped.", heldWarning: false },
+  { status: "completed", error: null, heldWarning: false },
   { status: "completed", error: null, heldWarning: true },
 ] as const)("an accepted run that ends $status (held: $heldWarning) records it", (outcome) =>
   Effect.gen(function* () {
@@ -589,6 +609,8 @@ it.effect.each([
       const records = yield* threadManagement.getThreadRecords(threadId, ["runs", "messages"]);
       const taskMessage = records.messages.find((message) => message.scheduledTaskId === task.id)!;
       const trackedRun = records.runs.find((run) => run.id === taskMessage.runId)!;
+
+      assert.isTrue((yield* service.list()).tasks[0]?.lastRunInProgress);
 
       if (outcome.heldWarning) {
         yield* sql`UPDATE scheduled_tasks SET last_run_status = 'failed',
@@ -655,7 +677,10 @@ it.effect.each([
       const finalTask = Option.getOrUndefined(
         yield* service.subscribeList().pipe(
           Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
-          Stream.filter((current) => current?.lastRunError === outcome.error),
+          Stream.filter(
+            (current) =>
+              current?.lastRunError === outcome.error && current.lastRunInProgress !== true,
+          ),
           Stream.runHead,
         ),
       );

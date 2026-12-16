@@ -59,7 +59,7 @@ import { isSensitiveBranchName } from "../privacy/privacyMode";
 import { THREAD_DETAILS_PANEL_ICON_CLASS } from "./chat/threadDetailsPanelStyles";
 import { BranchIssueAssociationContext } from "./chat/branchIssueAssociation";
 import { ThreadDetailsPrRows } from "./chat/ThreadDetailsPrRows";
-import { ThreadDetailsIssueRows } from "./chat/ThreadDetailsIssueRows";
+import { ThreadDetailsThreadIssueRows } from "./chat/ThreadDetailsIssueRows";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import { prStatusIndicator, useLinkedThreadPullRequest } from "./ThreadStatusIndicators";
@@ -1178,9 +1178,7 @@ export function BranchToolbarBranchSelector({
             onActed={() => branchStatusQuery.refresh()}
           />
         ) : null}
-        {displayMode === "panel" ? (
-          <ThreadDetailsIssueRows links={linkedIssues} threadRef={threadRef} />
-        ) : null}
+        {displayMode === "panel" ? <ThreadDetailsThreadIssueRows threadRef={threadRef} /> : null}
       </div>
     </BranchPicker>
   );

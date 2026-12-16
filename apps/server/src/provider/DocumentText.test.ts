@@ -219,8 +219,8 @@ describe("DocumentText", () => {
         ],
         [
           "tables",
-          String.raw`{\rtf1\ansi Stock\par\trowd\cellx2000\cellx4000\pard\intbl Item\cell Qty\cell\row\trowd\cellx2000\cellx4000\pard\intbl Apples\par\pard\intbl green\cell 3\cell\row\pard After\par}`,
-          "Stock\nItem\tQty\t\nApples green\t3\t\nAfter",
+          String.raw`{\rtf1\ansi Stock\par\trowd\cellx2000\cellx4000\pard\intbl Item\cell Qty\cell\row\trowd\cellx2000\cellx4000\pard\intbl Granny\tab Smith\par\pard\intbl apples\cell 3\cell\row\pard Total\tab 3\par}`,
+          "Stock\nItem\tQty\t\nGranny Smith apples\t3\t\nTotal\t3",
         ],
         [
           "placeholder-fields",
@@ -281,6 +281,7 @@ describe("DocumentText", () => {
       const documents = yield* DocumentText.DocumentText;
       const path = NodePath.join(config.attachmentsDir, "survey.ipynb");
       const rawSource = String.raw`\begin{tabular}{lr} North & 120 \\ \end{tabular}`;
+      const placeholder = "<IPython.core.display.Markdown object>";
       const notebookWithBom =
         "\uFEFF" +
         JSON.stringify({
@@ -302,6 +303,24 @@ describe("DocumentText", () => {
                 {
                   output_type: "display_data",
                   data: { "text/markdown": ["| Region | Tonnes |\n", "| North | 120 |"] },
+                  metadata: {},
+                },
+                {
+                  output_type: "display_data",
+                  data: { "text/plain": [placeholder], "text/markdown": ["**Total: 120**"] },
+                  metadata: {},
+                },
+                {
+                  output_type: "display_data",
+                  data: { "text/plain": placeholder, "text/markdown": " \0" },
+                  metadata: {},
+                },
+                {
+                  output_type: "display_data",
+                  data: {
+                    "text/plain": ["<IPython.core.display.Math object>"],
+                    "text/latex": ["$x=42$"],
+                  },
                   metadata: {},
                 },
                 {
@@ -330,15 +349,17 @@ describe("DocumentText", () => {
           ],
         });
       NodeFS.writeFileSync(path, notebookWithBom);
+      NodeFS.writeFileSync(path + ".txt", placeholder);
 
-      const extractedPath = yield* documents.ensure(path);
-      expect(extractedPath).toBe(path + ".txt");
-      const extracted = NodeFS.readFileSync(path + ".txt", "utf8");
+      const sidecar = extractedTextPath(path);
+      expect(yield* documents.ensure(path)).toBe(sidecar);
+      const extracted = NodeFS.readFileSync(sidecar, "utf8");
       expect(extracted).toContain("Vessel: Larkspur");
       expect(extracted).toContain("301\n");
       expect(extracted).toContain("100%|##########|\n");
       expect(extracted).not.toContain("10%|#");
       expect(extracted).toContain("| Region | Tonnes |\n| North | 120 |\n");
+      expect(extracted).toContain(`**Total: 120**\n${placeholder}\n$x=42$\n`);
       expect(extracted).toContain("Plain summary\nZeroDivisionError: division by zero");
       expect(extracted).not.toContain("*Markdown summary*");
       expect(extracted).not.toContain("iVBORw0KGgo");
@@ -346,14 +367,14 @@ describe("DocumentText", () => {
       expect(extracted).not.toContain("\u001b");
       expect(extracted).toContain(`## Cell 3 (raw)\n${rawSource}`);
 
-      const before = NodeFS.statSync(path + ".txt").mtimeMs;
+      const before = NodeFS.statSync(sidecar).mtimeMs;
       // A changed binary would fail parsing if the cached extraction were not reused.
       NodeFS.writeFileSync(path, "invalid notebook");
       const results = yield* Effect.all([documents.ensure(path), documents.ensure(path)], {
         concurrency: "unbounded",
       });
-      expect(results).toEqual([path + ".txt", path + ".txt"]);
-      expect(NodeFS.statSync(path + ".txt").mtimeMs).toBe(before);
+      expect(results).toEqual([sidecar, sidecar]);
+      expect(NodeFS.statSync(sidecar).mtimeMs).toBe(before);
 
       const limitedPath = NodePath.join(config.attachmentsDir, "limited.ipynb");
       NodeFS.writeFileSync(
@@ -398,6 +419,12 @@ describe("DocumentText", () => {
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const documents = yield* DocumentText.DocumentText;
+      const picture = (properties: string) =>
+        '<w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">' +
+        properties +
+        '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+        '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr descr="./icon.png"/></pic:nvPicPr></pic:pic>' +
+        "</a:graphicData></a:graphic></wp:inline></w:drawing>";
       const cases: ReadonlyArray<{
         readonly ext: string;
         readonly parts: Readonly<Record<string, string>>;
@@ -413,12 +440,40 @@ describe("DocumentText", () => {
               "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>North</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>12</w:t></w:r></w:p><w:p><w:r><w:t>34</w:t></w:r></w:p></w:tc></w:tr></w:tbl>" +
               "<w:p><w:r><w:t>Fee </w:t></w:r><w:del><w:r><w:delText>$500</w:delText></w:r></w:del><w:ins><w:r><w:t>$700</w:t></w:r></w:ins></w:p>" +
               "<w:p><w:r><w:drawing><wps:wsp><wps:txbx><w:txbxContent><w:p><w:r><w:t>Callout box</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
+              "<w:p><w:r><w:t>Open</w:t>" +
+              picture('<wp:docPr name="Picture" descr="T3 &amp; Co"/>') +
+              picture('<wp:docPr descr="./icon.png"/>') +
+              picture('<wp:docPr hidden="1" descr="Hidden"/>') +
+              picture(
+                '<wp:docPr descr="Decoration"><a:extLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ext><adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext></a:extLst></wp:docPr>',
+              ) +
+              "<w:t>first.</w:t></w:r></w:p>" +
+              "<w:p><w:r>" +
+              picture(
+                '<wp:docPr descr="Divider"><a:extLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ext><adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext></a:extLst></wp:docPr>',
+              ) +
+              picture('<wp:docPr descr="Logo"/>') +
+              "</w:r></w:p>" +
+              '<w:p><w:pPr><w:pStyle w:val="ImageCaption"/></w:pPr><w:r><w:t>Logo</w:t></w:r></w:p>' +
               "</w:body></w:document>",
             "word/media/black.bmp": "\0".repeat(64 * 1024),
             "word/embeddings/unused.bin": "\0".repeat(33 * 1024 * 1024),
           },
-          expected: ["## Report & totals", "North\t12 34", "Fee $700", "Callout box"],
-          absent: ["$500", "[Extracted text truncated"],
+          expected: [
+            "## Report & totals",
+            "North\t12 34",
+            "Fee $700",
+            "Callout box",
+            "Open T3 & Co first.\n\nLogo",
+          ],
+          absent: [
+            "$500",
+            "icon.png",
+            "Picture",
+            "Divider",
+            "Logo\n\nLogo",
+            "[Extracted text truncated",
+          ],
         },
         {
           ext: "xlsx",
@@ -428,12 +483,21 @@ describe("DocumentText", () => {
             "xl/_rels/workbook.xml.rels":
               '<Relationships><Relationship Id="a" Target="worksheets/a.xml"/><Relationship Id="b" Target="worksheets/b.xml"/><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>',
             "xl/sharedStrings.xml": "<sst><si><t>Lantern</t></si></sst>",
+            "xl/styles.xml":
+              '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="yyyy-mm-dd&#xA;&#x9;hh:mm"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>',
             "xl/worksheets/a.xml":
               '<worksheet><row><c t="s"><v>0</v></c><c><f>SUM(11,22)</f><v>33</v></c></row></worksheet>',
             "xl/worksheets/b.xml":
-              '<worksheet><row><c r="A1" t="b"><v>1</v></c><c r="B1" t="b"><v>0</v></c></row></worksheet>',
+              '<worksheet><row><c r="A1" t="b"><v>1</v></c><c r="B1" t="b"><v>0</v></c></row>' +
+              '<row><c s="1"><v>46023.5</v></c><c><v>3</v></c></row></worksheet>',
           },
-          expected: ["## Sheet: Inventory", "Lantern\t33", "## Sheet: Flags", "true\tfalse"],
+          expected: [
+            "## Sheet: Inventory",
+            "Lantern\t33",
+            "## Sheet: Flags",
+            "true\tfalse",
+            "46023.5 [Excel numFmtId=164; format=yyyy-mm-dd hh:mm; date system 1900]\t3",
+          ],
         },
         {
           ext: "pptx",
@@ -503,7 +567,8 @@ describe("DocumentText", () => {
               '<package><manifest><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/></manifest><spine><itemref idref="b"/><itemref idref="a"/></spine></package>',
             "OEBPS/b.xhtml":
               '<!DOCTYPE html><html><head><title>My Novel</title></head><body><h1>First chapter</h1><p>Map: <img src="map.png" alt="North &amp; south piers"/>.</p><table><tr><th>Heading</th><th>Total</th></tr><tr><td>Value</td><td>731</td></tr></table><p hidden="">Draft note</p><p style="display:none!important">Hidden styled</p><template><p>Template text</p></template></body></html>',
-            "OEBPS/a.xhtml": "<html><body><p>Last chapter</p></body></html>",
+            "OEBPS/a.xhtml":
+              '<html><body><p>Last chapter</p><pre><code>payload = """A\n<span></span>\n\nB"""</code></pre><p>One\n\n\nTwo</p></body></html>',
           },
           expected: [
             "## Chapter 1",
@@ -512,7 +577,7 @@ describe("DocumentText", () => {
             "Heading\tTotal",
             "Value\t731",
             "## Chapter 2",
-            "Last chapter",
+            'Last chapter\npayload = """A\n\n\nB"""\nOne\n\nTwo',
           ],
           absent: ["My Novel", "Draft note", "Hidden styled", "Template text"],
         },
@@ -545,7 +610,10 @@ describe("DocumentText", () => {
 
         if (!verifiedViaWorker.has(item.ext)) {
           verifiedViaWorker.add(item.ext);
+          if (item.ext === "docx") NodeFS.writeFileSync(path + ".txt", "Openfirst.");
           if (item.ext === "odp") NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
+          if (item.ext === "xlsx") NodeFS.writeFileSync(path + ".txt", "Stale text");
+          if (item.ext === "epub") NodeFS.writeFileSync(path + ".txt", 'payload = """A\n\nB"""');
           expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
           expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(extracted);
         }

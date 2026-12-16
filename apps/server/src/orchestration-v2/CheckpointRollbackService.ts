@@ -449,6 +449,7 @@ export const layer: Layer.Layer<
             (candidate) =>
               candidate.scopeId === repository.id &&
               candidate.ordinalWithinScope > targetOrdinal &&
+              candidate.status !== "stale" &&
               (candidate.status === "ready" || candidate.runId !== null),
           ),
       );
@@ -713,7 +714,9 @@ export const layer: Layer.Layer<
       } else yield* finishRollback;
 
       // Ref deletion takes the folder lock and can wait for an in-flight capture.
-      const staleScopeCheckpoints = staleCheckpoints.filter((stale) => stale.scopeId === scope.id);
+      const staleScopeCheckpoints = staleCheckpoints.filter(
+        (stale) => stale.scopeId === scope.id && stale.status !== "missing",
+      );
       yield* Effect.all(
         [
           staleScopeCheckpoints.length === 0

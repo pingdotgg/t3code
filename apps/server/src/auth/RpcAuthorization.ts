@@ -219,6 +219,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.issuesRead]: AuthOrchestrationReadScope,
   [WS_METHODS.issuesPeople]: AuthOrchestrationReadScope,
   [WS_METHODS.issuesMetadata]: AuthOrchestrationReadScope,
+  [WS_METHODS.sourceControlPublishHost]: AuthOrchestrationReadScope,
   [WS_METHODS.sourceControlAppAccess]: AuthOrchestrationReadScope,
   [WS_METHODS.sourceControlStarred]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeProjectClones]: AuthOrchestrationReadScope,

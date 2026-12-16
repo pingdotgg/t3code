@@ -11058,6 +11058,8 @@
   "7622fc5f36567f48": "Ask a side question in a new side chat",
   "fc03ea4f0b8998b7": "Same as /side",
   "1569c234ac53787a": "Start a fresh session",
+  "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
+  "184a922d82984a2b": "These skill instructions would make the message too long to send. Shorten the draft or choose a shorter skill.",
   "1dababaacd5f2de7": "Pull requests are unavailable for this project.",
   "4c363d865e9f082e": "Choose a project",
   "3b9a568cd929340c": [

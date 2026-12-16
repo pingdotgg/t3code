@@ -12,7 +12,11 @@ it.effect("resolves T3CODE_FEATURE_FLAGS lists", () =>
     > = [
       [undefined, {}],
       [" secret_providers=1 ", { secretProviders: true }],
-      ["github_app_client_id=Iv23=x", { githubAppClientId: Option.some("Iv23=x") }],
+      [" secret_providers , typo_flag ", { secretProviders: true }],
+      [
+        "secret_providers=0,github_app_client_id=Iv23=x",
+        { githubAppClientId: Option.some("Iv23=x") },
+      ],
       ["typo_flag", {}],
       // One bad value turns every flag off rather than failing startup.
       ["secret_providers=maybe", {}],

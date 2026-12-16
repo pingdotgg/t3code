@@ -22,7 +22,8 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProviderAdapterDriverCreateError } from "@t3tools/provider-core/server/adapterDriver";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import type { OrchestratorV2ProviderReplayHarness } from "../../../testkit/ProviderReplayHarness.ts";
-import { PI_PROVIDER, PiAdapterDriver, PiDriver } from "@t3tools/provider-pi/server";
+import { PI_PROVIDER, PiAdapterDriver } from "@t3tools/provider-pi/server";
+import { PiDriver } from "@t3tools/provider-pi/server/driver";
 
 export const PI_RPC_REPLAY_PROTOCOL = "pi.rpc-jsonl";
 export const PI_REPLAY_ANY = "<any>";

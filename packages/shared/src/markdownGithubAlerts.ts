@@ -1,9 +1,8 @@
 interface MarkdownAstNode {
   type?: string;
   value?: unknown;
-  data?: {
-    hProperties?: Record<string, unknown>;
-  };
+  data?: { hProperties?: Record<string, unknown> | undefined } | undefined;
+  position?: { start: { line: number; column: number; offset?: number | undefined } } | undefined;
   children?: MarkdownAstNode[];
 }
 
@@ -22,10 +21,16 @@ function readGithubAlert(node: MarkdownAstNode): void {
   const remainder = text.value.slice(match[0].length);
   // An empty remainder may have next-line sibling content; preserve whether the marker ended its line.
   const markerEndsItsLine = /[\r\n]$/.test(match[0]);
+  const followedByBreak = !markerEndsItsLine && paragraph.children?.[1]?.type === "break";
   if (remainder.length > 0) {
     text.value = remainder;
-  } else if (markerEndsItsLine || paragraph.children?.length === 1) {
-    paragraph.children?.shift();
+    const start = text.position?.start;
+    if (text.position && start?.offset !== undefined) {
+      const offset = start.offset + match[0].length;
+      text.position.start = { line: start.line + 1, column: 1, offset };
+    }
+  } else if (markerEndsItsLine || followedByBreak || paragraph.children?.length === 1) {
+    paragraph.children?.splice(0, followedByBreak ? 2 : 1);
     if (paragraph.children?.length === 0) {
       node.children?.shift();
     }
