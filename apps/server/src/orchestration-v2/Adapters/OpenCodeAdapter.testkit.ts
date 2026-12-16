@@ -147,8 +147,18 @@ export class OpenCodeReplayController {
     this.transcript = transcript;
   }
 
-  async expectOutbound(actual: unknown): Promise<void> {
+  async expectOutbound(
+    actual: unknown,
+    options?: { readonly waitForInbound?: boolean },
+  ): Promise<void> {
     try {
+      if (options?.waitForInbound === true) {
+        while (this.transcript.entries[this.cursor]?.type === "emit_inbound") {
+          this.throwFailure();
+          await this.changed();
+        }
+        this.throwFailure();
+      }
       const entry = this.transcript.entries[this.cursor];
       const expectedFrame = entry?.type === "expect_outbound" ? frameRecord(entry.frame) : null;
       const actualFrame = frameRecord(actual);
