@@ -4,6 +4,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { Icon } from "./Icon.tsx";
 import { Pressable } from "./Pressable.tsx";
 import { type Theme, useTheme } from "./theme.ts";
+import { useSystemFontScale } from "./typography.ts";
 
 const PAD_X = 16;
 const PAD_Y = 12;
@@ -21,7 +22,6 @@ const STROKE = 1;
 const TITLE_LINE = 19;
 /** Where a 1pt line sits so its center, not its edge, lands on the mark's center. */
 const LINE_X = MARK / 2 - STROKE / 2;
-const LINE_BOTTOM = PAD_Y + TITLE_LINE / 2 + STROKE / 2;
 const STOP_HIT = 44;
 
 /** Where row text starts, for content under a row that aligns with its title. */
@@ -65,12 +65,12 @@ const CONTROLS_LAYOUT = { flexDirection: "row", alignItems: "center" } as const;
 const LEAD_LAYOUT = { flexDirection: "row", alignItems: "flex-start", gap: MARK_GAP } as const;
 const MARK_LAYOUT = {
   width: MARK,
-  height: TITLE_LINE,
   alignItems: "center",
   justifyContent: "center",
 } as const;
 const TEXT_LAYOUT = { flex: 1, gap: 2 } as const;
 const META_LAYOUT = { flexDirection: "row", alignItems: "center", gap: 6 } as const;
+const WRAPPING_META_LAYOUT = { ...META_LAYOUT, flexWrap: "wrap" } as const;
 const FOOTER_LAYOUT = { marginTop: 4, paddingLeft: MARK + MARK_GAP } as const;
 const DISCLOSURE_HIT_LAYOUT = { alignSelf: "stretch", justifyContent: "center" } as const;
 // The negative margin keeps the 44pt hit box from growing the title and meta band.
@@ -104,17 +104,22 @@ const ELBOW_LAYOUT = {
  */
 export function TreeRow(props: TreeRowProps) {
   const theme = useTheme();
+  const fontScale = useSystemFontScale();
+  const titleHeight = TITLE_LINE * fontScale;
+  const lineBottom = PAD_Y + titleHeight / 2 + STROKE / 2;
   const { level, onPress, stop, branch, stem } = props;
   const indent = indentOf(level);
   const step = indent - indentOf(level - 1);
   const lead = (
     <View layout={LEAD_LAYOUT}>
-      <View layout={MARK_LAYOUT}>{props.leading}</View>
+      <View layout={{ ...MARK_LAYOUT, height: titleHeight }}>{props.leading}</View>
       <View layout={TEXT_LAYOUT}>
         <Text fontSize={14} fontWeight="medium" lineHeight={TITLE_LINE} color={theme.foreground}>
           {props.title}
         </Text>
-        {props.meta == null ? null : <View layout={META_LAYOUT}>{props.meta}</View>}
+        {props.meta == null ? null : (
+          <View layout={fontScale >= 1.5 ? WRAPPING_META_LAYOUT : META_LAYOUT}>{props.meta}</View>
+        )}
       </View>
     </View>
   );
@@ -193,8 +198,8 @@ export function TreeRow(props: TreeRowProps) {
             left: indent + LINE_X - step,
             width: step - LINE_X + MARK / 2 - MARK_CLEARANCE,
             // A later sibling's trunk already covers the straight run down from the row top.
-            top: branch.last ? 0 : LINE_BOTTOM - CORNER,
-            height: branch.last ? LINE_BOTTOM : CORNER,
+            top: branch.last ? 0 : lineBottom - CORNER,
+            height: branch.last ? lineBottom : CORNER,
           }}
         >
           <View
@@ -209,7 +214,7 @@ export function TreeRow(props: TreeRowProps) {
             position: "absolute",
             left: indent + LINE_X,
             width: STROKE,
-            top: PAD_Y + TITLE_LINE / 2 + MARK_CLEARANCE,
+            top: PAD_Y + titleHeight / 2 + MARK_CLEARANCE,
             bottom: 0,
           }}
           style={{ background: lineColor(theme, stem.active) }}

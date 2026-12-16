@@ -1,11 +1,12 @@
 diff --git a/Sources/NitroUIRenderer/Components/HybridLabel.swift b/Sources/NitroUIRenderer/Components/HybridLabel.swift
-index a1e022a6178ed7a443aef77c4b223dcad689a020..3031697beaf5bf47e16472785a7ed09c90a8ee4b 100644
+index a1e022a6178ed7a443aef77c4b223dcad689a020..6688e959843e308315cbe37b115bae631237309f 100644
 --- a/Sources/NitroUIRenderer/Components/HybridLabel.swift
 +++ b/Sources/NitroUIRenderer/Components/HybridLabel.swift
-@@ -2,6 +2,116 @@ internal import NitroModules
+@@ -2,31 +2,155 @@ internal import NitroModules
  internal import UIKit
  internal import NitroLayout
  
+-final class HybridLabel: HybridLabelSpec {
 +private struct LabelStyleKey: Hashable {
 +  var fontSize: Double = 17
 +  var fontWeight: CGFloat = UIFont.Weight.regular.rawValue
@@ -116,10 +117,10 @@ index a1e022a6178ed7a443aef77c4b223dcad689a020..3031697beaf5bf47e16472785a7ed09c
 +  }
 +}
 +
- final class HybridLabel: HybridLabelSpec {
++final class HybridLabel: HybridLabelSpec, SystemFontScaleObserver {
    typealias AllowedChildrenType = Never
  
-@@ -9,24 +119,38 @@ final class HybridLabel: HybridLabelSpec {
+   let view: LabelView
    let layoutNode: LayoutNode
    var parentReference: (any HybridViewSpec)?
    var gestureRecognizers: [any HybridGestureRecognizerSpec] = []
@@ -167,7 +168,23 @@ index a1e022a6178ed7a443aef77c4b223dcad689a020..3031697beaf5bf47e16472785a7ed09c
        var measuredWidth = Float(measuredSize.width)
        var measuredHeight = Float(measuredSize.height)
  
-@@ -50,58 +174,105 @@ final class HybridLabel: HybridLabelSpec {
+@@ -45,63 +169,121 @@ final class HybridLabel: HybridLabelSpec {
+       return NLSize(width: measuredWidth, height: measuredHeight)
+     })
+     try super.init()
++    SystemFontScale.shared.add(self)
++  }
++
++  func systemFontScaleDidChange(_ scale: Double) {
++    needsStyleUpdate = true
++    do {
++      try afterUpdate()
++      invalidateLayout()
++    } catch {
++      UIErrorHandler.report(error)
++    }
+   }
+
    func setFrame(frame: Frame) throws {
      // setFrame gets called when we are done calculating the layout
      // For the text content we have to consider any insets, which we are applying here
@@ -274,9 +291,11 @@ index a1e022a6178ed7a443aef77c4b223dcad689a020..3031697beaf5bf47e16472785a7ed09c
 +      guard view.paragraphAlignment != newValue else { return }
        view.paragraphAlignment = newValue
 +      needsStyleUpdate = true
-+      needsTextUpdate = true
-+    }
-+  }
+       needsTextUpdate = true
+     }
+   }
+-  var numberOfLines: Double = 0 { didSet { needsTextUpdate = true } }
+-  var ellipsizeMode: EllipsizeMode = .tail { didSet { needsTextUpdate = true } }
 +  var numberOfLines: Double = 0 {
 +    didSet {
 +      guard numberOfLines != oldValue else { return }
@@ -288,11 +307,9 @@ index a1e022a6178ed7a443aef77c4b223dcad689a020..3031697beaf5bf47e16472785a7ed09c
 +    didSet {
 +      guard ellipsizeMode != oldValue else { return }
 +      needsStyleUpdate = true
-       needsTextUpdate = true
-     }
-   }
--  var numberOfLines: Double = 0 { didSet { needsTextUpdate = true } }
--  var ellipsizeMode: EllipsizeMode = .tail { didSet { needsTextUpdate = true } }
++      needsTextUpdate = true
++    }
++  }
 +
    var lineCount: Double { Double(view.countLines()) }
  
@@ -302,7 +319,7 @@ index a1e022a6178ed7a443aef77c4b223dcad689a020..3031697beaf5bf47e16472785a7ed09c
      guard fontSize.isFinite && fontSize > 0 else {
        throw RuntimeError("fontSize must be a positive, finite number.")
      }
-@@ -116,12 +287,6 @@ final class HybridLabel: HybridLabelSpec {
+@@ -116,12 +298,7 @@ final class HybridLabel: HybridLabelSpec {
          throw RuntimeError("lineHeight must be a positive, finite number.")
        }
      }
@@ -312,10 +329,11 @@ index a1e022a6178ed7a443aef77c4b223dcad689a020..3031697beaf5bf47e16472785a7ed09c
 -      }
 -    }
 -
++    let fontSize = self.fontSize * SystemFontScale.shared.value
      let resolvedFont: UIFont
      if let font {
        resolvedFont = try AssetFonts.load(name: font, size: fontSize)
-@@ -129,30 +294,16 @@ final class HybridLabel: HybridLabelSpec {
+@@ -129,30 +306,17 @@ final class HybridLabel: HybridLabelSpec {
        let weight = fontWeight.toUIFontWeight()
        resolvedFont = UIFont.systemFont(ofSize: fontSize, weight: weight)
      }
@@ -333,6 +351,7 @@ index a1e022a6178ed7a443aef77c4b223dcad689a020..3031697beaf5bf47e16472785a7ed09c
 -        paragraph.maximumLineHeight = lineHeight
 +  func afterUpdate() throws {
 +    guard needsTextUpdate || needsStyleUpdate else { return }
++    let lineHeight = self.lineHeight.map { $0 * SystemFontScale.shared.value }
 +    if iosRenderer == .coreText {
 +      let (resolvedFont, textColor, lines) = try resolvedStyle()
 +      guard lines == 1 else {
@@ -354,14 +373,14 @@ index a1e022a6178ed7a443aef77c4b223dcad689a020..3031697beaf5bf47e16472785a7ed09c
        let style = TextLine.Style(font: resolvedFont,
                                   color: textColor.cgColor,
                                   alignment: view.paragraphAlignment,
-@@ -160,13 +311,70 @@ final class HybridLabel: HybridLabelSpec {
+@@ -160,13 +324,70 @@ final class HybridLabel: HybridLabelSpec {
                                   lineHeight: lineHeight.map { CGFloat($0) })
        lineStyle = style
        showLine(style: style)
 +      needsStyleUpdate = false
 +      needsTextUpdate = false
 +      return
-+    }
+     }
 +    if needsStyleUpdate {
 +      let (resolvedFont, textColor, lines) = try resolvedStyle()
 +      let alignment = view.resolvedParagraphAlignment
@@ -374,7 +393,7 @@ index a1e022a6178ed7a443aef77c4b223dcad689a020..3031697beaf5bf47e16472785a7ed09c
 +      if view.textAlignment != alignment { view.textAlignment = alignment }
 +
 +      measureCache.styleKey = LabelStyleKey(
-+        fontSize: fontSize,
++        fontSize: resolvedFont.pointSize,
 +        fontWeight: fontWeight.toUIFontWeight().rawValue,
 +        font: font,
 +        lineHeight: lineHeight,
@@ -404,7 +423,7 @@ index a1e022a6178ed7a443aef77c4b223dcad689a020..3031697beaf5bf47e16472785a7ed09c
 +        }
 +      }
 +      needsStyleUpdate = false
-     }
++    }
 +
 +    let content = _text ?? ""
 +    measureCache.content = content
@@ -1371,15 +1390,96 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed1
 +    if entries.count > 64 { entries.removeFirst(entries.count - 64) }
    }
  }
+diff --git a/Sources/NitroUIRenderer/Components/SystemFontScale.swift b/Sources/NitroUIRenderer/Components/SystemFontScale.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..dd4dd3396c4e4bec74b4665fa776f5d173eef5a7
+--- /dev/null
++++ b/Sources/NitroUIRenderer/Components/SystemFontScale.swift
+@@ -0,0 +1,53 @@
++internal import UIKit
++
++public protocol SystemFontScaleObserver: AnyObject {
++  func systemFontScaleDidChange(_ scale: Double)
++}
++
++/// All labels, including detached list cells, share one category observation on the main thread.
++public final class SystemFontScale {
++  public static let shared = SystemFontScale()
++  public private(set) var value = SystemFontScale.multiplier(UIApplication.shared.preferredContentSizeCategory)
++  private let observers = NSHashTable<AnyObject>(options: [.weakMemory, .objectPointerPersonality])
++
++  private init() {
++    NotificationCenter.default.addObserver(self, selector: #selector(categoryChanged(_:)),
++      name: UIContentSizeCategory.didChangeNotification, object: nil)
++  }
++
++  public func add(_ observer: any SystemFontScaleObserver) {
++    observers.add(observer)
++  }
++
++  public func remove(_ observer: any SystemFontScaleObserver) {
++    observers.remove(observer)
++  }
++
++  @objc private func categoryChanged(_ notification: Notification) {
++    let category = notification.userInfo?[UIContentSizeCategory.newValueUserInfoKey] as? UIContentSizeCategory
++    let scale = Self.multiplier(category ?? UIApplication.shared.preferredContentSizeCategory)
++    guard scale != value else { return }
++    value = scale
++    for case let observer as any SystemFontScaleObserver in observers.allObjects {
++      observer.systemFontScaleDidChange(scale)
++    }
++  }
++
++  // React Native's RCTFontSizeMultiplier differs from UIFontMetrics at accessibility sizes.
++  private static func multiplier(_ category: UIContentSizeCategory) -> Double {
++    switch category {
++    case .extraSmall: return 0.823
++    case .small: return 0.882
++    case .medium: return 0.941
++    case .extraLarge: return 1.118
++    case .extraExtraLarge: return 1.235
++    case .extraExtraExtraLarge: return 1.353
++    case .accessibilityMedium: return 1.786
++    case .accessibilityLarge: return 2.143
++    case .accessibilityExtraLarge: return 2.643
++    case .accessibilityExtraExtraLarge: return 3.143
++    case .accessibilityExtraExtraExtraLarge: return 3.571
++    default: return 1
++    }
++  }
++}
 diff --git a/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift b/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift
-index 2c888df47875060857e816a82afd7b2c9efb8ae3..b60518f0c4ad82bb32889690e1bee2ca94f5eb6e 100644
+index 2c888df47875060857e816a82afd7b2c9efb8ae3..161f1ee1ccae025369038a56c6f41e1995f2aff8 100644
 --- a/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift
 +++ b/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift
-@@ -32,6 +32,7 @@ final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInpu
+@@ -2,7 +2,7 @@ internal import Foundation
+ internal import NitroModules
+ internal import UIKit
+
+-final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInputSpec {
++final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInputSpec, SystemFontScaleObserver {
+   typealias AllowedChildrenType = Never
+
+   let view: InputView
+@@ -26,12 +26,19 @@ final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInpu
+     layoutNode = view.makeMeasuredLayoutNode()
+     lastChange = Self.getChange(for: view)
+     try super.init()
+-    view.font = .systemFont(ofSize: 17)
++    SystemFontScale.shared.add(self)
++    view.font = .systemFont(ofSize: 17 * SystemFontScale.shared.value)
+     view.backgroundColor = .clear
+     view.onBeforeTextChange = { [weak self] range, replacement in
        return self?.shouldChangeText(in: range, replacement: replacement) ?? true
      }
      view.observeChanges { [weak self] in self?.didChange() }
 +    TextInputTheme.track(view)
++  }
++
++  func systemFontScaleDidChange(_ scale: Double) {
++    view.font = .systemFont(ofSize: 17 * scale)
++    contentSizeChanged()
    }
  
    var text: String {
@@ -5422,6 +5522,38 @@ index eac6310ec57b774519cf38bb7acdbaae6f9bd342..3503613cbd48d10dd5c0cada90c5b248
      },
    },
  );
+diff --git a/src/components/TextInput/TextInput.tsx b/src/components/TextInput/TextInput.tsx
+index 1e1005aa5d60255c736777a30169685cbea355da..651b051a4b0340b0da4cce27451e04d422d79a51 100644
+--- a/src/components/TextInput/TextInput.tsx
++++ b/src/components/TextInput/TextInput.tsx
+@@ -1,4 +1,5 @@
+ import { useCallback, useImperativeHandle, useLayoutEffect, useRef } from 'react'
++import { Platform } from 'nitro-ui-core'
+ import type { TextInput as NativeTextInput } from '../../specs/TextInput/TextInput.nitro'
+ import { TextInputHost } from './TextInputHost'
+ import type { TextInputProps } from './TextInputProps'
+@@ -72,6 +73,12 @@ export function TextInput(props: TextInputProps) {
+     return input
+   }, [])
+
++  const inputLayout: TextInputProps['layout'] = { height: multiline ? 120 : 44, overflow: 'hidden', ...layout }
++  // A single-line iOS field has no vertical scrolling. Let it grow to fit the scaled font.
++  if (Platform.OS === 'ios' && !multiline && typeof inputLayout.height === 'number' && typeof inputLayout.minHeight !== 'string') {
++    inputLayout.minHeight = Math.max(inputLayout.height, inputLayout.minHeight ?? 0)
++    delete inputLayout.height
++  }
+   return (
+     <TextInputHost
+       {...viewProps}
+@@ -79,7 +86,7 @@ export function TextInput(props: TextInputProps) {
+       multiline={multiline}
+       initialText={initialText.current}
+       placeholder={placeholder}
+-      layout={{ height: multiline ? 120 : 44, overflow: 'hidden', ...layout }}
++      layout={inputLayout}
+     />
+   )
+ }
 diff --git a/src/components/View.ts b/src/components/View.ts
 index 3a1dff45ef8eff8859fcd5bfb534b8e36ba716d5..424a201c8b3c5b00a1bd030318ab943c53653bb8 100644
 --- a/src/components/View.ts

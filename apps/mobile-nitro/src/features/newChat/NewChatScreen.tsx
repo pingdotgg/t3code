@@ -72,7 +72,7 @@ function InlineControl(props: {
         flexDirection: "row",
         alignItems: "center",
         gap: 6,
-        height: 44,
+        minHeight: 44,
         paddingLeft: 8,
         paddingRight: 8,
         flexShrink: 1,
@@ -389,7 +389,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         />
       ) : null}
       {worktree && !gitRepo ? (
-        <View layout={{ height: 44, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}>
+        <View layout={{ minHeight: 44, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}>
           <Text
             fontSize={14}
             color={theme.muted}

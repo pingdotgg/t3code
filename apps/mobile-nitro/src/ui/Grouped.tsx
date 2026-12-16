@@ -5,7 +5,7 @@ import { type ColorValue, Text, View } from "nitro-ui-renderer";
 import { Icon } from "./Icon.tsx";
 import { Pressable } from "./Pressable.tsx";
 import { useTheme } from "./theme.ts";
-import { rem, useTextRoles } from "./typography.ts";
+import { rem, useSystemFontScale, useTextRoles } from "./typography.ts";
 
 const SidebarListContext = createContext(false);
 
@@ -20,6 +20,8 @@ const GROUPED_ROW_LAYOUT = {
   paddingBottom: rem(0.75),
 } as const;
 const TITLE_COLUMN_LAYOUT = { flex: 1, gap: 4 } as const;
+const SINGLE_LINE_TITLE = { numberOfLines: 1, iosRenderer: "core-text" } as const;
+const WRAPPING_TITLE = { numberOfLines: 0, iosRenderer: "label" } as const;
 const FLEX_ONE_LAYOUT = { flex: 1 } as const;
 const DETAIL_LAYOUT = { maxWidth: "40%", flexShrink: 1 } as const;
 const SIDEBAR_PRESSABLE_STYLE = { cornerRadius: rem(1) } as const;
@@ -124,8 +126,27 @@ export const GroupedRow = memo(function GroupedRow(props: {
   const sidebar = useContext(SidebarListContext);
   const disabled = props.disabled === true;
   const tint = disabled ? theme.tertiary : props.tint;
-  if (sidebar) return <SidebarRow {...props} />;
-  const rowStyle = props.selected === true ? { background: theme.splitSelection } : undefined;
+  const fontScale = useSystemFontScale();
+  const stackDetail = fontScale >= 1.5;
+  const rowStyle = props.selected
+    ? sidebar
+      ? { ...SIDEBAR_PRESSABLE_STYLE, background: theme.threadSelected }
+      : { background: theme.splitSelection }
+    : undefined;
+  const wrap = fontScale > 1;
+  const hasColumn = props.subtitle !== undefined || (stackDetail && props.detail !== undefined);
+  // Nitro fixes the iOS renderer at mount. Remount only the title when it starts or stops wrapping.
+  const title = (
+    <Text
+      key={wrap ? "wrap" : "single"}
+      fontSize={size("body")}
+      color={tint ?? theme.foreground}
+      layout={hasColumn ? undefined : FLEX_ONE_LAYOUT}
+      {...(wrap ? WRAPPING_TITLE : SINGLE_LINE_TITLE)}
+    >
+      {props.title}
+    </Text>
+  );
   const children = (
     <>
       {props.icon === undefined ? null : (
@@ -135,32 +156,24 @@ export const GroupedRow = memo(function GroupedRow(props: {
           color={disabled ? theme.tertiary : (props.iconColor ?? tint ?? theme.icon)}
         />
       )}
-      {props.subtitle === undefined ? (
-        <Text
-          fontSize={size("body")}
-          color={tint ?? theme.foreground}
-          numberOfLines={1}
-          iosRenderer="core-text"
-          layout={FLEX_ONE_LAYOUT}
-        >
-          {props.title}
-        </Text>
-      ) : (
+      {hasColumn ? (
         <View layout={TITLE_COLUMN_LAYOUT}>
-          <Text
-            fontSize={size("body")}
-            color={tint ?? theme.foreground}
-            numberOfLines={1}
-            iosRenderer="core-text"
-          >
-            {props.title}
-          </Text>
-          <Text fontSize={size("footnote")} color={theme.muted} numberOfLines={2}>
-            {props.subtitle}
-          </Text>
+          {title}
+          {props.subtitle === undefined ? null : (
+            <Text fontSize={size("footnote")} color={theme.muted} numberOfLines={wrap ? 0 : 2}>
+              {props.subtitle}
+            </Text>
+          )}
+          {!stackDetail || props.detail === undefined ? null : (
+            <Text fontSize={size("footnote")} color={theme.muted}>
+              {props.detail}
+            </Text>
+          )}
         </View>
+      ) : (
+        title
       )}
-      {props.detail === undefined ? null : (
+      {stackDetail || props.detail === undefined ? null : (
         <Text
           fontSize={size("footnote")}
           color={theme.muted}
@@ -172,7 +185,7 @@ export const GroupedRow = memo(function GroupedRow(props: {
         </Text>
       )}
       {props.accessory}
-      {props.chevron === true ? (
+      {!sidebar && props.chevron === true ? (
         <Icon name="chevron.right" size={16} color={theme.chevron} />
       ) : null}
     </>
@@ -182,7 +195,11 @@ export const GroupedRow = memo(function GroupedRow(props: {
       {children}
     </View>
   ) : (
-    <Pressable onPress={props.onPress} layout={GROUPED_ROW_LAYOUT} style={rowStyle}>
+    <Pressable
+      onPress={props.onPress}
+      layout={GROUPED_ROW_LAYOUT}
+      style={rowStyle ?? (sidebar ? SIDEBAR_PRESSABLE_STYLE : undefined)}
+    >
       {children}
     </Pressable>
   );
@@ -205,79 +222,5 @@ export function LargeTitle(props: { readonly title: string; readonly topInset: n
     >
       {props.title}
     </Text>
-  );
-}
-
-// The RN app's sidebar SettingsRow: its value trails in the footnote style, no chevron, and the
-// open page sits on the selected-thread color like a selected chat.
-function SidebarRow(props: Parameters<typeof GroupedRow>[0]) {
-  const theme = useTheme();
-  const size = useTextRoles();
-  const disabled = props.disabled === true;
-  const tint = disabled ? theme.tertiary : props.tint;
-  const selectedStyle =
-    props.selected === true
-      ? { background: theme.threadSelected, cornerRadius: rem(1) }
-      : undefined;
-  const children = (
-    <>
-      {props.icon === undefined ? null : (
-        <Icon
-          name={props.icon}
-          size={22}
-          color={disabled ? theme.tertiary : (props.iconColor ?? tint ?? theme.icon)}
-        />
-      )}
-      {props.subtitle === undefined ? (
-        <Text
-          fontSize={size("body")}
-          color={tint ?? theme.foreground}
-          numberOfLines={1}
-          iosRenderer="core-text"
-          layout={FLEX_ONE_LAYOUT}
-        >
-          {props.title}
-        </Text>
-      ) : (
-        <View layout={TITLE_COLUMN_LAYOUT}>
-          <Text
-            fontSize={size("body")}
-            color={tint ?? theme.foreground}
-            numberOfLines={1}
-            iosRenderer="core-text"
-          >
-            {props.title}
-          </Text>
-          <Text fontSize={size("footnote")} color={theme.muted} numberOfLines={2}>
-            {props.subtitle}
-          </Text>
-        </View>
-      )}
-      {props.detail === undefined ? null : (
-        <Text
-          fontSize={size("footnote")}
-          color={theme.muted}
-          numberOfLines={1}
-          ellipsizeMode="tail"
-          layout={DETAIL_LAYOUT}
-        >
-          {props.detail}
-        </Text>
-      )}
-      {props.accessory}
-    </>
-  );
-  return props.onPress === undefined || disabled ? (
-    <View layout={GROUPED_ROW_LAYOUT} style={selectedStyle}>
-      {children}
-    </View>
-  ) : (
-    <Pressable
-      onPress={props.onPress}
-      layout={GROUPED_ROW_LAYOUT}
-      style={selectedStyle ?? SIDEBAR_PRESSABLE_STYLE}
-    >
-      {children}
-    </Pressable>
   );
 }

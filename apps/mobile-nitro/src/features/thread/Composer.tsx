@@ -127,6 +127,7 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import { DEFAULT_BASE_FONT_SIZE, DEFAULT_BODY_LINE_HEIGHT } from "../../state/preferences.logic.ts";
 import { getNativeVoice } from "../../state/voice.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
@@ -153,6 +154,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useSystemFontScale } from "../../ui/typography.ts";
 import { androidBottomChromeLine, showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
 import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentStrip.tsx";
@@ -190,14 +192,10 @@ import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
 
 // apps/mobile's composer: a 44 pt row in a pill (48 pt on phone, 62 pt / r31 on iPad split).
 const BUTTON = 44;
-// About six lines before the draft scrolls inside the composer.
+// Limit the space the draft can take above the keyboard.
 const MAX_INPUT_HEIGHT = 140;
-// apps/mobile's body role; the inset centres one line on the 44 pt buttons.
-const FONT_SIZE = 16;
-const LINE_HEIGHT = 23;
-const TEXT_INSET = (BUTTON - LINE_HEIGHT) / 2;
 // Narrower than a few characters, the inline slot cannot tell a wrapped draft from a squeezed one.
-const MIN_MEASURABLE_WIDTH = 3 * FONT_SIZE;
+const MIN_MEASURABLE_WIDTH = 3 * DEFAULT_BASE_FONT_SIZE;
 // An expanded draft's text clears the pill's rounded edge.
 const EXPANDED_TEXT_INSET = 14;
 const EDITOR_FILL_LAYOUT = { flex: 1 } as const;
@@ -482,7 +480,7 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
         flexDirection: "row",
         alignItems: "center",
         gap: 5,
-        height: BUTTON,
+        minHeight: BUTTON,
         paddingLeft: 6,
         paddingRight: 6,
         // Only the spelled-out label truncates; shrinking the icon-only chip would clip it.
@@ -596,7 +594,14 @@ export const Composer = memo(function Composer(props: {
   };
 }) {
   const theme = useTheme();
-  const { uiFonts } = useAppearanceTypography();
+  const { uiFonts, appearance } = useAppearanceTypography();
+  // The editor sets its own UIFont. Match apps/mobile's body role before applying Dynamic Type.
+  const fontScale = useSystemFontScale();
+  const fontSize = appearance.baseFontSize * fontScale;
+  const lineHeight =
+    Math.round((DEFAULT_BODY_LINE_HEIGHT * appearance.baseFontSize) / DEFAULT_BASE_FONT_SIZE) *
+    fontScale;
+  const textInset = Math.max(0, (BUTTON - Math.ceil(lineHeight)) / 2);
   const m = useMessages();
   const sides = useThreadContentInsets();
   const splitExpanded = useIsSplitExpanded();
@@ -653,7 +658,7 @@ export const Composer = memo(function Composer(props: {
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
   // expanded editor), and the width it had inline, so a draft that fits there collapses again.
   const [textSize, setTextSize] = useState({
-    height: LINE_HEIGHT,
+    height: lineHeight,
     expanded: false,
     inlineWidth: 0,
   });
@@ -1295,11 +1300,9 @@ export const Composer = memo(function Composer(props: {
     keptAttachments.length > 0 ||
     (expanded && attachments.length > 0) ||
     attachments.some((attachment) => voiceMessageDuration(attachment) !== null);
-  const editorHeight = Math.min(
-    MAX_INPUT_HEIGHT,
-    Math.max(BUTTON, textSize.height + 2 * TEXT_INSET),
-  );
-  const editorScrolls = textSize.height + 2 * TEXT_INSET > MAX_INPUT_HEIGHT;
+  const contentHeight = Math.max(lineHeight, textSize.height) + 2 * textInset;
+  const editorHeight = Math.min(MAX_INPUT_HEIGHT, Math.ceil(contentHeight));
+  const editorScrolls = contentHeight > MAX_INPUT_HEIGHT;
 
   // apps/mobile's onPasteText: a paste too long for the draft becomes a text attachment.
   const pasteText = async (text: string, state: ComposerEditorState) => {
@@ -1612,7 +1615,7 @@ export const Composer = memo(function Composer(props: {
               dictation.cancel();
               endQueuedRunEdit(props.threadRef);
             }}
-            layout={{ height: 36, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}
+            layout={{ minHeight: 36, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}
           >
             <Text
               fontSize={15}
@@ -1714,10 +1717,10 @@ export const Composer = memo(function Composer(props: {
                 }
                 textColor={theme.foreground}
                 placeholderColor={theme.secondary}
-                fontSize={FONT_SIZE}
+                fontSize={fontSize}
                 font={uiFonts.regular}
-                lineHeight={LINE_HEIGHT}
-                contentInsetVertical={TEXT_INSET}
+                lineHeight={lineHeight}
+                contentInsetVertical={textInset}
                 editable={editable}
                 scrollEnabled={editorScrolls}
                 enterBehavior={composerEnterBehavior}
@@ -1798,7 +1801,7 @@ export const Composer = memo(function Composer(props: {
                       { width, height, viewWidth },
                       draftRef.current || (offeredPromptSuggestion ?? ""),
                       {
-                        lineHeight: LINE_HEIGHT,
+                        lineHeight,
                         minMeasurableWidth: MIN_MEASURABLE_WIDTH,
                       },
                     ),

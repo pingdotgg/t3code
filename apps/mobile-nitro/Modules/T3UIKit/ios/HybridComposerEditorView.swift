@@ -1086,10 +1086,12 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     let inset = textView.textContainerInset
     let height: CGFloat
     let width: CGFloat
+    // The fitted height is rounded up. A fractional Dynamic Type line must still report its width.
+    let singleLineHeight = ceil(lineHeight)
     if value.isEmpty && !placeholderHint.isEmpty {
       let fitted = fittedPlaceholderSize()
       height = max(lineHeight, ceil(fitted.height))
-      width = height <= lineHeight + 0.5 ? ceil(fitted.width) : 0
+      width = height <= singleLineHeight ? ceil(fitted.width) : 0
     } else {
       // Fit independently of the current frame: with scrolling off, its height can clip lines.
       let fitted =
@@ -1097,7 +1099,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
         - inset.top - inset.bottom
       height = max(lineHeight, ceil(fitted))
       width =
-        height <= lineHeight + 0.5
+        height <= singleLineHeight
         ? ceil(textView.layoutManager.usedRect(for: textView.textContainer).width) : 0
     }
     // x carries the editor's own width.

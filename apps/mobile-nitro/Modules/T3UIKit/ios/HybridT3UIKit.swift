@@ -6,7 +6,7 @@ internal import Photos
 internal import UIKit
 internal import UniformTypeIdentifiers
 
-final class HybridT3UIKit: HybridT3UIKitSpec {
+final class HybridT3UIKit: HybridT3UIKitSpec, SystemFontScaleObserver {
   /// Every sheet that is up, bottom first. Only this keeps a controller alive: UIKit holds its
   /// close action and delegate weakly, so a sheet dropped from here stops reporting its dismissal.
   @MainActor private static var sheets: [SheetController] = []
@@ -94,6 +94,19 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
       SearchFieldTint.color = searchCursor
       SheetController.confirmTint = prominentAction
     }
+  }
+
+  private var fontScaleListener: (any Callback<(Double), Void>)?
+
+  func setOnSystemFontScaleChanged(listener: (any Callback<(Double), Void>)?) throws -> Double {
+    fontScaleListener = listener
+    let scale = SystemFontScale.shared
+    if listener == nil { scale.remove(self) } else { scale.add(self) }
+    return scale.value
+  }
+
+  func systemFontScaleDidChange(_ scale: Double) {
+    fontScaleListener?.callAndForget(scale)
   }
 
   func chromePosture() throws -> String {

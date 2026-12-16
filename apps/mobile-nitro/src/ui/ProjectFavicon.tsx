@@ -18,6 +18,7 @@ import { projectFaviconUrlAtom } from "../state/assets.ts";
 import { Icon } from "./Icon.tsx";
 import { appAtomRegistry } from "../state/registry.ts";
 import { projectChipColors, useTheme } from "./theme.ts";
+import { useSystemFontScale } from "./typography.ts";
 import { rasterizeSvg } from "./uikit.ts";
 
 const IDLE_TTL_MS = 60 * 60_000;
@@ -289,6 +290,8 @@ function ProjectGlyph(props: {
   };
 }) {
   const { icon, size, layout, opacity } = props;
+  // The glyph must fit the icon box, which the row may have already scaled.
+  const glyphSize = size / useSystemFontScale();
   const textOpacityStyle = leafOpacityStyle(opacity);
   const colors = projectChipColors(
     props.title,
@@ -309,7 +312,7 @@ function ProjectGlyph(props: {
     return (
       <View layout={layout}>
         <Text
-          fontSize={size * 0.8}
+          fontSize={glyphSize * 0.8}
           {...(textOpacityStyle === undefined ? {} : { style: textOpacityStyle })}
         >
           {icon.emoji}
@@ -321,7 +324,7 @@ function ProjectGlyph(props: {
   return (
     <View layout={layout} style={monogramStyle(colors.background, size, opacity)}>
       <Text
-        fontSize={size * ([...text].length === 1 ? 0.6 : 0.515625)}
+        fontSize={glyphSize * ([...text].length === 1 ? 0.6 : 0.515625)}
         fontWeight="bold"
         color={colors.foreground}
         numberOfLines={1}

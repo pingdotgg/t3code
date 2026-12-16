@@ -368,6 +368,9 @@ export declare class T3UIKit extends HybridObject {
    */
   androidBottomChromeLine(): number;
 
+  /** Returns the current iOS text multiplier and replaces the listener for later changes. */
+  setOnSystemFontScaleChanged(listener: ((scale: number) => void) | undefined): number;
+
   /**
    * iOS hardware/chrome posture: `"phone"`, `"pad"`, `"duo-folded"`, `"duo-unfolded-portrait"`,
    * or `"duo-unfolded-landscape"`. Android always reports `"phone"`.
