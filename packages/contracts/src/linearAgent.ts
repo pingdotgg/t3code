@@ -32,8 +32,8 @@ export const LINEAR_AGENT_SCOPES = [
 // Named as Linear's "new application" form names them.
 export const LINEAR_AGENT_APP_EVENTS = [
   "Agent session events",
-  "Permission changes",
   "Inbox notifications",
+  "Permission changes",
 ] as const;
 export const LINEAR_AGENT_AUTHORIZATION_EVENTS = ["OAuth authorization events"] as const;
 export const LINEAR_AGENT_NEW_APP_URL = "https://linear.app/settings/api/applications/new";

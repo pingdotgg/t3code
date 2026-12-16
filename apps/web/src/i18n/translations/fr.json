@@ -24387,10 +24387,7 @@
   "3c108ab0412f14e0": ["Ticket ", ["tracker"], ", ", ["identifier"], " : ", ["title"]],
   "41bac1a94e190990": [
     "Instantané pris lors de l’ajout ; les modifications ultérieures dans ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    { "i": 1, "v": "v" },
     " ne sont pas incluses."
   ],
   "5c6d2bdababdf950": ["Les variables inconnues sont laissées vides : ", ["variables"]],
@@ -24398,20 +24395,11 @@
   "4841c359c0d32f00": ["Vide : nom de branche propre à ", ["tracker"]],
   "ec57cbdf4e7a70fd": ["Vide : ", ["template"]],
   "f1731333328dc006": "Noms de branche issus des tickets",
-  "502afcff4f953ecb": [
-    "Par exemple ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "502afcff4f953ecb": ["Par exemple ", { "i": 1, "v": "v" }],
   "059ca9b9b1bf48b1": [
     "La branche que Start chat et Run pipeline créent à partir d’un ticket. Variables :",
     " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    { "i": 1, "v": "v" }
   ],
   "d7a973bd7ad555e8": "ticket branche nom modèle start chat run pipeline linear jira github",
   "2177f6ff8c459cc7": "Prompt par défaut",

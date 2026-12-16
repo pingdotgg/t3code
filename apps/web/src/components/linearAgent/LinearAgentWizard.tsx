@@ -18,7 +18,7 @@ import { WizardCreateAppStep } from "./WizardCreateAppStep";
 import { WizardInstallStep } from "./WizardInstallStep";
 import { WizardPublicUrlStep } from "./WizardPublicUrlStep";
 import { WizardRouteStep } from "./WizardRouteStep";
-import { WizardTestStep } from "./WizardTestStep";
+import { WizardTestStep, type LinearAgentTestRequest } from "./WizardTestStep";
 import { PublicUrlNotice } from "./linearAgentShared";
 
 export function LinearAgentWizard({
@@ -36,6 +36,7 @@ export function LinearAgentWizard({
   const status = query.data;
   const canEdit = useAtomValue(linearAgentEnvironment.saveApp.permissionAtom(environmentId));
   const [picked, setPicked] = useState<LinearAgentWizardStep | null>(initialStep);
+  const [testRequested, setTestRequested] = useState<LinearAgentTestRequest>(null);
   // Pin the resume step once: following it live would jump past a step the moment its data saves.
   if (picked === null && status) setPicked(status.resumeStep);
   const step = picked ?? status?.resumeStep ?? "public-url";
@@ -103,6 +104,8 @@ export function LinearAgentWizard({
                   step={step}
                   environmentId={environmentId}
                   status={status}
+                  testRequested={testRequested}
+                  onTestRequested={setTestRequested}
                   onClose={onClose}
                 />
               </fieldset>
@@ -145,11 +148,15 @@ function StepBody({
   step,
   environmentId,
   status,
+  testRequested,
+  onTestRequested,
   onClose,
 }: {
   readonly step: LinearAgentWizardStep;
   readonly environmentId: EnvironmentId;
   readonly status: NonNullable<ReturnType<typeof useLinearAgentStatus>["data"]>;
+  readonly testRequested: LinearAgentTestRequest;
+  readonly onTestRequested: (request: Exclude<LinearAgentTestRequest, null>) => void;
   readonly onClose: () => void;
 }) {
   switch (step) {
@@ -162,6 +169,14 @@ function StepBody({
     case "route":
       return <WizardRouteStep environmentId={environmentId} status={status} />;
     case "test":
-      return <WizardTestStep environmentId={environmentId} status={status} onNavigate={onClose} />;
+      return (
+        <WizardTestStep
+          environmentId={environmentId}
+          status={status}
+          requested={testRequested}
+          onRequested={onTestRequested}
+          onNavigate={onClose}
+        />
+      );
   }
 }

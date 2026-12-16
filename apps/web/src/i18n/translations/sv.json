@@ -24109,10 +24109,7 @@
   "3c108ab0412f14e0": [["tracker"], "-ärende, ", ["identifier"], ": ", ["title"]],
   "41bac1a94e190990": [
     "Ögonblicksbild från när det bifogades; senare ändringar i ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    { "i": 1, "v": "v" },
     " ingår inte."
   ],
   "5c6d2bdababdf950": ["Okända variabler lämnas tomma: ", ["variables"]],
@@ -24120,20 +24117,11 @@
   "4841c359c0d32f00": ["Tom: ", ["tracker"], "s eget grennamn"],
   "ec57cbdf4e7a70fd": ["Tom: ", ["template"]],
   "f1731333328dc006": "Grennamn från ärenden",
-  "502afcff4f953ecb": [
-    "Till exempel ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "502afcff4f953ecb": ["Till exempel ", { "i": 1, "v": "v" }],
   "059ca9b9b1bf48b1": [
     "Grenen som Start chat och Run pipeline skapar från ett ärende. Variabler:",
     " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    { "i": 1, "v": "v" }
   ],
   "d7a973bd7ad555e8": "ärende gren namn mall start chat run pipeline linear jira github",
   "2177f6ff8c459cc7": "Standardprompt",

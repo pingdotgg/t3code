@@ -24284,10 +24284,7 @@
   "3c108ab0412f14e0": ["Issue de ", ["tracker"], ", ", ["identifier"], ": ", ["title"]],
   "41bac1a94e190990": [
     "Captura feita no momento do anexo; edições posteriores em ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    { "i": 1, "v": "v" },
     " não são incluídas."
   ],
   "5c6d2bdababdf950": ["Variáveis desconhecidas ficam vazias: ", ["variables"]],
@@ -24295,20 +24292,11 @@
   "4841c359c0d32f00": ["Vazio: nome de branch nativo de ", ["tracker"]],
   "ec57cbdf4e7a70fd": ["Vazio: ", ["template"]],
   "f1731333328dc006": "Nomes de branch a partir de issues",
-  "502afcff4f953ecb": [
-    "Por exemplo ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "502afcff4f953ecb": ["Por exemplo ", { "i": 1, "v": "v" }],
   "059ca9b9b1bf48b1": [
     "O branch que Start chat e Run pipeline criam a partir de uma issue. Variáveis:",
     " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    { "i": 1, "v": "v" }
   ],
   "d7a973bd7ad555e8": "issue branch nome modelo start chat run pipeline linear jira github",
   "2177f6ff8c459cc7": "Prompt padrão",

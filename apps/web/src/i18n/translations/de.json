@@ -24335,10 +24335,7 @@
   "3c108ab0412f14e0": [["tracker"], "-Issue, ", ["identifier"], ": ", ["title"]],
   "41bac1a94e190990": [
     "Momentaufnahme beim Anhängen; spätere Änderungen in ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    { "i": 1, "v": "v" },
     " sind nicht enthalten."
   ],
   "5c6d2bdababdf950": ["Unbekannte Variablen bleiben leer: ", ["variables"]],
@@ -24346,20 +24343,11 @@
   "4841c359c0d32f00": ["Leer: eigener Branch-Name von ", ["tracker"]],
   "ec57cbdf4e7a70fd": ["Leer: ", ["template"]],
   "f1731333328dc006": "Branch-Namen aus Issues",
-  "502afcff4f953ecb": [
-    "Zum Beispiel ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "502afcff4f953ecb": ["Zum Beispiel ", { "i": 1, "v": "v" }],
   "059ca9b9b1bf48b1": [
     "Der Branch, den Start chat und Run pipeline aus einem Issue erstellen. Variablen:",
     " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    { "i": 1, "v": "v" }
   ],
   "d7a973bd7ad555e8": "issue branch name namensvorlage vorlage start chat run pipeline linear jira github",
   "2177f6ff8c459cc7": "Standard-Prompt",
@@ -24567,9 +24555,9 @@
   "f8b057cfdb5b61c1": "Redirect-URIs",
   "e433700aa49ee828": "App-Ereignisse",
   "8be288c1ec251134": "Autorisierungsereignisse",
-  "5048205e65c0e511": "Erstelle in Linear eine OAuth-Anwendung mit den Werten unten. Entwicklername, Entwickler-URL und Beschreibung können beliebig sein. Linear zeigt das Webhook-Signing-Secret im Formular, die Client-ID und das Client-Secret erst nach einem Klick auf Create. Füge alle drei hier ein.",
+  "5048205e65c0e511": "Erstelle in Linear eine OAuth-Anwendung mit den Werten unten. Für „Developer name“, „Developer URL“ und „Description“ geht jeder Wert. Linear zeigt das Webhook-Signaturgeheimnis im Formular, die Client-ID und das Client-Secret erst nach einem Klick auf „Create“. Füge alle drei hier ein.",
   "7473a4ec267e11ea": [
-    "Aktiviere Webhooks und hake diese Ereignisse an. Lass Public und Client credentials aus. Linear hat kein Feld für Scopes: J4 Code fordert ",
+    "Aktiviere Webhooks und hake diese Ereignisse an. „Public“ und „Client credentials“ ausgeschaltet lassen. Linear hat kein Feld für Scopes: J4 Code fordert ",
     {
       "i": 1,
       "v": "v"

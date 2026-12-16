@@ -16,13 +16,20 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Spinner } from "../ui/spinner";
 import { Field, linearAgentFailureText } from "./linearAgentShared";
 
+export type LinearAgentTestRequest = "issue" | "mention" | null;
+
 export function WizardTestStep({
   environmentId,
   status,
+  requested,
+  onRequested,
   onNavigate,
 }: {
   readonly environmentId: EnvironmentId;
   readonly status: LinearAgentStatus;
+  /** Held by the wizard, so the checks survive moving between steps but not reopening it. */
+  readonly requested: LinearAgentTestRequest;
+  readonly onRequested: (request: Exclude<LinearAgentTestRequest, null>) => void;
   readonly onNavigate: () => void;
 }) {
   const gt = useGT();
@@ -33,15 +40,13 @@ export function WizardTestStep({
   const [issue, setIssue] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  // The server has nothing to show until a webhook arrives, so remember that a test was started.
-  const [requested, setRequested] = useState<"issue" | "mention" | null>(null);
   const organizationId = organization ?? connected[0]?.organizationId ?? null;
   const test = status.test;
-  const started =
-    requested !== null || test.webhookReceived || test.sessionId !== null || test.error !== null;
-  const waiting = requested !== null && !test.webhookReceived && test.error === null;
+  // The server keeps the last run's checks; show them only for a test started in this wizard.
+  const started = requested !== null;
+  const waiting = started && !test.webhookReceived && test.error === null;
   const runQuery = useEnvironmentQuery(
-    test.pipelineRunId === null
+    !started || test.pipelineRunId === null
       ? null
       : serverEnvironment.pipelineRunLive({ environmentId, input: { runId: test.pipelineRunId } }),
   );
@@ -72,7 +77,7 @@ export function WizardTestStep({
       setFailure(linearAgentFailureText(result, gt`Could not start the test.`));
       return;
     }
-    setRequested(identifier === null ? "mention" : "issue");
+    onRequested(identifier === null ? "mention" : "issue");
   };
 
   const ticks: ReadonlyArray<{ readonly done: boolean; readonly label: string }> = [
@@ -163,7 +168,7 @@ export function WizardTestStep({
           ))}
         </ul>
       ) : null}
-      {test.threadId !== null ? (
+      {!started ? null : test.threadId !== null ? (
         <InlineButton onClick={() => openThread(test.threadId!)}>
           <T>Open the thread</T>
         </InlineButton>
@@ -172,7 +177,7 @@ export function WizardTestStep({
           <T>Open the run</T>
         </InlineButton>
       ) : null}
-      {test.error ? (
+      {started && test.error ? (
         <p role="alert" className="flex items-start gap-2 text-xs text-destructive">
           <XIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
           {test.error}

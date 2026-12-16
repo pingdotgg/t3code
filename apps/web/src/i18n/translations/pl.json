@@ -25946,10 +25946,7 @@
   "3c108ab0412f14e0": ["Zgłoszenie ", ["tracker"], ", ", ["identifier"], ": ", ["title"]],
   "41bac1a94e190990": [
     "Migawka wykonana przy dołączeniu; późniejsze zmiany w ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    { "i": 1, "v": "v" },
     " nie są uwzględnione."
   ],
   "5c6d2bdababdf950": ["Nieznane zmienne zostaną puste: ", ["variables"]],
@@ -25957,20 +25954,11 @@
   "4841c359c0d32f00": ["Puste: własna nazwa gałęzi ", ["tracker"]],
   "ec57cbdf4e7a70fd": ["Puste: ", ["template"]],
   "f1731333328dc006": "Nazwy gałęzi ze zgłoszeń",
-  "502afcff4f953ecb": [
-    "Na przykład ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "502afcff4f953ecb": ["Na przykład ", { "i": 1, "v": "v" }],
   "059ca9b9b1bf48b1": [
     "Gałąź tworzona ze zgłoszenia przez Start chat i Run pipeline. Zmienne:",
     " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    { "i": 1, "v": "v" }
   ],
   "d7a973bd7ad555e8": "zgłoszenie gałąź nazwa szablon start chat run pipeline linear jira github",
   "2177f6ff8c459cc7": "Domyślny prompt",

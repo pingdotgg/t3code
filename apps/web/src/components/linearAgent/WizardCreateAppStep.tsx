@@ -104,12 +104,10 @@ export function WizardCreateAppStep({
             <T>Check the public URL in step 1 to get the webhook URL.</T>
           </p>
         )}
-        <CopyRow label={gt`App events`} value={status.appEvents.join("\n")} multiline />
-        <CopyRow
-          label={gt`Authorization events`}
-          value={status.authorizationEvents.join("\n")}
-          multiline
-        />
+        <div className="flex flex-wrap gap-x-8 gap-y-2 px-2.5">
+          <EventList label={gt`App events`} events={status.appEvents} />
+          <EventList label={gt`Authorization events`} events={status.authorizationEvents} />
+        </div>
         <p className="text-xs text-muted-foreground">
           <T>
             Turn on Webhooks and tick these events. Leave Public and Client credentials off. Linear
@@ -187,6 +185,26 @@ export function WizardCreateAppStep({
         ) : null}
         {failure ? <span className="text-xs text-destructive">{failure}</span> : null}
       </div>
+    </div>
+  );
+}
+
+/** Checkboxes in Linear's form, so a list to tick off rather than values to copy. */
+function EventList({
+  label,
+  events,
+}: {
+  readonly label: string;
+  readonly events: ReadonlyArray<string>;
+}) {
+  return (
+    <div>
+      <div className="text-2xs text-muted-foreground">{label}</div>
+      <ul className="list-disc pl-4 text-xs">
+        {events.map((event) => (
+          <li key={event}>{event}</li>
+        ))}
+      </ul>
     </div>
   );
 }
