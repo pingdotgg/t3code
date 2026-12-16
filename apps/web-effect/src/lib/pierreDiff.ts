@@ -578,7 +578,7 @@ const splitLines = (contents: string): ReadonlyArray<string> => {
 const sameLine = (patchLine: string | undefined, fileLine: string | undefined) =>
   patchLine !== undefined &&
   fileLine !== undefined &&
-  patchLine.replace(/\s/g, "") === fileLine.replace(/\s/g, "");
+  (patchLine === fileLine || patchLine.replace(/\s/g, "") === fileLine.replace(/\s/g, ""));
 
 const hunkSideEnd = (start: number, count: number) => start - (count === 0 ? 0 : 1) + count;
 
