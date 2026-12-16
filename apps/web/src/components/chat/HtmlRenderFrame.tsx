@@ -88,21 +88,20 @@ export function HtmlRenderFrame(props: {
     <div ref={observeBox} className="group/html-render relative" style={{ height }}>
       {src !== null ? (
         <>
-          {/* One live copy of the page: the inline one unmounts while the dialog runs its own. */}
-          {expanded ? null : (
-            <HtmlRenderDocument
-              src={src}
-              title={title}
-              threadRef={props.threadRef}
-              className="block size-full"
-              containScroll
-              onContentHeight={(height) => {
-                rememberContentHeight(attachmentId, height);
-                setContentHeight(height);
-              }}
-              onFullscreenChange={onFullscreenChange}
-            />
-          )}
+          <HtmlRenderDocument
+            src={src}
+            title={title}
+            threadRef={props.threadRef}
+            // Hidden rather than unmounted while the dialog runs its own copy: browsers stop
+            // rendering a display:none frame, and the page keeps its state for when it closes.
+            className={expanded ? "hidden" : "block size-full"}
+            containScroll
+            onContentHeight={(height) => {
+              rememberContentHeight(attachmentId, height);
+              setContentHeight(height);
+            }}
+            onFullscreenChange={onFullscreenChange}
+          />
           <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
             <SharedTooltipTrigger
               render={
@@ -143,11 +142,7 @@ export function HtmlRenderFrame(props: {
               src={expandedSrc}
               htmlRender={props.htmlRender}
               threadRef={props.threadRef}
-              onClose={() => {
-                setExpandedSrc(null);
-                // The inline page reloads on close, so it needs a URL that has not expired.
-                if (loaded !== null && loaded.expiresAt <= Date.now()) setLoaded(null);
-              }}
+              onClose={() => setExpandedSrc(null)}
             />
           ) : null}
         </>
