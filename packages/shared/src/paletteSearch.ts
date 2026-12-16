@@ -211,6 +211,17 @@ function skipAccents(characters: ArrayLike<string>, from: number): number {
   return position;
 }
 
+// Where the letter at `at` ends, past its decomposed accents and a kana voicing
+// mark it composes with, which the query folds away: "\u30cf\u309a" reads as "\u30cf".
+function letterEnd(text: string, at: number): number {
+  const end = skipAccents(text, at + 1);
+  return end < text.length &&
+    KANA_VOICING_MARK.test(text[end]!) &&
+    (text[at]! + text[end]).normalize("NFC").length === 1
+    ? end + 1
+    : end;
+}
+
 function foldSearchField(source: string): SearchField {
   const length = source.length;
   const wordStarts = new Uint8Array(length);
@@ -560,30 +571,26 @@ function matchTokenTypo(field: SearchField, token: PreparedToken, isPrimary: boo
     return 0;
   }
 
+  let letters: TypoLetters | undefined;
   for (let wordIndex = 0; wordIndex < wordStartIndices.length; wordIndex++) {
     const index = wordStartIndices[wordIndex]!;
     // People rarely mistype the first letter, so a typo keeps it, unless it
     // swaps the first two of a longer word ("ing" is not "nig…").
     const first = text[index];
-    const nextIndex = field.accented ? skipAccents(text, index + 1) : index + 1;
-    const firstLetterKept =
-      first === token.firstChar ||
-      (tokenLen > 3 && first === token.secondChar && text[nextIndex] === token.firstChar);
-    if (!firstLetterKept) continue;
-    // The whole run, across camelCase joins: "githbu" is "GitHub". `ends`
-    // maps each letter to its source end, after any decomposed accent.
-    let word = first!;
-    const ends = [nextIndex];
-    for (let at = nextIndex; at < textLen && ALPHANUMERIC.test(text[at]!);) {
-      word += text[at];
-      at = field.accented ? skipAccents(text, at + 1) : at + 1;
-      ends.push(at);
-    }
-    const wordLen = word.length;
-    if (tokenLen <= wordLen && withinOneEditSlice(tokenText, word, 0, tokenLen, short)) {
+    if (first !== token.firstChar && (tokenLen <= 3 || first !== token.secondChar)) continue;
+    letters ??= typoLetters(field);
+    const start = letters.at[index]!;
+    if (first !== token.firstChar && letters.text[start + 1] !== token.firstChar) continue;
+    // The whole run, across camelCase joins: "githbu" is "GitHub".
+    const wordLen = letters.runEnds[start]! - start;
+    const ends = letters.ends;
+    if (
+      tokenLen <= wordLen &&
+      withinOneEditSlice(tokenText, letters.text, start, tokenLen, short)
+    ) {
       if (isPrimary) {
         matchedTokenStart = index;
-        matchedTokenEnd = ends[tokenLen - 1]!;
+        matchedTokenEnd = ends[start + tokenLen - 1]!;
         matchedTokenLetters = undefined;
       }
       return TYPO;
@@ -591,25 +598,62 @@ function matchTokenTypo(field: SearchField, token: PreparedToken, isPrimary: boo
     if (
       !short &&
       tokenLen - 1 <= wordLen &&
-      withinOneEditSlice(tokenText, word, 0, tokenLen - 1, false)
+      withinOneEditSlice(tokenText, letters.text, start, tokenLen - 1, false)
     ) {
       if (isPrimary) {
         matchedTokenStart = index;
-        matchedTokenEnd = ends[tokenLen - 2]!;
+        matchedTokenEnd = ends[start + tokenLen - 2]!;
         matchedTokenLetters = undefined;
       }
       return TYPO;
     }
-    if (tokenLen + 1 <= wordLen && withinOneEditSlice(tokenText, word, 0, tokenLen + 1, false)) {
+    if (
+      tokenLen + 1 <= wordLen &&
+      withinOneEditSlice(tokenText, letters.text, start, tokenLen + 1, false)
+    ) {
       if (isPrimary) {
         matchedTokenStart = index;
-        matchedTokenEnd = ends[tokenLen]!;
+        matchedTokenEnd = ends[start + tokenLen]!;
         matchedTokenLetters = undefined;
       }
       return TYPO;
     }
   }
   return 0;
+}
+
+interface TypoLetters {
+  /** The field's letters, each without its decomposed accents or composing voicing mark. */
+  readonly text: string;
+  /** Source index of a letter to its index in `text`. */
+  readonly at: Int32Array;
+  /** Letter index to its source end, after anything folded into it. */
+  readonly ends: ReadonlyArray<number>;
+  /** Letter index to the first non-alphanumeric letter after it. */
+  readonly runEnds: Int32Array;
+}
+
+// Read once per token, so each word start compares slices and stops at its
+// first mismatch instead of rebuilding its run: kana titles start a word at
+// every letter.
+function typoLetters(field: SearchField): TypoLetters {
+  const source = field.text;
+  const at = new Int32Array(source.length);
+  const ends: number[] = [];
+  let text = "";
+  for (let index = 0; index < source.length;) {
+    at[index] = text.length;
+    text += source[index];
+    index = field.accented ? letterEnd(source, index) : index + 1;
+    ends.push(index);
+  }
+  const runEnds = new Int32Array(text.length);
+  let runEnd = text.length;
+  for (let letter = text.length - 1; letter >= 0; letter--) {
+    runEnds[letter] = runEnd;
+    if (!ALPHANUMERIC.test(text[letter]!)) runEnd = letter;
+  }
+  return { text, at, ends, runEnds };
 }
 
 /**
