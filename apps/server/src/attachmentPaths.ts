@@ -2,7 +2,13 @@
 import * as NodePath from "node:path";
 
 export function hasVersionedText(extension: string) {
-  return extension === ".rtf" || extension === ".odp";
+  return (
+    extension === ".rtf" ||
+    extension === ".odp" ||
+    extension === ".ipynb" ||
+    extension === ".xlsx" ||
+    extension === ".epub"
+  );
 }
 
 // Current first, followed by older sidecars that must still be removed with the attachment.
@@ -13,7 +19,9 @@ function textSidecars(path: string): [string, ...string[]] {
   // Keep sidecars under <attachment id>.<extension>.txt for the pending-upload sweep.
   const base = path.slice(0, -extension.length) + extension;
   const v2 = `${base}-v2.txt`;
-  return extension === ".rtf" ? [`${base}-v3.txt`, v2, legacy] : [v2, legacy];
+  return extension === ".rtf"
+    ? [`${base}-v6.txt`, `${base}-v5.txt`, `${base}-v4.txt`, `${base}-v3.txt`, v2, legacy]
+    : [v2, legacy];
 }
 
 export function extractedTextPath(path: string) {

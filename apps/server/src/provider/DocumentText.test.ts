@@ -219,8 +219,13 @@ describe("DocumentText", () => {
         ],
         [
           "tables",
-          String.raw`{\rtf1\ansi Stock\par\trowd\cellx2000\cellx4000\pard\intbl Item\cell Qty\cell\row\trowd\cellx2000\cellx4000\pard\intbl Apples\par\pard\intbl green\cell 3\cell\row\pard After\par}`,
-          "Stock\nItem\tQty\t\nApples green\t3\t\nAfter",
+          String.raw`{\rtf1\ansi Stock\par\trowd\cellx2000\cellx4000\pard\intbl Item\cell Qty\cell\row\trowd\cellx2000\cellx4000\pard\intbl Granny\tab Smith\par\pard\intbl apples\cell 3\cell\row\pard Total\tab 3\par}`,
+          "Stock\nItem\tQty\t\nGranny Smith apples\t3\t\nTotal\t3",
+        ],
+        [
+          "placeholder-fields",
+          String.raw`{\rtf1\ansi Name: {\field{\*\fldinst MACROBUTTON  None fill me}} {\field{\*\fldinst MACROBUTTON  None caf\u233\'e9 \u1048\'3f\u1084\'3f\u1103\'3f \u21517\'3f\u21069\'3f a \{b\} c\\d}} {\v{\field{\*\fldinst MACROBUTTON  None secret}}}{\field{\*\fldinst MACROBUTTON NoMacro [old]}{\fldrslt [shown]}}{\field{\*\fldinst MACROBUTTON NoMacro}{\fldrslt  once}}\par}`,
+          "Name: fill me caf\u00e9 \u0418\u043c\u044f \u540d\u524d a {b} c\\d [shown] once",
         ],
       ] as const;
 
@@ -276,6 +281,7 @@ describe("DocumentText", () => {
       const documents = yield* DocumentText.DocumentText;
       const path = NodePath.join(config.attachmentsDir, "survey.ipynb");
       const rawSource = String.raw`\begin{tabular}{lr} North & 120 \\ \end{tabular}`;
+      const placeholder = "<IPython.core.display.Markdown object>";
       const notebookWithBom =
         "\uFEFF" +
         JSON.stringify({
@@ -297,6 +303,16 @@ describe("DocumentText", () => {
                 {
                   output_type: "display_data",
                   data: { "text/markdown": ["| Region | Tonnes |\n", "| North | 120 |"] },
+                  metadata: {},
+                },
+                {
+                  output_type: "display_data",
+                  data: { "text/plain": [placeholder], "text/markdown": ["**Total: 120**"] },
+                  metadata: {},
+                },
+                {
+                  output_type: "display_data",
+                  data: { "text/plain": placeholder, "text/markdown": " \0" },
                   metadata: {},
                 },
                 {
@@ -325,15 +341,17 @@ describe("DocumentText", () => {
           ],
         });
       NodeFS.writeFileSync(path, notebookWithBom);
+      NodeFS.writeFileSync(path + ".txt", placeholder);
 
-      const extractedPath = yield* documents.ensure(path);
-      expect(extractedPath).toBe(path + ".txt");
-      const extracted = NodeFS.readFileSync(path + ".txt", "utf8");
+      const sidecar = extractedTextPath(path);
+      expect(yield* documents.ensure(path)).toBe(sidecar);
+      const extracted = NodeFS.readFileSync(sidecar, "utf8");
       expect(extracted).toContain("Vessel: Larkspur");
       expect(extracted).toContain("301\n");
       expect(extracted).toContain("100%|##########|\n");
       expect(extracted).not.toContain("10%|#");
       expect(extracted).toContain("| Region | Tonnes |\n| North | 120 |\n");
+      expect(extracted).toContain(`**Total: 120**\n${placeholder}\n`);
       expect(extracted).toContain("Plain summary\nZeroDivisionError: division by zero");
       expect(extracted).not.toContain("*Markdown summary*");
       expect(extracted).not.toContain("iVBORw0KGgo");
@@ -341,14 +359,14 @@ describe("DocumentText", () => {
       expect(extracted).not.toContain("\u001b");
       expect(extracted).toContain(`## Cell 3 (raw)\n${rawSource}`);
 
-      const before = NodeFS.statSync(path + ".txt").mtimeMs;
+      const before = NodeFS.statSync(sidecar).mtimeMs;
       // A changed binary would fail parsing if the cached extraction were not reused.
       NodeFS.writeFileSync(path, "invalid notebook");
       const results = yield* Effect.all([documents.ensure(path), documents.ensure(path)], {
         concurrency: "unbounded",
       });
-      expect(results).toEqual([path + ".txt", path + ".txt"]);
-      expect(NodeFS.statSync(path + ".txt").mtimeMs).toBe(before);
+      expect(results).toEqual([sidecar, sidecar]);
+      expect(NodeFS.statSync(sidecar).mtimeMs).toBe(before);
 
       const limitedPath = NodePath.join(config.attachmentsDir, "limited.ipynb");
       NodeFS.writeFileSync(
@@ -423,12 +441,21 @@ describe("DocumentText", () => {
             "xl/_rels/workbook.xml.rels":
               '<Relationships><Relationship Id="a" Target="worksheets/a.xml"/><Relationship Id="b" Target="worksheets/b.xml"/><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>',
             "xl/sharedStrings.xml": "<sst><si><t>Lantern</t></si></sst>",
+            "xl/styles.xml":
+              '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="yyyy-mm-dd&#xA;&#x9;hh:mm"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>',
             "xl/worksheets/a.xml":
               '<worksheet><row><c t="s"><v>0</v></c><c><f>SUM(11,22)</f><v>33</v></c></row></worksheet>',
             "xl/worksheets/b.xml":
-              '<worksheet><row><c r="A1" t="b"><v>1</v></c><c r="B1" t="b"><v>0</v></c></row></worksheet>',
+              '<worksheet><row><c r="A1" t="b"><v>1</v></c><c r="B1" t="b"><v>0</v></c></row>' +
+              '<row><c s="1"><v>46023.5</v></c><c><v>3</v></c></row></worksheet>',
           },
-          expected: ["## Sheet: Inventory", "Lantern\t33", "## Sheet: Flags", "true\tfalse"],
+          expected: [
+            "## Sheet: Inventory",
+            "Lantern\t33",
+            "## Sheet: Flags",
+            "true\tfalse",
+            "46023.5 [Excel numFmtId=164; format=yyyy-mm-dd hh:mm; date system 1900]\t3",
+          ],
         },
         {
           ext: "pptx",
@@ -498,7 +525,8 @@ describe("DocumentText", () => {
               '<package><manifest><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/></manifest><spine><itemref idref="b"/><itemref idref="a"/></spine></package>',
             "OEBPS/b.xhtml":
               '<!DOCTYPE html><html><head><title>My Novel</title></head><body><h1>First chapter</h1><p>Map: <img src="map.png" alt="North &amp; south piers"/>.</p><table><tr><th>Heading</th><th>Total</th></tr><tr><td>Value</td><td>731</td></tr></table><p hidden="">Draft note</p><p style="display:none!important">Hidden styled</p><template><p>Template text</p></template></body></html>',
-            "OEBPS/a.xhtml": "<html><body><p>Last chapter</p></body></html>",
+            "OEBPS/a.xhtml":
+              '<html><body><p>Last chapter</p><pre><code>payload = """A\n<span></span>\n\nB"""</code></pre><p>One\n\n\nTwo</p></body></html>',
           },
           expected: [
             "## Chapter 1",
@@ -507,7 +535,7 @@ describe("DocumentText", () => {
             "Heading\tTotal",
             "Value\t731",
             "## Chapter 2",
-            "Last chapter",
+            'Last chapter\npayload = """A\n\n\nB"""\nOne\n\nTwo',
           ],
           absent: ["My Novel", "Draft note", "Hidden styled", "Template text"],
         },
@@ -541,6 +569,8 @@ describe("DocumentText", () => {
         if (!verifiedViaWorker.has(item.ext)) {
           verifiedViaWorker.add(item.ext);
           if (item.ext === "odp") NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
+          if (item.ext === "xlsx") NodeFS.writeFileSync(path + ".txt", "Stale text");
+          if (item.ext === "epub") NodeFS.writeFileSync(path + ".txt", 'payload = """A\n\nB"""');
           expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
           expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(extracted);
         }

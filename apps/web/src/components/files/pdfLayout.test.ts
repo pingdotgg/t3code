@@ -69,6 +69,7 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindIncludes("季度\n报告", "季度报告")).toBe(true);
     expect(pdfFindIncludes("四半期\nレポート", "四半期レポート")).toBe(true);
     expect(pdfFindIncludes("季度 报告", "季度报告")).toBe(false);
+    expect(pdfFindIncludes("人々\nの暮らし", "人々の暮らし")).toBe(true);
     expect(pdfFindMatchRuns(["前文", "季度", "\n", "报告"], "季度报告")).toEqual([
       false,
       true,
