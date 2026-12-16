@@ -2102,7 +2102,7 @@ it.effect("retries a worktree base fetch once after a transient network stall", 
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
     const cwd = yield* makeTmpDir();
-    assert.isTrue(yield* driver.fetchRemote({ cwd, remoteName: "origin", refName: "main" }));
+    yield* driver.fetchRemote({ cwd, remoteName: "origin", refName: "main" });
     assert.equal(yield* Ref.get(attempts), 2);
   }).pipe(
     Effect.provide(

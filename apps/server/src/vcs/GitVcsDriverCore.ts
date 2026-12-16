@@ -882,6 +882,17 @@ function fetchFailureDetail(stderr: string): string | undefined {
   return undefined;
 }
 
+// curl error 28: the low-speed limit aborted a stalled transfer, or a connection timed out.
+function isNetworkStallFailure(stderr: string): boolean {
+  return stderr
+    .split(/\r?\n/)
+    .some((line) =>
+      /^(?:error: RPC failed; curl 28 |fatal: unable to access '[^']*': (?:Operation too slow|Operation timed out|Connection timed out)\b)/i.test(
+        line.trim(),
+      ),
+    );
+}
+
 // Git 2.53+ reports ref races as fetching-ref failures; older versions say cannot lock ref.
 function isRefLockFailure(stderr: string): boolean {
   return stderr
@@ -9876,14 +9887,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const fetchRemote = Effect.fn("fetchRemote")(function* (input: GitVcsDriver.GitFetchRemoteInput) {
     const args = ["fetch", "--quiet", "--", input.remoteName];
+    const hostEnv = yield* HostProcess.Environment;
+    // Without a low-speed limit curl waits on a stalled HTTPS socket until the command timeout.
+    const lowSpeedLimitEnv = gitConfigEnv(hostEnv, "http.lowSpeedLimit", "1000", hostPlatform);
+    const lowSpeedEnv = {
+      ...lowSpeedLimitEnv,
+      ...gitConfigEnv({ ...hostEnv, ...lowSpeedLimitEnv }, "http.lowSpeedTime", "30", hostPlatform),
+    };
     const options = {
-      env: STATUS_UPSTREAM_REFRESH_ENV,
+      env: { ...STATUS_UPSTREAM_REFRESH_ENV, ...lowSpeedEnv },
       fallbackErrorDetail: `git fetch ${input.remoteName} failed`,
       timeoutMs: FETCH_REMOTE_TIMEOUT_MS,
     };
     // Another fetch in the same repository, such as the background status
     // poll, can win the race for a remote-tracking ref. The loser fails, but
-    // the ref is free again by the time a rerun needs it, so retry once.
+    // the ref is free again by the time a rerun needs it, so retry once. A
+    // stalled or timed-out connection is usually a brief hiccup; it gets one rerun too.
     const runFetch = (fetchArgs: readonly string[]) => {
       const run = executeGitWithStableDiagnostics(
         "GitVcsDriver.fetchRemote",
@@ -9896,7 +9915,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       return run.pipe(
         Effect.filterOrElse(
-          (result) => !(result.exitCode !== 0 && isRefLockFailure(result.stderr)),
+          (result) =>
+            result.exitCode === 0 ||
+            !(isRefLockFailure(result.stderr) || isNetworkStallFailure(result.stderr)),
           (_result) => run,
         ),
       );
