@@ -15,6 +15,7 @@ import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { useHasSoftwareKeyboard } from "../hooks/useSoftwareKeyboardOpen";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { useThreadPopout } from "../threadPopoutStore";
 import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
@@ -85,6 +86,7 @@ export function ThreadRouteView({
   background?: boolean;
 }) {
   const navigate = useNavigate();
+  const fitComposer = useHasSoftwareKeyboard() && !background;
   // Matches still name the thread being left while a navigation away from it loads.
   const navigating = useRouterState({ select: (state) => state.isLoading });
   const draftId = target.kind === "draft" ? target.draftId : null;
@@ -267,6 +269,7 @@ export function ThreadRouteView({
 
   return (
     <SidebarInset
+      ref={fitComposer ? fitThreadToVisualViewport : undefined}
       className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
       inert={background}
     >
@@ -276,6 +279,36 @@ export function ThreadRouteView({
       {background ? null : redirect}
     </SidebarInset>
   );
+}
+
+// A keyboard can leave the thread's viewport units taller than the visible
+// area. Resize the pane, not the overlay, so the timeline still owns scrolling.
+function fitThreadToVisualViewport(inset: HTMLElement | null) {
+  const viewport = window.visualViewport;
+  if (!inset || !viewport) return;
+
+  const update = () => {
+    // Leave pinch zoom free to pan the full layout.
+    const fit =
+      viewport.scale === 1 &&
+      viewport.height > 0 &&
+      document.activeElement?.closest("[data-chat-composer-form]")?.closest("main") === inset;
+    inset.style.maxHeight = fit ? `calc(${viewport.height}px - env(safe-area-inset-top))` : "";
+    inset.style.top = fit && viewport.offsetTop > 0 ? `${viewport.offsetTop}px` : "";
+  };
+  update();
+  inset.addEventListener("focusin", update);
+  inset.addEventListener("focusout", update);
+  viewport.addEventListener("resize", update);
+  viewport.addEventListener("scroll", update);
+  return () => {
+    inset.removeEventListener("focusin", update);
+    inset.removeEventListener("focusout", update);
+    viewport.removeEventListener("resize", update);
+    viewport.removeEventListener("scroll", update);
+    inset.style.maxHeight = "";
+    inset.style.top = "";
+  };
 }
 
 function ThreadLoadFailedState({ error }: { error: string }) {
