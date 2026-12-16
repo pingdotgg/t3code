@@ -7267,3 +7267,130 @@ it.effect(
       assert.strictEqual(listShellsCalls, 8);
     }),
 );
+
+it.effect.each(["github", "meituan"] as const)(
+  "caches a cold fallback route for 15 minutes on %s hosts without extending it on hits",
+  (providerName) =>
+    Effect.gen(function* () {
+      const host = providerName === "github" ? "github.com" : "git.sankuai.com";
+      let listShellsCalls = 0;
+      const summaryCwds: Array<string> = [];
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "notes", workspaceRoot: "/a" }),
+          project({
+            id: "p2",
+            title: "web",
+            workspaceRoot: "/b",
+            repository: "acme/web",
+            provider: providerName,
+            host,
+          }),
+          project({
+            id: "p3",
+            title: "other",
+            workspaceRoot: "/c",
+            repository: "acme/other",
+            provider: providerName,
+            host,
+          }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make(providerName), {
+            ...(providerName === "meituan" ? keyedByCanonicalKey : {}),
+            getChangeRequest: ({ cwd }) =>
+              Effect.sync(() => {
+                summaryCwds.push(cwd);
+                return hostedChangeRequest("Body");
+              }),
+          }),
+        ],
+        onListShells: () => {
+          listShellsCalls += 1;
+        },
+      });
+      const ref = {
+        projectId: "p1" as ProjectId,
+        host,
+        repository: "acme/web",
+        number: 1,
+      };
+      const read = () => service.summary(ref, { bypassCache: true });
+
+      assert.strictEqual((yield* read())?.number, 1);
+      assert.strictEqual(listShellsCalls, 1);
+
+      yield* TestClock.adjust("10 minutes");
+      yield* read();
+      yield* TestClock.adjust("4 minutes");
+      yield* read();
+      assert.strictEqual(listShellsCalls, 1);
+      assert.deepStrictEqual(summaryCwds, ["/b", "/b", "/b"]);
+
+      yield* TestClock.adjust("2 minutes");
+      yield* read();
+      assert.strictEqual(listShellsCalls, 2);
+      assert.deepStrictEqual(summaryCwds, ["/b", "/b", "/b", "/b"]);
+    }),
+);
+
+it.effect("does not cache a fallback route whose workspace scan raced a full invalidation", () =>
+  Effect.gen(function* () {
+    const scanStarted = yield* Deferred.make<void>();
+    const releaseScan = yield* Deferred.make<void>();
+    let paused = false;
+    let listShellsCalls = 0;
+    const summaryCwds: Array<string> = [];
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "notes", workspaceRoot: "/a" }),
+        project({ id: "p2", title: "web", workspaceRoot: "/b", repository: "acme/web" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: ({ cwd }) =>
+            Effect.sync(() => {
+              summaryCwds.push(cwd);
+              return hostedChangeRequest("Body");
+            }),
+        }),
+      ],
+      sourceControlProvider: {
+        resolveRemoteWebHost: ({ cwd }: { readonly cwd: string }) =>
+          Effect.gen(function* () {
+            if (cwd === "/b" && !paused) {
+              paused = true;
+              yield* Deferred.succeed(scanStarted, undefined);
+              yield* Deferred.await(releaseScan);
+            }
+            return null;
+          }),
+      } as unknown as SourceControlProvider["Service"],
+      onListShells: () => {
+        listShellsCalls += 1;
+      },
+    });
+    const ref = {
+      projectId: "p1" as ProjectId,
+      host: "github.com",
+      repository: "acme/web",
+      number: 1,
+    };
+
+    const inFlight = yield* service.summary(ref, { bypassCache: true }).pipe(Effect.forkChild());
+    yield* Deferred.await(scanStarted);
+    yield* service.invalidate({});
+    yield* Deferred.succeed(releaseScan, undefined);
+
+    assert.strictEqual((yield* Fiber.join(inFlight))?.number, 1);
+    assert.strictEqual(listShellsCalls, 1);
+    assert.deepStrictEqual(summaryCwds, ["/b"]);
+
+    // The invalidated scan was not cached, so the next lookup rescans and caches a fresh route.
+    assert.strictEqual((yield* service.summary(ref, { bypassCache: true }))?.number, 1);
+    assert.strictEqual(listShellsCalls, 2);
+    assert.strictEqual((yield* service.summary(ref, { bypassCache: true }))?.number, 1);
+    assert.strictEqual(listShellsCalls, 2);
+    assert.deepStrictEqual(summaryCwds, ["/b", "/b", "/b"]);
+  }),
+);

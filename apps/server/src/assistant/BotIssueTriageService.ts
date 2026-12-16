@@ -159,8 +159,8 @@ export class BotIssueTriageService extends Context.Service<
   {
     /** Reset or start the watermark whenever the relevant settings change. */
     readonly syncSettings: (settings: ServerSettings) => Effect.Effect<void>;
-    /** Analyze at most a few new issues and add three-line proposals to the Router inbox. */
-    readonly sweepNewIssues: () => Effect.Effect<void>;
+    /** Analyze at most a few new issues and add three-line proposals to the Router inbox. Returns count added. */
+    readonly sweepNewIssues: () => Effect.Effect<number>;
     /** Pending proposals, minus any issue an active work item already tracks. */
     readonly listPendingInboxItems: (
       trackedDeliveryUrls: ReadonlySet<string>,
@@ -868,26 +868,26 @@ const make = Effect.gen(function* () {
 
   const sweepNewIssues: BotIssueTriageService["Service"]["sweepNewIssues"] = Effect.fnUntraced(
     function* () {
-      if (Option.isNone(trackerIssues)) return;
+      if (Option.isNone(trackerIssues)) return 0;
       const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
-      if (settings === null) return;
+      if (settings === null) return 0;
       if (!settings.botEnabled || !settings.botAutoTriageNewIssues || settings.botThreadId === null)
-        return;
+        return 0;
       const shouldRun = yield* backgroundPolicy.shouldRunHostWork.pipe(
         Effect.orElseSucceed(() => false),
       );
-      if (!shouldRun) return;
+      if (!shouldRun) return 0;
 
-      yield* sweepLock.withPermit(
+      return yield* sweepLock.withPermit(
         Effect.gen(function* () {
           const current = yield* stateMutex.withPermit(loadState());
           if (current.watermarkIso === null) {
             yield* initializeWatermark();
-            return;
+            return 0;
           }
-          if (current.pendingProposals.length >= MAX_PENDING_PROPOSALS) return;
+          if (current.pendingProposals.length >= MAX_PENDING_PROPOSALS) return 0;
           const watermarkMs = Date.parse(current.watermarkIso);
-          if (Number.isNaN(watermarkMs)) return;
+          if (Number.isNaN(watermarkMs)) return 0;
 
           const excludeProjectIds = yield* botWorkspaceProjectIds();
           const result = yield* trackerIssues.value
@@ -899,7 +899,7 @@ const make = Effect.gen(function* () {
               ...(excludeProjectIds.size > 0 ? { excludeProjectIds: [...excludeProjectIds] } : {}),
             })
             .pipe(Effect.orElseSucceed(() => null));
-          if (result === null) return;
+          if (result === null) return 0;
 
           const tracked = yield* trackedDeliveryUrls();
           const excludedProposalKeys = new Set(
@@ -933,10 +933,11 @@ const make = Effect.gen(function* () {
             )
             .slice(0, MAX_TRIAGE_PER_SWEEP);
 
-          if (candidates.length === 0) return;
+          if (candidates.length === 0) return 0;
 
           const shells = yield* projects.listShells().pipe(Effect.orElseSucceed(() => []));
           const shellById = new Map(shells.map((shell) => [String(shell.id), shell]));
+          let added = 0;
 
           yield* Effect.forEach(
             candidates,
@@ -1014,11 +1015,13 @@ const make = Effect.gen(function* () {
                     };
                     state = next;
                     yield* persist(next);
+                    added += 1;
                   }),
                 );
               }),
             { concurrency: 1, discard: true },
           );
+          return added;
         }),
       );
     },

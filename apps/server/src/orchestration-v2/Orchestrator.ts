@@ -2894,7 +2894,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly latestRunEnded?: boolean;
         readonly userStarted?: boolean;
         readonly afterWorkspaceRelease?: boolean;
-        readonly requiredWorktree?: boolean;
       },
     ) {
       if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
@@ -3002,7 +3001,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (projection.thread.worktreePath === null &&
               projection.thread.workspace?.mode !== "isolated"))) ||
         (options?.afterWorkspaceRelease === true &&
-          options.requiredWorktree === true &&
           projection.thread.worktreePath === null &&
           projection.thread.workspace?.mode !== "isolated");
       const worktreeMissing =
@@ -4052,8 +4050,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // drain once the workspace hold releases, without holding the send RPC open.
   const workspaceReleaseWaits = yield* FiberSet.make();
   const workspaceReleaseRunners = new Map<ThreadId, object>();
-  const workspaceReleaseRequiredWorktrees = new Map<ThreadId, boolean>();
-  const drainQueuedAfterWorkspaceRelease = (threadId: ThreadId, requiredWorktree: boolean) => {
+  const workspaceReleasePending = new Set<ThreadId>();
+  const drainQueuedAfterWorkspaceRelease = (threadId: ThreadId) => {
     const runnerToken = {};
     const runner = Effect.gen(function* () {
       let running = true;
@@ -4064,11 +4062,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             threadId,
             Effect.gen(function* () {
               if (yield* worktreeSetupTracker.workspaceIsHeld(threadId)) return false;
-              const required = workspaceReleaseRequiredWorktrees.get(threadId) ?? false;
-              workspaceReleaseRequiredWorktrees.delete(threadId);
+              workspaceReleasePending.delete(threadId);
               yield* startNextQueuedRun(threadId, {
                 afterWorkspaceRelease: true,
-                requiredWorktree: required,
               });
               return true;
             }),
@@ -4085,7 +4081,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
         if (!drained) continue;
         running = yield* Effect.sync(() => {
-          if (workspaceReleaseRequiredWorktrees.has(threadId)) return true;
+          if (workspaceReleasePending.has(threadId)) return true;
           if (workspaceReleaseRunners.get(threadId) === runnerToken) {
             workspaceReleaseRunners.delete(threadId);
           }
@@ -4104,10 +4100,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     return Effect.uninterruptible(
       Effect.sync(() => {
-        workspaceReleaseRequiredWorktrees.set(
-          threadId,
-          (workspaceReleaseRequiredWorktrees.get(threadId) ?? false) || requiredWorktree,
-        );
+        workspaceReleasePending.add(threadId);
         if (workspaceReleaseRunners.has(threadId)) return false;
         workspaceReleaseRunners.set(threadId, runnerToken);
         return true;
@@ -4871,7 +4864,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       >,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
       effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
-      onQueuedForWorkspaceRelease?: (requiredWorktree: boolean) => void,
+      onQueuedForWorkspaceRelease?: () => void,
     ) {
       const thread = yield* projectionStore
         .getThread(command.threadId)
@@ -8469,7 +8462,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
-    onQueuedForWorkspaceRelease?: (requiredWorktree: boolean) => void,
+    onQueuedForWorkspaceRelease?: () => void,
   ) {
     yield* ensureWithinTurnInputLimit(command, command.text);
     const keepRunIds = [
@@ -9771,10 +9764,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       if (queueForWorkspaceSetup) {
-        onQueuedForWorkspaceRelease?.(
-          projection.thread.worktreePath === null &&
-            projection.thread.workspace?.mode !== "isolated",
-        );
+        onQueuedForWorkspaceRelease?.();
       }
       if (queuedRunStop !== undefined) {
         return yield* stopRunForQueuedCommand({
@@ -13078,7 +13068,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command: Extract<OrchestrationV2InternalCommand, { readonly type: "link_request.record" }>,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
       effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
-      onQueuedForWorkspaceRelease?: (requiredWorktree: boolean) => void,
+      onQueuedForWorkspaceRelease?: () => void,
     ) {
       const projection = yield* projectionStore
         .getRunCardRecords(command.threadId, command.runId, command.nodeId, "link_request")
@@ -13313,7 +13303,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command: Extract<OrchestrationV2Command, { readonly type: "runtime-request.respond" }>,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
       effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
-      onQueuedForWorkspaceRelease?: (requiredWorktree: boolean) => void,
+      onQueuedForWorkspaceRelease?: () => void,
     ) {
       const context = yield* projectionStore
         .getRuntimeResponseContext(command.threadId, command.requestId)
@@ -18401,7 +18391,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly reason: string;
       };
       readonly updateDelegatedCompletionOnlyRunId?: RunId;
-      readonly drainAfterWorkspaceRelease?: { readonly requiredWorktree: boolean };
+      readonly drainAfterWorkspaceRelease?: true;
     },
     OrchestratorV2Error
   > {
@@ -18421,12 +18411,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       | undefined;
     let updateDelegatedCompletionOnlyRunId: RunId | undefined;
-    let drainAfterWorkspaceRelease: { readonly requiredWorktree: boolean } | undefined;
-    const recordDrainAfterWorkspaceRelease = (requiredWorktree: boolean) => {
-      drainAfterWorkspaceRelease = {
-        requiredWorktree:
-          (drainAfterWorkspaceRelease?.requiredWorktree ?? false) || requiredWorktree,
-      };
+    let drainAfterWorkspaceRelease: true | undefined;
+    const recordDrainAfterWorkspaceRelease = () => {
+      drainAfterWorkspaceRelease = true;
     };
     switch (command.type) {
       case "thread.create": {
@@ -19519,11 +19506,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     const targetThreadId = commandThreadId(command);
-    if (committed.committed && plan.drainAfterWorkspaceRelease !== undefined) {
-      yield* drainQueuedAfterWorkspaceRelease(
-        targetThreadId,
-        plan.drainAfterWorkspaceRelease.requiredWorktree,
-      );
+    if (committed.committed && plan.drainAfterWorkspaceRelease === true) {
+      yield* drainQueuedAfterWorkspaceRelease(targetThreadId);
     }
     if (
       committed.committed &&

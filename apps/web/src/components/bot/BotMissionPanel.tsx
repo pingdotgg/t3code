@@ -24,6 +24,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  botLaneTargetThreadId,
   CommandId,
   type BotIconId,
   type BotRouterInboxItem,
@@ -559,16 +560,28 @@ function MissionDecisionCard({
   const anyBusy = activeAction !== undefined;
   const targetThreadId = item.targetThreadId;
   const requestThreadId = item.requestThreadId ?? item.targetThreadId;
-  const openThreadId = targetThreadId ?? requestThreadId;
+  const primaryOpenThreadId =
+    item.kind === "approval" || item.kind === "user_input"
+      ? (item.requestThreadId ?? item.targetThreadId)
+      : item.targetThreadId;
+  const openThreadId = primaryOpenThreadId ?? requestThreadId;
   const laneThreadId = item.laneThreadId;
   const laneExists = laneThreadId !== null && inbox.existingLaneIds.has(String(laneThreadId));
   const summaryBody =
     item.summary.trim() !== "" ? item.summary : (triage?.problemSummary ?? item.detail ?? "");
   const timeLabel = formatRelativeTimeLabel(item.createdAt, undefined, m);
 
+  const openItemThread = (threadId: ThreadId) => {
+    if (botLaneTargetThreadId(threadId) !== null) {
+      onOpenLane(threadId);
+      return;
+    }
+    inbox.openThread(threadId);
+  };
+
   const openTarget = () => {
-    if (targetThreadId !== null) {
-      inbox.openThread(targetThreadId);
+    if (primaryOpenThreadId !== null) {
+      openItemThread(primaryOpenThreadId);
       return;
     }
     if (delivery !== undefined) {
@@ -997,7 +1010,7 @@ function MissionDecisionCard({
 
         {openThreadId !== null ? (
           <span className="ml-auto flex shrink-0">
-            <Button size="xs" variant="ghost" onClick={() => inbox.openThread(openThreadId)}>
+            <Button size="xs" variant="ghost" onClick={() => openItemThread(openThreadId)}>
               {gt`Open thread`}
               <ArrowUpRightIcon aria-hidden strokeWidth={1.5} />
             </Button>

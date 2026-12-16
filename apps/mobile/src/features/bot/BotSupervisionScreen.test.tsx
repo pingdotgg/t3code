@@ -20,8 +20,12 @@ const { Children, mocks } = vi.hoisted(() => ({
     workItemsPending: false,
     workItemsError: null as string | null,
     workItemsData: undefined as unknown,
+    workItemsSubscribed: false,
     threadShells: [] as ReadonlyArray<unknown>,
-    serverConfigs: new Map() as ReadonlyMap<string, { readonly settings: unknown }>,
+    serverConfigs: new Map() as ReadonlyMap<
+      string,
+      { readonly settings: unknown; readonly workItems?: boolean }
+    >,
     onOpenThread: vi.fn(),
     appendDraft: vi.fn(),
     updateSupervision: vi.fn(async () => ({ _tag: "Success", value: {} })),
@@ -259,6 +263,7 @@ vi.mock("../../state/query", () => ({
       };
     }
     if (atom?.kind === "workItems") {
+      mocks.workItemsSubscribed = true;
       return {
         data: mocks.workItemsData === undefined ? { items: mocks.workItems } : mocks.workItemsData,
         refresh: mocks.refresh,
@@ -525,8 +530,9 @@ beforeEach(() => {
   mocks.workItemsPending = false;
   mocks.workItemsError = null;
   mocks.workItemsData = undefined;
+  mocks.workItemsSubscribed = false;
   mocks.threadShells = [];
-  mocks.serverConfigs = new Map([[ENV, { settings: fleetSettings }]]);
+  mocks.serverConfigs = new Map([[ENV, { settings: fleetSettings, workItems: true }]]);
   mocks.onOpenThread.mockClear();
   mocks.appendDraft.mockClear();
   mocks.updateSupervision.mockReset();
@@ -1118,6 +1124,28 @@ describe("BotMissionInspector fleet tab", () => {
         title: "Follow up on tests",
       }),
     });
+  });
+
+  it("skips workItemsLive and disables todo creation when work items are unsupported", () => {
+    mocks.serverConfigs = new Map([[ENV, { settings: fleetSettings, workItems: false }]]);
+    mocks.workItemsError = "Work items are disabled on this server.";
+    mocks.projects = [
+      {
+        environmentId: ENV,
+        id: PROJECT,
+        title: "Business A",
+        workspaceRoot: "/work/a",
+        archivedAt: null,
+        isScratch: false,
+      },
+    ];
+    openFleet();
+
+    expect(mocks.workItemsSubscribed).toBe(false);
+    expect(container.textContent).not.toContain("Work items are disabled on this server.");
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="New todo"]')!;
+    expect(input.disabled).toBe(true);
+    expect(buttonByLabel("Add")!.disabled).toBe(true);
   });
   it("keeps the Missing row out of triage details when nothing is missing", async () => {
     mocks.overview = {

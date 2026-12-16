@@ -2462,6 +2462,7 @@ describe("BotSweeper", () => {
     readonly laneServiceLayer?:
       | Layer.Layer<BotSupervisionLaneService.BotSupervisionLaneService>
       | undefined;
+    readonly issueTriageLayer?: Layer.Layer<BotIssueTriageService> | undefined;
     readonly botShell?: OrchestrationV2ThreadShell | undefined;
     readonly ensureBot?:
       | (() => Effect.Effect<{
@@ -2534,6 +2535,7 @@ describe("BotSweeper", () => {
         }),
       ),
       Layer.provide(input.laneServiceLayer ?? Layer.empty),
+      Layer.provide(input.issueTriageLayer ?? Layer.empty),
       Layer.provide(NodeCrypto.layer),
     );
 
@@ -2797,6 +2799,88 @@ describe("BotSweeper", () => {
           ]);
         }).pipe(Effect.provide(layer));
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("refreshes the supervision overview only when a triage sweep adds new issues", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "bot-triage-overview-" });
+      const scratchRootDir = `${baseDir}/scratch`;
+      const botThreadId = ThreadId.make("bot:triage-overview");
+      const sweepResults = [0, 2, 0, 1];
+      const events = yield* Queue.unbounded<string>();
+      const notifyOverviewChangedRef = yield* Ref.make(0);
+      const issueTriageLayer = Layer.succeed(
+        BotIssueTriageService,
+        BotIssueTriageService.of({
+          syncSettings: () => Effect.void,
+          sweepNewIssues: () =>
+            Effect.gen(function* () {
+              const added = sweepResults.shift() ?? 0;
+              yield* Queue.offer(events, `sweep:${added}`);
+              return added;
+            }),
+          listPendingInboxItems: () => Effect.succeed([]),
+          ignoreProposal: () => Effect.succeed({ ok: false }),
+          actOnProposal: () => Effect.die("actOnProposal is not used by this test"),
+        }),
+      );
+      const laneServiceLayer = makeLaneMock({
+        bypassRef: yield* Ref.make(0),
+        dispatchesRef: yield* Ref.make<
+          ReadonlyArray<BotSupervisionLaneService.BotSupervisionLaneDispatchInput>
+        >([]),
+        escalationsRef: yield* Ref.make<
+          ReadonlyArray<BotSupervisionLaneService.BotSupervisionRecordEscalationInput>
+        >([]),
+        resolvedRef: yield* Ref.make<
+          ReadonlyArray<BotSupervisionLaneService.BotSupervisionResolveInboxInput>
+        >([]),
+        botThreadId,
+        notifyOverviewChangedRef,
+        overviewEvents: events,
+      });
+      const layer = makeBotSweeperTestLayer({
+        baseDir,
+        scratchRootDir,
+        fileSystemLayer: Layer.succeed(FileSystem.FileSystem, fileSystem),
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          botEnabled: true,
+          botThreadId,
+          botGlobalSupervision: true,
+          botAutoTriageNewIssues: true,
+        },
+        botShell: makeThreadShell({
+          id: botThreadId,
+          projectId: ProjectId.make("project:scratch"),
+          title: "Bot",
+          worktreePath: `${scratchRootDir}/bot`,
+        }),
+        laneServiceLayer,
+        issueTriageLayer,
+      });
+
+      yield* Effect.gen(function* () {
+        const sweeper = yield* BotSweeper.BotSweeper;
+        yield* sweeper.start();
+        yield* TestClock.adjust("20 minutes");
+        const observed: Array<string> = [];
+        for (let index = 0; index < 6; index += 1) {
+          observed.push(yield* Queue.take(events));
+        }
+        assert.deepEqual(observed, [
+          "sweep:0",
+          "sweep:2",
+          "notify",
+          "sweep:0",
+          "sweep:1",
+          "notify",
+        ]);
+        assert.equal(yield* Ref.get(notifyOverviewChangedRef), 2);
+        assert.equal(yield* Queue.size(events), 0);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect(
@@ -5612,6 +5696,98 @@ describe("BotWatchdogService", () => {
   );
 
   it.effect(
+    "opens the watchdog circuit across distinct consecutive failing run fingerprints and resets on a completed run",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "bot-watchdog-distinct-fingerprints-",
+        });
+        yield* TestClock.setTime(WATCHDOG_NOW_MS);
+        const botThreadId = ThreadId.make("bot:distinct-fingerprints");
+        const projectId = ProjectId.make("project:distinct-fingerprints");
+        const failingId = ThreadId.make("thread:distinct-fingerprints");
+        const botShell = makeThreadShell({ id: botThreadId, projectId, title: "Bot" });
+        const failingShell = makeThreadShell({
+          id: failingId,
+          projectId,
+          title: "Distinct failures",
+          status: "failed",
+          latestRunId: RunId.make("run:distinct-init"),
+          lastError: "Provider failed fp-a",
+          updatedAt: WATCHDOG_NOW,
+        });
+        const harness = makeWatchdogTestLayer({
+          baseDir,
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            botEnabled: true,
+            botThreadId,
+            botGlobalSupervision: true,
+            botAutoRemediate: true,
+          },
+          shells: [botShell, failingShell],
+          recordsByThread: new Map([[failingId, makeWatchdogRecords(failingShell)]]),
+        });
+
+        yield* Effect.gen(function* () {
+          const watchdog = yield* BotWatchdogService.BotWatchdogService;
+          const target = () =>
+            watchdog
+              .getSnapshot()
+              .pipe(
+                Effect.map((snapshot) =>
+                  snapshot.targets.find((entry) => entry.threadId === failingId),
+                ),
+              );
+          const failRun = (runId: string, message: string) =>
+            Effect.gen(function* () {
+              Object.assign(failingShell, {
+                latestRunId: RunId.make(runId),
+                status: "failed",
+                lastError: message,
+              });
+              yield* watchdog.handleThreadMilestone(
+                makeSettledMilestone({
+                  threadId: failingId,
+                  projectId,
+                  runId: RunId.make(runId),
+                  outcome: "failed",
+                }),
+              );
+            });
+
+          yield* failRun("run:distinct-a", "Provider failed fp-a");
+          yield* failRun("run:distinct-b", "Provider failed fp-b");
+          assert.equal((yield* target())?.circuitState, "closed");
+
+          Object.assign(failingShell, {
+            latestRunId: RunId.make("run:distinct-ok"),
+            status: "completed",
+            lastError: null,
+          });
+          yield* watchdog.handleThreadMilestone(
+            makeSettledMilestone({
+              threadId: failingId,
+              projectId,
+              runId: RunId.make("run:distinct-ok"),
+              outcome: "completed",
+            }),
+          );
+          assert.equal((yield* target())?.circuitState, "closed");
+          assert.equal((yield* target())?.healthStatus, "healthy");
+
+          yield* failRun("run:distinct-c", "Provider failed fp-c");
+          yield* failRun("run:distinct-d", "Provider failed fp-d");
+          assert.equal((yield* target())?.circuitState, "closed");
+          yield* failRun("run:distinct-e", "Provider failed fp-e");
+          assert.equal((yield* target())?.circuitState, "open");
+          assert.equal((yield* target())?.healthStatus, "circuit_open");
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
     "dispatches distinct watchdog alert command ids when the same fingerprint repeats across runs",
     () =>
       Effect.gen(function* () {
@@ -6571,6 +6747,70 @@ describe("BotWatchdogService", () => {
         }).pipe(Effect.provide(harness.layer));
       }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect("does not rewrite watchdog-state.json on steady-state interrupted probes", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "bot-watchdog-steady-interrupted-",
+      });
+      yield* TestClock.setTime(WATCHDOG_NOW_MS);
+      const botThreadId = ThreadId.make("bot:steady-interrupted");
+      const projectId = ProjectId.make("project:steady-interrupted");
+      const orphanId = ThreadId.make("thread:steady-interrupted");
+      const botShell = makeThreadShell({ id: botThreadId, projectId, title: "Bot" });
+      const orphanShell = makeThreadShell({
+        id: orphanId,
+        projectId,
+        title: "Steady interrupted",
+        status: "interrupted",
+        latestRunId: RunId.make("run:steady-1"),
+        updatedAt: WATCHDOG_NOW,
+      });
+      const harness = makeWatchdogTestLayer({
+        baseDir,
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          botEnabled: true,
+          botThreadId,
+          botGlobalSupervision: true,
+          botAutoRemediate: false,
+        },
+        shells: [botShell, orphanShell],
+        recordsByThread: new Map([[orphanId, makeWatchdogRecords(orphanShell)]]),
+      });
+      const stateWrites: Array<string> = [];
+      const trackingFsLayer = Layer.succeed(FileSystem.FileSystem, {
+        ...fileSystem,
+        rename: (from, to) =>
+          fileSystem.rename(from, to).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                if (to.endsWith("watchdog-state.json")) stateWrites.push(to);
+              }),
+            ),
+          ),
+      });
+
+      yield* Effect.gen(function* () {
+        const watchdog = yield* BotWatchdogService.BotWatchdogService;
+        yield* watchdog.probeOnce();
+        assert.equal(stateWrites.length, 1);
+        const first = (yield* watchdog.getSnapshot()).targets.find(
+          (entry) => entry.threadId === orphanId,
+        );
+        assert.equal(first?.healthStatus, "awaiting_confirmation");
+
+        yield* TestClock.adjust("45 seconds");
+        yield* watchdog.probeOnce();
+        assert.equal(stateWrites.length, 1);
+
+        yield* TestClock.adjust("45 seconds");
+        yield* watchdog.probeOnce();
+        assert.equal(stateWrites.length, 1);
+      }).pipe(Effect.provide(harness.layer.pipe(Layer.provideMerge(trackingFsLayer))));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });
 
 describe("BotLaneStateStore", () => {
@@ -6971,7 +7211,7 @@ describe("BotSupervisionLaneService triage forwarding", () => {
         ],
         triage: {
           syncSettings: () => Effect.void,
-          sweepNewIssues: () => Effect.void,
+          sweepNewIssues: () => Effect.succeed(0),
           listPendingInboxItems: () => Effect.succeed([]),
           ignoreProposal: (itemId) =>
             itemId === "triage:boom"
@@ -7062,7 +7302,7 @@ describe("BotSupervisionLaneService triage forwarding", () => {
         ],
         triage: {
           syncSettings: () => Effect.void,
-          sweepNewIssues: () => Effect.void,
+          sweepNewIssues: () => Effect.succeed(0),
           listPendingInboxItems: () => Effect.succeed([]),
           ignoreProposal: () => Effect.succeed({ ok: false }),
           actOnProposal: () =>
@@ -7126,7 +7366,7 @@ describe("BotSupervisionLaneService triage forwarding", () => {
         ],
         triage: {
           syncSettings: () => Effect.void,
-          sweepNewIssues: () => Effect.void,
+          sweepNewIssues: () => Effect.succeed(0),
           listPendingInboxItems: () => Effect.succeed([]),
           ignoreProposal: () => Effect.succeed({ ok: false }),
           actOnProposal: (itemId, action, options) => {
@@ -7185,6 +7425,8 @@ function makeLaneMock(input: {
   readonly botThreadId: ThreadId;
   readonly syncLaneModelsRef?: Ref.Ref<ReadonlyArray<ThreadId | undefined>> | undefined;
   readonly syncLaneModelsQueue?: Queue.Queue<ThreadId | undefined> | undefined;
+  readonly notifyOverviewChangedRef?: Ref.Ref<number> | undefined;
+  readonly overviewEvents?: Queue.Queue<string> | undefined;
   /** Set to false to simulate a lane that cannot accept a dispatch. Defaults to delivering. */
   readonly dispatchSucceedsRef?: Ref.Ref<boolean> | undefined;
   readonly dispatchDiesRef?: Ref.Ref<boolean> | undefined;
@@ -7262,6 +7504,15 @@ function makeLaneMock(input: {
           lanes: [],
           updatedAt: NOW_ISO,
         };
+      }),
+    notifyOverviewChanged: () =>
+      Effect.gen(function* () {
+        if (input.notifyOverviewChangedRef !== undefined) {
+          yield* Ref.update(input.notifyOverviewChangedRef, (count) => count + 1);
+        }
+        if (input.overviewEvents !== undefined) {
+          yield* Queue.offer(input.overviewEvents, "notify");
+        }
       }),
     subscribeOverviewRefreshes: Stream.empty,
   } satisfies BotSupervisionLaneService.BotSupervisionLaneService["Service"]);
@@ -14100,6 +14351,7 @@ describe("supervision lane MCP permissions", () => {
               };
             }),
           syncLaneModels: () => Effect.void,
+          notifyOverviewChanged: () => Effect.void,
         } as never),
       );
       const layer = McpHttpServer.layerThreadToolkit.pipe(

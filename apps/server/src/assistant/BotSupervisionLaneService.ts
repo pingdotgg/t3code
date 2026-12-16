@@ -256,6 +256,7 @@ export class BotSupervisionLaneService extends Context.Service<
     ) => Effect.Effect<BotRouterActOnTriageResult>;
     /** Aligns existing supervision lanes to the Bot thread's current healthy model selection. */
     readonly syncLaneModels: (targetThreadId?: ThreadId) => Effect.Effect<void>;
+    readonly notifyOverviewChanged: () => Effect.Effect<void>;
     readonly subscribeOverviewRefreshes: Stream.Stream<typeof NonNegativeInt.Type>;
   }
 >()("t3/assistant/BotSupervisionLaneService") {}
@@ -2482,6 +2483,11 @@ const make = Effect.gen(function* () {
     executeIssueCreateProposal,
     actOnTriageProposal,
     syncLaneModels,
+    notifyOverviewChanged: Effect.fn("BotSupervisionLaneService.notifyOverviewChanged")(
+      function* () {
+        yield* notifyOverviewChanged;
+      },
+    ),
     subscribeOverviewRefreshes: Stream.fromPubSub(overviewRefreshes),
   });
 });

@@ -434,6 +434,54 @@ it("answers a single-question user input inline", async () => {
   await expect.element(page.getByRole("button", { name: "Open thread" })).toBeVisible();
 });
 
+it("opens lane-originated approvals and user input on the lane thread", async () => {
+  reset();
+  const laneThreadId = ThreadId.make("bot:lane:thread-1");
+  state.overview = overview([
+    {
+      ...questionItem(),
+      id: "question:lane",
+      requestThreadId: laneThreadId,
+      laneThreadId,
+      userInput: {
+        requestId: "req-lane",
+        responseCapability: "live",
+        questions: [
+          {
+            id: "q1",
+            header: "Environment",
+            question: "Which environments should I deploy to?",
+            multiSelect: true,
+            options: [
+              { label: "Staging", description: "Deploy to staging", value: "staging" },
+              { label: "Production", description: "Deploy to production", value: "prod" },
+            ],
+          },
+        ],
+      },
+    } as unknown as BotRouterInboxItem,
+  ]);
+  await using screen = await render(<Harness />, { router: false });
+
+  const card = screen.container.querySelector<HTMLElement>(
+    '[data-bot-inbox-card-id="question:lane"]',
+  )!;
+  const titleButton = card.querySelector<HTMLButtonElement>('button[data-privacy="title"]')!;
+  const openThreadButton = Array.from(card.querySelectorAll<HTMLButtonElement>("button")).find(
+    (button) => button.textContent?.includes("Open thread"),
+  )!;
+
+  await userEvent.click(titleButton);
+  expect(state.onOpenLane).toHaveBeenCalledWith(laneThreadId);
+  expect(state.navigate).not.toHaveBeenCalled();
+
+  state.onOpenLane.mockClear();
+  await userEvent.click(openThreadButton);
+  expect(state.onOpenLane).toHaveBeenCalledWith(laneThreadId);
+  expect(state.onOpenLane).toHaveBeenCalledTimes(1);
+  expect(state.navigate).not.toHaveBeenCalled();
+});
+
 it("expands a fleet row for diagnosis and quick-adds a todo", async () => {
   reset();
   state.shellThreads = [threadShell()];

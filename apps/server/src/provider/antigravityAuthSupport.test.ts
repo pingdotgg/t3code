@@ -8,6 +8,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
@@ -29,6 +30,7 @@ import {
   antigravityLoginResponse,
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
+  syncAntigravityUserSkills,
 } from "./antigravityAuthSupport.ts";
 
 const authorizationUrl =
@@ -551,6 +553,72 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.remove(cliSkills, { recursive: true });
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect(yield* fs.exists(cliDest)).toBe(false);
+      }),
+  );
+
+  it.effect(
+    "enforces the root byte budget across skills and preserves previously synced skills",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+        const userHome = path.join(temporaryDirectory, "home");
+        const profileDirectory = path.join(temporaryDirectory, "profile");
+        const configSkills = path.join(userHome, ".gemini", "config", "skills");
+        const configDest = path.join(profileDirectory, "config", "skills");
+        const manifestPath = path.join(configDest, ".t3-managed-skills.json");
+        const skillContent = `${"x".repeat(44)}\n`;
+        const names = ["skill-a", "skill-b", "skill-c"];
+        for (const name of names) {
+          yield* fs.makeDirectory(path.join(configSkills, name), { recursive: true });
+          yield* fs.writeFileString(path.join(configSkills, name, "SKILL.md"), skillContent);
+        }
+        const manifestEntries = (contents: string) =>
+          Object.keys(
+            (decodeJson(contents) as { readonly entries: Readonly<Record<string, string>> })
+              .entries,
+          ).toSorted();
+
+        yield* syncAntigravityUserSkills({ profileDirectory, userHome, maxBytesPerRoot: 100 });
+        expect(yield* fs.exists(path.join(configDest, "skill-a", "SKILL.md"))).toBe(true);
+        expect(yield* fs.exists(path.join(configDest, "skill-b", "SKILL.md"))).toBe(true);
+        expect(yield* fs.exists(path.join(configDest, "skill-c"))).toBe(false);
+        expect(manifestEntries(yield* fs.readFileString(manifestPath))).toEqual([
+          "skill-a",
+          "skill-b",
+        ]);
+
+        yield* syncAntigravityUserSkills({ profileDirectory, userHome });
+        expect(yield* fs.readFileString(path.join(configDest, "skill-c", "SKILL.md"))).toBe(
+          skillContent,
+        );
+        const fullManifest = yield* fs.readFileString(manifestPath);
+        expect(manifestEntries(fullManifest)).toEqual(names);
+
+        const inodesOf = () =>
+          Effect.forEach(names, (name) =>
+            fs.stat(path.join(configDest, name, "SKILL.md")).pipe(Effect.map((info) => info.ino)),
+          );
+        const inodesBefore = yield* inodesOf();
+        const warnings: Array<string> = [];
+        yield* syncAntigravityUserSkills({
+          profileDirectory,
+          userHome,
+          maxBytesPerRoot: 100,
+        }).pipe(
+          Effect.provide(
+            Logger.layer([Logger.make(({ message }) => warnings.push(String(message)))], {
+              mergeWithExisting: false,
+            }),
+          ),
+        );
+        expect(warnings.some((line) => line.includes("Skipping Antigravity user skill"))).toBe(
+          true,
+        );
+        expect(yield* fs.readFileString(manifestPath)).toBe(fullManifest);
+        expect(manifestEntries(yield* fs.readFileString(manifestPath))).toEqual(names);
+        expect(yield* inodesOf()).toEqual(inodesBefore);
       }),
   );
 

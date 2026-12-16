@@ -740,6 +740,7 @@ function manifestEntriesEqual(
 export const syncAntigravityUserSkills = Effect.fn("syncAntigravityUserSkills")(function* (input: {
   readonly profileDirectory: string;
   readonly userHome: string;
+  readonly maxBytesPerRoot?: number;
 }): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -830,7 +831,7 @@ export const syncAntigravityUserSkills = Effect.fn("syncAntigravityUserSkills")(
         });
       }
 
-      let remainingRootBytes = MAX_SYNC_BYTES_PER_ROOT;
+      let remainingRootBytes = input.maxBytesPerRoot ?? MAX_SYNC_BYTES_PER_ROOT;
       const allSourceNames = (yield* fs.readDirectory(source))
         .filter((name) => !name.startsWith("."))
         .toSorted();
