@@ -603,19 +603,28 @@ describe("ThreadTitleRegenerationService", () => {
   );
 
   it.effect.each([
-    { name: "the first reply", replies: true, title: "Login timeout fix" },
-    { name: "the recording when no reply comes", replies: false, title: "Login timeout repro" },
-  ])("titles an audio-only opener from $name", ({ replies, title }) =>
+    { name: "the first reply", replies: true, replyTitleDelay: 20, title: "Login timeout fix" },
+    {
+      name: "the recording when no reply comes",
+      replies: false,
+      replyTitleDelay: 20,
+      title: "Login timeout repro",
+    },
+    {
+      name: "the recording when the reply's title stalls",
+      replies: true,
+      replyTitleDelay: 180,
+      title: "Login timeout repro",
+    },
+  ])("titles an audio-only opener from $name", ({ replies, replyTitleDelay, title }) =>
     Effect.gen(function* () {
       const harness = makeHarness({
         generateTitle: (request) =>
-          Effect.sleep("20 seconds").pipe(
-            Effect.as({
-              title: request.message.includes("ASSISTANT:")
-                ? "Login timeout fix"
-                : "Login timeout repro",
-            }),
-          ),
+          request.message.includes("ASSISTANT:")
+            ? Effect.sleep(`${replyTitleDelay} seconds`).pipe(
+                Effect.as({ title: "Login timeout fix" }),
+              )
+            : Effect.sleep("20 seconds").pipe(Effect.as({ title: "Login timeout repro" })),
       });
       yield* Effect.gen(function* () {
         const threads = yield* ThreadManagement.ThreadManagementService;

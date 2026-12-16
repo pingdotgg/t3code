@@ -64,7 +64,8 @@ const INITIAL_TITLE_TIMEOUT = "45 seconds";
 // A recording alone gives the title generator a filename; the agent's first reply says what it
 // held. Past this wait the title generated from the attachment stands.
 const AUDIO_REPLY_WAIT = "45 seconds";
-// Bounds the reply wait plus the title generated from it, so the shimmer clears within a minute.
+// Bounds the opener read, the reply wait and the title generated from the reply, so the shimmer
+// clears within a minute.
 const AUDIO_REPLY_TITLE_DEADLINE = "60 seconds";
 const isAudioOnly = (message: OrchestrationV2ConversationMessage) =>
   (isAttachmentOnlyBootstrapPrompt(message.text) || message.text.trim() === "") &&
@@ -319,11 +320,17 @@ const make = Effect.gen(function* () {
           Effect.ensuring(Deferred.succeed(audioOpener, Option.none())),
         ),
       );
-      const opener = yield* Deferred.await(audioOpener);
-      if (Option.isNone(opener)) return yield* Fiber.join(fromAttachment);
-      const fromReply = yield* firstReplyAfter(opener.value).pipe(
-        Effect.timeoutOption(AUDIO_REPLY_WAIT),
-        Effect.map(Option.flatten),
+      const fromReply = yield* Deferred.await(audioOpener).pipe(
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.succeedNone,
+            onSome: (opener) =>
+              firstReplyAfter(opener).pipe(
+                Effect.timeoutOption(AUDIO_REPLY_WAIT),
+                Effect.map(Option.flatten),
+              ),
+          }),
+        ),
         Effect.flatMap(
           Option.match({
             onNone: () => Effect.succeedNone,
