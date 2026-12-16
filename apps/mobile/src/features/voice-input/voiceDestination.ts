@@ -1,6 +1,6 @@
+import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { msg } from "gt-react-native";
 
-import { m } from "../../i18n/messages";
 import {
   AuthOrchestrationOperateScope,
   type CloudSpeechModelId,
@@ -94,6 +94,15 @@ const native = requireOptionalNativeModule<{
 }>("T3VoiceTranscription");
 export const hasEnvironmentVoiceCapture = typeof native?.decodeRecording === "function";
 
+export function decodeRecording(uri: string) {
+  if (!native?.decodeRecording)
+    throw new VoiceTranscriptionError({
+      code: "unavailable",
+      ...translatableMessage(msg("Update T3 Code to transcribe on an environment.")),
+    });
+  return native.decodeRecording(uri);
+}
+
 const voiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscription") =>
   Atom.family((id: EnvironmentId) =>
     Atom.make((get) => {
@@ -128,7 +137,7 @@ export function runSpeech<A, E>(
             if (signal?.aborted || !canSend())
               throw new VoiceTranscriptionError({
                 code: "cancelled",
-                message: m(msg("Your transcription choice changed.")),
+                ...translatableMessage(msg("Your transcription choice changed.")),
               });
             return expoFetch(url, { ...options, redirect: "error" });
           }),
@@ -177,7 +186,7 @@ function environmentTranscriber(
       if (status.state === "missing-model")
         throw new VoiceTranscriptionError({
           code: "unavailable",
-          message: m(
+          ...translatableMessage(
             msg(
               "Install a transcription model for this environment in Settings → Voice, then try again.",
             ),
@@ -193,14 +202,7 @@ function environmentTranscriber(
           )
         : "auto";
     },
-    decode: (uri) => {
-      if (!native?.decodeRecording)
-        throw new VoiceTranscriptionError({
-          code: "unavailable",
-          message: m(msg("Update T3 Code to transcribe on an environment.")),
-        });
-      return native.decodeRecording(uri);
-    },
+    decode: decodeRecording,
     upload: async (pcm, signal) =>
       (
         await runSpeech(

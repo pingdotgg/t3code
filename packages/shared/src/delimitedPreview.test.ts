@@ -54,6 +54,7 @@ describe("delimited file previews", () => {
       ["Bolt", "12,50", "Blue; large"],
       ["Nut", "9,90", "Red\nMedium"],
     ]);
+    expect(parseDelimitedPreview('1,5;2,5;"Blue"', ",").rows).toEqual([["1,5", "2,5", "Blue"]]);
     expect(parseDelimitedPreview("a,b;c", ",").rows).toEqual([["a", "b;c"]]);
     expect(parseDelimitedPreview("id,notes;more;extra\n1,plain\n2,ordinary", ",").rows).toEqual([
       ["id", "notes;more;extra"],

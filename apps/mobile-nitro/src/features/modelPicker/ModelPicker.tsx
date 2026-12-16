@@ -1,5 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
+import { isReasoningSelect } from "@t3tools/client-runtime/model-traits";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import {
@@ -12,7 +13,10 @@ import {
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
-import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
+import {
+  getProviderOptionCurrentLabel,
+  getProviderOptionCurrentValue,
+} from "@t3tools/shared/model";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import {
   modelFavoriteChanges,
@@ -33,7 +37,7 @@ import {
   useState,
 } from "react";
 import {
-  createListDataSource,
+  ListDataSource,
   List,
   type ListRenderers,
   renderRoot,
@@ -152,25 +156,15 @@ const NO_SHELL = Atom.make(null);
 const NO_PROJECT = Atom.make(null);
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
 
-function descriptor(descriptors: ReadonlyArray<ProviderOptionDescriptor>, id: string) {
-  return descriptors.find((candidate) => candidate.id === id);
-}
-
 /** What the composer chip shows: the model's short name and its reasoning effort. */
 export function useModelSummary(ref: ThreadRef) {
   const m = useMessages();
   const { current, selection } = useThreadPicks(ref);
-  const descriptors = optionDescriptors(current, selection);
-  const effort = descriptor(descriptors, "effort") ?? descriptor(descriptors, "reasoningEffort");
-  const effortValue = getProviderOptionCurrentValue(effort, selection);
-  const effortLabel =
-    effort?.type === "select"
-      ? effort.options.find((option) => option.id === effortValue)?.label
-      : undefined;
+  const effort = optionDescriptors(current, selection).find(isReasoningSelect);
   return {
     driver: current?.driver ?? null,
     label: current?.shortName ?? selection?.model ?? m(msg("Model")),
-    effortLabel,
+    effortLabel: getProviderOptionCurrentLabel(effort, selection),
   };
 }
 
@@ -772,39 +766,41 @@ function ModelPickerContent() {
     };
   });
 
-  const [railDataSource] = useState(() =>
-    createListDataSource<RailRowMap>({
-      isContentEqualByType: {
-        rail: (left, right) =>
-          left.data.id === right.data.id &&
-          left.data.driver === right.data.driver &&
-          left.data.selected === right.data.selected,
-      },
-    }),
+  const [railDataSource] = useState(
+    () =>
+      new ListDataSource<RailRowMap>({
+        isContentEqualByType: {
+          rail: (left, right) =>
+            left.data.id === right.data.id &&
+            left.data.driver === right.data.driver &&
+            left.data.selected === right.data.selected,
+        },
+      }),
   );
 
-  const [mainDataSource] = useState(() =>
-    createListDataSource<MainRowMap>({
-      isContentEqualByType: {
-        header: (left, right) =>
-          left.data.title === right.data.title &&
-          left.data.driver === right.data.driver &&
-          left.data.icon === right.data.icon,
-        model: (left, right) =>
-          left.data.option.key === right.data.option.key &&
-          left.data.option.label === right.data.option.label &&
-          left.data.option.isDefault === right.data.option.isDefault &&
-          left.data.option.isLegacy === right.data.option.isLegacy &&
-          left.data.selected === right.data.selected &&
-          left.data.favorite === right.data.favorite &&
-          left.data.showProvider === right.data.showProvider,
-        legacyToggle: (left, right) =>
-          left.data.providerKey === right.data.providerKey &&
-          left.data.expanded === right.data.expanded,
-        empty: (left, right) => left.data.message === right.data.message,
-        options: (left, right) => left.data.signature === right.data.signature,
-      },
-    }),
+  const [mainDataSource] = useState(
+    () =>
+      new ListDataSource<MainRowMap>({
+        isContentEqualByType: {
+          header: (left, right) =>
+            left.data.title === right.data.title &&
+            left.data.driver === right.data.driver &&
+            left.data.icon === right.data.icon,
+          model: (left, right) =>
+            left.data.option.key === right.data.option.key &&
+            left.data.option.label === right.data.option.label &&
+            left.data.option.isDefault === right.data.option.isDefault &&
+            left.data.option.isLegacy === right.data.option.isLegacy &&
+            left.data.selected === right.data.selected &&
+            left.data.favorite === right.data.favorite &&
+            left.data.showProvider === right.data.showProvider,
+          legacyToggle: (left, right) =>
+            left.data.providerKey === right.data.providerKey &&
+            left.data.expanded === right.data.expanded,
+          empty: (left, right) => left.data.message === right.data.message,
+          options: (left, right) => left.data.signature === right.data.signature,
+        },
+      }),
   );
 
   const activeGroup =

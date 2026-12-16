@@ -1,94 +1,32 @@
-import type { InteractionUpdate, RunResult } from "@cursor/sdk";
+import type { InteractionUpdate } from "@cursor/sdk";
 import { ProviderInstanceId } from "@t3tools/contracts";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as AdapterContract from "@t3tools/provider-testing/adapterContract";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 
+import { makeCursorAdapter } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
-import { makeCursorAdapterV2 } from "./adapter.ts";
+import {
+  CURSOR_PLATFORM_LAYER,
+  cursorRunResult,
+  makeCursorRunner,
+  type FakeCursorRunnerOptions,
+} from "./fakeCursorRunner.ts";
 
-interface CursorContractFakeOptions {
-  readonly onSend?: (ctx: {
-    readonly message: CursorAgentSdk.CursorAgentSdkSendInput<never>["message"];
-    readonly emitDelta: (update: InteractionUpdate) => Effect.Effect<void>;
-    readonly agentId: string;
-    readonly runId: string;
-  }) => Effect.Effect<CursorAgentSdk.CursorAgentSdkRun, CursorAgentSdk.CursorAgentSdkRunnerError>;
-}
+const makeTestCursorAdapter = Effect.fn("CursorContract.makeAdapter")(function* (
+  options: FakeCursorRunnerOptions = {},
+) {
+  const adapter = yield* makeCursorAdapter({
+    instanceId: ProviderInstanceId.make("cursor-contract"),
+    environment: { CURSOR_API_KEY: "test-key" },
+  }).pipe(Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, makeCursorRunner(options)));
+  return { adapter };
+});
 
-const makeCursorResult = (status: "finished" | "cancelled" = "finished"): RunResult =>
-  ({ status }) as RunResult;
-
-const cursorRunnerError = (method: string, cause: unknown) =>
-  new CursorAgentSdk.CursorAgentSdkRunnerError({ method, cause });
-
-const cursorPlatformLayer = Layer.mergeAll(
-  Layer.succeed(HostProcess.Platform, "linux"),
-  ProviderContinuationRequests.layer,
-);
-
-const makeTestCursorAdapter = (options: CursorContractFakeOptions = {}) =>
-  Effect.gen(function* () {
-    let runCounter = 0;
-    let agentCounter = 0;
-
-    const runner = CursorAgentSdk.CursorAgentSdkRunner.of({
-      open: (openInput) =>
-        Effect.sync((): CursorAgentSdk.CursorAgentSdkSession => {
-          const agentId = openInput.agentId ?? `cursor-agent-${++agentCounter}`;
-          return {
-            agentId,
-            send: Effect.fn("CursorContractFake.send")(function* (sendInput) {
-              const runId = `cursor-run-${++runCounter}`;
-              const emitDelta = (update: InteractionUpdate) =>
-                sendInput.onDelta === undefined
-                  ? Effect.void
-                  : sendInput.onDelta(update).pipe(Effect.ignore);
-              if (options.onSend !== undefined) {
-                return yield* options.onSend({
-                  message: sendInput.message,
-                  emitDelta,
-                  agentId,
-                  runId,
-                });
-              }
-              const promptText =
-                typeof sendInput.message === "string" ? sendInput.message : "prompt";
-              const reply = `Reply to: ${promptText}`;
-              yield* emitDelta({
-                type: "text-delta",
-                text: reply,
-              } as unknown as InteractionUpdate);
-              return {
-                runId,
-                agentId,
-                wait: Effect.succeed(makeCursorResult("finished")),
-                cancel: Effect.void,
-                steer: () => Effect.succeed("complete_delivered"),
-              };
-            }),
-            listMessages: Effect.succeed([]),
-            close: Effect.void,
-          };
-        }),
-      assertComplete: Effect.void,
-    });
-
-    const adapter = yield* makeCursorAdapterV2({
-      instanceId: ProviderInstanceId.make("cursor-contract"),
-      environment: { CURSOR_API_KEY: "test-key" },
-    }).pipe(Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, runner));
-
-    return { adapter };
-  });
-
-AdapterContract.suite("CursorAdapterV2", {
+AdapterContract.suite("CursorAdapter", {
   driver: CursorAgentSdk.CURSOR_PROVIDER,
   defaultModel: "default",
-  layer: cursorPlatformLayer,
+  layer: CURSOR_PLATFORM_LAYER,
   idle: () => makeTestCursorAdapter(),
   basicTurn: () => makeTestCursorAdapter(),
   multiTurn: () => makeTestCursorAdapter(),
@@ -103,7 +41,7 @@ AdapterContract.suite("CursorAdapterV2", {
             agentId,
             wait: Deferred.succeed(started, undefined).pipe(
               Effect.andThen(Deferred.await(cancelled)),
-              Effect.as(makeCursorResult("cancelled")),
+              Effect.as(cursorRunResult("cancelled", { id: runId })),
             ),
             cancel: Deferred.succeed(cancelled, undefined).pipe(Effect.asVoid),
           }),
@@ -112,7 +50,7 @@ AdapterContract.suite("CursorAdapterV2", {
     }),
   runtimeRequest: {
     unsupported:
-      "CursorAdapterV2 handles tool permissions via SDK workspace policy without interactive runtime requests",
+      "CursorAdapter handles tool permissions via SDK workspace policy without interactive runtime requests",
   },
   turnFailure: () =>
     makeTestCursorAdapter({
@@ -120,7 +58,12 @@ AdapterContract.suite("CursorAdapterV2", {
         Effect.succeed({
           runId,
           agentId,
-          wait: Effect.fail(cursorRunnerError("run.wait", new Error("Cursor model error"))),
+          wait: Effect.fail(
+            new CursorAgentSdk.CursorAgentSdkRunnerError({
+              method: "run.wait",
+              cause: new Error("Cursor model error"),
+            }),
+          ),
           cancel: Effect.void,
         }),
     }),
@@ -135,7 +78,12 @@ AdapterContract.suite("CursorAdapterV2", {
         return Effect.succeed({
           runId,
           agentId,
-          wait: Effect.fail(cursorRunnerError("run.wait", rateLimitError)),
+          wait: Effect.fail(
+            new CursorAgentSdk.CursorAgentSdkRunnerError({
+              method: "run.wait",
+              cause: rateLimitError,
+            }),
+          ),
           cancel: Effect.void,
         });
       },
@@ -160,7 +108,10 @@ AdapterContract.suite("CursorAdapterV2", {
         awaitTurnStarted: Deferred.await(started),
         triggerCrash: Deferred.fail(
           crashed,
-          cursorRunnerError("worker", new Error("Cursor worker exited unexpectedly")),
+          new CursorAgentSdk.CursorAgentSdkRunnerError({
+            method: "worker",
+            cause: new Error("Cursor worker exited unexpectedly"),
+          }),
         ).pipe(Effect.asVoid),
       };
     }),
@@ -182,7 +133,9 @@ AdapterContract.suite("CursorAdapterV2", {
                 emitDelta({
                   type: "text-delta",
                   text: `Steered: ${text}`,
-                } as unknown as InteractionUpdate).pipe(Effect.as(makeCursorResult("finished"))),
+                } as unknown as InteractionUpdate).pipe(
+                  Effect.as(cursorRunResult("finished", { id: runId })),
+                ),
               ),
             ),
             cancel: Effect.void,
