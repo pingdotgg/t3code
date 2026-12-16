@@ -1306,6 +1306,8 @@ export const TrackChatCanvas = Mount.makeStream(
           const row = node.parentElement;
           if (row) {
             panels.observe(row, { childList: true });
+            // The new-thread view hosts the panel beside the canvas's section, a level up.
+            if (row.parentElement) panels.observe(row.parentElement, { childList: true });
             preview.observe(row, {
               attributes: true,
               subtree: true,
