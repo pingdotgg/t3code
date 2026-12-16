@@ -1,4 +1,5 @@
 import { ChatAttachmentId, EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import * as Clock from "effect/Clock";
@@ -555,7 +556,9 @@ const VoiceOwnerIndicatorNoDeps = Html.component({
                 })
                   .key("open")
                   .class("min-w-0 shrink")
-                  .children(h.span.class("truncate").children(label))
+                  .children(
+                    h.span.class("truncate").attr("dir", textDirection(label)).children(label),
+                  )
               : // The level is the whole face of the pill; the thread it records into is its tooltip.
                 Tooltip.Trigger(h, {
                   key: "tooltip-open",
