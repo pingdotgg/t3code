@@ -2,13 +2,16 @@
 import type * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+/** A record holds the path of one aside; storage cleanup reads only finished records. */
+export const REMOVAL_RECORD_EXTENSION = ".aside";
+
 /**
  * Removes a worktree's folder, or leaves it as it was. Deleting in place cannot be undone when
  * it stops partway, so every file is first moved into a folder beside the worktree and each
  * emptied directory removed. A file that cannot move, or a directory a running process keeps
  * writing into, stops that, and everything moves back. Only a folder that is gone is deleted.
  */
-export function removeWorktreeContents(worktreePath: string) {
+export function removeWorktreeContents(worktreePath: string, recordsDir: string) {
   const fs = nodeFs();
   // Links move as links, so nothing outside the tree is followed. `from` goes only once empty.
   const movedLinks: string[] = [];
@@ -33,8 +36,15 @@ export function removeWorktreeContents(worktreePath: string) {
   };
   // Beside the worktree, so the moves stay on its filesystem.
   const aside = fs.mkdtempSync(`${worktreePath}.removing-`);
+  let record: string;
   try {
     moveTree(worktreePath, aside);
+    // Only a recorded aside is retried by storage cleanup: before this, it may hold some files
+    // of a worktree whose other files are still in place, or were never moved back.
+    fs.mkdirSync(recordsDir, { recursive: true });
+    record = NodePath.join(recordsDir, `${NodePath.basename(aside)}${REMOVAL_RECORD_EXTENSION}`);
+    fs.writeFileSync(`${record}.tmp`, aside);
+    fs.renameSync(`${record}.tmp`, record);
   } catch (cause) {
     try {
       moveTree(aside, worktreePath);
@@ -47,6 +57,7 @@ export function removeWorktreeContents(worktreePath: string) {
     throw cause;
   }
   deleteTree(fs, aside, movedLinks);
+  fs.rmSync(record, { force: true });
 }
 
 /** Deletes a `.removing-*` folder that a removal moved aside but never finished deleting. */

@@ -30,6 +30,7 @@ import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import { removeWorktreeContents } from "./vcs/worktreeContentsWorker.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { approveLayoutCommands, layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
 import * as GitManager from "./git/GitManager.ts";
@@ -366,8 +367,7 @@ const cleanupFixture = (
     const worktreeListCalls: Array<string> = [];
     let snapshotReads = 0;
     let terminals: TerminalSummary[] = [];
-    let taskFolders: Pick<TaskFolders.TaskFolders["Service"], "find" | "remove"> &
-      Partial<Pick<TaskFolders.TaskFolders["Service"], "list">> = {
+    let taskFolders: Pick<TaskFolders.TaskFolders["Service"], "find" | "remove"> = {
       find: () => Effect.succeed(null),
       remove: () => Effect.succeed({ removed: [], kept: [] }),
     };
@@ -552,7 +552,6 @@ const cleanupFixture = (
       Effect.provideService(ServerActivation, Deferred.await(activated)),
       Effect.provideService(TaskFolders.TaskFolders, {
         find: (target: string) => taskFolders.find(target),
-        list: Effect.suspend(() => taskFolders.list ?? Effect.succeed([])),
         remove: (input: Parameters<TaskFolders.TaskFolders["Service"]["remove"]>[0]) =>
           taskFolders.remove(input),
       } as unknown as TaskFolders.TaskFolders["Service"]),
@@ -2522,46 +2521,51 @@ describe("deleted thread worktrees", () => {
 describe("worktree removal leftovers", () => {
   const notKept = (report: { readonly entries: ReadonlyArray<{ readonly outcome: string }> }) =>
     report.entries.filter((entry) => entry.outcome !== "kept");
-  const removed = (leftover: string) => ({
-    kind: "worktree",
-    outcome: "removed",
-    reason: "Deleted a worktree folder an earlier removal left behind",
-    path: leftover,
-    projectPath: null,
-    threadId: null,
-    threadTitle: null,
-    bytes: null,
-    files: null,
-  });
-  // A deleted thread's row keeps the worktree path its removal was given.
-  const recordThreadWorktree = (sql: SqlClient.SqlClient, worktreePath: string) =>
+  const recordsDir = (config: ServerConfig.ServerConfig["Service"]) =>
+    `${config.stateDir}/worktree-removals`;
+  const record = (fs: FileSystem.FileSystem, dir: string, name: string, aside: string) =>
     Effect.gen(function* () {
-      const timestamp = DateTime.formatIso(at(0));
-      yield* sql`
-        INSERT INTO orchestration_v2_projection_threads
-          (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
-           created_at, updated_at, deleted_at, payload_json)
-        VALUES ('removed', 'project-1', 'removed', 'codex', 'full-access', 'default',
-                ${timestamp}, ${timestamp}, ${timestamp}, ${JSON.stringify({ worktreePath })})
-      `;
+      yield* fs.makeDirectory(dir, { recursive: true });
+      yield* fs.writeFileString(`${dir}/${name}.aside`, aside);
+      return `${dir}/${name}.aside`;
     });
 
-  it.live("deletes stale leftovers beside recorded checkouts and nothing else", () =>
+  it.live("records an aside only after every file has moved, until it is deleted", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped();
+      yield* fs.makeDirectory(`${root}/feature/src`, { recursive: true });
+      yield* fs.writeFileString(`${root}/feature/src/file`, "x\n");
+      // A file that cannot move stops the removal, and nothing is recorded.
+      if (HostProcess.Platform.defaultValue() !== "win32") {
+        yield* fs.makeDirectory(`${root}/feature/locked`);
+        yield* fs.writeFileString(`${root}/feature/locked/file`, "x\n");
+        yield* fs.chmod(`${root}/feature/locked`, 0o555);
+        expect(() => removeWorktreeContents(`${root}/feature`, `${root}/records`)).toThrow();
+        yield* fs.chmod(`${root}/feature/locked`, 0o755);
+        expect(yield* fs.exists(`${root}/feature/src/file`)).toBe(true);
+        expect(yield* fs.exists(`${root}/records`)).toBe(false);
+        yield* fs.remove(`${root}/feature/locked`, { recursive: true });
+      }
+      removeWorktreeContents(`${root}/feature`, `${root}/records`);
+      expect(yield* fs.readDirectory(root)).toEqual(["records"]);
+      expect(yield* fs.readDirectory(`${root}/records`)).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("deletes a recorded aside and leaves unrecorded and young ones alone", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        const fixture = yield* cleanupFixture(undefined, sql);
+        const fixture = yield* cleanupFixture();
         const { fs } = fixture;
         const path = yield* Path.Path;
         fixture.setThreads([]);
+        const records = recordsDir(fixture.config);
         const project = path.join(fixture.config.worktreesDir, "repository");
-        const feature = path.join(project, "feature");
-        yield* recordThreadWorktree(sql, feature);
-        const stale = `${feature}.removing-AbC123`;
+        const stale = path.join(project, "feature.removing-AbC123");
         yield* fs.makeDirectory(path.join(stale, "node_modules", "pkg"), { recursive: true });
         yield* fs.writeFileString(path.join(stale, "node_modules", "pkg", "index.js"), "x\n");
         yield* fs.writeFileString(path.join(stale, "README.md"), "x\n");
-        yield* fs.writeFileString(path.join(stale, ".git"), "gitdir: /missing/worktrees/feature\n");
         // Like the junction Next.js keeps in `.next`, it dangles once its worktree moved aside.
         const gone = path.join(fixture.config.worktreesDir, "gone");
         yield* fs.makeDirectory(gone);
@@ -2569,96 +2573,59 @@ describe("worktree removal leftovers", () => {
           NodeFSP.symlink(gone, path.join(stale, "node_modules", "dangling"), "junction"),
         );
         yield* fs.remove(gone);
-        // A repository of a task folder sits deeper than any thread's worktree.
-        const web = path.join(fixture.config.worktreesDir, "anchor", "task-0123", "web");
-        const task = `${web}.removing-AbC123`;
-        yield* fs.makeDirectory(path.join(task, "node_modules", "pkg"), { recursive: true });
-        fixture.setTaskFolders({
-          find: () => Effect.succeed(null),
-          remove: () => Effect.succeed({ removed: [], kept: [] }),
-          list: Effect.succeed([
-            {
-              root: path.dirname(web),
-              projectId: ProjectId.make("project-1"),
-              projectRoot: fixture.repo,
-              anchor: fixture.repo,
-              projectPath: path.dirname(web),
-              projectIsWorktree: false,
-              repositories: [{ repositoryPath: fixture.repo, worktreePath: web, name: "web" }],
-            },
-          ]),
-        });
-        const young = `${feature}.removing-XyZ789`;
-        const kept = [
-          `${feature}.removing-AbC12`,
-          `${feature}.removing-AbC1234`,
-          path.join(project, "other.removing-AbC123"),
-          // Data inside a live checkout is never a candidate, whatever its name.
-          path.join(fixture.worktree, "export.removing-AbC123"),
-        ];
-        yield* fs.makeDirectory(path.join(kept[3]!, "data"), { recursive: true });
-        yield* fs.writeFileString(path.join(kept[3]!, "data", "only-copy"), "x\n");
-        const worktree = `${feature}.removing-QwE456`;
-        yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "look-alike", worktree]);
-        const bare = `${feature}.removing-BaR123`;
-        yield* fixture.command(fixture.repo, ["init", "--bare", bare]);
-        for (const folder of [young, ...kept]) yield* fs.makeDirectory(folder, { recursive: true });
-        for (const folder of [stale, task, worktree, bare, ...kept]) yield* fs.utimes(folder, 1, 1);
+        yield* fs.utimes(yield* record(fs, records, "stale", stale), 1, 1);
+        // A move cut off before `.git`, its checkout since renamed for recovery: never recorded.
+        const interrupted = path.join(project, "other.removing-XyZ789");
+        yield* fs.makeDirectory(interrupted, { recursive: true });
+        yield* fs.writeFileString(path.join(interrupted, "only-copy"), "x\n");
+        yield* fs.makeDirectory(path.join(project, "other-backup"));
+        yield* fs.utimes(interrupted, 1, 1);
+        const young = path.join(project, "young.removing-YnG123");
+        yield* fs.makeDirectory(young);
+        yield* record(fs, records, "young", young);
+        yield* fs.utimes(yield* record(fs, records, "missing", `${young}-gone`), 1, 1);
 
-        expect(notKept(yield* fixture.service.runNow)).toEqual(
-          expect.arrayContaining([removed(stale), removed(task)]),
-        );
-        expect(notKept(yield* fixture.service.runNow)).toEqual([]);
+        expect(notKept(yield* fixture.service.runNow)).toEqual([
+          {
+            kind: "worktree",
+            outcome: "removed",
+            reason: "Deleted a worktree folder an earlier removal left behind",
+            path: stale,
+            projectPath: null,
+            threadId: null,
+            threadTitle: null,
+            bytes: null,
+            files: null,
+          },
+        ]);
         expect(yield* fs.exists(stale)).toBe(false);
-        expect(yield* fs.exists(task)).toBe(false);
-        for (const folder of [young, worktree, bare, ...kept])
-          expect(yield* fs.exists(folder)).toBe(true);
-        expect(yield* fs.exists(path.join(kept[3]!, "data", "only-copy"))).toBe(true);
-      }).pipe(Effect.provide(Sqlite.layerMemory)),
-    ),
-  );
-
-  it.live("keeps a leftover while its worktree is still there", () =>
-    runCleanupTest(
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        const fixture = yield* cleanupFixture(undefined, sql);
-        const path = yield* Path.Path;
-        fixture.setThreads([]);
-        // A removal killed partway, or a failed rollback, leaves files in both folders.
-        const worktree = path.join(fixture.config.worktreesDir, "repository", "feature");
-        yield* recordThreadWorktree(sql, worktree);
-        const leftover = `${worktree}.removing-AbC123`;
-        yield* fixture.fs.makeDirectory(worktree, { recursive: true });
-        yield* fixture.fs.makeDirectory(leftover);
-        yield* fixture.fs.writeFileString(path.join(leftover, "only-copy"), "x\n");
-        yield* fixture.fs.utimes(leftover, 1, 1);
-
-        expect(notKept(yield* fixture.service.runNow)).toEqual([]);
-        expect(yield* fixture.fs.exists(path.join(leftover, "only-copy"))).toBe(true);
-      }).pipe(Effect.provide(Sqlite.layerMemory)),
+        expect(yield* fs.exists(path.join(interrupted, "only-copy"))).toBe(true);
+        expect(yield* fs.exists(young)).toBe(true);
+        expect(yield* fs.readDirectory(records)).toEqual(["young.aside"]);
+      }),
     ),
   );
 
   // Windows ignores directory modes, so nothing here can make the delete fail.
   it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "reports a leftover it cannot delete as failed",
+    "reports a recorded aside it cannot delete and retries it",
     () =>
       runCleanupTest(
         Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient;
-          const fixture = yield* cleanupFixture(undefined, sql);
+          const fixture = yield* cleanupFixture();
           const { fs } = fixture;
           const path = yield* Path.Path;
           fixture.setThreads([]);
-          const worktree = path.join(fixture.config.worktreesDir, "repository", "feature");
-          yield* recordThreadWorktree(sql, worktree);
-          const leftover = `${worktree}.removing-AbC123`;
+          const leftover = path.join(
+            fixture.config.worktreesDir,
+            "repository",
+            "feature.removing-AbC123",
+          );
           const stuck = path.join(leftover, "stuck");
           yield* fs.makeDirectory(stuck, { recursive: true });
           yield* fs.writeFileString(path.join(stuck, "file"), "x\n");
           yield* fs.chmod(stuck, 0o555);
-          yield* fs.utimes(leftover, 1, 1);
+          yield* fs.utimes(yield* record(fs, recordsDir(fixture.config), "a", leftover), 1, 1);
 
           // The fixture's folder is deleted before test finalizers run, so restore the mode first.
           const report = yield* fixture.service.runNow.pipe(
@@ -2673,8 +2640,10 @@ describe("worktree removal leftovers", () => {
               ),
             }),
           ]);
-          expect(yield* fs.exists(path.join(stuck, "file"))).toBe(true);
-        }).pipe(Effect.provide(Sqlite.layerMemory)),
+          expect(notKept(yield* fixture.service.runNow)).toEqual([
+            expect.objectContaining({ path: leftover, outcome: "removed" }),
+          ]);
+        }),
       ),
   );
 });
