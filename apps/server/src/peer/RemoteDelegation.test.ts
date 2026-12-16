@@ -1422,6 +1422,25 @@ it.effect("a task named only by environment inherits the parent's model, within 
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("a task naming a project there with another repository starts nothing unasked", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { thread, a } = yield* setupDelegation();
+
+      // The parent's repository has a project there; the agent names an unrelated one instead.
+      const result = yield* a.call("delegate_task", {
+        task: "Report the current working directory.",
+        target: {
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box-other-0"),
+        },
+      });
+      expect(result.isError, JSON.stringify(result.content)).toBe(true);
+      expect(yield* Ref.get(thread.launched)).toBeNull();
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect.each([
   { access: "auto-accept-edits", keepsMode: false },
   { access: "full-access", keepsMode: true },
