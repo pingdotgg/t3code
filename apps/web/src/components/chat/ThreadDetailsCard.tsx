@@ -85,13 +85,26 @@ export function ThreadDetailsCard({
     const measure = () => {
       const frame = element.closest<HTMLElement>("[data-thread-details-card]");
       const next = element.offsetHeight + (frame ? frame.offsetHeight - frame.clientHeight : 0);
-      // Lists can grow and machine load appears with the first sample. Let the card scroll
-      // instead of hiding unrelated controls. Include the load block's divider in its height.
-      const scrollable = element.querySelectorAll<HTMLElement>(
-        '[data-thread-relationships-panel], [data-thread-side-chats-panel], [data-thread-details-pr-list], [data-thread-details-issue-list], [data-thread-automations-panel], [data-thread-details-server-overflow], [data-thread-details-repository-overflow], [data-thread-details-task-list], [data-thread-details-unit]:has(> [data-thread-details-block-id="machineLoad"])',
+      // Let expanding lists and the first machine load sample scroll without hiding other controls.
+      const lists = element.querySelectorAll<HTMLElement>(
+        "[data-thread-relationships-panel], [data-thread-side-chats-panel], [data-thread-details-pr-list], [data-thread-details-issue-list], [data-thread-automations-panel], [data-thread-details-server-overflow], [data-thread-details-repository-overflow], [data-thread-details-task-list]",
       );
-      const fittingHeight =
-        next - Array.from(scrollable).reduce((sum, item) => sum + item.offsetHeight, 0);
+      const load = element
+        .querySelector('[data-thread-details-block-id="machineLoad"]')
+        ?.closest<HTMLElement>("[data-thread-details-unit]");
+      let fittingHeight =
+        next - Array.from(lists).reduce((sum, list) => sum + list.offsetHeight, 0);
+      if (load?.offsetHeight) {
+        fittingHeight -= load.offsetHeight;
+        // When load comes first, the next visible unit owns the new divider.
+        if (!load.clientTop) {
+          let following = load.nextElementSibling;
+          while (following && !following.getClientRects().length) {
+            following = following.nextElementSibling;
+          }
+          fittingHeight -= following?.clientTop ?? 0;
+        }
+      }
       setMeasurements((current) => {
         const heights = current.key === measurementKey ? current.heights : { full: 0, compact: 0 };
         return current.key === measurementKey && heights[density] === fittingHeight
