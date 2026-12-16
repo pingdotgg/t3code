@@ -245,6 +245,16 @@ it("maps finite Copilot quota snapshots and skips unlimited entitlements", () =>
           overage: 0,
           overageAllowedWithExhaustedQuota: false,
         },
+        // A plan without this allowance must not read as used up.
+        completions: {
+          isUnlimitedEntitlement: false,
+          entitlementRequests: 0,
+          usedRequests: 0,
+          usageAllowedWithExhaustedQuota: false,
+          remainingPercentage: 0,
+          overage: 0,
+          overageAllowedWithExhaustedQuota: false,
+        },
         premium_interactions: {
           isUnlimitedEntitlement: false,
           entitlementRequests: 1000,

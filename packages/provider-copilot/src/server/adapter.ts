@@ -135,12 +135,16 @@ const gitHubCopilotApprovalOptions: NonNullable<AcpAdapterV2Flavor["approvalOpti
   ];
 };
 
-/** Copilot reports a used-up quota as `quota`, or as an ordinary `query` error with HTTP 402. */
+/**
+ * Copilot reports a used-up quota as `quota`, or as an ordinary `query` error with HTTP 402, and a
+ * credit cap the user set as `session_limits`.
+ */
 function isCopilotUsageLimit(cause: unknown) {
   const error = isAcpRequestError(cause) ? unknownRecord(cause.data) : undefined;
   return (
     error?.errorType === "quota" ||
     error?.errorType === "rate_limit" ||
+    error?.errorType === "session_limits" ||
     error?.statusCode === 402 ||
     error?.statusCode === 429
   );

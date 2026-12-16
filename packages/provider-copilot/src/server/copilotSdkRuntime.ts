@@ -1371,7 +1371,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     }
     // A previous command may have changed permissions even if it or the restore failed.
     yield* ensurePermissionMode(active);
-    let outgoing = message;
+    let outgoing: Parameters<CopilotSdkSession["send"]>[0] = message;
     // `send` drops a slash command silently, so a known command goes through `invoke`.
     const command = slash && commands.find((entry) => entry.name === slash.name);
     const reload =
@@ -1413,7 +1413,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
             undefined,
         );
       }
-      outgoing = { ...message, prompt: result.prompt };
+      outgoing = { ...message, prompt: result.prompt, displayPrompt: result.displayPrompt };
     }
     const done = yield* Deferred.make<AcpSchema.PromptResponse, AcpErrors.AcpError>();
     const messageId = yield* Deferred.make<string | undefined>();

@@ -125,7 +125,9 @@ export function gitHubCopilotUsageLimits(
 ): ServerProviderUsageLimits {
   const windows: Array<ServerProviderUsageWindow> = [];
   for (const [id, entry] of Object.entries(quota.quotaSnapshots)) {
-    if (entry === undefined || entry.isUnlimitedEntitlement) continue;
+    // Copilot lists allowances a plan does not include as 0% left of nothing.
+    if (entry === undefined || entry.isUnlimitedEntitlement || entry.entitlementRequests === 0)
+      continue;
     const resetDate =
       entry.resetDate === undefined ? Option.none() : DateTime.make(entry.resetDate);
     const resetsAt = Option.isSome(resetDate) ? DateTime.formatIso(resetDate.value) : undefined;

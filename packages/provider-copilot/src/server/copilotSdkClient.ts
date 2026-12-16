@@ -119,6 +119,8 @@ export interface CopilotSdkSession {
   readonly on: (handler: (event: SessionEvent) => void) => () => void;
   readonly send: (options: {
     readonly prompt: string;
+    /** Kept in the session's history in place of `prompt`. */
+    readonly displayPrompt?: string;
     readonly clientTurnId?: string;
     readonly attachments?: ReadonlyArray<{
       readonly type: "blob";
@@ -269,6 +271,7 @@ function wrapSession(session: Awaited<ReturnType<CopilotClient["createSession"]>
     send: (options) =>
       session.send({
         prompt: options.prompt,
+        ...(options.displayPrompt === undefined ? {} : { displayPrompt: options.displayPrompt }),
         ...(options.clientTurnId === undefined ? {} : { clientTurnId: options.clientTurnId }),
         ...(options.attachments === undefined ? {} : { attachments: [...options.attachments] }),
       }),
