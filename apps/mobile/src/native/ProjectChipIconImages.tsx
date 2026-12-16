@@ -4,24 +4,25 @@ import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 import { useRef, useSyncExternalStore } from "react";
 import { Platform, View } from "react-native";
-import Svg, { Rect, SvgXml, Text } from "react-native-svg";
+import Svg, { parse, Rect, SvgAst, Text, type JsxAST } from "react-native-svg";
+import { inlineStyles } from "react-native-svg/css";
 import { useResolveClassNames } from "uniwind";
 
+import { resolveSvgImageSize } from "../features/threads/markdownImageSize";
 import { countGlyphs, projectIconColorClassNames, type ProjectIconGlyph } from "../lib/projectIcon";
 
 const TILE_SIZE = 48;
 
-type TileContent = ProjectIconGlyph | { readonly kind: "svg"; readonly xml: string };
+type TileContent = ProjectIconGlyph | { readonly kind: "svg"; readonly ast: JsxAST };
 
 interface PendingTile {
   readonly key: string;
   readonly content: TileContent;
-  readonly promise: Promise<string>;
   readonly resolve: (uri: string) => void;
   readonly reject: () => void;
 }
 
-const tiles = new Map<string, PendingTile>();
+const tiles = new Map<string, Promise<string>>();
 let pendingTiles: ReadonlyArray<PendingTile> = [];
 const listeners = new Set<() => void>();
 
@@ -38,15 +39,15 @@ function decodeGlyphKey(key: string): ProjectIconGlyph {
 
 function rasterize(key: string, content: () => TileContent): Promise<string> {
   const existing = tiles.get(key);
-  if (existing) return existing.promise;
+  if (existing) return existing;
   let resolve!: (uri: string) => void;
   let reject!: () => void;
   const promise = new Promise<string>((done, fail) => {
     resolve = done;
     reject = fail;
   });
-  const tile = { key, content: content(), promise, resolve, reject };
-  tiles.set(key, tile);
+  const tile = { key, content: content(), resolve, reject };
+  tiles.set(key, promise);
   pendingTiles = [...pendingTiles, tile];
   queueMicrotask(notify);
   return promise;
@@ -56,6 +57,7 @@ function finish(tile: PendingTile, base64: string | undefined) {
   if (base64) {
     tile.resolve(`data:image/png;base64,${base64.replace(/\s/g, "")}`);
   } else {
+    tiles.delete(tile.key);
     tile.reject();
   }
   pendingTiles = pendingTiles.filter((pending) => pending !== tile);
@@ -93,19 +95,27 @@ const SVG_DATA_URL_PREFIX = "data:image/svg+xml;base64,";
 
 export const isSvgDataUrl = (uri: string) => uri.startsWith(SVG_DATA_URL_PREFIX);
 
+function svgTile(uri: string): TileContent {
+  const xml = new TextDecoder().decode(
+    Uint8Array.from(atob(uri.slice(SVG_DATA_URL_PREFIX.length)), (character) =>
+      character.charCodeAt(0),
+    ),
+  );
+  const ast = parse(xml, inlineStyles);
+  if (!ast) throw new Error("SVG has no root element");
+  // The tile overrides width and height. Keep the drawing's coordinate system when it has no viewBox.
+  if (!ast.props.viewBox) {
+    const size = resolveSvgImageSize(ast.props);
+    if (size) ast.props.viewBox = `0 0 ${size.width} ${size.height}`;
+  }
+  return { kind: "svg", ast };
+}
+
 // Native chip renderers decode only bitmaps, so SVG favicons are drawn to PNG first.
 export const projectSvgImageAtom = Atom.family((uri: string) =>
   Atom.make(
     Effect.tryPromise({
-      try: () =>
-        rasterize(`svg:${uri}`, () => ({
-          kind: "svg",
-          xml: new TextDecoder().decode(
-            Uint8Array.from(atob(uri.slice(SVG_DATA_URL_PREFIX.length)), (character) =>
-              character.charCodeAt(0),
-            ),
-          ),
-        })),
+      try: () => rasterize(`svg:${uri}`, () => svgTile(uri)),
       catch: (cause) => new ProjectGlyphRasterizeError({ key: uri, cause }),
     }),
   ).pipe(Atom.keepAlive, Atom.withLabel("mobile-project-svg-image")),
@@ -140,10 +150,9 @@ function GlyphCapture(props: { readonly tile: PendingTile }) {
       style={{ position: "absolute", left: -TILE_SIZE * 4, top: 0, opacity: 0 }}
     >
       {props.tile.content.kind === "svg" ? (
-        <SvgXml
-          xml={props.tile.content.xml}
+        <SvgAst
+          ast={props.tile.content.ast}
           override={{ ref: capture, width: TILE_SIZE, height: TILE_SIZE }}
-          onError={() => queueMicrotask(() => finish(props.tile, undefined))}
         />
       ) : (
         <Svg ref={capture} width={TILE_SIZE} height={TILE_SIZE}>

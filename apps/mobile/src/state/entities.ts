@@ -30,11 +30,13 @@ import {
   threadLinkRefs,
   type ThreadLink,
 } from "@t3tools/shared/threadLinks";
+import { resolveProjectFaviconColorScheme } from "@t3tools/shared/projectFaviconColorScheme";
 import { relabelThreadLinks } from "@t3tools/shared/threadLinksCopy";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, useGT, useMessages } from "gt-react-native";
 
+import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { threadChipTargets } from "../lib/enrichedLinkPresentation";
 import { resolveProjectChipIcon } from "../lib/projectIcon";
 import {
@@ -110,14 +112,17 @@ const threadLinkTitlesAtom = Atom.family((key: string) => {
 });
 
 const decodeThreadChipTargets = Schema.decodeUnknownSync(
-  Schema.Array(
-    Schema.Struct({
-      href: Schema.String,
-      environmentId: EnvironmentId,
-      threadId: ThreadId,
-      link: Schema.Boolean,
-    }),
-  ),
+  Schema.Tuple([
+    Schema.Literals(["light", "dark"]),
+    Schema.Array(
+      Schema.Struct({
+        href: Schema.String,
+        environmentId: EnvironmentId,
+        threadId: ThreadId,
+        link: Schema.Boolean,
+      }),
+    ),
+  ]),
 );
 
 // The thread list's per-checkout fallbacks for one environment filter, shared so chips match its rows.
@@ -193,10 +198,7 @@ const threadProjectChipIconAtom = Atom.family((key: string) => {
       })),
     );
     if (!icon) return null;
-    if (icon.kind === "favicon") {
-      if (!isSvgDataUrl(icon.uri)) return icon.uri;
-      return AsyncResult.getOrElse(get(projectSvgImageAtom(icon.uri)), () => null);
-    }
+    if (icon.kind === "favicon") return icon.uri;
     return AsyncResult.getOrElse(get(projectGlyphImageAtom(projectGlyphKey(icon))), () => null);
   }).pipe(Atom.withLabel(`mobile-thread-project-chip-icon:${key}`));
 });
@@ -207,7 +209,7 @@ const EMPTY_THREAD_CHIP_ICONS_ATOM = Atom.make(EMPTY_THREAD_CHIP_ICONS).pipe(
 );
 
 const threadChipIconsAtom = Atom.family((key: string) => {
-  const targets = decodeThreadChipTargets(JSON.parse(key));
+  const [scheme, targets] = decodeThreadChipTargets(JSON.parse(key));
   return Atom.make((get) => {
     const icons = new Map<string, string>();
     for (const target of targets) {
@@ -216,7 +218,13 @@ const threadChipIconsAtom = Atom.family((key: string) => {
         (link ? resolveThreadLink(get, link, target.environmentId) : null) ??
         scopeThreadRef(target.environmentId, target.threadId);
       const icon = get(threadProjectChipIconAtom(threadKey(ref)));
-      if (icon) icons.set(target.href, icon);
+      if (!icon) continue;
+      if (isSvgDataUrl(icon)) {
+        const image = get(projectSvgImageAtom(resolveProjectFaviconColorScheme(icon, scheme)));
+        if (AsyncResult.isSuccess(image)) icons.set(target.href, image.value);
+      } else {
+        icons.set(target.href, icon);
+      }
     }
     return icons;
   }).pipe(Atom.withLabel(`mobile-thread-chip-icons:${key}`));
@@ -375,11 +383,12 @@ export function useThreadChipIcons(
   markdown: string,
   records?: ReadonlyArray<ComposerContextRecord>,
 ): ReadonlyMap<string, string> {
+  const { themeAppearance } = useAppearancePreferences();
   const targets = threadChipTargets(environmentId, markdown, records);
   return useAtomValue(
     targets.length === 0
       ? EMPTY_THREAD_CHIP_ICONS_ATOM
-      : threadChipIconsAtom(JSON.stringify(targets)),
+      : threadChipIconsAtom(JSON.stringify([themeAppearance, targets])),
   );
 }
 
