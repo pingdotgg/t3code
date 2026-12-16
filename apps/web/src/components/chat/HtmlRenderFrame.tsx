@@ -5,6 +5,7 @@ import {
   htmlRenderFileName,
   htmlRenderFrameHeight,
   type HtmlRenderReference,
+  type HtmlRenderScrollTarget,
 } from "@t3tools/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
 import { Maximize2Icon } from "lucide-react";
@@ -51,6 +52,19 @@ function moveFrame(frameHost: HTMLElement, slot: HTMLElement) {
   }
 }
 
+// The browser aligns a stand-in for the page's element, as it would have aligned the element.
+function scrollFrameHostTo(frameHost: HTMLElement, target: HtmlRenderScrollTarget) {
+  const marker = document.createElement("div");
+  marker.style.cssText = `position:absolute;visibility:hidden;pointer-events:none;top:${target.top}px;left:${target.left}px;width:${target.right - target.left}px;height:${target.bottom - target.top}px`;
+  frameHost.append(marker);
+  marker.scrollIntoView({
+    block: target.block ?? "start",
+    inline: target.inline ?? "nearest",
+    behavior: target.behavior ?? "auto",
+  });
+  marker.remove();
+}
+
 export function HtmlRenderFrame(props: {
   readonly environmentId: EnvironmentId;
   readonly htmlRender: HtmlRenderReference;
@@ -93,7 +107,7 @@ export function HtmlRenderFrame(props: {
   // dialog. React renders into it through a portal, so it never makes a second iframe.
   const [frameHost] = useState(() => {
     const host = document.createElement("div");
-    host.className = "size-full";
+    host.className = "relative size-full";
     return host;
   });
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -112,10 +126,10 @@ export function HtmlRenderFrame(props: {
       if (inlineSlot.current?.isConnected) moveFrame(frameHost, inlineSlot.current);
     };
   };
-  // A page published before containment could be switched reports a height and no switch, and
-  // would stay contained in the dialog.
-  const [switchesContainment, setSwitchesContainment] = useState(false);
-  const containmentFixed = contentHeight !== undefined && !switchesContainment;
+  // The inline page cannot scroll its host. Served by a server that does not make it report its
+  // scrollIntoView calls, it reports a height and nothing else, and could not scroll the dialog.
+  const [reportsScroll, setReportsScroll] = useState(false);
+  const scrollFixed = contentHeight !== undefined && !reportsScroll;
   // With `src` the dialog loads its own copy; without, this row's frame is moved into it.
   const [fullscreen, setFullscreen] = useState<
     { readonly src: string } | { readonly contentHeight: number | undefined } | null
@@ -145,8 +159,11 @@ export function HtmlRenderFrame(props: {
               title={title}
               threadRef={props.threadRef}
               className={moved ? "block size-full outline-none" : "block size-full"}
-              containScroll={!moved}
-              onContainScrollSwitch={() => setSwitchesContainment(true)}
+              containScroll
+              onScrollIntoView={(target) => {
+                if (target === "reports") setReportsScroll(true);
+                else if (moved) scrollFrameHostTo(frameHost, target);
+              }}
               onContentHeight={(height) => {
                 if (moved) {
                   setFullscreen((current) =>
@@ -170,9 +187,9 @@ export function HtmlRenderFrame(props: {
                   size="icon-xs"
                   variant="glass"
                   onClick={async () => {
-                    // Without moveBefore the page would reload on the way in and out, and a
-                    // fixed containment would follow it, so those keep a second copy.
-                    if (!containmentFixed && "moveBefore" in frameHost) {
+                    // Without moveBefore the page would reload on the way in and out, and one
+                    // that cannot scroll the dialog would be stuck in it, so those keep a second copy.
+                    if (!scrollFixed && "moveBefore" in frameHost) {
                       setFullscreen({ contentHeight });
                       return;
                     }

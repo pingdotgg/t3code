@@ -429,20 +429,6 @@ it.each([{ name: "a fitted inline frame", containScroll: true, fitted: true }])(
     );
     if (frameCase.containScroll) expect(scroller.scrollTop).toBe(scrollTop);
     else expect(scroller.scrollTop).toBeLessThan(scrollTop);
-
-    // The same page, moved to the expanded view, scrolls its host as the browser would.
-    await screen.rerender(
-      <>
-        <div style={{ height: 600 }} />
-        <HtmlRenderDocument src={src} title="Index" onContentHeight={contentHeight} />
-        <div style={{ height: 100 }} />
-      </>,
-    );
-    await vi.waitFor(() => {
-      scroller.scrollTop = scrollTop;
-      frame.contentWindow?.postMessage({ type: "scroll-into-view", id: "top" }, "*");
-      expect(scroller.scrollTop).toBeLessThan(scrollTop);
-    });
   },
 );
 
@@ -471,10 +457,12 @@ describe("HtmlRenderFrame", () => {
 
   it("keeps the page running through full screen and back", async () => {
     const html =
-      injectHtmlRenderBootstrap(`<!doctype html><html><body><script>
+      injectHtmlRenderBootstrap(`<!doctype html><html><body>
+      <div style="height: 3000px"></div><p id="deep">Deep</p><script>
       let bumps = 0;
       addEventListener("message", (event) => {
         if (event.data === "bump") parent.postMessage({ bumps: ++bumps }, "*");
+        if (event.data === "deep") document.getElementById("deep").scrollIntoView();
       });
     </script></body></html>`) + HTML_RENDER_ESCAPE_SCRIPT;
     // A blob URL does not load with the query the frame adds; a data URL ignores it.
@@ -512,14 +500,21 @@ describe("HtmlRenderFrame", () => {
     expect(page.getByRole("dialog").getByTitle("Bumps").element()).toBe(frame);
     await bump(2);
 
+    // The page is contained and its frame is as tall as it is, so only the dialog can show the section.
+    const card = frame.closest(".overflow-y-auto");
+    await vi.waitFor(() => {
+      frame.contentWindow?.postMessage("deep", "*");
+      expect(card?.scrollTop).toBeGreaterThan(1000);
+    });
+
     await userEvent.keyboard("{Escape}");
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     expect(screen.getByTitle("Bumps").element()).toBe(frame);
     await bump(3);
   });
 
-  it("opens a second copy of a page whose scroll containment cannot be switched", async () => {
-    // A page published before the switch existed reports its height and nothing else.
+  it("opens a second copy of a page that could not scroll the dialog", async () => {
+    // Served by a server that does not add scroll reporting, a page reports its height and nothing else.
     assetUrl.current = `data:text/html,${encodeURIComponent(
       `<script>parent.postMessage(${JSON.stringify(sizeChanged(200))}, "*")</script>`,
     )}`;

@@ -14,7 +14,7 @@ import {
   OPEN_IMAGE_METHOD,
   THEME_FRAGMENT_KEY,
   CONTAIN_SCROLL_FRAGMENT_KEY,
-  CONTAIN_SCROLL_METHOD,
+  SCROLL_INTO_VIEW_METHOD,
   FILE_PREVIEW_SCROLL_METHOD,
   FILE_PREVIEW_RESTORE_SCROLL_METHOD,
   FILE_PREVIEW_SCROLL_RESTORED_METHOD,
@@ -450,15 +450,41 @@ export function htmlRenderThemeFragment(theme: HtmlRenderTheme): string {
 /** Appended after the theme fragment for a frame whose page must not scroll the host. */
 export const HTML_RENDER_CONTAIN_SCROLL_FRAGMENT = `&${CONTAIN_SCROLL_FRAGMENT_KEY}`;
 
-export function htmlRenderContainScrollMessage(contain: boolean) {
-  return { jsonrpc: "2.0", method: CONTAIN_SCROLL_METHOD, params: { contain } } as const;
+/** Where a page's scrollIntoView call wanted to be, in its frame's viewport. */
+export interface HtmlRenderScrollTarget {
+  readonly top: number;
+  readonly bottom: number;
+  readonly left: number;
+  readonly right: number;
+  readonly block: (typeof SCROLL_POSITIONS)[number] | undefined;
+  readonly inline: (typeof SCROLL_POSITIONS)[number] | undefined;
+  readonly behavior: (typeof SCROLL_BEHAVIORS)[number] | undefined;
 }
 
-/** Whether a page announced that the host can switch its scroll containment while it runs. */
-export function isHtmlRenderContainScrollSwitch(data: unknown): boolean {
-  if (typeof data !== "object" || data === null) return false;
-  const { jsonrpc, method } = data as Record<string, unknown>;
-  return jsonrpc === "2.0" && method === CONTAIN_SCROLL_METHOD;
+const SCROLL_POSITIONS = ["start", "center", "end", "nearest"] as const;
+const SCROLL_BEHAVIORS = ["auto", "instant", "smooth"] as const;
+const oneOf = <T extends string>(values: ReadonlyArray<T>, value: unknown) =>
+  values.find((candidate) => candidate === value);
+
+/** A target, `"reports"` for the page's announcement that it sends them, or undefined. */
+export function readHtmlRenderScrollIntoView(
+  data: unknown,
+): HtmlRenderScrollTarget | "reports" | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || method !== SCROLL_INTO_VIEW_METHOD) return undefined;
+  if (typeof params !== "object" || params === null) return "reports";
+  const { top, bottom, left, right, block, inline, behavior } = params as Record<string, unknown>;
+  if (![top, bottom, left, right].every(Number.isFinite)) return undefined;
+  return {
+    top: top as number,
+    bottom: bottom as number,
+    left: left as number,
+    right: right as number,
+    block: oneOf(SCROLL_POSITIONS, block),
+    inline: oneOf(SCROLL_POSITIONS, inline),
+    behavior: oneOf(SCROLL_BEHAVIORS, behavior),
+  };
 }
 
 export function htmlRenderThemeMessage(theme: HtmlRenderTheme) {
