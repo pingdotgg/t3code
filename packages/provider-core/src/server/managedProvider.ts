@@ -352,8 +352,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             a !== undefined && b !== undefined && a !== b;
           const switchedAccount =
             differs(probedSnapshot.auth.email?.toLowerCase(), previous.email?.toLowerCase()) ||
-            (probedSnapshot.auth.workspaceId !== undefined &&
-              probedSnapshot.auth.workspaceId !== previous.workspaceId);
+            differs(probedSnapshot.auth.workspaceId, previous.workspaceId);
           const usageLimits = switchedAccount
             ? probedSnapshot.usageLimits
             : probedSnapshot.usageLimits === undefined &&

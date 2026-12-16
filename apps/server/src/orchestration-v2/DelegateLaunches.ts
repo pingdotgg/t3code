@@ -187,7 +187,9 @@ function reconcileQuota(
       provider.driver === "opencode" &&
       usageLimits.credentialFingerprint;
     if (!budget && !usageLimits.windows.length) continue;
-    const confirmed = !provider.partial && !usageLimits.unavailable;
+    const confirmed =
+      !provider.partial &&
+      (!usageLimits.unavailable || (budget && usageLimits.unavailable.reason === "unsupported"));
     const window =
       model === undefined
         ? exhaustedUsageWindow(provider, now, null)
@@ -372,13 +374,19 @@ const make = Effect.gen(function* () {
     for (const report of snapshots.flatMap(usageReports)) {
       const key = keys.get(report.instanceId)!;
       const { usageLimits } = report;
-      if (report.driver === "opencode" && usageLimits?.windows.length) {
+      if (report.driver === "opencode" && usageLimits) {
         // A Console budget can cover several upstreams, or selected models on each.
         const pools = new Map<string, ServerProviderUsageWindow[]>();
         // A workspace switch can remove coverage for an entire upstream.
         for (const [pool, account] of accounts) {
-          if (account.modelResets.size && (pool === key || pool.startsWith(`${key}\0`)))
-            pools.set(pool, []);
+          if (!account.modelResets.size || (pool !== key && !pool.startsWith(`${key}\0`))) continue;
+          // A failed provider listing leaves all-spend budgets without aliases.
+          pools.set(
+            pool,
+            usageLimits.windows.filter(
+              (w) => w.providerIds?.length === 0 && account.modelResets.has(w.id),
+            ),
+          );
         }
         for (const window of usageLimits.windows) {
           for (const pool of openCodePools(report.instanceId, window)) {
@@ -438,9 +446,9 @@ const make = Effect.gen(function* () {
       const { usageLimits } = provider;
       if (!usageLimits) continue;
       for (const window of usageLimits.windows) {
-        if (window.usedPercent < 100 || modelResets.has(window.id)) continue;
+        if (window.usedPercent < 100) continue;
         const budget = provider.driver === "opencode" && (window.modelIds || window.providerIds);
-        if (!budget && windowLimitsModel(window, null)) continue;
+        if (!budget && (modelResets.has(window.id) || windowLimitsModel(window, null))) continue;
         // Claude can publish a rejected window before the terminal identifies
         // the model. Match both the family and reset before using older evidence.
         if (Date.parse(usageLimits.checkedAt) <= since) {
