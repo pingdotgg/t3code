@@ -79,14 +79,19 @@ function ChatRouteLayout() {
         }
         return (
           <Activity key={tab} mode={shown ? "visible" : "hidden"}>
-            <ThreadRouteView target={target} background={shown ? modalOpen || botPaneOpen : true} />
+            <div className={botPaneOpen ? "invisible contents" : "contents"}>
+              <ThreadRouteView
+                target={target}
+                background={shown ? modalOpen || botPaneOpen : true}
+              />
+            </div>
           </Activity>
         );
       })}
       {shownTarget ? null : modalOpen ? (
         <SidebarInset className="h-dvh" />
       ) : (
-        <div className="contents" inert={botPaneOpen}>
+        <div className={botPaneOpen ? "invisible contents" : "contents"} inert={botPaneOpen}>
           <Outlet />
         </div>
       )}
