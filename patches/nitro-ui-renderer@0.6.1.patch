@@ -2469,7 +2469,7 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..87274cd5febad2e55415d29ad109416a
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabdc09cea04 100644
+index 945081000bda76cb86de3c93b04c544d1a8550e6..cc2763cec613e8529a5e5296ce838a14f02e5e3f 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 @@ -1,24 +1,59 @@
@@ -2862,7 +2862,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
      recyclerView.stopScroll()
      recyclerView.itemAnimator?.endAnimations()
      val previousCount = items.size
-@@ -387,7 +608,11 @@ class HybridListView private constructor(
+@@ -387,10 +608,15 @@ class HybridListView private constructor(
      val next = snapshot.items.map { descriptor ->
        val previousItem = previousById[descriptor.id]
        val stableId = previousItem?.stableId ?: nextItemId++
@@ -2874,8 +2874,23 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
 +      }
        CellItem(descriptor, stableId, viewType)
      }
-     val difference = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
-@@ -430,7 +655,10 @@ class HybridListView private constructor(
+-    val difference = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
++    // A first snapshot is all insertions, so it needs no diff.
++    val difference = if (previous.isEmpty()) null else DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+       override fun getOldListSize(): Int = previous.size
+       override fun getNewListSize(): Int = next.size
+ 
+@@ -414,7 +640,8 @@ class HybridListView private constructor(
+     updateAnchorPosition()
+     cellRenderer = snapshot.renderer
+     snapshotCompletion = snapshot.onApplied
+-    difference.dispatchUpdatesTo(adapter)
++    if (difference != null) difference.dispatchUpdatesTo(adapter)
++    else if (next.isNotEmpty()) adapter.notifyItemRangeInserted(0, next.size)
+   }
+ 
+   private fun completeSnapshot(generation: Long) {
+@@ -430,7 +657,10 @@ class HybridListView private constructor(
      onScroll = null
      trackedFirst.holder = null
      trackedLast.holder = null
@@ -2886,7 +2901,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
      clearRefreshControl()
      clearDataSource()
      RuntimeResources.unregister(this)
-@@ -543,9 +771,12 @@ class HybridListView private constructor(
+@@ -543,9 +773,12 @@ class HybridListView private constructor(
      }
    }
  
@@ -2900,7 +2915,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
  
      override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
        val width = MeasureSpec.getSize(widthMeasureSpec)
-@@ -554,8 +785,16 @@ class HybridListView private constructor(
+@@ -554,8 +787,16 @@ class HybridListView private constructor(
      }
  
      override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -5121,7 +5136,7 @@ index de99141abd689a65371537dc988909a8810b18a1..004d8a5e7e2a8cd40d684ee265f97719
    style(view, style, previousStyle) {
      applyStyleProps(view, style, previousStyle, imageStylePropSetters);
 diff --git a/src/components/List/List.tsx b/src/components/List/List.tsx
-index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..9d845d15b559d74d927cf016b3810d9ec333e30e 100644
+index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..5cdf2b3c6acacf8ada7b46c0d03c5e67c9af2b59 100644
 --- a/src/components/List/List.tsx
 +++ b/src/components/List/List.tsx
 @@ -1,4 +1,4 @@
@@ -5236,7 +5251,19 @@ index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..9d845d15b559d74d927cf016b3810d9e
              slots.delete(cellId)
              removedSlot = true
            }
-@@ -270,10 +295,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -256,7 +281,10 @@ function ListInstance<Types>(props: ListProps<Types>) {
+ 
+     const unsubscribe = dataSource.subscribe(apply)
+     const snapshot = dataSource.getSnapshot()
+-    apply(snapshot)
++    // A new native list is already empty. Applying an empty snapshot would hold the first rows until it completes.
++    if (snapshot.entries.length > 0) {
++      apply(snapshot)
++    }
+     return () => {
+       listRef.current = null
+       connected = false
+@@ -270,10 +298,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
  
    const portals: ReactNode[] = []
    for (const slot of slots.values()) {
@@ -5248,6 +5275,22 @@ index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..9d845d15b559d74d927cf016b3810d9e
    }
  
    return (
+diff --git a/src/components/List/ListDataSource.ts b/src/components/List/ListDataSource.ts
+index c0210c41232c4b871de2790962d33c992b029f58..b73827046c969486600136c43f775521b49197ea 100644
+--- a/src/components/List/ListDataSource.ts
++++ b/src/components/List/ListDataSource.ts
+@@ -18,8 +18,9 @@ export type ListItem<
+ }[Key]
+ 
+ export function listItemId(type: string, key: string): string {
+-  const identity = [type, key]
+-  return JSON.stringify(identity)
++  // Row type names never contain the unit separator, so the first one splits the ID. NUL could be cut short in
++  // C strings on the way to native.
++  return `${type}\u001f${key}`
+ }
+ 
+ function isValidDimension(dimension: number | undefined): boolean {
 diff --git a/src/components/Text.tsx b/src/components/Text.tsx
 index eac6310ec57b774519cf38bb7acdbaae6f9bd342..3503613cbd48d10dd5c0cada90c5b248440e089a 100644
 --- a/src/components/Text.tsx

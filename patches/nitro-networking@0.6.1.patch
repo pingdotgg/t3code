@@ -1,0 +1,40 @@
+diff --git a/android/src/main/java/com/margelo/nitro/networking/CronetTransport.kt b/android/src/main/java/com/margelo/nitro/networking/CronetTransport.kt
+index bd5258ced00330e48ab7cc9551f2db6278f34e70..d645b83311b96c8d2f322e46a02915751afd50b2 100644
+--- a/android/src/main/java/com/margelo/nitro/networking/CronetTransport.kt
++++ b/android/src/main/java/com/margelo/nitro/networking/CronetTransport.kt
+@@ -1,12 +1,11 @@
+ package com.margelo.nitro.networking
+ 
+ import android.content.Context
+-import java.io.File
+ import java.util.concurrent.CompletableFuture
+ import java.util.concurrent.Executor
+ import java.util.concurrent.Executors
+ import org.chromium.net.CronetEngine
+-import org.chromium.net.CronetProvider
++import org.chromium.net.impl.NativeCronetProvider
+ 
+ internal object CronetTransport {
+   val workers = Executors.newFixedThreadPool(4)
+@@ -19,17 +18,13 @@ internal object CronetTransport {
+     engine =
+       CompletableFuture.supplyAsync(
+         {
+-          val providers = CronetProvider.getAllProviders(application)
+-          val provider = providers.single { it.name == CronetProvider.PROVIDER_NAME_APP_PACKAGED }
+-          check(provider.isEnabled) { "The embedded Cronet provider is disabled." }
+-          val cache = File(application.cacheDir, "nitro-ui-cronet")
+-          check(cache.isDirectory || cache.mkdirs()) { "Cannot create Cronet's cache directory." }
+-          val builder = provider.createBuilder()
++          // The embedded provider directly: listing providers reflects over Play Services' Cronet too.
++          val builder = NativeCronetProvider(application).createBuilder()
+           builder.enableHttp2(true)
+           builder.enableQuic(true)
+           builder.enableBrotli(true)
+-          builder.setStoragePath(cache.absolutePath)
+-          builder.enableHttpCache(CronetEngine.Builder.HTTP_CACHE_DISK, 50L * 1024 * 1024)
++          // A memory cache needs no storage directory, which Cronet would otherwise set up before its first request.
++          builder.enableHttpCache(CronetEngine.Builder.HTTP_CACHE_IN_MEMORY, 4L * 1024 * 1024)
+           builder.build()
+         },
+         workers,
