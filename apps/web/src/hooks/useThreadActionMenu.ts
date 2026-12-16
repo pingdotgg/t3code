@@ -105,6 +105,7 @@ export function useThreadActionMenu(input: {
     snoozeThread,
     unsnoozeThread,
     pinThread,
+    movePinToTop,
     confirmAndUnpinThread,
     setThreadAutoSettle,
     archiveThread,
@@ -303,6 +304,11 @@ export function useThreadActionMenu(input: {
           return;
         case "pin":
           await reportFailure(m(msg("Failed to pin thread")), () => pinThread(threadRef));
+          return;
+        case "move-pin-to-top":
+          await reportFailure(m(msg("Failed to reorder pinned threads")), () =>
+            movePinToTop(threadRef),
+          );
           return;
         case "unpin": {
           await reportFailure(m(msg("Failed to unpin thread")), () =>

@@ -45,6 +45,7 @@ describe("buildThreadActionMenuItems", () => {
       const expected = reversed
         ? [
             "unpin",
+            "move-pin-to-top",
             "unsettle",
             "unsnooze",
             "rename",
@@ -85,6 +86,19 @@ describe("buildThreadActionMenuItems", () => {
 });
 
 describe("buildSidebarThreadMenuItems", () => {
+  it("offers Move to top only for pinned threads with pinning support", () => {
+    const ids = (isPinned: boolean, pinning: boolean) =>
+      buildSidebarThreadMenuItems({
+        ...baseState,
+        isPinned,
+        supports: { ...baseState.supports, pinning },
+        confirmsDelete: true,
+      }).map((item) => item.id);
+    expect(ids(true, true)).toContain("move-pin-to-top");
+    expect(ids(false, true)).not.toContain("move-pin-to-top");
+    expect(ids(true, false)).not.toContain("move-pin-to-top");
+  });
+
   it("keeps guest sharing, copying and triage open to read-only clients", () => {
     const items = buildSidebarThreadMenuItems({
       ...baseState,

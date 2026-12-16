@@ -29,6 +29,8 @@ const state = vi.hoisted(() => ({
     id: ThreadId;
     projectId: ProjectId;
     title: string;
+    pinnedAt?: string;
+    pinOrderKey?: string;
     worktreePath: string | null;
     lineage: {
       parentThreadId: ThreadId | null;
@@ -176,9 +178,9 @@ vi.mock("../state/entities", () => ({
   readProjects: () => state.projects,
   readDelegatedUnderParent: () => new Set(),
 }));
-vi.mock("../components/Sidebar.logic", () => ({
+vi.mock("../components/Sidebar.logic", async () => ({
   getFallbackThreadIdAfterDelete: () => null,
-  pinOrderKeyBetween: () => "a",
+  pinOrderKeyBetween: (await import("@t3tools/shared/pinOrderKey")).pinOrderKeyBetween,
 }));
 vi.mock("../composerDraftStore", () => ({
   useComposerDraftStore: (select: (store: unknown) => unknown) =>
@@ -395,6 +397,28 @@ describe("thread action permissions", () => {
       ]);
     },
   );
+
+  it("moves only the requested pin ahead of the first and ignores a stale menu", async () => {
+    state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
+    const thread = state.threads[0]!;
+    const pinnedAt = "2026-06-10T12:00:00Z";
+    const first = { ...thread, id: ThreadId.make("first"), pinnedAt, pinOrderKey: "c" };
+    const actions = useThreadActions();
+    state.threads = [first, { ...thread, pinnedAt, pinOrderKey: "p" }];
+    await actions.movePinToTop(target);
+    expect(state.requests).toEqual([
+      {
+        action: "reorderPin",
+        environmentId: secondary,
+        input: { threadId: target.threadId, orderKey: "b" },
+      },
+    ]);
+    state.threads = [first, { ...thread, pinnedAt, pinOrderKey: "b" }];
+    await actions.movePinToTop(target);
+    state.threads = [first, thread];
+    await actions.movePinToTop(target);
+    expect(state.requests).toHaveLength(1);
+  });
 
   it("names an archived thread in its delete confirmation and preserves it on cancel", async () => {
     state.threads = [];
