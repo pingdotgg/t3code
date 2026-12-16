@@ -1012,6 +1012,34 @@ it.effect("signs out a grant a project's server at the same address can't use", 
   );
 });
 
+it.effect("signing into an environment server from Settings clears its startup failure", () => {
+  const logsServer = {
+    name: McpServerName.make("logs"),
+    transport: { type: "http" as const, url: "https://logs.example/mcp", headers: [] },
+  };
+  return withToolsHarness(true, {}, ({ service, mcpSessions }) =>
+    Effect.gen(function* () {
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("env-test"),
+        threadId,
+        providerSessionId: "session-env",
+        providerInstanceId: claude,
+        endpoint: "http://127.0.0.1/mcp",
+        authorizationHeader: "Bearer test",
+        browserToolsAvailable: false,
+        tools: { servers: [logsServer], disabledSkills: [], fingerprint: "fp-env" },
+      });
+      yield* mcpSessions.reportStartup(threadId, claude, "logs", { canDisable: false });
+      assert.strictEqual((yield* mcpSessions.startupFailures).length, 1);
+
+      yield* service.gatewaySignInStart({ server: McpServerName.make("logs") });
+      yield* service.gatewaySignInComplete({ server: McpServerName.make("logs"), callbackUrl });
+
+      assert.deepStrictEqual(yield* mcpSessions.startupFailures, []);
+    }),
+  );
+});
+
 it.effect(
   "signing into a project's own server from Settings clears its startup failure and keeps an environment server's failure",
   () => {
@@ -1078,10 +1106,6 @@ it.effect(
             })),
             [{ definedBy: "settings", projectId: null }],
           );
-
-          yield* service.gatewaySignInStart({ server: McpServerName.make("logs") });
-          yield* service.gatewaySignInComplete({ server: McpServerName.make("logs"), callbackUrl });
-          assert.deepStrictEqual(yield* mcpSessions.startupFailures, []);
         }),
     );
   },
