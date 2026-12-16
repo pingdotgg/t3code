@@ -283,8 +283,11 @@ export function resolveProjectDefaultProviderModelSelection(
   providers: ReadonlyArray<ServerProvider>,
   settings: ServerSettings,
   projectId: ProjectId | null,
+  preferred?: ModelSelection | null,
 ): ModelSelection | null {
   const entries = providerInstanceEntriesFor(providers, settings, projectId);
+  const saved = entries.find((entry) => entry.instanceId === preferred?.instanceId);
+  if (preferred && saved && isSelectableProviderInstanceEntry(saved)) return preferred;
   // Matches resolveComposerProviderSelection: the first driver group wins before any other.
   const entry =
     resolveSelectableProviderInstanceEntry(

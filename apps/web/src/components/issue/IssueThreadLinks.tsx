@@ -9,7 +9,7 @@ import type {
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
-import { Link2Icon, Link2OffIcon, MessageSquareIcon } from "lucide-react";
+import { Link2Icon, Link2OffIcon, MessageSquareIcon, MessageSquarePlusIcon } from "lucide-react";
 import { useMessages, msg, T, useGT, plural, part } from "gt-react";
 import { useRef, useState } from "react";
 
@@ -33,6 +33,8 @@ import { ThreadLinkPicker } from "../ThreadLinkPicker";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { toastManager } from "../ui/toast";
+import { Spinner } from "../ui/spinner";
+import { useCreateIssueThread } from "./useCreateIssueThread";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 /**
@@ -47,7 +49,7 @@ export function IssueThreadLinks({
 }: {
   environmentId: EnvironmentId;
   reference: IssueRef & { readonly host: string };
-  issue: Pick<IssueDetail, "url" | "displayKey" | "title">;
+  issue: IssueDetail;
   threadRef: ScopedThreadRef | null;
 }) {
   const m = useMessages();
@@ -121,6 +123,10 @@ export function IssueThreadLinks({
     setPickerOpen(false);
   };
 
+  const { available, creating, create } = useCreateIssueThread(environmentId, issue, (threadId) =>
+    changeLink(threadId, false),
+  );
+  const createLabel = gt`Create a new thread linked to this issue`;
   const linkedThreads = visibleLinkedThreads(
     (relations.data ?? lastRelations)?.threads ?? [],
     environmentId,
@@ -165,6 +171,23 @@ export function IssueThreadLinks({
           label={gt`${{ label: linkedThreadsLabel }}. Search in the command palette.`}
         />
       ) : null}
+      {canOperate && available ? (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              size="xs"
+              variant="secondary"
+              aria-label={createLabel}
+              disabled={pending || creating}
+              onClick={() => void create()}
+            />
+          }
+          label={createLabel}
+        >
+          {creating ? <Spinner /> : <MessageSquarePlusIcon aria-hidden />}
+          <span className="hidden @md/issue-header:inline">{gt`New thread`}</span>
+        </SharedTooltipTrigger>
+      ) : null}
       {canOperate ? (
         <SharedTooltipTrigger
           render={
@@ -174,7 +197,7 @@ export function IssueThreadLinks({
               variant="ghost"
               aria-label={linkedHere ? gt`Unlink from thread` : gt`Link to thread`}
               aria-pressed={!threadExists ? undefined : linkedHere}
-              disabled={pending}
+              disabled={pending || creating}
               onClick={() => {
                 if (!threadExists || sameEnvThreadRef === null) setPickerOpen(true);
                 else void changeLink(sameEnvThreadRef.threadId, linkedHere);
