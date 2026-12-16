@@ -3641,6 +3641,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (!delivery) return false;
     event.preventDefault();
     event.stopPropagation();
+    if (speechInput.freezesEditor) return true;
     const draftKey = attachmentTargetKeyRef.current;
     pendingDraftWork.begin(draftKey);
     const questionPreparation = questionAttachmentTarget
