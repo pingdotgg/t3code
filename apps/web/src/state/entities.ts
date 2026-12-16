@@ -147,12 +147,14 @@ export function useDestinationThreadShells(
   return useAtomValue(enabled ? destinationThreadShellsAtom : EMPTY_THREAD_SHELLS_ATOM);
 }
 
-// Only the command palette reads this, so it reseeds from live rows on each open.
+// Only the command palette reads this, so it reseeds from live rows on each open. It ranks
+// Recent Threads by recorded opens, so it follows them.
 const quietVisibleThreadShellsAtom = quietThreadShellList(
   environmentThreadShells.visibleThreadShellsAtom,
+  { followOpens: true },
 );
 
-/** Visible thread shells held through streaming ticks and recorded opens while mounted. */
+/** Visible thread shells held through streaming ticks while mounted. */
 export function useQuietVisibleThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
   return useAtomValue(quietVisibleThreadShellsAtom);
 }
