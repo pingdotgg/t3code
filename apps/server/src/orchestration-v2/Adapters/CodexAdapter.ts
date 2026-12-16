@@ -2334,7 +2334,7 @@ export interface CodexAdapterOptions {
   readonly environment: NodeJS.ProcessEnv;
   readonly clientFactory: CodexAppServerClientFactoryShape;
   readonly onUsageLimits?: ManagedServerProvider["applyUsageLimits"];
-  readonly usageLogin?: () => Deferred.Deferred<void>;
+  readonly usageLogin?: () => { readonly account: string };
   /** The provider's published models, read per turn for catalog defaults. */
   readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
   readonly resolveRuntime?: Effect.Effect<CodexEffectiveRuntime, ProviderSetupError, Scope.Scope>;
@@ -2391,7 +2391,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     openSession: Effect.fn("CodexAdapter.openSession")(
       function* (input) {
         const usageLogin = adapterOptions.usageLogin?.();
-        const isUsageLoginCurrent = () => usageLogin === adapterOptions.usageLogin?.();
+        const isUsageLoginCurrent = () => {
+          const current = adapterOptions.usageLogin?.();
+          return (
+            usageLogin === current ||
+            (!!usageLogin?.account && usageLogin.account === current?.account)
+          );
+        };
         const scope = yield* Scope.Scope;
         const resolvedRuntime =
           adapterOptions.resolveRuntime === undefined
