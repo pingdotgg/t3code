@@ -342,6 +342,39 @@ const build = Effect.fn("scriptcIsland.build")(function* (input: {
   );
   const localVp = path.join(repoRoot, "node_modules", ".bin", "vp");
   const vpBin = (yield* fs.exists(localVp)) ? localVp : "vp";
+  const defaultClient = path.join(repoRoot, "apps", "web", "dist");
+  const clientDist = Option.isSome(input.clientDist)
+    ? Option.some(path.resolve(input.clientDist.value))
+    : (yield* fs.exists(path.join(defaultClient, "index.html")))
+      ? Option.some(defaultClient)
+      : Option.none<string>();
+  if (Option.isSome(clientDist) && !(yield* fs.exists(path.join(clientDist.value, "index.html")))) {
+    return yield* fail("client dist has no index.html", clientDist.value);
+  }
+  const runtimeOut = path.join(runtimeDir, "island-deps", "modules");
+  const clientOut = path.join(runtimeDir, "island-deps", "client");
+  const undiciOut = path.join(runtimeDir, "island-deps", "undici");
+  const libnodeOut = libnodeRecord.startsWith("$ORIGIN/")
+    ? path.join(runtimeDir, libnodeRecord.slice("$ORIGIN/".length))
+    : null;
+  const protectedInputs = [
+    ...(Option.isSome(clientDist) ? [clientDist.value] : []),
+    scriptcCli,
+    scriptcLibnode,
+  ];
+  const cleanupOutputs = [
+    runtimeOut,
+    clientOut,
+    undiciOut,
+    ...(libnodeOut === null ? [] : [libnodeOut]),
+  ];
+  for (const inputPath of protectedInputs) {
+    for (const outputPath of cleanupOutputs) {
+      if (pathsOverlap(inputPath, outputPath)) {
+        return yield* fail("build input overlaps island output", inputPath);
+      }
+    }
+  }
 
   // 1. Pack the server bundle with undici inlined. Only the top-level pack outputs are
   // disposable: native workers, libnode packs and lazy dependencies come from later steps.
@@ -477,7 +510,6 @@ try {
   }
 
   const runtime = yield* collectClosure(RUNTIME_PACKAGES);
-  const runtimeOut = path.join(runtimeDir, "island-deps", "modules");
   yield* fs.remove(runtimeOut, { recursive: true, force: true });
   for (const [name, src] of runtime.dirs) {
     if (embedded.seen.has(name)) continue;
@@ -557,19 +589,6 @@ import("t3-server").catch((error) => {
   yield* fs.writeFileString(path.join(stageDir, "tsconfig.json"), islandTsconfig("entry.cjs"));
 
   // Ship the web client and undici beside the binary. Without a client the binary still serves the API.
-  const defaultClient = path.join(repoRoot, "apps", "web", "dist");
-  const clientDist = Option.isSome(input.clientDist)
-    ? Option.some(path.resolve(input.clientDist.value))
-    : (yield* fs.exists(path.join(defaultClient, "index.html")))
-      ? Option.some(defaultClient)
-      : Option.none<string>();
-  if (Option.isSome(clientDist) && !(yield* fs.exists(path.join(clientDist.value, "index.html")))) {
-    return yield* fail("client dist has no index.html", clientDist.value);
-  }
-  const clientOut = path.join(runtimeDir, "island-deps", "client");
-  if (Option.isSome(clientDist) && pathsOverlap(clientDist.value, clientOut)) {
-    return yield* fail("client dist overlaps island output", clientDist.value);
-  }
   yield* fs.remove(clientOut, { recursive: true, force: true });
   if (Option.isSome(clientDist) && (yield* fs.exists(path.join(clientDist.value, "index.html")))) {
     yield* fs.makeDirectory(path.dirname(clientOut), { recursive: true });
@@ -578,7 +597,6 @@ import("t3-server").catch((error) => {
   }
   const undici = yield* resolvePackageDir("undici");
   if (Option.isSome(undici)) {
-    const undiciOut = path.join(runtimeDir, "island-deps", "undici");
     yield* fs.remove(undiciOut, { recursive: true, force: true });
     yield* fs.makeDirectory(path.dirname(undiciOut), { recursive: true });
     yield* fs.copy(yield* fs.realPath(undici.value), undiciOut);
@@ -599,8 +617,7 @@ import("t3-server").catch((error) => {
     cwd: server,
     env: { SCRIPTC_LIBNODE: scriptcLibnode },
   });
-  if (libnodeRecord.startsWith("$ORIGIN/")) {
-    const libnodeOut = path.join(runtimeDir, libnodeRecord.slice("$ORIGIN/".length));
+  if (libnodeOut !== null) {
     yield* fs.remove(libnodeOut, { recursive: true, force: true });
     yield* fs.makeDirectory(path.dirname(libnodeOut), { recursive: true });
     yield* fs.copy(scriptcLibnode, libnodeOut);
