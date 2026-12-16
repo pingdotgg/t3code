@@ -2,6 +2,7 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as NodePath from "@effect/platform-node/NodePath";
 import {
   configuredCustomEditorCommand,
+  CUSTOM_EDITOR_PLACEHOLDER,
   EDITORS,
   ExternalLauncherError,
   ExternalLauncherBrowserSpawnError,
@@ -529,11 +530,6 @@ const resolveFileManagerRevealKind = Effect.fn("externalLauncher.resolveFileMana
   },
 );
 
-const CUSTOM_EDITOR_PLACEHOLDER_PATTERN = /\{(path|line|column|projectRoot)\}/g;
-
-export const isCustomEditorConfigured = (template: ReadonlyArray<string>) =>
-  configuredCustomEditorCommand(template) !== undefined;
-
 // A lone placeholder without a value is dropped; inside a larger argument it becomes "".
 function buildCustomEditorLaunch(
   command: ReadonlyArray<string>,
@@ -558,9 +554,12 @@ function buildCustomEditorLaunch(
     projectRoot: input.projectRoot,
   };
   const args = command.flatMap((arg) => {
-    const lone = /^\{(path|line|column|projectRoot)\}$/.exec(arg);
-    if (lone !== null && values[lone[1]!] === undefined) return [];
-    return [arg.replace(CUSTOM_EDITOR_PLACEHOLDER_PATTERN, (_, key: string) => values[key] ?? "")];
+    let lone = false;
+    const filled = arg.replace(CUSTOM_EDITOR_PLACEHOLDER, (match, key: string) => {
+      lone = match === arg && values[key] === undefined;
+      return values[key] ?? "";
+    });
+    return lone ? [] : [filled];
   });
   return { editor: "custom", target: input.cwd, command: args[0]!, args: args.slice(1) };
 }

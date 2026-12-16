@@ -1086,7 +1086,8 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "custom-editor-command",
     title: msg("Custom editor command"),
-    to: "/settings/general",
+    to: "/settings/projects",
+    scope: "environment-defaults",
     searchTerms: [
       msg("Open in editor"),
       msg("custom command terminal neovim vim helix emacs tmux script placeholder"),

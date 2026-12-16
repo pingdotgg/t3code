@@ -4,7 +4,7 @@
 
 ## Set it up
 
-1. Open **Settings → General → Custom editor command**.
+1. Open **Settings → Projects**, with no project selected, and find **Custom editor command** under **Open in editor**.
 2. Enter the command with **one argument per line**. The first line is the program to run. Arguments with spaces need no quoting. Blank lines are ignored and each line is trimmed.
 3. **Custom command** now appears in the open-in picker on every client. Choose it there to make it your favorite, so `Ctrl+O` uses it.
 

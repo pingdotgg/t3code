@@ -122,6 +122,7 @@ import {
   type ServerProvider,
   type ServerSettings as ContractServerSettings,
   compactProviderModelCapabilities,
+  configuredCustomEditorCommand,
   diffServerSettingsWire,
   encodeSparseServerSettings,
   serverProviderCheckStamps,
@@ -400,6 +401,16 @@ const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E, R>
   };
 });
 
+const editorConfigOf = ({
+  availableEditors,
+  shellRevealInFileManager,
+  shellRevealInFileManagerKind,
+}: ClientServerConfig) => ({
+  availableEditors,
+  ...(shellRevealInFileManager === undefined ? {} : { shellRevealInFileManager }),
+  ...(shellRevealInFileManagerKind === undefined ? {} : { shellRevealInFileManagerKind }),
+});
+
 const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
@@ -544,9 +555,9 @@ const withLateConfigDiscovery = <E, R>(
           case "providerStatuses":
             return [{ ...current, providers: event.payload.providers }, [event]];
           case "settingsUpdatedWithLabel": {
-            const customConfigured = ExternalLauncher.isCustomEditorConfigured(
-              event.event.payload.settings.customEditorCommand,
-            );
+            const customConfigured =
+              configuredCustomEditorCommand(event.event.payload.settings.customEditorCommand) !==
+              undefined;
             const editorsChanged = customConfigured !== current.availableEditors.includes("custom");
             const availableEditors = editorsChanged
               ? customConfigured
@@ -565,21 +576,7 @@ const withLateConfigDiscovery = <E, R>(
                 [
                   event.event,
                   discoveryDeltas
-                    ? {
-                        version: 1,
-                        type: "discoveryUpdated",
-                        payload: {
-                          availableEditors,
-                          ...(updated.shellRevealInFileManager === undefined
-                            ? {}
-                            : { shellRevealInFileManager: updated.shellRevealInFileManager }),
-                          ...(updated.shellRevealInFileManagerKind === undefined
-                            ? {}
-                            : {
-                                shellRevealInFileManagerKind: updated.shellRevealInFileManagerKind,
-                              }),
-                        },
-                      }
+                    ? { version: 1, type: "discoveryUpdated", payload: editorConfigOf(updated) }
                     : { version: 1, type: "snapshot", config: updated },
                 ],
               ];

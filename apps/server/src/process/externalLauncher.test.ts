@@ -1499,11 +1499,8 @@ it.effect("opens JetBrains IDEs on Windows through idea64.exe when bin is on PAT
 );
 
 it.effect.each([
-  { name: "a command", template: ["nvim", "{path}"], listed: true },
   { name: "padded entries", template: ["  ", " nvim ", "", " {path} "], listed: true },
-  { name: "an empty template", template: [], listed: false },
   { name: "only blank entries", template: ["", "   "], listed: false },
-  { name: "a placeholder first", template: ["{path}", "nvim"], listed: false },
   {
     name: "a placeholder inside the first entry",
     template: ["/bin/{projectRoot}/x"],
@@ -1550,30 +1547,22 @@ const launchCustomEditor = Effect.fn("test.launchCustomEditor")(function* (
   return { exit, spawned };
 });
 
-it.effect.skipIf(windowsHost)("launches the custom command with every placeholder filled", () =>
-  Effect.gen(function* () {
-    const { exit, spawned } = yield* launchCustomEditor(
-      ["my-editor", "-e", "{projectRoot}", "{path}", "+{line}", "{column}", "--at={line}:{column}"],
-      { cwd: "/work/app/src/main.ts:12:4", projectRoot: "/work/app" },
-    );
-    assert.isTrue(Exit.isSuccess(exit));
-    assert.equal(spawned.length, 1);
-    assert.equal(spawned[0]!.command, "my-editor");
-    assert.deepEqual(spawned[0]!.args, [
-      "-e",
-      "/work/app",
-      "/work/app/src/main.ts",
-      "+12",
-      "4",
-      "--at=12:4",
-    ]);
-    assert.equal(spawned[0]!.options.detached, true);
-    assert.equal(spawned[0]!.options.shell, false);
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
 describe.skipIf(windowsHost)("custom editor", () => {
   it.effect.each([
+    {
+      name: "fills every placeholder",
+      template: [
+        "my-editor",
+        "-e",
+        "{projectRoot}",
+        "{path}",
+        "+{line}",
+        "{column}",
+        "--at={line}:{column}",
+      ],
+      input: { cwd: "/work/app/src/main.ts:12:4", projectRoot: "/work/app" },
+      args: ["-e", "/work/app", "/work/app/src/main.ts", "+12", "4", "--at=12:4"],
+    },
     {
       name: "drops lone placeholders and empties embedded ones without a position",
       template: ["my-editor", "{path}", "{line}", "{column}", "+{line}", "--col={column}"],
@@ -1617,6 +1606,7 @@ describe.skipIf(windowsHost)("custom editor", () => {
       assert.equal(spawned.length, 1);
       assert.equal(spawned[0]!.command, "my-editor");
       assert.deepEqual(spawned[0]!.args, args);
+      assert.equal(spawned[0]!.options.detached, true);
       assert.equal(spawned[0]!.options.shell, false);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

@@ -154,7 +154,8 @@ export const EDITORS = [
 export const EditorId = Schema.Literals(EDITORS.map((e) => e.id));
 export type EditorId = typeof EditorId.Type;
 
-const CUSTOM_EDITOR_PLACEHOLDER = /\{(path|line|column|projectRoot)\}/;
+// Global, so callers use replace/search; test() would carry lastIndex between calls.
+export const CUSTOM_EDITOR_PLACEHOLDER = /\{(path|line|column|projectRoot)\}/g;
 
 /** Trims each argument and drops empty ones, as the server reads the custom editor template. */
 export function normalizeCustomEditorCommand(template: ReadonlyArray<string>): string[] {
@@ -167,7 +168,9 @@ export function configuredCustomEditorCommand(
 ): ReadonlyArray<string> | undefined {
   const args = normalizeCustomEditorCommand(template);
   const command = args[0];
-  return command === undefined || CUSTOM_EDITOR_PLACEHOLDER.test(command) ? undefined : args;
+  return command === undefined || command.search(CUSTOM_EDITOR_PLACEHOLDER) !== -1
+    ? undefined
+    : args;
 }
 
 export const FileManagerRevealKind = Schema.Literals(["finder", "file-explorer", "files"]);
