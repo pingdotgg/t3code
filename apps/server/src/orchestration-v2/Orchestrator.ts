@@ -114,6 +114,8 @@ import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
@@ -3912,6 +3914,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: { ...run, queueHeld: false },
       })),
+    );
+  });
+
+  // The title model cannot hear a voice message, so a thread opened by one is named from metadata
+  // alone. Once the first reply shows what was asked, title the thread again from the conversation.
+  const retitleVoiceThread = Effect.fn("Orchestrator.retitleVoiceThread")(function* (
+    threadId: ThreadId,
+    run: OrchestrationV2Run,
+  ) {
+    if (run.status !== "completed" || run.ordinal !== 1) return;
+    const commandId = CommandId.make(`command:voice-thread-title:${run.id}`);
+    const effect = pendingThreadTitleGenerationEffect(commandId, threadId, { type: "regenerate" });
+    if (Option.isSome(yield* effectOutbox.get(effect.id))) return;
+    const { thread, messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+      messageIds: [run.userMessageId],
+    });
+    const message = messages[0];
+    if (
+      message === undefined ||
+      message.attachments.length === 0 ||
+      !(message.text.trim().length === 0 || isAttachmentOnlyBootstrapPrompt(message.text)) ||
+      !message.attachments.every((attachment) => voiceMessageDuration(attachment) !== null) ||
+      // false: a generated title replaced the seed; a pending request: one is on its way.
+      // Anything else was chosen by the user or a launch and stays.
+      !(thread.titleRenamed === false || thread.titleRegeneration != null)
+    )
+      return;
+    const now = yield* DateTime.now;
+    yield* writeSystemEvents(
+      [
+        {
+          type: "thread.metadata-updated",
+          threadId,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...thread,
+            titleRegeneration: { requestId: commandId, startedAt: now },
+            updatedAt: now,
+          },
+        },
+      ],
+      [effect],
     );
   });
 
@@ -19376,6 +19421,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               }),
             ),
           );
+        yield* threadDispatch.withLock(threadId, retitleVoiceThread(threadId, run)).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to retitle a voice thread", {
+              threadId,
+              runId: run.id,
+              cause,
+            }),
+          ),
+        );
         yield* threadDispatch
           .withLock(
             threadId,
