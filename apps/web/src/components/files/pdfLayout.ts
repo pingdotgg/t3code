@@ -112,31 +112,45 @@ const CJK_WRAP = new RegExp(`(${CJK.source})\n(?=${CJK.source})`, "gu");
 
 // Marks, Hangul vowel and final jamo, and Kirat Rai vowel sign E are all that NFC can join to the
 // character before them.
-const JOINS_BACKWARD = "[\\p{M}\\u1160-\\u11ff\\u{16d67}]";
-const LEADING_JOINERS = new RegExp(`^${JOINS_BACKWARD}+`, "u");
-const LAST_CLUSTER = new RegExp(`(?:(?!${JOINS_BACKWARD}).)?${JOINS_BACKWARD}*$`, "su");
+const JOINS_BACKWARD = /[\p{M}\u1160-\u11ff\u{16d67}]/u;
+const LEADING_JOINERS = new RegExp(`^${JOINS_BACKWARD.source}+`, "u");
+
+/** Where the text's last character starts, counting the accents after it as part of it. */
+function lastClusterStart(text: string) {
+  let start = text.length;
+  while (start > 0) {
+    const size = text.codePointAt(start - 2)! > 0xffff ? 2 : 1;
+    start -= size;
+    if (!JOINS_BACKWARD.test(text.slice(start, start + size))) break;
+  }
+  return start;
+}
 
 /**
  * Runs cut into pieces that fold on their own to what the whole page folds to. A PDF can store an
  * accent in another run than its letter, so a run's leading accents move to a piece shared with
- * the character before them, owned by every run it came from.
+ * the character before them, one part per run it came from.
  */
 function pdfFindPieces(runs: readonly string[]) {
-  const pieces: { text: string; runs: number[] }[] = [];
+  const pieces: { text: string; run: number }[][] = [];
   runs.forEach((run, index) => {
     const previous = pieces.at(-1);
     const lead = previous ? (LEADING_JOINERS.exec(run)?.[0] ?? "") : "";
     if (previous && lead) {
-      if (previous.runs.length > 1) {
-        previous.text += lead;
-        previous.runs.push(index);
+      if (previous.length > 1) {
+        previous.push({ text: lead, run: index });
       } else {
-        const cluster = LAST_CLUSTER.exec(previous.text)![0];
-        previous.text = previous.text.slice(0, previous.text.length - cluster.length);
-        pieces.push({ text: cluster + lead, runs: [...previous.runs, index] });
+        const whole = previous[0]!;
+        const start = lastClusterStart(whole.text);
+        const cluster = whole.text.slice(start);
+        whole.text = whole.text.slice(0, start);
+        pieces.push([
+          { text: cluster, run: whole.run },
+          { text: lead, run: index },
+        ]);
       }
     }
-    if (lead.length < run.length) pieces.push({ text: run.slice(lead.length), runs: [index] });
+    if (lead.length < run.length) pieces.push([{ text: run.slice(lead.length), run: index }]);
   });
   return pieces;
 }
@@ -148,9 +162,21 @@ function pdfFindPieces(runs: readonly string[]) {
  * from.
  */
 function pdfFindText(runs: readonly string[]) {
-  const chars = pdfFindPieces(runs).flatMap((piece) =>
-    Array.from(foldPdfFindCharacters(piece.text), (char) => ({ char, runs: piece.runs })),
-  );
+  const chars = pdfFindPieces(runs).flatMap((parts) => {
+    const folded = parts.map((part) => foldPdfFindCharacters(part.text));
+    const joined =
+      parts.length > 1
+        ? foldPdfFindCharacters(parts.map((part) => part.text).join(""))
+        : folded[0]!;
+    // Parts that fold to the same text apart as together formed no character across runs, so each
+    // keeps its own run: a match on the letter must not mark the run that only starts with a mark.
+    if (folded.join("") === joined)
+      return parts.flatMap((part, index) =>
+        Array.from(folded[index]!, (char) => ({ char, runs: [part.run] })),
+      );
+    const owners = parts.map((part) => part.run);
+    return Array.from(joined, (char) => ({ char, runs: owners }));
+  });
   let text = "";
   let last = "";
   const owner: (readonly number[])[] = [];
