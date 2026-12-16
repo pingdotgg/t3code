@@ -33,3 +33,7 @@ it("does not treat Object.prototype keys as language aliases", () => {
   expect(codeLanguageEntry("constructor")).toBeNull();
   expect(filterCodeLanguages(CODE_BLOCK_LANGUAGES, "__proto__")).toEqual([]);
 });
+
+it("resolves a C# info string to the built-in C# entry", () => {
+  expect(codeLanguageEntry("C#")?.id).toBe("csharp");
+});
