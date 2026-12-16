@@ -236,6 +236,24 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks("see main.c:12: for details")).toEqual([]);
   });
 
+  it.each([
+    ["In file included from main.c:1:", "main.c:1", 22],
+    ["In file included from b.h:1,", "b.h:1", 22],
+    ["                 from main.c:1:", "main.c:1", 22],
+  ])("opens the including file of the gcc or clang line %j at its line", (line, text, start) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it("leaves a bare name after a from that is not an include chain unlinked", () => {
+    expect(extractTerminalLinks("copied from notes.md:3,")).toEqual([]);
+  });
+
+  it("leaves an include chain location unlinked on a row the viewport cuts off", () => {
+    expect(extractTerminalLinks("In file included from notes.md:3,", undefined, true)).toEqual([]);
+  });
+
   it("opens the script of a GNU sed error at its line", () => {
     expect(extractTerminalLinks("sed: file fix.sed line 2: unterminated `s' command")).toEqual([
       { kind: "path", text: "fix.sed:2", start: 10, end: 17 },
@@ -292,6 +310,15 @@ describe("extractTerminalLinks", () => {
     const start = line.indexOf(text);
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it.each([
+    ["Main.hx:3: characters 5-8 : Unknown identifier : foo", "Main.hx:3"],
+    ["Main.hx:5: hello", "Main.hx:5"],
+  ])("opens the Haxe file in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
     ]);
   });
 
@@ -520,6 +547,15 @@ describe("extractTerminalLinks", () => {
     (text) => {
       expect(
         extractTerminalLinks(`${text} - error TS2322: Type 'number' is not assignable`),
+      ).toEqual([{ kind: "path", text, start: 0, end: text.length }]);
+    },
+  );
+
+  it.each(["app/(home,search)/[user].tsx:3:5", "(home,search)/[user].tsx:3:5"])(
+    "keeps the Expo Router shared route %s whole in a tsc error",
+    (text) => {
+      expect(
+        extractTerminalLinks(`${text}: error TS2322: Type 'number' is not assignable`),
       ).toEqual([{ kind: "path", text, start: 0, end: text.length }]);
     },
   );

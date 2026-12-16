@@ -546,6 +546,27 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
     ),
   );
 
+  it.effect("deletes expired tunnels when Cloudflare lists slowly over a large backlog", () => {
+    const limit = ManagedEndpointReaper.MANAGED_ENDPOINT_SWEEP_ATTEMPT_LIMIT;
+    // Prod listed 10 pages one at a time at 10-17 s each, used up the 90 s delete budget, and
+    // deleted nothing while 120k down tunnels piled up.
+    return story(
+      Story.Cloudflare.seedManagedTunnels(
+        (["down", "inactive"] as const).flatMap((status) =>
+          Array.from({ length: limit }, (_, idx) => ({
+            id: `${status}-${idx}`,
+            suffix: `${status === "down" ? "c" : "d"}${idx.toString(16).padStart(15, "0")}`,
+            status,
+            timestamp: "2026-08-25T10:00:00.000Z",
+            recoveryEnabled: true,
+          })),
+        ),
+      ),
+      Story.Cloudflare.slowTunnelOp("tunnel.list", "15 seconds"),
+      Story.reap({ listRequests: 10, deleted: limit }, { within: "45 seconds" }),
+    );
+  });
+
   it.effect("rotates reaper attempt budgets across down and inactive statuses over sweeps", () => {
     const limit = ManagedEndpointReaper.MANAGED_ENDPOINT_SWEEP_ATTEMPT_LIMIT;
     return story(
