@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "T3 Share Tab",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "key": "MCowBQYDK2VwAyEAdnmgnfn/5ZOUvURMxvwb9ZCIfBV3GPoDu3SCu1d4QZw=",
   "permissions": ["activeTab", "nativeMessaging", "scripting"],
   "background": { "service_worker": "worker.js" },

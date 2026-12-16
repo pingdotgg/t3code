@@ -161,9 +161,22 @@ it.effect("preview controls enforce capability and Chrome shares are session bou
           connected: true,
         });
       }
-      expect(yield* call("t3_chrome_read", { code: live.code, cancel: true }, ["preview"])).toEqual(
-        { status: "cancelled" },
-      );
+      const entry = ChromeShare.connections().find((item) => item.threadId === threadId);
+      if (!entry) throw Error("Missing management entry");
+      expect(entry).toEqual({
+        id: expect.any(String),
+        threadId,
+        site: "https://example.org",
+        expiresAt: expect.any(Number),
+        state: "connected",
+        outline: false,
+      });
+      expect(ChromeShare.disconnect(live.code)).toBe(false);
+      expect(ChromeShare.disconnect(entry.id)).toBe(true);
+      expect(ChromeShare.disconnect(entry.id)).toBe(false);
+      expect(yield* call("t3_chrome_read", { code: live.code }, ["preview"])).toEqual({
+        status: "unknown_or_expired",
+      });
       const next = yield* call("t3_chrome_request", {}, ["preview"]);
       if (!next || !("expiresInSeconds" in next)) throw Error("No second Chrome request");
       expect(yield* call("t3_chrome_read", { code: next.code, cancel: true }, ["preview"])).toEqual(

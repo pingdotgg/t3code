@@ -1,3 +1,4 @@
+import * as ChromeShare from "./mcp/toolkits/previewControls/ChromeShare.ts";
 import {
   AgentToolsListError,
   GitCommandError,
@@ -1227,6 +1228,8 @@ const pickServerWsRpcGroup = <const Tags extends ReadonlyArray<ServerWsRpc["_tag
 const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverGetConfig,
   WS_METHODS.subscribeServerConfig,
+  WS_METHODS.chromeConnections,
+  WS_METHODS.chromeDisconnect,
   WS_METHODS.serverGetSettings,
   WS_METHODS.serverUpdateSettings,
   WS_METHODS.serverUpsertKeybinding,
@@ -2444,6 +2447,9 @@ export const layerServerConfigWsRpc = (options: {
             workspaceSnapshotsOnDemand: false,
             deferOpenDiscovery: false,
           }),
+        [WS_METHODS.chromeConnections]: () =>
+          Effect.sync(() => ({ ...ChromeShare.health(), connections: ChromeShare.connections() })),
+        [WS_METHODS.chromeDisconnect]: ({ id }) => Effect.sync(() => ChromeShare.disconnect(id)),
         [WS_METHODS.serverGetSettings]: (_input) =>
           Effect.map(serverSettings.getSettings, (settings) =>
             ServerSettings.redactServerSettingsForClient(settings, settingsClient),

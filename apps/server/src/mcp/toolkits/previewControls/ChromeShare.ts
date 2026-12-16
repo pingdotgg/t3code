@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- shared with the standalone Chrome native host, which runs without Effect and needs lstat and unref.
+import * as NodeOS from "node:os";
 import * as NodeTimers from "node:timers";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -22,6 +23,10 @@ export interface Snapshot {
   outline?: string;
 }
 interface Request {
+  managementId: string;
+  expiresAt: number;
+  site?: string;
+  outline?: boolean;
   live: boolean;
   connection?: NodeNet.Socket;
   finish?: (value: Snapshot | undefined) => void;
@@ -30,14 +35,21 @@ interface Request {
   timer: ReturnType<typeof NodeTimers.setTimeout>;
   details?: Snapshot;
 }
+// oxlint-disable-next-line effecttsgo/global-date -- the Chrome native host also runs this module without an Effect runtime.
+const wallTime = () => Date.now();
 const pending = new Map<string, Request>();
-export function socketPath(code: string) {
-  if (!/^[0-9a-f]{12}$/.test(code) || !process.getuid) throw Error("Linux user session required");
+export function runtimeDirectory() {
+  if (!process.getuid) throw Error("Missing user runtime");
   const uid = process.getuid();
   const dir = process.env.XDG_RUNTIME_DIR || "/run/user/" + uid;
   const info = NodeFS.lstatSync(dir);
   if (!info.isDirectory() || info.uid !== uid || info.mode & 0o077)
     throw Error("Private runtime directory required");
+  return dir;
+}
+export function socketPath(code: string) {
+  if (!/^[0-9a-f]{12}$/.test(code) || !process.getuid) throw Error("Linux user session required");
+  const dir = runtimeDirectory();
   const path = NodePath.join(
     dir,
     "t3-share-" + NodeCrypto.createHash("sha256").update(code).digest("hex").slice(0, 20) + ".sock",
@@ -119,6 +131,9 @@ export async function begin(owner: string, live = false) {
             const origin = d.origin;
             const outline = d.outline !== undefined;
             req.connection = client;
+            req.site = origin;
+            req.outline = outline;
+            req.expiresAt = wallTime() + 900000;
             server.close();
             client.setTimeout(0);
             client.once("close", () => clear(code));
@@ -162,7 +177,14 @@ export async function begin(owner: string, live = false) {
   // oxlint-disable-next-line effecttsgo/global-timers -- the standalone native host shares this unref-able expiry timer outside the Effect runtime.
   const timer = NodeTimers.setTimeout(() => clear(code), 120000);
   timer.unref();
-  pending.set(code, { server, timer, owner, live });
+  pending.set(code, {
+    managementId: NodeCrypto.randomUUID(),
+    expiresAt: wallTime() + 120000,
+    server,
+    timer,
+    owner,
+    live,
+  });
   try {
     await new Promise<void>((resolve, reject) =>
       server.once("error", reject).listen(path, resolve),
@@ -173,4 +195,71 @@ export async function begin(owner: string, live = false) {
     throw error;
   }
   return { code, expiresInSeconds: 120 };
+}
+
+// Never expose the pairing token, provider session, outline or title via Settings.
+export function connections() {
+  return Array.from(pending.values()).flatMap((req) => {
+    const parts = req.owner.split("/");
+    if (parts.length !== 4 || !parts[1]) return [];
+    return [
+      {
+        id: req.managementId,
+        threadId: decodeURIComponent(parts[1]),
+        site: req.site ?? req.details?.origin ?? null,
+        expiresAt: req.expiresAt,
+        outline: req.outline ?? req.details?.outline !== undefined,
+        state: req.connection
+          ? ("connected" as const)
+          : req.details
+            ? ("ready" as const)
+            : ("pending" as const),
+      },
+    ];
+  });
+}
+export function disconnect(id: string) {
+  for (const [code, req] of pending)
+    if (req.managementId === id) {
+      clear(code);
+      return true;
+    }
+  return false;
+}
+export function health() {
+  let registered = false;
+  let lastSeen: number | null = null;
+  try {
+    const config = process.env.XDG_CONFIG_HOME || NodePath.join(NodeOS.homedir(), ".config");
+    const manifest = NodePath.join(
+      config,
+      "google-chrome",
+      "NativeMessagingHosts",
+      "dev.t3code.share_tab.json",
+    );
+    const data: unknown = JSON.parse(NodeFS.readFileSync(manifest, "utf8"));
+    if (
+      data &&
+      typeof data === "object" &&
+      "path" in data &&
+      typeof data.path === "string" &&
+      NodePath.isAbsolute(data.path) &&
+      "allowed_origins" in data &&
+      Array.isArray(data.allowed_origins) &&
+      data.allowed_origins.length === 1 &&
+      data.allowed_origins[0] === "chrome-extension://klddandolgkgeimkklbiloplnafhbdio/" &&
+      "name" in data &&
+      data.name === "dev.t3code.share_tab" &&
+      "type" in data &&
+      data.type === "stdio"
+    ) {
+      NodeFS.accessSync(data.path, NodeFS.constants.X_OK);
+      registered = true;
+      const marker = NodeFS.lstatSync(NodePath.join(runtimeDirectory(), "t3-share-tab.last-seen"));
+      if (marker.isFile() && marker.uid === process.getuid?.()) lastSeen = marker.mtimeMs;
+    }
+  } catch {
+    /* A missing manifest or first contact is a normal setup state. */
+  }
+  return { registered, lastSeen };
 }

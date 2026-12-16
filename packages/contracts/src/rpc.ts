@@ -666,6 +666,8 @@ export const WS_METHODS = {
   peerLinksThreadItem: "peerLinks.threadItem",
   peerLinksPairClient: "peerLinks.pairClient",
   peerLinksPairLink: "peerLinks.pairLink",
+  chromeConnections: "chrome.connections",
+  chromeDisconnect: "chrome.disconnect",
   serverGetSettings: "server.getSettings",
   serverUpdateSettings: "server.updateSettings",
   serverDiscoverSourceControl: "server.discoverSourceControl",
@@ -1169,6 +1171,29 @@ const WsPeerLinksAnswerRequestRpc = Rpc.make(WS_METHODS.peerLinksAnswerRequest, 
   error: Schema.Union([PeerLinkRequestError, EnvironmentAuthorizationError]),
 });
 
+const ChromeConnectionsRpc = Rpc.make(WS_METHODS.chromeConnections, {
+  payload: Schema.Struct({}),
+  success: Schema.Struct({
+    registered: Schema.Boolean,
+    lastSeen: Schema.NullOr(Schema.Number),
+    connections: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        threadId: Schema.String,
+        site: Schema.NullOr(Schema.String),
+        expiresAt: Schema.Number,
+        outline: Schema.Boolean,
+        state: Schema.Literals(["connected", "pending", "ready"]),
+      }),
+    ),
+  }),
+  error: EnvironmentAuthorizationError,
+});
+const ChromeDisconnectRpc = Rpc.make(WS_METHODS.chromeDisconnect, {
+  payload: Schema.Struct({ id: Schema.String }),
+  success: Schema.Boolean,
+  error: EnvironmentAuthorizationError,
+});
 // No in-tree caller; installed Swift TestFlight builds still request it.
 const WsServerGetSettingsRpc = Rpc.make(WS_METHODS.serverGetSettings, {
   payload: Schema.Struct({}),
@@ -2792,6 +2817,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRunStorageCleanupRpc,
   WsServerGetStorageCleanupReportRpc,
   WsServerGetDatabaseStorageRpc,
+  ChromeConnectionsRpc,
+  ChromeDisconnectRpc,
   WsServerGetSettingsRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,

@@ -9,6 +9,10 @@ async function load() {
     showConnection(tab.id, current);
     return;
   }
+  void chrome.runtime.sendMessage({ action: "probe" }).then((ok) => {
+    if (!ok && !statusLine.textContent)
+      statusLine.textContent = "Native host unavailable. Check T3 Settings → Tools.";
+  });
   const url = new URL(tab.url);
   if (!["http:", "https:"].includes(url.protocol)) throw new Error();
   const details = { origin: url.origin, title: (tab.title ?? "").slice(0, 256) };

@@ -7,6 +7,7 @@ import {
   type AgentMcpServer,
   type AgentMcpServerSource,
   type EnvironmentId,
+  ThreadId,
   type McpGatewayServer,
   type McpServerConfig,
   type ProjectId,
@@ -21,7 +22,7 @@ import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { BuildingIcon, CheckIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import { readThreadShell } from "../../state/entities";
@@ -173,6 +174,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
 
   return (
     <SettingsPageContainer>
+      {canManage && !projectScoped ? <ChromeConnections environmentId={environmentId} /> : null}
       {canManage && settings && failures.length > 0 ? (
         <SettingsSection id="mcp-failures" title={gt`Needs attention`}>
           {failures.map(
@@ -1418,5 +1420,96 @@ function AgentOption({ source }: { readonly source: AgentMcpServerSource | undef
       />
       {source.agent}
     </span>
+  );
+}
+
+function ChromeConnections({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const query = useEnvironmentQuery(
+    serverEnvironment.chromeConnections({ environmentId, input: {} }),
+    useMessages(),
+  );
+  const disconnect = useAtomCommand(serverEnvironment.chromeDisconnect);
+  const refresh = useEffectEvent(query.refresh);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- poll the native connection registry only while Tools is mounted.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (!document.hidden) refresh();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const data = query.data;
+  return (
+    <SettingsSection id="chrome-connections" title={gt`Chrome`}>
+      <SettingsRow
+        title={
+          query.error ??
+          (!data
+            ? gt`Checking connection…`
+            : !data.registered
+              ? gt`Native host missing`
+              : data.lastSeen
+                ? gt`Last contact`
+                : gt`Waiting for Chrome`)
+        }
+        description={
+          data?.registered && data.lastSeen
+            ? new Date(data.lastSeen).toLocaleString()
+            : gt`Open T3 Share Tab in Chrome with Alt+Shift+Y.`
+        }
+        control={
+          <Button variant="outline" size="sm" onClick={() => query.refresh()}>{gt`Refresh`}</Button>
+        }
+      />
+      {data?.connections.map((item) => {
+        const ref = scopeThreadRef(environmentId, ThreadId.make(item.threadId));
+        const shell = readThreadShell(ref);
+        return (
+          <SettingsRow
+            key={item.id}
+            title={<span className="break-all">{item.site ?? gt`Waiting for approval`}</span>}
+            description={
+              <span className="flex flex-wrap items-center gap-x-2">
+                <InlineButton
+                  onClick={() =>
+                    void navigate({
+                      to: "/$environmentId/$threadId",
+                      params: buildThreadRouteParams(resolveThreadOpenRoute(ref, shell, false)),
+                    })
+                  }
+                >
+                  {shell?.title || gt`Open thread`}
+                </InlineButton>
+                <span>
+                  {item.state === "ready"
+                    ? gt`Shared once`
+                    : item.state === "connected"
+                      ? item.outline
+                        ? gt`Live page outline`
+                        : gt`Live title and site`
+                      : null}
+                </span>
+                <span>
+                  {gt`Expires`} {new Date(item.expiresAt).toLocaleTimeString()}
+                </span>
+              </span>
+            }
+            control={
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={async () => {
+                  await disconnect({ environmentId, input: { id: item.id } });
+                  query.refresh();
+                }}
+              >
+                {item.state === "connected" ? gt`Disconnect` : gt`Cancel`}
+              </Button>
+            }
+          />
+        );
+      })}
+    </SettingsSection>
   );
 }

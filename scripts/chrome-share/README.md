@@ -11,6 +11,12 @@ This Linux integration gives a T3 thread a one-time snapshot or a revocable, rea
 
 Both tools require T3's preview capability. T3 checks the environment, thread, provider instance and provider session on every read or cancellation. The two-minute deadline starts at request creation. An unread snapshot expires at the same deadline. Restarting the server discards all requests. Each session can have four outstanding requests, with a process-wide limit of 64.
 
+## Manage connections in T3
+
+Open **Settings → Tools → All projects** for the environment that runs Chrome. The Chrome section is available to users who can manage providers. It checks the default Google Chrome native host registration and executable, and reports the most recent extension handshake. Installation, Chrome startup and opening the popup trigger this check. Last contact is historical, so an old timestamp does not guarantee that Chrome is running. The time marker contains no browser data.
+
+The list shows pending requests, unread shares and live connections. Each row links to the owning thread and shows its expiry time. **Cancel** discards a pending request or an unread snapshot. **Disconnect** closes a live connection. The list refreshes every five seconds while visible. The management API omits codes, page titles, outlines, URLs beyond the origin and provider session credentials.
+
 ## Keep a tab connected
 
 Ask the agent for repeated reads. It requests `t3_chrome_request({live:true})`. Enter that code, choose **Allow repeated reads for 15 minutes**, then **Connect for 15 minutes**. Both sides must select live mode. A normal share cannot open a connection.

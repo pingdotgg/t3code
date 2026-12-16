@@ -2076,6 +2076,14 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:agent-mcp-servers",
       tag: WS_METHODS.toolsAgentMcpServers,
     }),
+    chromeConnections: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:chrome-connections",
+      tag: WS_METHODS.chromeConnections,
+    }),
+    chromeDisconnect: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:chrome-disconnect",
+      tag: WS_METHODS.chromeDisconnect,
+    }),
     mcpGatewaySignInStart: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:mcp-gateway-sign-in-start",
       tag: WS_METHODS.mcpGatewaySignInStart,

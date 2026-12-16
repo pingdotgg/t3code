@@ -12,6 +12,7 @@ import {
   read,
   valid,
   socketPath,
+  runtimeDirectory,
 } from "../../apps/server/src/mcp/toolkits/previewControls/ChromeShare.ts";
 const manifest = JSON.parse(
   NodeFS.readFileSync(new URL("./extension/manifest.json", import.meta.url), "utf8"),
@@ -47,6 +48,24 @@ function native() {
       try {
         const d = JSON.parse(bytes.subarray(4, length + 4));
         bytes = bytes.subarray(length + 4);
+        if (!client && d?.action === "probe") {
+          const file = NodePath.join(runtimeDirectory(), "t3-share-tab.last-seen");
+          const fd = NodeFS.openSync(
+            file,
+            NodeFS.constants.O_WRONLY |
+              NodeFS.constants.O_CREAT |
+              NodeFS.constants.O_NOFOLLOW |
+              NodeFS.constants.O_NONBLOCK,
+            0o600,
+          );
+          try {
+            const now = new Date();
+            NodeFS.futimesSync(fd, now, now);
+          } finally {
+            NodeFS.closeSync(fd);
+          }
+          return send({ ok: true }, true);
+        }
         if (!valid(d) || typeof d.code !== "string" || (client && code !== d.code))
           return process.exit(1);
         if (!client) {

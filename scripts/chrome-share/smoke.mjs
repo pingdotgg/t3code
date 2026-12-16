@@ -137,6 +137,8 @@ try {
   }
   NodeAssert.deepEqual(result, { origin: site, title: "Shared fixture" });
   console.log("PASS: active tab metadata only");
+  NodeAssert.ok(NodeFS.statSync(NodePath.join(root, "t3-share-tab.last-seen")).mtimeMs > 0);
+  console.log("PASS: Chrome contacted registered native host");
   NodeAssert.equal((await read()).status, "unknown_or_expired");
   console.log("PASS: second read rejected");
   NodeAssert.equal((await tool("chrome_read_share", { code: other.code })).status, "waiting");

@@ -1,4 +1,16 @@
 importScripts("outline.js");
+function checkHost() {
+  return chrome.runtime.sendNativeMessage("dev.t3code.share_tab", { action: "probe" }).then(
+    (reply) => reply?.ok === true,
+    () => false,
+  );
+}
+chrome.runtime.onInstalled.addListener(() => {
+  void checkHost();
+});
+chrome.runtime.onStartup.addListener(() => {
+  void checkHost();
+});
 const sessions = new Map();
 function stop(tabId) {
   const session = sessions.get(tabId);
@@ -79,6 +91,10 @@ async function connect(msg, respond) {
 }
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   if (sender.url !== chrome.runtime.getURL("share.html")) return;
+  if (msg.action === "probe") {
+    checkHost().then(respond);
+    return true;
+  }
   if (msg.action === "connect") {
     connect(msg, respond).catch(() => respond({ active: false }));
     return true;
