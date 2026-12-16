@@ -50,7 +50,7 @@ function parseListMarker(line: string): ParsedListMarker | null {
     };
   }
   // The checkbox is item content, so a task's content starts after its bullet.
-  const task = rest.match(/^([-*+])(\s)\[[ xX]\]((?:[ \t]+)|\s*$)/);
+  const task = rest.match(/^([-*+])([ \t]{1,4})\[[ xX]\]((?:[ \t]+)|\s*$)/);
   if (task && task[1] !== undefined && task[2] !== undefined) {
     return {
       marker: { kind: "task", indent, bullet: task[1], space: task[3] ?? "" },
