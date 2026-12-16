@@ -149,7 +149,7 @@ only commits. `main` stays as it was.
   - `McpHttpServer.ts`: the Linear agent toolkit registration; `agentContextBudget.json`: its measured
     tool list size.
   - `RpcAuthorization.ts` and `RpcInstrumentation.ts`: the `linearAgent.*` entries.
-  - `Migrations.ts`: the call to `LinearAgentSchema.ts` after the numbered migrations.
+  - `Migrations.ts`: `ensureForkSchema`, which includes `LinearAgentSchema.ts`; see "Schema rule".
   - Test layers (`ws.test.ts`, `AgentContextBudget.test.ts`, the wire benchmark): the Linear agent
     service mocks.
   - contracts `issue.ts`: the `linear-agent` `ThreadIssueLinkSource` literal.
@@ -191,7 +191,7 @@ only commits. `main` stays as it was.
   share), `persistence/JiraAgentSchema.ts`, contracts `jiraAgent.ts`, client-runtime `jiraAgent`.
   Small edits in upstream files, and what to keep when they conflict:
   - `webhookRoute.ts` (and its test): the `jira-agent` hook prefix branch.
-  - `Migrations.ts`: the call to `JiraAgentSchema.ts` after the numbered migrations.
+  - `Migrations.ts`: `ensureJiraAgentSchema` in `ensureForkSchema`; see "Schema rule".
   - `issue-tracker-jira` `package.json`: the `./server/JiraApi` export; `JiraApi.ts` carries the agent
     calls (comments with ids, change history, webhooks).
     The schema rule below applies: `JiraAgentSchema.ts` is never a numbered migration.
@@ -220,6 +220,12 @@ uses `apps/server/src/persistence/PipelineSchema.ts`. Multi-repo
 (`projection_projects.tracked_folders_json`, `task_folders`) uses `MultiRepoSchema.ts` next to it,
 which renames a `task_folders` table from an older port to `task_folders_fork_v1` and never drops it.
 The Linear agent uses `LinearAgentSchema.ts`, the Jira agent `JiraAgentSchema.ts`.
+
+All of them run through `ensureForkSchema` in `Migrations.ts`, and `Sqlite.ts` calls it on every start,
+not only while a numbered migration is pending. A database already at the migration head gets a new
+fork table or column only that way. On a conflict in either file keep both calls, and add a new fork
+schema module to `ensureForkSchema`. Each statement must stay idempotent and cheap: no write lock
+when nothing is missing, because CLI commands run it too while a server may own the database.
 
 ## Report
 
