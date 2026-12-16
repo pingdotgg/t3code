@@ -770,14 +770,18 @@ export const INDEX_DROPPED_ACCENTS =
   "\u0300\u0301\u0302\u0303\u0304\u0306\u0307\u0308\u0309\u030a\u030b\u030c\u030f\u0311\u031b\u0323\u0324\u0325\u0326\u0327\u0328\u032d\u032e\u0330\u0331";
 const DROPPED_ACCENT = new RegExp(`[${INDEX_DROPPED_ACCENTS}]`);
 const inside = `(?:(?<=[\\p{L}\\p{N}])${DROPPED_ACCENT.source}+)?`;
-const insideOrVoiced = `(?:(?<=[\\p{L}\\p{N}])[${INDEX_DROPPED_ACCENTS}\u3099\u309a]+)?`;
 
 // `word` as a pattern that also reads it with dropped accents on its letters, and
-// with decomposed kana voicing marks when `voiced`.
+// with decomposed kana voicing marks when `voiced`. As in `wordEndAt`, a mark
+// belongs to a kana only when the pair composes: "カ\u309a" is not "カ".
 function accentedWordPattern(word: string, voiced = false): string {
-  return Array.from(word, (character) => character.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(
-    voiced ? insideOrVoiced : inside,
-  );
+  return Array.from(word, (character) => {
+    const escaped = character.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const marks = voiced
+      ? ["\u3099", "\u309a"].filter((mark) => (character + mark).normalize("NFC").length === 1)
+      : [];
+    return marks.length > 0 ? `${escaped}[${marks.join("")}]?` : escaped;
+  }).join(inside);
 }
 
 // Whitespace without a blank line: find in thread searches each paragraph apart.
@@ -793,10 +797,9 @@ function wordsTogether(
   // A word that folds to nothing would match anywhere.
   if (words.length < 2 || words.some((word) => word.length === 0)) return null;
   const escaped = words.map((word) => accentedWordPattern(word, voiced));
-  const mark = voiced ? `(?:(?<=[\\p{L}\\p{N}])[\u3099\u309a])?` : "";
   return exact
     ? new RegExp(
-        `${escaped.join(`${between}${mark}${NO_BLANK_LINE}\\s{1,${EXACT_PHRASE_GAP}}`)}${accents("")}${mark}`,
+        `${escaped.join(`${between}${NO_BLANK_LINE}\\s{1,${EXACT_PHRASE_GAP}}`)}${accents("")}`,
         "giu",
       )
     : new RegExp(
@@ -1216,9 +1219,8 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
     for (const { start, end } of tokenHits(field.text, searched)) {
       if (start < lit) continue;
       // Keep trailing decomposed accents inside the highlight so splitSearchText never detaches them.
-      let matchEnd =
+      const matchEnd =
         end > start && ALPHANUMERIC.test(text[end - 1] ?? "") ? skipAccents(text, end) : end;
-      if (voiced && matchEnd > start && KANA_VOICING_MARK.test(text[matchEnd] ?? "")) matchEnd++;
       // An exact single word lights up only as a whole word, as it matches.
       const skipped = exact
         ? !startsWordAt(text, start) || !endsWordAt(matchEnd)
