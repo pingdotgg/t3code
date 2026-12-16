@@ -42,7 +42,7 @@ ee3e0e529b9d3582d51d666e22a922e4fc2c03bc  .github/scripts/thread-transfer-report
 36e967b2a2642460b80081c61a6b62fe0fe8b47e  .github/scripts/workflow-credentials.test.cjs
 b11731e54e8f7e118828cb6b9e37e32a62033e8a  .github/triage/PLAYBOOK.md
 a4fe7cb3e88e089adac0b5a25f476fd4c2cd6edc  .github/workflows/agent-context-budget.yml
-243d814ad86bb24a6efcae0215ce7cfdae6bf3c5  .github/workflows/ci.yml
+3aaf098bf43c973b12c273fc30a5001c8f1cf581  .github/workflows/ci.yml
 9db7785aa37f13622c4a6d845437fe36099ac5cf  .github/workflows/deploy-relay.yml
 88f96079b89797a2ae6e3bea321626f3936eeb50  .github/workflows/desktop-macos-preview-publish.yml
 2c54052ea66d51c62cd5a78910b7db797c74ebac  .github/workflows/desktop-macos-preview.yml
