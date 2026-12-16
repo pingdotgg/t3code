@@ -550,13 +550,39 @@ const CLAUDE_TITLE_PREAMBLE =
 const PI_SKILL_BLOCK =
   /^<skill name="([^"]+)" location="[^"]+">\n[\s\S]*?\n<\/skill>(?:\n\n([\s\S]+))?$/;
 
-// Pi prepends @files with absolute paths. File contents are unescaped, so match through
-// the last closing tag. Text ends in a newline; images have an empty body or a [hint].
-const PI_FILE_PREAMBLE = /^<file name="([^"\r\n]+)">[\s\S]*(?<=\n|">|\])<\/file>(?:\n|$)/;
+// Pi prefixes the request with consecutive @files. Text starts on the next line;
+// an image has only optional [Image ...] hints. Stop at the first non-attachment.
+function piFilesEnd(text: string): number {
+  const file = /<file name="([^"\r\n]+)">(?=\n|\[Image[: ]|<\/file>)/y;
+  const tag = /^[ \t]*<file(?:[ \t][^<>\n]*)?>|<\/file>/gm;
+  let end = 0;
+  while (true) {
+    file.lastIndex = end;
+    const path = file.exec(text)?.[1];
+    if (!path || !isAbsolutePath(path)) return end;
+
+    // The attachment is unescaped. Balance nested XML without counting a literal
+    // `<file>` in the middle of a command or a line of source.
+    const multiline = text[file.lastIndex] === "\n";
+    tag.lastIndex = file.lastIndex;
+    let depth = 1;
+    while (depth > 0) {
+      const match = tag.exec(text);
+      if (!match) return end;
+      if (match[0] !== "</file>") {
+        if (!match[0].endsWith("/>")) depth++;
+      } else if (depth > 1 || !multiline || text[match.index - 1] === "\n") {
+        depth--;
+      }
+    }
+    if (tag.lastIndex === text.length) return text.length;
+    if (text[tag.lastIndex] !== "\n") return end;
+    end = tag.lastIndex + 1;
+  }
+}
 
 function piRequestText(text: string): string {
-  const files = PI_FILE_PREAMBLE.exec(text);
-  const request = files?.[1] && isAbsolutePath(files[1]) ? text.slice(files[0].length) : text;
+  const request = text.slice(piFilesEnd(text));
   const skill = PI_SKILL_BLOCK.exec(request);
   return skill ? skill[2]?.trim() || `/skill:${skill[1]}` : request;
 }

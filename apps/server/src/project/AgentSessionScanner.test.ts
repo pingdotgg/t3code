@@ -2111,9 +2111,12 @@ describe("parseAgentSessionTranscript", () => {
     );
     expect(parse(skill)?.title).toBe("/skill:fixture-review");
 
-    const files =
-      '<file name="/demo/build.log">\nfailed\n</file>\n<file name="/demo/shot.png"></file>';
-    const prompt = `${files}\nWhy did the build fail?`;
+    const prompt = [
+      '<file name="/demo/build.xml">\n<file>\ninput\n</file>\n</file>',
+      '<file name="/demo/shot.png"></file>',
+      "Why did the build fail?",
+      "<file>\nexample\n</file>",
+    ].join("\n");
     const thread = parse(prompt);
     expect(thread?.title).toBe("Why did the build fail?");
     expect(thread?.messages[0]?.text).toBe(prompt);
