@@ -38,6 +38,9 @@ describe("isJsonToolText", () => {
     ["1\n2\n3", false],
     ["No output.", false],
     ["", false],
+    ['\n{"a":1}\n{"b":2}', true],
+    ['-1\n\n"done"', true],
+    ["src/a.ts(1,2): error TS2304\n\nFound 1 error.", false],
   ] as const)("classifies %j as JSON: %s", (text, expected) => {
     expect(isJsonToolText(text)).toBe(expected);
   });
