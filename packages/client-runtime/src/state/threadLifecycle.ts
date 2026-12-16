@@ -39,7 +39,7 @@ export function createOptimisticThreadLifecycle<R, E>(
     Atom.map(
       runtime.atom(Stream.unwrap(Effect.map(ThreadCommandQueue, stream)), { initialValue: empty }),
       (result) => AsyncResult.getOrElse(result, () => empty),
-    ).pipe(Atom.keepAlive);
+    );
   const pendingAtom = Atom.family((environmentId: EnvironmentId) =>
     streamAtom((queue) => queue.pending(environmentId), EMPTY_PENDING),
   );

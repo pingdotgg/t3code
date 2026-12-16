@@ -43,7 +43,7 @@ const serverConfigOptions = {
   modelCapabilityProfiles: true,
 };
 
-const layerClientState = ClientState.layer(serverConfigOptions);
+const layerClientState = ClientState.layer();
 
 type ConnectionLayerSource =
   | typeof layerClientState

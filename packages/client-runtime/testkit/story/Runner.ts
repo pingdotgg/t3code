@@ -328,7 +328,7 @@ const runStory = Effect.fn("ClientStory.run")(function* (
       layerDeterministicRandom,
       ...(options.extraLayer === undefined ? [] : [options.extraLayer]),
     );
-    const fullLayer = ClientState.layer({}).pipe(
+    const fullLayer = ClientState.layer().pipe(
       Layer.provideMerge(
         Layer.mergeAll(
           ShellSnapshotLoader.layer,

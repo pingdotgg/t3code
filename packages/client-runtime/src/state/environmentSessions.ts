@@ -15,6 +15,7 @@ import * as RcMap from "effect/RcMap";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient } from "effect/http";
@@ -89,6 +90,7 @@ const sessionStateServices: Effect.Effect<SessionStateServices> = Effect.all({
   httpClient: Effect.serviceOption(HttpClient.HttpClient),
 });
 
+// Delegates straight to the traced `fetchEnvironmentSessionState` operation.
 const fetchSessionStateWith = Effect.fnUntraced(function* (
   prepared: PreparedConnection,
   services: SessionStateServices,
@@ -196,6 +198,9 @@ export class EnvironmentSessions extends Context.Service<
     readonly initialConfig: (
       environmentId: EnvironmentId,
     ) => Stream.Stream<Option.Option<ServerConfig>>;
+    readonly preparedConnection: (
+      environmentId: EnvironmentId,
+    ) => Stream.Stream<Option.Option<PreparedConnection>>;
     readonly transportSession: (
       environmentId: EnvironmentId,
     ) => Stream.Stream<Option.Option<RpcSession>>;
@@ -212,8 +217,20 @@ export class EnvironmentSessions extends Context.Service<
 
 const IDLE_TIME_TO_LIVE = "30 seconds";
 
+const sameHttpAuthorization = (
+  left: PreparedConnection["httpAuthorization"],
+  right: PreparedConnection["httpAuthorization"],
+): boolean => {
+  if (left === right) return true;
+  if (left === null || right === null) return false;
+  if (left._tag === "Bearer" && right._tag === "Bearer") return left.token === right.token;
+  if (left._tag === "Dpop" && right._tag === "Dpop") return left.accessToken === right.accessToken;
+  return false;
+};
+
 interface CachedSessionState {
   readonly session: RpcSession;
+  readonly httpAuthorization: PreparedConnection["httpAuthorization"];
   readonly at: number;
   readonly state: AuthSessionState;
 }
@@ -224,10 +241,12 @@ interface SessionEntry {
   readonly session: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession>>;
   readonly generation: SubscriptionRef.SubscriptionRef<number>;
   readonly sessionState: Ref.Ref<Option.Option<CachedSessionState>>;
+  readonly sessionStateLock: Semaphore.Semaphore;
 }
 
 const make = Effect.gen(function* () {
   const services = yield* sessionStateServices;
+  // Covered by the enclosing `EnvironmentSessions.sync` span; per-stream spans add noise on every env.
   const follow = Effect.fnUntraced(function* <A, R>(
     stream: Stream.Stream<A, never, R>,
     initial: A,
@@ -241,6 +260,28 @@ const make = Effect.gen(function* () {
   });
   const entries = yield* RcMap.make({
     lookup: Effect.fn("EnvironmentSessions.sync")(function* (environmentId: EnvironmentId) {
+      const session = yield* SubscriptionRef.make(Option.none<RpcSession>());
+      const generation = yield* SubscriptionRef.make(0);
+      let seenGeneration = INITIAL_SESSION_GENERATION;
+      // Update generation before session from the same connection stream so readers waiting on
+      // transportSession observe the established session's generation without racing.
+      yield* connectionChanges(environmentId).pipe(
+        Stream.runForEach((connection) =>
+          Effect.gen(function* () {
+            const next = nextSessionGeneration(seenGeneration, connection);
+            if (next.count !== seenGeneration.count) {
+              seenGeneration = next;
+              yield* SubscriptionRef.set(generation, next.count);
+            }
+            const nextSession = connection[1];
+            const currentSession = yield* SubscriptionRef.get(session);
+            if (Option.getOrNull(currentSession) !== Option.getOrNull(nextSession)) {
+              yield* SubscriptionRef.set(session, nextSession);
+            }
+          }),
+        ),
+        Effect.forkScoped,
+      );
       const entry: SessionEntry = {
         initialConfig: yield* follow(
           initialConfigChanges(environmentId),
@@ -250,16 +291,10 @@ const make = Effect.gen(function* () {
           preparedConnectionChanges(environmentId),
           Option.none<PreparedConnection>(),
         ),
-        session: yield* follow(transportSessionChanges(environmentId), Option.none<RpcSession>()),
-        generation: yield* follow(
-          connectionChanges(environmentId).pipe(
-            Stream.scan(() => INITIAL_SESSION_GENERATION, nextSessionGeneration),
-            Stream.map((generation) => generation.count),
-            Stream.changes,
-          ),
-          0,
-        ),
+        session,
+        generation,
         sessionState: yield* Ref.make(Option.none<CachedSessionState>()),
+        sessionStateLock: yield* Semaphore.make(1),
       };
       return entry;
     }),
@@ -274,7 +309,7 @@ const make = Effect.gen(function* () {
         ),
       );
 
-  // Each established connection reads anew, and a recent read on it is reused.
+  // Each established connection or replaced credential reads anew; concurrent callers share one fetch.
   const sessionState = (environmentId: EnvironmentId) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -289,14 +324,30 @@ const make = Effect.gen(function* () {
           Stream.runHead,
           Effect.flatMap(Option.match({ onNone: () => Effect.never, onSome: Effect.succeed })),
         );
-        const now = yield* Clock.currentTimeMillis;
-        const cached = Option.getOrUndefined(yield* Ref.get(entry.sessionState));
-        if (cached?.session === session && now - cached.at < SESSION_STATE_STALE_MS) {
-          return cached.state;
-        }
-        const state = yield* fetchSessionStateWith(prepared, services);
-        yield* Ref.set(entry.sessionState, Option.some({ session, at: now, state }));
-        return state;
+        return yield* entry.sessionStateLock.withPermits(1)(
+          Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
+            const cached = Option.getOrUndefined(yield* Ref.get(entry.sessionState));
+            if (
+              cached?.session === session &&
+              sameHttpAuthorization(cached.httpAuthorization, prepared.httpAuthorization) &&
+              now - cached.at < SESSION_STATE_STALE_MS
+            ) {
+              return cached.state;
+            }
+            const state = yield* fetchSessionStateWith(prepared, services);
+            yield* Ref.set(
+              entry.sessionState,
+              Option.some({
+                session,
+                httpAuthorization: prepared.httpAuthorization,
+                at: now,
+                state,
+              }),
+            );
+            return state;
+          }),
+        );
       }),
     );
 
@@ -319,6 +370,7 @@ const make = Effect.gen(function* () {
 
   return EnvironmentSessions.of({
     initialConfig: changes((entry) => entry.initialConfig),
+    preparedConnection: changes((entry) => entry.prepared),
     transportSession: changes((entry) => entry.session),
     sessionGeneration: changes((entry) => entry.generation),
     authorize,

@@ -79,6 +79,8 @@ interface ThreadVisitTrackerHooks {
   readonly send: (
     target: { readonly environmentId: EnvironmentId; readonly input: VisitThreadInput },
     done: (accepted: boolean) => void,
+    onInvoked?: (generation: number) => void,
+    onCancelled?: () => void,
   ) => void;
   readonly markLocalVisit?: ((ref: ScopedThreadRef, visitedAt: string) => void) | undefined;
 }
@@ -199,6 +201,20 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
         }
         retryPending = true;
         onShell(currentShell);
+      },
+      (generation) => {
+        if (!active) return;
+        lastDispatchAt = hooks.now();
+        lastDispatchGeneration = generation;
+      },
+      () => {
+        if (!active) return;
+        if (lastDispatchedUpdatedAt !== visitedAt) return;
+        lastDispatchedUpdatedAt = null;
+        if (opened) {
+          openPending = true;
+          pendingOpenConfirmation = { openedAtBefore, alreadySeenBefore };
+        }
       },
     );
   };
@@ -429,20 +445,31 @@ const make = Effect.gen(function* () {
         },
         // A cached shell can arrive before the socket does. Sending then would fail and park the
         // open until the throttle passes, so the visit waits for the environment's session.
-        send: (target, done) => {
+        send: (target, done, onInvoked, onCancelled) => {
           runTracked(
             sessions.transportSession(target.environmentId).pipe(
               Stream.filter(Option.isSome),
               Stream.runHead,
               Effect.andThen(
-                Effect.sync(() =>
+                sessions
+                  .sessionGeneration(target.environmentId)
+                  .pipe(Stream.runHead, Effect.map(Option.getOrElse(() => latest.generation))),
+              ),
+              Effect.andThen((generation) =>
+                Effect.sync(() => {
+                  if (!latest.viewing) {
+                    onCancelled?.();
+                    return;
+                  }
+                  latest.generation = Math.max(latest.generation, generation);
+                  onInvoked?.(latest.generation);
                   runSent(
                     registry.run(target.environmentId, visitThread(target.input)).pipe(
                       Effect.exit,
                       Effect.map((exit) => done(Exit.isSuccess(exit))),
                     ),
-                  ),
-                ),
+                  );
+                }),
               ),
             ),
           );

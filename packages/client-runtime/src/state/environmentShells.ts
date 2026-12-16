@@ -52,6 +52,7 @@ import {
   reuseUnchangedThreadShells,
   sameThreadPullRequests,
 } from "./shellReducer.ts";
+import { environmentRemovals } from "./environmentStreams.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 
 export type EnvironmentShellStatus = "empty" | "cached" | "synchronizing" | "live";
@@ -884,12 +885,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     const pendingLinkIds = new Set(
       deferred.loadPullRequests === undefined ? [] : deferred.threads.map((thread) => thread.id),
     );
-    yield* snapshotWriteLock.withPermit(
-      applyLocked([{ kind: "snapshot", snapshot }], identity, pendingLinkIds, session),
+    const committed = yield* snapshotWriteLock.withPermit(
+      applyLocked([{ kind: "snapshot", snapshot }], identity, pendingLinkIds, session).pipe(
+        Effect.andThen(SubscriptionRef.get(state)),
+      ),
     );
-    const current = yield* SubscriptionRef.get(state);
-    if (Option.isSome(current.snapshot)) {
-      yield* fillDeferredPullRequests(deferred, current.snapshot.value);
+    if (Option.isSome(committed.snapshot)) {
+      yield* fillDeferredPullRequests(deferred, committed.snapshot.value);
     }
   }, Effect.uninterruptible);
 
@@ -1346,9 +1348,12 @@ const make = Effect.gen(function* () {
   const states = yield* RcMap.make({
     lookup: Effect.fn("EnvironmentShells.sync")(function* (environmentId: EnvironmentId) {
       const state = yield* SubscriptionRef.make(EMPTY_SHELL_STATE);
-      yield* followStreamInEnvironment(
-        environmentId,
-        Stream.unwrap(makeEnvironmentShellState().pipe(Effect.map(SubscriptionRef.changes))),
+      yield* Stream.merge(
+        followStreamInEnvironment(
+          environmentId,
+          Stream.unwrap(makeEnvironmentShellState().pipe(Effect.map(SubscriptionRef.changes))),
+        ),
+        environmentRemovals(environmentId).pipe(Stream.as(EMPTY_SHELL_STATE)),
       ).pipe(
         Stream.runForEach((next) => SubscriptionRef.set(state, next)),
         Effect.forkScoped,

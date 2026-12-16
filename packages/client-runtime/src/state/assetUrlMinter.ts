@@ -41,21 +41,33 @@ export class AssetUrlMinter extends Context.Service<
 >()("@t3tools/client-runtime/state/assetUrlMinter") {}
 
 const make = Effect.sync(() => {
-  const limits = new Map<EnvironmentId, Semaphore.Semaphore>();
-  const limitFor = (environmentId: EnvironmentId) => {
-    let limit = limits.get(environmentId);
-    if (limit === undefined) {
-      limit = Semaphore.makeUnsafe(ASSET_URL_MAX_IN_FLIGHT);
-      limits.set(environmentId, limit);
-    }
-    return limit;
-  };
+  const limits = new Map<
+    EnvironmentId,
+    { readonly semaphore: Semaphore.Semaphore; users: number }
+  >();
+  const withLimit = <A, E, R>(environmentId: EnvironmentId, effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const entry = limits.get(environmentId) ?? {
+          semaphore: Semaphore.makeUnsafe(ASSET_URL_MAX_IN_FLIGHT),
+          users: 0,
+        };
+        limits.set(environmentId, entry);
+        entry.users += 1;
+        return entry;
+      }),
+      (entry) => entry.semaphore.withPermit(effect),
+      (entry) =>
+        Effect.sync(() => {
+          if (--entry.users === 0 && limits.get(environmentId) === entry) {
+            limits.delete(environmentId);
+          }
+        }),
+    );
   return AssetUrlMinter.of({
     mint: Effect.fn("AssetUrlMinter.mint")(function* (input: AssetCreateUrlInput) {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-      return yield* requestAssetUrl(input).pipe(
-        limitFor(supervisor.target.environmentId).withPermit,
-      );
+      return yield* withLimit(supervisor.target.environmentId, requestAssetUrl(input));
     }),
   });
 });

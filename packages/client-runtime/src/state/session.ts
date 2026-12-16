@@ -13,6 +13,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import type * as EnvironmentRegistry from "../connection/registry.ts";
@@ -23,6 +24,7 @@ import {
 } from "../rpc/http.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
+  EnvironmentSessions,
   initialConfigChanges,
   loadEnvironmentSessionState,
   preparedConnectionChanges,
@@ -79,11 +81,27 @@ function isSessionRejection(cause: Cause.Cause<unknown>): boolean {
   return isSessionRejectionError(error);
 }
 
+const sharedOrDirectSessionStream = <A>(
+  select: (sessions: EnvironmentSessions["Service"]) => Stream.Stream<A>,
+  fallback: Stream.Stream<A, never, EnvironmentRegistry.EnvironmentRegistry>,
+) =>
+  Stream.unwrap(
+    Effect.serviceOption(EnvironmentSessions).pipe(
+      Effect.map(Option.match({ onNone: () => fallback, onSome: select })),
+    ),
+  );
+
 function makeEnvironmentSessionAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, E>,
 ) {
   const initialConfigAtom = Atom.family((environmentId: EnvironmentId) =>
-    runtime.atom(initialConfigChanges(environmentId), { initialValue: Option.none() }),
+    runtime.atom(
+      sharedOrDirectSessionStream(
+        (sessions) => sessions.initialConfig(environmentId),
+        initialConfigChanges(environmentId),
+      ),
+      { initialValue: Option.none() },
+    ),
   );
 
   // This is only the bootstrap config captured when a transport session is
@@ -101,9 +119,15 @@ function makeEnvironmentSessionAtoms<R, E>(
   );
 
   const preparedConnectionAtom = Atom.family((environmentId: EnvironmentId) =>
-    runtime.atom(preparedConnectionChanges(environmentId), {
-      initialValue: Option.none<PreparedConnection>(),
-    }),
+    runtime.atom(
+      sharedOrDirectSessionStream(
+        (sessions) => sessions.preparedConnection(environmentId),
+        preparedConnectionChanges(environmentId),
+      ),
+      {
+        initialValue: Option.none<PreparedConnection>(),
+      },
+    ),
   );
 
   const preparedConnectionValueAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -115,7 +139,13 @@ function makeEnvironmentSessionAtoms<R, E>(
   );
 
   const transportSessionAtom = Atom.family((environmentId: EnvironmentId) =>
-    runtime.atom(transportSessionChanges(environmentId), { initialValue: Option.none() }),
+    runtime.atom(
+      sharedOrDirectSessionStream(
+        (sessions) => sessions.transportSession(environmentId),
+        transportSessionChanges(environmentId),
+      ),
+      { initialValue: Option.none() },
+    ),
   );
 
   const sessionStateAtom = Atom.family((environmentId: EnvironmentId) => {

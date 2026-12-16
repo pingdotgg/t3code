@@ -47,7 +47,7 @@ const layerSnapshotLoader = Layer.mergeAll(
   Layer.succeed(ClientCapabilities.TimelineHistoryGaps, true),
 );
 
-const layerClientState = ClientState.layer(WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS);
+const layerClientState = ClientState.layer();
 
 type ConnectionLayerSource =
   | typeof layerClientState

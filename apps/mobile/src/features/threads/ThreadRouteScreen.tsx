@@ -1438,7 +1438,10 @@ function ThreadRouteContent(
       : projectThreadContentPresentation(
           {
             hasDetail: selectedThreadDetail !== null,
-            detailError: Option.getOrNull(selectedThreadDetailState.error)?.message ?? null,
+            detailError: Option.match(selectedThreadDetailState.error, {
+              onNone: () => null,
+              onSome: (error) => threadErrorText(error, m),
+            }),
             detailDeleted: selectedThreadDetailState.status === "deleted",
             connectionState: routeConnectionState,
             resolve: m,

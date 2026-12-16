@@ -159,7 +159,7 @@ export const serverConfigOptions = {
   modelCapabilityProfiles: true,
 } as const;
 
-const layerClientState = ClientState.layer(serverConfigOptions);
+const layerClientState = ClientState.layer();
 
 // Background-work leases ride on the environment connections, like apps/mobile's.
 const layerConnection = layerClientState.pipe(
