@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { useClientSettings } from "~/hooks/useSettings";
 import { useStableCallback } from "~/hooks/useStableCallback";
 
 type Frame = { rows: readonly string[]; dy?: number };
@@ -57,6 +58,11 @@ function Sprite({ frame, flip }: { frame: Frame; flip: boolean }) {
 
 /** Ricey, the rice grain that hops along the top of every session's composer. */
 export function SessionMascot() {
+  const enabled = useClientSettings((settings) => settings.riceyEnabled);
+  return enabled ? <Ricey /> : null;
+}
+
+function Ricey() {
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const rootRef = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<"idle" | "blink" | "hop" | "pet">("idle");

@@ -405,6 +405,27 @@ export function AppearanceSettingsPanel() {
             />
           }
         />
+        <SettingsRow
+          {...searchableSetting("ricey")}
+          description={gt`Show Ricey, the rice grain that hops along the top of the composer.`}
+          resetAction={
+            settings.riceyEnabled !== DEFAULT_UNIFIED_SETTINGS.riceyEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset Ricey to default`}
+                onClick={() =>
+                  updateSettings({ riceyEnabled: DEFAULT_UNIFIED_SETTINGS.riceyEnabled })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.riceyEnabled}
+              onCheckedChange={(checked) => updateSettings({ riceyEnabled: Boolean(checked) })}
+              aria-label={gt`Show Ricey`}
+            />
+          }
+        />
         {isElectron ? (
           <SettingsRow
             {...searchableSetting("minimap-system-audio")}
