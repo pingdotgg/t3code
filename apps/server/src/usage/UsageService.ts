@@ -950,7 +950,6 @@ export const make = Effect.gen(function* () {
         if (document !== null) break;
         documentPath = path.join(config.stateDir, fileName);
         document = yield* readDocument(documentPath);
-        cacheDirty = document !== null;
       }
       if (document === null) {
         scanCacheLoaded = true;
@@ -973,8 +972,6 @@ export const make = Effect.gen(function* () {
         }
       }
       for (const [path, entry] of decoded) setFileCache(path, entry);
-      if (current && !cacheDirty) persistedFileCacheVersion = fileCacheVersion;
-      scanCacheLoaded = true;
       const sources = decodeCachedSources(document);
       if (Option.isSome(sources)) {
         for (const [key, source] of Object.entries(sources.value.sources))
@@ -985,6 +982,9 @@ export const make = Effect.gen(function* () {
             coveredSince.set(key, since);
         }
       }
+      cacheDirty ||= !current;
+      if (!cacheDirty) persistedFileCacheVersion = fileCacheVersion;
+      scanCacheLoaded = true;
     }),
   );
 

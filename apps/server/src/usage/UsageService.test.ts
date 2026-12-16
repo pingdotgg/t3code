@@ -2450,8 +2450,45 @@ describe("UsageService", () => {
             await NodeFSP.utimes(abandonedWrite, 0, 0);
           });
 
-          const upgraded = yield* UsageService.make;
-          const summary = yield* upgraded.readSummary(WINDOW);
+          let upgraded;
+          let summary;
+          if (version === 20) {
+            const fileSystem = yield* FileSystem.FileSystem;
+            const sidecarPath = `${legacyPath}.changes`;
+            const sidecarStarted = yield* Deferred.make<void>();
+            const releaseSidecar = yield* Deferred.make<void>();
+            const [service, read] = yield* Effect.gen(function* () {
+              const service = yield* UsageService.make.pipe(
+                Effect.provideService(FileSystem.FileSystem, {
+                  ...fileSystem,
+                  readFileString: (path, encoding) => {
+                    const read = fileSystem.readFileString(path, encoding);
+                    return path === sidecarPath
+                      ? Deferred.succeed(sidecarStarted, undefined).pipe(
+                          Effect.andThen(Deferred.await(releaseSidecar)),
+                          Effect.andThen(read),
+                        )
+                      : read;
+                  },
+                }),
+              );
+              const read = yield* Effect.forkChild(service.readSummary(WINDOW));
+              yield* Deferred.await(sidecarStarted);
+              return [service, read] as const;
+            }).pipe(Effect.scoped);
+            const filesAtShutdown = yield* fileSystem
+              .readDirectory(stateDir)
+              .pipe(Effect.ensuring(Deferred.succeed(releaseSidecar, undefined)));
+            upgraded = service;
+            summary = yield* Fiber.join(read);
+            assert.deepStrictEqual(
+              filesAtShutdown.filter((name) => name.startsWith("usage-scan-cache")).toSorted(),
+              [NodePath.basename(legacyPath), NodePath.basename(sidecarPath)],
+            );
+          } else {
+            upgraded = yield* UsageService.make;
+            summary = yield* upgraded.readSummary(WINDOW);
+          }
           assert.strictEqual(totalOutputTokens(summary), 30);
           assert.strictEqual(
             summary.buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0),
