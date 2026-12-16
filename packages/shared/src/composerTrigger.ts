@@ -163,6 +163,8 @@ export function detectComposerPathTrigger(token: string, tokenStart: number, cur
   };
 }
 
+const WHITESPACE_SCAN_CHUNK = 1024;
+
 export function detectComposerTrigger(
   text: string,
   cursorInput: number,
@@ -171,9 +173,14 @@ export function detectComposerTrigger(
   const cursor = clampCursor(text, cursorInput);
   const wsCheck = isWhitespaceChar ?? isWhitespace;
   let tokenIdx = cursor - 1;
-  if (!isWhitespaceChar && cursor > 1024 && !/\s/.test(text.slice(cursor - 32, cursor))) {
-    while (tokenIdx >= 1023 && !/\s/.test(text.slice(tokenIdx - 1023, tokenIdx + 1)))
-      tokenIdx -= 1024;
+  // Pasted blobs can be one huge word; skip whole whitespace-free chunks before the per-character scan.
+  if (!isWhitespaceChar) {
+    while (
+      tokenIdx >= WHITESPACE_SCAN_CHUNK - 1 &&
+      !/\s/.test(text.slice(tokenIdx - WHITESPACE_SCAN_CHUNK + 1, tokenIdx + 1))
+    ) {
+      tokenIdx -= WHITESPACE_SCAN_CHUNK;
+    }
   }
   while (tokenIdx >= 0 && !wsCheck(text[tokenIdx] ?? "")) {
     tokenIdx -= 1;
