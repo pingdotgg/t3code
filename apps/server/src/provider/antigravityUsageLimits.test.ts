@@ -190,6 +190,27 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect(
+      "ignores the standalone CLI's Gemini API key provider when reading Google limits",
+      () =>
+        Effect.gen(function* () {
+          if (yield* HostProcess.isWindows) return;
+          // agy 1.5.31 reads modelProvider from the user's settings.json and exits before usage.
+          const usage = yield* probeWith({
+            signedIn: false,
+            script: [
+              `case "$*" in *'"modelProvider":""'*) ;; *) echo 'modelProvider is set to "gemini" in settings.json, but the GEMINI_API_KEY environment variable is not set.' >&2; exit 1 ;; esac`,
+              `while [ "$1" != --log-file ]; do shift; done`,
+              writeLoginLog,
+              `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+            ].join("\n"),
+          });
+          const limits = yield* usage.probe;
+          expect(limits.unavailable).toBeUndefined();
+          expect(limits.windows).toHaveLength(3);
+        }).pipe(Effect.scoped),
+    );
+
     it.effect("uses the active unified sign-in even when the old account is still on disk", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
