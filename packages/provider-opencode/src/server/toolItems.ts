@@ -366,14 +366,16 @@ export function openCodeToolTurnItem(
         tool.name === "apply_patch" || tool.name === "patch"
           ? patchChanges(tool.completedMetadata)
           : [];
-      // Clients read the diff of a lone add or delete change as raw file contents.
-      const lone = files.length === 1 && ["add", "delete"].includes(files[0]?.operation ?? "");
+      // Clients read the diff of a lone add or delete change as raw file contents, and take
+      // a single OpenCode 2 file's operation from `operation`, not from its status in `changes`.
+      const lone =
+        files.length === 1 &&
+        (filePatches.operation !== undefined ||
+          ["add", "delete"].includes(files[0]?.operation ?? ""));
       const changes = lone ? [] : files;
-      const operation = lone
-        ? files[0]?.operation === "add"
-          ? "create"
-          : "delete"
-        : filePatches.operation;
+      const operation =
+        filePatches.operation ??
+        (lone ? (files[0]?.operation === "add" ? "create" : "delete") : undefined);
       return {
         ...base,
         type: "file_change",
