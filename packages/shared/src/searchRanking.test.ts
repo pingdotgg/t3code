@@ -33,6 +33,30 @@ describe("scoreQueryMatch", () => {
   });
 });
 
+describe("scoreQueryMatch fuzzy cutoff", () => {
+  it("keeps tight fuzzy matches and rejects wide ones", () => {
+    const tight = scoreQueryMatch({
+      value: "copilot",
+      query: "coplt",
+      exactBase: 0,
+      fuzzyBase: 100,
+      fuzzyMaxScore: 12,
+      ignorePosition: true,
+    });
+    const wide = scoreQueryMatch({
+      value: "github-fix-ci",
+      query: "gfc",
+      exactBase: 0,
+      fuzzyBase: 100,
+      fuzzyMaxScore: 8,
+      ignorePosition: true,
+    });
+
+    expect(tight).toBe(108);
+    expect(wide).toBeNull();
+  });
+});
+
 describe("scoreSubsequenceMatch", () => {
   it("scores tighter subsequences ahead of looser ones", () => {
     const compact = scoreSubsequenceMatch("ghfixci", "gfc");
