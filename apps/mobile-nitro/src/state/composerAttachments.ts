@@ -24,7 +24,7 @@ import {
   type ChatFileAttachment,
   type ChatImageAttachment,
   type EnvironmentId,
-  type PastedTextAttachmentSource,
+  PastedTextAttachmentSource,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
@@ -59,6 +59,20 @@ export type DraftAttachment = PickedAttachment & {
   readonly kind: "image" | "video" | "file";
   readonly source?: PastedTextAttachmentSource;
 };
+
+/** A draft attachment as saved to disk: its cached copy is referenced by path. */
+export const SavedDraftAttachment = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literals(["image", "video", "file"]),
+  path: Schema.String,
+  name: Schema.String,
+  mimeType: Schema.String,
+  sizeBytes: Schema.Number,
+  width: Schema.Number,
+  height: Schema.Number,
+  thumbnailPath: Schema.String,
+  source: Schema.optional(PastedTextAttachmentSource),
+});
 
 type Draft = {
   readonly environmentId: EnvironmentId;

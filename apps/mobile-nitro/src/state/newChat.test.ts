@@ -3,6 +3,50 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
+// A draft saved by an earlier launch, read once when the first draft opens.
+const { attachmentsByKey, modelSelection, photo, savedFile, settingsByKey } = vi.hoisted(() => {
+  const photo = {
+    id: "photo",
+    kind: "image",
+    path: "/cache/photo.jpg",
+    name: "photo.jpg",
+    mimeType: "image/jpeg",
+    sizeBytes: 10,
+    width: 1,
+    height: 1,
+    thumbnailPath: "",
+  };
+  const modelSelection = { instanceId: "claude", model: "haiku" };
+  const savedFile = {
+    written: undefined as string | undefined,
+    contents: JSON.stringify({
+      version: 1,
+      drafts: [
+        {
+          threadId: "saved",
+          environmentId: "env",
+          projectId: "project",
+          workspaceMode: null,
+          baseBranch: null,
+          startFromOrigin: null,
+          repositories: null,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          attachments: [photo],
+          modelSelection,
+          runtimeMode: "approval-required",
+        },
+      ],
+    }),
+  };
+
+  return {
+    attachmentsByKey: new Map<string, ReadonlyArray<unknown>>(),
+    modelSelection,
+    photo,
+    savedFile,
+    settingsByKey: new Map<string, unknown>(),
+  };
+});
 const { enqueueNewChat } = vi.hoisted(() => ({
   enqueueNewChat: vi.fn<typeof import("./threadOutbox.ts").enqueueNewChat>(async () => ({
     queued: true,
@@ -13,11 +57,22 @@ let uuids = 0;
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => `uuid-${++uuids}`,
   t3Platform: () => ({
-    readCacheFile: async () => undefined,
-    writeCacheFile: async () => {},
+    readCacheFile: async () => savedFile.contents,
+    writeCacheFile: async (_name: string, contents: string) => {
+      savedFile.written = contents;
+    },
   }),
 }));
 vi.mock("../platform/deviceSignals.ts", () => ({ onAppStateChange: () => () => {} }));
+vi.mock("./composerAttachments.ts", async () => {
+  const Schema = await import("effect/Schema");
+  return {
+    SavedDraftAttachment: Schema.Unknown,
+    readDraftAttachments: (key: string) => attachmentsByKey.get(key) ?? [],
+    restoreDraftAttachments: (key: string, _environmentId: string, attachments: unknown[]) =>
+      attachmentsByKey.set(key, attachments),
+  };
+});
 vi.mock("../features/modelPicker/modelOptions.ts", () => ({}));
 vi.mock("../features/notifications/pushRegistration.ts", () => ({
   armLiveActivityForLocalWork: () => {},
@@ -30,8 +85,18 @@ vi.mock("./preferences.ts", () => ({
 vi.mock("./server.ts", () => ({ serverEnvironment: { configValueAtom: () => Atom.make(null) } }));
 vi.mock("./threadOutbox.ts", () => ({ enqueueNewChat }));
 vi.mock("./threads.ts", () => ({
-  composerSettingsAtom: () =>
-    Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
+  composerSettingsAtom: (ref: { environmentId: string; threadId: string }) => {
+    const key = `${ref.environmentId}:${ref.threadId}`;
+    if (!settingsByKey.has(key)) {
+      settingsByKey.set(
+        key,
+        ref.threadId === "saved"
+          ? Atom.make({}).pipe(Atom.keepAlive)
+          : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
+      );
+    }
+    return settingsByKey.get(key);
+  },
   environmentProjects: {
     projectAtom: () =>
       Atom.make({ id: "project", title: "Project", workspaceRoot: "/repo", scripts: [] }),
@@ -41,6 +106,7 @@ vi.mock("./threads.ts", () => ({
 import {
   beginNewChat,
   beginNewChatFromPullRequest,
+  loadSavedNewChatDrafts,
   newChatDraftAtom,
   reopenNewChatDraft,
   resetNewChat,
@@ -48,6 +114,7 @@ import {
   updateNewChat,
 } from "./newChat.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { composerSettingsAtom } from "./threads.ts";
 import { addPullRequestContext } from "./reviewComments.ts";
 
 const pullRequestReference = "https://github.com/acme/repo/pull/123";
@@ -129,4 +196,32 @@ it("keeps an unsent draft reachable after another new chat opens, until it is se
 
   resetNewChat(unsent);
   expect(reopenNewChatDraft(unsent.threadId)).toBe(false);
+});
+
+it("restores a saved draft's attachments, model and runtime mode on launch", async () => {
+  await loadSavedNewChatDrafts();
+
+  expect(reopenNewChatDraft(ThreadId.make("saved"))).toBe(true);
+  expect(attachmentsByKey.get("env:saved")).toEqual([photo]);
+  const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("saved") };
+  expect(appAtomRegistry.get(composerSettingsAtom(ref))).toEqual({
+    modelSelection,
+    runtimeMode: "approval-required",
+  });
+});
+
+it("saves a closed draft's attachments, model and runtime mode with it", async () => {
+  await loadSavedNewChatDrafts();
+  beginNewChat();
+  // Each write waits on the already-read files, so a few microtasks drain it.
+  for (let tick = 0; tick < 10; tick++) await Promise.resolve();
+
+  const saved = JSON.parse(savedFile.written ?? "{}").drafts.find(
+    (draft: { threadId: string }) => draft.threadId === "saved",
+  );
+  expect(saved).toMatchObject({
+    attachments: [photo],
+    modelSelection,
+    runtimeMode: "approval-required",
+  });
 });

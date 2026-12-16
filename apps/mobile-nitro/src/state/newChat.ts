@@ -7,10 +7,10 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   MessageId,
-  type ModelSelection,
+  ModelSelection,
   type OrchestrationMessageContext,
   ProjectId,
-  type RuntimeMode,
+  RuntimeMode,
   type ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
@@ -23,8 +23,14 @@ import { msg } from "gt-i18n";
 import { buildModelOptions, findModelOption } from "../features/modelPicker/modelOptions.ts";
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
 import { m as mNow } from "../i18n/messages.ts";
+import { onAppStateChange } from "../platform/deviceSignals.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
-import type { DraftAttachment } from "./composerAttachments.ts";
+import {
+  type DraftAttachment,
+  readDraftAttachments,
+  restoreDraftAttachments,
+  SavedDraftAttachment,
+} from "./composerAttachments.ts";
 import { readComposerDraft, waitForComposerDraftsLoaded } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { readPreferences, savePreferences } from "./preferences.ts";
@@ -92,6 +98,10 @@ const SavedDraftsDocument = Schema.Struct({
       repositories: Schema.NullOr(Schema.Array(Schema.String)),
       pullRequestReference: Schema.optionalKey(Schema.String),
       createdAt: Schema.String,
+      // The composer's attachments and settings, which live in memory by composer key.
+      attachments: Schema.optionalKey(Schema.Array(SavedDraftAttachment)),
+      modelSelection: Schema.optionalKey(ModelSelection),
+      runtimeMode: Schema.optionalKey(RuntimeMode),
     }),
   ),
 });
@@ -119,10 +129,30 @@ export function loadSavedNewChatDrafts(): Promise<void> {
     .then((raw) => {
       const document = raw === undefined ? undefined : decodeSavedDrafts(raw);
       const saved = document?._tag === "Some" ? document.value.drafts : [];
-      // Drafts opened before the file was read win over what it holds.
-      appAtomRegistry.set(savedNewChatDraftsAtom, {
-        ...Object.fromEntries(saved.map((draft) => [draft.threadId, draft])),
-        ...appAtomRegistry.get(savedNewChatDraftsAtom),
+      const current = appAtomRegistry.get(savedNewChatDraftsAtom);
+      const restored: Record<string, NewChatDraft> = {};
+      for (const { attachments, modelSelection, runtimeMode, ...draft } of saved) {
+        // Drafts opened before the file was read win over what it holds.
+        if (draft.threadId in current) continue;
+        restored[draft.threadId] = draft;
+        if (draft.environmentId === null) continue;
+        const ref = { environmentId: draft.environmentId, threadId: draft.threadId };
+        const key = `${draft.environmentId}:${draft.threadId}`;
+        if (attachments !== undefined && readDraftAttachments(key).length === 0) {
+          restoreDraftAttachments(key, draft.environmentId, attachments);
+        }
+        const settings = composerSettingsAtom(ref);
+        if (Object.keys(appAtomRegistry.get(settings)).length === 0) {
+          appAtomRegistry.set(settings, {
+            ...(modelSelection === undefined ? {} : { modelSelection }),
+            ...(runtimeMode === undefined ? {} : { runtimeMode }),
+          });
+        }
+      }
+      appAtomRegistry.set(savedNewChatDraftsAtom, { ...restored, ...current });
+      // Attachment and model picks change without a draft write; save them before the app can be killed.
+      onAppStateChange((appState) => {
+        if (appState === "background") setSavedDrafts(appAtomRegistry.get(savedNewChatDraftsAtom));
       });
     });
   return loadingSavedDrafts;
@@ -136,13 +166,29 @@ function setSavedDrafts(drafts: Readonly<Record<string, NewChatDraft>>) {
   savedDraftWrites = savedDraftWrites
     .then(() => Promise.all([loadSavedNewChatDrafts(), waitForComposerDraftsLoaded()]))
     .then(() => {
-      // Attachments do not outlive the app, so a draft without text is not worth reopening.
       const open = appAtomRegistry.get(newChatDraftAtom)?.threadId;
-      const kept = Object.values(appAtomRegistry.get(savedNewChatDraftsAtom)).filter((draft) => {
-        const key = newChatComposerKey(draft);
-        return (
-          draft.threadId === open || (key !== null && readComposerDraft(key).text.trim() !== "")
+      const kept = Object.values(appAtomRegistry.get(savedNewChatDraftsAtom)).flatMap((draft) => {
+        if (draft.environmentId === null) return draft.threadId === open ? [draft] : [];
+        const key = `${draft.environmentId}:${draft.threadId}`;
+        const attachments = readDraftAttachments(key);
+        if (
+          draft.threadId !== open &&
+          readComposerDraft(key).text.trim() === "" &&
+          attachments.length === 0
+        ) {
+          return [];
+        }
+        const { modelSelection, runtimeMode } = appAtomRegistry.get(
+          composerSettingsAtom({ environmentId: draft.environmentId, threadId: draft.threadId }),
         );
+        return [
+          {
+            ...draft,
+            ...(attachments.length > 0 ? { attachments } : {}),
+            ...(modelSelection === undefined ? {} : { modelSelection }),
+            ...(runtimeMode === undefined ? {} : { runtimeMode }),
+          },
+        ];
       });
       return t3Platform().writeCacheFile(
         SAVED_DRAFTS_FILE,
