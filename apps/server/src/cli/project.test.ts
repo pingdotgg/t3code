@@ -24,11 +24,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
-import { Command } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { cli } from "../binCli.ts";
+import { runCliWith } from "../binCli.ts";
 import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
@@ -48,9 +47,14 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 
-const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);
+const layerCliRuntime = Layer.mergeAll(
+  NodeServices.layer,
+  NodeCrypto.layer,
+  NetService.layer,
+  FetchHttpClient.layer,
+);
 const runCli = (args: ReadonlyArray<string>) =>
-  Command.runWith(cli, { version: "0.0.0" })(args).pipe(Effect.provide(layerCliRuntime));
+  runCliWith(args, { version: "0.0.0" }).pipe(Effect.provide(layerCliRuntime));
 
 const makeConfig = (baseDir: string) =>
   Effect.gen(function* () {
@@ -468,6 +472,27 @@ const readNativeThreadState = Effect.fn("ProjectCliTest.readNativeThreadState")(
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   "project deletion with native V2 threads",
   (it) => {
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "does not remove a project from a sibling whose name ends in a space",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
+          const sibling = `${workspaceRoot} `;
+          yield* fs.makeDirectory(sibling);
+          const threadId = ThreadId.make("sibling-thread");
+          yield* seedNativeThreads(baseDir, [
+            { id: threadId, projectId: project.id, archived: false },
+          ]);
+
+          const result = yield* Effect.result(
+            runCli(["project", "remove", sibling, "--force", "--base-dir", baseDir]),
+          );
+          assert.isNull((yield* readNativeThreadState(baseDir, threadId)).thread.deletedAt);
+          assert.equal(result._tag, "Failure");
+        }),
+    );
+
     it.effect.each([
       { label: "an active thread", archived: false, missing: false },
       {

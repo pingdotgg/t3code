@@ -242,6 +242,8 @@ export async function startNewChat(input: {
       attachments: input.attachments.map((attachment) => ({
         type: attachment.kind === "image" ? "image" : "file",
         name: attachment.name,
+        mimeType: attachment.mimeType,
+        sizeBytes: attachment.sizeBytes,
       })),
     },
     mNow,
@@ -272,6 +274,10 @@ export async function startNewChat(input: {
       : {}),
     createdAt: new Date().toISOString(),
   });
+  if (outcome === null) {
+    chips.restore();
+    return { failure: mNow(msg("The task could not be saved to the outbox.")) };
+  }
   armLiveActivityForLocalWork({
     environmentId,
     threadTitle: title,

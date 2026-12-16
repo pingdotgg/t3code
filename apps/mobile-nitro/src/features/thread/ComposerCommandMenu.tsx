@@ -14,6 +14,7 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import {
   dedupeProviderSkillsByName,
+  dedupeSlashMenuItems,
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   isProviderSkillUserInvocable,
@@ -82,6 +83,7 @@ import { pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import {
   environmentProjects,
@@ -169,8 +171,9 @@ type CommandItem =
 
 /** Replaces the trigger's range of the draft with `replacement`. */
 export type ComposerMenuEdit = (trigger: ComposerTrigger, replacement: string) => void;
+/** `:skill-name`: reads the local skill file and puts its instructions in place of the trigger. */
+export type ComposerSkillExpand = (trigger: ComposerTrigger, skillPath: string) => void;
 
-const IDLE_REFRESH = Atom.make<unknown>(null);
 const NO_PROJECT = Atom.make(null);
 const NO_WORKTREE = Atom.make<string | null>(null);
 const NO_ENTRIES = Atom.make(AsyncResult.initial<ProjectSearchEntriesResult, never>(false));
@@ -257,6 +260,7 @@ const PULL_REQUEST_STATE_LABELS = {
 /** `/`: apps/mobile's T3 and provider commands, then skills. */
 function slashItems(input: {
   readonly trigger: ComposerTrigger;
+  readonly atPromptStart: boolean;
   readonly provider: ServerProvider | null;
   readonly cwd: string | null;
   readonly hasThread: boolean;
@@ -289,17 +293,18 @@ function slashItems(input: {
     }
   };
   // Providers expand commands only at the start of a message, and T3's own run only there too.
-  if (input.trigger.rangeStart === 0 && input.local.sideChatUnavailableReason === null) {
+  if (input.atPromptStart && input.local.sideChatUnavailableReason === null) {
     local("side", resolve(msg("Ask a side question in a new side chat")));
     local("btw", resolve(msg("Same as /side")));
   }
-  if (input.trigger.rangeStart === 0 && input.local.offersFreshSession) {
+  if (input.atPromptStart && input.local.offersFreshSession) {
     local("clear", resolve(msg("Start a fresh session")));
   }
-  if (input.trigger.rangeStart === 0 && input.provider) {
+  if (input.atPromptStart && input.provider) {
     const commands = getProviderSlashCommandsForSlashMenu(
       resolveProviderSlashCommandsForCwd(input.provider, input.cwd),
       visibleSkills,
+      input.provider.driver,
     );
     for (const command of commands) {
       if (!command.name.toLowerCase().includes(query)) continue;
@@ -329,16 +334,21 @@ function slashItems(input: {
     })
     .sort((left, right) => left.score - right.score)
     .map(({ skill }) => skillItem(skill, `skill:${skill.name}`));
-  return [...items, ...ranked];
+  return dedupeSlashMenuItems([...items, ...ranked]);
 }
 
 /** `$`: apps/mobile's skill ranking, 20 at most. */
-function skillItems(trigger: ComposerTrigger, provider: ServerProvider | null, cwd: string | null) {
+function skillItems(
+  trigger: ComposerTrigger,
+  provider: ServerProvider | null,
+  cwd: string | null,
+  expandsSkillText: boolean,
+) {
   const skills = dedupeProviderSkillsByName(
     (provider ? resolveProviderSkillsForCwd(provider, cwd) : []).filter(
       isProviderSkillUserInvocable,
     ),
-  );
+  ).filter((skill) => !expandsSkillText || !skill.path.startsWith("acp://"));
   const query = providerSkillSearchText(
     normalizeSearchQuery(trigger.query, { trimLeadingPattern: /^\p{Sc}+/u }),
   );
@@ -422,6 +432,7 @@ function modelItems(
     query,
     (option) => ({
       name: option.label,
+      slug: option.selection.model,
       driverKind: option.driver,
       providerDisplayName: option.providerLabel,
     }),
@@ -689,6 +700,7 @@ function MenuPopover(props: {
   readonly threadRef: ScopedThreadRef;
   readonly draftKey: string;
   readonly trigger: ComposerTrigger;
+  readonly atPromptStart: boolean;
   readonly provider: ServerProvider | null;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly options: ReadonlyArray<ModelOption>;
@@ -698,7 +710,9 @@ function MenuPopover(props: {
   readonly mentionsEnvironments: boolean;
   readonly projectId: ProjectId | null;
   readonly repository: string | null;
+  readonly expandsSkillText: boolean;
   readonly onEdit: ComposerMenuEdit;
+  readonly onExpandSkill: ComposerSkillExpand;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -760,6 +774,7 @@ function MenuPopover(props: {
     trigger.kind === "slash-command"
       ? slashItems({
           trigger,
+          atPromptStart: props.atPromptStart,
           provider: props.provider,
           cwd: props.cwd,
           hasThread: props.hasThread,
@@ -767,7 +782,7 @@ function MenuPopover(props: {
           resolve: m,
         })
       : trigger.kind === "skill"
-        ? skillItems(trigger, props.provider, props.cwd)
+        ? skillItems(trigger, props.provider, props.cwd, props.expandsSkillText)
         : trigger.kind === "pull-request"
           ? pullRequestSearch.entries.map((entry): CommandItem => ({
               id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
@@ -871,6 +886,12 @@ function MenuPopover(props: {
       case "pull-request":
         attach(pullRequestComposerContext(item.pullRequest, randomUUID()));
         return;
+      case "skill":
+        if (props.expandsSkillText) {
+          props.onExpandSkill(trigger, item.skill.path);
+          return;
+        }
+        break;
       default:
         break;
     }
@@ -942,9 +963,14 @@ function MenuPopover(props: {
 
 const NO_SHELL = Atom.make(null);
 
+const WORKSPACE_REFRESH_DEFER_MS = 500;
+
 /** The project a composer's thread belongs to and the checkout its files and skills come from. */
-export function useComposerWorkspace(threadRef: ScopedThreadRef, hasThread: boolean) {
-  const picks = useThreadPicks(threadRef);
+export function useComposerWorkspace(
+  threadRef: ScopedThreadRef,
+  hasThread: boolean,
+  picks: ReturnType<typeof useThreadPicks>,
+) {
   const environmentId = threadRef.environmentId;
   const project = useAtomValue(
     picks.projectId
@@ -970,29 +996,54 @@ export const ComposerCommandMenu = memo(
     readonly draftKey: string;
     /** Null hides the popover. */
     readonly trigger: ComposerTrigger | null;
+    /** Whether only whitespace comes before the trigger in the draft. */
+    readonly atPromptStart: boolean;
+    /** Whether the trigger is `:skill-name`, which inserts a skill's text instead of invoking it. */
+    readonly expandsSkillText: boolean;
     /** Whether the composer is an existing thread's rather than a new-thread draft's. */
     readonly hasThread: boolean;
+    readonly picks: ReturnType<typeof useThreadPicks>;
+    readonly local: LocalCommands;
+    readonly project: ReturnType<typeof useComposerWorkspace>["project"];
+    readonly cwd: string | null;
     /** Must keep its identity across renders. */
     readonly onEdit: ComposerMenuEdit;
+    /** Must keep its identity across renders. */
+    readonly onExpandSkill: ComposerSkillExpand;
   }) {
-    const picks = useThreadPicks(props.threadRef);
-    const local = useComposerLocalCommands(props.threadRef, props.hasThread);
+    const { picks, local, project, cwd } = props;
     const environmentId = props.threadRef.environmentId;
-    const { project, cwd } = useComposerWorkspace(props.threadRef, props.hasThread);
     const providers = picks.config?.providers ?? [];
     const provider =
       providers.find((candidate) => candidate.instanceId === picks.selection?.instanceId) ?? null;
-    useAtomValue(
-      cwd && provider
-        ? providerWorkspaceSnapshotRefresh({ environmentId, instanceId: provider.instanceId, cwd })
-        : IDLE_REFRESH,
-    );
+    const instanceId = provider?.instanceId ?? null;
+    const open = props.trigger !== null;
+    // Defer pre-scanning checkout skills past the thread-open transition unless the menu is open.
+    useEffect(() => {
+      if (!cwd || !instanceId) return;
+      let unmount: (() => void) | null = null;
+      const start = () => {
+        unmount = appAtomRegistry.mount(
+          providerWorkspaceSnapshotRefresh({ environmentId, instanceId, cwd }),
+        );
+      };
+      if (open) {
+        start();
+        return () => unmount?.();
+      }
+      const timer = setTimeout(start, WORKSPACE_REFRESH_DEFER_MS);
+      return () => {
+        clearTimeout(timer);
+        unmount?.();
+      };
+    }, [environmentId, instanceId, cwd, open]);
     if (props.trigger === null) return null;
     return (
       <MenuPopover
         threadRef={props.threadRef}
         draftKey={props.draftKey}
         trigger={props.trigger}
+        atPromptStart={props.atPromptStart}
         provider={provider}
         providers={providers}
         options={picks.options}
@@ -1002,15 +1053,35 @@ export const ComposerCommandMenu = memo(
         mentionsEnvironments={offersLinkedEnvironments(picks.config)}
         projectId={picks.config && project ? project.id : null}
         repository={project?.repositoryIdentity?.displayName ?? null}
+        expandsSkillText={props.expandsSkillText}
         onEdit={props.onEdit}
+        onExpandSkill={props.onExpandSkill}
       />
     );
   },
-  (previous, next) =>
-    previous.trigger === next.trigger &&
-    previous.hasThread === next.hasThread &&
-    previous.onEdit === next.onEdit &&
-    previous.draftKey === next.draftKey &&
-    previous.threadRef.environmentId === next.threadRef.environmentId &&
-    previous.threadRef.threadId === next.threadRef.threadId,
+  (previous, next) => {
+    if (previous.trigger === null && next.trigger === null) {
+      return (
+        previous.cwd === next.cwd &&
+        previous.picks.selection?.instanceId === next.picks.selection?.instanceId &&
+        previous.threadRef.environmentId === next.threadRef.environmentId &&
+        previous.threadRef.threadId === next.threadRef.threadId
+      );
+    }
+    return (
+      previous.trigger === next.trigger &&
+      previous.atPromptStart === next.atPromptStart &&
+      previous.expandsSkillText === next.expandsSkillText &&
+      previous.hasThread === next.hasThread &&
+      previous.onEdit === next.onEdit &&
+      previous.onExpandSkill === next.onExpandSkill &&
+      previous.draftKey === next.draftKey &&
+      previous.picks === next.picks &&
+      previous.local === next.local &&
+      previous.project === next.project &&
+      previous.cwd === next.cwd &&
+      previous.threadRef.environmentId === next.threadRef.environmentId &&
+      previous.threadRef.threadId === next.threadRef.threadId
+    );
+  },
 );

@@ -26,19 +26,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+import {
+  parseSessionModeState,
+  type AcpSessionMode,
+  type AcpSessionModeState,
+  type AcpSessionSetupResponse,
+} from "./sessionConfig.ts";
+export { parseSessionModeState, type AcpSessionMode, type AcpSessionModeState };
+
 // Modes were removed from ACP v2, so the v1 wire schema is the source of truth.
 const isSessionModeState = Schema.is(EffectAcpSchemaV1.SessionModeState);
-
-export interface AcpSessionMode {
-  readonly id: string;
-  readonly name: string;
-  readonly description?: string;
-}
-
-export interface AcpSessionModeState {
-  readonly currentModeId: string;
-  readonly availableModes: ReadonlyArray<AcpSessionMode>;
-}
 
 export interface AcpToolCallState {
   readonly toolCallId: string;
@@ -79,16 +76,6 @@ const MAX_ACP_TERMINAL_OUTPUT_BYTES = 4 * MAX_AGENT_TERMINAL_OUTPUT_CHARS;
 const ACP_TERMINAL_OUTPUT_TRIM_BYTES = 256 * 1024;
 const MAX_ACP_TERMINAL_FRAME_BYTES = 16 * 1024 * 1024;
 
-function isBase64DataCode(code: number): boolean {
-  return (
-    (code >= 65 && code <= 90) ||
-    (code >= 97 && code <= 122) ||
-    (code >= 48 && code <= 57) ||
-    code === 43 ||
-    code === 47
-  );
-}
-
 function decodeBase64TerminalFrame(encoded: string): Uint8Array | undefined {
   if (encoded.length > Math.ceil(MAX_ACP_TERMINAL_FRAME_BYTES / 3) * 4) {
     return undefined;
@@ -103,9 +90,7 @@ function decodeBase64TerminalFrame(encoded: string): Uint8Array | undefined {
   ) {
     return undefined;
   }
-  for (let index = 0; index < dataLength; index += 1) {
-    if (!isBase64DataCode(encoded.charCodeAt(index))) return undefined;
-  }
+  if (/[^A-Za-z0-9+/]/.test(encoded.slice(0, dataLength))) return undefined;
   const decoded = Buffer.from(encoded, "base64");
   return decoded.byteLength <= MAX_ACP_TERMINAL_FRAME_BYTES ? decoded : undefined;
 }
@@ -153,6 +138,11 @@ function appendTerminalOutput(
   const combinedBytes = outputBytes + Buffer.byteLength(text, "utf8");
   const excess = combinedBytes - MAX_ACP_TERMINAL_OUTPUT_BYTES;
   if (excess <= 0) return { output: combined, outputBytes: combinedBytes };
+  // Bytes equal code units only for ASCII, where every unit is one byte.
+  if (combinedBytes === combined.length) {
+    const start = excess + ACP_TERMINAL_OUTPUT_TRIM_BYTES;
+    return { output: combined.slice(start), outputBytes: combinedBytes - start };
+  }
   let start = 0;
   let dropped = 0;
   while (dropped < excess + ACP_TERMINAL_OUTPUT_TRIM_BYTES) {
@@ -404,12 +394,6 @@ function sanitizeAcpToolCallContent(
   });
 }
 
-type AcpSessionSetupResponse =
-  | EffectAcpSchema.ForkSessionResponse
-  | EffectAcpSchema.LoadSessionResponse
-  | EffectAcpSchema.NewSessionResponse
-  | EffectAcpSchema.ResumeSessionResponse;
-
 type AcpToolCallUpdate = Extract<
   EffectAcpSchema.SessionNotification["update"],
   { readonly sessionUpdate: "tool_call" | "tool_call_update" }
@@ -457,54 +441,6 @@ export function collectSessionConfigOptionValues(
   return configOption.options.flatMap((entry) =>
     "value" in entry ? [entry.value] : entry.options.map((option) => option.value),
   );
-}
-
-export function parseSessionModeState(
-  sessionResponse: AcpSessionSetupResponse,
-): AcpSessionModeState | undefined {
-  const modeConfig = sessionResponse.configOptions?.find(
-    (option) => option.category === "mode" && option.type === "select",
-  );
-  const modes =
-    sessionResponse.modes ??
-    (modeConfig?.type === "select"
-      ? {
-          currentModeId: modeConfig.currentValue,
-          availableModes: modeConfig.options
-            .flatMap((option) => ("options" in option ? option.options : [option]))
-            .map((option) => ({
-              id: option.value,
-              name: option.name,
-              description: option.description,
-            })),
-        }
-      : undefined);
-  if (!modes) return undefined;
-  const currentModeId = modes.currentModeId.trim();
-  if (!currentModeId) {
-    return undefined;
-  }
-  const availableModes: Array<AcpSessionMode> = [];
-  for (const mode of modes.availableModes) {
-    const id = mode.id.trim();
-    const name = mode.name.trim();
-    if (!id || !name) {
-      continue;
-    }
-    const description = mode.description?.trim() || undefined;
-    availableModes.push(
-      description !== undefined
-        ? ({ id, name, description } satisfies AcpSessionMode)
-        : ({ id, name } satisfies AcpSessionMode),
-    );
-  }
-  if (availableModes.length === 0) {
-    return undefined;
-  }
-  return {
-    currentModeId,
-    availableModes,
-  };
 }
 
 function normalizePlanStepStatus(
@@ -1170,7 +1106,9 @@ function unwrapT3ToolCallProxy(
       ? rawInput
       : isRecord(rawInput?.arguments)
         ? rawInput.arguments
-        : undefined;
+        : isRecord(rawInput?.tool_input)
+          ? rawInput.tool_input
+          : undefined;
   const delegated = typeof innerRaw?.name === "string" ? innerRaw.name.trim() : "";
   if (
     delegated.length === 0 ||

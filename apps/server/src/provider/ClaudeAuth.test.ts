@@ -95,6 +95,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
         type: "browser",
         url: PRINTED_URL,
         acceptsCallback: true,
+        callbackKind: "code",
       });
       yield* controller.complete(owner, { flowId: prompt.flowId!, callbackUrl: " good-code " });
       assert.strictEqual((yield* finished).phase, "succeeded");
