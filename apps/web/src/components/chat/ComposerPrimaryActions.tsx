@@ -127,6 +127,8 @@ function useStopPhase(input: {
 }) {
   const { runId, canInterrupt, canOperateThread, onInterrupt, stopRef } = input;
   const [stopPhase, setStopPhase] = useState<StopPhase>(null);
+  // Only a clicked Stop needs the landed guard; a shortcut leaves no pointer over the swapped-in action.
+  const [stopClicked, setStopClicked] = useState(false);
   const [stopRunId, setStopRunId] = useState(runId);
   if (runId !== null && stopRunId !== runId) {
     setStopRunId(runId);
@@ -134,7 +136,7 @@ function useStopPhase(input: {
   } else if (canOperateThread) {
     // Losing permission also clears canInterrupt; it does not acknowledge the stop.
     if ((stopPhase === "pending" || stopPhase === "timedOut") && !canInterrupt)
-      setStopPhase("landed");
+      setStopPhase(stopClicked ? "landed" : null);
     else if (stopPhase === "landed" && canInterrupt) setStopPhase(null);
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- timers that re-enable an unsettled Stop and end the landed click guard
@@ -148,12 +150,13 @@ function useStopPhase(input: {
       return () => clearTimeout(timeout);
     }
   }, [stopPhase]);
-  const requestStop = () => {
+  const requestStop = (clicked: boolean) => {
     if (!canOperateThread || stopPhase === "pending") return;
     setStopPhase("pending");
+    setStopClicked(clicked);
     onInterrupt();
   };
-  useImperativeHandle(stopRef, () => ({ requestStop }));
+  useImperativeHandle(stopRef, () => ({ requestStop: () => requestStop(false) }));
   return [stopPhase, requestStop] as const;
 }
 
@@ -259,7 +262,7 @@ export function CollapsedComposerStopAction({
         insidePendingAction={false}
         stopShortcutLabel={stopShortcutLabel}
         preserveComposerFocusOnPointerDown
-        onStop={requestStop}
+        onStop={() => requestStop(true)}
       />
     </span>
   );
@@ -334,7 +337,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       insidePendingAction={insidePendingAction}
       stopShortcutLabel={stopShortcutLabel}
       preserveComposerFocusOnPointerDown={preserveComposerFocusOnPointerDown}
-      onStop={requestStop}
+      onStop={() => requestStop(true)}
     />
   );
 
