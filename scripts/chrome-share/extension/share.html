@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Share tab details</title>
+  <style>
+    body {
+      width: 320px;
+      margin: 18px;
+      font: 14px/1.5 system-ui;
+      color-scheme: light dark;
+      background: Canvas;
+      color: CanvasText;
+    }
+    strong,
+    p {
+      display: block;
+      overflow-wrap: anywhere;
+    }
+    input,
+    button {
+      box-sizing: border-box;
+      width: 100%;
+      padding: 9px;
+      font: inherit;
+      margin-top: 6px;
+    }
+    button {
+      background: #2158ce;
+      color: white;
+      border: 0;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+  </style>
+  <h2>Share with T3</h2>
+  <strong id="origin"></strong>
+  <p id="title"></p>
+  <form hidden>
+    <p>Send only the title and site shown above. Use a code from your own T3 conversation.</p>
+    <label
+      >One-time code<input
+        required
+        autocomplete="off"
+        spellcheck="false"
+        maxlength="12"
+        pattern="[a-fA-F0-9]{12}"
+    /></label>
+    <button>Share once</button>
+  </form>
+  <p role="status"></p>
+  <script src="share.js"></script>
+</html>
