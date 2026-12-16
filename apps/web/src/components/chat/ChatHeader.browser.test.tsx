@@ -21,10 +21,22 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
   useThreadActionMenu: () => ({ openMenu, closeMenu: () => {}, readMenu: () => null }),
 }));
 
+import type { ComponentProps } from "react";
 import { render } from "../../../test/render";
 import { ChatHeader } from "./ChatHeader";
 
-function header(title: string) {
+const delegatingThreadRef = {
+  environmentId: EnvironmentId.make("delegating-environment"),
+  threadId: ThreadId.make("delegating-thread"),
+};
+
+function header(
+  title: string,
+  parent: Pick<ComponentProps<typeof ChatHeader>, "parentThreadLink" | "onOpenThread"> = {
+    parentThreadLink: null,
+    onOpenThread: () => {},
+  },
+) {
   return (
     <>
       <ChatHeader
@@ -33,8 +45,7 @@ function header(title: string) {
         activeThreadTitle={title}
         isServerThread
         activeProject={null}
-        parentThreadLink={null}
-        onOpenThread={() => {}}
+        {...parent}
         rightPanelOpen={false}
         onNewThreadInProject={() => {}}
       />
@@ -85,3 +96,46 @@ it.each(["blur", "Enter"] as const)(
     expect(persisted.title).toBe("My edited title");
   },
 );
+
+it("opens a delegated thread's parent on the environment that delegated it", async () => {
+  const onOpenThread = vi.fn();
+  await using screen = await render(
+    header("Wave 2 Coordinator", {
+      parentThreadLink: {
+        threadRef: delegatingThreadRef,
+        title: "Meridian scaling",
+        openable: true,
+      },
+      onOpenThread,
+    }),
+  );
+
+  await screen.getByRole("button", { name: "Open parent thread: Meridian scaling" }).click();
+
+  expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(
+    delegatingThreadRef.threadId,
+    delegatingThreadRef.environmentId,
+  );
+});
+
+it("names a parent on an unreachable environment without offering to open it", async () => {
+  await using screen = await render(
+    header("Wave 2 Coordinator", {
+      parentThreadLink: {
+        threadRef: delegatingThreadRef,
+        title: "Meridian scaling",
+        openable: false,
+      },
+      onOpenThread: () => {},
+    }),
+  );
+
+  await expect
+    .element(
+      screen.getByRole("navigation", { name: "Thread breadcrumb" }).getByText("Meridian scaling"),
+    )
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Open parent thread: Meridian scaling" }))
+    .not.toBeInTheDocument();
+});
