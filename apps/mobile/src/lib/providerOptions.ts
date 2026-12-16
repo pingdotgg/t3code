@@ -1,4 +1,5 @@
 import {
+  getDescriptorStringValue,
   getPromptControlledTraits,
   getTraitSelectChange,
   isReasoningSelect,
@@ -15,7 +16,6 @@ import type {
 import {
   buildProviderOptionSelectionsFromDescriptors,
   getProviderOptionCurrentLabel,
-  getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
   withImplicitFastModeDefault,
 } from "@t3tools/shared/model";
@@ -98,10 +98,9 @@ export function resolveReasoningEffortOption(input: {
   const promptTraits = getPromptControlledTraits(descriptors, input.prompt);
   const isPrimary = descriptor.id === promptTraits.primarySelectDescriptor?.id;
   const ultrathinkControlled = isPrimary && promptTraits.ultrathinkPromptControlled;
-  const rawCurrentValue = ultrathinkControlled
+  const currentValue = ultrathinkControlled
     ? "ultrathink"
-    : getProviderOptionCurrentValue(descriptor, input.selection, input.reportedSelection);
-  const currentValue = typeof rawCurrentValue === "string" ? rawCurrentValue : undefined;
+    : getDescriptorStringValue(descriptor, input.selection, input.reportedSelection);
   return {
     descriptor,
     choices,

@@ -145,6 +145,7 @@ export function ComposerEffortControl(props: {
       accessibilityLabel={accessibilityLabel}
       size={props.size}
       disabled={props.disabled}
+      emphasized
       label={props.effort.label}
       maxWidth={props.size === "large" ? 180 : 140}
     />

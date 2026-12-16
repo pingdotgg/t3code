@@ -53,7 +53,7 @@ export function useCompactComposerEditor(
 ) {
   const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
   const [compactWidth, setCompactWidth] = useState(0);
-  const contentHeight = hasContent ? contentSize.height : 0;
+  const contentHeight = alwaysExpanded && !hasContent ? 0 : contentSize.height;
   const rowWidth = useSharedValue(0);
   const editorX = useSharedValue(0);
   const editorWidth = useSharedValue(0);

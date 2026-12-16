@@ -12,7 +12,6 @@ import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
-import * as Haptics from "expo-haptics";
 import {
   AuthOrchestrationOperateScope,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -487,11 +486,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const maxAudioBytes =
     props.serverConfig?.environment.capabilities.fileAttachments?.maxUploadBytes;
+  const selectedModel = findSelectedModel(
+    selectedProviderStatus ?? undefined,
+    currentModelSelection.model,
+  );
   const acceptsAudio =
     hasEnvironmentVoiceCapture &&
     maxAudioBytes !== undefined &&
-    findSelectedModel(selectedProviderStatus ?? undefined, currentModelSelection.model)
-      ?.supportsAudioInput === true;
+    selectedModel?.supportsAudioInput === true;
   const composerLocked = props.interactionLocked === true || queuedEdit?.saving === true;
   const voiceInput = useVoiceInputController({
     disabled: composerLocked,
@@ -602,13 +604,21 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ) : null;
   const [compactRowWidth, setCompactRowWidth] = useState(0);
   const compactAttachmentLimit = compactRowWidth >= 500 ? 3 : 1;
-  const showsSeparateEffortControl = Platform.OS === "android";
+  const reasoningEffort =
+    Platform.OS === "android"
+      ? resolveReasoningEffortOption({
+          capabilities: selectedModel?.capabilities,
+          selection: currentModelSelection,
+          reportedSelection: props.reportedModelSelection,
+          prompt: draftMessage,
+        })
+      : null;
   // Animate only while typing; a thread switch or restored draft lands in place.
   const compactEditor = useCompactComposerEditor(
     bodyText,
     draftMessage.length > 0 || offeredPromptSuggestion !== null,
     Platform.OS === "ios" && isFocused,
-    showsSeparateEffortControl,
+    reasoningEffort !== null,
   );
   const nativePasteSubmit = useSubmitAfterNativeImages({
     draftKey: composerDraftKey,
@@ -848,19 +858,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     </>
   ) : null;
 
-  const reasoningEffort = showsSeparateEffortControl
-    ? resolveReasoningEffortOption({
-        capabilities:
-          currentModelOption?.capabilities ??
-          findSelectedModel(selectedProviderStatus ?? undefined, currentModelSelection.model)
-            ?.capabilities,
-        selection: currentModelSelection,
-        reportedSelection: props.reportedModelSelection,
-        prompt: draftMessage,
-      })
-    : null;
   const effortDisabled =
-    isEditorLocked || modelUnavailable || currentModelOption?.isUnavailable === true;
+    isEditorLocked ||
+    modelUnavailable ||
+    currentModelOption?.isUnavailable === true ||
+    (props.isDraft === true && !props.onUpdateModelOptions);
   const handleSelectEffort = (choiceId: string) => {
     if (effortDisabled || !reasoningEffort) return;
     if (reasoningEffort.ultrathinkInBodyText) {
@@ -872,7 +874,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     }
     const change = reasoningEffort.select(choiceId);
     if (!change) return;
-    void Haptics.selectionAsync();
     if (change.prompt !== draftMessage) {
       props.onChangeDraftMessage(change.prompt);
     }
@@ -881,7 +882,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       props.onUpdateModelOptions(options);
       return;
     }
-    if (props.isDraft) return;
     rememberModelOptions(currentModelSelection.instanceId, currentModelSelection.model, options);
     selectThreadModel(
       {
@@ -905,8 +905,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         reportedSelection={props.reportedModelSelection}
         prompt={draftMessage}
         surfaceColor={composerPanel}
-        disabled={isEditorLocked}
-        iconOnly={showsSeparateEffortControl ? undefined : !compactEditor.isExpanded}
+        iconOnly={!compactEditor.isExpanded}
         hideSummary={reasoningEffort !== null}
         onPress={openSettings}
       />

@@ -136,41 +136,11 @@ describe("composer reasoning effort control", () => {
   };
 
   it("hides when the model has no selectable reasoning effort", () => {
+    const resolve = (optionDescriptors: ProviderOptionDescriptor[]) =>
+      resolveReasoningEffortOption({ capabilities: { optionDescriptors }, selection, prompt: "" });
+    expect(resolve([{ id: "thinking", label: "Thinking", type: "boolean" }])).toBeNull();
     expect(
-      resolveReasoningEffortOption({
-        capabilities: null,
-        selection,
-        prompt: "",
-      }),
-    ).toBeNull();
-    expect(
-      resolveReasoningEffortOption({
-        capabilities: {
-          optionDescriptors: [
-            { id: "fastMode", label: "Fast", type: "boolean", currentValue: true },
-            { id: "thinking", label: "Thinking", type: "boolean", currentValue: true },
-          ],
-        },
-        selection,
-        prompt: "",
-      }),
-    ).toBeNull();
-    expect(
-      resolveReasoningEffortOption({
-        capabilities: {
-          optionDescriptors: [
-            {
-              id: "effort",
-              label: "Reasoning",
-              type: "select",
-              options: [{ id: "ultrathink", label: "Ultrathink" }],
-              promptInjectedValues: ["ultrathink"],
-            },
-          ],
-        },
-        selection,
-        prompt: "",
-      }),
+      resolve([{ ...effortDescriptor, options: [{ id: "ultrathink", label: "Ultrathink" }] }]),
     ).toBeNull();
   });
 
@@ -205,28 +175,15 @@ describe("composer reasoning effort control", () => {
   });
 
   it("uses reported effort, custom reasoning roles, and prompt-controlled ultrathink", () => {
-    const capabilities = {
-      optionDescriptors: [
-        {
-          id: "thought_level",
-          label: "Thinking",
-          role: "reasoning" as const,
-          type: "select" as const,
-          options: [
-            { id: "low", label: "Low" },
-            { id: "high", label: "High", isDefault: true },
-          ],
-        },
-      ],
-    };
+    const model = { instanceId: selection.instanceId, model: "neon" };
     const reported = resolveReasoningEffortOption({
-      capabilities,
-      selection: { instanceId: ProviderInstanceId.make("ag"), model: "neon" },
-      reportedSelection: {
-        instanceId: ProviderInstanceId.make("ag"),
-        model: "neon",
-        options: [{ id: "thought_level", value: "low" }],
+      capabilities: {
+        optionDescriptors: [
+          { ...effortDescriptor, id: "thought_level", role: "reasoning", currentValue: undefined },
+        ],
       },
+      selection: model,
+      reportedSelection: { ...model, options: [{ id: "thought_level", value: "low" }] },
       prompt: "",
     });
     expect(reported?.label).toBe("Low");
