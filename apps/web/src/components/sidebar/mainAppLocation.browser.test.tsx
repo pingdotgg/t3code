@@ -81,6 +81,19 @@ describe("main app return location", () => {
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
   });
 
+  // Settings → Projects → Import opens /welcome; its Back replaces itself with Settings.
+  it("closes Settings reopened from the project import page to the page before Settings", async () => {
+    await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
+    const router = screen.router!;
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+
+    await settled(router, router.navigate({ href: "/settings/projects" }));
+    await settled(router, router.navigate({ href: "/welcome#projects:environment-one" }));
+    await settled(router, router.navigate({ to: "/settings/projects", replace: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
+  });
+
   it("leaves no stop on Settings for history back after it closes", async () => {
     const otherThreadPath = "/environment-one/thread-two";
     await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
