@@ -172,6 +172,7 @@ describe("composerSubmissionIntentForKey", () => {
   it.each([
     { isSoftwareKeyboardOpen: true },
     { isMobileOs: true, event: { ...enter, code: "" } },
+    { event: { ...enter, code: "", isTrusted: false } },
     { event: { ...enter, isComposing: true } },
     { event: { ...enter, keyCode: 229 } },
     { event: { ...enter, repeat: true } },

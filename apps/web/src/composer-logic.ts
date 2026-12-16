@@ -66,7 +66,12 @@ export function composerRequiresModifier(
 }
 
 export function composerSubmissionIntentForKey(input: {
-  event: ShortcutEventLike & { isComposing?: boolean; keyCode?: number; repeat?: boolean };
+  event: ShortcutEventLike & {
+    isComposing?: boolean;
+    keyCode?: number;
+    repeat?: boolean;
+    isTrusted?: boolean;
+  };
   keybindings: ResolvedKeybindingsConfig;
   /** The when-clause context ChatView's shortcut listeners see, so both resolve Enter alike. */
   context: Partial<ShortcutMatchContext> | (() => Partial<ShortcutMatchContext>);
@@ -80,12 +85,13 @@ export function composerSubmissionIntentForKey(input: {
 }): ComposerSubmissionIntent | null {
   const { event } = input;
   if (event.isComposing || event.keyCode === 229 || event.repeat) return null;
-  // A software keyboard's Enter has no physical key behind it, so its `code` is empty. Android
-  // resizes both viewports for the keyboard, which the viewport check reads as a window resize.
-  // Desktop dictation and macro tools also inject Enter with an empty `code`, so that signal
-  // only counts on mobile OSes.
+  // A software keyboard's Enter has an empty `code`, and Android's resize can hide it from the
+  // viewport check. Desktop dictation and macro tools inject a trusted empty-code Enter too, so
+  // the signal counts only on mobile OSes or on the editor's untrusted replay of a keydown
+  // (Android Chrome's desktop-site mode reports a Linux user agent).
   const isSoftwareKeyboardEnter =
-    input.isSoftwareKeyboardOpen || (input.isMobileOs && event.code === "");
+    input.isSoftwareKeyboardOpen ||
+    (event.code === "" && (input.isMobileOs || event.isTrusted === false));
   if (isSoftwareKeyboardEnter && event.key === "Enter" && !event.metaKey && !event.ctrlKey)
     return null;
   const command = resolveShortcutCommand(event, input.keybindings, {
