@@ -58,6 +58,7 @@ const state = vi.hoisted(() => ({
     runtimeMode: "full-access",
     interactionMode: "default",
     session: null,
+    source: { latestVisibleMessage: null },
   },
   config: {
     shellThreadFamilies: false,
@@ -457,6 +458,70 @@ describe("superseded queued messages", () => {
     expect(state.prepare).not.toHaveBeenCalled();
     expect(remaining()).toEqual([]);
     expect(state.draftText).toBe("Keep this draft separate\nKeep this queued");
+  });
+
+  it("sends both queued messages when the newest user message is the first of them", async () => {
+    setOperateGrant("secondary", true);
+    // Both messages were queued offline (00:00 and 00:01). On reconnect the server stamps the
+    // first one's acceptance at 02:00, which must not supersede the second.
+    const first = message({
+      messageId: MessageId.make("message-a"),
+      commandId: CommandId.make("command-a"),
+      text: "first",
+    });
+    const second = message({
+      messageId: MessageId.make("message-b"),
+      commandId: CommandId.make("command-b"),
+      text: "second",
+      createdAt: "2026-09-05T00:01:00.000Z",
+    });
+    appAtomRegistry.set(state.threadShells, [
+      {
+        ...state.thread,
+        latestUserAuthoredMessageAt: "2026-09-05T02:00:00.000Z",
+        source: {
+          latestVisibleMessage: { id: first.messageId, role: "user", text: "first" },
+        },
+      },
+    ]);
+    await state.manager.enqueue(first);
+    await state.manager.enqueue(second);
+    // The dispatch slot empties between the two sends, so wait for the queue itself to drain.
+    const drained = Promise.withResolvers<void>();
+    const release = appAtomRegistry.subscribe(
+      state.manager.queuedMessagesByThreadKeyAtom,
+      (queues) => {
+        if (Object.values(queues).flat().length === 0) drained.resolve();
+      },
+    );
+    startDelivery();
+    await drained.promise.finally(release);
+
+    expect(state.start).toHaveBeenCalledTimes(2);
+    expect(remaining()).toEqual([]);
+    expect(state.draftText).toBe("Keep this draft separate");
+  });
+
+  it("still sends on a scheduled-only thread with no authored message", async () => {
+    setOperateGrant("secondary", true);
+    // `latestUserAuthoredMessageAt: null` is the server saying none exists; the scheduled run's
+    // `latestUserMessageAt` must not supersede a human follow-up.
+    appAtomRegistry.set(state.threadShells, [
+      {
+        ...state.thread,
+        latestUserAuthoredMessageAt: null,
+        latestUserMessageAt: "2026-09-05T01:00:00.000Z",
+        source: {
+          latestVisibleMessage: { id: MessageId.make("wake"), role: "user", text: "wake" },
+        },
+      },
+    ]);
+    await state.manager.enqueue(message());
+    await runDrain();
+
+    expect(state.start).toHaveBeenCalledOnce();
+    expect(remaining()).toEqual([]);
+    expect(state.draftText).toBe("Keep this draft separate");
   });
 
   it("still sends when the newest user message is the queued one itself", async () => {

@@ -538,12 +538,59 @@ describe("thread outbox", () => {
     ).toBe("wait");
 
     const createdAt = "2026-06-08T10:00:00.000Z";
-    expect(queuedThreadMessageSuperseded({ createdAt, latestUserMessageAt: "2026-06-08T10:00:01.000Z" })).toBe(true);
-    expect(queuedThreadMessageSuperseded({ createdAt, latestUserMessageAt: createdAt })).toBe(false);
-    expect(queuedThreadMessageSuperseded({ createdAt, latestUserMessageAt: "2026-06-08T09:59:59.000Z" })).toBe(false);
-    expect(queuedThreadMessageSuperseded({ createdAt, latestUserMessageAt: null })).toBe(false);
-    expect(queuedThreadMessageSuperseded({ createdAt, latestUserMessageAt: undefined })).toBe(false);
-    expect(queuedThreadMessageSuperseded({ createdAt, latestUserMessageAt: "not-a-date" })).toBe(false);
+    expect(
+      queuedThreadMessageSuperseded({
+        createdAt,
+        latestUserMessageAt: "2026-06-08T10:00:01.000Z",
+      }),
+    ).toBe(true);
+    expect(
+      queuedThreadMessageSuperseded({ createdAt, latestUserMessageAt: createdAt }),
+    ).toBe(false);
+    expect(
+      queuedThreadMessageSuperseded({
+        createdAt,
+        latestUserMessageAt: "2026-06-08T09:59:59.000Z",
+      }),
+    ).toBe(false);
+    expect(
+      queuedThreadMessageSuperseded({ createdAt, latestUserMessageAt: null }),
+    ).toBe(false);
+    expect(
+      queuedThreadMessageSuperseded({ createdAt, latestUserMessageAt: undefined }),
+    ).toBe(false);
+    expect(
+      queuedThreadMessageSuperseded({ createdAt, latestUserMessageAt: "not-a-date" }),
+    ).toBe(false);
+
+    // The server stamps a just-delivered queued message at acceptance, past everything queued
+    // behind it; when the newest user message is one of this client's own, it cannot supersede.
+    const ownId = MessageId.make("own-message");
+    const laterStamp = "2026-06-08T11:00:00.000Z";
+    expect(
+      queuedThreadMessageSuperseded({
+        createdAt,
+        latestUserMessageAt: laterStamp,
+        latestUserMessageId: ownId,
+        ownMessageIds: new Set([ownId]),
+      }),
+    ).toBe(false);
+    expect(
+      queuedThreadMessageSuperseded({
+        createdAt,
+        latestUserMessageAt: laterStamp,
+        latestUserMessageId: MessageId.make("other-client-message"),
+        ownMessageIds: new Set([ownId]),
+      }),
+    ).toBe(true);
+    expect(
+      queuedThreadMessageSuperseded({
+        createdAt,
+        latestUserMessageAt: laterStamp,
+        latestUserMessageId: null,
+        ownMessageIds: new Set([ownId]),
+      }),
+    ).toBe(true);
   });
 
   it("sends queued creations once connected and live, removing already-created ones", () => {

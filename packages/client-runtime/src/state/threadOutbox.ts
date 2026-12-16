@@ -2,6 +2,7 @@ import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
   type EnvironmentId,
+  type MessageId,
   type ModelSelection,
   type ProjectId,
   type ProviderInteractionMode,
@@ -23,13 +24,32 @@ export function threadOutboxRetryDelayMs(attempt: number): number {
 
 export type ThreadOutboxDeliveryAction = "wait" | "remove" | "send" | "restore";
 
-/** True when a user-authored message landed after this one was queued, so sending it now would be out of context. */
+/**
+ * True when a user-authored message landed after this one was queued, so sending it now would
+ * be out of context.
+ */
 export function queuedThreadMessageSuperseded(input: {
   readonly createdAt: string;
-  /** The shell's newest user-authored message time; callers fall back to `latestUserMessageAt` on older servers. */
+  /**
+   * The shell's newest user-authored message time; callers fall back to `latestUserMessageAt`
+   * only on older servers.
+   */
   readonly latestUserMessageAt: string | null | undefined;
+  /** Id of that newest user-authored message, when the shell identifies it. */
+  readonly latestUserMessageId?: MessageId | null;
+  /** Message ids this client queued for the thread, still queued or just delivered. */
+  readonly ownMessageIds?: ReadonlySet<MessageId>;
 }): boolean {
   if (!input.latestUserMessageAt) {
+    return false;
+  }
+  // The server stamps a delivered message when it accepts it, so an earlier queued message that
+  // just delivered looks newer than everything queued behind it; its id settles that case.
+  if (
+    input.latestUserMessageId !== undefined &&
+    input.latestUserMessageId !== null &&
+    input.ownMessageIds?.has(input.latestUserMessageId)
+  ) {
     return false;
   }
   const latest = Date.parse(input.latestUserMessageAt);
