@@ -7,11 +7,20 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, IssueTrackerAccountId, JiraAgentStatus } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  IssueTrackerAccountId,
+  JiraAgentAccount,
+  JiraAgentStatus,
+} from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { T, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
+import { useState } from "react";
 
+import { requestConfirmDialog } from "../../confirmDialog";
+import { jiraAgentEnvironment } from "../../state/jiraAgent";
 import { usePublicAccess } from "../../state/publicAccess";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { PublicAccessInstallButton } from "../settings/PublicAccessSection";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
@@ -32,6 +41,12 @@ export function jiraAgentFailureText(result: JiraAgentCommandResult, fallback: s
   return typeof error === "object" && error !== null && "message" in error
     ? String((error as { message: unknown }).message) || fallback
     : fallback;
+}
+
+export async function confirmJiraAgentDestructive(message: string): Promise<boolean> {
+  return (
+    (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message)
+  );
 }
 
 export function findJiraAgentAccount(status: JiraAgentStatus, ref: JiraAgentAccountRef) {
@@ -106,11 +121,12 @@ export function JiraPublicUrlNotice({
           </p>
           {stale.map((account) =>
             account.webhook.hookUrl === null ? null : (
-              <CopyRow
-                key={account.accountId ?? ""}
-                label={account.displayName}
-                value={account.webhook.hookUrl}
-              />
+              <div key={account.accountId ?? ""} className="space-y-1.5">
+                <CopyRow label={account.displayName} value={account.webhook.hookUrl} />
+                {account.webhook.mode === "manual" ? (
+                  <ConfirmWebhookUpdated environmentId={environmentId} account={account} />
+                ) : null}
+              </div>
             ),
           )}
         </AlertDescription>
@@ -150,5 +166,42 @@ export function JiraPublicUrlNotice({
         </div>
       </AlertDescription>
     </Alert>
+  );
+}
+
+/** A manual webhook is fixed in Jira by hand, so the user says when the new URL is in. */
+function ConfirmWebhookUpdated({
+  environmentId,
+  account,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly account: JiraAgentAccount;
+}) {
+  const gt = useGT();
+  const chooseWebhook = useAtomCommand(jiraAgentEnvironment.chooseWebhook, {
+    reportFailure: false,
+  });
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  const confirm = async () => {
+    setBusy(true);
+    setFailure(null);
+    const result = await chooseWebhook({
+      environmentId,
+      input: { accountId: account.accountId, choice: "manual" },
+    });
+    setBusy(false);
+    if (result._tag !== "Success")
+      setFailure(jiraAgentFailureText(result, gt`Could not save the choice.`));
+  };
+
+  return (
+    <div className="space-y-1">
+      <Button size="xs" variant="outline" disabled={busy} onClick={() => void confirm()}>
+        <T>I updated the webhook in Jira</T>
+      </Button>
+      {failure ? <p className="text-xs text-destructive">{failure}</p> : null}
+    </div>
   );
 }

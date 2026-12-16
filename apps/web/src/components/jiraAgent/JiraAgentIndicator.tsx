@@ -128,6 +128,7 @@ export function JiraAgentThreadIndicator({
   return link === null ? null : <JiraAgentIndicator link={link} variant={variant} />;
 }
 
+/** Compact, so the run toolbar keeps to one line. */
 export function JiraAgentRunIndicator({
   environmentId,
   runId,
@@ -136,5 +137,5 @@ export function JiraAgentRunIndicator({
   readonly runId: PipelineRunId;
 }) {
   const link = useJiraAgentRunLink(environmentId, runId);
-  return link === null ? null : <JiraAgentIndicator link={link} />;
+  return link === null ? null : <JiraAgentIndicator link={link} variant="badge" />;
 }

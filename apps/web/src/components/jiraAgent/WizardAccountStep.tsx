@@ -53,7 +53,6 @@ export function WizardAccountStep({
   const reconnect = useAtomCommand(jiraAgentEnvironment.reconnect, { reportFailure: false });
   const closeWizard = useJiraAgentWizardStore((state) => state.closeWizard);
   const [options, setOptions] = useState<OptionsState>({ kind: "loading" });
-  const [picked, setPicked] = useState<{ readonly ref: JiraAgentAccountRef } | null>(null);
   const [botOnly, setBotOnly] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -77,8 +76,8 @@ export function WizardAccountStep({
 
   const accounts = options.kind === "ready" ? options.accounts : [];
   const usable = accounts.filter((account) => account.hasCredential);
-  const chosenRef: JiraAgentAccountRef | undefined =
-    picked !== null ? picked.ref : (accountRef ?? usable[0]?.accountId);
+  // `null` is the tracker's first account, so only `undefined` falls back.
+  const chosenRef = accountRef === undefined ? usable[0]?.accountId : accountRef;
   const chosenOption = accounts.find((account) => account.accountId === chosenRef);
   const existing = chosenRef === undefined ? undefined : findJiraAgentAccount(status, chosenRef);
   const effectiveBotOnly = botOnly ?? existing?.botOnly ?? null;
@@ -140,7 +139,11 @@ export function WizardAccountStep({
       {usable.length > 0 ? (
         <RadioGroup
           value={chosenRef === undefined ? "" : toValue(chosenRef)}
-          onValueChange={(value) => setPicked({ ref: fromValue(String(value)) })}
+          // The wizard's later steps follow the pick; an account not set up yet keeps Next off.
+          onValueChange={(value) => {
+            setBotOnly(null);
+            onSelected(fromValue(String(value)));
+          }}
           aria-label={gt`Jira account`}
         >
           {usable.map((account) => (

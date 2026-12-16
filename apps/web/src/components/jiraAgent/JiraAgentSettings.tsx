@@ -21,8 +21,9 @@ import type {
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
-import { requestConfirmDialog } from "../../confirmDialog";
 import { jiraAgentEnvironment, useJiraAgentStatus } from "../../state/jiraAgent";
+import { useProjects } from "../../state/entities";
+import { runtimeModeConfig } from "../chat/runtimeModeConfig";
 import { useDraftPipelines } from "../chat/useDraftPipelines";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
@@ -31,6 +32,7 @@ import { Switch } from "../ui/switch";
 import { SettingsSearchTarget } from "../settings/settingsLayout";
 import { useSearchableSetting } from "../settings/settingsSearch";
 import {
+  confirmJiraAgentDestructive,
   jiraAgentFailureText,
   JiraPublicUrlNotice,
   type JiraAgentCommandResult,
@@ -100,9 +102,9 @@ function JiraAgentBlock({
   const removeAccount = useAtomCommand(jiraAgentEnvironment.removeAccount, {
     reportFailure: false,
   });
-  const reconnect = useAtomCommand(jiraAgentEnvironment.reconnect, { reportFailure: false });
   const deleteRoute = useAtomCommand(jiraAgentEnvironment.deleteRoute, { reportFailure: false });
   const { pipelines } = useDraftPipelines(environmentId, true);
+  const projects = useProjects().filter((project) => project.environmentId === environmentId);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const blocked = status.state === "blocked";
@@ -120,12 +122,23 @@ function JiraAgentBlock({
 
   const confirmRemove = async (account: JiraAgentAccount) => {
     const message = gt`Remove ${{ account: account.displayName }} as a Jira agent?\nThis ends its active Jira sessions with a stop comment, deletes its project routes and unregisters a webhook J4 created. The saved account under Issue trackers stays.`;
-    const confirmed =
-      (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message);
-    if (!confirmed) return;
+    if (!(await confirmJiraAgentDestructive(message))) return;
     await run(
       () => removeAccount({ environmentId, input: { accountId: account.accountId } }),
       gt`Could not remove the Jira agent account.`,
+    );
+  };
+
+  const confirmDeleteRoute = async (route: JiraAgentProjectRoute) => {
+    const message = gt`Delete the route for ${{ project: route.projectKey }}?\nIssues in this Jira project no longer start work here.`;
+    if (!(await confirmJiraAgentDestructive(message))) return;
+    await run(
+      () =>
+        deleteRoute({
+          environmentId,
+          input: { accountId: route.accountId, projectKey: route.projectKey },
+        }),
+      gt`Could not delete the route.`,
     );
   };
 
@@ -199,25 +212,20 @@ function JiraAgentBlock({
                 </span>
                 <span className="flex shrink-0 items-center gap-2">
                   {jiraAgentAccountNeedsReconnect(account) ? (
-                    <>
-                      <Badge variant="warning" size="sm">
-                        <T>Needs reconnect</T>
-                      </Badge>
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        disabled={locked || busy}
-                        onClick={() =>
-                          void run(
-                            () =>
-                              reconnect({ environmentId, input: { accountId: account.accountId } }),
-                            gt`Could not reconnect the account.`,
-                          )
-                        }
-                      >
-                        <T>Reconnect</T>
-                      </Button>
-                    </>
+                    // The account step asks for a fresh API token before it reconnects.
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={locked || busy}
+                      onClick={() =>
+                        openJiraAgentWizard(environmentId, {
+                          step: "account",
+                          account: account.accountId,
+                        })
+                      }
+                    >
+                      <T>Reconnect</T>
+                    </Button>
                   ) : null}
                   <Button
                     size="xs"
@@ -237,10 +245,17 @@ function JiraAgentBlock({
                 <RouteLine
                   key={`${route.accountId ?? ""}:${route.projectKey}`}
                   route={route}
-                  pipelineName={
-                    pipelines.find((pipeline) => pipeline.id === route.defaultPipelineId)?.name ??
-                    null
-                  }
+                  names={{
+                    project:
+                      projects.find((project) => project.id === route.projectId)?.title ?? null,
+                    pipeline:
+                      pipelines.find((pipeline) => pipeline.id === route.defaultPipelineId)?.name ??
+                      null,
+                    runtime:
+                      route.runtimeMode === null
+                        ? null
+                        : m(runtimeModeConfig[route.runtimeMode].label),
+                  }}
                   disabled={locked || busy}
                   onEdit={() =>
                     openJiraAgentWizard(environmentId, {
@@ -248,16 +263,7 @@ function JiraAgentBlock({
                       account: route.accountId,
                     })
                   }
-                  onDelete={() =>
-                    void run(
-                      () =>
-                        deleteRoute({
-                          environmentId,
-                          input: { accountId: route.accountId, projectKey: route.projectKey },
-                        }),
-                      gt`Could not delete the route.`,
-                    )
-                  }
+                  onDelete={() => void confirmDeleteRoute(route)}
                 />
               ))}
             </ul>
@@ -271,13 +277,13 @@ function JiraAgentBlock({
 
 function RouteLine({
   route,
-  pipelineName,
+  names,
   disabled,
   onEdit,
   onDelete,
 }: {
   readonly route: JiraAgentProjectRoute;
-  readonly pipelineName: string | null;
+  readonly names: Parameters<typeof jiraAgentRouteSummary>[1];
   readonly disabled: boolean;
   readonly onEdit: () => void;
   readonly onDelete: () => void;
@@ -286,7 +292,7 @@ function RouteLine({
   return (
     <li className="flex items-center justify-between gap-3">
       <span className="min-w-0 truncate text-muted-foreground">
-        {jiraAgentRouteSummary(route, pipelineName, m)}
+        {jiraAgentRouteSummary(route, names, m)}
       </span>
       <span className="flex shrink-0 items-center gap-1">
         <Button size="xs" variant="ghost-muted" disabled={disabled} onClick={onEdit}>

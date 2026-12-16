@@ -2026,8 +2026,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "pullRequest":
         return prBadge;
       case "issues":
-        // A Jira session's thread always links its issue, so the badge is never alone when it shows.
-        return issueBadge === null ? null : (
+        // Other variants draw the Jira badge after the title. A Jira session's thread always links
+        // its issue, so a card shows it here, next to the issue badge.
+        if (variant !== "card" || issueBadge === null) return issueBadge;
+        return (
           <>
             {issueBadge}
             <JiraAgentThreadIndicator

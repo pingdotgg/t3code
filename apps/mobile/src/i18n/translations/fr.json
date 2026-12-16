@@ -15053,7 +15053,7 @@
   "d2c0bb716a0d2a64": "Choose which Linear teams may start work, and which J4 project it runs in. Without a pipeline, a mention starts a chat.",
   "aef14d28c38d07f8": ["Teams · ", ["workspace"]],
   "7db50cc801cf392a": "Could not save the route.",
-  "cdd6b5a6b7106bce": "From issue tracker binding",
+  "cdd6b5a6b7106bce": "Depuis la liaison du gestionnaire de tickets",
   "d520f4c47200f792": "J4 project",
   "7109fb22bb25a604": "None, start a chat",
   "f386aa9779a47857": "Default pipeline",
@@ -15122,13 +15122,8 @@
   "e8a29a870780695d": "Jira a rejeté le jeton d’un compte. Enregistrez un nouveau jeton sous Gestionnaires de tickets, puis reconnectez-vous sur le web, sur l’ordinateur ou avec t3 jira setup.",
   "db72ef72e1e2ab6e": "Agent Jira",
   "a7aedf2ebe7ba2f7": "Agent Jira activé",
-  "3c37f62f882aaa95": ["Reconnexion nécessaire · ", ["webhook"], " · Touchez pour retirer"],
   "d083be9c0fb4f5d4": [["webhook"], " · ", ["triggers"], " Touchez pour retirer."],
-  "e72ec8d2f83c42ef": "Chargement des projets…",
-  "d3ce2f3676cf530b": "Impossible de charger les projets depuis Jira.",
-  "1dc7288324482680": "Choisissez quels projets Jira peuvent démarrer du travail, et dans quel projet J4 il s’exécute. Sans pipeline, un commentaire de démarrage ou un label lance un chat.",
   "4fc7fb7babcb6031": ["Projets · ", ["account"]],
-  "5ae8782e602a7c92": "Un autre compte d’agent Jira route déjà ce projet.",
   "f754d66c56127db3": ["Autoriser ", ["project"]],
   "555457fa13cd8973": ["La politique de ", ["organization"], " n’autorise pas l’agent Jira."],
   "2fc37d4a4e6509cc": "La politique d’un administrateur désactive l’agent Jira.",
@@ -15156,7 +15151,6 @@
   "a80a8c97e95fbe36": "Terminé",
   "797800df85c657e6": "Échec",
   "09eac608a260a1d3": "Arrêté",
-  "6eff47aa8a47e667": "URL publique et webhook",
   "392e6ad21e91470f": "Interrogation périodique uniquement",
   "777e6e079384cf3d": "Webhook enregistré",
   "03041fbceaa9a510": "Webhook configuré manuellement",
@@ -15171,7 +15165,6 @@
       { "one": [["count"], " personne autorisée"], "other": [["count"], " personnes autorisées"] }
     ]
   ],
-  "e42fd25c651cf773": "Désactivé",
   "abb5036bc705eb5c": "Événement reçu via webhook",
   "2b55694364fab898": "Événement reçu via interrogation périodique",
   "7e246e484c2ad0f7": "Événement reçu",
@@ -15185,5 +15178,10 @@
   "281e5f5fb215e00b": "Cet hôte n’a pas d’URL publique, donc Jira ne peut pas envoyer de webhooks. L’agent continue d’interroger Jira. Définissez-la dans Paramètres → Partage et accès sur l’ordinateur ou sur le web.",
   "8ef1a2fe8d902d0e": "L’URL publique a changé. Mettez à jour l’URL du webhook dans Jira ; J4 Code sur l’ordinateur ou sur le web affiche la nouvelle.",
   "7324cd1ad3e8101a": ["Ouvrir ", ["issue"], " dans Jira. ", ["state"]],
-  "00376ec9e4ce4886": ["Agent Jira · ", ["environment"]]
+  "00376ec9e4ce4886": ["Agent Jira · ", ["environment"]],
+  "fb7c29ff545edd49": ["Reconnexion nécessaire · ", ["webhook"], ". Touchez pour retirer."],
+  "10e416865446ac58": "Choisissez dans quel projet J4 s’exécute chaque projet Jira. Sans pipeline, un commentaire de démarrage ou un label lance un chat. Ajoutez des projets sur le web, sur l’ordinateur ou avec t3 jira setup.",
+  "7230018479b32834": "Webhook",
+  "fd22687cbd3524a3": "Non autorisé",
+  "e13121c85b52f04a": "Projet inconnu"
 }

@@ -22,6 +22,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import {
+  confirmJiraAgentDestructive,
   CopyRow,
   Field,
   findJiraAgentAccount,
@@ -56,8 +57,9 @@ export function WizardWebhookStep({
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<JiraAgentPublicUrlCheckResult | null>(null);
   const [values, setValues] = useState<JiraAgentWebhookValues | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<WebhookAction | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const busy = pending !== null;
   const account = accountRef === undefined ? undefined : findJiraAgentAccount(status, accountRef);
   const shown = result ?? status.publicUrlCheck;
   const shownMatches = shown !== null && shown.url === status.publicUrl;
@@ -71,11 +73,15 @@ export function WizardWebhookStep({
     setChecking(false);
   };
 
-  const run = async (action: () => Promise<JiraAgentCommandResult>, fallback: string) => {
-    setBusy(true);
+  const run = async (
+    name: WebhookAction,
+    action: () => Promise<JiraAgentCommandResult>,
+    fallback: string,
+  ) => {
+    setPending(name);
     setFailure(null);
     const outcome = await action();
-    setBusy(false);
+    setPending(null);
     if (outcome._tag !== "Success") {
       setFailure(jiraAgentFailureText(outcome, fallback));
       return false;
@@ -85,15 +91,47 @@ export function WizardWebhookStep({
 
   const show = async () => {
     if (!account) return;
-    setBusy(true);
+    setPending("show");
     setFailure(null);
     const shownValues = await showWebhook({
       environmentId,
       input: { accountId: account.accountId },
     });
-    setBusy(false);
+    setPending(null);
     if (shownValues._tag === "Success") setValues(shownValues.value.values);
     else setFailure(jiraAgentFailureText(shownValues, gt`Could not load the webhook values.`));
+  };
+
+  const skip = async () => {
+    if (!account) return;
+    if (account.webhook.mode !== "none") {
+      const message =
+        account.webhook.mode === "registered"
+          ? gt`Switch to polling only?\nThis deletes the webhook J4 registered in Jira. The agent then sees new work only when it polls.`
+          : gt`Switch to polling only?\nJ4 forgets the webhook's URL and secret, so the webhook added in Jira stops working. Delete it in Jira as well.`;
+      if (!(await confirmJiraAgentDestructive(message))) return;
+    }
+    const ok = await run(
+      "skip",
+      () =>
+        chooseWebhook({
+          environmentId,
+          input: { accountId: account.accountId, choice: "skip" },
+        }),
+      gt`Could not save the choice.`,
+    );
+    if (ok) setValues(null);
+  };
+
+  const remove = async () => {
+    if (!account) return;
+    const message = gt`Remove the webhook?\nThis deletes the webhook J4 registered in Jira. The agent keeps polling.`;
+    if (!(await confirmJiraAgentDestructive(message))) return;
+    await run(
+      "remove",
+      () => removeWebhook({ environmentId, input: { accountId: account.accountId } }),
+      gt`Could not remove the webhook.`,
+    );
   };
 
   return (
@@ -153,9 +191,11 @@ export function WizardWebhookStep({
               {account.webhook.canRegister === true ? (
                 <Button
                   size="sm"
+                  variant={account.webhook.mode === "registered" ? "outline" : "default"}
                   disabled={busy || status.publicUrl === null}
                   onClick={() =>
                     void run(
+                      "register",
                       () =>
                         registerWebhook({
                           environmentId,
@@ -165,8 +205,12 @@ export function WizardWebhookStep({
                     )
                   }
                 >
-                  {busy ? <Spinner className="size-3.5" /> : null}
-                  <T>Register webhook</T>
+                  {pending === "register" ? <Spinner className="size-3.5" /> : null}
+                  {account.webhook.mode === "registered" ? (
+                    <T>Register again</T>
+                  ) : (
+                    <T>Register webhook</T>
+                  )}
                 </Button>
               ) : null}
               <Button
@@ -175,41 +219,25 @@ export function WizardWebhookStep({
                 disabled={busy || status.publicUrl === null}
                 onClick={() => void show()}
               >
+                {pending === "show" ? <Spinner className="size-3.5" /> : null}
                 <T>Show values to paste</T>
               </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={busy}
-                onClick={() =>
-                  void run(
-                    () =>
-                      chooseWebhook({
-                        environmentId,
-                        input: { accountId: account.accountId, choice: "skip" },
-                      }),
-                    gt`Could not save the choice.`,
-                  ).then((ok) => (ok ? setValues(null) : undefined))
-                }
-              >
-                <T>Skip, polling only</T>
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => void skip()}>
+                {pending === "skip" ? <Spinner className="size-3.5" /> : null}
+                {account.webhook.mode === "none" ? (
+                  <T>Skip, polling only</T>
+                ) : (
+                  <T>Switch to polling only</T>
+                )}
               </Button>
               {account.webhook.mode === "registered" ? (
                 <Button
                   size="sm"
                   variant="ghost-destructive"
                   disabled={busy}
-                  onClick={() =>
-                    void run(
-                      () =>
-                        removeWebhook({
-                          environmentId,
-                          input: { accountId: account.accountId },
-                        }),
-                      gt`Could not remove the webhook.`,
-                    )
-                  }
+                  onClick={() => void remove()}
                 >
+                  {pending === "remove" ? <Spinner className="size-3.5" /> : null}
                   <T>Remove webhook</T>
                 </Button>
               ) : null}
@@ -224,8 +252,9 @@ export function WizardWebhookStep({
                 <p className="text-xs text-muted-foreground">
                   <T>
                     In Jira, open System → WebHooks (Jira administrator) and create a webhook with
-                    these values. Older Jira Data Center versions may not sign deliveries; then the
-                    secret is not checked and the secret URL alone protects the webhook.
+                    these values. Jira must sign deliveries with the secret; J4 rejects unsigned
+                    ones. If your Jira Data Center version cannot sign webhooks, use Skip, polling
+                    only.
                   </T>
                 </p>
                 <CopyRow label={gt`Name`} value={values.name} />
@@ -239,6 +268,7 @@ export function WizardWebhookStep({
                     disabled={busy}
                     onClick={() =>
                       void run(
+                        "manual",
                         () =>
                           chooseWebhook({
                             environmentId,
@@ -248,6 +278,7 @@ export function WizardWebhookStep({
                       ).then((ok) => (ok ? setValues(null) : undefined))
                     }
                   >
+                    {pending === "manual" ? <Spinner className="size-3.5" /> : null}
                     <T>I added the webhook in Jira</T>
                   </Button>
                 </div>
@@ -260,6 +291,8 @@ export function WizardWebhookStep({
     </div>
   );
 }
+
+type WebhookAction = "register" | "show" | "skip" | "remove" | "manual";
 
 /** The tunnel's state in Public access's words, so a stopped tunnel is not mistaken for a bad URL. */
 function TunnelNote({

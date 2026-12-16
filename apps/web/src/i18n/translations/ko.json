@@ -23162,9 +23162,9 @@
   "84c05c0789cc1529": ["Reachable · ", ["ms"], " ms"],
   "1144616c0a1c350c": "Not reachable",
   "b6c25cb3783db746": "Linear removed access",
-  "fd22687cbd3524a3": "Not allowed",
-  "cdd6b5a6b7106bce": "From issue tracker binding",
-  "e13121c85b52f04a": "Unknown project",
+  "fd22687cbd3524a3": "허용되지 않음",
+  "cdd6b5a6b7106bce": "이슈 트래커 연결에서",
+  "e13121c85b52f04a": "알 수 없는 프로젝트",
   "e5e12e49b3757c24": "Linear agent",
   "c20c6a3e66ee26e9": "Mention or assign J4 in Linear to start a chat or pipeline here and follow it in the issue.",
   "2a3dab505c1cd970": "Linear agent enabled",
@@ -23208,7 +23208,7 @@
   "172979fafd2c30a6": "Choose which Linear teams may start work, and which J4 project it runs in. Without a pipeline, a mention starts a chat.",
   "5c54a8818269caaa": "Install the app in a workspace first.",
   "39279913e06463a0": "Linear removed access",
-  "83127923b9246d86": "From issue tracker binding",
+  "83127923b9246d86": "이슈 트래커 연결에서",
   "da0c47a9d21e3538": "None, start a chat",
   "c53d8798022ebee5": "Server default",
   "be4fee4153862d2b": "Add a project to this host first.",
@@ -23320,7 +23320,6 @@
   "a80a8c97e95fbe36": "완료",
   "797800df85c657e6": "실패",
   "09eac608a260a1d3": "중지됨",
-  "6eff47aa8a47e667": "공개 URL 및 웹후크",
   "392e6ad21e91470f": "폴링만 사용",
   "777e6e079384cf3d": "웹후크 등록됨",
   "03041fbceaa9a510": "웹후크 수동 설정됨",
@@ -23381,7 +23380,7 @@
   "f754d66c56127db3": [["project"], " 허용"],
   "1887646752153533": "Jira 사용자를 검색하지 못했습니다.",
   "da29f5dae732ce6a": "허용된 사용자",
-  "321023e1b6fcee00": "비어 있음: 이슈에 액세스할 수 있는 모든 사용자",
+  "28434824f17accd9": "비어 있음: 이슈에 접근할 수 있는 모든 사람(포털 고객과 앱 제외)",
   "2dc7c1f6a466850b": [["person"], " 제거"],
   "5a5b1fa37e598f5c": "Jira 사용자 검색",
   "898deda6f8ca3feb": "작업을 시작할 수 있는 Jira 프로젝트와 작업이 실행될 J4 프로젝트를 선택하세요. 파이프라인이 없으면 트리거가 채팅을 시작합니다. 하나의 Jira 프로젝트는 하나의 에이전트 계정만 라우팅할 수 있습니다.",
@@ -23393,7 +23392,6 @@
   "a2b026e60c1a2ccb": "더 이상 일치하는 사용자가 없습니다.",
   "b644c06d0626a0b3": "선택 사항: 기다리지 않고 지금 이슈 하나 확인",
   "3238b35bfb90805e": "다시 실행",
-  "10c8ceb4626f941b": "테스트 시작",
   "320ec63e3f6a1094": [
     "라우팅된 프로젝트의 이슈에 ",
     {
@@ -23418,7 +23416,6 @@
   "cfb8ef1d9927741d": "건너뛰기, 폴링만 사용",
   "e8adc8937945749a": "웹후크 제거",
   "d3939c3ca29fe017": "웹후크에는 공개 URL이 필요합니다. 위에서 설정하거나 건너뛰세요.",
-  "9eaeee4c51c6bde9": "Jira에서 System → WebHooks(Jira 관리자)를 열고 다음 값으로 웹후크을 만드세요. 이전 Jira Data Center 버전은 전송에 서명하지 않을 수 있으며, 이 경우 시크릿은 확인되지 않고 비밀 URL만 웹후크을 보호합니다.",
   "835e4591d93d2f62": "Jira에 웹후크을 추가했습니다",
   "3b7b26650f75f302": "고정된 이름이 없는 터널이 이 공개 URL을 제공합니다. 터널을 다시 시작하면 URL이 바뀌며, 그러면 Jira 웹후크에도 새 URL이 필요합니다.",
   "55ad40da5d1244c9": "공개 URL이 설정되지 않았고 실행 중인 터널도 없습니다. 에이전트는 폴링만 합니다.",
@@ -23428,5 +23425,17 @@
   "35cb923b9dfcd3aa": "Jira가 이 호스트에 연결할 수 없어 웹후크이 도착하지 않습니다. 에이전트는 계속 폴링합니다. 설정 → 공유 및 액세스에서 터널을 수정하세요.",
   "e9700bab8e9adb39": "Jira가 이 호스트에 연결할 수 없어 웹후크이 도착하지 않습니다. 에이전트는 계속 폴링합니다. 설정 → 공유 및 액세스에서 공개 URL을 설정하거나 터널을 시작하세요.",
   "db72ef72e1e2ab6e": "Jira 에이전트",
-  "320d9044f3fc05f4": "jira 에이전트 담당자 라벨 댓글 j4 웹후크 공개 url 계정 봇 프로젝트 라우트 설정 마법사 jira agent assign label comment public url account set up wizard"
+  "320d9044f3fc05f4": "jira 에이전트 담당자 라벨 댓글 j4 웹후크 공개 url 계정 봇 프로젝트 라우트 설정 마법사 jira agent assign label comment public url account set up wizard",
+  "7230018479b32834": "웹후크",
+  "8652ed8727756d46": [
+    ["project"],
+    " 라우트를 삭제할까요?\n이 Jira 프로젝트의 이슈로 더 이상 여기에서 작업이 시작되지 않습니다."
+  ],
+  "84ab3ca0a863612c": "폴링만 사용으로 전환할까요?\nJ4가 Jira에 등록한 웹후크를 삭제합니다. 이후 에이전트는 폴링할 때만 새 작업을 확인합니다.",
+  "cb7478a9742c188a": "폴링만 사용으로 전환할까요?\nJ4가 웹후크의 URL과 시크릿을 삭제하므로 Jira에 추가한 웹후크가 더 이상 작동하지 않습니다. Jira에서도 삭제하세요.",
+  "4c2c83eb3896d070": "웹후크를 제거할까요?\nJ4가 Jira에 등록한 웹후크를 삭제합니다. 에이전트는 계속 폴링합니다.",
+  "0aebc4c32b5ce5af": "다시 등록",
+  "907d4da673ed9a2a": "폴링만 사용으로 전환",
+  "90d19ff02df0fa41": "Jira에서 System → WebHooks(Jira 관리자)를 열고 다음 값으로 웹후크를 만드세요. Jira는 시크릿으로 전송에 서명해야 하며, 서명되지 않은 전송은 J4가 거부합니다. 사용 중인 Jira Data Center 버전이 웹후크에 서명할 수 없다면 '건너뛰기, 폴링만 사용'을 사용하세요.",
+  "e2b2bab52f80383f": "Jira에서 웹후크를 업데이트했습니다"
 }

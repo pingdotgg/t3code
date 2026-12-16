@@ -14830,13 +14830,8 @@
   "e8a29a870780695d": "Jira rejected an account's token. Save a fresh token under Issue trackers, then reconnect on web, desktop or with t3 jira setup.",
   "db72ef72e1e2ab6e": "Jira agent",
   "a7aedf2ebe7ba2f7": "Jira agent enabled",
-  "3c37f62f882aaa95": ["Needs reconnect · ", ["webhook"], " · Tap to remove"],
   "d083be9c0fb4f5d4": [["webhook"], " · ", ["triggers"], " Tap to remove."],
-  "e72ec8d2f83c42ef": "Loading projects…",
-  "d3ce2f3676cf530b": "Could not load the projects from Jira.",
-  "1dc7288324482680": "Choose which Jira projects may start work, and which J4 project it runs in. Without a pipeline, a start comment or label starts a chat.",
   "4fc7fb7babcb6031": ["Projects · ", ["account"]],
-  "5ae8782e602a7c92": "Another Jira agent account already routes this project.",
   "f754d66c56127db3": ["Allow ", ["project"]],
   "555457fa13cd8973": [["organization"], "'s policy does not allow the Jira agent."],
   "2fc37d4a4e6509cc": "An administrator's policy turns off the Jira agent.",
@@ -14862,7 +14857,6 @@
   "a80a8c97e95fbe36": "Done",
   "797800df85c657e6": "Failed",
   "09eac608a260a1d3": "Stopped",
-  "6eff47aa8a47e667": "Public URL and webhook",
   "392e6ad21e91470f": "Polling only",
   "777e6e079384cf3d": "Webhook registered",
   "03041fbceaa9a510": "Webhook set up manually",
@@ -14877,7 +14871,6 @@
       { "one": [["count"], " allowed person"], "other": [["count"], " allowed people"] }
     ]
   ],
-  "e42fd25c651cf773": "Disabled",
   "abb5036bc705eb5c": "Event received via webhook",
   "2b55694364fab898": "Event received via polling",
   "7e246e484c2ad0f7": "Event received",
@@ -14891,5 +14884,10 @@
   "281e5f5fb215e00b": "This host has no public URL, so Jira cannot send webhooks. The agent still polls. Set it in Settings → Sharing & access on desktop or web.",
   "8ef1a2fe8d902d0e": "The public URL changed. Update the webhook URL in Jira; J4 Code on desktop or web shows the new one.",
   "7324cd1ad3e8101a": ["Open ", ["issue"], " in Jira. ", ["state"]],
-  "00376ec9e4ce4886": ["Jira agent · ", ["environment"]]
+  "00376ec9e4ce4886": ["Jira agent · ", ["environment"]],
+  "fb7c29ff545edd49": ["Needs reconnect · ", ["webhook"], ". Tap to remove."],
+  "10e416865446ac58": "Choose which J4 project each Jira project runs in. Without a pipeline, a start comment or label starts a chat. Add projects on web, desktop or with t3 jira setup.",
+  "7230018479b32834": "Webhook",
+  "fd22687cbd3524a3": "Not allowed",
+  "e13121c85b52f04a": "Unknown project"
 }

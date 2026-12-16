@@ -12,7 +12,6 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import type {
   EnvironmentId,
   JiraAgentAccount,
-  JiraAgentProjectOption,
   JiraAgentProjectRoute,
   JiraAgentStatus,
   PipelineId,
@@ -21,7 +20,7 @@ import type {
 } from "@t3tools/contracts";
 import type { MenuAction } from "@react-native-menu/menu";
 import { useGT, useMessages } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import * as Dialog from "../../../components/ui/Dialog";
 import { useProjects } from "../../../state/entities";
@@ -191,7 +190,7 @@ function JiraAgentBlock(props: {
             label={jiraAgentAccountSummary(account)}
             value={
               jiraAgentAccountNeedsReconnect(account)
-                ? gt`Needs reconnect · ${{ webhook: jiraAgentWebhookModeLabel(account.webhook.mode, messages) }} · Tap to remove`
+                ? gt`Needs reconnect · ${{ webhook: jiraAgentWebhookModeLabel(account.webhook.mode, messages) }}. Tap to remove.`
                 : gt`${{ webhook: jiraAgentWebhookModeLabel(account.webhook.mode, messages) }} · ${{ triggers: jiraAgentTriggerSummary(account, messages) }} Tap to remove.`
             }
             valuePosition="below"
@@ -216,11 +215,7 @@ function JiraAgentBlock(props: {
   );
 }
 
-type ProjectsState =
-  | { readonly kind: "loading" }
-  | { readonly kind: "ready"; readonly projects: ReadonlyArray<JiraAgentProjectOption> }
-  | { readonly kind: "failed"; readonly message: string };
-
+/** Only routed projects: a Jira site can have hundreds, so new ones are added on web or desktop. */
 function AccountRoutes(props: {
   readonly environmentId: EnvironmentId;
   readonly account: JiraAgentAccount;
@@ -229,56 +224,20 @@ function AccountRoutes(props: {
 }) {
   const gt = useGT();
   const { environmentId, account, status } = props;
-  const listProjects = useAtomCommand(jiraAgentEnvironment.listProjects, { reportFailure: false });
-  const [projects, setProjects] = useState<ProjectsState>({ kind: "loading" });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the account's projects from Jira through the host, an external fetch.
-  useEffect(() => {
-    let cancelled = false;
-    void listProjects({ environmentId, input: { accountId: account.accountId } }).then((result) => {
-      if (cancelled) return;
-      setProjects(
-        result._tag === "Success"
-          ? { kind: "ready", projects: result.value.projects }
-          : { kind: "failed", message: failureText(result, "") },
-      );
-    });
-    return () => {
-      cancelled = true;
-    };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- `listProjects` is a new closure each render; the account is the real input.
-  }, [environmentId, account.accountId]);
-
   const accountRoutes = status.routes.filter((route) => route.accountId === account.accountId);
-  const listed = projects.kind === "ready" ? projects.projects : [];
-  const removed = accountRoutes
-    .filter((route) => !listed.some((project) => project.key === route.projectKey))
-    .map((route) => ({
-      key: route.projectKey,
-      name: route.projectName,
-      routedByOtherAccount: false,
-    }));
-  const footer =
-    projects.kind === "loading"
-      ? gt`Loading projects…`
-      : projects.kind === "failed"
-        ? projects.message || gt`Could not load the projects from Jira.`
-        : gt`Choose which Jira projects may start work, and which J4 project it runs in. Without a pipeline, a start comment or label starts a chat.`;
   return (
     <>
       <SettingsSection
         title={gt`Projects · ${{ account: jiraAgentAccountSummary(account) }}`}
-        footer={footer}
+        footer={gt`Choose which J4 project each Jira project runs in. Without a pipeline, a start comment or label starts a chat. Add projects on web, desktop or with t3 jira setup.`}
       >
         {null}
       </SettingsSection>
-      {[...listed, ...removed].map((project) => (
+      {accountRoutes.map((route) => (
         <ProjectRoute
-          key={project.key}
+          key={route.projectKey}
           environmentId={environmentId}
-          account={account}
-          project={project}
-          route={accountRoutes.find((route) => route.projectKey === project.key)}
+          route={route}
           locked={props.locked}
         />
       ))}
@@ -288,14 +247,12 @@ function AccountRoutes(props: {
 
 function ProjectRoute(props: {
   readonly environmentId: EnvironmentId;
-  readonly account: JiraAgentAccount;
-  readonly project: JiraAgentProjectOption;
-  readonly route: JiraAgentProjectRoute | undefined;
+  readonly route: JiraAgentProjectRoute;
   readonly locked: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const { environmentId, account, project: jiraProject, route } = props;
+  const { environmentId, route } = props;
   const saveRoute = useAtomCommand(jiraAgentEnvironment.saveRoute, { reportFailure: false });
   const projects = useProjects().filter((project) => project.environmentId === environmentId);
   const pipelines = useEnvironmentQuery(
@@ -305,14 +262,13 @@ function ProjectRoute(props: {
   const [failure, setFailure] = useState<string | null>(null);
 
   const current = {
-    enabled: route?.enabled ?? false,
-    projectId: route?.projectId ?? null,
-    defaultPipelineId: route?.defaultPipelineId ?? null,
-    runtimeMode: route?.runtimeMode ?? null,
+    enabled: route.enabled,
+    projectId: route.projectId,
+    defaultPipelineId: route.defaultPipelineId,
+    runtimeMode: route.runtimeMode,
   };
-  // Another agent account on this site routes the project; it cannot be taken from here.
-  const taken = jiraProject.routedByOtherAccount && route === undefined;
   const disabled = props.locked || saving;
+  const jiraProjectName = route.projectName || route.projectKey;
 
   const save = async (patch: Partial<typeof current>) => {
     setSaving(true);
@@ -321,10 +277,10 @@ function ProjectRoute(props: {
       environmentId,
       input: {
         route: {
-          accountId: account.accountId,
-          projectKey: jiraProject.key,
-          projectName: jiraProject.name,
-          allowedPeople: route?.allowedPeople ?? [],
+          accountId: route.accountId,
+          projectKey: route.projectKey,
+          projectName: route.projectName,
+          allowedPeople: route.allowedPeople,
           ...current,
           ...patch,
         },
@@ -380,20 +336,19 @@ function ProjectRoute(props: {
 
   const noProject = current.enabled && projects.length === 0;
   const footerLines: string[] = [];
-  if (taken) footerLines.push(gt`Another Jira agent account already routes this project.`);
   if (noProject) footerLines.push(gt`Add a project to this host first.`);
   if (failure !== null) footerLines.push(failure);
 
   return (
     <SettingsSection
-      title={`${jiraProject.name} · ${jiraProject.key}`}
+      title={route.projectName ? `${route.projectName} · ${route.projectKey}` : route.projectKey}
       footer={footerLines.length === 0 ? undefined : footerLines.join("\n\n")}
     >
       <SettingsSwitchRow
         icon="checkmark.circle"
-        label={gt`Allow ${{ project: jiraProject.name }}`}
+        label={gt`Allow ${{ project: jiraProjectName }}`}
         value={current.enabled}
-        disabled={disabled || taken}
+        disabled={disabled}
         onValueChange={(enabled) => void save({ enabled })}
       />
       {current.enabled ? (

@@ -23327,9 +23327,9 @@
   "84c05c0789cc1529": ["Reachable · ", ["ms"], " ms"],
   "1144616c0a1c350c": "Not reachable",
   "b6c25cb3783db746": "Linear removed access",
-  "fd22687cbd3524a3": "Not allowed",
-  "cdd6b5a6b7106bce": "From issue tracker binding",
-  "e13121c85b52f04a": "Unknown project",
+  "fd22687cbd3524a3": "許可されていません",
+  "cdd6b5a6b7106bce": "Issue トラッカーの紐付けから",
+  "e13121c85b52f04a": "不明なプロジェクト",
   "e5e12e49b3757c24": "Linear agent",
   "c20c6a3e66ee26e9": "Mention or assign J4 in Linear to start a chat or pipeline here and follow it in the issue.",
   "2a3dab505c1cd970": "Linear agent enabled",
@@ -23373,7 +23373,7 @@
   "172979fafd2c30a6": "Choose which Linear teams may start work, and which J4 project it runs in. Without a pipeline, a mention starts a chat.",
   "5c54a8818269caaa": "Install the app in a workspace first.",
   "39279913e06463a0": "Linear removed access",
-  "83127923b9246d86": "From issue tracker binding",
+  "83127923b9246d86": "Issue トラッカーの紐付けから",
   "da0c47a9d21e3538": "None, start a chat",
   "c53d8798022ebee5": "Server default",
   "be4fee4153862d2b": "Add a project to this host first.",
@@ -23494,7 +23494,6 @@
   "a80a8c97e95fbe36": "完了",
   "797800df85c657e6": "失敗",
   "09eac608a260a1d3": "停止",
-  "6eff47aa8a47e667": "公開 URL と Webhook",
   "392e6ad21e91470f": "ポーリングのみ",
   "777e6e079384cf3d": "Webhook 登録済み",
   "03041fbceaa9a510": "Webhook を手動で設定済み",
@@ -23555,7 +23554,7 @@
   "f754d66c56127db3": [["project"], " を許可"],
   "1887646752153533": "Jira ユーザーを検索できませんでした。",
   "da29f5dae732ce6a": "許可されたユーザー",
-  "321023e1b6fcee00": "空の場合：Issue にアクセスできる全員",
+  "28434824f17accd9": "空の場合: 課題にアクセスできる全員（ポータルの顧客とアプリを除く）",
   "2dc7c1f6a466850b": [["person"], " を削除"],
   "5a5b1fa37e598f5c": "Jira ユーザーを検索",
   "898deda6f8ca3feb": "作業を開始できる Jira プロジェクトと、その作業を実行する J4 プロジェクトを選択します。パイプラインがない場合、トリガーはチャットを開始します。1 つの Jira プロジェクトをルーティングできるエージェントアカウントは 1 つだけです。",
@@ -23567,7 +23566,6 @@
   "a2b026e60c1a2ccb": "一致するユーザーはこれ以上ありません。",
   "b644c06d0626a0b3": "任意：待たずに今すぐ 1 件の Issue を確認",
   "3238b35bfb90805e": "もう一度実行",
-  "10c8ceb4626f941b": "テストを開始",
   "320ec63e3f6a1094": [
     "ルーティング済みプロジェクトの Issue に ",
     {
@@ -23592,7 +23590,6 @@
   "cfb8ef1d9927741d": "スキップ（ポーリングのみ）",
   "e8adc8937945749a": "Webhook を削除",
   "d3939c3ca29fe017": "Webhook には公開 URL が必要です。上で設定するか、スキップしてください。",
-  "9eaeee4c51c6bde9": "Jira で System → WebHooks（Jira 管理者）を開き、次の値で Webhook を作成します。古い Jira Data Center では配信に署名されない場合があり、その場合はシークレットが検証されず、秘密の URL だけが Webhook を保護します。",
   "835e4591d93d2f62": "Jira に Webhook を追加しました",
   "3b7b26650f75f302": "固定名のないトンネルがこの公開 URL を提供します。トンネルを再起動すると変わり、そのたびに Jira の Webhook も新しい URL に更新する必要があります。",
   "55ad40da5d1244c9": "公開 URL が設定されておらず、トンネルも実行されていません。エージェントはポーリングのみを行います。",
@@ -23602,5 +23599,17 @@
   "35cb923b9dfcd3aa": "Jira がこのホストに接続できないため、Webhook が届きません。エージェントはポーリングを続けます。設定 → 共有とアクセスでトンネルを修復してください。",
   "e9700bab8e9adb39": "Jira がこのホストに接続できないため、Webhook が届きません。エージェントはポーリングを続けます。設定 → 共有とアクセスで公開 URL を設定するか、トンネルを起動してください。",
   "db72ef72e1e2ab6e": "Jira エージェント",
-  "320d9044f3fc05f4": "jira エージェント 割り当て ラベル コメント j4 webhook 公開url アカウント ボット プロジェクト ルート 設定 ウィザード jira agent assign label comment public url account set up wizard"
+  "320d9044f3fc05f4": "jira エージェント 割り当て ラベル コメント j4 webhook 公開url アカウント ボット プロジェクト ルート 設定 ウィザード jira agent assign label comment public url account set up wizard",
+  "7230018479b32834": "Webhook",
+  "8652ed8727756d46": [
+    ["project"],
+    " のルートを削除しますか？\nこの Jira プロジェクトの Issue からは、ここで作業が開始されなくなります。"
+  ],
+  "84ab3ca0a863612c": "ポーリングのみに切り替えますか？\nJ4 が Jira に登録した Webhook を削除します。エージェントは以降、ポーリング時にのみ新しい作業を検出します。",
+  "cb7478a9742c188a": "ポーリングのみに切り替えますか？\nJ4 は Webhook の URL とシークレットを破棄するため、Jira に追加した Webhook は機能しなくなります。Jira でも削除してください。",
+  "4c2c83eb3896d070": "Webhook を削除しますか？\nJ4 が Jira に登録した Webhook を削除します。エージェントはポーリングを続けます。",
+  "0aebc4c32b5ce5af": "再登録",
+  "907d4da673ed9a2a": "ポーリングのみに切り替え",
+  "90d19ff02df0fa41": "Jira で System → WebHooks（Jira 管理者）を開き、次の値で Webhook を作成します。Jira はシークレットで配信に署名する必要があり、署名のない配信は J4 が拒否します。お使いの Jira Data Center のバージョンが Webhook に署名できない場合は、「スキップ（ポーリングのみ）」を使用してください。",
+  "e2b2bab52f80383f": "Jira の Webhook を更新しました"
 }

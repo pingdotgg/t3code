@@ -15107,13 +15107,8 @@
   "e8a29a870780695d": "Jira hat das Token eines Kontos abgelehnt. Speichere unter Issue-Tracker ein neues Token und verbinde dann im Web, am Desktop oder mit t3 jira setup neu.",
   "db72ef72e1e2ab6e": "Jira-Agent",
   "a7aedf2ebe7ba2f7": "Jira-Agent aktiviert",
-  "3c37f62f882aaa95": ["Neu verbinden nötig · ", ["webhook"], " · Zum Entfernen tippen"],
   "d083be9c0fb4f5d4": [["webhook"], " · ", ["triggers"], " Zum Entfernen tippen."],
-  "e72ec8d2f83c42ef": "Projekte werden geladen…",
-  "d3ce2f3676cf530b": "Die Projekte konnten nicht aus Jira geladen werden.",
-  "1dc7288324482680": "Wähle, welche Jira-Projekte Arbeit starten dürfen und in welchem J4-Projekt sie läuft. Ohne Pipeline startet ein Startkommentar oder Label einen Chat.",
   "4fc7fb7babcb6031": ["Projekte · ", ["account"]],
-  "5ae8782e602a7c92": "Ein anderes Jira-Agent-Konto leitet dieses Projekt bereits weiter.",
   "f754d66c56127db3": [["project"], " erlauben"],
   "555457fa13cd8973": ["Die Richtlinie von ", ["organization"], " erlaubt den Jira-Agenten nicht."],
   "2fc37d4a4e6509cc": "Die Richtlinie eines Administrators schaltet den Jira-Agenten aus.",
@@ -15139,7 +15134,6 @@
   "a80a8c97e95fbe36": "Erledigt",
   "797800df85c657e6": "Fehlgeschlagen",
   "09eac608a260a1d3": "Gestoppt",
-  "6eff47aa8a47e667": "Öffentliche URL und Webhook",
   "392e6ad21e91470f": "Nur Polling",
   "777e6e079384cf3d": "Webhook registriert",
   "03041fbceaa9a510": "Webhook manuell eingerichtet",
@@ -15154,7 +15148,6 @@
       { "one": [["count"], " erlaubte Person"], "other": [["count"], " erlaubte Personen"] }
     ]
   ],
-  "e42fd25c651cf773": "Deaktiviert",
   "abb5036bc705eb5c": "Ereignis per Webhook empfangen",
   "2b55694364fab898": "Ereignis per Polling empfangen",
   "7e246e484c2ad0f7": "Ereignis empfangen",
@@ -15168,5 +15161,10 @@
   "281e5f5fb215e00b": "Dieser Host hat keine öffentliche URL, daher kann Jira keine Webhooks senden. Der Agent fragt weiterhin per Polling ab. Lege sie in Einstellungen → Freigabe & Zugriff auf dem Desktop oder im Web fest.",
   "8ef1a2fe8d902d0e": "Die öffentliche URL hat sich geändert. Aktualisiere die Webhook-URL in Jira; J4 Code auf dem Desktop oder im Web zeigt die neue an.",
   "7324cd1ad3e8101a": [["issue"], " in Jira öffnen. ", ["state"]],
-  "00376ec9e4ce4886": ["Jira-Agent · ", ["environment"]]
+  "00376ec9e4ce4886": ["Jira-Agent · ", ["environment"]],
+  "fb7c29ff545edd49": ["Neu verbinden nötig · ", ["webhook"], ". Zum Entfernen tippen."],
+  "10e416865446ac58": "Wähle, in welchem J4-Projekt jedes Jira-Projekt läuft. Ohne Pipeline startet ein Startkommentar oder Label einen Chat. Projekte fügst du im Web, am Desktop oder mit t3 jira setup hinzu.",
+  "7230018479b32834": "Webhook",
+  "fd22687cbd3524a3": "Nicht erlaubt",
+  "e13121c85b52f04a": "Unbekanntes Projekt"
 }

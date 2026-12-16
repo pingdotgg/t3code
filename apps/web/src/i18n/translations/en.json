@@ -24231,7 +24231,6 @@
   "a80a8c97e95fbe36": "Done",
   "797800df85c657e6": "Failed",
   "09eac608a260a1d3": "Stopped",
-  "6eff47aa8a47e667": "Public URL and webhook",
   "392e6ad21e91470f": "Polling only",
   "777e6e079384cf3d": "Webhook registered",
   "03041fbceaa9a510": "Webhook set up manually",
@@ -24299,7 +24298,7 @@
   "f754d66c56127db3": ["Allow ", ["project"]],
   "1887646752153533": "Could not search Jira users.",
   "da29f5dae732ce6a": "Allowed people",
-  "321023e1b6fcee00": "Empty: anyone with access to the issue",
+  "28434824f17accd9": "Empty: anyone with access to the issue, except portal customers and apps",
   "2dc7c1f6a466850b": ["Remove ", ["person"]],
   "5a5b1fa37e598f5c": "Search Jira users",
   "898deda6f8ca3feb": "Choose which Jira projects may start work, and which J4 project it runs in. Without a pipeline, a trigger starts a chat. A Jira project can be routed by one agent account only.",
@@ -24311,7 +24310,6 @@
   "a2b026e60c1a2ccb": "No more matching users.",
   "b644c06d0626a0b3": "Optional: check one issue now instead of waiting",
   "3238b35bfb90805e": "Run again",
-  "10c8ceb4626f941b": "Start test",
   "320ec63e3f6a1094": [
     "Comment ",
     {
@@ -24336,7 +24334,6 @@
   "cfb8ef1d9927741d": "Skip, polling only",
   "e8adc8937945749a": "Remove webhook",
   "d3939c3ca29fe017": "A webhook needs a public URL. Set one above, or skip.",
-  "9eaeee4c51c6bde9": "In Jira, open System → WebHooks (Jira administrator) and create a webhook with these values. Older Jira Data Center versions may not sign deliveries; then the secret is not checked and the secret URL alone protects the webhook.",
   "835e4591d93d2f62": "I added the webhook in Jira",
   "3b7b26650f75f302": "A tunnel without a fixed name provides this public URL. It changes when the tunnel restarts, and the Jira webhook then needs the new one.",
   "55ad40da5d1244c9": "No public URL is set and no tunnel is running. The agent will only poll.",
@@ -24346,5 +24343,18 @@
   "35cb923b9dfcd3aa": "Jira cannot reach this host, so webhooks do not arrive. The agent still polls. Fix the tunnel in Settings → Sharing & access.",
   "e9700bab8e9adb39": "Jira cannot reach this host, so webhooks do not arrive. The agent still polls. Set a public URL or start a tunnel in Settings → Sharing & access.",
   "db72ef72e1e2ab6e": "Jira agent",
-  "320d9044f3fc05f4": "jira agent assign label comment j4 webhook public url account bot project route set up wizard"
+  "320d9044f3fc05f4": "jira agent assign label comment j4 webhook public url account bot project route set up wizard",
+  "7230018479b32834": "Webhook",
+  "8652ed8727756d46": [
+    "Delete the route for ",
+    ["project"],
+    "?\nIssues in this Jira project no longer start work here."
+  ],
+  "84ab3ca0a863612c": "Switch to polling only?\nThis deletes the webhook J4 registered in Jira. The agent then sees new work only when it polls.",
+  "cb7478a9742c188a": "Switch to polling only?\nJ4 forgets the webhook's URL and secret, so the webhook added in Jira stops working. Delete it in Jira as well.",
+  "4c2c83eb3896d070": "Remove the webhook?\nThis deletes the webhook J4 registered in Jira. The agent keeps polling.",
+  "0aebc4c32b5ce5af": "Register again",
+  "907d4da673ed9a2a": "Switch to polling only",
+  "90d19ff02df0fa41": "In Jira, open System → WebHooks (Jira administrator) and create a webhook with these values. Jira must sign deliveries with the secret; J4 rejects unsigned ones. If your Jira Data Center version cannot sign webhooks, use Skip, polling only.",
+  "e2b2bab52f80383f": "I updated the webhook in Jira"
 }

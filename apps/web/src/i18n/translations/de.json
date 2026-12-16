@@ -24608,7 +24608,6 @@
   "a80a8c97e95fbe36": "Erledigt",
   "797800df85c657e6": "Fehlgeschlagen",
   "09eac608a260a1d3": "Gestoppt",
-  "6eff47aa8a47e667": "Öffentliche URL und Webhook",
   "392e6ad21e91470f": "Nur Polling",
   "777e6e079384cf3d": "Webhook registriert",
   "03041fbceaa9a510": "Webhook manuell eingerichtet",
@@ -24675,7 +24674,7 @@
   "f754d66c56127db3": [["project"], " erlauben"],
   "1887646752153533": "Jira-Benutzer konnten nicht gesucht werden.",
   "da29f5dae732ce6a": "Erlaubte Personen",
-  "321023e1b6fcee00": "Leer: jeder mit Zugriff auf das Issue",
+  "28434824f17accd9": "Leer: jeder mit Zugriff auf das Issue, außer Portalkunden und Apps",
   "2dc7c1f6a466850b": [["person"], " entfernen"],
   "5a5b1fa37e598f5c": "Jira-Benutzer suchen",
   "898deda6f8ca3feb": "Lege fest, welche Jira-Projekte Arbeit starten dürfen und in welchem J4-Projekt sie läuft. Ohne Pipeline startet ein Auslöser einen Chat. Ein Jira-Projekt kann nur von einem Agent-Konto geroutet werden.",
@@ -24687,7 +24686,6 @@
   "a2b026e60c1a2ccb": "Keine weiteren passenden Benutzer.",
   "b644c06d0626a0b3": "Optional: ein Issue jetzt prüfen, statt zu warten",
   "3238b35bfb90805e": "Erneut ausführen",
-  "10c8ceb4626f941b": "Test starten",
   "320ec63e3f6a1094": [
     "Kommentiere ",
     {
@@ -24712,7 +24710,6 @@
   "cfb8ef1d9927741d": "Überspringen, nur Polling",
   "e8adc8937945749a": "Webhook entfernen",
   "d3939c3ca29fe017": "Ein Webhook braucht eine öffentliche URL. Lege oben eine fest oder überspringe den Schritt.",
-  "9eaeee4c51c6bde9": "Öffne in Jira System → WebHooks (Jira-Administrator) und erstelle einen Webhook mit diesen Werten. Ältere Jira-Data-Center-Versionen signieren Zustellungen möglicherweise nicht; dann wird das Secret nicht geprüft und nur die geheime URL schützt den Webhook.",
   "835e4591d93d2f62": "Ich habe den Webhook in Jira hinzugefügt",
   "3b7b26650f75f302": "Ein Tunnel ohne festen Namen stellt diese öffentliche URL bereit. Sie ändert sich, wenn der Tunnel neu startet, und der Jira-Webhook braucht dann die neue.",
   "55ad40da5d1244c9": "Es ist keine öffentliche URL festgelegt und es läuft kein Tunnel. Der Agent nutzt nur Polling.",
@@ -24722,5 +24719,18 @@
   "35cb923b9dfcd3aa": "Jira kann diesen Host nicht erreichen, daher kommen keine Webhooks an. Der Agent nutzt weiterhin Polling. Repariere den Tunnel in Einstellungen → Freigabe & Zugriff.",
   "e9700bab8e9adb39": "Jira kann diesen Host nicht erreichen, daher kommen keine Webhooks an. Der Agent nutzt weiterhin Polling. Lege in Einstellungen → Freigabe & Zugriff eine öffentliche URL fest oder starte einen Tunnel.",
   "db72ef72e1e2ab6e": "Jira-Agent",
-  "320d9044f3fc05f4": "jira agent agent zuweisen label kommentar j4 webhook öffentliche url konto bot projekt route einrichten assistent assign comment public url account set up wizard"
+  "320d9044f3fc05f4": "jira agent agent zuweisen label kommentar j4 webhook öffentliche url konto bot projekt route einrichten assistent assign comment public url account set up wizard",
+  "7230018479b32834": "Webhook",
+  "8652ed8727756d46": [
+    "Route für ",
+    ["project"],
+    " löschen?\nIssues in diesem Jira-Projekt starten hier dann keine Arbeit mehr."
+  ],
+  "84ab3ca0a863612c": "Auf nur Polling umstellen?\nDadurch wird der von J4 in Jira registrierte Webhook gelöscht. Der Agent bemerkt neue Arbeit dann erst beim nächsten Polling.",
+  "cb7478a9742c188a": "Auf nur Polling umstellen?\nJ4 vergisst URL und Secret des Webhooks, daher funktioniert der in Jira hinzugefügte Webhook nicht mehr. Lösche ihn auch in Jira.",
+  "4c2c83eb3896d070": "Webhook entfernen?\nDadurch wird der von J4 in Jira registrierte Webhook gelöscht. Der Agent pollt weiterhin.",
+  "0aebc4c32b5ce5af": "Erneut registrieren",
+  "907d4da673ed9a2a": "Auf nur Polling umstellen",
+  "90d19ff02df0fa41": "Öffne in Jira System → WebHooks (Jira-Administrator) und erstelle einen Webhook mit diesen Werten. Jira muss Zustellungen mit dem Secret signieren; unsignierte lehnt J4 ab. Wenn deine Jira-Data-Center-Version Webhooks nicht signieren kann, nutze „Überspringen, nur Polling“.",
+  "e2b2bab52f80383f": "Ich habe den Webhook in Jira aktualisiert"
 }

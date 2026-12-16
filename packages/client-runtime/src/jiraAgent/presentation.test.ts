@@ -121,11 +121,25 @@ describe("jira agent presentation", () => {
   it("summarises bot-only and shared accounts and routes", () => {
     expect(jiraAgentTriggerSummary({ botOnly: true })).toContain("Assignment");
     expect(jiraAgentTriggerSummary({ botOnly: false })).not.toContain("Assignment");
+    const route = {
+      projectKey: "ENG",
+      projectName: "Engineering",
+      projectId: null,
+      allowedPeople: [],
+      enabled: true,
+    };
+    const noNames = { project: null, pipeline: null, runtime: null };
+    expect(jiraAgentRouteSummary(route, noNames)).toBe(
+      "ENG · Engineering · From issue tracker binding · Chat · Anyone with access",
+    );
     expect(
       jiraAgentRouteSummary(
-        { projectKey: "ENG", projectName: "Engineering", allowedPeople: [], enabled: true },
-        null,
+        { ...route, projectId: "project-1" as never },
+        { project: "Web app", pipeline: "Ship it", runtime: "Full access" },
       ),
-    ).toBe("ENG · Engineering · Chat · Anyone with access");
+    ).toBe("ENG · Engineering · Web app · Pipeline Ship it · Full access · Anyone with access");
+    expect(jiraAgentRouteSummary({ ...route, enabled: false }, noNames)).toBe(
+      "ENG · Engineering · Not allowed",
+    );
   });
 });

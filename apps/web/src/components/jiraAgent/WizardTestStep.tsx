@@ -43,6 +43,9 @@ export function WizardTestStep({
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const test = status.test;
+  const exampleProject = status.routes.find(
+    (route) => route.enabled && route.accountId === accountRef,
+  )?.projectKey;
   const waiting = started && !test.workStarted && test.error === null;
   const runQuery = useEnvironmentQuery(
     !started || test.pipelineRunId === null
@@ -91,8 +94,7 @@ export function WizardTestStep({
             size="sm"
             className="min-w-0 flex-1"
             value={issue}
-            // oxlint-disable-next-line t3code/no-untranslated-copy -- example issue key
-            placeholder="ENG-12"
+            placeholder={`${exampleProject ?? "PROJ"}-1`}
             aria-label={gt`Issue`}
             onChange={(event) => setIssue(event.target.value)}
             spellCheck={false}
@@ -103,7 +105,7 @@ export function WizardTestStep({
             onClick={() => void begin()}
           >
             {busy ? <Spinner className="size-3.5" /> : null}
-            {started ? gt`Run again` : gt`Start test`}
+            {started ? gt`Run again` : <T>Run test</T>}
           </Button>
         </div>
       </Field>

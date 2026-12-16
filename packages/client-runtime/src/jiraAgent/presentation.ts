@@ -187,7 +187,7 @@ export function jiraAgentWizardStepLabel(
     case "account":
       return resolve(msg("Account"));
     case "webhook":
-      return resolve(msg("Public URL and webhook"));
+      return resolve(msg("Webhook"));
     case "routes":
       return resolve(msg("Projects"));
     case "test":
@@ -251,24 +251,42 @@ export function jiraAgentAccountSummary(
   return `${account.displayName} · ${account.site}`;
 }
 
-/** One line for a route row: project, mode, and who may start work. */
+/**
+ * One line for a route row: Jira project, J4 project, mode, permissions and who may start work.
+ * The caller resolves the names it holds; a null runtime is the server default and stays out.
+ */
 export function jiraAgentRouteSummary(
-  route: Pick<JiraAgentProjectRoute, "projectKey" | "projectName" | "allowedPeople" | "enabled">,
-  pipelineName: string | null,
+  route: Pick<
+    JiraAgentProjectRoute,
+    "projectKey" | "projectName" | "projectId" | "allowedPeople" | "enabled"
+  >,
+  names: {
+    readonly project: string | null;
+    readonly pipeline: string | null;
+    readonly runtime: string | null;
+  },
   resolve: M = mFallback,
 ): string {
-  const project =
+  const jiraProject =
     route.projectName.length > 0 ? `${route.projectKey} · ${route.projectName}` : route.projectKey;
+  if (!route.enabled) return `${jiraProject} · ${resolve(msg("Not allowed"))}`;
+  const project =
+    route.projectId === null
+      ? resolve(msg("From issue tracker binding"))
+      : (names.project ?? resolve(msg("Unknown project")));
   const mode =
-    pipelineName === null ? resolve(msg("Chat")) : resolve(msg`Pipeline ${{ name: pipelineName }}`);
+    names.pipeline === null
+      ? resolve(msg("Chat"))
+      : resolve(msg`Pipeline ${{ name: names.pipeline }}`);
   const people =
     route.allowedPeople.length === 0
       ? resolve(msg("Anyone with access"))
       : resolve(
           msg`${plural({ count: route.allowedPeople.length }, { one: part`${{ count: route.allowedPeople.length }} allowed person`, other: part`${{ count: route.allowedPeople.length }} allowed people` })}`,
         );
-  const disabled = route.enabled ? "" : ` · ${resolve(msg("Disabled"))}`;
-  return `${project} · ${mode} · ${people}${disabled}`;
+  return [jiraProject, project, mode, names.runtime, people]
+    .filter((item) => item !== null)
+    .join(" · ");
 }
 
 export type JiraAgentTestStageId = "event" | "comment" | "work";

@@ -25,6 +25,7 @@ import { Skeleton } from "../ui/skeleton";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import {
+  confirmJiraAgentDestructive,
   Field,
   findJiraAgentAccount,
   jiraAgentFailureText,
@@ -246,6 +247,8 @@ function ProjectRouteRow({
   };
 
   const remove = async () => {
+    const message = gt`Delete the route for ${{ project: project.key }}?\nIssues in this Jira project no longer start work here.`;
+    if (!(await confirmJiraAgentDestructive(message))) return;
     setSaving(true);
     setFailure(null);
     const result = await deleteRoute({
@@ -437,7 +440,10 @@ function AllowedPeople({
     (user) => !people.some((person) => person.accountId === user.accountId),
   );
   return (
-    <Field label={gt`Allowed people`} hint={gt`Empty: anyone with access to the issue`}>
+    <Field
+      label={gt`Allowed people`}
+      hint={gt`Empty: anyone with access to the issue, except portal customers and apps`}
+    >
       <div className="space-y-2">
         {people.length > 0 ? (
           <ul className="flex flex-wrap gap-1.5">
