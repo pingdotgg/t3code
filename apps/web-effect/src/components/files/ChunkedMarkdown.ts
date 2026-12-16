@@ -502,6 +502,8 @@ export const ChunkedMarkdown = Html.component({
         virtualList
           .viewport(
             h.div
+              // Space scrolls the preview rather than typing into the composer.
+              .attr("aria-keyshortcuts", "Space Shift+Space")
               .class("scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto outline-none")
               .onMount(
                 MountChunkedScroller({
