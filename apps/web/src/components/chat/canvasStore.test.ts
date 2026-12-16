@@ -62,6 +62,20 @@ describe("chat canvas model", () => {
     expect(closed.layout).toEqual(resolve(false, 0).layout);
   });
 
+  it("keeps the chat at its settled width while a panel transition hides the open card", () => {
+    const resolve = (width: number, narrowestWidth: number, widestWidth: number) =>
+      resolveChatCanvasModel({
+        measurements: { ...measurements(width), narrowestWidth, widestWidth },
+        detailsCardMeasurement: null,
+        threadRef,
+        preview: null,
+        detailsCardInlineOpen: true,
+      }).layout.chat;
+    const settled = resolve(1100, 1100, 1100);
+    const midTransition = resolve(1040, 800, 1100);
+    expect(midTransition.width).toBe(settled.width);
+  });
+
   it("keeps state identity when a measurement repeats", () => {
     const store = createChatCanvasStore();
     store.getState().setMeasurements(measurements(1400), false);

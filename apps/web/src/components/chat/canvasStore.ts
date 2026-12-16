@@ -220,7 +220,7 @@ export function resolveChatCanvasModel({
 }
 
 // An open card that fits only at the wide end of a panel transition appears when it ends. Until
-// then the chat stays left of where that card will put it, so it never recenters and snaps back.
+// then the chat stays within the lane that card will leave it, so it never recenters or resizes.
 // Measurements trail the transition by a frame, so the pinned lane's end follows the live width.
 function clampToSettledLane(
   layout: ReturnType<typeof resolveChatCanvasLayout>,
