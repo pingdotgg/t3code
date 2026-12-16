@@ -311,8 +311,14 @@ function formatMathmlFraction(node: XmlNode, thickness: string | undefined) {
   if (/^[+-]?(?:0+(?:\.0+)?|\.0+)(?:[a-z]+|%)?$/i.test(thickness?.trim() ?? "")) {
     node.children = [numerator, ", ", denominator];
   } else {
-    const group = (operand: XmlNode) =>
-      groupMathOperand(operand, ["mi", "mn", "mtext"].includes(operand.name) ? operand : undefined);
+    const group = (operand: XmlNode) => {
+      let token: XmlNode | undefined = operand;
+      while (token?.name === "mrow" && token.children.length === 1) token = children(token)[0];
+      return groupMathOperand(
+        operand,
+        token && ["mi", "mn", "mtext"].includes(token.name) ? token : undefined,
+      );
+    };
     node.children = [...group(numerator), "/", ...group(denominator)];
   }
 }
