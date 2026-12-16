@@ -54,6 +54,7 @@ describe("decodePullRequestPageJson", () => {
       headSha: "9f3a7c2d8b1e6f045a9c3d7e2b8f1a6c0d4e5f93",
       headRepositoryNameWithOwner: "fork/web",
       baseBranch: "master",
+      baseSha: "base-commit",
       state: "open",
       isDraft: false,
       mergeability: "unknown",

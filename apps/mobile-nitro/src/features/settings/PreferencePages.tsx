@@ -222,6 +222,21 @@ export function ChatScreen() {
       <Note>
         {m(msg("Long-press on send, which uses the other option once, is not available yet."))}
       </Note>
+      <GroupedSection title={m(msg("Opening threads"))}>
+        <ToggleRow
+          title={m(msg("Open threads at your last message"))}
+          description={m(
+            msg(
+              "Show your last message at the top with the reply below it, instead of jumping to the end.",
+            ),
+          )}
+          value={preferences.openThreadsAtLastUserMessage}
+          disabled={!preferencesLoaded}
+          onChange={(openThreadsAtLastUserMessage) =>
+            void savePreferences({ openThreadsAtLastUserMessage })
+          }
+        />
+      </GroupedSection>
       <GroupedSection title={m(msg("Attachments"))}>
         <ToggleRow
           title={m(msg("Resize image attachments"))}
