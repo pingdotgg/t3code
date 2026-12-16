@@ -16,7 +16,7 @@ import {
 } from "../connection/model.ts";
 import type { EnvironmentCatalogState } from "./connections.ts";
 import { v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
-import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
+import { EMPTY_SHELL_STATE, type EnvironmentShellState, ShellSyncError } from "./shell.ts";
 import {
   createSteadyShellAtoms,
   EMPTY_STEADY_SHELLS_STATE,
@@ -665,7 +665,7 @@ describe("createSteadyShellAtoms", () => {
     registry.set(shellStates(B), {
       ...EMPTY_SHELL_STATE,
       status: "cached",
-      error: Option.some("failed"),
+      error: Option.some(new ShellSyncError()),
     });
     expect(shown()).toEqual([[A], [A]]);
     registry.set(shellStates(A), { ...EMPTY_SHELL_STATE, status: "live" });

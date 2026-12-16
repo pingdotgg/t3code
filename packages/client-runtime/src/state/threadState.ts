@@ -1,14 +1,27 @@
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { msg } from "gt-i18n";
 
 import { EMPTY_THREAD_HISTORY_META, type ThreadHistoryMeta } from "./threadHistoryMerge.ts";
+
+export const THREAD_SYNC_ERROR = msg("Could not synchronize the thread.");
+
+/** The thread stream failed; `detail` is the server's own message when it gave one. */
+export class ThreadSyncError extends Schema.TaggedError<ThreadSyncError>()("ThreadSyncError", {
+  detail: Schema.optionalKey(Schema.String),
+}) {
+  override get message(): string {
+    return this.detail ?? THREAD_SYNC_ERROR;
+  }
+}
 
 export type EnvironmentThreadStatus = "empty" | "cached" | "synchronizing" | "live" | "deleted";
 
 export interface EnvironmentThreadState {
   readonly data: Option.Option<OrchestrationV2ThreadProjection>;
   readonly status: EnvironmentThreadStatus;
-  readonly error: Option.Option<string>;
+  readonly error: Option.Option<ThreadSyncError>;
   /**
    * Errors here are thread/history-local and must not be promoted into the environment
    * disconnect path.

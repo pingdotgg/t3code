@@ -205,7 +205,7 @@ export function ThreadGuestShareScreen() {
                 {!threadLoaded
                   ? threadDeleted
                     ? m(msg("This thread was deleted."))
-                    : (threadLoadError ?? m(msg("Checking for an active link…")))
+                    : (threadLoadError?.message ?? m(msg("Checking for an active link…")))
                   : activeShare !== null
                     ? activeShare.guestName !== null
                       ? m(
