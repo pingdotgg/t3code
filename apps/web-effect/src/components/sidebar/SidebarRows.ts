@@ -423,24 +423,18 @@ const FILLED_STATUS_ICONS = {
   woke: "alarmClock",
 } satisfies Partial<Record<TopStatusIcon, FilledIconName>>;
 
-export function StatusIcon<Msg>(h: Html.H<Msg>, icon: TopStatusIcon, size = 16) {
+export function StatusIcon<Msg>(h: Html.H<Msg>, icon: TopStatusIcon) {
   // Icons center on the line box; Inter's caps sit half a pixel above its middle.
   const nudge = "-translate-y-[0.5px]";
   if (icon === "working" || icon === "waiting" || icon === "connection") {
     const node = icon === "working" ? CircleDashed : icon === "waiting" ? CircleDotDashed : Unplug;
-    return LucideIcon(h, node, { size }).attr(
+    return LucideIcon(h, node, { size: 14 }).attr(
       "class",
-      `pointer-events-none shrink-0 ${nudge} ${STATUS_ICON_SIZE[size] ?? ""}`,
+      `pointer-events-none size-3.5 shrink-0 ${nudge}`,
     );
   }
-  return FilledIcon(h, FILLED_STATUS_ICONS[icon], size, nudge);
+  return FilledIcon(h, FILLED_STATUS_ICONS[icon], 14, nudge);
 }
-
-const STATUS_ICON_SIZE: Readonly<Record<number, string>> = {
-  12: "size-3",
-  14: "size-3.5",
-  16: "size-4",
-};
 
 function RenameField(h: H, m: M, title: string, variant: "card" | "slim") {
   return h.input
@@ -719,9 +713,9 @@ function JumpBadge<Msg>(h: Html.H<Msg>, label: string) {
 const JUMP_HINT_SLOT_CLASS =
   "grid justify-items-end [&>*]:col-start-1 [&>*]:row-start-1 [&>:not([data-jump-hint])]:invisible";
 
-function TopStatusLabel(h: H, view: RowView, thread: SidebarThread, iconSize = 14) {
+function TopStatusLabel(h: H, view: RowView, thread: SidebarThread) {
   return (
-    topStatusNode(h, topStatusOf(view, thread), iconSize) ??
+    topStatusNode(h, topStatusOf(view, thread)) ??
     h.span.class("tabular-nums text-secondary-label").children(view.age)
   );
 }
@@ -741,11 +735,11 @@ function topStatusOf(
 }
 
 /** The thread's status, such as Working or Done, or null when only its age shows. */
-function topStatusNode<Msg>(h: Html.H<Msg>, top: ReturnType<typeof topStatusOf>, iconSize = 14) {
+function topStatusNode<Msg>(h: Html.H<Msg>, top: ReturnType<typeof topStatusOf>) {
   if (top === null) return null;
   return h.span
     .class("inline-flex items-center gap-1 font-medium", top.className)
-    .children(StatusIcon(h, top.icon, iconSize), top.label);
+    .children(StatusIcon(h, top.icon), top.label);
 }
 
 function PinIndicator(h: H, m: M, thread: SidebarThread) {
@@ -1450,7 +1444,7 @@ export function SlimRow(
           OutlineStatus(h, view, thread)
         : section === "settled"
           ? h.span.class("tabular-nums").children(shortAge(settledTimestamp(thread), ctx.nowMs, m))
-          : TopStatusLabel(h, view, thread, 12);
+          : TopStatusLabel(h, view, thread);
   const action = (
     actionKey: string,
     label: string,
@@ -1610,7 +1604,7 @@ export function SlimRow(
                               "inline-flex items-center gap-1 font-medium text-info-foreground",
                             )
                             .children(
-                              StatusIcon(h, "woke", 12),
+                              StatusIcon(h, "woke"),
                               outline === null &&
                                 m(msg({ context: "thread status: woke from snooze" })`Woke`),
                             )
@@ -1643,7 +1637,7 @@ function OutlineStatus(h: H, view: RowView, thread: SidebarThread) {
         .attr("role", "img")
         .attr("aria-label", top.label)
         .class("inline-flex items-center", top.className)
-        .children(StatusIcon(h, top.icon, 12));
+        .children(StatusIcon(h, top.icon));
 }
 
 export function SectionHeader(
@@ -2332,7 +2326,7 @@ export function RecentThreadsOverlay(h: H, ctx: RowContext, switcher: RecentSwit
                     .class("flex shrink-0 items-center text-xs tabular-nums text-muted-foreground")
                     .children(
                       top !== null
-                        ? topStatusNode(h, top, 12)
+                        ? topStatusNode(h, top)
                         : current
                           ? m(msg({ context: "the thread you are on now" })`Current`)
                           : view.age,

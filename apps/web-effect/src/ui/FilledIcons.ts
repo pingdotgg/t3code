@@ -42,7 +42,6 @@ const maskUrl = (name: FilledIconName) => {
   if (cached !== undefined) return cached;
   const { shape, glyph, accent }: FilledShape = SHAPES[name];
   const stroke = "stroke-linecap='round' stroke-linejoin='round'";
-  // A filled shape reads heavier than an outline, so it draws a notch smaller.
   const svg = [
     "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'>",
     "<mask id='m'><rect width='24' height='24' fill='white'/>",
@@ -50,7 +49,7 @@ const maskUrl = (name: FilledIconName) => {
       ? ""
       : `<path d='${glyph}' fill='none' stroke='black' stroke-width='2.5' ${stroke}/>`,
     "</mask>",
-    `<g transform='translate(1.5 1.5) scale(0.875)' fill='black' stroke='black' stroke-width='2' ${stroke}>`,
+    `<g fill='black' stroke='black' stroke-width='2' ${stroke}>`,
     `<g mask='url(#m)'>${shape}</g>`,
     accent === undefined ? "" : `<path d='${accent}' fill='none'/>`,
     "</g></svg>",
