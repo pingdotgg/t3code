@@ -35,6 +35,8 @@ export type DiffPanelSelection =
       revealRequestId: number;
       /** A turn diff section key to narrow to; absent shows every repository. */
       repository?: string;
+      /** An earlier turn the diff starts from; absent compares the turn with its predecessor. */
+      fromRunId?: RunId;
     };
 
 /** The scope picked last in the panel's menu; threads without their own pick open on it. */
@@ -58,6 +60,8 @@ interface DiffPanelStoreState {
   selectBranchBaseRef: (ref: ScopedThreadRef, baseRef: string | null) => void;
   selectToolCall: (ref: ScopedThreadRef, target: ToolCallDiffTarget) => void;
   selectTurn: (ref: ScopedThreadRef, turnId: RunId, filePath?: string) => void;
+  /** Compares from an earlier turn through `turnId`; null returns to the single-turn diff. */
+  selectTurnRange: (ref: ScopedThreadRef, turnId: RunId, fromRunId: RunId | null) => void;
   selectTurnRepository: (ref: ScopedThreadRef, turnId: RunId, repository: string | null) => void;
   /** Records the checkout the commit came from; null is the thread's folder. */
   selectCommit: (ref: ScopedThreadRef, sha: string, repositoryPath: string | null) => void;
@@ -168,6 +172,26 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
             },
           };
         }),
+      selectTurnRange: (ref, turnId, fromRunId) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(ref);
+          const previous = state.byThreadKey[threadKey];
+          return {
+            byThreadKey: {
+              ...state.byThreadKey,
+              [threadKey]: {
+                kind: "turn",
+                turnId,
+                filePath: null,
+                revealRequestId: previous?.kind === "turn" ? previous.revealRequestId : 0,
+                ...(previous?.kind === "turn" && previous.repository !== undefined
+                  ? { repository: previous.repository }
+                  : {}),
+                ...(fromRunId === null ? {} : { fromRunId }),
+              },
+            },
+          };
+        }),
       selectTurnRepository: (ref, turnId, repository) =>
         set((state) => {
           const threadKey = scopedThreadKey(ref);
@@ -215,17 +239,15 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
         const threadKey = scopedThreadKey(ref);
         const previous = state.byThreadKey[threadKey];
         const latestTurnId = availableTurnIds[0];
-        if (
-          previous?.kind !== "turn" ||
-          latestTurnId === undefined ||
-          availableTurnIds.includes(previous.turnId)
-        ) {
-          return;
-        }
+        if (previous?.kind !== "turn" || latestTurnId === undefined) return;
+        const { fromRunId, ...single } = previous;
+        const turnId = availableTurnIds.includes(previous.turnId) ? previous.turnId : latestTurnId;
+        const keepFrom = fromRunId !== undefined && availableTurnIds.includes(fromRunId);
+        if (turnId === previous.turnId && (fromRunId === undefined || keepFrom)) return;
         set({
           byThreadKey: {
             ...state.byThreadKey,
-            [threadKey]: { ...previous, turnId: latestTurnId },
+            [threadKey]: { ...single, turnId, ...(keepFrom ? { fromRunId } : {}) },
           },
         });
       },

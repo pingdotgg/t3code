@@ -1,3 +1,4 @@
+import { resolveCheckpointRange } from "../lib/checkpointRange";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
@@ -551,10 +552,11 @@ export default function DiffPanel({
       : (orderedTurnDiffSummaries.find((summary) => summary.runId === selectedRunId) ??
         orderedTurnDiffSummaries[0]);
   const selectedCheckpointTurnCount = selectedTurn?.checkpointTurnCount;
+  const selectedFromRunId = diffSelection.kind === "turn" ? diffSelection.fromRunId : undefined;
   const reviewSectionId = toolCallSelection
     ? `tool-call:${toolCallSelection.threadId}:${toolCallSelection.itemId}`
     : selectedTurn
-      ? `turn:${selectedTurn.runId}`
+      ? `turn:${selectedTurn.runId}${selectedFromRunId === undefined ? "" : `:from:${selectedFromRunId}`}`
       : selectedCommitSha !== null
         ? `commit:${selectedCommitSha}`
         : selectedGitScope;
@@ -562,13 +564,11 @@ export default function DiffPanel({
     ? `${panelThreadRef.environmentId}:${panelThreadRef.threadId}:${reviewSectionId}`
     : null;
   const codeViewMountKey = collapseScopeKey ?? reviewSectionId;
+  const checkpointRange = selectedTurn
+    ? resolveCheckpointRange(selectedTurn, orderedTurnDiffSummaries, selectedFromRunId)
+    : null;
   const selectedCheckpointRange =
-    typeof selectedCheckpointTurnCount === "number"
-      ? {
-          fromTurnCount: Math.max(0, selectedCheckpointTurnCount - 1),
-          toTurnCount: selectedCheckpointTurnCount,
-        }
-      : null;
+    typeof selectedCheckpointTurnCount === "number" ? checkpointRange : null;
   const checkpointDiffScopeKey =
     (isGitRepo || hasRepositoryChanges) &&
     selectedTurn !== undefined &&
@@ -714,14 +714,17 @@ export default function DiffPanel({
       : selectedGitScope === "unstaged"
         ? gt`Uncommitted`
         : gt`Changes`;
-  const selectedTurnLabel = gt`Turn ${{ count: selectedCheckpointTurnCount ?? "?" }}`;
+  const compareFromTurn = checkpointRange?.fromTurn ?? null;
+  const selectedTurnLabel = compareFromTurn
+    ? gt`Turns ${{ from: compareFromTurn.checkpointTurnCount }} to ${{ to: selectedCheckpointTurnCount ?? "?" }}`
+    : gt`Turn ${{ count: selectedCheckpointTurnCount ?? "?" }}`;
   const selectedScopeLabel = toolCallSelection
     ? gt`Tool call`
     : selectedRunId === null
       ? selectedCommitSha !== null
         ? (selectedCommitSubject ?? gt({ context: "a git commit" })`Commit`)
         : selectedGitScopeLabel
-      : selectedTurn?.runId === latestTurn?.runId
+      : selectedTurn?.runId === latestTurn?.runId && !compareFromTurn
         ? gt`Latest turn`
         : selectedTurnLabel;
   const reviewSectionTitle = toolCallSelection
@@ -1285,6 +1288,13 @@ export default function DiffPanel({
       .getState()
       .selectTurnRepository(threadRef, selectedTurn.runId, key === ALL_REPOSITORIES ? null : key);
   };
+  const selectCompareFrom = (value: string) => {
+    if (!threadRef || !selectedTurn) return;
+    const fromTurn = orderedTurnDiffSummaries.find((summary) => `turn:${summary.runId}` === value);
+    useDiffPanelStore
+      .getState()
+      .selectTurnRange(threadRef, selectedTurn.runId, fromTurn?.runId ?? null);
+  };
   const selectScopeValue = (value: string) => {
     if (value === "unstaged" || value === "branch") {
       selectGitScope(value);
@@ -1412,6 +1422,46 @@ export default function DiffPanel({
                         </DropdownMenuRadioItem>
                       );
                     })}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+            ) : null}
+            {selectedTurn &&
+            orderedTurnDiffSummaries.some(
+              (summary) => summary.checkpointTurnCount < selectedTurn.checkpointTurnCount,
+            ) ? (
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>
+                  <T>Compare from</T>
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent>
+                  <DropdownMenuRadioGroup
+                    value={compareFromTurn ? `turn:${compareFromTurn.runId}` : "previous"}
+                    onValueChange={selectCompareFrom}
+                  >
+                    <DropdownMenuRadioItem value="previous" closeOnClick>
+                      <span>
+                        <T>Previous turn</T>
+                      </span>
+                    </DropdownMenuRadioItem>
+                    {orderedTurnDiffSummaries
+                      .filter(
+                        (summary) =>
+                          summary.checkpointTurnCount < selectedTurn.checkpointTurnCount - 1,
+                      )
+                      .map((summary) => (
+                        <DropdownMenuRadioItem
+                          key={summary.runId}
+                          value={`turn:${summary.runId}`}
+                          closeOnClick
+                        >
+                          <span>
+                            <T>
+                              Turn <Var>{summary.checkpointTurnCount}</Var>
+                            </T>
+                          </span>
+                        </DropdownMenuRadioItem>
+                      ))}
                   </DropdownMenuRadioGroup>
                 </DropdownMenuSubContent>
               </DropdownMenuSub>
