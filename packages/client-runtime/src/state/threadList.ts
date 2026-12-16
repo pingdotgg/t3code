@@ -104,22 +104,21 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
       ) &&
       (environmentId === null || thread.environmentId === environmentId) &&
       (scopedProjectKeys === null ||
-        scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)) &&
-      // Its continuation is on this list's Settled shelf.
-      !(
-        thread.continuesSettledIn !== undefined &&
-        (environmentId === null || thread.continuesSettledIn.startsWith(`${environmentId}:`)) &&
-        (scopedProjectKeys === null || shelfInScope(thread.continuesSettledIn, scopedProjectKeys))
-      ),
+        scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
   );
-  // Only a continuation the list shows hides its source; otherwise both would vanish.
+  // Only a continuation the list shows hides its source; otherwise both would vanish. A copy whose
+  // continuation is on this list's Settled shelf goes too, after this, so an earlier hop stays hidden.
   const movedCopies = movedThreadCopyKeys(listed);
-  if (movedCopies.size === 0) return listed;
+  const continuesOnShelf = (thread: T) =>
+    thread.continuesSettledIn !== undefined &&
+    (environmentId === null || thread.continuesSettledIn.startsWith(`${environmentId}:`)) &&
+    (scopedProjectKeys === null || shelfInScope(thread.continuesSettledIn, scopedProjectKeys));
+  if (movedCopies.size === 0 && !listed.some(continuesOnShelf)) return listed;
   return listed.filter(
     (thread) =>
       !movedCopies.has(
         threadEntityKey({ environmentId: thread.environmentId, threadId: thread.id }),
-      ),
+      ) && !continuesOnShelf(thread),
   );
 }
 
