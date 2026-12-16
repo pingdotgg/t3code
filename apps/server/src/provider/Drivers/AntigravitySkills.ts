@@ -74,7 +74,7 @@ export const ANTIGRAVITY_PLUGIN_MANIFEST_PATHS = [
 // agy ignores `skills` in an Agent Plugins manifest while its enable-agent-plugins-spec flag is on.
 const AGENT_PLUGINS_SCHEMA_PREFIX = "https://agent-plugins.org/schemas/";
 const decodePluginManifest = Schema.decodeUnknownOption(
-  // agy decodes like Go's encoding/json, so null leaves the default and a string is invalid.
+  // agy decodes like Go's encoding/json: null keeps the default, a string `disabled` is invalid.
   Schema.fromJsonString(
     Schema.Struct({
       disabled: Schema.optional(Schema.NullOr(Schema.Boolean)),
