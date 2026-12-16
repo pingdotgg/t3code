@@ -44,6 +44,11 @@ export function browserClientOs(identity: BrowserIdentity): ClientOs {
   return "other";
 }
 
+export function isMobileOs(identity: BrowserIdentity = navigator): boolean {
+  const os = browserClientOs(identity);
+  return os === "iOS" || os === "Android";
+}
+
 function browserFamily(userAgent: string): string {
   if (userAgent.trim() === "") return "unknown";
   if (/edg(?:e|a|ios)?\//i.test(userAgent)) return "Edge";
