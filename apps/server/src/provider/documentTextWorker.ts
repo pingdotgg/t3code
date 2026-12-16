@@ -236,7 +236,7 @@ function omitRepeatedWordDescription(figure: XmlNode | string | undefined, capti
   if (!figure || typeof figure === "string" || figure.name !== "p") return;
   const style = childNamed(childNamed(caption, "pPr"), "pStyle")?.attrs.val;
   if (style !== "ImageCaption" && style !== "Caption") return;
-  const picture = all(figure, "pic", ["txbxContent"]).next().value;
+  const picture = all(figure, "pic", ["txbxContent"]).find((pic) => pic.imageDescription);
   if (!picture?.imageDescription) return;
   const parts = [...text(figure)].filter((part) => typeof part !== "string" || part.trim());
   if (parts.length === 1 && picture.imageDescription === [...text(caption)].join("").trim())

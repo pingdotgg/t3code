@@ -441,6 +441,9 @@ describe("DocumentText", () => {
               ) +
               "<w:t>first.</w:t></w:r></w:p>" +
               "<w:p><w:r>" +
+              picture(
+                '<wp:docPr descr="Divider"><a:extLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ext><adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext></a:extLst></wp:docPr>',
+              ) +
               picture('<wp:docPr descr="Logo"/>') +
               "</w:r></w:p>" +
               '<w:p><w:pPr><w:pStyle w:val="ImageCaption"/></w:pPr><w:r><w:t>Logo</w:t></w:r></w:p>' +
@@ -455,7 +458,14 @@ describe("DocumentText", () => {
             "Callout box",
             "Open T3 & Co first.\n\nLogo",
           ],
-          absent: ["$500", "icon.png", "Picture", "[Extracted text truncated"],
+          absent: [
+            "$500",
+            "icon.png",
+            "Picture",
+            "Divider",
+            "Logo\n\nLogo",
+            "[Extracted text truncated",
+          ],
         },
         {
           ext: "xlsx",
