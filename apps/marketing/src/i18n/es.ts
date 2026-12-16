@@ -89,7 +89,8 @@ export const es: Messages = {
     nightly: "Nightly",
     intelNote: "¿Tienes un Mac con Intel? {link}.",
     intelLink: "Descarga la versión x64",
-    armNote: "¿Usas ARM? Descarga el {deb} o el {appimage} para arm64.",
+    linuxNote:
+      "Para actualizar desde la aplicación, instala el paquete .deb o ejecuta la AppImage directamente. Las copias extraídas no pueden actualizarse solas.",
     mobile: "Móvil",
     iphoneIpad: "iPhone y iPad",
     terminal: "Terminal",

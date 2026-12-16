@@ -88,7 +88,8 @@ export const ko: Messages = {
     nightly: "Nightly",
     intelNote: "Intel Mac을 쓰시나요? {link}.",
     intelLink: "x64 빌드 다운로드",
-    armNote: "ARM을 쓰시나요? arm64 {deb} 또는 {appimage}를 다운로드하세요.",
+    linuxNote:
+      "앱에서 업데이트하려면 .deb 패키지를 설치하거나 AppImage를 직접 실행하세요. 압축을 푼 복사본은 자체 업데이트가 불가능합니다.",
     mobile: "모바일",
     iphoneIpad: "iPhone & iPad",
     terminal: "터미널",

@@ -407,6 +407,7 @@ function LinkRequestSheet(props: {
 
   return (
     <ScrollPage
+      lazy
       gap={20}
       paddingTop={20}
       paddingBottom={20}

@@ -1,13 +1,13 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
-import { msg } from "gt-react";
+import { type M, mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { getRenderablePatch, resolveFileDiffPath } from "./diffRendering";
 
 type FileChange = Extract<OrchestrationV2TurnItem, { type: "file_change" }>;
 
-function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes">) {
+function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes">, m: M) {
   let patch = item.diffStr;
   if (!patch) return patch;
   const change = item.changes?.[0];
@@ -19,7 +19,7 @@ function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes"
     !multiFilePatch && (change?.operation === "add" || change?.operation === "delete");
   if (patch.startsWith("diff --git ") || patch.startsWith("--- ")) {
     if (!rawFileOperation) return patch;
-    const parsed = getRenderablePatch(patch, "tool-call-format");
+    const parsed = getRenderablePatch(patch, "tool-call-format", undefined, m);
     if (
       parsed?.kind === "files" &&
       parsed.files.every((file) => {
@@ -67,6 +67,10 @@ function relativeHeaderPaths(patch: string | undefined, workspaceRoot: string | 
   const segments = workspaceRoot?.split(windows ? /[\\/]+/ : /\/+/);
   while (segments?.at(-1) === "") segments.pop();
   if (!patch || !segments?.some(Boolean)) return patch;
+  // A matching POSIX header must contain the last workspace segment, raw or Git-quoted.
+  const leaf = segments.at(-1)!;
+  if (!windows && !patch.includes(leaf) && !patch.includes(JSON.stringify(leaf).slice(1, -1)))
+    return patch;
   const separator = windows ? String.raw`[\\/]+` : "/+";
   const headerPrefix = (quoted: boolean) => {
     const root = segments
@@ -119,7 +123,7 @@ export function toolCallDiff(
   item: Pick<FileChange, "diffStr" | "fileName" | "changes" | "oldStr" | "newStr"> &
     Partial<Pick<FileChange, "status">>,
   workspaceRoot?: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const diff = recordedText(item.diffStr);
   const operation = item.changes?.[0]?.operation;
@@ -147,21 +151,22 @@ export function toolCallDiff(
         )
       : undefined;
   // A cut inside a later file's header leaves a section without a hunk, which parses as a nameless file.
-  const lastHeader = Math.max(
-    diff.text?.lastIndexOf("\ndiff --git ") ?? -1,
-    diff.text?.lastIndexOf("\nIndex: ") ?? -1,
-  );
-  const diffText =
-    diff.truncated &&
-    (item.changes?.length ?? 0) > 1 &&
-    lastHeader >= 0 &&
-    !diff.text?.includes("\n@@", lastHeader)
-      ? diff.text?.slice(0, lastHeader + 1)
-      : diff.text;
+  let diffText = diff.text;
+  if (diff.truncated && diffText && (item.changes?.length ?? 0) > 1) {
+    const lastHeader = Math.max(
+      diffText.lastIndexOf("\ndiff --git "),
+      diffText.lastIndexOf("\nIndex: "),
+    );
+    if (lastHeader >= 0 && !diffText.includes("\n@@", lastHeader))
+      diffText = diffText.slice(0, lastHeader + 1);
+  }
   const patch =
     recordedPatch && recordedPatch.hunks.length > 0
       ? formatPatch(recordedPatch, FILE_HEADERS_ONLY)
-      : toolCallPatch({ ...item, ...(diffText === undefined ? {} : { diffStr: diffText }) });
+      : toolCallPatch(
+          { ...item, ...(diffText === undefined ? {} : { diffStr: diffText }) },
+          resolve,
+        );
   return {
     patch: relativeHeaderPaths(patch, workspaceRoot),
     content: patch?.trim()

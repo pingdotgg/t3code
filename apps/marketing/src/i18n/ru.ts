@@ -88,7 +88,8 @@ export const ru: Messages = {
     nightly: "Nightly",
     intelNote: "Mac на Intel? {link}.",
     intelLink: "Скачайте сборку x64",
-    armNote: "На ARM? Скачайте {deb} или {appimage} для arm64.",
+    linuxNote:
+      "Для обновления из приложения установите пакет .deb или запускайте файл AppImage напрямую. Распакованные копии не могут обновляться самостоятельно.",
     mobile: "Мобильные приложения",
     iphoneIpad: "iPhone и iPad",
     terminal: "Терминал",
