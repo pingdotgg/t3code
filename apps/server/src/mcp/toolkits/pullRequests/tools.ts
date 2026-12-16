@@ -490,20 +490,20 @@ const WatchPullRequestInput = Schema.Struct({
   delivery: Schema.optional(
     PullRequestWatchDelivery.annotate({
       description:
-        "inbox snoozes when ready and alerts the user without turns. Leave on at handback. agent wakes you. Omit to keep, default agent.",
+        "snooze until next update or inbox through closure. Both notify the user without turns. Leave on at handback. Default agent.",
     }),
   ),
   until: Schema.optional(
     PullRequestWatchUntil.annotate({
       description:
-        'Agent watches hold Working through "checks" (default) or until "merged" or closed if you must act. Omit to keep.',
+        "Hold Working through checks (default) or until merged or closed when you must act. Omit to keep.",
     }),
   ),
 });
 
 const WatchPullRequestTool = Tool.make("watch_pull_request", {
   description:
-    "Watch an open PR, linking if needed. End your turn. Agent watches wake you on failed or passed required checks, new comments or reviews, conflicts and merge or close unless you did it. Handle old feedback first. Never rearm on wake. Check merge readiness yourself.",
+    "Watch and link an open PR. End your turn. Agent wakes on check results, new comments or reviews, conflicts and merge or close unless you did it. Handle old feedback first. Never rearm on wake. Verify before merging.",
   parameters: WatchPullRequestInput,
   success: WatchPullRequestResult,
   failure: PullRequestToolError,

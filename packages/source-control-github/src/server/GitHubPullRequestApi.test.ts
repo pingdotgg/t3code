@@ -92,6 +92,7 @@ const coreResponse = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
         mergedBy: null,
         closedAt: null,
         isCrossRepository: false,
+        lastClose: { nodes: [] },
         maintainerCanModify: true,
         headRepositoryOwner: null,
         headRepository: null,

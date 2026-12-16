@@ -78,14 +78,20 @@ Without a supported hosting integration, the link is saved but its status cannot
 
 ### Track a PR in your inbox
 
-Open **Linked items** on web or desktop, or long-press a linked PR on mobile. Choose **Track & snooze** to set the thread aside while the server watches for feedback. For a draft, **Track when ready** waits until the PR is ready for review. If the PR already needs attention, the thread stays visible.
+Open **Linked items** on web or desktop, or long-press a linked PR on mobile. Choose how long to wait.
+
+- **Snooze until next update** brings the thread back once for new feedback, a push, a conflict or a check result. It then stops watching. **Wake thread** cancels the wait.
+- **Track & snooze** keeps watching through feedback and passing checks until the PR merges or closes. For a draft, **Track when ready** waits until the PR is ready for review. If the PR already needs attention, the thread stays visible.
+- **Watch with agent** sends updates to the agent. Switching to inbox tracking hands the PR to you.
+
+With ongoing inbox tracking, the following rules apply.
 
 - New comments, changed findings, reviews and blockers bring the thread back to Active. Open the linked PR’s menu and choose **Open update** to see the source. Passing checks stay quiet.
 - If the PR is still open after four days, T3 reminds you once. The server checks the current PR state first, including after a restart.
 - A merge cancels the reminder and uses your [settlement rules](./thread-sidebar.md#settlement-rules-and-hooks). Closing without merging brings the thread back with a link to the explanation when one is available. Settle it when you’re done.
-- **Wake thread** lets you work on the PR while tracking continues. Snooze indefinitely to wait for the next update. **Stop tracking** cancels the reminder and leaves the PR linked. **Resume tracking** checks what changed while tracking was off.
+- With ongoing tracking, **Wake thread** lets you work while tracking continues. A timed snooze you set yourself keeps its deadline when feedback arrives. Snooze indefinitely to wait for the next update. **Stop tracking** cancels the reminder and leaves the PR linked. **Resume tracking** checks what changed while tracking was off.
 
-In **Settings → Projects**, select the project and open **PR tracking** to track newly created PRs automatically on that server. You can also change the follow-up delay for new watches, set label preferences or copy a prompt to set up [shared rules](./t3-json.md#pr-tracking). The server tracks PRs while your apps are closed. Tracking alone never starts an agent turn.
+In **Settings → Projects**, select the project and open **PR tracking** to track newly created PRs automatically on that server. If you have several environments selected, choose one before editing its rules. You can also change the follow-up delay for new watches, set label preferences or copy a prompt to set up [shared rules](./t3-json.md#pr-tracking). The server tracks PRs while your apps are closed. Tracking alone never starts an agent turn.
 
 ## GitHub stacks
 

@@ -23808,5 +23808,10 @@
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
-  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon."
+  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon.",
+  "18206514f87d1924": "Jusqu’à la prochaine mise à jour",
+  "6556aefe46b82683": "Reporter jusqu’à la prochaine mise à jour",
+  "f180ac450eec4273": "Reporter jusqu’à la prochaine mise à jour",
+  "496859c5a1b0aac2": "Impossible d’enregistrer les paramètres de suivi des PR. Réessayez.",
+  "2d1bde7b643dd1c6": "Suivre avec l’agent"
 }

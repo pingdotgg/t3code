@@ -230,7 +230,9 @@ export function isAutoSettlementCandidate(
   // Closing without merging asks for a decision even after the watch itself has ended.
   if (
     visibleThreadPullRequests(thread.pullRequests ?? []).some(
-      (link) => link.watch?.inbox !== undefined || link.inboxNotice?.kind === "closed",
+      (link) =>
+        link.watch?.inbox !== undefined ||
+        (link.snapshot?.state === "closed" && link.inboxNotice?.kind === "closed"),
     )
   )
     return false;

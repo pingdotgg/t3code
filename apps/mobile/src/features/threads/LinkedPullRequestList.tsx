@@ -117,7 +117,18 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
               },
             )}`
           : undefined,
-        watching ? gt`watching` : undefined,
+        link.watch?.inbox
+          ? link.watch.inbox.once
+            ? gt`Until next update`
+            : gt`Tracking`
+          : watching
+            ? gt`watching`
+            : undefined,
+        link.inboxNotice?.summary,
+        link.watch?.inbox?.status,
+        link.watch?.inbox?.followUpAt && !link.watch.inbox.notifiedAt
+          ? [gt`Follow up`, new Date(link.watch.inbox.followUpAt).toLocaleDateString()].join(" ")
+          : undefined,
         checks === null
           ? undefined
           : snapshot?.checksState === "passing"
@@ -222,7 +233,9 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
           {snapshot?.title ?? gt`Waiting for host state`}
         </Text>
         {link.watch?.inbox ? (
-          <Text className="text-xs text-foreground-muted">{gt`Tracking`}</Text>
+          <Text className="text-xs text-foreground-muted">
+            {link.watch.inbox.once ? gt`Until next update` : gt`Tracking`}
+          </Text>
         ) : null}
         {link.inboxNotice ? (
           <Text className="text-xs text-foreground">{link.inboxNotice.summary}</Text>

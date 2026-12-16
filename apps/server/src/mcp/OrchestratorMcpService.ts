@@ -1090,7 +1090,7 @@ function threadPullRequests(
         watching: link.watch !== undefined,
         watchStartedAt: link.watch?.startedAt ?? null,
         ...(link.watch?.inbox && {
-          delivery: "inbox" as const,
+          delivery: link.watch.inbox.once ? ("snooze" as const) : ("inbox" as const),
           followUpAt: link.watch.inbox.followUpAt,
         }),
         ...(link.inboxNotice && { inboxNotice: link.inboxNotice }),

@@ -1029,6 +1029,7 @@ export const make = Effect.gen(function* () {
       const merging = status.merge.reasons?.some((reason) => MERGE_IN_FLIGHT.has(reason)) ?? false;
       return {
         ...Json.toChangeRequest(listed, input),
+        labelsComplete: labels.next === null,
         autoMergeEnabled: merging,
         headSha: pull.headOid,
         body: pull.description ?? "",

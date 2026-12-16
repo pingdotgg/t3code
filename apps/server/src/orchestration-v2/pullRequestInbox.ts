@@ -1,5 +1,4 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- The synchronous evaluator stores only short fingerprints, never whole comment bodies.
-import * as NodeCrypto from "node:crypto";
+import { pullRequestDigest as digest } from "@t3tools/shared/threadPullRequests";
 import * as DateTime from "effect/DateTime";
 import type {
   PullRequestComment,
@@ -11,7 +10,6 @@ import type {
 import type { PullRequestTrackingSettings } from "@t3tools/shared/projectSettings";
 import { evaluatePullRequestWatch, pullRequestRemarkSnippet } from "./pullRequestWatch.ts";
 
-const digest = (value: string) => NodeCrypto.hash("sha256", value).slice(0, 16);
 const meaningfulBody = (remark: PullRequestComment) => {
   const body = remark.body.replace(/\r\n?/g, "\n");
   const login = remark.author?.login.toLowerCase().replace(/\[bot\]$/, "");
@@ -21,11 +19,16 @@ const meaningfulBody = (remark: PullRequestComment) => {
     login === "macroscopeapp" ||
     login === "coderabbitai";
   if (!bot) return body;
+  const visible = body.replaceAll(/<!--[\s\S]*?-->/g, "").trim();
+  if (
+    /^(?:[⏳🔄▶️ ]*)?(?:re[- ]?checking|re[- ]?reviewing|review in progress)[ .…!]*$/iu.test(
+      visible,
+    )
+  )
+    return "";
   if (
     login === "macroscopeapp" &&
-    /^Dismissing prior approval to re-evaluate [a-f0-9]{7,40}\.?$/i.test(
-      body.replaceAll(/<!--[\s\S]*?-->/g, "").trim(),
-    )
+    /^Dismissing prior approval to re-evaluate [a-f0-9]{7,40}\.?$/i.test(visible)
   )
     return "";
   // Strip whole progress lines only. A finding in the same edit still changes the digest.
@@ -62,14 +65,18 @@ export function evaluatePullRequestInbox(input: {
 }): { next: ThreadPullRequestWatch; notice?: PullRequestInboxNotice } {
   const { watch, detail, remarks, now, settings } = input;
   const inbox = watch.inbox!;
-  if (detail.state !== "open" || (detail.isDraft && !inbox.followUpAt)) return { next: watch };
+  if (detail.state !== "open") return { next: watch };
+  const { status: _status, interrupted: _interrupted, ...retainedInbox } = inbox;
+  if (!inbox.once && detail.isDraft && !inbox.followUpAt)
+    return { next: inbox.interrupted ? { ...watch, inbox: retainedInbox } : watch };
 
   const report = evaluatePullRequestWatch(watch, detail, remarks, now);
-  const activating = inbox.followUpAt === undefined;
-  const followUpAt =
-    inbox.followUpAt ??
-    DateTime.formatIso(DateTime.makeUnsafe(now + settings.followUpDays * 86_400_000));
-  const due = !inbox.notifiedAt && now >= Date.parse(followUpAt);
+  const activating = !inbox.once && inbox.followUpAt === undefined;
+  const followUpAt = inbox.once
+    ? undefined
+    : (inbox.followUpAt ??
+      DateTime.formatIso(DateTime.makeUnsafe(now + settings.followUpDays * 86_400_000)));
+  const due = followUpAt && !inbox.notifiedAt && now >= Date.parse(followUpAt);
   const digests: Record<string, string> = { ...inbox.digests };
   const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();
   const feedback: PullRequestComment[] = [];
@@ -98,7 +105,7 @@ export function evaluatePullRequestInbox(input: {
       feedback.push(remark);
     digests[key] = current;
   }
-  const names = detail.labels.map((label) => label.name);
+  const names = inbox.once ? [] : detail.labels.map((label) => label.name);
   const previousLabels = new Set(inbox.labels ?? []);
   const newlyMatched = names.filter(
     (name) => settings.labels[name]?.action === "wake" && (activating || !previousLabels.has(name)),
@@ -118,15 +125,43 @@ export function evaluatePullRequestInbox(input: {
             check.status === "action-required"),
       )
       .map((check) => `${check.status}:${check.name}`),
-    ...(detail.mergeability === "conflicting" ? ["conflict"] : []),
-    ...(detail.rebaseRequired === true ? ["rebase"] : []),
+    ...(report.next.conflicting ? ["conflict"] : []),
+    ...(report.next.rebaseRequired === true ? ["rebase"] : []),
     ...(detail.reviewDecision === "changes-requested" ? ["changes-requested"] : []),
   ];
-  const oldBlockers = new Set((digests["$blockers"] ?? "").split(","));
-  const newBlockers = blockers.filter((blocker) => !oldBlockers.has(digest(blocker)));
-  if (!detail.checks.some((check) => check.placeholder === true))
-    digests["$blockers"] = blockers.map(digest).join(",");
+  const oldBlockers = new Set(digests["$blockers"]?.split(",").filter(Boolean));
+  const known = blockers.map(digest);
+  const newBlockers = blockers.filter((_, i) => !oldBlockers.has(known[i]!));
+  // An incomplete response can establish a failure, but cannot clear one.
+  digests["$blockers"] = detail.checks.some((check) => check.placeholder)
+    ? [...new Set([...oldBlockers, ...known])].join(",")
+    : known.join(",");
   const reasons: string[] = [];
+  const removal = report.changes.find((change) => change.kind === "merge-queue-removed");
+  if (removal)
+    reasons.push(
+      removal.reason ? "Removed from merge queue · " + removal.reason : "Removed from merge queue",
+    );
+  if (inbox.once) {
+    if (watch.headSha && report.next.headSha !== watch.headSha) reasons.push("New commits");
+    if (
+      report.changes.some(
+        (change) => change.kind === "checks-passed" || change.kind === "checks-finished",
+      )
+    )
+      reasons.push("Checks finished");
+    if (
+      detail.reviewDecision === "approved" &&
+      inbox.reviewDecision !== undefined &&
+      inbox.reviewDecision !== "approved"
+    )
+      reasons.push("Approved");
+    if (
+      watch.awaitingBaseline === "all" &&
+      !report.changes.some((change) => change.kind === "checks-failed")
+    )
+      newBlockers.length = 0;
+  }
   if (feedback.length) {
     const first = feedback[feedback.length - 1]!;
     reasons.push(
@@ -147,10 +182,9 @@ export function evaluatePullRequestInbox(input: {
     reasons.push(...newlyMatched.map((name) => settings.labels[name]?.text?.trim() || name));
   if (due) reasons.push("Still open. Follow-up is due");
   const at = DateTime.formatIso(DateTime.makeUnsafe(now));
-  const { status: _status, interrupted: _interrupted, ...retainedInbox } = inbox;
   const nextInbox = {
     ...retainedInbox,
-    followUpAt,
+    ...(followUpAt ? { followUpAt } : { reviewDecision: detail.reviewDecision ?? null }),
     ...(due ? { notifiedAt: at } : {}),
     labels,
     digests: {
@@ -170,9 +204,11 @@ export function evaluatePullRequestInbox(input: {
           notice: {
             kind: feedback.length
               ? ("feedback" as const)
-              : newBlockers.length || newlyMatched.length
+              : removal || newBlockers.length || newlyMatched.length
                 ? ("blocked" as const)
-                : ("follow-up" as const),
+                : due
+                  ? ("follow-up" as const)
+                  : ("activity" as const),
             at,
             summary: reasons.join(" · ").slice(0, 480),
             url: feedback.at(-1)?.url ?? detail.url,
@@ -186,29 +222,57 @@ export function closedPullRequestNotice(
   link: ThreadPullRequestLink,
   remarks: readonly PullRequestComment[] | null,
   now: number,
+  closedBy?: string,
 ): PullRequestInboxNotice {
   const closedAt = Date.parse(link.snapshot?.closedAt ?? "");
-  const explanation = remarks?.findLast((remark) => {
+  let explanation: { author: string; text: string; at: string; url: string } | undefined;
+  const closer = closedBy?.toLowerCase().replace(/\[bot\]$/, "");
+  for (const remark of remarks ?? []) {
+    if (!remark.author) continue;
+    const sameActor = closer === remark.author.login.toLowerCase().replace(/\[bot\]$/, "");
+    if (closer && !sameActor) continue;
     const created = Date.parse(remark.createdAt);
+    const age = closedAt - created;
+    if (!Number.isFinite(age) || age < -60_000 || age > 86_400_000) continue;
+    const text = remark.body
+      .replace(/<!--[\s\S]*?-->/g, "")
+      .replace(/^\s*>[^\n]*/gm, "")
+      .trim();
     if (
-      !remark.author ||
-      !Number.isFinite(closedAt) ||
-      created > closedAt ||
-      closedAt - created > 86_400_000
+      !text ||
+      /^(?:I(?:'m| am) )?clos(?:ing|ed?)(?: (?:this|the))?(?: (?:pr|pull request))?[.! ]*$/i.test(
+        text,
+      )
     )
-      return false;
-    // Quote explicit closing statements, never infer motive from the last review or a label.
-    return /^(?:I(?:'m| am| will be| have been)?\s+)?clos(?:e|ing|ed)(?:\s+(?:this|the)(?:\s+(?:pull request|PR))?)?(?:\s+(?:because|as|since|in favor of|in favour of|due to)\s+|:\s*)\S/i.test(
-      remark.body.trim(),
-    );
-  });
+      continue;
+    // Only label an explicit closing statement as a reason. A nearby remark from
+    // the closer may instead be a question or an unrelated review.
+    const explicit =
+      /^(?:I(?:'m| am| will be| have been)?\s+)?clos(?:e|ing|ed)(?:\s+(?:this|the)(?:\s+(?:pull request|PR))?)?(?:\s+(?:because|as|since|in favou?r of|due to|for)\s+|:\s*)\S/i.test(
+        text,
+      );
+    const triage =
+      sameActor &&
+      remark.kind === "issue-comment" &&
+      age < 300_000 &&
+      (/\b(?:closing|being closed|we are closing|close this (?:pr|pull request))\b/i.test(text) ||
+        /\brequires .{0,32}prior approval\b/i.test(text));
+    if (!explicit && !triage) continue;
+    if (explanation && Date.parse(explanation.at) >= created) continue;
+    explanation = {
+      author: remark.author.login,
+      at: remark.createdAt,
+      text,
+      url: remark.url ?? link.url,
+    };
+  }
   return {
     kind: "closed",
     at: DateTime.formatIso(DateTime.makeUnsafe(now)),
     summary: explanation
-      ? `Closed without merging. ${explanation.author!.login} (${explanation.createdAt}): “${excerpt(explanation.body)}”`
+      ? `Closed without merging. ${explanation.author} (${explanation.at}): “${excerpt(explanation.text)}”`
       : remarks === null
-        ? "Closed without merging. Couldn’t verify the reason yet."
+        ? "Closed without merging. Couldn’t verify the reason."
         : "Closed without merging. No explicit closing reason was identified in the PR discussion.",
     url: explanation?.url ?? link.url,
   };

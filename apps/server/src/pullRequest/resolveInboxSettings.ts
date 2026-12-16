@@ -18,7 +18,7 @@ export const resolveInboxSettings = Effect.fn("PullRequestWatch.resolveInboxSett
   const settings = yield* settingsService.getSettings.pipe(
     Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS),
   );
-  if (!baseBranch || baseBranch.length > 255 || !/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(baseBranch)) {
+  if (!baseBranch || baseBranch.length > 255 || baseBranch.includes("\0")) {
     return resolvePrTracking(settings, projectId, null, repository);
   }
   const projects = yield* ProjectService.ProjectService;
@@ -33,10 +33,10 @@ export const resolveInboxSettings = Effect.fn("PullRequestWatch.resolveInboxSett
     ...(project.value.trackedFolders ?? []).map((folder) => folder.path),
   ];
   for (const root of roots) {
-    const identity = yield* identities.resolve(root);
+    const identity = yield* identities.resolve(root).pipe(Effect.orElseSucceed(() => null));
     if (identity?.canonicalKey.toLowerCase() !== repository) continue;
     const remote = identity.locator.remoteName;
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(remote)) continue;
+    if (!remote || remote.includes("\0")) continue;
     const ref = `refs/remotes/${remote}/${baseBranch}`;
     const valid = yield* vcs
       .run({

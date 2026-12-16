@@ -84,11 +84,11 @@ export const ThreadPullRequestKey = Schema.Struct({
 });
 export type ThreadPullRequestKey = typeof ThreadPullRequestKey.Type;
 
-export const PullRequestWatchDelivery = Schema.Literals(["agent", "inbox"]);
+export const PullRequestWatchDelivery = Schema.Literals(["agent", "inbox", "snooze"]);
 export type PullRequestWatchDelivery = typeof PullRequestWatchDelivery.Type;
 
 export const PullRequestInboxNotice = Schema.Struct({
-  kind: Schema.Literals(["feedback", "blocked", "follow-up", "closed", "unavailable"]),
+  kind: Schema.Literals(["activity", "feedback", "blocked", "follow-up", "closed", "unavailable"]),
   at: IsoDateTime,
   summary: TrimmedNonEmptyString,
   url: Schema.optional(TrimmedNonEmptyString),
@@ -96,6 +96,8 @@ export const PullRequestInboxNotice = Schema.Struct({
 export type PullRequestInboxNotice = typeof PullRequestInboxNotice.Type;
 
 const PullRequestInbox = Schema.Struct({
+  once: Schema.optional(Schema.Boolean),
+  reviewDecision: Schema.optional(Schema.NullOr(PullRequestReviewDecision)),
   followUpAt: Schema.optional(IsoDateTime),
   pendingSnooze: Schema.optional(Schema.Boolean),
   notifiedAt: Schema.optional(IsoDateTime),

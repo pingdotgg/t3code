@@ -14274,5 +14274,8 @@
     "”."
   ],
   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
-  "184a922d82984a2b": "Färdighetens instruktioner skulle göra meddelandet för långt att skicka. Korta ner utkastet eller välj en kortare färdighet."
+  "184a922d82984a2b": "Färdighetens instruktioner skulle göra meddelandet för långt att skicka. Korta ner utkastet eller välj en kortare färdighet.",
+  "54676ef969357a68": "Till nästa uppdatering",
+  "6556aefe46b82683": "Pausa till nästa uppdatering",
+  "2d1bde7b643dd1c6": "Bevaka med agent"
 }

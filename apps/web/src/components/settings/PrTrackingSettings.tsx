@@ -15,6 +15,7 @@ import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 
 export function PrTrackingSettings() {
+  const gt = useGT();
   const context = useOptionalSettingsScope();
   const target = context?.target;
   const { environments } = useEnvironments();
@@ -35,9 +36,25 @@ export function PrTrackingSettings() {
     !writable
   )
     return null;
+  if (new Set(context.scope.environmentIds).size > 1)
+    return (
+      <SettingsSection title={gt`PR tracking`}>
+        <p>
+          <T>Environment-wide setting. Select an environment to change it.</T>
+        </p>
+      </SettingsSection>
+    );
+  const settings = environment.serverConfig.settings;
+  const overrides = settings.projectSettingsOverrides[member.id]?.prTracking?.[repository];
   return (
     <PrTrackingEditor
-      key={`${member.environmentId}:${repository}`}
+      key={JSON.stringify([
+        member.environmentId,
+        member.id,
+        repository,
+        settings.prTracking[repository],
+        overrides,
+      ])}
       member={member}
       settings={environment.serverConfig.settings}
       file={context.projectFiles.get(member.physicalProjectKey) ?? null}
@@ -60,9 +77,14 @@ function PrTrackingEditor({
   const gt = useGT();
   const save = useAtomCommand(serverEnvironment.updateSettings, "PR tracking settings update");
   const { copyToClipboard, isCopied } = useCopyToClipboard();
-  const saved = settings.prTracking[repository];
+  const project = settings.projectSettingsOverrides[member.id];
+  const local = project?.prTracking?.[repository];
+  const saved = local ?? settings.prTracking[repository];
+  const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [autoTrack, setAutoTrack] = useState(saved?.autoTrack ?? false);
+  const [autoTrack, setAutoTrack] = useState(
+    saved?.autoTrack ?? settings.prTracking[repository]?.autoTrack ?? false,
+  );
   const [days, setDays] = useState(saved?.followUpDays?.toString() ?? "");
   const [labels, setLabels] = useState(saved?.labels ?? {});
   const [newLabel, setNewLabel] = useState("");
@@ -73,20 +95,25 @@ function PrTrackingEditor({
     days === "" || (Number.isInteger(daysNumber) && daysNumber >= 1 && daysNumber <= 365);
   const saveRules = async () => {
     setSaving(true);
-    await save({
+    setFailed(false);
+    const rules = { autoTrack, ...(days === "" ? {} : { followUpDays: daysNumber }), labels };
+    const result = await save({
       environmentId: member.environmentId,
       input: {
-        patch: {
-          prTracking: {
-            [repository]: {
-              autoTrack,
-              ...(days === "" ? {} : { followUpDays: daysNumber }),
-              labels,
-            },
-          },
-        },
+        patch:
+          local && project
+            ? {
+                projectSettingsOverrides: {
+                  [member.id]: {
+                    ...project,
+                    prTracking: { ...project.prTracking, [repository]: rules },
+                  },
+                },
+              }
+            : { prTracking: { [repository]: rules } },
       },
     });
+    setFailed(result._tag === "Failure");
     setSaving(false);
   };
   return (
@@ -108,6 +135,7 @@ function PrTrackingEditor({
         description={gt`Snooze threads when pull requests created here are ready for review.`}
         control={
           <Switch
+            aria-label={gt`Track new pull requests automatically`}
             checked={autoTrack}
             onCheckedChange={(checked) => setAutoTrack(Boolean(checked))}
           />
@@ -120,7 +148,11 @@ function PrTrackingEditor({
           <Input
             aria-label={gt`Follow-up delay (days)`}
             type="number"
-            placeholder={String(file?.prTracking?.followUpDays ?? 4)}
+            placeholder={String(
+              (local && settings.prTracking[repository]?.followUpDays) ??
+                file?.prTracking?.followUpDays ??
+                4,
+            )}
             min={1}
             max={365}
             value={days}
@@ -240,6 +272,13 @@ function PrTrackingEditor({
       />
       <SettingsRow
         title={gt`Save personal rules`}
+        description={
+          failed ? (
+            <span role="alert">
+              <T>Couldn’t save PR tracking settings. Try again.</T>
+            </span>
+          ) : undefined
+        }
         control={
           <Button size="sm" disabled={saving || !validDays} onClick={() => void saveRules()}>
             <T>Save</T>

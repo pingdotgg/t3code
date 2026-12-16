@@ -250,7 +250,10 @@ const make = Effect.gen(function* () {
     return {
       ...target,
       watching: current !== undefined,
-      ...(current?.inbox && { delivery: "inbox" as const, followUpAt: current.inbox.followUpAt }),
+      ...(current?.inbox && {
+        delivery: current.inbox.once ? ("snooze" as const) : ("inbox" as const),
+        followUpAt: current.inbox.followUpAt,
+      }),
       wasWatching,
       ...(checksStateAtStart !== undefined && { checksState: checksStateAtStart }),
       ...(snoozedUntil !== undefined && { snoozedUntil }),

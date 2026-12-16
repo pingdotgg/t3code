@@ -280,6 +280,7 @@ export const make = Effect.gen(function* () {
       threadVisitedTracking: true,
       threadPullRequests: true,
       threadPullRequestWatch: true,
+      threadPullRequestSnooze: true,
       threadPullRequestInbox: true,
       pullRequestStackActions: true,
       threadPullRequestLinking: true,

@@ -2328,6 +2328,7 @@ const make = Effect.gen(function* () {
               : {}),
             ...(changeRequest.mergedBy ? { mergedBy: changeRequest.mergedBy } : {}),
             closedAt: changeRequest.closedAt,
+            ...(changeRequest.closedBy && { closedBy: changeRequest.closedBy }),
             reviewers: changeRequest.reviewers,
             labels: changeRequest.labels,
             ...(changeRequest.labelsComplete === undefined

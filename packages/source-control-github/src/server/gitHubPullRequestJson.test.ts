@@ -381,6 +381,7 @@ describe("pull request detail decoding", () => {
             baseRefName: "main",
             headRefOid: "abc123",
             isCrossRepository: false,
+            lastClose: { nodes: [] },
             maintainerCanModify: true,
             headRepositoryOwner: null,
             headRepository: null,

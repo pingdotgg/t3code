@@ -450,8 +450,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }),
   );
 
-  it.effect.each(["merged", "closed"] as const)(
-    "tracks feedback through %s without a provider run",
+  it.effect.each(["merged", "closed", "snooze"] as const)(
+    "tracks a PR without a provider run until %s",
     (terminal) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -490,7 +490,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             repository: "pingdotgg/t3code",
             number: 12,
             watching,
-            delivery: "inbox",
+            delivery: terminal === "snooze" ? "snooze" : "inbox",
             link: { url, source: "manual" },
           });
         if (terminal === "merged") {
@@ -533,6 +533,28 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         );
         const makeReactor = PullRequestWatchReactor.makeFromSource.pipe(Effect.provide(host));
         const first = yield* makeReactor;
+        if (terminal === "snooze") {
+          detail = {
+            ...detail,
+            isDraft: false,
+            checks: [{ name: "build", status: "pending", description: null, url: null }],
+          };
+          yield* first.sweep;
+          const sleeping = (yield* projection).thread;
+          assert.isNotNull(sleeping.snoozedUntil);
+          assert.isUndefined(sleeping.pullRequests?.[0]?.watch?.inbox?.followUpAt);
+          detail = {
+            ...detail,
+            checks: [{ name: "build", status: "success", description: null, url: null }],
+          };
+          yield* (yield* makeReactor).sweep;
+          const awake = yield* projection;
+          assert.isNull(awake.thread.snoozedUntil);
+          assert.isUndefined(awake.thread.pullRequests?.[0]?.watch);
+          assert.equal(awake.thread.pullRequests?.[0]?.inboxNotice?.kind, "activity");
+          assert.isEmpty(awake.runs);
+          return;
+        }
         yield* first.sweep;
         assert.isNull((yield* projection).thread.snoozedUntil);
         detail = {

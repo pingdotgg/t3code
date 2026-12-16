@@ -232,6 +232,7 @@ export interface GitLabMergeRequestListItem {
 }
 
 export interface GitLabMergeRequestDetail extends GitLabMergeRequestListItem {
+  readonly labelsComplete: boolean;
   readonly body: string;
   readonly changedFiles: number;
   readonly mergedAt: string | null;
@@ -578,6 +579,7 @@ function toDetail(raw: typeof RawMergeRequestSchema.Type): GitLabMergeRequestDet
       : raw.merge_when_pipeline_succeeds === true || raw.auto_merge_enabled === true;
   return {
     ...listItem,
+    labelsComplete: raw.labels != null,
     body: raw.description ?? "",
     changedFiles: toChangedFiles(raw.changes_count),
     mergedAt: trimmed(raw.merged_at),

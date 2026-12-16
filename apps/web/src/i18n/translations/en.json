@@ -23396,5 +23396,10 @@
   ],
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
   "215ec8bfe5df602c": "Still inserting skill instructions into this message.",
-  "3f03e263cdc77407": "Send again once they appear in the draft."
+  "3f03e263cdc77407": "Send again once they appear in the draft.",
+  "18206514f87d1924": "Until next update",
+  "6556aefe46b82683": "Snooze until next update",
+  "f180ac450eec4273": "Snooze until next update",
+  "496859c5a1b0aac2": "Couldn’t save PR tracking settings. Try again.",
+  "2d1bde7b643dd1c6": "Watch with agent"
 }

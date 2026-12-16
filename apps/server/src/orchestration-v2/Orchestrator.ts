@@ -1017,9 +1017,15 @@ function hasLiveRun(projection: Pick<OrchestrationV2ThreadProjection, "runs">): 
   return projection.runs.some(isLiveRun);
 }
 
-function startInboxWatch(link: ThreadPullRequestLink, startedAt: string): ThreadPullRequestWatch {
+function startInboxWatch(
+  link: ThreadPullRequestLink,
+  startedAt: string,
+  once = false,
+  checksPending?: boolean,
+): ThreadPullRequestWatch {
+  const last = link.watch ?? link.endedWatch;
   const previous =
-    link.watch ?? (link.inboxNotice?.kind === "closed" ? undefined : link.endedWatch);
+    once || last?.inbox?.once || link.inboxNotice?.kind === "closed" ? undefined : last;
   const { snoozedAt: _, ...inbox } = previous?.inbox ?? {};
   return {
     headSha: null,
@@ -1033,7 +1039,12 @@ function startInboxWatch(link: ThreadPullRequestLink, startedAt: string): Thread
     ...previous,
     startedAt,
     wakes: 0,
-    inbox: { ...inbox, pendingSnooze: true },
+    ...(once && { checksPending: checksPending ?? link.snapshot?.checksState === "pending" }),
+    inbox: {
+      ...inbox,
+      pendingSnooze: true,
+      ...(once && { once: true, reviewDecision: link.snapshot?.reviewDecision }),
+    },
   };
 }
 
@@ -5883,6 +5894,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const alreadyAwake = thread.snoozedUntil == null;
           return {
             ...thread,
+            ...(thread.pullRequests?.some((link) => link.watch?.inbox?.once) && {
+              pullRequests: thread.pullRequests.map((link) =>
+                link.watch?.inbox?.once ? withPullRequestWatch(link, undefined) : link,
+              ),
+            }),
             snoozedUntil: null,
             snoozedAt: null,
             lastSnoozeWakeAt: alreadyAwake ? thread.lastSnoozeWakeAt : now,
@@ -6188,6 +6204,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       url: canonicalizeGitCafePullRequestUrl(command.url),
                     }),
                     snapshot: command.snapshot,
+                    ...(link.inboxNotice?.kind === "closed" &&
+                      command.snapshot &&
+                      command.snapshot.state !== "closed" && { inboxNotice: undefined }),
                     stack: command.stack,
                   }
                 : link,
@@ -6320,10 +6339,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : existing.watch
               : !command.watching
                 ? undefined
-                : command.delivery === "inbox"
-                  ? existing.watch?.inbox
+                : command.delivery === "inbox" || command.delivery === "snooze"
+                  ? existing.watch?.inbox &&
+                    Boolean(existing.watch.inbox.once) === (command.delivery === "snooze")
                     ? existing.watch
-                    : startInboxWatch(existing, generation)
+                    : startInboxWatch(
+                        existing,
+                        generation,
+                        command.delivery === "snooze",
+                        command.checksPending,
+                      )
                   : existing.watch?.inbox && command.delivery !== "agent"
                     ? existing.watch
                     : withUntil(
@@ -6480,7 +6505,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     })();
     if (command.type === "thread.pull-request-watch.sync" && command.watch?.inbox) {
       const inbox = command.watch.inbox;
-      if (inbox.pendingSnooze && (inbox.followUpAt || command.inboxNotice)) {
+      if (inbox.pendingSnooze && (inbox.once || inbox.followUpAt || command.inboxNotice)) {
         const links = visibleThreadPullRequests(updatedThread.pullRequests ?? []);
         const primary = links.find((link) => threadPullRequestKeysEqual(link, command));
         const shell = yield* projectionStore
@@ -6502,8 +6527,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             command,
             yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"]),
           )) === null;
-        const { pendingSnooze: _, ...rest } = inbox;
-        if (primary?.watch) {
+        if (primary?.watch?.inbox) {
+          const { pendingSnooze: _, ...rest } = primary.watch.inbox;
           const replacement = {
             ...primary,
             watch: {
@@ -18344,7 +18369,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (
           thread.settledOverride !== null ||
           visibleThreadPullRequests(thread.pullRequests ?? []).some(
-            (link) => link.watch || link.inboxNotice?.kind === "closed",
+            (link) =>
+              link.watch ||
+              (link.snapshot?.state === "closed" && link.inboxNotice?.kind === "closed"),
           ) ||
           DateTime.toEpochMillis(thread.updatedAt) > DateTime.toEpochMillis(command.snapshotAt)
         ) {

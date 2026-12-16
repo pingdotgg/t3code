@@ -215,7 +215,7 @@ function entryOf(
     source: link.source,
     watching: link.watch !== undefined,
     ...(link.watch?.inbox && {
-      delivery: "inbox" as const,
+      delivery: link.watch.inbox.once ? ("snooze" as const) : ("inbox" as const),
       followUpAt: link.watch.inbox.followUpAt,
     }),
     ...(link.inboxNotice && { inboxNotice: link.inboxNotice }),
@@ -560,16 +560,21 @@ const make = Effect.gen(function* () {
         Effect.map((result) =>
           result.state !== undefined
             ? { ...result, next: alreadyEndedWatchNext(result.state) }
-            : result.delivery === "inbox"
+            : result.delivery === "snooze"
               ? {
                   ...result,
-                  next: "Inbox tracking is on. Leave it on at handback. No agent wake is scheduled.",
+                  next: "The next PR update wakes the thread once. No agent turn. Leave this on at handback.",
                 }
-              : result.checksState === "passing"
-                ? { ...result, next: CHECKS_ALREADY_PASSED_WATCH_NEXT }
-                : result.snoozedUntil !== undefined
-                  ? { ...result, next: snoozedUnwatchNext(result.snoozedUntil) }
-                  : result,
+              : result.delivery === "inbox"
+                ? {
+                    ...result,
+                    next: "Inbox tracking is on. Leave it on at handback. No agent wake is scheduled.",
+                  }
+                : result.checksState === "passing"
+                  ? { ...result, next: CHECKS_ALREADY_PASSED_WATCH_NEXT }
+                  : result.snoozedUntil !== undefined
+                    ? { ...result, next: snoozedUnwatchNext(result.snoozedUntil) }
+                    : result,
         ),
         Effect.catchTags({
           PullRequestWatchThreadNotFoundError: (error) =>

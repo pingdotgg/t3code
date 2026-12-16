@@ -950,6 +950,29 @@ describe("inbox tracking", () => {
       settings,
     });
     assert.isUndefined(again.notice);
+    const partial = {
+      ...pr,
+      checks: [check("build", "failure"), { ...check("approval", "pending"), placeholder: true }],
+    };
+    const read = (state: ThreadPullRequestWatch, data: typeof pr) =>
+      evaluatePullRequestInbox({ watch: state, detail: data, remarks: [], now, settings });
+    const failure = read(again.next, partial);
+    assert.include(failure.notice?.summary, "build");
+    assert.isUndefined(read(failure.next, partial).notice);
+    const conflict = read(again.next, { ...pr, mergeability: "conflicting" });
+    const unknown = read(conflict.next, { ...pr, mergeability: "unknown" });
+    assert.isUndefined(read(unknown.next, { ...pr, mergeability: "conflicting" }).notice);
+    const ejected = evaluatePullRequestInbox({
+      watch: again.next,
+      detail: {
+        ...pr,
+        mergeQueueRemoval: { id: "ejection", reason: "failed", removedAt: STARTED },
+      },
+      remarks: [],
+      now,
+      settings,
+    });
+    assert.include(ejected.notice?.summary, "merge queue");
     const due = evaluatePullRequestInbox({
       watch: again.next,
       detail: pr,
@@ -1031,6 +1054,32 @@ describe("closed inbox evidence", () => {
     assert.include(notice.summary, "superseded");
     assert.equal(notice.url, explanation.url);
     const unrelated = remark("reviewer", STARTED, "This needs work.");
+    const reason = {
+      ...remark(
+        "alex",
+        "2026-10-02T12:59:59.000Z",
+        "> [!NOTE]\n> Written on behalf of Alex\n\nClosing this in favor of #42.",
+      ),
+      kind: "issue-comment" as const,
+    };
+    const incorrect = remark("another", reason.createdAt, "Closing because it conflicts.");
+    const verified = closedPullRequestNotice(
+      link,
+      [incorrect, reason, explanation],
+      Date.parse(STARTED),
+      "alex",
+    );
+    assert.include(verified.summary, "#42");
+    assert.equal(verified.url, reason.url);
+    assert.include(
+      closedPullRequestNotice(
+        link,
+        [{ ...reason, body: "Closing this PR." }],
+        Date.parse(STARTED),
+        "alex",
+      ).summary,
+      "No explicit closing reason",
+    );
     assert.include(
       closedPullRequestNotice(link, [unrelated], Date.parse(STARTED)).summary,
       "No explicit closing reason",
@@ -1111,7 +1160,7 @@ describe("inbox feedback", () => {
         now: Date.parse(STARTED),
         remarks: [remark("macroscopeapp", STARTED, body)],
       });
-    const first = read(watch({ inbox: {} }), "Rechecking…");
+    const first = read(watch({ inbox: {} }), "<!-- pending -->\nRechecking…");
     assert.isUndefined(first.notice);
     const again = read(
       first.next,

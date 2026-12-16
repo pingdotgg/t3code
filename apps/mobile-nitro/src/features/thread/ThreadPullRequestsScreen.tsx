@@ -122,7 +122,7 @@ function LinkedPullRequestRow(props: {
         </Text>
         {link.watch?.inbox ? (
           <Text fontSize={12} color={theme.muted}>
-            {m(msg("Tracking"))}
+            {link.watch.inbox.once ? m(msg("Until next update")) : m(msg("Tracking"))}
           </Text>
         ) : null}
         {link.inboxNotice ? (
@@ -266,6 +266,12 @@ export function ThreadPullRequestsScreen() {
       ...(link.inboxNotice?.url
         ? [{ id: "update", title: m(msg("Open update")), systemImage: "safari" }]
         : []),
+      ...(!watching &&
+      canStartWatch &&
+      capabilities?.threadPullRequestSnooze === true &&
+      isOpenLink(link)
+        ? [{ id: "snooze", title: m(msg("Snooze until next update")), systemImage: "clock" }]
+        : []),
       ...(!link.watch?.inbox &&
       canStartWatch &&
       capabilities?.threadPullRequestInbox === true &&
@@ -273,12 +279,13 @@ export function ThreadPullRequestsScreen() {
         ? [
             {
               id: "track",
-              title: link.endedWatch?.inbox
-                ? m(msg("Resume tracking"))
-                : link.snapshot?.isDraft
-                  ? m(msg("Track when ready"))
-                  : m(msg("Track & snooze")),
-              systemImage: "eye",
+              title:
+                link.endedWatch?.inbox && !link.endedWatch.inbox.once
+                  ? m(msg("Resume tracking"))
+                  : link.snapshot?.isDraft
+                    ? m(msg("Track when ready"))
+                    : m(msg("Track & snooze")),
+              systemImage: "bell",
             },
           ]
         : []),
@@ -287,10 +294,14 @@ export function ThreadPullRequestsScreen() {
             {
               id: "watch",
               title: link.watch?.inbox
-                ? m(msg("Stop tracking"))
+                ? link.watch.inbox.once
+                  ? m(msg("Wake thread"))
+                  : m(msg("Stop tracking"))
                 : watching
                   ? m(msg("Stop watching"))
-                  : m(msg("Watch for changes")),
+                  : capabilities?.threadPullRequestInbox
+                    ? m(msg("Watch with agent"))
+                    : m(msg("Watch for changes")),
               systemImage: watching ? "eye.slash" : "eye",
             },
           ]
@@ -316,7 +327,7 @@ export function ThreadPullRequestsScreen() {
     else if (id === "browser") openUrl(link.url);
     else if (id === "update" && link.inboxNotice?.url) openUrl(link.inboxNotice.url);
     else if (id === "unlink") setLinked(link, false);
-    else if ((id === "watch" || id === "track") && thread !== null)
+    else if ((id === "watch" || id === "track" || id === "snooze") && thread !== null)
       void report(
         mNow(msg("Couldn't change watching")),
         runAtomCommand(
@@ -330,7 +341,11 @@ export function ThreadPullRequestsScreen() {
               repository: link.repository,
               number: link.number,
               watching: id === "track" || link.watch === undefined,
-              ...(id === "track" ? { delivery: "inbox" as const } : {}),
+              ...(id === "track"
+                ? { delivery: "inbox" as const }
+                : id === "snooze"
+                  ? { delivery: "snooze" as const }
+                  : {}),
             },
           },
           { reportFailure: false },

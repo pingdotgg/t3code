@@ -43,6 +43,7 @@ export function hasUnseenInboxNotice(thread: ThreadUnseenCompletionInput): boole
   const visitedAtMs = Date.parse(thread.lastVisitedAt ?? "");
   return (
     thread.pullRequests?.some((link) => {
+      if (link.source === "stack-dismissed") return false;
       const noticeAt = Date.parse(link.inboxNotice?.at ?? "");
       return Number.isFinite(noticeAt) && (!Number.isFinite(visitedAtMs) || noticeAt > visitedAtMs);
     }) ?? false

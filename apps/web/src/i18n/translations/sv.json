@@ -23537,5 +23537,10 @@
   ],
   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
   "215ec8bfe5df602c": "Infogar fortfarande färdighetens instruktioner i det här meddelandet.",
-  "3f03e263cdc77407": "Skicka igen när de visas i utkastet."
+  "3f03e263cdc77407": "Skicka igen när de visas i utkastet.",
+  "18206514f87d1924": "Till nästa uppdatering",
+  "6556aefe46b82683": "Pausa till nästa uppdatering",
+  "f180ac450eec4273": "Pausa till nästa uppdatering",
+  "496859c5a1b0aac2": "Det gick inte att spara inställningarna för PR-bevakning. Försök igen.",
+  "2d1bde7b643dd1c6": "Bevaka med agent"
 }

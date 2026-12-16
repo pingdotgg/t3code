@@ -471,6 +471,7 @@ export const make = Effect.gen(function* () {
       return {
         ...summary,
         ...(autoMergeEnabled === undefined ? {} : { autoMergeEnabled }),
+        labelsComplete: pr.labels != null,
         headSha: pr.head.sha,
         mergeCommitSha: pr.merge_commit_sha || null,
         mergedBy: forgejoActor(pr.merged_by),
