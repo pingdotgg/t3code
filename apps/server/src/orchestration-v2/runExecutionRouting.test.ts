@@ -606,6 +606,28 @@ describe("RunExecutionService provider event routing", () => {
     assert.isFalse(accepts(plan(identity.threadId), identity, ended));
   });
 
+  it("routes an earlier run's steer read to this thread's active root turn only", () => {
+    const identity = identityFor("earlier-steer");
+    const rootTurnId = ProviderTurnId.make("provider-turn:earlier-steer");
+    const active = makeProviderEventRoutingState({ identity, providerTurnId: rootTurnId });
+    const ended = route(rootTerminal(identity, rootTurnId), identity, active)[1];
+    const steer = (status: "completed" | "cancelled", threadId = identity.threadId): Event => ({
+      type: "steer.updated",
+      driver,
+      threadId,
+      runId: RunId.make("run:earlier-steer:prior"),
+      messageId: MessageId.make("message:earlier-steer"),
+      status,
+    });
+
+    assert.isTrue(accepts(steer("completed"), identity, active));
+    assert.isFalse(accepts(steer("cancelled"), identity, active));
+    assert.isFalse(
+      accepts(steer("completed", ThreadId.make("thread:earlier-steer:other")), identity, active),
+    );
+    assert.isFalse(accepts(steer("completed"), identity, ended));
+  });
+
   it("selects only live background items from non-completed settled prior runs", () => {
     const threadId = ThreadId.make("thread:selection");
     const otherThreadId = ThreadId.make("thread:selection:other");

@@ -599,7 +599,14 @@ export function routeProviderEvent(
     case "message.updated":
       return [ownsRun(event.message.runId) || ownsChildThread(event.message.threadId), state];
     case "steer.updated":
-      return [ownsRun(event.runId), state];
+      // A resumed session can read a steer that Stop reported cancelled in an earlier run.
+      return [
+        ownsRun(event.runId) ||
+          (event.status === "completed" &&
+            event.threadId === input.threadId &&
+            !state.rootTurnEnded),
+        state,
+      ];
     case "turn_item.updated": {
       if (
         ownsRun(event.turnItem.runId) ||

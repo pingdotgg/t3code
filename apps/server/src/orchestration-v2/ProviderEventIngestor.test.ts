@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  MessageId,
   NodeId,
   PlanId,
   ProjectId,
@@ -127,6 +128,70 @@ describe("ProviderEventIngestor plan updates", () => {
       yield* createThread;
       assert.equal(yield* reportedBy(laterRunId), laterRunId);
       assert.equal(yield* reportedBy(originRunId), originRunId);
+    }).pipe(Effect.provide(layer)),
+  );
+});
+
+describe("ProviderEventIngestor steer updates", () => {
+  // regression: #57111 a steer Stop reported cancelled is read on Resume
+  it.effect("marks a cancelled steer completed once the agent reads it", () =>
+    Effect.gen(function* () {
+      yield* createThread;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const now = yield* DateTime.now;
+      const messageId = MessageId.make("message:ingest-steer");
+      yield* eventSink.write({
+        events: [
+          {
+            id: yield* idAllocator.allocate.event({ threadId }),
+            type: "turn-item.updated",
+            threadId,
+            runId: originRunId,
+            occurredAt: now,
+            payload: {
+              id: idAllocator.derive.userTurnItem({ messageId }),
+              threadId,
+              runId: originRunId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "cancelled",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              messageId,
+              text: "Codeword: PELICAN.",
+              createdBy: "user",
+              creationSource: "web",
+              type: "user_message",
+              inputIntent: "steer",
+              attachments: [],
+            },
+          },
+        ],
+      });
+      const [event] = yield* ingestor.normalize({
+        providerSessionId: ProviderSessionId.make("provider-session:ingest-steer"),
+        providerInstanceId: instanceId,
+        threadId,
+        runId: laterRunId,
+        event: {
+          type: "steer.updated",
+          driver: ProviderDriverKind.make("claudeAgent"),
+          threadId,
+          runId: originRunId,
+          messageId,
+          status: "completed",
+        },
+      });
+      assert(event?.type === "turn-item.updated");
+      assert.equal(event.payload.status, "completed");
     }).pipe(Effect.provide(layer)),
   );
 });

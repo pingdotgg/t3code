@@ -7268,6 +7268,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const interruptedTurns = yield* Ref.make(new Set<OrchestrationV2ProviderTurn["id"]>());
         const steeredTurns = yield* Ref.make(new Set<OrchestrationV2ProviderTurn["id"]>());
         const queryContext = yield* Ref.make<ClaudeLiveQueryContext | null>(null);
+        // Stop reports an unread steer cancelled, but Claude's session keeps the queued prompt
+        // and a resumed query may still run it under the same uuid.
+        const stoppedSteers = new Map<
+          string,
+          {
+            readonly threadId: ThreadId;
+            readonly runId: RunId;
+            readonly messageId: MessageId;
+            readonly nativeThreadId: string;
+          }
+        >();
         // Wake buffers replay result frames, so ledger growth is measured once on arrival.
         const resultLedgerUsage = new WeakMap<SDKMessage, ClaudeLedgerUsage>();
         const resultsReportingNewContextWindow = new WeakSet<SDKMessage>();
@@ -11543,8 +11554,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const droppedSteers = [...input.context.pendingSteers];
           input.context.pendingSteers.clear();
           const currentQuery = yield* Ref.get(queryContext);
-          for (const [, { messageId, liveQuery }] of droppedSteers) {
+          for (const [uuid, { messageId, liveQuery }] of droppedSteers) {
             if (input.status !== "interrupted" && liveQuery !== currentQuery) continue;
+            if (input.status === "interrupted") {
+              stoppedSteers.set(uuid, {
+                threadId: input.context.input.threadId,
+                runId: input.context.input.runId,
+                messageId,
+                nativeThreadId: liveQuery.nativeThreadId,
+              });
+            }
             yield* emitSteerStatus(
               input.context,
               messageId,
@@ -14685,6 +14704,26 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             liveQuery?.query === input.query
           ) {
             yield* markSteersAccepted(context, message);
+          }
+          if (stoppedSteers.size > 0 && liveQuery?.query === input.query) {
+            const lifecycle = claudePromptLifecycle(message);
+            const uuids = lifecycle === null ? claudeEchoedPromptUuids(message) : [lifecycle.uuid];
+            for (const uuid of uuids) {
+              const steer = stoppedSteers.get(uuid);
+              if (steer === undefined || steer.nativeThreadId !== liveQuery.nativeThreadId)
+                continue;
+              stoppedSteers.delete(uuid);
+              if (lifecycle === null || lifecycle.state === "started") {
+                yield* emitProviderEvent({
+                  type: "steer.updated",
+                  driver: CLAUDE_PROVIDER,
+                  threadId: steer.threadId,
+                  runId: steer.runId,
+                  messageId: steer.messageId,
+                  status: "completed",
+                });
+              }
+            }
           }
           if (
             context?.promptUuid === null &&
