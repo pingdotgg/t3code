@@ -50,6 +50,46 @@ const globalScopes: CommandScope[] = [];
 const captureScopes: CommandScope[] = [];
 const observerScopes: CommandScope[] = [];
 
+// A shell command can depend on the active chat's draft, turn and composer.
+const chatContexts = new WeakMap<
+  Document | Element,
+  (target: EventTarget | null) => ShortcutMatchContext
+>();
+
+export function registerChatShortcutContext(
+  owner: Document | Element,
+  read: (target: EventTarget | null) => ShortcutMatchContext,
+) {
+  chatContexts.set(owner, read);
+  return () => {
+    if (chatContexts.get(owner) === read) chatContexts.delete(owner);
+  };
+}
+
+export function readChatShortcutContext(doc: Document) {
+  const target = doc.activeElement;
+  // A page such as Issues can show a panel without hosting a chat. Ignore closing
+  // panels and background threads, including when the active thread is popped out.
+  const host = chatContexts.get(doc)?.(target) ?? {
+    terminalOpen: false,
+    previewOpen: false,
+    rightPanelOpen:
+      doc.querySelector(
+        '[data-workspace-area="panel"]:not([inert] *, [inert], [data-workspace-unavailable])',
+      ) !== null,
+  };
+  const pane = target?.closest("[data-side-chat-pane]");
+  const chat = pane && chatContexts.get(pane)?.(target);
+  if (!chat) return host;
+  // The side chat owns its composer and turn, but its host draws the panels.
+  return {
+    ...chat,
+    terminalOpen: host.terminalOpen,
+    previewOpen: host.previewOpen,
+    rightPanelOpen: Boolean(host.rightPanelOpen),
+  };
+}
+
 function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
   const doc = eventDocument(event);
   return {
@@ -91,10 +131,14 @@ function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
 
 function runScope(scope: CommandScope, event: KeyboardEvent): boolean {
   const { options } = scope;
-  if (options.when && !options.when(event)) return false;
-  if (options.onKeyDown && options.onKeyDown(event) !== false) return true;
+  // Only raw key handlers need the guard before matching. A command's guard may scan the DOM.
+  if (options.onKeyDown) {
+    if (options.when && !options.when(event)) return false;
+    if (options.onKeyDown(event) !== false) return true;
+  }
   const handler = scopeCommandHandler(scope, event);
   if (handler === undefined) return false;
+  if (!options.onKeyDown && options.when && !options.when(event)) return false;
   if (blockConfirmationShortcut(event)) return true;
   return handler(event) !== false;
 }
@@ -108,8 +152,8 @@ export function hasCommandForKeyDown(event: KeyboardEvent): boolean {
   return globalScopes.some(
     (scope) =>
       (scope.options.view ?? window) === view &&
-      (!scope.options.when || scope.options.when(event)) &&
-      scopeCommandHandler(scope, event) !== undefined,
+      scopeCommandHandler(scope, event) !== undefined &&
+      (!scope.options.when || scope.options.when(event)),
   );
 }
 

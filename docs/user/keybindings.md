@@ -26,6 +26,10 @@ Configure whether `Enter` sends or requires `mod+Enter` in **Settings → Chat �
 
 In the model picker, use `Left`/`Shift+Tab` to move to the provider list, `Right` to return to search or move into effort levels, and `Up`/`Down`/`Enter` to select.
 
+## Restore the last settled thread
+
+Press `mod+shift+u` outside the terminal to restore the most recently settled thread you can change in the current sidebar view. Each press restores one thread without opening it. If your system uses this shortcut for Unicode input, rebind **Thread: Unsettle Last** (`thread.unsettleLast`) in **Settings → Keybindings**.
+
 ## Copy pull request and thread references
 
 - `mod+shift+c`: Copies the open PR's URL (or copies a thread chip link when no PR is open).

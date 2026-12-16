@@ -1,5 +1,7 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { useEffect, useEffectEvent, useRef } from "react";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { registerChatShortcutContext } from "../../shortcuts/dispatcher";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import {
   findStepFromShortcut,
@@ -133,6 +135,7 @@ interface ChatShortcutsInput {
  * once; the effect events read the latest input, so handlers act on the current render.
  */
 export function useChatShortcuts(input: ChatShortcutsInput) {
+  const readContext = useStableCallback(input.getShortcutContext);
   const embedded = input.embedded === true;
   const view = useOwnerWindow();
   const composerElement = embedded ? (input.composerElement ?? null) : null;
@@ -299,6 +302,10 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       ? pane
       : view;
     if (!target) return;
+    const unregisterContext =
+      pane || input.enabled
+        ? registerChatShortcutContext(pane ?? view.document, readContext)
+        : undefined;
     const paneWindow = view;
     const hasPaneInWindow = () =>
       [...embeddedPanes].some((other) => other.ownerDocument.defaultView === paneWindow);
@@ -316,6 +323,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     paneWindow.addEventListener("keydown", onKeyDownCapture, true);
     target.addEventListener("keydown", onKeyDown);
     return () => {
+      unregisterContext?.();
       paneWindow.removeEventListener("keydown", onKeyDownCapture, true);
       target.removeEventListener("keydown", onKeyDown);
       if (pane) {
@@ -327,5 +335,5 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
         }
       }
     };
-  }, [composerElement, embedded, view]);
+  }, [composerElement, embedded, input.enabled, readContext, view]);
 }

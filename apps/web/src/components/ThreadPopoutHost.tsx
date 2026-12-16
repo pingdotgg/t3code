@@ -13,6 +13,7 @@ import { usePanelAnimationSettings } from "../panelAnimations";
 import type { AppRouter } from "../router";
 import {
   type CommandHandlers,
+  readChatShortcutContext,
   registerCommands,
   runMainWindowCommand,
 } from "../shortcuts/dispatcher";
@@ -32,6 +33,7 @@ import {
   type ThreadPopout,
 } from "../threadPopoutStore";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
+import { canUnsettleLast } from "./Sidebar.logic";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -100,6 +102,14 @@ function startPopoutWindow(view: Window): () => void {
   const stops = [
     startWorkspaceFocusIn(view.document),
     registerCommands(commands, { view }),
+    registerCommands(
+      { "thread.unsettleLast": (event) => runMainWindowCommand("thread.unsettleLast", event) },
+      {
+        view,
+        when: canUnsettleLast,
+        context: () => readChatShortcutContext(view.document),
+      },
+    ),
     // Capture phase, so the key also leaves widgets that swallow keys, such as the terminal.
     registerCommands(
       { "workspace.focusNext": moveFocus(1), "workspace.focusPrevious": moveFocus(-1) },

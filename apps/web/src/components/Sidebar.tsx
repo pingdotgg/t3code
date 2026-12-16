@@ -226,6 +226,7 @@ import {
   sidebarListItemId,
   sidebarThreadKeyAtY,
   useSnoozeWakeClock,
+  canUnsettleLast,
   threadShortcutContext,
   useThreadJumpHintsVisible,
   type SidebarListItem,
@@ -257,7 +258,13 @@ import { stackedThreadToast, toastManager } from "./ui/toast";
 import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
-import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
+import {
+  blockConfirmationShortcut,
+  isInsideKeybindingCapture,
+  readChatShortcutContext,
+  registerCommands,
+} from "../shortcuts/dispatcher";
+import { eventDocument } from "../lib/ownerWindow";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import {
   joinableGroups,
@@ -272,7 +279,7 @@ import {
   useSidebarOutlines,
 } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
-import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
+import { isAppModalPage, isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -656,6 +663,7 @@ function useSidebarThreads(input: {
     ],
     settledVisibleCount,
     settledCount,
+    listedSettledThreads: shelves.listedSettledThreads,
     olderSettledShelf,
     olderSettledFailed,
     hiddenSettledCount,
@@ -1403,6 +1411,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     searchableThreads,
     settledVisibleCount,
     settledCount,
+    listedSettledThreads,
     olderSettledShelf,
     olderSettledFailed,
     hiddenSettledCount,
@@ -1924,6 +1933,38 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
     })();
   };
+  const unsettleLast = useStableCallback((event: KeyboardEvent) => {
+    if (event.repeat) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    const matches = isSearchingThreads ? new Set(threadSearchResultKeys) : null;
+    const candidates = isSearchingThreads ? settledThreads : listedSettledThreads;
+    const thread = candidates.find(
+      (candidate) =>
+        (matches === null || matches.has(threadShellKey(candidate))) &&
+        threadTriagePermitted(candidate.environmentId),
+    );
+    if (!thread) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    attemptUnsettle(scopeThreadRef(thread.environmentId, thread.id));
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register the shell shortcut with the sidebar's live settled order
+  useEffect(
+    () =>
+      registerCommands(
+        { "thread.unsettleLast": unsettleLast },
+        {
+          context: () => readChatShortcutContext(document),
+          when: (event) =>
+            eventDocument(event) !== document ||
+            (!isAppModalPage(router.state.location.pathname) && canUnsettleLast(event)),
+        },
+      ),
+    [router, unsettleLast],
+  );
   const attemptUnsnooze = (threadRef: ScopedThreadRef) => {
     void (async () => {
       const result = await unsnoozeThread(threadRef);
