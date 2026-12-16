@@ -290,7 +290,11 @@ describe("t3 pair", () => {
         assert.include(output, `Pairing with pair-test (${origin})`);
         assert.include(output, `Pairing URL: ${origin}/pair#token=`);
         assert.isTrue(output.includes("█") || output.includes("▀") || output.includes("▄"));
-        assert.include(output, "only reachable from this machine");
+        const { command: upCommand } = yield* resolveHostCliCommand("up", ["--base-dir", baseDir]);
+        assert.include(
+          output,
+          `only reachable from this machine. To reach it from your other devices, run \`${upCommand}\``,
+        );
 
         const token = /#token=([A-Z2-9]+)/.exec(output)?.[1];
         assert.isString(token);
