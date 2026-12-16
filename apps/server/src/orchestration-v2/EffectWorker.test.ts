@@ -509,7 +509,10 @@ it.effect.each([
       });
     });
     const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
-      claimNext: () => Effect.succeedSome(claimedEffect),
+      claimNext: ({ lane }) =>
+        lane === "turns" ? Effect.succeedSome(claimedEffect) : Effect.succeedNone,
+      nextClaimableAt: () => Effect.succeedNone,
+      awaitAvailable: () => Effect.never,
       get: () => Effect.succeedSome(claimedEffect),
       awaitCancellation: () => Effect.never,
       clearCancellation: () => Effect.void,
@@ -525,10 +528,9 @@ it.effect.each([
       Layer.provide(Layer.merge(layerOutbox, layerExecutor)),
     );
 
-    const daemon = yield* EffectWorker.runDaemonWithOptions({ concurrency: 1 }).pipe(
-      Effect.provide(layerWorker),
-      Effect.forkChild,
-    );
+    const daemon = yield* EffectWorker.runDaemonWithOptions({
+      lanes: { turns: { concurrency: 1 } },
+    }).pipe(Effect.provide(layerWorker), Effect.forkChild);
     yield* Deferred.await(settlementStarted);
     const shutdown = yield* Fiber.interrupt(daemon).pipe(
       Effect.timeoutOption(Duration.millis(100)),
