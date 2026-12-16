@@ -280,12 +280,14 @@ describe("HtmlRenderDocument", () => {
       `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="${color}"/></svg>`)}`;
     const html = injectHtmlRenderBootstrap(`<!doctype html><html><head><style>
       img { display: block; width: 40px; height: 40px; }
-      #eased { transition: transform 1s; }
+      #eased { transition: transform 1s 200ms; }
       #eased.zoomed { transform: scale(2); }
+      #faded { transition: filter 1s; }
+      #faded.selected { filter: brightness(0.5); }
     </style></head><body>
       <img id="resized" alt="Resized" src="${swatch("#1b7a8c")}">
       <img id="eased" alt="Eased" src="${swatch("#d97706")}">
-      <img alt="Plain" src="${swatch("#2d6a4f")}">
+      <img id="faded" alt="Faded" src="${swatch("#2d6a4f")}">
       <script>
         document.getElementById("resized").addEventListener("click", (event) => {
           event.currentTarget.style.width = "80px";
@@ -294,6 +296,9 @@ describe("HtmlRenderDocument", () => {
         document.getElementById("eased").addEventListener("click", (event) => {
           event.currentTarget.classList.add("zoomed");
           parent.postMessage("zoomed eased", "*");
+        });
+        document.getElementById("faded").addEventListener("click", (event) => {
+          event.currentTarget.classList.add("selected");
         });
       </script>
     </body></html>`);
@@ -314,9 +319,9 @@ describe("HtmlRenderDocument", () => {
     await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("zoomed resized"));
     await frame.getByAltText("Eased").click();
     await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("zoomed eased"));
-    await frame.getByAltText("Plain").click();
+    await frame.getByAltText("Faded").click();
     await expect
-      .element(page.getByRole("dialog").getByRole("img", { name: "Plain" }))
+      .element(page.getByRole("dialog").getByRole("img", { name: "Faded" }))
       .toBeVisible();
   });
 });
