@@ -1718,15 +1718,16 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const config = startParams?.config ?? {};
       assert.equal(config[T3_THREAD_ENV_KEY], `thread-${scenario}`);
       assert.equal(config["mcp_servers.envprobe.env.T3CODE_THREAD_ID"], `thread-${scenario}`);
+      assert.equal(config["mcp_servers.envprobe.env.T3CODE_MCP_SERVER"], "1");
       assert.deepEqual(config["mcp_servers.shared"], {
         command: "node",
         args: ["shared.js"],
-        env: { SOURCE: "pilot", T3CODE_THREAD_ID: `thread-${scenario}` },
+        env: { SOURCE: "pilot", T3CODE_THREAD_ID: `thread-${scenario}`, T3CODE_MCP_SERVER: "1" },
       });
       assert.deepEqual(config["mcp_servers.managed"], {
         command: "node",
         args: [],
-        env: { T3CODE_THREAD_ID: `thread-${scenario}` },
+        env: { T3CODE_THREAD_ID: `thread-${scenario}`, T3CODE_MCP_SERVER: "1" },
       });
       assert.deepEqual(config["mcp_servers.switched"], {
         url: "https://example.com/mcp",

@@ -54,7 +54,7 @@ import { Button, InlineButton } from "../ui/button";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
-import { useQuietThreadShell } from "../../state/entities";
+import { environmentThreadShells } from "../../state/threads";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { environmentPresentations } from "../../state/presentation";
@@ -92,7 +92,9 @@ import {
 } from "./TimelineWorkEntryRow.logic";
 import { inspectorHasDetail, inspectorRepeatsLabel } from "./V2ItemInspector.logic";
 
-const NO_TARGET_ENVIRONMENT = Atom.make(null);
+const NO_TARGET = Atom.make(null);
+const readShellTitle = (shell: { readonly title: string } | null) =>
+  shell === null ? null : shell.title.trim();
 const readThreadTitles = (result: AsyncResult.AsyncResult<Record<ThreadId, string>, unknown>) =>
   AsyncResult.getOrElse(result, () => null);
 
@@ -107,13 +109,16 @@ export function useThreadReadTarget(
   const connectionPhase = useAtomValue(
     canNavigate && remote
       ? environmentPresentations.presentationAtom(ref.environmentId)
-      : NO_TARGET_ENVIRONMENT,
+      : NO_TARGET,
     (environment) => environment?.connection.phase ?? null,
   );
   const connected = connectionPhase === "connected";
-  const shell = useQuietThreadShell(canNavigate ? ref : null);
+  const shellTitle = useAtomValue(
+    canNavigate && ref !== null ? environmentThreadShells.quietThreadShellAtom(ref) : NO_TARGET,
+    readShellTitle,
+  );
   const titles = useEnvironmentQuerySelector(
-    canNavigate && ref && shell === null && (!remote || connected)
+    canNavigate && ref && shellTitle === null && (!remote || connected)
       ? orchestrationEnvironment.threadTitles({
           environmentId: ref.environmentId,
           input: { threadIds: [ref.threadId] },
@@ -125,9 +130,7 @@ export function useThreadReadTarget(
   const { environmentId, threadId } = target.ref;
   const lookedUpTitle = titles?.[threadId];
   const title =
-    shell?.title.trim() ||
-    (typeof lookedUpTitle === "string" ? lookedUpTitle.trim() : "") ||
-    target.title;
+    shellTitle || (typeof lookedUpTitle === "string" ? lookedUpTitle.trim() : "") || target.title;
   if (!title) return null;
   return {
     environmentId,
