@@ -83,6 +83,7 @@ import {
   AuthOrchestrationOperateScope,
   type ContextMenuSource,
   type ScopedThreadRef,
+  type SessionTemplate,
   type ThreadGroup,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -156,7 +157,8 @@ import {
   useThreadActions,
 } from "../hooks/useThreadActions";
 import { useScratchProject } from "../hooks/useScratchProject";
-import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { useHandleNewThread, type NewThreadHandler } from "../hooks/useHandleNewThread";
+import { captureSessionTemplateSettings } from "../lib/sessionTemplates";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
@@ -294,6 +296,7 @@ import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrom
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
+import { SidebarSessionTemplates } from "./sidebar/SidebarSessionTemplates";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import {
@@ -497,6 +500,22 @@ function routeThreadOnly(
   if (routeThreadKey === null) return EMPTY_THREADS;
   const routeThread = threads.find((thread) => threadShellKey(thread) === routeThreadKey);
   return routeThread === undefined ? EMPTY_THREADS : [routeThread];
+}
+
+// A template draft is always a new one, so a split pane never reuses an open draft.
+function withSessionTemplate(
+  handleNewThread: NewThreadHandler,
+  template: SessionTemplate | undefined,
+): NewThreadHandler {
+  return template === undefined
+    ? handleNewThread
+    : (projectRef, options) =>
+        handleNewThread(projectRef, {
+          ...options,
+          fresh: true,
+          envMode: template.envMode,
+          template,
+        });
 }
 
 // Separate hooks cache maps independently of later Sidebar hooks and preserve dnd-kit inputs.
@@ -3716,22 +3735,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   // The viewed project, then the last used one; with no projects, a draft without one.
-  const startNewSession = async () => {
+  const startNewSession = async (template?: SessionTemplate) => {
     if (isMobile) setOpenMobile(false);
+    const start = withSessionTemplate(handleNewThread, template);
     const scopedProjectRef = resolveScopedNewThreadProjectRef({
       shiftKey: false,
       scopedProjectGroups: boringSidebarEnabled ? [] : scopedProjectGroups,
       viewed: newThreadContext.activeThread ?? newThreadContext.activeDraftThread,
     });
     if (scopedProjectRef) {
-      await handleNewThread(scopedProjectRef);
+      await start(scopedProjectRef);
       return;
     }
     const started = await startNewThreadFromContext({
       activeDraftThread: newThreadContext.activeDraftThread,
       activeThread: newThreadContext.activeThread ?? undefined,
       defaultProjectRef: newThreadContext.defaultProjectRef,
-      handleNewThread,
+      handleNewThread: start,
     });
     if (started) return;
     const environmentId = scratchEnvironmentId(null);
@@ -3739,10 +3759,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     else openCommandPalette({ open: "new-thread-in" });
   };
 
-  const createSplitNewThread = async () => {
+  const createSplitNewThread = async (template?: SessionTemplate) => {
     let created: { draftId: DraftId } | null = null;
+    const startTemplate = withSessionTemplate(handleNewThread, template);
     const record: typeof handleNewThread = async (projectRef, options) => {
-      const result = await handleNewThread(projectRef, { ...options, fresh: true });
+      const result = await startTemplate(projectRef, { ...options, fresh: true });
       created = result;
       return result;
     };
@@ -3762,8 +3783,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     return created;
   };
+  const captureCurrentSession = () => {
+    const target = newThreadContext.routeThreadRef ?? newThreadContext.routeDraftId;
+    if (target === null) return null;
+    return captureSessionTemplateSettings({
+      thread: newThreadContext.activeThread,
+      draftSession: newThreadContext.activeDraftThread,
+      composer: useComposerDraftStore.getState().getComposerDraft(target),
+    });
+  };
   const newSessionSplitDrag = useSplitNewDrag({
-    onNew: createSplitNewThread,
+    onNew: () => createSplitNewThread(),
     navigate: navigateSplitTarget,
   });
 
@@ -3790,17 +3820,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         )}
         fixedHeader={
           <SidebarGroup className="z-[1]">
-            <Button
-              variant="outline"
-              size="sm"
-              className="mb-2 w-full justify-start"
-              data-testid="sidebar-new-session"
-              {...newSessionSplitDrag}
-              onClick={() => void startNewSession()}
-            >
-              <PlusIcon />
-              {gt`New session`}
-            </Button>
+            <div className="mb-2 flex gap-1">
+              <Button
+                variant="outline"
+                size="sm"
+                className="min-w-0 flex-1 justify-start"
+                data-testid="sidebar-new-session"
+                {...newSessionSplitDrag}
+                onClick={() => void startNewSession()}
+              >
+                <PlusIcon />
+                {gt`New session`}
+              </Button>
+              <SidebarSessionTemplates
+                onStart={(template) => void startNewSession(template)}
+                onStartSplit={createSplitNewThread}
+                navigate={navigateSplitTarget}
+                onCapture={captureCurrentSession}
+              />
+            </div>
             <SidebarThreadHeader
               hasProjects={projectGroups.length > 0}
               projectScope={

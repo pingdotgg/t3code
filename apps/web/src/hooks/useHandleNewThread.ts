@@ -6,6 +6,7 @@ import {
 import {
   DEFAULT_SERVER_SETTINGS,
   type ScopedProjectRef,
+  type SessionTemplate,
   type T3ProjectFile,
   type ThreadGroup,
   type ThreadId,
@@ -19,6 +20,7 @@ import {
   type DraftThreadState,
   useComposerDraftStore,
 } from "../composerDraftStore";
+import { applySessionTemplate } from "../lib/sessionTemplates";
 import { newDraftId, newThreadId } from "../lib/utils";
 import { orderItemsByPreferredIds } from "../components/Sidebar.logic";
 import {
@@ -121,6 +123,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       group?: ThreadGroup;
       /** Always a new draft, never the project's empty one: a split pane may already show it. */
       fresh?: boolean;
+      /** With `fresh`: the draft opens with the template's model and modes. */
+      template?: SessionTemplate;
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
     const projects = readProjects();
@@ -438,6 +442,13 @@ export function createNewThreadHandler(router: AnyRouter) {
         setModelSelection(draftId, modelSelectionOverride, { replaceOptions: true });
       }
       seedPrompt(draftId);
+      if (options?.template) {
+        applySessionTemplate(
+          draftId,
+          options.template,
+          environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [],
+        );
+      }
       defaultEnvMode?.applyProjectFile(draftId);
       await router.navigate({
         to: "/draft/$draftId",

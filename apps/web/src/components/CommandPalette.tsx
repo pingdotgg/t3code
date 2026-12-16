@@ -67,6 +67,7 @@ import {
   BotIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
+  RadarIcon,
   CheckIcon,
   ChevronRightIcon,
   CornerLeftUpIcon,
@@ -2082,6 +2083,17 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:mission",
+    searchTerms: ["mission", "control", "agents", "approvals", "waiting", "inbox", "attention"],
+    title: gt`Mission control`,
+    icon: <RadarIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/mission" });
+    },
+  });
 
   actionItems.push({
     kind: "action",
