@@ -18,7 +18,8 @@ function fixture(id: string, turn: number, expected: "pause" | "unchanged") {
   };
   return {
     id,
-    source: "Synthetic school-show replay from the thread-purpose rollout",
+    source:
+      "T3 thread feat/thread-purpose, 2026-12-16: school-show replay missed the switch from piano rentals to drafting playbill credits",
     state,
     expected,
   };
