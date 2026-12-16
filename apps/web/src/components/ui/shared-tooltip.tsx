@@ -286,13 +286,27 @@ export function useSharedTooltip(
   const api = use(SharedTooltipContext);
   const scrollTracker = useTooltipScrollTracker();
   const anchorRef = useRef<HTMLElement | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes an open shared tooltip when its trigger's label changes, and closes it when the trigger is disabled
+  // A trigger enabled by the layout its own hover causes (a truncation check) gets no new pointerenter.
+  const hoveredWhileDisabled = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes an open shared tooltip when its trigger's label changes, closes it when the trigger is disabled, and opens it when a hovered trigger is enabled
   useEffect(() => {
-    if (!api || !anchorRef.current) return;
-    if (enabled) api.refresh(anchorRef.current, content);
-    // Only this trigger's own pending open or popup; another trigger's must survive.
-    else api.release(anchorRef.current);
-  }, [api, content, enabled]);
+    const anchor = anchorRef.current;
+    if (!api || !anchor) return;
+    if (!enabled) {
+      // Only this trigger's own pending open or popup; another trigger's must survive.
+      api.release(anchor);
+      return;
+    }
+    if (hoveredWhileDisabled.current && anchor.matches(":hover")) {
+      hoveredWhileDisabled.current = false;
+      api.hover(anchor, content, () =>
+        scrollTracker?.hover(anchor, api, () => api.dismiss(anchor)),
+      );
+      return;
+    }
+    hoveredWhileDisabled.current = false;
+    api.refresh(anchor, content);
+  }, [api, content, enabled, scrollTracker]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a removed trigger fires no pointerleave, so it must close the popup anchored to it
   useEffect(
     () => () => {
@@ -304,15 +318,20 @@ export function useSharedTooltip(
   return {
     // Touch never opens it, as Base UI's mouseOnly trigger; taps also send compatibility mouse events.
     onPointerEnter: (event) => {
-      if (event.pointerType === "touch" || !enabled) return;
+      if (event.pointerType === "touch") return;
       const trigger = event.currentTarget;
       anchorRef.current = trigger;
+      hoveredWhileDisabled.current = !enabled;
+      if (!enabled) return;
       // Scrolling the timeline closes it, as it does a TooltipTrigger's.
       api.hover(trigger, content, () =>
         scrollTracker?.hover(trigger, api, () => api.dismiss(trigger)),
       );
     },
-    onPointerLeave: (event) => api.leave(event.currentTarget, event.relatedTarget),
+    onPointerLeave: (event) => {
+      hoveredWhileDisabled.current = false;
+      api.leave(event.currentTarget, event.relatedTarget);
+    },
     // Keyboard focus shows it at once, as Base UI does.
     onFocus: (event) => {
       // A wrapper's handler sees focus bubble from the control inside it, so check the focused element.
