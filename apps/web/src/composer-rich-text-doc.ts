@@ -44,7 +44,7 @@ import {
 import { ReplaceStep } from "@tiptap/pm/transform";
 
 import { splitPromptIntoComposerSegments } from "~/composer-editor-mentions";
-import { nextOrderedMarkerText } from "~/composer-list-continuation";
+import { contentColumn, indentWidth, nextOrderedMarkerText } from "~/composer-list-continuation";
 import {
   MARKDOWN_SOURCE_MARK,
   parseInlineMarkdown,
@@ -338,10 +338,7 @@ export function surroundSelectionWithMark(
   });
   const paragraph = state.schema.nodes.paragraph!.create(null, children);
   const markdown = serializeEditorDoc(state.doc.type.create(null, paragraph)).value;
-  const rebuilt = buildTiptapContent(markdown, () => null, {
-    blocks: false,
-    underscoreEmphasis: false,
-  });
+  const rebuilt = buildTiptapContent(markdown, () => null, { blocks: false });
   const restored = state.schema.nodeFromJSON({ type: "doc", content: rebuilt });
   return paragraph.content.eq(restored.firstChild!.content) ? tr : null;
 }
@@ -932,7 +929,6 @@ export function buildTiptapContent(
     literalText?: boolean;
     literalLength?: number;
     isKnownModel?: IsKnownModel;
-    underscoreEmphasis?: boolean;
   },
 ): Record<string, unknown>[] {
   const chips = { skill: skillLabelFor, model: options?.isKnownModel ?? NO_MODELS };
@@ -952,7 +948,13 @@ export function buildTiptapContent(
   const atomSources: string[] = [];
   const literal = value.slice(0, options?.literalLength ?? 0);
   const remainder = value.slice(literal.length);
-  const formulas = composerMathRanges(remainder, markdownMathRanges);
+  // A ```math fence is a code block when block syntax is on; leave it to the fence loop.
+  const formulas = composerMathRanges(remainder, markdownMathRanges).filter((formula) => {
+    const start = literal.length + formula.start;
+    if (!blockSyntax || (start > 0 && value[start - 1] !== "\n")) return true;
+    const lineEnd = remainder.indexOf("\n", formula.start);
+    return !parseOpeningFence(remainder.slice(formula.start, lineEnd < 0 ? undefined : lineEnd));
+  });
   let offset = 0;
   const chunks: Array<{ text: string } | { source: string }> = [];
   for (const formula of formulas) {
@@ -983,9 +985,8 @@ export function buildTiptapContent(
     .join("");
   let atomIndex = 0;
   const buildInline = (content: string): InlineJson[] => {
-    const spans = styling
-      ? parseInlineMarkdown(content, options?.underscoreEmphasis ?? true)
-      : [{ text: content, marks: [] }];
+    // The composer writes emphasis with `*`, so `_` stays text: pasted `__init__` must not become `**init**`.
+    const spans = styling ? parseInlineMarkdown(content, false) : [{ text: content, marks: [] }];
     const inline: InlineJson[] = [];
     for (const span of spans) {
       span.text.split(sentinel).forEach((piece, index) => {
@@ -1112,16 +1113,25 @@ export function buildTiptapContent(
     }
     // The serializer separates a quote or list from the prose after it with one blank line; it is not an empty paragraph.
     // After a list it precedes any empty paragraphs the user left, so those survive.
+    // Markdown reads a numbered item that does not start at 1 straight after a line as more of that line.
+    const afterProse = isProseLine(entries[entryIndex - 1], false) && isProseLine(entry, true);
     let proseIndex = entryIndex + 1;
-    if (openQuote === null && rootLists.length > 0 && isProseLine(entry, true)) {
+    if (afterProse || (openQuote === null && rootLists.length > 0 && isProseLine(entry, true))) {
       while (isProseLine(entries[proseIndex], true)) proseIndex += 1;
     }
     const blockSeparator =
       (openQuote !== null || rootLists.length > 0) &&
       isProseLine(entry, true) &&
       isProseLine(entries[proseIndex], false);
+    const next = entries[proseIndex];
+    const laterListSeparator =
+      afterProse &&
+      next !== undefined &&
+      "line" in next &&
+      next.line.list?.kind === "ordered" &&
+      Number.parseInt(next.line.list.marker, 10) !== 1;
     flushQuote();
-    if (blockSeparator) {
+    if (blockSeparator || laterListSeparator) {
       flushLists();
       continue;
     }
@@ -1195,11 +1205,7 @@ export function buildDocJson(
   skillLabelFor: (name: string) => SkillMeta | null,
   options?: { styling?: boolean; literalText?: boolean; isKnownModel?: IsKnownModel },
 ) {
-  // The composer writes emphasis with `*`, so an underscore in its draft was typed as text.
-  const content = buildTiptapContent(value, skillLabelFor, {
-    ...options,
-    underscoreEmphasis: false,
-  });
+  const content = buildTiptapContent(value, skillLabelFor, options);
   if (content.at(-1)?.type === "horizontalRule") content.push({ type: "paragraph" });
   return { type: "doc", content };
 }
@@ -1287,6 +1293,12 @@ function needsBlankLineBetween(blocks: readonly ProseMirrorNode[], index: number
   }
   if (previous.type.name === "blockquote") {
     return block.type.name === "paragraph" && block.content.size > 0;
+  }
+  if (previous.type.name === "paragraph" && previous.content.size > 0) {
+    let next = index;
+    while (isEmptyParagraph(blocks[next])) next += 1;
+    const marker = String(blocks[next]?.firstChild?.attrs.marker ?? "");
+    if (blocks[next]?.type.name === "orderedList" && Number.parseInt(marker, 10) !== 1) return true;
   }
   return (
     block.type.name === "horizontalRule" &&
@@ -1486,12 +1498,23 @@ function alignListItemWithSiblings(tr: Transaction, itemType: string): void {
     attrs.marker = index > 0 && /^\d+[.)]$/.test(marker) ? nextOrderedMarkerText(marker) : marker;
   }
   tr.setNodeMarkup($pos.before(-1), undefined, attrs);
+  // Nested items must reach the item's content column. A wider marker (`9.` to `10.`) needs it for
+  // split-off items, and a lifted item adopts later siblings that keep their narrower indent.
+  let nested = Number.POSITIVE_INFINITY;
+  item.forEach((list) => {
+    if (!LIST_NODE_NAMES.has(list.type.name)) return;
+    list.forEach((child) => {
+      nested = Math.min(nested, indentWidth(itemIndent(child.attrs)));
+    });
+  });
+  const shift = itemContentColumn(item.type.name, attrs) - nested;
+  if (shift > 0) shiftNestedItems(tr, item, $pos.before(-1), itemIndent(attrs), shift);
   if (typeof attrs.marker === "string" && /^\d+[.)]$/.test(attrs.marker)) {
     renumberFollowingItems(tr, $pos.before(-2), index, attrs.marker);
   }
 }
 
-function renumberFollowingItems(
+export function renumberFollowingItems(
   tr: Transaction,
   listPos: number,
   index: number,
@@ -1505,10 +1528,57 @@ function renumberFollowingItems(
     if (childIndex > index) {
       previous = nextOrderedMarkerText(previous);
       if (child.attrs.marker !== previous) {
-        tr.setNodeMarkup(pos, undefined, { ...child.attrs, marker: previous });
+        const attrs = { ...child.attrs, marker: previous };
+        tr.setNodeMarkup(pos, undefined, attrs);
+        const shift =
+          itemContentColumn(child.type.name, attrs) -
+          itemContentColumn(child.type.name, child.attrs);
+        // A narrower marker leaves them in place: they still nest, and moving left can un-nest them.
+        if (shift > 0) shiftNestedItems(tr, child, pos, itemIndent(child.attrs), shift);
       }
     }
     pos += child.nodeSize;
+  });
+}
+
+function itemIndent(attrs: ProseMirrorNode["attrs"]): string {
+  return typeof attrs.indent === "string" ? attrs.indent : "";
+}
+
+function itemContentColumn(typeName: string, attrs: ProseMirrorNode["attrs"]): number {
+  const task = typeName === "taskItem";
+  const marker = !task && typeof attrs.marker === "string" && attrs.marker ? attrs.marker : "-";
+  const space = task ? attrs.markerSpace : attrs.space;
+  return contentColumn(itemIndent(attrs), marker.length, typeof space === "string" ? space : " ");
+}
+
+// A nested indent is literal whitespace, so it does not follow an ancestor's marker width.
+// Reload nests by literal prefix: every moved indent keeps `prefix` and pads the rest with spaces.
+function shiftNestedItems(
+  tr: Transaction,
+  item: ProseMirrorNode,
+  itemPos: number,
+  prefix: string,
+  shift: number,
+): void {
+  const prefixWidth = indentWidth(prefix);
+  let pos = itemPos + 1;
+  item.forEach((list) => {
+    if (LIST_NODE_NAMES.has(list.type.name)) {
+      let childPos = pos + 1;
+      list.forEach((child) => {
+        const indent = itemIndent(child.attrs);
+        const padding = indentWidth(indent) + shift - prefixWidth;
+        const attrs = { ...child.attrs, indent: prefix + " ".repeat(padding) };
+        if (attrs.indent !== indent) tr.setNodeMarkup(childPos, undefined, attrs);
+        const childShift =
+          itemContentColumn(child.type.name, attrs) -
+          itemContentColumn(child.type.name, child.attrs);
+        shiftNestedItems(tr, child, childPos, prefix, childShift);
+        childPos += child.nodeSize;
+      });
+    }
+    pos += list.nodeSize;
   });
 }
 
@@ -1661,20 +1731,22 @@ function walkList(list: ProseMirrorNode, listStart: number, acc: RichAccumulator
     firstItem = false;
     const itemContentStart = itemPos + 1;
     const first = item.firstChild;
-    const empty = first?.type.name === "paragraph" && first.content.childCount === 0;
-    const prefix = listItemPrefix(item, empty);
-    acc.runs.push({
-      kind: "prefix",
-      flatStart: acc.flat,
-      docLen: 0,
-      mdLen: prefix.length,
-      openLen: 0,
-      closeLen: 0,
-      pmPos: itemContentStart + 1,
-      mdStart: acc.md,
-    });
-    acc.value += prefix;
-    acc.md += prefix.length;
+    // A copied slice that starts in a nested list keeps the parent item without its paragraph.
+    if (first?.type.name === "paragraph") {
+      const prefix = listItemPrefix(item, first.content.childCount === 0);
+      acc.runs.push({
+        kind: "prefix",
+        flatStart: acc.flat,
+        docLen: 0,
+        mdLen: prefix.length,
+        openLen: 0,
+        closeLen: 0,
+        pmPos: itemContentStart + 1,
+        mdStart: acc.md,
+      });
+      acc.value += prefix;
+      acc.md += prefix.length;
+    }
     let childPos = itemContentStart;
     let firstBlock = true;
     item.content.forEach((child) => {

@@ -1,5 +1,6 @@
 import {
   type EnvironmentId,
+  type ThreadId,
   type VcsListRefsInput,
   type VcsListRefsResult,
   type VcsRefreshStatusResponse,
@@ -17,11 +18,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
-import {
-  createEnvironmentRpcCommand,
-  createEnvironmentRpcSubscriptionAtomFamily,
-  createEnvironmentSubscriptionAtomFamily,
-} from "./runtime.ts";
+import { createEnvironmentRpcCommand, createEnvironmentSubscriptionAtomFamily } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
@@ -34,7 +31,7 @@ import {
   refreshVcsBranch,
   type EnvironmentRpcInput,
 } from "../rpc/client.ts";
-import { followStreamInEnvironment } from "./runtime.ts";
+import { type AtomCommand, followStreamInEnvironment, runAtomCommand } from "./runtime.ts";
 import { vcsCommandConcurrency, vcsCommandScheduler } from "./vcsCommandScheduler.ts";
 import {
   invalidateCachedVcsRefs,
@@ -550,9 +547,10 @@ export function createVcsEnvironmentAtoms<R, E>(
       concurrency: vcsCommandConcurrency,
       onSettled: invalidateRefs,
     }),
-    worktreeSetup: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    worktreeSetup: createEnvironmentSubscriptionAtomFamily(runtime, {
       label: "environment-data:vcs:worktree-setup",
-      tag: WS_METHODS.subscribeWorktreeSetup,
+      subscribe: ({ threadId }: { readonly threadId: ThreadId }) =>
+        subscribe(WS_METHODS.subscribeWorktreeSetup, { threadId, includeProjectCheck: true }),
       idleTtlMs: VCS_STATUS_IDLE_TTL_MS,
     }),
     cancelWorktreeSetup: createEnvironmentRpcCommand(runtime, {
@@ -594,3 +592,42 @@ export * from "./gitActions.ts";
 export * from "./vcsAction.ts";
 export * from "./vcsRef.ts";
 export * from "./vcsStatusRevalidation.ts";
+
+/**
+ * Whether a ref with exactly this name exists in the checkout, for a base branch a draft carries
+ * to another machine. Null when the machine could not answer.
+ */
+export async function readRefExists<E>(
+  registry: AtomRegistry.AtomRegistry,
+  readRefs: AtomCommand<
+    { readonly environmentId: EnvironmentId; readonly input: VcsListRefsInput },
+    VcsListRefsResult,
+    E
+  >,
+  target: { readonly environmentId: EnvironmentId; readonly cwd: string; readonly name: string },
+): Promise<boolean | null> {
+  const signal = AbortSignal.timeout(5_000);
+  let cursor: number | undefined;
+  do {
+    const page = await runAtomCommand(
+      registry,
+      readRefs,
+      {
+        environmentId: target.environmentId,
+        input: {
+          cwd: target.cwd,
+          query: target.name.slice(0, 256),
+          includeMatchingRemoteRefs: true,
+          // Only a refresh confirms a ref created outside T3 Code since the last listing.
+          refresh: cursor === undefined,
+          ...(cursor === undefined ? {} : { cursor }),
+        },
+      },
+      { signal, reportFailure: false },
+    );
+    if (page._tag !== "Success") return null;
+    if (page.value.refs.some((ref) => ref.name === target.name)) return true;
+    cursor = page.value.nextCursor ?? undefined;
+  } while (cursor !== undefined);
+  return false;
+}

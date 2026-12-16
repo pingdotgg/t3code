@@ -82,10 +82,14 @@ type Piece = {
   readonly title: string | undefined;
   readonly rotation: number;
   readonly line: string;
+  readonly paragraph: string | undefined;
   /** A list item's number or bullet, which Word follows with a tab. */
   readonly marker: boolean;
   readonly start: number | undefined;
   readonly end: number | undefined;
+  readonly order: number | undefined;
+  /** The logical order after the piece's last run. */
+  readonly orderEnd: number | undefined;
 };
 
 function regionText(
@@ -124,7 +128,7 @@ function regionText(
     const next = lines[index + 1]?.[0];
     const last = line.at(-1);
     // A line that wraps inside its paragraph runs on into the next: copied text joins them as one paragraph.
-    const wraps = !!next && last?.end !== undefined && next.start === last.end;
+    const wraps = !!next && !!last && follows(last, next);
 
     return line.map((piece, at) => {
       const following = line[at + 1];
@@ -198,18 +202,26 @@ function common(primitive: GlyphRunPrimitive | TextRunPrimitive) {
       primitive.tooltip ??
       (link?.kind === "external" ? link.url : undefined),
     rotation: primitive.rotationDeg ?? 0,
-    line: `${primitive.lineIndex ?? ""}|${primitive.cell?.cellId ?? `${primitive.cell?.row ?? ""},${primitive.cell?.col ?? ""}`}`,
+    line: `${primitive.blockKey ?? ""}|${primitive.lineIndex ?? ""}|${primitive.cell?.cellId ?? `${primitive.cell?.row ?? ""},${primitive.cell?.col ?? ""}`}`,
+    paragraph: primitive.blockKey,
     marker: primitive.listMarker ?? false,
     start: primitive.docStart,
     end: primitive.docEnd,
+    order: primitive.logicalOrder,
+    orderEnd: primitive.logicalOrder === undefined ? undefined : primitive.logicalOrder + 1,
   };
 }
 
 /** A line paints right-to-left runs in visual order; document positions restore the order they are read in. */
 function logical(line: Piece[]) {
-  if (line.some((piece) => piece.start === undefined)) return line;
+  if (line.every((piece) => piece.start !== undefined))
+    return line.toSorted((left, right) => (left.start ?? 0) - (right.start ?? 0));
 
-  return line.toSorted((left, right) => (left.start ?? 0) - (right.start ?? 0));
+  // Runs with no document positions, such as a text box's, still carry their reading order.
+  if (line.every((piece) => piece.order !== undefined))
+    return line.toSorted((left, right) => (left.order ?? 0) - (right.order ?? 0));
+
+  return line;
 }
 
 /**
@@ -234,6 +246,7 @@ function mergeLine(line: Piece[]) {
       text: previous.text + piece.text,
       rect: { ...previous.rect, x: left, w: right - left },
       end: piece.end,
+      orderEnd: piece.orderEnd,
     };
 
     return merged;
@@ -253,7 +266,7 @@ function joins(previous: Piece, piece: Piece) {
   )
     return false;
 
-  if (previous.end === undefined || previous.end !== piece.start) return false;
+  if (!follows(previous, piece)) return false;
 
   const gap =
     piece.dir === "rtl"
@@ -261,6 +274,26 @@ function joins(previous: Piece, piece: Piece) {
       : piece.rect.x - (previous.rect.x + previous.rect.w);
 
   return Math.abs(gap) < piece.size * 0.35;
+}
+
+/**
+ * The engine numbers a text box paragraph's runs this far apart and counts code points within each. It gives a break
+ * or tab a run of its own, even inside one `w:r`. This is undocumented, so check it when `@betteroffice/docx` moves.
+ */
+const runOrders = 1_000_000;
+
+/** Next in reading order: by document position, or, for runs with none such as a text box's, by logical order. */
+function follows(previous: Piece, next: Piece) {
+  if (previous.end !== undefined) return next.start === previous.end;
+  if (previous.orderEnd === undefined || next.order === undefined || next.start !== undefined)
+    return false;
+
+  // Later in the same run, or the start of the next one; a break or tab between them skips a run.
+  return (
+    next.paragraph === previous.paragraph &&
+    next.order >= previous.orderEnd &&
+    next.order <= (Math.floor(previous.orderEnd / runOrders) + 1) * runOrders
+  );
 }
 
 function toSpan(

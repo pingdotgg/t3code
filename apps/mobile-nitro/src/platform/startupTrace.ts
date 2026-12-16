@@ -5,16 +5,32 @@ export interface StartupTraceSink {
 
 let sink: StartupTraceSink | undefined;
 let liveShellSubmitted = false;
+let liveShellDrawn = false;
 let firstThreadRowsSubmitted = false;
+let firstThreadRowsLoaded = false;
 const submittedEnvironments = new Set<string>();
 const liveShellListeners = new Set<() => void>();
+const firstRowsLoadedListeners = new Set<() => void>();
 
 export function setStartupTraceSink(next: StartupTraceSink): void {
   sink = next;
 }
 
-export function onLiveThreadShellSubmitted(listener: () => void): () => void {
-  if (liveShellSubmitted) {
+/** Runs `listener` once the first cached Chats rows frame has been drawn (`home-rows-loaded`). */
+export function onFirstThreadRowsLoaded(listener: () => void): () => void {
+  if (firstThreadRowsLoaded) {
+    listener();
+    return () => {};
+  }
+  firstRowsLoadedListeners.add(listener);
+  return () => {
+    firstRowsLoadedListeners.delete(listener);
+  };
+}
+
+/** Runs `listener` once the frame holding the first live thread list has been drawn. */
+export function onLiveThreadShellDrawn(listener: () => void): () => void {
+  if (liveShellDrawn) {
     listener();
     return () => {};
   }
@@ -38,6 +54,23 @@ export function markFirstThreadRowsSubmitted(): void {
   if (firstThreadRowsSubmitted) return;
   firstThreadRowsSubmitted = true;
   markStartupPhase("First Chats thread rows submitted");
+  markPerf("home-rows-committed");
+  // The native list applies the rows it was given before the next frame.
+  requestAnimationFrame(() => {
+    markPerf("home-rows-loaded");
+    firstThreadRowsLoaded = true;
+    for (const listener of firstRowsLoadedListeners) listener();
+    firstRowsLoadedListeners.clear();
+  });
+}
+
+/**
+ * A milestone under the name `apps/mobile`'s probe gives it, so both apps report the same
+ * points. Unlike a startup phase it is still recorded after the first live shell, which a
+ * return to the foreground needs.
+ */
+export function markPerf(name: string): void {
+  sink?.markStartupPhase(name);
 }
 
 export function markLiveThreadShellSubmitted(): void {
@@ -45,8 +78,13 @@ export function markLiveThreadShellSubmitted(): void {
   liveShellSubmitted = true;
   submittedEnvironments.clear();
   sink?.markLiveThreadShellSubmitted();
-  for (const listener of liveShellListeners) listener();
-  liveShellListeners.clear();
+  // JavaScript shares the main thread with UIKit: work started now would delay the frame that
+  // draws these rows. The next animation frame comes after that frame is committed.
+  requestAnimationFrame(() => {
+    liveShellDrawn = true;
+    for (const listener of liveShellListeners) listener();
+    liveShellListeners.clear();
+  });
 }
 
 export function startupTraceIsActive(): boolean {

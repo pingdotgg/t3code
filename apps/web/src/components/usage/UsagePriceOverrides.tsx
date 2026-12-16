@@ -79,6 +79,18 @@ const priceTargetsAtom = Atom.make((get): readonly UsagePriceTarget[] =>
   }),
 );
 
+const hasCustomRow = (targets: readonly UsagePriceTarget[], model: string) =>
+  targets.some(
+    (target) =>
+      Object.hasOwn(target.prices ?? {}, model) || Object.hasOwn(target.aliases ?? {}, model),
+  );
+
+// A new row holding only a model ID (as Set price opens it) is not yet tied to a destination.
+const isModelOnlyDraft = (draft: UsagePriceDraft) =>
+  draft.isNew &&
+  (draft.alias ?? "").trim() === "" &&
+  Object.values(draft.values).every((value) => value.trim() === "");
+
 type SaveAttempt = {
   readonly drafts: readonly UsagePriceDraft[];
   readonly destinations: readonly {
@@ -112,12 +124,7 @@ export function UsagePriceOverrides({
     (environment) => selectedIds === null || selectedIds.has(environment.environmentId),
   );
   const [drafts, setDrafts] = useState<readonly UsagePriceDraft[]>(() =>
-    initialModel === undefined ||
-    selected.some(
-      (environment) =>
-        Object.hasOwn(environment.prices ?? {}, initialModel) ||
-        Object.hasOwn(environment.aliases ?? {}, initialModel),
-    )
+    initialModel === undefined || hasCustomRow(selected, initialModel)
       ? []
       : [{ id: "new:initial", model: initialModel, isNew: true, values: {} }],
   );
@@ -174,11 +181,7 @@ export function UsagePriceOverrides({
         drafts.some((other) => other.id !== draft.id && other.model.trim() === draft.model.trim()))
     )
       errors.set(draft.id, gt`This model already has a row. Edit its prices there.`);
-    else if (
-      (draft.alias ?? "").trim() === "" &&
-      Object.values(draft.values).every((value) => value.trim() === "")
-    )
-      awaitingPrice.add(draft.id);
+    else if (isModelOnlyDraft(draft)) awaitingPrice.add(draft.id);
   }
   const failedDestinations =
     attempt?.destinations.filter(
@@ -186,6 +189,7 @@ export function UsagePriceOverrides({
     ) ?? [];
   const locked = pending || failedDestinations.length > 0;
   const hasChanges = stagedDrafts.length > 0;
+  const destinationLocked = stagedDrafts.some((draft) => !isModelOnlyDraft(draft));
   const destinationLabel =
     selected.length === 1
       ? selected[0]!.label
@@ -202,7 +206,13 @@ export function UsagePriceOverrides({
     setAttempt(null);
   };
   const selectEnvironments = (ids: ReadonlySet<EnvironmentId> | null) => {
+    const next = environments.filter((target) => ids === null || ids.has(target.environmentId));
     setSelectedIds(ids);
+    setDrafts((previous) =>
+      previous.filter(
+        (draft) => !isModelOnlyDraft(draft) || !hasCustomRow(next, draft.model.trim()),
+      ),
+    );
     setAttempt(null);
   };
   const updateDraft = (draft: UsagePriceDraft) => {
@@ -327,7 +337,7 @@ export function UsagePriceOverrides({
                 <MenuTrigger
                   render={<Button variant="outline" size="sm" className="min-w-0" />}
                   aria-labelledby="usage-prices-apply-label usage-prices-selection"
-                  disabled={pending || hasChanges}
+                  disabled={pending || destinationLocked}
                 >
                   <span id="usage-prices-selection" className="truncate">
                     {selectionLabel}

@@ -1,5 +1,6 @@
 import { hydratePartialDiff } from "@pierre/diffs";
 import { describe, expect, it } from "vite-plus/test";
+import type { MessageResolver } from "../i18n/messages";
 import { resolveDiffReviewPosition } from "../reviewCommentContext";
 import {
   buildFileDiffContentVersion,
@@ -103,6 +104,7 @@ describe("getRenderablePatch", () => {
   it.each([
     ["  const x = 1;\t", "\tconst x=1;", 0, 0],
     ["const x = 1;", "const x = 2;", 1, 1],
+    ["const x = 1;", "const\u00a0x = 1;", 1, 1],
   ])("filters whitespace in %j to %j", (before, after, additions, deletions) => {
     const patch = [
       "diff --git a/example.ts b/example.ts",
@@ -216,6 +218,44 @@ describe("getRenderablePatch", () => {
     expect(parsed?.kind).toBe("files");
     if (parsed?.kind !== "files") return;
     expect(parsed.files[0]?.hunks[0]?.unifiedLineStart).toBe(47);
+  });
+
+  it("caches parsed file patches by scope and options without caching raw fallbacks", () => {
+    const patch = [
+      "diff --git a/cached.ts b/cached.ts",
+      "--- a/cached.ts",
+      "+++ b/cached.ts",
+      "@@ -1 +1 @@",
+      "-const a = 1;",
+      "+const a = 2;",
+    ].join("\n");
+
+    const first = getRenderablePatch(patch, "cache-scope");
+    const second = getRenderablePatch(patch, "cache-scope");
+    const differentScope = getRenderablePatch(patch, "other-scope");
+    const differentOption = getRenderablePatch(patch, "cache-scope", { ignoreWhitespace: true });
+
+    expect(first?.kind).toBe("files");
+    expect(second).toEqual(first);
+    expect(differentScope).not.toEqual(first);
+    expect(differentOption).not.toEqual(first);
+
+    if (first?.kind === "files" && second?.kind === "files") {
+      expect(second.sourceFiles).toBe(first.sourceFiles);
+      expect(second.files[0]).not.toBe(first.files[0]);
+      const originalCacheKey = first.files[0]?.cacheKey;
+      first.files[0]!.cacheKey = "mutated:hydrated";
+      expect(second.files[0]?.cacheKey).toBe(originalCacheKey);
+      const third = getRenderablePatch(patch, "cache-scope");
+      expect(third?.kind === "files" ? third.files[0]?.cacheKey : null).toBe(originalCacheKey);
+    }
+
+    const resolveA = (() => "reason-a") as MessageResolver;
+    const resolveB = (() => "reason-b") as MessageResolver;
+    const rawA = getRenderablePatch("not a diff", "raw-scope", {}, resolveA);
+    const rawB = getRenderablePatch("not a diff", "raw-scope", {}, resolveB);
+    expect(rawA).toEqual({ kind: "raw", text: "not a diff", reason: "reason-a" });
+    expect(rawB).toEqual({ kind: "raw", text: "not a diff", reason: "reason-b" });
   });
 });
 

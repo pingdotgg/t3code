@@ -20,8 +20,20 @@ describe("commandProgramName", () => {
     ['cmd /s /c ""C:\\Program Files\\Git\\cmd\\git.exe" status"', "git.exe"],
     // one quoted pair cannot be told from an inline script: the first word is the program
     ['cmd /c "C:\\Python312\\python scripts\\build.bat"', "python"],
+    // cmd reads a payload attached to /c or /k
+    ['cmd /c"npm test"', "npm"],
+    ["cmd.exe /s /Kgit status", "git"],
     // POSIX shells read `\` as an escape, not a path separator
     ["bash -c 'my\\tool --version'", "mytool"],
+    // fish option values: separate, attached, and long, before the script
+    ["fish -C 'set -x CI 1' -c 'git status'", "git"],
+    ["fish -dcomplete -lc 'git status'", "git"],
+    ["fish --debug-output fish.log -c 'git status'", "git"],
+    // Bash's `-O` takes a shopt name; zsh's is a flag
+    ["bash -O extglob -c 'git status'", "git"],
+    ["zsh -O -c 'git status'", "git"],
+    // zsh's `--emulate` takes the emulation mode as the next word
+    ["zsh --emulate sh -c 'git status'", "git"],
   ])("unwraps shell scripts without executing them: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -31,6 +43,11 @@ describe("commandProgramName", () => {
     ["zsh script.sh -c 'git status'", "zsh"],
     ["my\\tool --version", "mytool"],
     ["a\\b\\c --version", "abc"],
+    // PowerShell's call operator needs no space before a quoted executable
+    ['&"C:\\Program Files\\Git\\cmd\\git.exe" status', "git.exe"],
+    ["&'C:\\tools\\run.exe' -Release", "run.exe"],
+    // a backtick is literal inside PowerShell single quotes
+    ["&'C:\\tools\\my`tool.exe' -Release", "my`tool.exe"],
   ])("preserves ordinary programs and actual shell launches: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -50,28 +67,10 @@ describe("commandProgramName", () => {
     },
   );
 
-  it.each(["if test -f package.json; then vp test; fi"])(
-    "falls back for shell syntax and internal control commands: %s",
-    (command) => {
-      expect(commandProgramName(command)).toBeNull();
-    },
-  );
-
-  it.each([["vp test && git status", "vp"]])(
-    "uses the first executable-looking program: %s",
-    (command, program) => {
-      expect(commandProgramName(command)).toBe(program);
-    },
-  );
-
-  it.each([["cd packages/client-runtime && vp test run", "vp"]])(
-    "skips leading cd commands and uses the next useful program: %s",
-    (command, program) => {
-      expect(commandProgramName(command)).toBe(program);
-    },
-  );
-
   it.each([
+    ["vp test && git status", "vp"],
+    ["cd packages/client-runtime && vp test run", "vp"],
+    ["# first comment\n  # second comment\ngit status", "git"],
     ["source ~/.nvm/nvm.sh && nvm use", "nvm"],
     ['DIR="$(python3 -c "import sys; print(sys.version)")" && pnpm test', "pnpm"],
   ])("skips shell setup commands and uses the next useful program: %s", (command, program) => {
@@ -82,12 +81,40 @@ describe("commandProgramName", () => {
     ["timeout 10s python3 script.py", "python3"],
     ['script -qec "cd /app && pytest -q" /dev/null', "pytest"],
     ["script -q -a /dev/null git status", "git"],
+    [`script --quiet --return -c "git status" /dev/null`, "git"],
+    [`script -qc"npm test" /dev/null`, "npm"],
+    ["nice make -j8", "make"],
+    ['nice -n -5 python3 -c "print(1)"', "python3"],
+    ["nice --adjustment=10 cargo test", "cargo"],
+    ["nice -10 cargo test", "cargo"],
+    ["nice -n 10 -- git status", "git"],
+    ["time -p -- git status", "git"],
   ])("unwraps process-launch wrappers: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
 
-  it.each(["command -v git"])(
-    "does not treat shell lookup and commandless wrapper forms as executions: %s",
+  it.each(["nice -n 10", "nice -n invalid cargo"])(
+    "keeps nice as the program without a valid wrapped command: %s",
+    (command) => {
+      expect(commandProgramName(command)).toBe("nice");
+    },
+  );
+
+  it.each([
+    ["! git diff --quiet", "git"],
+    ["bash -c '! grep -q x f && npm test'", "grep"],
+    // negation flips which branch runs, so a later branch must not supply the label
+    ["! true || npm test", null],
+  ])("labels a pipeline negated with `!` by its own program: %s", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
+
+  it.each([
+    "command -v git",
+    "command -v rg || exit 1",
+    "if test -f package.json; then vp test; fi",
+  ])(
+    "does not treat shell syntax, lookups, and commandless wrapper forms as executions: %s",
     (command) => {
       expect(commandProgramName(command)).toBeNull();
     },
@@ -109,18 +136,56 @@ describe("commandProgramName", () => {
     },
   );
 
-  it("uses the command after leading shell comments", () => {
-    expect(commandProgramName("# first comment\n  # second comment\ngit status")).toBe("git");
+  it.each([
+    ["command -v pnpm >/dev/null && pnpm install", "pnpm"],
+    ["command -pv node && node build.js", "node"],
+    ["command -V rg >/dev/null 2>&1 || exit 1; rg TODO", "rg"],
+  ])("labels the command after a lookup guard: %s", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
+
+  it.each([
+    // bash decodes an ANSI-C quoted delimiter, so the body ends at `EOF`
+    ["cd repo <<$'E\\x4fF'\nbody\nEOF\ngit status", "git"],
+    // `$$` is literal, so the quote after it is an ordinary one: the delimiter is `$$x`
+    ["cd repo <<$$'x'\nbody\n$$x\ngit status", "git"],
+  ])("labels the command after a heredoc: %j", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
   });
 });
 
 describe("commandDisplayText with shell option terminators", () => {
-  it.each([['bash -eo pipefail -c "printf ok"', "printf ok"]])(
-    "shows %j as %j",
-    (input, expected) => {
-      expect(commandDisplayText(input)).toBe(expected);
-    },
-  );
+  it.each([
+    ['bash -eo pipefail -c "printf ok"', "printf ok"],
+    ["zsh --emulate sh -c 'printf ok'", "printf ok"],
+  ])("shows %j as %j", (input, expected) => {
+    expect(commandDisplayText(input)).toBe(expected);
+  });
+});
+
+describe("ANSI-C byte escapes", () => {
+  it.each([
+    ["bash -c $'caf\\xc3\\xa9 --version'", "café", "café --version"],
+    ["bash -c $'caf\\303\\251 --version'", "café", "café --version"],
+    ["bash -c $'echo \\xef\\xbb\\xbfhi'", "echo", "echo \uFEFFhi"],
+  ])("decodes %j as UTF-8", (input, program, display) => {
+    expect([commandProgramName(input), commandDisplayText(input)]).toEqual([program, display]);
+  });
+});
+
+describe("fish command payloads", () => {
+  it.each<[input: string, program: string | null, display?: string]>([
+    ["fish -c'git status'", "git", "git status"],
+    ["fish -lc'git status'", "git", "git status"],
+    ["fish --command='git status'", "git", "git status"],
+    ['fish -c"echo a\ngit status"', "echo", "echo a\ngit status"],
+    ["fish -dcomplete -c'git status'", "git", "git status"],
+    ["fish -c'git status' extra", "git"],
+    ["fish -c'echo a' -c'echo b'", "echo"],
+    ["fish --command=", null],
+  ])("labels and displays %j", (input, program, display = input) => {
+    expect([commandProgramName(input), commandDisplayText(input)]).toEqual([program, display]);
+  });
 });
 
 describe("commandDisplayText with redacted Codex commands", () => {
@@ -142,6 +207,7 @@ describe("commandDisplayText with Windows shell wrappers", () => {
       "Get-Date -Format 'yyyy-MM-dd HH:mm:ss'",
     ],
     ['cmd.exe /c "npm test"', "npm test"],
+    ['cmd.exe /c"npm test"', "npm test"],
     ["pwsh -NoProfile -Command -", "pwsh -NoProfile -Command -"],
   ])("shows %j as %j", (input, expected) => {
     expect(commandDisplayText(input)).toBe(expected);
@@ -154,6 +220,8 @@ describe("commandHighlightLanguage", () => {
     ["&'C:\\tools\\run.ps1'", "powershell"],
     ["&>/dev/null npm test", "shellscript"],
     ["&>>build.log make", "shellscript"],
+    ["cd C:\\repo; & ./build.ps1", "powershell"],
+    ["case $x in a) echo a;& b) echo b;; esac", "shellscript"],
   ] as const)("detects %s as %s", (command, language) => {
     expect(commandHighlightLanguage(command)).toBe(language);
   });
