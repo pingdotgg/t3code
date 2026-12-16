@@ -14,10 +14,12 @@ import {
   type Project,
   type TaskFolder,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Context from "effect/Context";
@@ -796,6 +798,68 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       expect((yield* git(boxRepo, ["show", `${branch}:bisect.md`])).trim()).toBe(
         "# first bad commit",
       );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a subagent report cut short on the move does not leave a code fence open", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      const asked = (yield* a.orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+      const records = Array.from({ length: 80 }, (_, index) => ({
+        name: `Scholarship ${index}`,
+        eligibility: "Junior (11th grade) when applying; US citizen or permanent resident",
+      }));
+      const report = `Here are the records.\n\n\`\`\`json\n${JSON.stringify(records, null, 2)}\n\`\`\``;
+      expect(report.length).toBeGreaterThan(8_000);
+      const now = yield* DateTime.now;
+      yield* a.sink.write({
+        events: [
+          {
+            type: "subagent.updated",
+            threadId,
+            id: EventId.make("event:report:fenced"),
+            occurredAt: now,
+            payload: {
+              id: NodeId.make("node:report:fenced"),
+              threadId,
+              runId: asked.id,
+              parentNodeId: asked.rootNodeId!,
+              origin: "provider_native",
+              createdBy: "agent",
+              driver: ProviderDriverKind.make("claudeAgent"),
+              providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+              providerThreadId: null,
+              childThreadId: null,
+              nativeTaskRef: null,
+              prompt: "FENCED_TASK: list scholarships",
+              title: "Scholarships",
+              model: null,
+              status: "completed",
+              result: report,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      if (moved?.state !== "departed") return yield* Effect.die("the thread did not move");
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      const note = there.messages.find((message) =>
+        message.text.includes("Task: FENCED_TASK: list scholarships"),
+      )!.text;
+      // Every opened fence is closed, so the rest of the note does not render as code.
+      expect((note.match(/^```/gm) ?? []).length % 2).toBe(0);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
