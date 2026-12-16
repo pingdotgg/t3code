@@ -784,7 +784,9 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
         expect(first.auth.label).toBe("Pro");
         expect(fingerprint).toMatch(/^[a-f0-9]{64}$/);
         expect(sameAccount.usageLimits?.credentialFingerprint).toBe(fingerprint);
+        expect(otherWorkspace.usageLimits?.credentialFingerprint).toMatch(/^[a-f0-9]{64}$/);
         expect(otherWorkspace.usageLimits?.credentialFingerprint).not.toBe(fingerprint);
+        expect(otherAccount.usageLimits?.credentialFingerprint).toMatch(/^[a-f0-9]{64}$/);
         expect(otherAccount.usageLimits?.credentialFingerprint).not.toBe(fingerprint);
         expect(JSON.stringify(first)).not.toMatch(
           /private@example\.test|mistral-user-id|workspace-one/,
@@ -962,6 +964,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           }
           expect(yield* takeRequest("session/start")).toMatchObject({
             kind: "ephemeral",
+            sessionOnly: true,
             agentConfig: {
               agent: "ask",
               autoApprove: false,
