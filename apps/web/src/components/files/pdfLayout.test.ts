@@ -47,6 +47,10 @@ describe("pdfFindMatchRuns", () => {
     ]);
   });
 
+  it("highlights runs that only an overlapping match covers", () => {
+    expect(pdfFindMatchRuns(["b", "an", "an", "a"], "ana")).toEqual([false, true, true, true]);
+  });
+
   it("finds the same pages the highlights do", () => {
     const page = "Q3 quarterly\noutlook ahead, the quar-\nterly report";
     expect(pdfFindIncludes(page, "Quarterly  OUTLOOK")).toBe(true);
