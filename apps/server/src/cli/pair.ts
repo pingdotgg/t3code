@@ -375,6 +375,7 @@ const makePairServerConfig = Effect.fn(function* (input: {
     desktopBrowserControlFd: undefined,
     desktopTelemetryControlFd: undefined,
     resourceMonitorPath: undefined,
+    desktopControlHelperPath: undefined,
     autoBootstrapProjectFromCwd: false,
     logWebSocketEvents: false,
     tailscaleServeEnabled: false,
