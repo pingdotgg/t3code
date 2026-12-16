@@ -248,9 +248,9 @@ export function useThreadFind({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reruns a live refresh that was coalesced behind a server search once that search settles
   useEffect(() => {
     const queued = refreshAfterSearchRef.current;
-    if (!queued || remote.isPending) return;
+    if (!queued || remote.isPending || remote.error) return;
     refreshAfterSearchRef.current = null;
-    if (!remote.error) refreshLiveResults(queued);
+    refreshLiveResults(queued);
   }, [remote.isPending, remote.error]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a debounce timer to refresh find results when streamed thread content or server skill catalogs change
   useEffect(() => {
