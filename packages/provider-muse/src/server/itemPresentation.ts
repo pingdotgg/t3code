@@ -113,6 +113,15 @@ export function museToolPresentation(
   }
   if (item.kind === "toolCall" && /web|browse|fetch/i.test(toolName)) {
     const query = stringArg("query", "url", "pattern")?.trim();
+    const patterns = query ? [query] : [];
+    if (Array.isArray(args?.urls)) {
+      for (const value of args.urls) {
+        const url = typeof value === "string" ? URL.parse(value.trim()) : null;
+        if (url?.protocol === "https:" || url?.protocol === "http:") {
+          patterns.push(url.origin + url.pathname);
+        }
+      }
+    }
     const pageUrl = stringArg("url")?.trim();
     const hits =
       item.tool === "web_search" && !detail
@@ -129,7 +138,7 @@ export function museToolPresentation(
     return {
       ...shared,
       type: "web_search",
-      ...(query ? { patterns: [query] } : {}),
+      ...(patterns.length ? { patterns } : {}),
       ...(results.length ? { results } : {}),
     };
   }
