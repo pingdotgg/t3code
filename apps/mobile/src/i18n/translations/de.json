@@ -1,5 +1,8 @@
 {
   "50b334d6f70f8d11": "Originalaudio",
+  "d38fe33366bb028a": "Bereich „Wartet“",
+  "b95ae71225991ac7": "Zeigt Threads, die nur auf externen Fortschritt warten, etwa auf eine Pull-Request-Überwachung, in einem Bereich „Wartet“ unter „In Arbeit“. Ist die Option aus, bleiben sie unter „In Arbeit“.",
+  "6b03149b75e8fe1b": "Zeigt Threads, die nur auf externen Fortschritt warten, etwa auf eine Pull-Request-Überwachung, in einem Bereich „Wartet“ unter „In Arbeit“. Ist die Option aus, bleiben sie unter „In Arbeit“.",
   "e5b62c3f63ffccc9": "Wenn das Modell Audio unterstützt, wird die Aufnahme angehängt statt transkribiert.",
   "a412efdadf33bfca": "Dieses Modell unterstützt Audio. Du kannst Originalaudio in den Spracheinstellungen aktivieren.",
   "86e2b95d33827ca8": "Spracheinstellungen",

@@ -1,5 +1,8 @@
 {
   "50b334d6f70f8d11": "Áudio original",
+  "d38fe33366bb028a": "Seção Aguardando",
+  "b95ae71225991ac7": "Mostra as conversas que só aguardam um andamento externo, como o acompanhamento de um pull request, em uma seção Aguardando abaixo de Trabalhando. Desativada, elas ficam em Trabalhando.",
+  "6b03149b75e8fe1b": "Mostra as conversas que só aguardam um andamento externo, como o acompanhamento de um pull request, em uma seção Aguardando abaixo de Trabalhando. Desativada, elas ficam em Trabalhando.",
   "e5b62c3f63ffccc9": "Anexe a gravação sem transcrevê-la quando o modelo aceitar áudio.",
   "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",
   "86e2b95d33827ca8": "Configurações de voz",

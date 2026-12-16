@@ -1,5 +1,8 @@
 {
   "50b334d6f70f8d11": "Oryginalne audio",
+  "d38fe33366bb028a": "Sekcja oczekujących",
+  "b95ae71225991ac7": "Pokazuje wątki, które czekają tylko na zewnętrzny postęp, na przykład na obserwację pull requesta, w sekcji oczekujących pod sekcją roboczą. Po wyłączeniu zostają w sekcji roboczej.",
+  "6b03149b75e8fe1b": "Pokazuje wątki, które czekają tylko na zewnętrzny postęp, na przykład na obserwację pull requesta, w sekcji oczekujących pod sekcją roboczą. Po wyłączeniu zostają w sekcji roboczej.",
   "e5b62c3f63ffccc9": "Jeśli model obsługuje dźwięk, załącz nagranie zamiast je transkrybować.",
   "a412efdadf33bfca": "Ten model obsługuje dźwięk. W ustawieniach głosu możesz włączyć oryginalne audio.",
   "86e2b95d33827ca8": "Ustawienia głosu",

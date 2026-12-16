@@ -1,5 +1,8 @@
 {
   "50b334d6f70f8d11": "Originalljud",
+  "d38fe33366bb028a": "Avsnittet Väntar",
+  "b95ae71225991ac7": "Visar trådar som bara väntar på yttre framsteg, till exempel en bevakning av en pull request, i ett avsnitt Väntar under Arbetar. Avstängt ligger de kvar under Arbetar.",
+  "6b03149b75e8fe1b": "Visar trådar som bara väntar på yttre framsteg, till exempel en bevakning av en pull request, i ett avsnitt Väntar under Arbetar. Avstängt ligger de kvar under Arbetar.",
   "e5b62c3f63ffccc9": "Bifoga inspelningen utan att transkribera den när modellen stöder ljud.",
   "a412efdadf33bfca": "Den här modellen stöder ljud. Du kan aktivera originalljud i röstinställningarna.",
   "86e2b95d33827ca8": "Röstinställningar",
