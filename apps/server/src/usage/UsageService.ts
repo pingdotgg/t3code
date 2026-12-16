@@ -936,8 +936,38 @@ export const make = Effect.gen(function* () {
 
   let base: ReturnType<typeof scanCacheBase> | undefined;
   let scanCacheLoaded = false;
+  const readScanCacheChanges = (snapshotPath: string, snapshotId: string) => {
+    const read = fileSystem.readFileString(snapshotPath + SCAN_CACHE_CHANGES_SUFFIX).pipe(
+      Effect.flatMap(decodeScanCacheFile),
+      Effect.map((document) => ({ document, ...decodeSnapshot(document) })),
+    );
+    const legacyChangesError = (cause?: unknown) =>
+      new UsageReadError({
+        reason: "scanFailed",
+        detail: "Legacy usage cache changes could not be loaded.",
+        cause,
+      });
+    const changes =
+      snapshotPath === scanCachePath
+        ? read.pipe(Effect.catchCause(() => Effect.undefined))
+        : read.pipe(
+            Effect.catchIf(
+              (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
+              () => Effect.undefined,
+            ),
+            Effect.mapError(legacyChangesError),
+            Effect.filterOrFail(
+              (patch) =>
+                patch === undefined ||
+                (patch.id !== undefined && (patch.id !== snapshotId || patch.complete)),
+              () => legacyChangesError(),
+            ),
+          );
+    return changes.pipe(Effect.map((patch) => (patch?.id === snapshotId ? patch : undefined)));
+  };
+
   // Share first loads so concurrent readers cannot scan against a still-empty cache.
-  const ensureScanCacheLoaded = yield* Effect.cached(
+  const ensureScanCacheLoaded = yield* Effect.cachedWithTTL(
     Effect.gen(function* () {
       const readDocument = (filePath: string) =>
         fileSystem.readFileString(filePath).pipe(
@@ -961,14 +991,11 @@ export const make = Effect.gen(function* () {
       let complete = snapshot.complete;
       if (snapshot.id !== undefined) {
         if (current && complete) base = scanCacheBase(snapshot.id, decoded);
-        const changes = yield* readDocument(documentPath + SCAN_CACHE_CHANGES_SUFFIX);
-        if (changes !== null) {
-          const patch = decodeSnapshot(changes);
-          if (patch.id === snapshot.id) {
-            complete = complete && patch.complete;
-            for (const [path, entry] of patch.files) decoded.set(path, entry);
-            document = changes;
-          }
+        const patch = yield* readScanCacheChanges(documentPath, snapshot.id);
+        if (patch !== undefined) {
+          complete = complete && patch.complete;
+          for (const [path, entry] of patch.files) decoded.set(path, entry);
+          document = patch.document;
         }
       }
       for (const [path, entry] of decoded) setFileCache(path, entry);
@@ -986,6 +1013,7 @@ export const make = Effect.gen(function* () {
       if (!cacheDirty) persistedFileCacheVersion = fileCacheVersion;
       scanCacheLoaded = true;
     }),
+    (exit) => (Exit.isSuccess(exit) ? Duration.infinity : 0),
   );
 
   interface PersistedSummaryEntry {

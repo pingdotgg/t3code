@@ -34,6 +34,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PlatformError from "effect/PlatformError";
 import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
@@ -2349,9 +2350,15 @@ describe("UsageService", () => {
       }),
   );
 
-  it.effect.each([4, 14, 20])(
-    "upgrades a v%s cache while retaining deleted rollouts and removing superseded cache files",
-    (version) =>
+  it.effect.each([
+    { version: 4, sidecar: "missing" },
+    { version: 14, sidecar: "missing" },
+    { version: 20, sidecar: "shutdown" },
+    { version: 20, sidecar: "read error" },
+    { version: 20, sidecar: "invalid JSON" },
+  ])(
+    "upgrades a v$version cache with $sidecar while retaining deleted rollouts",
+    ({ version, sidecar }) =>
       Effect.gen(function* () {
         yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
         const { home, settings } = yield* setup;
@@ -2396,6 +2403,13 @@ describe("UsageService", () => {
             stateDir,
             version === 4 ? "usage-scan-cache.json" : `usage-scan-cache-v${version}.json`,
           );
+          const sidecarPath = `${legacyPath}.changes`;
+          const cacheFiles = Effect.promise(() => NodeFSP.readdir(stateDir)).pipe(
+            Effect.map((names) =>
+              names.filter((name) => name.startsWith("usage-scan-cache")).toSorted(),
+            ),
+          );
+          const legacyFiles = [NodePath.basename(legacyPath), NodePath.basename(sidecarPath)];
           const first = yield* UsageService.make;
           yield* first.readSummary(WINDOW);
           yield* first.awaitPersisted;
@@ -2452,9 +2466,8 @@ describe("UsageService", () => {
 
           let upgraded;
           let summary;
-          if (version === 20) {
+          if (sidecar === "shutdown") {
             const fileSystem = yield* FileSystem.FileSystem;
-            const sidecarPath = `${legacyPath}.changes`;
             const sidecarStarted = yield* Deferred.make<void>();
             const releaseSidecar = yield* Deferred.make<void>();
             const [service, read] = yield* Effect.gen(function* () {
@@ -2476,15 +2489,40 @@ describe("UsageService", () => {
               yield* Deferred.await(sidecarStarted);
               return [service, read] as const;
             }).pipe(Effect.scoped);
-            const filesAtShutdown = yield* fileSystem
-              .readDirectory(stateDir)
-              .pipe(Effect.ensuring(Deferred.succeed(releaseSidecar, undefined)));
+            const filesAtShutdown = yield* cacheFiles.pipe(
+              Effect.ensuring(Deferred.succeed(releaseSidecar, undefined)),
+            );
             upgraded = service;
             summary = yield* Fiber.join(read);
-            assert.deepStrictEqual(
-              filesAtShutdown.filter((name) => name.startsWith("usage-scan-cache")).toSorted(),
-              [NodePath.basename(legacyPath), NodePath.basename(sidecarPath)],
+            assert.deepStrictEqual(filesAtShutdown, legacyFiles);
+          } else if (sidecar !== "missing") {
+            const fileSystem = yield* FileSystem.FileSystem;
+            const unreadableSidecar =
+              sidecar === "invalid JSON"
+                ? Effect.succeed("{")
+                : Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "Unknown",
+                      module: "FileSystem",
+                      method: "readFileString",
+                    }),
+                  );
+            let failSidecar = true;
+            upgraded = yield* UsageService.make.pipe(
+              Effect.provideService(FileSystem.FileSystem, {
+                ...fileSystem,
+                readFileString: (path, encoding) =>
+                  failSidecar && path === sidecarPath
+                    ? unreadableSidecar
+                    : fileSystem.readFileString(path, encoding),
+              }),
             );
+            const failed = yield* upgraded.readSummary(WINDOW).pipe(Effect.exit);
+            yield* upgraded.awaitPersisted;
+            assert.deepStrictEqual(yield* cacheFiles, legacyFiles);
+            assert.isTrue(Exit.isFailure(failed));
+            failSidecar = false;
+            summary = yield* upgraded.readSummary(WINDOW);
           } else {
             upgraded = yield* UsageService.make;
             summary = yield* upgraded.readSummary(WINDOW);
@@ -2496,9 +2534,7 @@ describe("UsageService", () => {
           );
           yield* upgraded.awaitPersisted;
           assert.deepStrictEqual(
-            (yield* Effect.promise(() => NodeFSP.readdir(stateDir)))
-              .filter((name) => name.startsWith("usage-scan-cache"))
-              .toSorted(),
+            yield* cacheFiles,
             version === 20
               ? [SCAN_CACHE_FILE_NAME]
               : [SCAN_CACHE_FILE_NAME, `${SCAN_CACHE_FILE_NAME}.active`],
