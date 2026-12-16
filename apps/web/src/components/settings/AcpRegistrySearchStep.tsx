@@ -1,4 +1,3 @@
-import { pipe } from "effect/Function";
 import {
   ACP_REGISTRY_MAX_AGENTS,
   ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH,
@@ -16,11 +15,10 @@ import type {
   ProviderInstanceConfig,
 } from "@t3tools/contracts";
 import { ExternalLinkIcon, SearchIcon } from "lucide-react";
-import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { type M, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type FormEvent, useState } from "react";
 
 import { useDeadlinePassed } from "../../hooks/useDeadline";
-import { m } from "../../i18n/messages";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -34,7 +32,7 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { providerClients } from "./providerDriverMeta";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-function errorMessage(error: unknown): string {
+function errorMessage(error: unknown, m: M): string {
   return error instanceof Error && error.message.trim()
     ? error.message
     : m(msg("The ACP could not be prepared."));
@@ -75,6 +73,7 @@ export function useAcpRegistrySearch(environmentId: EnvironmentId, enabled: bool
   const submittedQuery = typingSettled ? input.text.trim() : input.submitted;
   const [preparingId, setPreparingId] = useState<string | null>(null);
   const [prepareError, setPrepareError] = useState<string | null>(null);
+  const m = useMessages();
   const search = useEnvironmentQuery(
     enabled
       ? serverEnvironment.searchAcpRegistry({
@@ -84,7 +83,7 @@ export function useAcpRegistrySearch(environmentId: EnvironmentId, enabled: bool
             : { query: "", limit: ACP_REGISTRY_MAX_AGENTS },
         })
       : null,
-    useMessages(),
+    m,
   );
   const prepareAgent = useAtomCommand(serverEnvironment.prepareAcpRegistryAgent, {
     reportFailure: false,
@@ -123,7 +122,7 @@ export function useAcpRegistrySearch(environmentId: EnvironmentId, enabled: bool
         return;
       }
       if (!isAtomCommandInterrupted(result)) {
-        pipe(squashAtomCommandFailure(result), errorMessage, setPrepareError);
+        setPrepareError(errorMessage(squashAtomCommandFailure(result), m));
       }
     },
   };

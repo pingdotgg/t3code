@@ -1,10 +1,11 @@
+import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 const { enqueueNewChat } = vi.hoisted(() => ({
-  enqueueNewChat: vi.fn(async (_chat: { readonly pullRequestReference?: string }) => ({
-    _tag: "Queued" as const,
+  enqueueNewChat: vi.fn<typeof import("./threadOutbox.ts").enqueueNewChat>(async () => ({
+    queued: true,
   })),
 }));
 
@@ -19,9 +20,6 @@ vi.mock("./preferences.ts", () => ({
   savePreferences: async () => {},
 }));
 vi.mock("./server.ts", () => ({ serverEnvironment: { configValueAtom: () => Atom.make(null) } }));
-vi.mock("./reviewComments.ts", () => ({
-  takeReviewComments: (_key: unknown, text: string) => ({ text, restore: () => {} }),
-}));
 vi.mock("./threadOutbox.ts", () => ({ enqueueNewChat }));
 vi.mock("./threads.ts", () => ({
   composerSettingsAtom: () =>
@@ -39,6 +37,7 @@ import {
   updateNewChat,
 } from "./newChat.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { addPullRequestContext } from "./reviewComments.ts";
 
 const pullRequestReference = "https://github.com/acme/repo/pull/123";
 
@@ -85,4 +84,26 @@ it("drops the pull request when the project cannot take a worktree", async () =>
   await send({ isGitRepo: false });
   expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({ workspaceMode: "local" });
   expect(enqueueNewChat.mock.calls[0]?.[0].pullRequestReference).toBeUndefined();
+});
+
+it("keeps the pull request chip for retry when the outbox could not be read", async () => {
+  const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+  const chip = pullRequestComposerContext(
+    {
+      number: 123,
+      title: "Fix the build",
+      url: pullRequestReference,
+      headBranch: "fix-build",
+      baseBranch: "main",
+      state: "open",
+      isDraft: false,
+    },
+    "pr-123",
+  );
+  addPullRequestContext(ref, chip);
+  enqueueNewChat.mockResolvedValueOnce(null);
+
+  expect((await send()).failure).toEqual(expect.any(String));
+  expect((await send()).failure).toBeNull();
+  expect(enqueueNewChat.mock.calls[1]?.[0].context?.records).toEqual([chip]);
 });

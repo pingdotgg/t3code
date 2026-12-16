@@ -20,6 +20,8 @@ const STATUS = `toint(['attributes.http.response.status_code'])`;
 const SWEEP = `name == "relay.managed_endpoint_reaper.sweep"`;
 const sweepCounter = (field: string) =>
   `toint(['attributes.custom']['relay.managed_endpoint_reaper.${field}'])`;
+const sweepMode = (field: "mode" | "legacyMode") =>
+  `tostring(['attributes.custom']['relay.managed_endpoint_reaper.${field}'])`;
 // The 5-minute cron records primary CPU and Hyperdrive pool pressure on this span.
 const DATABASE_HEALTH = `name == "relay.database_health.sample"`;
 const databaseHealthValue = (field: string) =>
@@ -218,13 +220,12 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
     severity: "page",
     name: "T3 Connect relay: Hyperdrive clients waiting",
     description:
-      "Average of the peak clients waiting for a Hyperdrive connection, per 5 min, over 15 min. Healthy: 0. Growing means the origin connection limit is too low or the primary too slow; see the database CPU alert.",
+      "Lowest 5-min peak of clients waiting for a Hyperdrive connection over 15 min (at least two readings), so one burst cannot page; it needs queueing in every reading. Healthy: under 10; bursts of hundreds for under a minute are normal. Repeated means the origin connection limit is too low or the primary too slow; see the database CPU alert.",
     query: (dataset) =>
-      `['${dataset}']\n| where ${DATABASE_HEALTH}\n| summarize waiting = avg(${databaseHealthValue("hyperdrive_waiting_clients_max")})`,
+      `['${dataset}']\n| where ${DATABASE_HEALTH}\n| extend w = ${databaseHealthValue("hyperdrive_waiting_clients_max")}\n| summarize readings = countif(isnotnull(w)), lowest = min(w)\n| extend waiting = iff(readings >= 2, lowest, 0.0)\n| project waiting`,
     operator: "AboveOrEqual",
-    threshold: 5,
+    threshold: 25,
     rangeMinutes: 15,
-    triggerFromNRuns: 2,
   },
   {
     id: "RelayDatabaseHealthMissingMonitor",
@@ -255,6 +256,22 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
     intervalMinutes: 15,
     triggerFromNRuns: 2,
     alertOnNoData: true,
+  },
+  {
+    id: "RelayTunnelCleanupStalledMonitor",
+    // Pages because sweeps that finish without deleting pass both other cleanup alerts: from
+    // 2026-12-15 listing outlasted the delete budget and 120k down tunnels piled up unnoticed.
+    severity: "page",
+    name: "T3 Connect relay: tunnel cleanup stalled",
+    description:
+      "Share of tunnels due for deletion that sweeps deleted in 2 h, counting only cleanup modes set to enabled, not dry-run. Healthy: most of them; a sweep deletes up to 500. Low means sweeps run but stop before deleting, usually because listing tunnels used the delete budget. Idle tunnels pile up and are billed meanwhile.",
+    query: (dataset) =>
+      `['${dataset}']\n| where ${SWEEP}\n| extend due = min_of(iff(${sweepMode("mode")} == "enabled", ${sweepCounter("wouldDelete")}, 0) + iff(${sweepMode("legacyMode")} == "enabled", ${sweepCounter("wouldDeleteLegacy")}, 0), 500)\n| summarize due = sum(due), deleted = sum(${sweepCounter("deleted")})\n| project deleted_pct = iff(due < 100, 100.0, 100.0 * deleted / due)`,
+    operator: "Below",
+    threshold: 25,
+    rangeMinutes: 120,
+    intervalMinutes: 15,
+    triggerFromNRuns: 2,
   },
   {
     id: "RelayTunnelCleanupFailingMonitor",

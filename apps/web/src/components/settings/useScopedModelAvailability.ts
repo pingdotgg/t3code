@@ -1,4 +1,5 @@
 import {
+  isProviderCheckoutInvestigationCapable,
   type ProviderInstanceId,
   textGeneratorForSelection,
   type UnifiedSettings,
@@ -22,6 +23,7 @@ export function useScopedModelDisabledReason(
   settings: UnifiedSettings,
   entries: readonly ProviderInstanceEntry[],
   textGeneration = false,
+  requireCheckoutInvestigation = false,
 ) {
   const gt = useGT();
   const { targets } = useSettingsScope();
@@ -51,8 +53,11 @@ export function useScopedModelDisabledReason(
       }
       const providers = providersByEnvironment.get(candidate.environmentId);
       if (!environment?.serverConfig || !providers) continue;
+      const eligibleProviders = requireCheckoutInvestigation
+        ? providers.filter(isProviderCheckoutInvestigationCapable)
+        : providers;
       const entry = applyProviderInstanceSettings(
-        deriveProviderInstanceEntries(providers),
+        deriveProviderInstanceEntries(eligibleProviders),
         candidate.settings,
         candidate.projectId,
       ).find((option) => option.instanceId === instanceId);
@@ -61,7 +66,7 @@ export function useScopedModelDisabledReason(
         : getCustomModelOptionsByInstance;
       const options = optionsForInstance(
         mergeEnvironmentSettings(candidate.settings, settings),
-        providers,
+        eligibleProviders,
       ).get(instanceId);
       if (
         !entry?.enabled ||

@@ -1,11 +1,11 @@
 import type { TerminalSummary } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { getTerminalLabel as getServerTerminalLabel, terminalNumber } from "./terminalLabels.ts";
 
 /** @public */
-export function getTerminalLabel(terminalId: string, resolve: M = mFallback): string {
+export function getTerminalLabel(terminalId: string, resolve: M = mSource): string {
   const numericSuffix = terminalNumber(terminalId);
   return numericSuffix ? resolve(msg`Terminal ${{ number: numericSuffix }}`) : terminalId;
 }
@@ -17,7 +17,7 @@ export function getTerminalLabel(terminalId: string, resolve: M = mFallback): st
 export function resolveTerminalSessionLabel(
   terminalId: string,
   summary: Pick<TerminalSummary, "label" | "hasRunningSubprocess"> | null | undefined,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const trimmed = summary?.label.trim();
   const isIdleDefault =

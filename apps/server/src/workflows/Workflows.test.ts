@@ -1751,6 +1751,33 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a step that dies is retried like one that fails", () =>
+  Effect.gen(function* () {
+    let tries = 0;
+    const dying = workflow("dying", { version: 1, payload: Schema.Struct({}) }, () =>
+      step(
+        "flaky",
+        { returns: Schema.String, retry: { times: 2 } },
+        Effect.suspend(() => {
+          if (++tries < 3) throw new Error("not ready");
+          return Effect.succeed("done");
+        }),
+      ),
+    );
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("dying", {}, { idempotencyKey: "dying" });
+        const done = yield* workflows.waitFor(runId, status("completed", "paused"));
+        assert.deepStrictEqual([done.status, done.result], ["completed", "done"]);
+      }),
+      [dying],
+    );
+    assert.strictEqual(tries, 3);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect(
   "signals: one per wait, a retried id is not a second one, and early mail a wait cannot read is kept",
   () =>
@@ -2960,7 +2987,26 @@ it.effect("a step finds runs by their key, wakes everyone at a key, and cancels 
 
 it.effect("a withdrawn question ends unanswered, and its run goes on and can ask again", () =>
   Effect.gen(function* () {
-    const { boot } = yield* harness();
+    const looked = yield* Deferred.make<WorkflowStore.WorkflowStore["Service"]>();
+    const release = yield* Deferred.make<void>();
+    // Let the answer find the open question, then withdraw it before the answer can claim it.
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.gen(function* () {
+        const real = yield* WorkflowStore.make;
+        return WorkflowStore.WorkflowStore.of({
+          ...real,
+          waitAt: Effect.fnUntraced(function* (address) {
+            const wait = yield* real.waitAt(address);
+            if (wait?.name === "wanted" && (yield* Deferred.succeed(looked, real))) {
+              yield* Deferred.await(release);
+            }
+            return wait;
+          }),
+        });
+      }),
+    );
+    const { boot } = yield* harness(store);
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
@@ -2976,8 +3022,15 @@ it.effect("a withdrawn question ends unanswered, and its run goes on and can ask
           return [ended.result, run.runId] as const;
         });
         // A run withdraws it from a step; the step that asked records who and why.
+        const answer = yield* Effect.forkChild(
+          workflows.answer(runId, "wanted", { choice: "Yes" }),
+        );
+        const kept = yield* Deferred.await(looked);
         const [withdrawn, by] = yield* withdrawer("x1", "wanted");
         assert.equal(withdrawn, "withdrawn");
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(answer);
+        assert.isUndefined(yield* kept.mailNext([{ runId, wait: "wanted" }]));
         yield* workflows.waitFor(runId, (run) => run.detail === "again");
         assert.deepStrictEqual(
           (yield* workflows.questions).map((question) => question.name),

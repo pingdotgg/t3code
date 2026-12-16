@@ -44,8 +44,8 @@ effect/FiberRef#currentSchedulingPriority:
   replacement: "none"
   note: "The ambient scheduling-priority FiberRef was removed; use explicit scheduler operations where priority is needed."
 effect/FiberRef#currentSupervisor:
-  replacement: "none"
-  note: "The Supervisor and ambient supervisor FiberRef APIs were removed; track fibers explicitly with FiberSet or FiberMap."
+  replacement: "Supervisor.Supervisor"
+  note: "`Supervisor.Supervisor` is the reference. A fiber reads it once, when it is created; providing it directly replaces the Supervisor in place, while `Supervisor.layer` and `Effect.withSupervisor` add to it."
 effect/FiberRef#currentTracerEnabled:
   replacement: "References.TracerEnabled"
   note: "Built-in FiberRefs are now Context.Reference values; yield the reference or provide it with Effect.provideService."
@@ -126,7 +126,7 @@ effect/FiberRef#unsafeMakePatch:
   note: "Define a normal Context.Reference; custom Differ, fork patches, and join behavior are not supported in v4."
 effect/FiberRef#unsafeMakeSupervisor:
   replacement: "none"
-  note: "Supervisor and FiberRef were removed; track managed fibers explicitly with FiberSet or FiberMap."
+  note: "FiberRef was removed, and fibers only report to the `Supervisor.Supervisor` reference; see `FiberRef.currentSupervisor`."
 effect/FiberRef#update:
   replacement: "Ref.update"
   note: "Use Ref for mutable state; for fiber-local configuration compute a value and scope it with Effect.provideService."
