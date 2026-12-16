@@ -2913,9 +2913,12 @@ body[data-broadcast] ::highlight(broadcast) {
   text-shadow: none;
 }
 
-body[data-broadcast] :is(input, textarea)[data-broadcast-mask] {
+body[data-broadcast] :is(input, textarea):is([data-broadcast-mask], [data-broadcast-field]) {
   -webkit-text-security: disc;
   caret-color: var(--foreground);
+  @supports not (-webkit-text-security: disc) {
+    color: transparent;
+  }
 }
 
 body[data-broadcast] :is([data-broadcast-mask]:not(input, textarea), [data-broadcast-private]) {

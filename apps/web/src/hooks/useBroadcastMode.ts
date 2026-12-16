@@ -1,3 +1,4 @@
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { useLayoutEffect } from "react";
 import { useClientSettings } from "./useSettings";
 
@@ -8,7 +9,7 @@ const sensitive = new RegExp(
     /(?:[\da-f]{0,4}:){3,7}[\da-f]{0,4}|[\da-f]{0,4}::[\da-f]{1,4}\b/,
     /\b(?:sk[-_]|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AIza|AKIA|npm_|hf_)[\w-]{8,}/,
     /\b(?:bearer\s+|[\w-]{0,64}(?:api[_-]?key|token|password|secret)\b["']?\s*[:=]\s*["']?)[\w.+/%=~-]{6,}/,
-    /[$€£]\s?\d[\d,.]*/,
+    /[$€£]\s?\d[\d,.\u00a0\u202f]*|\b\d[\d,.\u00a0\u202f]{0,32}\s?(?:[$€£]|USD\b)/,
   ]
     .map((pattern) => pattern.source)
     .join("|"),
@@ -18,6 +19,7 @@ const sensitive = new RegExp(
 export function maskBroadcastText(doc: Document) {
   const view = doc.defaultView;
   if (!view) return;
+  const { StaticRange } = view;
   const registry = view.CSS.highlights;
   const mask = registry && new view.Highlight();
   if (mask) {
@@ -41,7 +43,7 @@ export function maskBroadcastText(doc: Document) {
       if (!root.isConnected) continue;
       const text = root.textContent ?? "";
       if (!mask) {
-        const element = root instanceof Element ? root : root.parentElement;
+        const element = isElementOfAnyWindow(root) ? root : root.parentElement;
         element?.toggleAttribute(
           "data-broadcast-mask",
           (element.textContent ?? "").search(sensitive) >= 0,
@@ -78,7 +80,12 @@ export function maskBroadcastText(doc: Document) {
   }
 
   function scanField(node: Node) {
-    if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
+    if (
+      isElementOfAnyWindow(node) &&
+      (node.localName === "input" || node.localName === "textarea") &&
+      "value" in node &&
+      typeof node.value === "string"
+    ) {
       node.toggleAttribute("data-broadcast-mask", node.value.search(sensitive) >= 0);
     }
   }
@@ -92,7 +99,7 @@ export function maskBroadcastText(doc: Document) {
     }
   }
   function input(event: Event) {
-    if (event.target instanceof Node) scanField(event.target);
+    if (isElementOfAnyWindow(event.target)) scanField(event.target);
   }
 
   visit(doc.body);
@@ -102,7 +109,7 @@ export function maskBroadcastText(doc: Document) {
       if (change.type === "characterData") queue(change.target);
       else if (change.type === "attributes") scanField(change.target);
       else {
-        if (change.target instanceof Element) {
+        if (isElementOfAnyWindow(change.target)) {
           const group = change.target.closest("p, .line");
           if (group) dirty.add(group);
         }
