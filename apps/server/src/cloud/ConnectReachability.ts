@@ -18,12 +18,14 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { RuntimeConnectTunnel } from "../serverRuntimeState.ts";
 import { saveUptime } from "./alwaysOn.ts";
 import { CLOUD_ENDPOINT_RUNTIME_CONFIG } from "./config.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
@@ -273,6 +275,8 @@ export const TcpConnector = Context.Reference<
   defaultValue: () => canOpenTcp,
 });
 
+const isRuntimeConnectTunnel = Schema.is(RuntimeConnectTunnel);
+
 /** Turning T3 Connect off and on stores the same config again but starts a new connector. */
 export interface CheckedTunnel {
   readonly configured: boolean;
@@ -284,6 +288,7 @@ export class ConnectReachability extends Context.Service<
   {
     /** Runs a check now. The server also runs one when the tunnel's readiness changes. */
     readonly check: Effect.Effect<EnvironmentConnectReachability>;
+    readonly tunnelChanges: Stream.Stream<typeof RuntimeConnectTunnel.Type | null>;
     /** The last result, if it was checked against the tunnel the caller sees running now. */
     readonly latest: (
       tunnel: CheckedTunnel,
@@ -297,10 +302,11 @@ const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const openTcp = yield* TcpConnector;
   // `order` ranks checks by start, so a slow older one cannot replace a newer result.
-  const latestRef = yield* Ref.make(
+  const latestRef = yield* SubscriptionRef.make(
     Option.none<{
       readonly order: number;
       readonly tunnel: CheckedTunnel;
+      readonly hostname: string | null;
       readonly result: EnvironmentConnectReachability;
     }>(),
   );
@@ -458,7 +464,7 @@ const make = Effect.gen(function* () {
   });
 
   const isLatest = (order: number) =>
-    Ref.get(latestRef).pipe(
+    SubscriptionRef.get(latestRef).pipe(
       Effect.map((latest) => Option.isNone(latest) || latest.value.order <= order),
     );
 
@@ -536,10 +542,11 @@ const make = Effect.gen(function* () {
     if (result.status === "reachable" || result.cause === "not_linked") {
       yield* saveUptime(secrets);
     }
-    const previous = yield* Ref.modify(latestRef, (current) =>
+    const hostname = facts.connector?.hostname ?? null;
+    const previous = yield* SubscriptionRef.modify(latestRef, (current) =>
       Option.isSome(current) && current.value.order > order
         ? [null, current]
-        : [current, Option.some({ order, tunnel, result })],
+        : [current, Option.some({ order, tunnel, result, hostname })],
     );
     if (previous === null) return result;
     const started = yield* restartDeadConnector(facts, result, order);
@@ -600,8 +607,20 @@ const make = Effect.gen(function* () {
 
   return ConnectReachability.of({
     check,
+    tunnelChanges: SubscriptionRef.changes(latestRef).pipe(
+      Stream.map((latest) => {
+        if (Option.isNone(latest)) return null;
+        const { tunnel, hostname, result } = latest.value;
+        const address = {
+          pid: tunnel.connectorPid,
+          hostname,
+          unreachable: result.status === "unreachable",
+        };
+        return isRuntimeConnectTunnel(address) ? address : null;
+      }),
+    ),
     latest: Effect.fn("ConnectReachability.latest")(function* (tunnel) {
-      return Option.flatMap(yield* Ref.get(latestRef), (latest) =>
+      return Option.flatMap(yield* SubscriptionRef.get(latestRef), (latest) =>
         latest.tunnel.configured === tunnel.configured &&
         latest.tunnel.connectorPid === tunnel.connectorPid
           ? Option.some(latest.result)

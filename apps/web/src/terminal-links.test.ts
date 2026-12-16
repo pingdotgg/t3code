@@ -189,6 +189,150 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["In deploy.sh line 3:", "deploy.sh", "deploy.sh:3"],
+    ["In install.bash line 12:", "install.bash", "install.bash:12"],
+  ])("opens the file of the ShellCheck finding %j at its line", (line, path, text) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    ["Died at app.pl line 3.", "app.pl", "app.pl:3"],
+    [
+      "Can't call method on undefined value at Helper.pm line 12, <STDIN> line 1.",
+      "Helper.pm",
+      "Helper.pm:12",
+    ],
+  ])("opens the file of the Perl diagnostic %j at its line", (line, path, text) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    ["app: main.c:12: main: Assertion `x > 0' failed.", "main.c:12"],
+    ["app: vec.cpp:40: int Vec::at(int): Assertion `i < size' failed.", "vec.cpp:40"],
+  ])("opens the source file of the failed assert %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 5, end: 5 + text.length },
+    ]);
+  });
+
+  it("leaves a bare name before text that is not a failed assert unlinked", () => {
+    expect(extractTerminalLinks("see main.c:12: for details")).toEqual([]);
+  });
+
+  it("opens the script of a GNU sed error at its line", () => {
+    expect(extractTerminalLinks("sed: file fix.sed line 2: unterminated `s' command")).toEqual([
+      { kind: "path", text: "fix.sed:2", start: 10, end: 17 },
+    ]);
+  });
+
+  it.each([
+    ['gawk: prog.awk:3:   print "x', "prog.awk:3", "prog.awk:3"],
+    ['mawk: prog.awk: line 3: runaway string constant "x ...', "prog.awk", "prog.awk:3"],
+  ])("opens the program of the awk error %j at its line", (line, path, text) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + path.length },
+    ]);
+  });
+
+  it("links nothing in an awk error about an inline program", () => {
+    expect(extractTerminalLinks('gawk: cmd. line:1: BEGIN { print "x }')).toEqual([]);
+  });
+
+  it.each([
+    ["test_app.py:12: AssertionError", "test_app.py:12"],
+    ['app.py:12: error: Name "x" is not defined  [name-defined]', "app.py:12"],
+    ["app.py:12: DeprecationWarning: datetime.utcnow() is deprecated", "app.py:12"],
+    ["stubs.pyi:3: note: Revealed type", "stubs.pyi:3"],
+  ])("opens the Python file in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it("leaves a Python file name without a line message unlinked", () => {
+    expect(extractTerminalLinks("see app.py:12 for details")).toEqual([]);
+  });
+
+  it.each([
+    ["    math_test.go:12: Add(1, 2) = 4; want 3", "math_test.go:12"],
+    ["10:00:00 main.go:12: listening on :8080", "main.go:12"],
+  ])("opens the Go file in %j at its line", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it("leaves a Go file name without a line message unlinked", () => {
+    expect(extractTerminalLinks("see main.go:12 for details")).toEqual([]);
+  });
+
+  it.each([
+    ["lua: main.lua:12: attempt to call a nil value (global 'foo')", "main.lua:12"],
+    ["\tmain.lua:12: in main chunk", "main.lua:12"],
+  ])("opens the Lua file in %j at its line", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it.each([
+    ["scanner.l:2: unrecognized rule", "scanner.l:2"],
+    ["lexer.ll:3: undefined definition {nodef}", "lexer.ll:3"],
+  ])("opens the flex scanner in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it("opens the Java file in a javac diagnostic at its line", () => {
+    expect(
+      extractTerminalLinks(
+        "Main.java:3: error: incompatible types: String cannot be converted to int",
+      ),
+    ).toEqual([{ kind: "path", text: "Main.java:3", start: 0, end: 11 }]);
+  });
+
+  it("leaves a Java file name without a line message unlinked", () => {
+    expect(extractTerminalLinks("see Main.java:3 for details")).toEqual([]);
+  });
+
+  it.each([
+    ["app.rb:12:in 'Object#greet': undefined local variable or method 'x'", "app.rb:12"],
+    ["\tfrom deploy.rake:3:in 'block in <top (required)>'", "deploy.rake:3"],
+    ["app.rb:12: warning: assigned but unused variable - x", "app.rb:12"],
+  ])("opens the Ruby file in %j at its line", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it.each(["/home/me/game/main.odin", String.raw`C:\game\main.odin`])(
+    "falls back to the line and column of the Odin error in %s",
+    (path) => {
+      const text = `${path}(12:5)`;
+      expect(extractTerminalLinks(`${text} Error: Undeclared name: x`)).toEqual([
+        {
+          kind: "path",
+          text,
+          start: 0,
+          end: text.length,
+          fallback: { text: `${path}:12:5`, end: text.length },
+        },
+      ]);
+    },
+  );
+
   it.each(["Makefile:2: warning: overriding recipe", "see Makefile:2: *** missing separator"])(
     "leaves the makefile in %j unlinked",
     (line) => {
@@ -198,8 +342,13 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     "│   on my main.tf line 5, in resource",
+    "In my deploy.sh line 3:",
+    "  In deploy.sh line 3:",
+    "In notes.md line 4, the heading changed",
     "  on main.tf for details",
     "  depends on main.tf line 5, in resource",
+    "see main.c, line 10.",
+    "Assertion failed: file main.c, line 10 of 20",
   ])("leaves the bare name in %j unlinked", (line) => {
     expect(extractTerminalLinks(line)).toEqual([]);
   });
@@ -355,6 +504,15 @@ describe("extractTerminalLinks", () => {
     );
   });
 
+  it.each(["src/routes/{-$locale}/about.tsx:3:5", "src/routes/files/{$}.tsx:3:5"])(
+    "keeps the TanStack Router param route %s whole in a tsc error",
+    (text) => {
+      expect(
+        extractTerminalLinks(`${text} - error TS2322: Type 'number' is not assignable`),
+      ).toEqual([{ kind: "path", text, start: 0, end: text.length }]);
+    },
+  );
+
   it.each([["./src/a.js:1:function inner() {", "./src/a.js:1:function", "./src/a.js:1"]])(
     "keeps %s whole and offers its location as the fallback",
     (line, text, fallback) => {
@@ -457,6 +615,9 @@ describe("extractTerminalLinks", () => {
       "src/Program.fs:10:5",
     ],
     ["src/Module.vb(10,5)", ": error BC30451: 'x' is not declared.", "src/Module.vb:10:5"],
+    ["main.d(12,5)", ": Error: undefined identifier `x`", "main.d:12:5"],
+    ["source/app.d(3)", ": Deprecation: use `y` instead", "source/app.d:3"],
+    ["main.pas(12,5)", ' Error: Identifier not found "x"', "main.pas:12:5"],
   ])(
     "offers the closing location in the compiler diagnostic %s as the fallback",
     (text, rest, fallback) => {
@@ -543,12 +704,53 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["[error] src/bad.js: SyntaxError: Unexpected token (2:11)", "src/bad.js", "2:11"],
+    ["[error] src/bad.js: SyntaxError: Unexpected token (2:11) later", "src/bad.js", null],
+  ])("opens the path in the Prettier error %j at its line and column", (line, path, position) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text: position ? `${path}:${position}` : path,
+        start,
+        end: start + path.length,
+      },
+    ]);
+  });
+
+  it.each([
+    [
+      '[!] RollupError: src/main.js (1:9): "nope" is not exported by "src/b.js", imported by "src/main.js".',
+      "src/main.js",
+      "1",
+    ],
+    ["src/main.js (1:9)", "src/main.js", "1"],
+    ["src/main.js (1:9) later", "src/main.js", null],
+  ])("opens the module in the Rollup error %j at its line", (line, path, row) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)[0]).toEqual({
+      kind: "path",
+      text: row ? `${path}:${row}` : path,
+      start,
+      end: start + path.length,
+    });
+  });
+
+  it("reads no Rollup position from a row the viewport cuts off", () => {
+    expect(extractTerminalLinks("src/main.js (1:9)", undefined, true)).toEqual([
+      { kind: "path", text: "src/main.js", start: 0, end: 11 },
+    ]);
+  });
+
+  it.each([
     [
       "Fatal error: Unexpectedly found nil: file App/ContentView.swift, line 42",
       "App/ContentView.swift",
       "42",
     ],
     ["Assertion failed: (x > 0), function main, file src/main.c, line 10.", "src/main.c", "10"],
+    ["Assertion failed: (x > 0), function main, file main.c, line 10.", "main.c", "10"],
+    ["Fatal error: Index out of range: file main.swift, line 7", "main.swift", "7"],
   ])("opens the path in the runtime error %j at the line after its comma", (line, path, row) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([

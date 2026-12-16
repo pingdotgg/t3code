@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { AGENT_OOM_SCORE_ADJ } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it, describe } from "@effect/vitest";
 import { afterAll, vi } from "vite-plus/test";
@@ -6629,6 +6630,82 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.isAtMost(yield* packCount, 2);
         yield* git(cwd, ["fsck", "--strict"]);
       }),
+    );
+
+    // regression: #56907 a server protected at a low OOM score handed it to its background repack
+    it.effect(
+      "runs the background repack no more protected from the OOM killer than an agent",
+      (ctx) =>
+        Effect.gen(function* () {
+          if ((yield* HostProcess.Platform) !== "linux") return ctx.skip("Linux OOM scores only.");
+          if (!gitAtLeast(41))
+            return ctx.skip("Needs Git 2.41 or later for a safe geometric repack.");
+          const ownScore = Number(NodeFS.readFileSync("/proc/self/oom_score_adj", "utf8"));
+          if (ownScore >= AGENT_OOM_SCORE_ADJ)
+            return ctx.skip("Inheriting this process's score would already pass.");
+          const cwd = yield* makeTmpDir();
+          const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          yield* git(remote, ["init", "--bare"]);
+          yield* git(cwd, ["remote", "add", "origin", remote]);
+          yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+          yield* Effect.forEach(Array.from({ length: 51 }), () =>
+            git(cwd, ["commit", "--allow-empty", "-m", "fetched"]).pipe(
+              Effect.andThen(git(cwd, ["repack", "-d", "-q"])),
+            ),
+          );
+          yield* git(cwd, ["push", "origin", "HEAD"]);
+          yield* git(cwd, ["reset", "--hard", "HEAD~1"]);
+          yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
+
+          // Records the score the repack's Git runs at; exec keeps it.
+          const env = yield* HostProcess.Environment;
+          const realGit = (env.PATH ?? "")
+            .split(NodePath.delimiter)
+            .map((directory) => NodePath.join(directory, "git"))
+            .find((candidate) => NodeFS.existsSync(candidate));
+          assert.isDefined(realGit);
+          const bin = yield* makeTmpDir("git-oom-score-");
+          const scoreFile = NodePath.join(bin, "repack-score");
+          NodeFS.writeFileSync(
+            NodePath.join(bin, "git"),
+            `#!/bin/sh\ncase " $* " in *" repack "*) cat /proc/$$/oom_score_adj > '${scoreFile}';; esac\nexec '${realGit}' "$@"\n`,
+            { mode: 0o755 },
+          );
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const repackExits = yield* Queue.unbounded<number>();
+          const spawner = ChildProcessSpawner.make((command) =>
+            Effect.gen(function* () {
+              const handle = yield* delegate.spawn(command);
+              if (
+                !ChildProcess.isStandardCommand(command) ||
+                !command.args.some(
+                  (arg) => typeof arg === "string" && arg.includes("--geometric=2"),
+                )
+              ) {
+                return handle;
+              }
+              return ChildProcessSpawner.makeHandle({
+                ...handle,
+                exitCode: handle.exitCode.pipe(
+                  Effect.tap((code) => Queue.offer(repackExits, code)),
+                ),
+              });
+            }),
+          );
+          const shimmedGit = Effect.provideService(HostProcess.Environment, {
+            ...env,
+            PATH: `${bin}${NodePath.delimiter}${env.PATH}`,
+          });
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            shimmedGit,
+          );
+
+          yield* driver.statusDetailsRemote(cwd).pipe(shimmedGit);
+          assert.equal(yield* Queue.take(repackExits), 0);
+          assert.isAtLeast(Number(NodeFS.readFileSync(scoreFile, "utf8")), AGENT_OOM_SCORE_ADJ);
+        }),
     );
 
     it.effect("leaves FETCH_HEAD to the user's own pulls in background upstream fetches", () =>
