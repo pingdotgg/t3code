@@ -73,6 +73,12 @@ const measureTimeUntil = <E>(waiter: Effect.Effect<void, E>, stepMs: number, max
     for (let i = 0; i < maxSteps && fiber.pollUnsafe() === undefined; i += 1) {
       yield* TestClock.adjust(`${stepMs} millis`);
     }
+    if (fiber.pollUnsafe() === undefined) {
+      yield* Fiber.interrupt(fiber);
+      return yield* Effect.die(
+        new Error(`measureTimeUntil exceeded virtual budget of ${stepMs * maxSteps} ms`),
+      );
+    }
     const doneAt = yield* Fiber.join(fiber);
     return doneAt - start;
   });
@@ -213,8 +219,9 @@ const measureFlappingLanOver10m = Effect.fn("routingBenchmark.flappingLan")(func
             }
           }
         }
-        // Guard against "fixing" flapping by staying offline: client must spend the vast majority
-        // of the 10-minute window stably connected on the healthy Relay fallback.
+        // Guard against "fixing" flapping by never attempting LAN or by staying offline:
+        // the client must upgrade to LAN at least once, drop it, and then stay stably on Relay.
+        expect(lanDropsIn10m).toBeGreaterThanOrEqual(1);
         expect(relayConnectedSteps).toBeGreaterThanOrEqual(1_400);
       }),
     ),
@@ -283,7 +290,6 @@ const measureRefusedLanProbesIn30m = Effect.fn("routingBenchmark.refusedLan30m")
           const before = countLanHttp();
           for (let m = 0; m < 30; m += 1) {
             yield* TestClock.adjust("1 minute");
-            yield* Effect.yieldNow;
           }
           refusedLanHttpRequests = countLanHttp() - before;
         }),
@@ -334,7 +340,6 @@ const measureSilentDirectProbesIn30m = Effect.fn("routingBenchmark.silentDirect3
           yield* state.awaitState(box.environmentId, (s) => s.phase === "connected");
           // Drain initial 2.5s route-check fibers before starting the 30-minute steady-state count.
           yield* TestClock.adjust("3 seconds");
-          yield* Effect.yieldNow;
 
           const countDirectHttp = () =>
             host.httpRequests.filter((r) => {
@@ -344,7 +349,6 @@ const measureSilentDirectProbesIn30m = Effect.fn("routingBenchmark.silentDirect3
           const before = countDirectHttp();
           for (let m = 0; m < 30; m += 1) {
             yield* TestClock.adjust("1 minute");
-            yield* Effect.yieldNow;
           }
           silentDirectProbes = countDirectHttp() - before;
         }),
@@ -487,7 +491,6 @@ const measureDisposalHygiene = Effect.fn("routingBenchmark.disposalHygiene")(fun
           yield* state.registry().setEnabled(box.environmentId, false);
           yield* state.awaitState(box.environmentId, (s) => s.phase === "available");
           yield* TestClock.adjust("1 second");
-          yield* Effect.yieldNow;
 
           openSocketsAfterDisable = countOpenSockets(host.sockets);
           const httpBefore = host.httpRequests.length;
@@ -495,7 +498,6 @@ const measureDisposalHygiene = Effect.fn("routingBenchmark.disposalHygiene")(fun
           const relayBefore = state.relay.connectCalls.length;
           for (let m = 0; m < 5; m += 1) {
             yield* TestClock.adjust("1 minute");
-            yield* Effect.yieldNow;
           }
           idleRequestsIn5m =
             host.httpRequests.length -
@@ -554,8 +556,7 @@ const measureColdStartRouteMemory = Effect.fn("routingBenchmark.coldStartRouteMe
           expect((yield* state.currentPrepared(officeBox.environmentId))?.target._tag).toBe(
             "RelayConnectionTarget",
           );
-          yield* Effect.yieldNow;
-          expect(state.storage.lastConnectedRoutes.get(officeBox.environmentId)).toBe("relay");
+          yield* state.storage.awaitLastConnectedRoute(officeBox.environmentId, "relay");
 
           // Simulate reopening the phone app at home: must skip the 500ms dead work-LAN wait.
           yield* state.restart();
@@ -584,10 +585,7 @@ const measureColdStartRouteMemory = Effect.fn("routingBenchmark.coldStartRouteMe
           expect((yield* state.currentPrepared(officeBox.environmentId))?.httpBaseUrl).toContain(
             officeWorkLan,
           );
-          yield* Effect.yieldNow;
-          expect(state.storage.lastConnectedRoutes.get(officeBox.environmentId)).toBe(
-            "bearer:work-lan",
-          );
+          yield* state.storage.awaitLastConnectedRoute(officeBox.environmentId, "bearer:work-lan");
         }),
       ),
       Story.do(

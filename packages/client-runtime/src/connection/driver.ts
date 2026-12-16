@@ -52,6 +52,8 @@ export interface RouteConnection {
 export interface EnvironmentConnectionLease extends RouteConnection {
   /** Saved routes whose host refused this device's credential before another route connected. */
   readonly refusedRouteIds: ReadonlyArray<string>;
+  /** Saved routes that were dialed during this attempt. */
+  readonly attemptedRouteIds?: ReadonlyArray<string>;
 }
 
 export type RouteCheck = "answered" | "silent" | "unchecked";
@@ -83,6 +85,8 @@ export interface ConnectionConnectOptions {
   readonly cooledDownRouteIds?: ReadonlySet<string>;
   /** Zero-based retry offset rotating silent fallback attempts so no silent route starves. */
   readonly silentRouteOffset?: number;
+  /** Remembered or switch-target route that keeps its own head start ahead of same-kind peers. */
+  readonly prioritizedRouteId?: string;
 }
 
 export class ConnectionDriver extends Context.Service<
@@ -119,8 +123,10 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
   let blocked: ConnectionAttemptError | undefined;
   let relayRefused: ConnectionAttemptError | undefined;
   const refusedRouteIds: Array<string> = [];
+  const attemptedRouteIds: Array<string> = [];
   // Each route gets its own scope so a half-open session closes before the next try.
   const attempt = Effect.fnUntraced(function* (route: ConnectionRoute) {
+    attemptedRouteIds.push(connectionRouteId(route.target));
     const routeScope = yield* Scope.fork(attemptScope);
     const result = yield* connectRoute(route).pipe(
       Scope.provide(routeScope),
@@ -158,9 +164,13 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
           }),
         ),
       );
-    if (routes.length === 1) {
+    if (
+      routes.length === 1 &&
+      ((blocked ?? relayRefused) === undefined || transient !== undefined)
+    ) {
       const result = yield* attemptInTier(routes[0]!);
-      if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+      if (result._tag === "Success")
+        return { ...result.success, refusedRouteIds, attemptedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
       return undefined;
     }
@@ -174,7 +184,10 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     for (let start = 0; start < routes.length;) {
       const kind = connectionRouteKind(routes[start]!);
       let end = start + 1;
-      if (headStart !== undefined) {
+      const isPrioritized =
+        options?.prioritizedRouteId !== undefined &&
+        connectionRouteId(routes[start]!.target) === options.prioritizedRouteId;
+      if (headStart !== undefined && !isPrioritized) {
         while (end < routes.length && connectionRouteKind(routes[end]!) === kind) {
           end += 1;
         }
@@ -189,7 +202,9 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
           (headStart === undefined ? stillSilent : silent).push({ route, index: start });
         } else {
           const result = yield* attemptInTier(route);
-          if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+          if (result._tag === "Success") {
+            return { ...result.success, refusedRouteIds, attemptedRouteIds };
+          }
           // An incompatible server is the same server on every route.
           if (result.failure.reason === "unsupported") return yield* result.failure;
         }
@@ -219,7 +234,9 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
             continue;
           }
           const result = yield* attemptInTier(raced.candidate.route);
-          if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+          if (result._tag === "Success") {
+            return { ...result.success, refusedRouteIds, attemptedRouteIds };
+          }
           if (result.failure.reason === "unsupported") return yield* result.failure;
         }
       }
@@ -239,12 +256,15 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
         continue;
       }
       const result = yield* attemptInTier(candidate.route);
-      if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+      if (result._tag === "Success")
+        return { ...result.success, refusedRouteIds, attemptedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
     }
     stillSilent.sort((left, right) => left.index - right.index);
     const offset =
-      stillSilent.length > 1 ? (options?.silentRouteOffset ?? 0) % stillSilent.length : 0;
+      routeOrder === "responsive" && stillSilent.length > 1
+        ? (options?.silentRouteOffset ?? 0) % stillSilent.length
+        : 0;
     const orderedSilent =
       offset === 0 ? stillSilent : [...stillSilent.slice(offset), ...stillSilent.slice(0, offset)];
     for (const { route } of orderedSilent) {
@@ -254,11 +274,16 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       if (tierHasTransient) break;
       const hadTransientBefore = transient !== undefined;
       const result = yield* attemptInTier(route);
-      if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+      if (result._tag === "Success")
+        return { ...result.success, refusedRouteIds, attemptedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
       // A route that never answered cannot explain why a host that answered refused,
       // but it must not discard a transient error already recorded before this silent attempt.
       if (!hadTransientBefore && (blocked ?? relayRefused) !== undefined) transient = undefined;
+      // A host refusal parks the supervisor instead of retrying, so finish remaining silent
+      // routes in this tier; a relay refusal retries with silent-route rotation so breaking keeps
+      // single-attempt latency bounded.
+      if (!hadTransientBefore && blocked !== undefined) tierHasTransient = false;
     }
     return undefined;
   });

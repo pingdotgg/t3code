@@ -468,6 +468,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             ...routes.filter((candidate) => candidate !== route),
           ]),
           cooledDownRouteIds: undefined,
+          prioritizedRouteId: preferred.value,
         };
       }
     }
@@ -479,17 +480,21 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           connectionRouteId(candidate.target) === startup.value &&
           !(cooledDownRouteIds?.has(startup.value) ?? false),
       );
-      if (route !== undefined && route !== routes[0]) {
+      if (route !== undefined) {
         return {
-          entry: entryWithRoutes(latest, [
-            route,
-            ...routes.filter((candidate) => candidate !== route),
-          ]),
+          entry:
+            route === routes[0]
+              ? latest
+              : entryWithRoutes(latest, [
+                  route,
+                  ...routes.filter((candidate) => candidate !== route),
+                ]),
           cooledDownRouteIds,
+          prioritizedRouteId: startup.value,
         };
       }
     }
-    return { entry: latest, cooledDownRouteIds };
+    return { entry: latest, cooledDownRouteIds, prioritizedRouteId: undefined };
   });
 
   const makeRouteLearner = Effect.fnUntraced(function* (
@@ -902,6 +907,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         ...(plan.cooledDownRouteIds === undefined
           ? {}
           : { cooledDownRouteIds: plan.cooledDownRouteIds }),
+        ...(plan.prioritizedRouteId === undefined
+          ? {}
+          : { prioritizedRouteId: plan.prioritizedRouteId }),
         silentRouteOffset: Math.max(0, attempt - 1),
       },
     );
@@ -1597,7 +1605,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const active = establishment.exit.value;
     if (Option.isSome(switchingTo)) {
       const landed = connectionRouteId(active.lease.prepared.target);
-      if (landed !== switchingTo.value) {
+      if (
+        landed !== switchingTo.value &&
+        (active.lease.attemptedRouteIds === undefined ||
+          active.lease.attemptedRouteIds.includes(switchingTo.value))
+      ) {
         yield* coolDownRoute(switchingTo.value);
       }
     }

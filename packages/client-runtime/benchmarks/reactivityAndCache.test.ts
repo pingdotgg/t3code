@@ -239,7 +239,6 @@ const measureStreamingThreadReactivityAndCacheWrites = Effect.fn(
             });
             offset += chunk.length;
             yield* TestClock.adjust("1200 millis");
-            yield* Effect.yieldNow;
           }
 
           yield* awaitAtom(
@@ -525,8 +524,10 @@ const measureConfigCheckStampCacheWrites = Effect.fn("reactivityBenchmark.config
           const savesBefore = state.storage.counters.serverConfigSaves;
           const providerInstanceId = state.host(host).serverConfig.providers[0]!.instanceId;
 
+          let lastCheckedAt = "";
           for (let i = 1; i <= 20; i += 1) {
             const nowMs = yield* Clock.currentTimeMillis;
+            lastCheckedAt = DateTime.formatIso(DateTime.makeUnsafe(nowMs + i * 1_000));
             const event: ServerConfigStreamEvent = {
               version: 1,
               type: "checkStampsUpdated",
@@ -534,15 +535,25 @@ const measureConfigCheckStampCacheWrites = Effect.fn("reactivityBenchmark.config
                 providers: [
                   {
                     instanceId: providerInstanceId,
-                    checkedAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs + i * 1_000)),
+                    checkedAt: lastCheckedAt,
                   },
                 ],
               },
             };
             state.host(host).pushServerConfig(event);
             yield* TestClock.adjust("12 seconds");
-            yield* Effect.yieldNow;
           }
+          yield* awaitAtom(
+            state.atomRegistry,
+            configAtom,
+            (r) =>
+              AsyncResult.isSuccess(r) &&
+              r.value.config?.providers.some(
+                (provider) =>
+                  provider.instanceId === providerInstanceId &&
+                  provider.checkedAt === lastCheckedAt,
+              ) === true,
+          );
           extraConfigSaves = state.storage.counters.serverConfigSaves - savesBefore;
         }),
       ),
