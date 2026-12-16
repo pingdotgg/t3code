@@ -79,6 +79,13 @@ const makeNonRepositoryHandle = () =>
     getOutputFd: () => Stream.empty,
   });
 
+// Only the keys: a failed assertion must not print the rest of the environment.
+const gitConfigKeys = (env: Record<string, unknown> | undefined) =>
+  Object.entries({ ...env })
+    .filter(([name]) => name.startsWith("GIT_CONFIG_KEY_"))
+    .map(([, value]) => String(value))
+    .join("\n");
+
 const makeSuccessfulHandle = (stdout: string) =>
   ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
@@ -2011,12 +2018,14 @@ it.effect.each([
 it.effect("retries a fetch that lost a ref update to another Git process", () =>
   Effect.gen(function* () {
     const attempts = yield* Ref.make(0);
+    const envs: Array<string> = [];
     const spawner = ChildProcessSpawner.make((command) =>
       Effect.gen(function* () {
         if (!ChildProcess.isStandardCommand(command))
           return yield* Effect.die("expected Git command");
         if (command.args[0] !== "fetch") return makeNonRepositoryHandle();
         const attempt = yield* Ref.updateAndGet(attempts, (count) => count + 1);
+        envs.push(gitConfigKeys(command.options.env));
         if (attempt > 1) return makeSuccessfulHandle("");
         return ChildProcessSpawner.makeHandle({
           ...makeNonRepositoryHandle(),
@@ -2034,6 +2043,97 @@ it.effect("retries a fetch that lost a ref update to another Git process", () =>
     );
     const cwd = yield* makeTmpDir();
     yield* driver.fetchRemote({ cwd, remoteName: "origin", refName: "main" });
+    assert.equal(yield* Ref.get(attempts), 2);
+    // The one rerun may reach a slow but live remote, so it must not keep the low-speed abort.
+    assert.match(envs[0]!, /http\.lowSpeedLimit/i);
+    assert.match(envs[0]!, /http\.lowSpeedTime/i);
+    assert.notMatch(envs[1]!, /http\.lowSpeed/i);
+  }).pipe(
+    Effect.provide(
+      layerServerConfig.pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
+it.effect("bounds a worktree base fetch that stalls on a dead HTTPS socket", () =>
+  Effect.gen(function* () {
+    const fetches: Array<{ args: readonly unknown[]; env: Record<string, unknown> }> = [];
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.gen(function* () {
+        if (!ChildProcess.isStandardCommand(command))
+          return yield* Effect.die("expected Git command");
+        if (!command.args.includes("fetch")) return makeNonRepositoryHandle();
+        fetches.push({ args: command.args, env: { ...command.options.env } });
+        return makeSuccessfulHandle("");
+      }),
+    );
+    const driver = yield* makeGitVcsDriverCore().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+    const cwd = yield* makeTmpDir();
+    yield* driver.fetchRemote({ cwd, remoteName: "origin", refName: "main" });
+    assert.lengthOf(fetches, 1);
+    // Without a low-speed limit, curl waits on a stalled socket until the 5-minute command timeout.
+    const settings = [...fetches[0]!.args, ...Object.values(fetches[0]!.env)]
+      .map(String)
+      .join("\n");
+    assert.match(settings, /http\.lowSpeedLimit/i);
+    assert.match(settings, /http\.lowSpeedTime/i);
+  }).pipe(
+    Effect.provide(
+      layerServerConfig.pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
+it.effect("retries a worktree base fetch once after a transient network stall", () =>
+  Effect.gen(function* () {
+    const attempts = yield* Ref.make(0);
+    const retried = yield* Deferred.make<string>();
+    const finished = yield* Deferred.make<void>();
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.gen(function* () {
+        if (!ChildProcess.isStandardCommand(command))
+          return yield* Effect.die("expected Git command");
+        if (!command.args.includes("fetch")) return makeNonRepositoryHandle();
+        const attempt = yield* Ref.updateAndGet(attempts, (count) => count + 1);
+        if (attempt > 1) {
+          return ChildProcessSpawner.makeHandle({
+            ...makeSuccessfulHandle(""),
+            exitCode: Deferred.succeed(retried, gitConfigKeys(command.options.env)).pipe(
+              Effect.andThen(Deferred.await(finished)),
+              Effect.as(ChildProcessSpawner.ExitCode(0)),
+            ),
+          });
+        }
+        return ChildProcessSpawner.makeHandle({
+          ...makeNonRepositoryHandle(),
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(128)),
+          stderr: Stream.encodeText(
+            Stream.make(
+              "error: RPC failed; curl 28 Operation too slow. Less than 1000 bytes/sec transferred the last 30 seconds\nfatal: expected flush after ref listing",
+            ),
+          ),
+        });
+      }),
+    );
+    const driver = yield* makeGitVcsDriverCore().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+    const cwd = yield* makeTmpDir();
+    const fetching = yield* driver
+      .fetchRemote({ cwd, remoteName: "origin", refName: "main" })
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    // The rerun may be reaching a slow but live remote: no low-speed abort, the whole timeout.
+    assert.notMatch(yield* Deferred.await(retried), /http\.lowSpeed/i);
+    yield* TestClock.adjust("299 seconds");
+    assert.isUndefined(fetching.pollUnsafe());
+    yield* Deferred.succeed(finished, undefined);
+    yield* Fiber.join(fetching);
     assert.equal(yield* Ref.get(attempts), 2);
   }).pipe(
     Effect.provide(
@@ -4978,6 +5078,17 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           ]);
           assert.include(dirty.diff, "-before");
           assert.include(dirty.diff, "+after!");
+          // A clean refresh at an older mtime must not hide an edit restoring that mtime.
+          yield* writeTextFile(cwd, "tracked.txt", "before\n");
+          yield* fileSystem.utimes(filePath, timestamp - 1, timestamp - 1);
+          yield* driver.getReviewDiffPreview({ cwd });
+          yield* writeTextFile(cwd, "tracked.txt", "edited\n");
+          yield* fileSystem.utimes(filePath, timestamp - 1, timestamp - 1);
+          const edited = yield* driver.getReviewDiffPreview({ cwd });
+          assert.include(
+            edited.sources.find((source) => source.kind === "working-tree")!.diff,
+            "+edited",
+          );
           assert.deepStrictEqual(yield* fileSystem.readFile(indexPath), originalIndex);
           assert.deepStrictEqual((yield* fileSystem.stat(indexPath)).mtime, originalIndexMtime);
         }),
@@ -5459,6 +5570,15 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           },
           { path: "new.txt", previousPath: null, changeType: "new", additions: 1, deletions: 0 },
         ]);
+
+        // Reads reuse a refreshed copy of the index, which staging must replace.
+        yield* git(cwd, ["add", "new.txt"]);
+        yield* writeTextFile(cwd, "later.txt", "later\n");
+        const staged = yield* driver.getReviewDiffPreview({ cwd, baseRef: initialBranch });
+        assert.deepStrictEqual(
+          sourceFiles(staged, "branch-range")?.map((file) => file.path),
+          ["README.md", "later.txt", "new.txt"],
+        );
       }),
     );
 
@@ -5737,6 +5857,118 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             name.startsWith("index."),
           ),
           [],
+        );
+      }),
+    );
+
+    it.effect("reads status and the numstat from the refreshed index", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* fileSystem.utimes(path.join(cwd, "README.md"), 1_000_000_000, 1_000_000_000);
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const staleAtRead: string[] = [];
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (
+            ChildProcess.isStandardCommand(command) &&
+            ["status", "diff-index"].some((name) => command.args.includes(name))
+          ) {
+            // Each reader would hash a file listed here again.
+            staleAtRead.push(
+              NodeChildProcess.execFileSync("git", ["diff-files", "--name-only"], {
+                cwd,
+                encoding: "utf8",
+              }),
+            );
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        yield* driver.statusDetailsLocal(cwd);
+
+        assert.deepStrictEqual(staleAtRead, ["", ""]);
+      }),
+    );
+
+    it.effect("gives status and the numstat their full timeout after a slow index refresh", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "README.md", "changed\n");
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const refreshing = yield* Deferred.make<void>();
+        const reading = yield* Deferred.make<void>();
+        let readers = 0;
+        // Each command takes 20 seconds of its 30, as a slow clean filter makes it.
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (!ChildProcess.isStandardCommand(command)) return delegate.spawn(command);
+          if (command.args.includes("--refresh")) {
+            return Effect.succeed(
+              ChildProcessSpawner.makeHandle({
+                ...makeSuccessfulHandle(""),
+                exitCode: Deferred.succeed(refreshing, undefined).pipe(
+                  Effect.andThen(Effect.sleep("20 seconds")),
+                  Effect.as(ChildProcessSpawner.ExitCode(0)),
+                ),
+              }),
+            );
+          }
+          if (!["status", "diff-index"].some((name) => command.args.includes(name))) {
+            return delegate.spawn(command);
+          }
+          return (++readers === 2 ? Deferred.succeed(reading, undefined) : Effect.void).pipe(
+            Effect.andThen(Effect.sleep("20 seconds")),
+            Effect.andThen(delegate.spawn(command)),
+          );
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        const fiber = yield* driver.statusDetailsLocal(cwd).pipe(Effect.forkScoped);
+        yield* Deferred.await(refreshing);
+        yield* TestClock.adjust("20 seconds");
+        yield* Deferred.await(reading);
+        yield* TestClock.adjust("20 seconds");
+        const status = yield* Fiber.join(fiber);
+
+        assert.deepStrictEqual(
+          status.workingTree.files.map((file) => ({
+            path: file.path,
+            insertions: file.insertions,
+            deletions: file.deletions,
+          })),
+          [{ path: "README.md", insertions: 1, deletions: 1 }],
+        );
+      }),
+    );
+
+    it.effect("reports status when the index refresh prints more than its output limit", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "README.md", "changed\n");
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        // update-index --refresh prints a line for every unmerged path, even with -q.
+        const spawner = ChildProcessSpawner.make((command) =>
+          ChildProcess.isStandardCommand(command) && command.args.includes("--refresh")
+            ? Effect.succeed(makeSuccessfulHandle("path: needs merge\n".repeat(60_000)))
+            : delegate.spawn(command),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        const status = yield* driver.statusDetailsLocal(cwd);
+
+        assert.deepStrictEqual(
+          status.workingTree.files.map((file) => file.path),
+          ["README.md"],
         );
       }),
     );
@@ -6403,11 +6635,30 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["fetch", "origin"]);
         const initial = yield* snapshot;
         assert.isNotNull(initial);
+        const traced = yield* snapshot.pipe(
+          Effect.provideService(HostProcess.Environment, {
+            ...(yield* HostProcess.Environment),
+            GIT_TRACE: "1",
+            GIT_TRACE_SETUP: "1",
+            GIT_TRACE_PERFORMANCE: "1",
+            GIT_TRACE_REFS: "1",
+            GIT_TRACE_BARE: "1",
+            GIT_TRACE2: "1",
+            GIT_TRACE2_BRIEF: "1",
+            GIT_TRACE2_PERF: "1",
+            GIT_TRACE2_PERF_BRIEF: "1",
+            GIT_TRACE2_EVENT: "1",
+          }),
+        );
+        assert.equal(traced, initial);
+        yield* git(cwd, ["update-ref", "refs/t3/orchestration-v2/checkpoints/thread/turn", "HEAD"]);
+        assert.equal(yield* snapshot, initial);
         yield* git(cwd, ["fetch", "origin"]);
         assert.equal(yield* snapshot, initial);
 
         yield* git(cwd, ["branch", "same-commit"]);
         const beforeCheckout = yield* snapshot;
+        assert.notEqual(beforeCheckout, initial);
         const refsBeforeCheckout = yield* git(cwd, ["show-ref", "--head"]);
         yield* git(cwd, ["checkout", "same-commit"]);
         assert.equal(yield* git(cwd, ["show-ref", "--head"]), refsBeforeCheckout);
@@ -9037,6 +9288,38 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const status = yield* git(cwd, ["status", "--porcelain"]);
         assert.include(status, "?? selected1.txt");
       }),
+    );
+
+    // Windows file names cannot hold a carriage return.
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "refuses to commit a conflicted file whose name holds a carriage return",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const file = "a\rb.txt";
+          yield* writeTextFile(cwd, file, "base\n");
+          yield* git(cwd, ["add", file]);
+          yield* git(cwd, ["commit", "-m", "Add file"]);
+          yield* writeTextFile(cwd, file, "stashed version\n");
+          yield* git(cwd, ["stash"]);
+          yield* writeTextFile(cwd, file, "committed version\n");
+          yield* git(cwd, ["commit", "-am", "Change file"]);
+          const pop = yield* driver.execute({
+            operation: "test.stashPop",
+            cwd,
+            args: ["stash", "pop"],
+            allowNonZeroExit: true,
+          });
+          assert.equal(pop.exitCode, 1);
+
+          const error = yield* driver.prepareCommitContext(cwd).pipe(Effect.flip);
+          assert.equal(
+            error.detail,
+            `Cannot commit with unresolved merge conflicts in ${file}. Resolve them, then commit.`,
+          );
+        }),
     );
 
     it.effect("keeps other files conflicted through a selected-file commit", () =>
