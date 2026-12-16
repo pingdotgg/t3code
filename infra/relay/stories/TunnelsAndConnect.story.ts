@@ -121,6 +121,27 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
     },
   );
 
+  it.effect("unlinks an awake environment whose connector still holds its tunnel", () => {
+    const owner = Story.User.ref("user_unlink_awake");
+    const box = Story.Host.ref("env-unlink-awake");
+    let tunnelId = "";
+
+    return story(
+      Story.User.link(owner, box),
+      Story.do("record the live tunnel", (state) => {
+        tunnelId = state.getLinkedHost(box).tunnelId!;
+      }),
+      // The revoked host's connector would otherwise block the tunnel delete.
+      Story.Cloudflare.setConnections(box, 1),
+      Story.User.unlink(owner, box),
+      Story.ok(),
+      Story.expect("tunnel and DNS record deleted", ({ ctx }) => {
+        expect(ctx.cloudflare.tunnels.get(tunnelId)?.deletedAt).not.toBeNull();
+        expect(ctx.cloudflare.dnsRecords.size).toBe(0);
+      }),
+    );
+  });
+
   it.effect(
     "provisions with checkpointed retries, enforces loopback origins, releases tunnel and DNS slots, and recovers or force-disconnects",
     () => {
