@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  EnvironmentId,
   EventId,
   MessageId,
   NodeId,
@@ -504,6 +505,7 @@ const withToolsHarness = <A, E, R = never>(
   },
   body: (input: {
     readonly service: McpSignIn.McpSignIn["Service"];
+    readonly mcpSessions: McpProviderSessions.McpProviderSessions["Service"];
     readonly calls: {
       readonly serverChanged: Array<string>;
       readonly signedOut: Array<ResolvedMcpServer>;
@@ -625,10 +627,11 @@ const withToolsHarness = <A, E, R = never>(
       ),
     ),
   );
+  const layerSessions = McpProviderSessions.layer;
   const layerSignIn = Layer.fresh(McpSignIn.layer).pipe(
     Layer.provide(
       Layer.mergeAll(
-        McpProviderSessions.layer,
+        layerSessions,
         layerNotices,
         layerGateway,
         layerOAuth,
@@ -637,11 +640,12 @@ const withToolsHarness = <A, E, R = never>(
       ),
     ),
   );
-  const layerAll = Layer.mergeAll(layerCore, layerSignIn);
+  const layerAll = Layer.mergeAll(layerCore, layerSessions, layerSignIn);
   return Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     yield* seedThread({ id: threadId, providerThreadId, runningRun: true });
     const service = yield* McpSignIn.McpSignIn;
+    const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
     const readNotices = projections
       .getThreadRecords(threadId, ["turnItems"], { turnItemTypes: ["system_notice"] })
       .pipe(
@@ -654,7 +658,7 @@ const withToolsHarness = <A, E, R = never>(
         ),
         Effect.orDie,
       );
-    return yield* body({ service, calls, readNotices });
+    return yield* body({ service, mcpSessions, calls, readNotices });
   }).pipe(Effect.provide(layerAll));
 };
 
@@ -1007,3 +1011,102 @@ it.effect("signs out a grant a project's server at the same address can't use", 
       }),
   );
 });
+
+it.effect("signing into an environment server from Settings clears its startup failure", () => {
+  const logsServer = {
+    name: McpServerName.make("logs"),
+    transport: { type: "http" as const, url: "https://logs.example/mcp", headers: [] },
+  };
+  return withToolsHarness(true, {}, ({ service, mcpSessions }) =>
+    Effect.gen(function* () {
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("env-test"),
+        threadId,
+        providerSessionId: "session-env",
+        providerInstanceId: claude,
+        endpoint: "http://127.0.0.1/mcp",
+        authorizationHeader: "Bearer test",
+        browserToolsAvailable: false,
+        tools: { servers: [logsServer], disabledSkills: [], fingerprint: "fp-env" },
+      });
+      yield* mcpSessions.reportStartup(threadId, claude, "logs", { canDisable: false });
+      assert.strictEqual((yield* mcpSessions.startupFailures).length, 1);
+
+      yield* service.gatewaySignInStart({ server: McpServerName.make("logs") });
+      yield* service.gatewaySignInComplete({ server: McpServerName.make("logs"), callbackUrl });
+
+      assert.deepStrictEqual(yield* mcpSessions.startupFailures, []);
+    }),
+  );
+});
+
+it.effect(
+  "signing into a project's own server from Settings clears its startup failure and keeps an environment server's failure",
+  () => {
+    const project = ProjectId.make("project-a");
+    const envLogs = {
+      name: McpServerName.make("logs"),
+      transport: { type: "http" as const, url: "https://logs.example/mcp", headers: [] },
+    };
+    const projectLogs = {
+      name: McpServerName.make("logs"),
+      transport: { type: "http" as const, url: "https://project.example/mcp", headers: [] },
+    };
+    return withToolsHarness(
+      true,
+      {
+        projectSettingsOverrides: {
+          [project]: {
+            mcpServers: {
+              logs: { enabled: true, transport: projectLogs.transport },
+            },
+          },
+        },
+      },
+      ({ service, mcpSessions }) =>
+        Effect.gen(function* () {
+          yield* mcpSessions.set({
+            environmentId: EnvironmentId.make("env-test"),
+            threadId,
+            providerSessionId: "session-project",
+            providerInstanceId: claude,
+            endpoint: "http://127.0.0.1/mcp",
+            authorizationHeader: "Bearer test",
+            browserToolsAvailable: false,
+            tools: { servers: [projectLogs], disabledSkills: [], fingerprint: "fp-project" },
+            mcpProject: { id: project, servers: new Set(["logs"]) },
+          });
+          yield* mcpSessions.set({
+            environmentId: EnvironmentId.make("env-test"),
+            threadId: otherThreadId,
+            providerSessionId: "session-env",
+            providerInstanceId: claude,
+            endpoint: "http://127.0.0.1/mcp",
+            authorizationHeader: "Bearer test",
+            browserToolsAvailable: false,
+            tools: { servers: [envLogs], disabledSkills: [], fingerprint: "fp-env" },
+          });
+          yield* mcpSessions.reportStartup(threadId, claude, "logs", { canDisable: false });
+          yield* mcpSessions.reportStartup(otherThreadId, claude, "logs", { canDisable: false });
+
+          yield* service.gatewaySignInStart({
+            server: McpServerName.make("logs"),
+            projectId: project,
+          });
+          yield* service.gatewaySignInComplete({
+            server: McpServerName.make("logs"),
+            projectId: project,
+            callbackUrl,
+          });
+
+          assert.deepStrictEqual(
+            (yield* mcpSessions.startupFailures).map((failure) => ({
+              definedBy: failure.definedBy,
+              projectId: failure.projectId,
+            })),
+            [{ definedBy: "settings", projectId: null }],
+          );
+        }),
+    );
+  },
+);

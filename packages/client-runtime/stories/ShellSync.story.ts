@@ -1,16 +1,27 @@
 import {
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2ShellStreamItem,
   ThreadId,
   type OrchestrationV2ThreadShell,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
+import * as EnvironmentShells from "../src/state/environmentShells.ts";
 import {
   v2Project,
   v2ShellSnapshot,
   v2ThreadShell,
 } from "../src/state/orchestrationV2TestFixtures.ts";
+import * as ThreadCommandQueue from "../src/state/threadCommandQueue.ts";
+import { recordRpcStream } from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Shell } = Story;
@@ -1044,6 +1055,98 @@ describe("Spec: Environment Shell Synchronization", () => {
         }),
         Shell.push(relay, Shell.synced()),
         Shell.expectLive(relay, { sequence: 12_000 }),
+      );
+    },
+  );
+
+  it.effect(
+    "overlays optimistic updates on EnvironmentShells, forgets pending at the receipt sequence, and clears shell state on environment removal",
+    () => {
+      const box = Shell.box("env-shell-queue-and-removal");
+      const encodeShellItem = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellStreamItem));
+
+      return Story.make({ name: "shell-queue-and-removal", hosts: [box] })(
+        Story.Client.registerBearer(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Story.do(
+          "exercise ThreadCommandQueue.snapshots/pending and explicit environment removal",
+          (state) =>
+            Effect.gen(function* () {
+              const stream = yield* recordRpcStream(
+                state.host(box),
+                ORCHESTRATION_V2_WS_METHODS.subscribeShell,
+                { encode: encodeShellItem },
+              );
+              const shells = Context.get(
+                state.runtimeContext(),
+                EnvironmentShells.EnvironmentShells,
+              );
+              const queue = Context.get(
+                state.runtimeContext(),
+                ThreadCommandQueue.ThreadCommandQueue,
+              );
+
+              // Subscribe to EnvironmentShells to drive the real host shell stream and observe removal.
+              let sawPopulated = false;
+              const clearedAfterRemoval = yield* Deferred.make<void>();
+              const watchShell = yield* shells.changes(box.environmentId).pipe(
+                Stream.runForEach((current) => {
+                  if (Option.isSome(current.snapshot)) {
+                    sawPopulated = true;
+                    return Effect.void;
+                  }
+                  return sawPopulated
+                    ? Deferred.succeed(clearedAfterRemoval, undefined)
+                    : Effect.void;
+                }),
+                Effect.forkScoped,
+              );
+              const sub = yield* stream.take();
+              sub.send(
+                { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 1 } },
+                { kind: "synchronized" },
+              );
+
+              const awaitTitle = (expected: string) =>
+                queue.snapshots(box.environmentId).pipe(
+                  Stream.filter((value) =>
+                    Option.exists(value, (current) => current.threads[0]?.title === expected),
+                  ),
+                  Stream.runHead,
+                );
+              yield* awaitTitle(v2ThreadShell.title);
+
+              const reply = yield* Deferred.make<{ readonly sequence: number }>();
+              const command = yield* queue
+                .optimistic(
+                  { environmentId: box.environmentId, threadId: v2ThreadShell.id },
+                  (row) => ({ ...row, title: "Renamed" }),
+                  Deferred.await(reply),
+                )
+                .pipe(Effect.forkChild);
+
+              yield* awaitTitle("Renamed");
+              yield* Deferred.succeed(reply, { sequence: 2 });
+              yield* Fiber.join(command);
+              yield* awaitTitle("Renamed");
+
+              sub.send({
+                kind: "snapshot",
+                snapshot: { ...v2ShellSnapshot, snapshotSequence: 2 },
+              });
+              yield* queue.pending(box.environmentId).pipe(
+                Stream.filter((pending) => pending.length === 0),
+                Stream.runHead,
+              );
+              // The shell at the receipt sequence is authoritative, even when it disagrees.
+              yield* awaitTitle(v2ThreadShell.title);
+
+              // Explicit environment removal resets the active shell reader back to empty.
+              yield* state.registry().remove(box.environmentId);
+              yield* Deferred.await(clearedAfterRemoval);
+              yield* Fiber.interrupt(watchShell);
+            }),
+        ),
       );
     },
   );
