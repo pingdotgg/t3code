@@ -21,7 +21,7 @@ import * as NetAddress from "effect/net/NetAddress";
 
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
-import { formatBootServiceBaseDirOption } from "./cloud/bootService.ts";
+import { hostShellWord } from "./cli/invocation.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import { resolveBaseDir } from "./os-jank.ts";
 
@@ -362,7 +362,7 @@ export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (o
   const pairCommand =
     baseDir === (yield* resolveBaseDir(undefined))
       ? "t3 pair"
-      : `t3 pair ${formatBootServiceBaseDirOption(baseDir)}`;
+      : `t3 pair --base-dir ${hostShellWord(yield* HostProcess.Platform, baseDir)}`;
   return [
     "T3 Code server is ready.",
     `Connection string: ${yield* resolveServeConnectionString}`,
