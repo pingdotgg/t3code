@@ -9,6 +9,7 @@ import {
 import {
   deriveThreadSubagentsOverview,
   hasAnyThreadSubagents,
+  resolveSubagentPillSegment,
   type SubagentThreadTarget,
   subagentThreadTarget,
   type ThreadSubagentOverviewRow,
@@ -42,7 +43,10 @@ import {
   environmentThreadShells,
   threadFamilies,
 } from "../../state/threads.ts";
+import { GlassSurface } from "../../ui/GlassSurface.tsx";
+import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import {
@@ -52,6 +56,7 @@ import {
   type TreeRowProps,
   type TreeRowStop,
 } from "../../ui/TreeRow.tsx";
+import { QueuedPill } from "./QueueSheet.tsx";
 import {
   buildSubagentProviderLookup,
   MetaElapsed,
@@ -588,6 +593,53 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
           )
         )}
       </ScrollPage>
+    </View>
+  );
+}
+
+/**
+ * apps/mobile's floating status pills above the composer: this turn's agents ("2/3", opening the
+ * agents screen) beside the queue.
+ */
+export function ThreadStatusPills(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly queuedCount: number;
+  readonly onOpenAgents?: (() => void) | undefined;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const turn = useAtomValue(environmentThreadDetails.turnSubagentsAtom(props.threadRef));
+  const agents = resolveSubagentPillSegment(turn, m);
+  if (agents === null) return <QueuedPill target={props.threadRef} count={props.queuedCount} />;
+  return (
+    <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
+      <Pressable
+        onPress={() =>
+          props.onOpenAgents !== undefined
+            ? props.onOpenAgents()
+            : navigation.push("ThreadAgents", props.threadRef)
+        }
+      >
+        <GlassSurface
+          cornerRadius={22}
+          interactive
+          layout={{
+            height: 44,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingLeft: 12,
+            paddingRight: 12,
+          }}
+        >
+          <Icon name="person.2" size={13} color={theme.foreground} />
+          <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
+            {agents.label}
+          </Text>
+        </GlassSurface>
+      </Pressable>
+      <QueuedPill target={props.threadRef} count={props.queuedCount} />
     </View>
   );
 }

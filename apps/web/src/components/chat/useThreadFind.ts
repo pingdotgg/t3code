@@ -47,21 +47,23 @@ export function useThreadFind({
   providerInstanceId?: ProviderInstanceId | null;
   skills?: readonly InlineSkill[];
 }) {
-  // Read here rather than passed in: a streamed delta re-renders only the find
-  // provider, which refreshes open results from it.
-  const content = useThreadProjection(enabled ? thread : null)?.projection;
   const skillsKey = serverSkills
     ? skills.map(({ name, displayName }) => `${name}\0${displayName ?? ""}`).join("\n")
     : "";
-  const lastContentRef = useRef(content);
-  const lastSkillsKeyRef = useRef(skillsKey);
-  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const refreshAfterSearchRef = useRef(false);
   const threadKey = thread ? scopedThreadKey(thread) : null;
   const isOpen = useThreadFindOpen(thread, enabled);
   const store = threadFindStoreOf(useOwnerWindow());
   const stored = useStore(store);
   const state = isOpen ? stored : CLOSED_THREAD_FIND;
+  const trackLiveContent = isOpen && state.query.trim().length > 0;
+  // Read only while find is open with a query: streamed deltas otherwise re-render
+  // ThreadFindProvider on every token even while find is closed.
+  const content = useThreadProjection(trackLiveContent ? thread : null)?.projection;
+  const wasTrackingRef = useRef(trackLiveContent);
+  const lastContentRef = useRef(content);
+  const lastSkillsKeyRef = useRef(skillsKey);
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshAfterSearchRef = useRef(false);
   const theme = useRenderedAppearance();
   const requestId =
     state.localSelection && state.localSelection.theme !== theme
@@ -228,17 +230,28 @@ export function useThreadFind({
   }, [remote.isPending, remote.error]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a debounce timer to refresh find results when streamed thread content or server skill catalogs change
   useEffect(() => {
+    if (!trackLiveContent) {
+      wasTrackingRef.current = false;
+      lastContentRef.current = undefined;
+      return;
+    }
+    if (!wasTrackingRef.current) {
+      wasTrackingRef.current = true;
+      lastContentRef.current = content;
+      lastSkillsKeyRef.current = skillsKey;
+      return;
+    }
     const contentChanged = lastContentRef.current !== content;
     const skillsChanged = serverSkills && lastSkillsKeyRef.current !== skillsKey;
     if (!contentChanged && !skillsChanged) return;
     lastContentRef.current = content;
     lastSkillsKeyRef.current = skillsKey;
-    if (!isOpen || !state.query.trim() || refreshTimerRef.current !== null) return;
+    if (refreshTimerRef.current !== null) return;
     refreshTimerRef.current = setTimeout(() => {
       refreshTimerRef.current = null;
       refreshLiveResults();
     }, 300);
-  }, [content, isOpen, serverSkills, skillsKey, state.query]);
+  }, [content, serverSkills, skillsKey, trackLiveContent]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the pending refresh timer when the thread, open state or query changes
   useEffect(() => {
     if (!isOpen || threadKey === null || !state.query.trim()) return;

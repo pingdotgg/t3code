@@ -263,13 +263,44 @@ describe("timelineVisibleTurnItemsAtom", () => {
       );
     const blank = registry.get(timelineAtom);
 
-    push("\n");
+    push(" \t\n");
+    expect(registry.get(timelineAtom)).toBe(blank);
+
+    push("\u00a0\ufeff");
     expect(registry.get(timelineAtom)).toBe(blank);
 
     push("\nHi");
     expect(registry.get(timelineAtom)[0]?.item).toMatchObject({ text: "\nHi" });
     registry.dispose();
   });
+
+  it.each(["\0", "\b", "\x1b"])(
+    "treats ASCII control character %j as non-blank like String.prototype.trim",
+    (control) => {
+      const stateAtom = Atom.make(
+        AsyncResult.success({
+          ...EMPTY_ENVIRONMENT_THREAD_STATE,
+          data: Option.some<OrchestrationV2ThreadProjection>(withItem({ ...assistant, text: "" })),
+        }),
+      );
+      const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+      const timelineAtom = details.timelineVisibleTurnItemsAtom(ref);
+      const registry = AtomRegistry.make();
+      registry.mount(timelineAtom);
+      const blank = registry.get(timelineAtom);
+
+      registry.set(
+        stateAtom,
+        AsyncResult.success({
+          ...EMPTY_ENVIRONMENT_THREAD_STATE,
+          data: Option.some(withItem({ ...assistant, text: control, updatedAt: later }, later)),
+        }),
+      );
+      expect(registry.get(timelineAtom)).not.toBe(blank);
+      expect(registry.get(timelineAtom)[0]?.item).toMatchObject({ text: control });
+      registry.dispose();
+    },
+  );
 
   it("holds quiet and timeline atoms steady across text-delta chunks until done", () => {
     const initial = withItem(assistant);
@@ -329,6 +360,92 @@ describe("timelineVisibleTurnItemsAtom", () => {
     expect(registry.get(timelineAtom)).not.toBe(firstTimeline);
     expect(registry.get(timelineAtom)[0]?.item).toMatchObject({
       text: "Hello world!",
+      streaming: false,
+      status: "completed",
+    });
+    registry.dispose();
+  });
+
+  it("holds isolatedTimelineVisibleTurnItemsAtom steady across streamed reasoning while reasoningTextAtom updates", () => {
+    const reasoning: OrchestrationV2TurnItem = {
+      ...assistant,
+      id: TurnItemId.make("reasoning-stream"),
+      type: "reasoning",
+      text: "",
+      streaming: true,
+    };
+    const initial = withItem(reasoning);
+    const stateAtom = Atom.make(
+      AsyncResult.success({
+        ...EMPTY_ENVIRONMENT_THREAD_STATE,
+        data: Option.some<OrchestrationV2ThreadProjection>(initial),
+      }),
+    );
+    const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+    const timelineAtom = details.timelineVisibleTurnItemsAtom(ref);
+    const isolatedAtom = details.isolatedTimelineVisibleTurnItemsAtom(ref);
+    const reasoningAtom = details.reasoningTextAtom(ref, reasoning.id);
+    const registry = AtomRegistry.make();
+    registry.mount(timelineAtom);
+    registry.mount(isolatedAtom);
+    registry.mount(reasoningAtom);
+
+    const blankIsolated = registry.get(isolatedAtom);
+    const firstChunk = applyOrchestrationV2ThreadTextDelta(initial, {
+      kind: "text-delta",
+      sequence: 2,
+      target: "turn-item",
+      id: reasoning.id,
+      offset: 0,
+      chunk: "Checking ",
+      occurredAt: later,
+    });
+    expect(firstChunk).not.toBeNull();
+    registry.set(
+      stateAtom,
+      AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(firstChunk!) }),
+    );
+    const firstIsolated = registry.get(isolatedAtom);
+    const firstTimeline = registry.get(timelineAtom);
+    expect(firstIsolated).not.toBe(blankIsolated);
+    expect(registry.get(reasoningAtom)).toBe("Checking ");
+
+    const secondChunk = applyOrchestrationV2ThreadTextDelta(firstChunk!, {
+      kind: "text-delta",
+      sequence: 3,
+      target: "turn-item",
+      id: reasoning.id,
+      offset: 9,
+      chunk: "files",
+      occurredAt: later,
+    });
+    expect(secondChunk).not.toBeNull();
+    registry.set(
+      stateAtom,
+      AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(secondChunk!) }),
+    );
+    expect(registry.get(isolatedAtom)).toBe(firstIsolated);
+    expect(registry.get(timelineAtom)).not.toBe(firstTimeline);
+    expect(registry.get(reasoningAtom)).toBe("Checking files");
+
+    const settled = applyOrchestrationV2ThreadTextDelta(secondChunk!, {
+      kind: "text-delta",
+      sequence: 4,
+      target: "turn-item",
+      id: reasoning.id,
+      offset: 14,
+      chunk: ".",
+      occurredAt: later,
+      done: true,
+    });
+    expect(settled).not.toBeNull();
+    registry.set(
+      stateAtom,
+      AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(settled!) }),
+    );
+    expect(registry.get(isolatedAtom)).not.toBe(firstIsolated);
+    expect(registry.get(isolatedAtom)[0]?.item).toMatchObject({
+      text: "Checking files.",
       streaming: false,
       status: "completed",
     });

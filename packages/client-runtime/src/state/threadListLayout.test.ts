@@ -10,6 +10,7 @@ import {
   DEFAULT_THREAD_SWIPES,
   partitionThreadList,
   resolveThreadSwipeButtons,
+  threadTitleActions,
 } from "./threadList.ts";
 
 import { hasUnseenCompletion } from "./threadStatus.ts";
@@ -21,6 +22,13 @@ const [pinned, active, working, settledOpen, settledOther] = previewThreads({
   now: Date.parse(NOW),
   random: null,
 }).map((sample) => ({ ...sample.thread, pinnedAt: null, settledOverride: null }));
+
+it("offers the matching pin action in the title menu only for eligible threads", () => {
+  const thread = active!;
+  expect(threadTitleActions(thread, NOW)?.pin).toBe("pinThread");
+  expect(threadTitleActions({ ...thread, pinnedAt: NOW }, NOW)?.pin).toBe("unpinThread");
+  expect(threadTitleActions({ ...thread, archivedAt: NOW }, NOW)).toBeNull();
+});
 
 it("keeps flat project-folder rows in send order when threads share a hidden group", () => {
   const group = { id: "group-a", name: "Alpha" };

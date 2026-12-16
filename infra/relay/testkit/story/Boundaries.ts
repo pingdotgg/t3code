@@ -14,6 +14,7 @@ import {
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -23,6 +24,7 @@ import * as HttpMiddleware from "effect/http/HttpMiddleware";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -103,10 +105,25 @@ export interface FakeDnsRecord {
   proxied: boolean;
 }
 
+/**
+ * One Cloudflare tunnel operation that takes `delay` of clock time. A call counts as in flight from
+ * its first step, before the shared pause read, so a driver can advance the clock only once every
+ * call in flight is waiting on it.
+ */
+export interface SlowTunnelOp {
+  readonly op: string;
+  readonly delay: Duration.Input;
+  inFlight: number;
+  waiting: number;
+  /** Receives a signal whenever a call starts waiting or finishes. */
+  readonly changes: Queue.Queue<void>;
+}
+
 export interface FakeCloudflareState {
   readonly tunnels: Map<string, FakeCloudflareTunnel>;
   readonly dnsRecords: Map<string, FakeDnsRecord>;
   readonly calls: Array<{ readonly op: string; readonly target?: string }>;
+  slowTunnelOp?: SlowTunnelOp | undefined;
   onTunnelOp?:
     | ((
         op: string,
@@ -138,22 +155,41 @@ const makeFakeCloudflare = (logBoundaryCall: (line: string) => void) => {
       target?: string,
       operation: ManagedEndpointProvider.ManagedEndpointTunnelClientError["operation"] = "get",
     ) =>
-      Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
-        const until = yield* pause.pausedUntilMillis;
-        if (now < until) {
-          return yield* new ManagedEndpointProvider.ManagedEndpointTunnelClientError({
-            operation,
-            ...(target === undefined ? {} : { tunnelId: target }),
-            cause: new ManagedEndpointProvider.CloudflareApiPaused({
-              retryAfterMillis: until - now,
+      Effect.suspend(() => {
+        const slow = state.slowTunnelOp?.op === op ? state.slowTunnelOp : undefined;
+        if (slow) slow.inFlight += 1;
+        return Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          const until = yield* pause.pausedUntilMillis;
+          if (now < until) {
+            return yield* new ManagedEndpointProvider.ManagedEndpointTunnelClientError({
+              operation,
+              ...(target === undefined ? {} : { tunnelId: target }),
+              cause: new ManagedEndpointProvider.CloudflareApiPaused({
+                retryAfterMillis: until - now,
+              }),
+            });
+          }
+          state.calls.push(target === undefined ? { op } : { op, target });
+          logBoundaryCall(`cloudflare ${op}${target ? ` ${target}` : ""}`);
+          const custom = state.onTunnelOp?.(op, target);
+          if (custom !== undefined) yield* custom;
+          if (slow) {
+            slow.waiting += 1;
+            Queue.offerUnsafe(slow.changes, undefined);
+            yield* Effect.sleep(slow.delay).pipe(
+              Effect.ensuring(Effect.sync(() => (slow.waiting -= 1))),
+            );
+          }
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (!slow) return;
+              slow.inFlight -= 1;
+              Queue.offerUnsafe(slow.changes, undefined);
             }),
-          });
-        }
-        state.calls.push(target === undefined ? { op } : { op, target });
-        logBoundaryCall(`cloudflare ${op}${target ? ` ${target}` : ""}`);
-        const custom = state.onTunnelOp?.(op, target);
-        if (custom !== undefined) yield* custom;
+          ),
+        );
       });
 
     const checkDnsHook = (
