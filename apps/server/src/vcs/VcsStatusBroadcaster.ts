@@ -322,13 +322,19 @@ function workingTreeFilesDigest(
     .slice(0, 32);
 }
 
+// A local snapshot is immutable and shared by every subscriber of that observation.
+// Do not retain old snapshots just to reuse their stripped forms.
+const slimLocalStatuses = new WeakMap<VcsStatusLocalResult, VcsStatusLocalResult>();
+
 function projectLocalStatusForSubscriber(
   local: VcsStatusLocalResult,
   omitWorkingTreeFiles: boolean,
 ): VcsStatusLocalResult {
   if (!omitWorkingTreeFiles) return local;
   const { files } = local.workingTree;
-  return {
+  const cached = slimLocalStatuses.get(local);
+  if (cached) return cached;
+  const projected: VcsStatusLocalResult = {
     ...local,
     workingTree: {
       ...local.workingTree,
@@ -338,6 +344,8 @@ function projectLocalStatusForSubscriber(
       ...(files.length === 0 ? {} : { filesDigest: workingTreeFilesDigest(files) }),
     },
   };
+  slimLocalStatuses.set(local, projected);
+  return projected;
 }
 
 function projectStatusEventForSubscriber(
