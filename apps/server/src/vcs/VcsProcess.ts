@@ -85,6 +85,11 @@ export const BackgroundGitWork = Context.Reference<boolean>("t3/vcs/BackgroundGi
   defaultValue: () => false,
 });
 
+/** CheckpointStore admits one preparation at a time and its Git commands run serially. */
+export const CheckpointPreparation = Context.Reference<boolean>("t3/vcs/CheckpointPreparation", {
+  defaultValue: () => false,
+});
+
 /** Shown to users when a Git command fails because another process holds the index lock. */
 export const GIT_INDEX_LOCKED_DETAIL =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
@@ -447,6 +452,10 @@ export const make = Effect.gen(function* () {
   });
 
   const run = Effect.fn("VcsProcess.run")(function* (input: VcsProcessInput) {
+    // Even a background slot can block submit through a queued PR sweep's shared repository probe.
+    if (input.command === "git" && (yield* CheckpointPreparation)) {
+      return yield* runUnbounded(input);
+    }
     const bounded = vcsProcesses.withPermits(1)(runUnbounded(input));
     if (
       input.command === "git" &&
