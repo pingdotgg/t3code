@@ -1498,6 +1498,16 @@ interface ThreadTerminalDrawerProps {
   terminalLaunchLocationsById?: ReadonlyMap<string, TerminalLaunchLocation>;
 }
 
+function FloatingTerminalToolbar({ children }: { children: ReactNode }) {
+  return (
+    <div className="pointer-events-none absolute right-2 top-2 z-20">
+      <div className="pointer-events-auto inline-flex items-center overflow-hidden rounded-md border border-border/80 bg-background shadow-xs">
+        {children}
+      </div>
+    </div>
+  );
+}
+
 interface TerminalActionButtonProps {
   label: string;
   className: string;
@@ -2093,6 +2103,9 @@ export default function ThreadTerminalDrawer({
         style={isPanel ? undefined : { height: `var(${DRAG_HEIGHT_PROPERTY}, ${drawerHeight}px)` }}
       >
         {resizeHandle}
+        {hideTerminalButton && (
+          <FloatingTerminalToolbar>{hideTerminalButton}</FloatingTerminalToolbar>
+        )}
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-4 py-6 text-center text-sm text-muted-foreground">
           <p>
             <T>No terminal sessions for this thread yet.</T>
@@ -2122,55 +2135,53 @@ export default function ThreadTerminalDrawer({
       {resizeHandle}
 
       {!hasTerminalSidebar && (
-        <div className="pointer-events-none absolute right-2 top-2 z-20">
-          <div className="pointer-events-auto inline-flex items-center overflow-hidden rounded-md border border-border/80 bg-background shadow-xs">
-            <TerminalActionButton
-              disabled={!canOperateTerminal}
-              className={`p-1 text-foreground/90 transition-colors ${
-                hasReachedSplitLimit
-                  ? "cursor-not-allowed opacity-64 hover:bg-transparent"
-                  : "hover:bg-accent"
-              }`}
-              onClick={onSplitTerminalAction}
-              label={splitTerminalActionLabel}
-            >
-              <SquareSplitHorizontal className="size-3.25" />
-            </TerminalActionButton>
-            <div className="h-4 w-px bg-border/80" />
-            <TerminalActionButton
-              disabled={!canOperateTerminal}
-              className={`p-1 text-foreground/90 transition-colors ${
-                hasReachedSplitLimit
-                  ? "cursor-not-allowed opacity-64 hover:bg-transparent"
-                  : "hover:bg-accent"
-              }`}
-              onClick={onSplitTerminalVerticalAction}
-              label={splitTerminalVerticalActionLabel}
-            >
-              <SquareSplitVertical className="size-3.25" />
-            </TerminalActionButton>
-            <div className="h-4 w-px bg-border/80" />
-            <TerminalActionButton
-              disabled={!canOperateTerminal}
-              className="p-1 text-foreground/90 transition-colors hover:bg-accent"
-              onClick={onNewTerminalAction}
-              label={newTerminalActionLabel}
-            >
-              <Plus className="size-3.25" />
-            </TerminalActionButton>
-            <div className="h-4 w-px bg-border/80" />
-            <TerminalActionButton
-              disabled={!canOperateTerminal}
-              className="p-1 text-foreground/90 transition-colors hover:bg-accent"
-              onClick={() => confirmCloseTerminal(resolvedActiveTerminalId)}
-              label={closeTerminalActionLabel}
-            >
-              <Trash2 className="size-3.25" />
-            </TerminalActionButton>
-            {hideTerminalButton && <div className="h-4 w-px bg-border/80" />}
-            {hideTerminalButton}
-          </div>
-        </div>
+        <FloatingTerminalToolbar>
+          <TerminalActionButton
+            disabled={!canOperateTerminal}
+            className={`p-1 text-foreground/90 transition-colors ${
+              hasReachedSplitLimit
+                ? "cursor-not-allowed opacity-64 hover:bg-transparent"
+                : "hover:bg-accent"
+            }`}
+            onClick={onSplitTerminalAction}
+            label={splitTerminalActionLabel}
+          >
+            <SquareSplitHorizontal className="size-3.25" />
+          </TerminalActionButton>
+          <div className="h-4 w-px bg-border/80" />
+          <TerminalActionButton
+            disabled={!canOperateTerminal}
+            className={`p-1 text-foreground/90 transition-colors ${
+              hasReachedSplitLimit
+                ? "cursor-not-allowed opacity-64 hover:bg-transparent"
+                : "hover:bg-accent"
+            }`}
+            onClick={onSplitTerminalVerticalAction}
+            label={splitTerminalVerticalActionLabel}
+          >
+            <SquareSplitVertical className="size-3.25" />
+          </TerminalActionButton>
+          <div className="h-4 w-px bg-border/80" />
+          <TerminalActionButton
+            disabled={!canOperateTerminal}
+            className="p-1 text-foreground/90 transition-colors hover:bg-accent"
+            onClick={onNewTerminalAction}
+            label={newTerminalActionLabel}
+          >
+            <Plus className="size-3.25" />
+          </TerminalActionButton>
+          <div className="h-4 w-px bg-border/80" />
+          <TerminalActionButton
+            disabled={!canOperateTerminal}
+            className="p-1 text-foreground/90 transition-colors hover:bg-accent"
+            onClick={() => confirmCloseTerminal(resolvedActiveTerminalId)}
+            label={closeTerminalActionLabel}
+          >
+            <Trash2 className="size-3.25" />
+          </TerminalActionButton>
+          {hideTerminalButton && <div className="h-4 w-px bg-border/80" />}
+          {hideTerminalButton}
+        </FloatingTerminalToolbar>
       )}
 
       <div className="min-h-0 w-full flex-1">
