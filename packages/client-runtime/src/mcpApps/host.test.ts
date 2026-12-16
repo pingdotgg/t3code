@@ -190,7 +190,7 @@ describe("makeMcpAppHost", () => {
     expect(sent.find((m) => m.id === 4)?.error).toMatchObject({ code: -32602 });
   });
 
-  it("proxies tools/call and reports a refusal as a JSON-RPC error", async () => {
+  it("proxies each in-flight tools/call once and reports refusals as JSON-RPC errors", async () => {
     const received: unknown[] = [];
     const { host, sent } = setup({
       callTool: async (input) => {
@@ -200,7 +200,9 @@ describe("makeMcpAppHost", () => {
         return { content: [], structuredContent: { ok: true } };
       },
     });
-    host.receive({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "refresh" } });
+    const request = { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "refresh" } };
+    host.receive(request);
+    host.receive(request);
     host.receive({
       jsonrpc: "2.0",
       id: 8,

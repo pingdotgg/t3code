@@ -756,6 +756,11 @@ export interface ProviderAdapterMcpCallToolResult {
 }
 
 export interface ProviderAdapterMcpApps {
+  readonly resolveToolName?: (input: {
+    readonly server: string;
+    readonly sourceTool: string;
+    readonly name: string;
+  }) => string | undefined;
   readonly listTools: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly server: string;

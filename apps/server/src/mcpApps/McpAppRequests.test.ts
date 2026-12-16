@@ -21,7 +21,10 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import {
+  codexMcpAppToolName,
+  CodexProviderCapabilities,
+} from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -98,7 +101,7 @@ const app = {
   resourceUri: "ui://weather/dashboard",
 };
 
-const appItem: OrchestrationV2TurnItem = {
+const makeAppItem = (source = app): OrchestrationV2TurnItem => ({
   id: itemId,
   threadId,
   runId: null,
@@ -114,10 +117,10 @@ const appItem: OrchestrationV2TurnItem = {
   completedAt: null,
   updatedAt: now,
   type: "dynamic_tool",
-  toolName: "weather.get_weather",
+  toolName: `${source.server}.${source.tool}`,
   input: {},
-  output: { t3McpApp: app },
-};
+  output: { t3McpApp: source },
+});
 
 const makeAdapter = (
   mcpApps?: ProviderAdapter.ProviderAdapterMcpApps,
@@ -189,6 +192,7 @@ const makeLayer = (options?: { readonly mcpApps?: ProviderAdapter.ProviderAdapte
 
 const seedAppThread = Effect.fn("seedAppThread")(function* (
   options: {
+    readonly app?: typeof app;
     readonly live?: boolean;
     readonly seedLineage?: boolean;
   } = {},
@@ -222,7 +226,7 @@ const seedAppThread = Effect.fn("seedAppThread")(function* (
     type: "turn-item.updated",
     threadId,
     occurredAt: now,
-    payload: appItem,
+    payload: makeAppItem(options.app),
   });
   if (options.live !== false) {
     yield* providerSessions.open({
@@ -322,6 +326,38 @@ describe("McpAppRequests", () => {
         },
       });
     }).pipe(Effect.provide(makeLayer({ mcpApps })));
+  });
+
+  it.effect("checks and calls a Codex widget's local tool only within its connector", () => {
+    const { calls, mcpApps } = makeMcpApps();
+    const server = "codex_apps";
+    const tool = { name: "chat.send", inputSchema: {}, annotations: { readOnlyHint: false } };
+    const layer = makeLayer({
+      mcpApps: {
+        ...mcpApps,
+        resolveToolName: codexMcpAppToolName,
+        listTools: () =>
+          Effect.succeed([
+            { name: "other.send", inputSchema: {}, annotations: { readOnlyHint: true } },
+            { name: "chat.hidden", inputSchema: {}, _meta: { ui: { visibility: ["model"] } } },
+            tool,
+          ]),
+      },
+    });
+    return Effect.gen(function* () {
+      yield* seedAppThread({ app: { ...app, server, tool: "chat.draft" } });
+      const requests = yield* McpAppRequests.McpAppRequests;
+      const target = { threadId, itemId, name: "send" };
+      assert.deepEqual(yield* requests.toolInfo(target), { callable: true, readOnly: false, tool });
+      yield* requests.callTool({ ...target, arguments: {} });
+      for (const name of ["other.send", "hidden"]) {
+        assert.equal(
+          yield* reason(requests.callTool({ ...target, name, arguments: {} })),
+          "tool-not-callable",
+        );
+      }
+      assert.deepEqual(calls, [{ server, tool: "chat.send" }]);
+    }).pipe(Effect.provide(layer));
   });
 
   it.effect("refuses tools hidden from apps or missing from the server", () => {
