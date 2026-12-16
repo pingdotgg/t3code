@@ -99,7 +99,7 @@ import {
   storedRemoteOpenHintSeen,
 } from "./remoteOpen.ts";
 import { GetFileWriteAccess, regainedWriteAccess } from "./fileAccess.ts";
-import { fileReadErrorView } from "./fileReadError.ts";
+import { fileReadErrorView, isHostReadRejection } from "./fileReadError.ts";
 import { FileSaves, FileSaveStatus } from "./fileSaves.ts";
 import {
   FILE_CONTENT_ATTRIBUTE,
@@ -616,8 +616,12 @@ const revisionedImageUrl = (url: string, fileRevision: string | null, workspace:
 };
 
 /** The file's text, or the last read while a newer one loads. */
+// A read the host rejected drops the kept contents, or the editor's autosave would write the file
+// the agent renamed or deleted back.
 const fileOf = (result: AsyncResult.AsyncResult<FilesApi.WorkspaceFileContents, unknown>) =>
-  Option.getOrNull(AsyncResult.value(result));
+  AsyncResult.isFailure(result) && Option.exists(AsyncResult.error(result), isHostReadRejection)
+    ? null
+    : Option.getOrNull(AsyncResult.value(result));
 
 /** The thread composer's draft key, which holds review comments; "" without a thread. */
 const reviewKeyOf = (props: FilePreviewProps) =>

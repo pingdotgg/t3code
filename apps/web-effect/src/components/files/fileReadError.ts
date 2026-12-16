@@ -1,4 +1,4 @@
-import { ProjectFileFailure, ProjectFileOperation } from "@t3tools/contracts";
+import { ProjectFileFailure, ProjectFileOperation, ProjectReadFileError } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { M } from "gt-i18n";
@@ -15,6 +15,13 @@ const ReadFailure = Schema.Struct({
   cwd: Schema.optional(Schema.String),
 });
 const decodeReadFailure = Schema.decodeUnknownOption(ReadFailure);
+
+const isProjectReadFileError = Schema.is(ProjectReadFileError);
+const isFilesRequestError = Schema.is(FilesApi.FilesRequestError);
+
+/** The host rejected the path itself (gone, renamed, now a folder), not the connection. */
+export const isHostReadRejection = (error: unknown) =>
+  isFilesRequestError(error) && isProjectReadFileError(error.cause);
 
 export interface FileReadErrorView {
   readonly message: string;
