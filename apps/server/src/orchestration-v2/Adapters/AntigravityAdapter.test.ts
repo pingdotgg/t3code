@@ -65,7 +65,10 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
-import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
+import {
+  antigravityToolMayChangeOutlivingSubagents,
+  normalizeAntigravitySessionUpdate,
+} from "../../provider/acp/AntigravityProtocol.ts";
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
@@ -2243,8 +2246,11 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       if (!duringPrompt) {
         yield* TestClock.adjust("10 minutes");
         yield* report;
+        yield* Queue.clear(agy.scheduledFinalizes);
         yield* agy.send(u.msg("The researcher found it."));
         yield* agy.send(AGY_USAGE);
+        // The roster is scanned off the update handler; the finalize timer starts once it is applied.
+        yield* Queue.take(agy.scheduledFinalizes);
         yield* TestClock.adjust("3 seconds");
       }
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
@@ -2304,8 +2310,10 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           tStep(5, "PLANNER_RESPONSE", "Updated README.md and verified all tests pass."),
         ]);
         yield* profile.writeJson(SESSION_ID, "messages", "report.json", { sender: "child-1" });
+        yield* Queue.clear(agy.scheduledFinalizes);
         yield* agy.send(u.msg("The researcher finished."));
         yield* agy.send(AGY_USAGE);
+        yield* Queue.take(agy.scheduledFinalizes);
         yield* TestClock.adjust("3 seconds");
         yield* turn.awaitTerminal();
 
@@ -2513,8 +2521,10 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* agy.harness.awaitEventOf("message.updated", (e) =>
           e.message.text.includes("Waiting on @author for round 2."),
         );
-        const reactivated = agy.harness.eventsOf("subagent.updated").at(-1)?.subagent;
-        assert.deepEqual([reactivated?.status, reactivated?.runId], ["running", turn2.runId]);
+        yield* agy.harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.status === "running" && e.subagent.runId === turn2.runId,
+        );
 
         yield* agy.harness.awaitEventOf(
           "turn_item.updated",
@@ -2572,6 +2582,139 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           [authorFinal()?.status, authorFinal()?.result],
           ["idle", "Round 2 verified."],
         );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "answers permissions, takes updates and stops while a scan of outliving subagents is slow",
+    () =>
+      Effect.gen(function* () {
+        let gateNextRead = false;
+        let reportAtWork = true;
+        let promptCount = 0;
+        let activeReads = 0;
+        let maxConcurrentReads = 0;
+        let readEntered = yield* Deferred.make<void>();
+        let releaseRead = yield* Deferred.make<void>();
+        const readsCompleted = yield* Queue.unbounded<void>();
+        const resetReadGate = Effect.gen(function* () {
+          readEntered = yield* Deferred.make<void>();
+          releaseRead = yield* Deferred.make<void>();
+        });
+        const wakeWorker = (toolCallId: string) =>
+          u.tc(toolCallId, "Run post_message", "other", "completed", {
+            text: "@worker keep going",
+          });
+
+        const promptCancelled = yield* Deferred.make<void>();
+        const agy = yield* openAgyHarness({
+          runtime: {
+            onCancel: () => Deferred.succeed(promptCancelled, undefined).pipe(Effect.asVoid),
+            onPrompt: Effect.fn("slowScan.onPrompt")(function* (_payload, _promptOptions, ctrl) {
+              const emit = (update: EffectAcpSchema.SessionUpdate) =>
+                ctrl.emitSessionUpdate(
+                  normalizeAntigravitySessionUpdate({ sessionId: SESSION_ID, update }).update,
+                );
+              promptCount += 1;
+              if (promptCount === 1) {
+                yield* emit(
+                  swarmAddTool("call_swarm_slow", "worker", "Slow scan", "completed", "worker-1"),
+                );
+              }
+              if (promptCount === 2) {
+                gateNextRead = true;
+                yield* emit(wakeWorker("call_post_stop"));
+                yield* Deferred.await(promptCancelled);
+                return { stopReason: "cancelled" as const };
+              }
+              return END_TURN;
+            }),
+          },
+          flavorOverrides: {
+            outlivingSubagentsAtWork: () => Effect.succeed([]),
+            toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
+            subagentsOutlivingPrompt: ({ nativeTaskIds }) =>
+              Effect.gen(function* () {
+                activeReads += 1;
+                maxConcurrentReads = Math.max(maxConcurrentReads, activeReads);
+                const atWork = reportAtWork ? nativeTaskIds : [];
+                if (gateNextRead) {
+                  gateNextRead = false;
+                  yield* Deferred.succeed(readEntered, undefined);
+                  yield* Deferred.await(releaseRead);
+                }
+                yield* Queue.offer(readsCompleted, undefined);
+                return { atWork, parked: [], ended: [] };
+              }).pipe(Effect.ensuring(Effect.sync(() => void (activeReads -= 1)))),
+          },
+        });
+        const subagentStatuses = () =>
+          agy.harness.eventsOf("subagent.updated").map((e) => e.subagent.status);
+
+        const turn = yield* agy.thread.startTurn("start worker");
+        yield* Queue.take(agy.promptSettledWithBackgroundWork);
+        assert.equal(agy.harness.subagents().at(-1)?.status, "running");
+
+        // The reply ends while the worker rests, and the scan that sees it resting hangs.
+        yield* Queue.clear(readsCompleted);
+        reportAtWork = false;
+        gateNextRead = true;
+        yield* agy.send(AGY_USAGE);
+        yield* Deferred.await(readEntered);
+
+        const permission = yield* agy.controller().requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: {
+            toolCallId: "call_worker_cmd",
+            kind: "execute",
+            title: "git status",
+            status: "pending",
+          },
+          options: [
+            { optionId: "allow", name: "Allow", kind: "allow_once" },
+            { optionId: "deny", name: "Deny", kind: "reject_once" },
+          ],
+        });
+        assert.deepEqual(permission, { outcome: { outcome: "selected", optionId: "allow" } });
+        // The agent wakes the worker during the scan, so what the scan saw is out of date.
+        reportAtWork = true;
+        yield* agy.send(wakeWorker("call_post_wake"));
+        yield* agy.send(u.msg("Progress while the scan hangs."));
+        yield* agy.harness.awaitEventOf("message.updated", (e) =>
+          e.message.text.includes("Progress while the scan hangs."),
+        );
+
+        yield* Deferred.succeed(releaseRead, undefined);
+        yield* Queue.take(readsCompleted);
+        yield* Queue.take(readsCompleted);
+
+        reportAtWork = false;
+        yield* Queue.clear(agy.scheduledFinalizes);
+        yield* agy.send(AGY_USAGE);
+        yield* Queue.take(agy.scheduledFinalizes);
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        // The out-of-date scan would have idled the worker once more before the wake was seen.
+        assert.lengthOf(
+          subagentStatuses().filter((status) => status === "idle"),
+          1,
+        );
+        assert.equal(maxConcurrentReads, 1);
+
+        // Stop does not wait for a hung scan, and that scan's result is dropped afterwards.
+        yield* resetReadGate;
+        reportAtWork = true;
+        const stopped = yield* agy.thread.startTurn("wake worker");
+        yield* Deferred.await(readEntered);
+        yield* stopped.interrupt({ requestRuntimeRestart: true });
+        assert.equal((yield* stopped.awaitTerminal()).status, "interrupted");
+        const statusesAtStop = subagentStatuses().length;
+        yield* Queue.clear(readsCompleted);
+        yield* Deferred.succeed(releaseRead, undefined);
+        yield* Queue.take(readsCompleted);
+        reportAtWork = false;
+        assert.equal((yield* agy.thread.turn("after stop")).terminal.status, "completed");
+        assert.notInclude(subagentStatuses().slice(statusesAtStop), "running");
       }).pipe(Effect.provide(layerSession)),
   );
 
