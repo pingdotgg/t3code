@@ -1077,7 +1077,8 @@ function mermaidView(
   let showCode = false;
   let state: "idle" | "loading" | "drawn" = "idle";
   const apply = () => {
-    pre.hidden = !showCode;
+    // The source stays readable until the diagram has drawn, as apps/web's Suspense fallback.
+    pre.hidden = !showCode && state === "drawn";
     diagram.hidden = showCode;
     wrapButton.hidden = !showCode;
     const label = showCode ? resolve(msg("Show diagram")) : resolve(msg("Show code"));
@@ -1107,6 +1108,7 @@ function mermaidView(
             if (result._tag === "Drawn") {
               state = "drawn";
               error.hidden = true;
+              apply();
             } else if (result._tag === "Unloaded") {
               fail(resolve(msg("The diagram renderer failed to load.")));
             } else {

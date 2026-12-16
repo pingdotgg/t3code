@@ -418,3 +418,18 @@ it.live("keeps prose direction separate from inline math, as apps/web", () =>
     expect(yield* dirOf("١٠ - $x$ = ٧؟")).toBe("ltr");
   }),
 );
+
+it.live("keeps a Mermaid diagram's source visible until it draws, as apps/web (#56497)", () =>
+  Effect.gen(function* () {
+    const container = yield* mount("```mermaid\ngraph TD\n  A-->B\n```");
+    const source = () => container.querySelector<HTMLPreElement>("pre.t3-highlights-pre");
+    yield* Effect.promise(() => expectElement.poll(() => source()?.hidden).toBe(false));
+    expect(source()?.textContent).toContain("A-->B");
+    yield* Effect.promise(() =>
+      expectElement
+        .poll(() => container.querySelector("[data-markdown-mermaid] svg"), { timeout: 20_000 })
+        .not.toBeNull(),
+    );
+    expect(source()?.hidden).toBe(true);
+  }),
+);
