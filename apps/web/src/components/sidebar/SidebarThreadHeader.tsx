@@ -87,10 +87,10 @@ export function SidebarThreadHeader({
           <Menu>
             <MenuTrigger
               render={
-                <Button size="icon-micro" variant="ghost-muted" aria-label={gt`Recent searches`} />
+                <Button size="icon-xs" variant="ghost-muted" aria-label={gt`Recent searches`} />
               }
             >
-              <HistoryIcon className="size-3" />
+              <HistoryIcon className="size-4" />
             </MenuTrigger>
             <MenuPopup align="end" finalFocus={searchInputRef}>
               {history.queries.map((query) => (
@@ -113,7 +113,7 @@ export function SidebarThreadHeader({
         {isSearching ? (
           <Button
             type="button"
-            size="icon-micro"
+            size="icon-xs"
             variant="ghost-muted"
             className="shrink-0"
             aria-label={gt`Clear thread search`}
@@ -122,7 +122,7 @@ export function SidebarThreadHeader({
               searchInputRef.current?.focus();
             }}
           >
-            <XIcon className="size-3" />
+            <XIcon className="size-4" />
           </Button>
         ) : null}
       </div>
@@ -157,12 +157,14 @@ export function SidebarThreadHeader({
 export function SidebarHeaderIconButton({
   label,
   tooltip = label,
+  tooltipSide,
   className,
   children,
   ...rest
 }: {
   label: string;
   tooltip?: ReactNode;
+  tooltipSide?: "right";
   className?: string | undefined;
   children?: ReactNode;
 } & Omit<
@@ -181,6 +183,7 @@ export function SidebarHeaderIconButton({
         />
       }
       label={tooltip}
+      side={tooltipSide ?? "top"}
     >
       {children}
       <span
