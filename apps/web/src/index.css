@@ -212,11 +212,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
      by the composer, its context strip and attached banners. */
   --shadow-composer: 0 1px 2px rgb(0 0 0 / 5%);
   --shadow-composer-dark: 0 14px 32px -18px rgb(0 0 0 / 75%);
-  /* The bot pane lifted over the page it covers, and its sidebar button, which is
-     part of the same sheet. The sheet's shade on the sidebar is drawn by the
-     sidebar, under the button, so the two meet without a seam. */
-  --shadow-bot-pane: 0 10px 30px -10px rgb(0 0 0 / 22%), 0 1px 3px rgb(0 0 0 / 6%);
-  --shadow-bot-pane-tab: 0 2px 8px -2px rgb(0 0 0 / 18%);
+  --background-image-bot-pane-corner: radial-gradient(
+    circle farthest-side at bottom left,
+    transparent calc(100% - 1.5px),
+    var(--contrast-border) calc(100% - 1px),
+    var(--background) 100%
+  );
   /* Overlap the lower toolbar backdrop by one pixel to cover the composer seam. */
   --spacing-composer-seam: calc(var(--spacing) * 4 - 1px);
   /* Dark-mode shade where an attached surface meets the composer: 10px of

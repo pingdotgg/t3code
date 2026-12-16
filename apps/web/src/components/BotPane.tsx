@@ -24,10 +24,11 @@ import { cn } from "../lib/utils";
 import { requestWorkspaceFocus } from "../lib/workspaceFocus";
 import { botEnvironmentIdsAtom, botTargetAtom } from "../state/bot";
 import { useQuietThreadShell } from "../state/entities";
-import { useEnvironmentIdentities } from "../state/environments";
+import { useEnvironmentIdentities, useEnvironmentMachines } from "../state/environments";
 import { useThreadPopout } from "../threadPopoutStore";
 import { buildThreadRouteParams } from "../threadRoutes";
 import ChatView from "./ChatView";
+import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
@@ -55,7 +56,6 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
   const popupRef = useRef<HTMLDivElement>(null);
   return (
     <>
-      {/* Clips the sheet's shadow at the sidebar, which draws its own shade under the bot button. */}
       <div
         ref={setContainer}
         className="absolute inset-0 z-(--z-sheet) overflow-clip bg-black/5 empty:hidden dark:bg-black/40"
@@ -100,10 +100,11 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
               // Composer shortcuts and type-to-focus treat a sheet as a layer the chat may live in.
               data-slot="sheet-popup"
               className={cn(
-                "absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-clip bg-background surface-grain text-foreground outline-none md:top-(--workspace-topbar-height) md:rounded-t-xl md:shadow-bot-pane md:ring-1 md:ring-border",
+                "absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-clip bg-background surface-grain text-foreground outline-none md:top-(--workspace-topbar-height) md:rounded-t-xl md:shadow-sm md:ring-1 md:ring-border",
                 joined && "md:rounded-tl-none",
               )}
             >
+              <BotPaneHeader environmentId={target.environmentId} joined={joined} />
               <BotPaneBody target={target} />
             </DialogPrimitive.Popup>
           </DialogPrimitive.Portal>
@@ -121,25 +122,43 @@ function BotPaneBody({ target }: { readonly target: BotTarget }) {
     routeTarget?.kind === "server" &&
     routeTarget.threadRef.environmentId === target.environmentId &&
     routeTarget.threadRef.threadId === target.threadId;
+  if (routeShowsBot) return null;
   return (
-    <>
-      <BotPaneHeader environmentId={target.environmentId} />
-      <div className="flex min-h-0 flex-1 flex-col">
-        {routeShowsBot ? null : (
-          <BotPaneThread key={scopedThreadKey(threadRef)} target={target} threadRef={threadRef} />
-        )}
-      </div>
-    </>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <BotPaneThread key={scopedThreadKey(threadRef)} target={target} threadRef={threadRef} />
+    </div>
   );
 }
 
-function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function BotPaneHeader({
+  environmentId,
+  joined,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly joined: boolean;
+}) {
   const gt = useGT();
   const identities = useEnvironmentIdentities();
+  const machines = useEnvironmentMachines();
   const botEnvironmentIds = useAtomValue(botEnvironmentIdsAtom);
   const labelOf = (id: EnvironmentId) =>
     identities.find((identity) => identity.environmentId === id)?.label ?? id;
-  const title = gt`Bot · ${{ machine: labelOf(environmentId) }}`;
+  const machine = labelOf(environmentId);
+  const title = gt`Bot · ${{ machine }}`;
+  const identity = (
+    <>
+      {joined ? (
+        <EnvironmentMachineIcon
+          aria-hidden
+          kind={machines.get(environmentId) ?? "server"}
+          className="size-4 shrink-0 text-muted-foreground"
+        />
+      ) : (
+        <BotIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      )}
+      <span className="min-w-0 truncate text-sm font-medium">{joined ? machine : title}</span>
+    </>
+  );
   return (
     <WorkspacePageHeader
       electron={isElectron}
@@ -147,11 +166,13 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
       className="gap-2 md:pl-(--workspace-gutter-start)!"
     >
       <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>
-      <BotIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
       {botEnvironmentIds.length > 1 ? (
         <Menu>
-          <MenuTrigger render={<Button size="xs" variant="ghost" />}>
-            <span className="truncate">{title}</span>
+          <MenuTrigger
+            render={<Button size="sm" variant="ghost" className="-ml-2 min-w-0 shrink" />}
+            aria-label={title}
+          >
+            {identity}
             <ChevronDownIcon />
           </MenuTrigger>
           <MenuPopup align="start">
@@ -170,7 +191,7 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
           </MenuPopup>
         </Menu>
       ) : (
-        <span className="min-w-0 truncate text-sm font-medium">{title}</span>
+        identity
       )}
     </WorkspacePageHeader>
   );

@@ -36,7 +36,7 @@ describe("BotPaneView", () => {
       { router: "/pull-requests?state=open" },
     );
     const pane = page.getByRole("dialog", { name: "Bot · environment-laptop" });
-    const botButton = page.getByRole("button", { name: /^Bot\s*Message the bot$/ });
+    const botButton = page.getByRole("button", { name: "Bot", exact: true });
 
     useBotPaneStore.setState({ open: true });
     await expect.element(pane).toBeVisible();
@@ -57,7 +57,9 @@ describe("BotPaneView", () => {
     await expect.element(pane).toBeVisible();
     await botButton.click();
     await expect.element(pane).not.toBeInTheDocument();
-    await expect.element(botButton).toHaveAttribute("data-active", "false");
+    await expect
+      .element(page.getByRole("button", { name: /^Bot\s*Message the bot$/ }))
+      .toHaveAttribute("data-active", "false");
 
     expect(useBotPaneStore.getState().open).toBe(false);
     expect(screen.router!.state.location.href).toBe("/pull-requests?state=open");
