@@ -3072,22 +3072,27 @@ function appendToolGroupRows(
     resolve,
     locale,
   );
-  const latestThoughtActivity =
-    live && !expanded
-      ? activities.findLast(
-          (activity) =>
-            activity.workEntry.itemType === "reasoning" &&
-            (activity.workEntry.detail?.trim() ?? "") !== "",
-        )
-      : undefined;
-  const latestThought = latestThoughtActivity?.workEntry.detail;
-  const thought = latestThought ? formatLiveThoughtPreview(latestThought) : "";
-  const streamingThoughtItemId =
-    latestThoughtActivity?.lifecycleStatus === "inProgress" &&
-    latestThoughtActivity.projectedItem.item.type === "reasoning" &&
-    latestThoughtActivity.projectedItem.item.streaming
-      ? latestThoughtActivity.projectedItem.item.id
-      : undefined;
+  let thought = "";
+  let streamingThoughtItemId: TurnItemId | undefined;
+  if (live && !expanded) {
+    for (let index = activities.length - 1; index >= 0; index -= 1) {
+      const activity = activities[index]!;
+      if (activity.workEntry.itemType !== "reasoning") continue;
+      const item = activity.projectedItem.item;
+      const ownStreamingItemId =
+        activity.lifecycleStatus === "inProgress" && item.type === "reasoning" && item.streaming
+          ? item.id
+          : undefined;
+      const preview = formatLiveThoughtPreview(activity.workEntry.detail ?? "");
+      if (preview === "") {
+        streamingThoughtItemId ??= ownStreamingItemId;
+        continue;
+      }
+      thought = preview;
+      streamingThoughtItemId ??= ownStreamingItemId;
+      break;
+    }
+  }
   const summary = live
     ? (expanded || thought || streamingThoughtItemId !== undefined) &&
       latestActivity.workEntry.itemType === "reasoning"
