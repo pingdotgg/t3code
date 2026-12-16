@@ -3353,13 +3353,45 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         ],
       },
     ];
+    const withCatalogAndThought: ReadonlyArray<EffectAcpSchema.SessionConfigOption> = [
+      {
+        id: "model",
+        name: "Model",
+        category: "model",
+        type: "select",
+        currentValue: "gemini-4-neon",
+        options: [
+          { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+          { value: "gemini-3.5-flash-medium", name: "Gemini 3.5 Flash Medium" },
+        ],
+      },
+      ...withThoughtLevel,
+    ];
     assert.deepEqual(
       antigravityExecutedOptions({
         requestedModel: "gemini-4-neon",
         executedModel: "gemini-4-neon-high",
-        configOptions: withThoughtLevel,
+        configOptions: withCatalogAndThought,
       }),
       [{ id: "thought_level", value: "high" }],
+    );
+    // Reject a complete catalog model ID that happens to end in a thinking-level token.
+    assert.equal(
+      antigravityExecutedOptions({
+        requestedModel: "gemini-4-neon",
+        executedModel: "gemini-3.5-flash-medium",
+        configOptions: withCatalogAndThought,
+      }),
+      undefined,
+    );
+    // Reject an unknown rerouted model whose base is not in the session's model catalog.
+    assert.equal(
+      antigravityExecutedOptions({
+        requestedModel: "gemini-4-neon",
+        executedModel: "unknown-rerouted-medium",
+        configOptions: withCatalogAndThought,
+      }),
+      undefined,
     );
     // Do not fabricate thought_level when the model slug itself already ends in -medium or has no option.
     assert.equal(
@@ -3375,7 +3407,7 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       antigravityExecutedOptions({
         requestedModel: "gemini-4-neon",
         executedModel: undefined,
-        configOptions: withThoughtLevel,
+        configOptions: withCatalogAndThought,
       }),
       undefined,
     );

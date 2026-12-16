@@ -19,6 +19,7 @@ import {
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestrationV2TurnItem,
   OrchestratorMcpFailure,
+  type OrchestratorMcpSendConflict,
   type OrchestratorMcpCapabilitiesInput,
   type OrchestratorMcpCapabilitiesResult,
   type OrchestratorMcpModelOption,
@@ -4170,12 +4171,48 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadReadResult;
     }),
     sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {
-      const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
-      yield* assertLiveCallerForOtherThread(scope, parent, target);
-      yield* assertTargetWithinLimits(limits, target.thread, scope.client);
-      yield* assertSendableThread(target.thread, parent?.thread.id);
-
       const mode = input.mode ?? "auto";
+      const steerOrStartConflict = (
+        reason: OrchestratorMcpSendConflict["reason"],
+        message: string,
+      ) =>
+        new OrchestratorMcpFailure({
+          code: "send_conflict",
+          message,
+          conflict: {
+            reason,
+            activeRunId: null,
+            latestRunId: null,
+            ...(input.expectedRunId === undefined ? {} : { expectedRunId: input.expectedRunId }),
+          },
+        });
+      const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
+      yield* assertLiveCallerForOtherThread(scope, parent, target).pipe(
+        Effect.mapError((error) =>
+          mode === "steer_or_start" && error.code === "capability_denied"
+            ? steerOrStartConflict("unauthorized", error.message)
+            : error,
+        ),
+      );
+      yield* assertTargetWithinLimits(limits, target.thread, scope.client).pipe(
+        Effect.mapError((error) =>
+          mode === "steer_or_start" &&
+          (error.code === "runtime_mode_escalation_denied" ||
+            error.code === "interaction_mode_escalation_denied")
+            ? steerOrStartConflict("unauthorized", error.message)
+            : error,
+        ),
+      );
+      yield* Effect.suspend<void, OrchestratorMcpFailure, never>(() =>
+        assertSendableThread(target.thread, parent?.thread.id),
+      ).pipe(
+        Effect.mapError((error) =>
+          mode === "steer_or_start" && error.code === "thread_not_sendable"
+            ? steerOrStartConflict("read_only_thread", error.message)
+            : error,
+        ),
+      );
+
       if (
         mode !== "steer_or_start" &&
         (input.expectedRunId !== undefined || input.allowStartOnFinishedChild !== undefined)
@@ -4219,33 +4256,57 @@ const make = Effect.gen(function* () {
           creationSource: "mcp",
         })
         .pipe(
-          Effect.mapError((error) =>
-            isThreadManagementError(error)
-              ? threadManagementFailure(error)
-              : error._tag === "OrchestratorSteerOrStartConflictError"
-                ? new OrchestratorMcpFailure({
-                    code: "send_conflict",
-                    message: error.message,
-                    conflict: {
-                      reason: error.reason,
-                      activeRunId: error.activeRunId,
-                      latestRunId: error.latestRunId,
-                      ...(error.expectedRunId === undefined
-                        ? {}
-                        : { expectedRunId: error.expectedRunId }),
-                      ...(error.pendingQuestionRequestIds === undefined
-                        ? {}
-                        : { pendingQuestionRequestIds: error.pendingQuestionRequestIds }),
-                    },
-                  })
-                : error._tag === "OrchestratorSteerBlockedByQuestionError" ||
-                    error._tag === "OrchestratorSubagentThreadReadOnlyError"
-                  ? failure("thread_not_sendable", error.message)
-                  : failure(
-                      "orchestration_error",
-                      `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                    ),
-          ),
+          Effect.mapError((error) => {
+            if (isThreadManagementError(error)) {
+              if (
+                mode === "steer_or_start" &&
+                error._tag === "ThreadManagementThreadArchivedError"
+              ) {
+                return steerOrStartConflict(
+                  "thread_archived",
+                  threadManagementFailure(error).message,
+                );
+              }
+              return threadManagementFailure(error);
+            }
+            if (error._tag === "OrchestratorSteerOrStartConflictError") {
+              return new OrchestratorMcpFailure({
+                code: "send_conflict",
+                message: error.message,
+                conflict: {
+                  reason: error.reason,
+                  activeRunId: error.activeRunId,
+                  latestRunId: error.latestRunId,
+                  ...(error.expectedRunId === undefined
+                    ? {}
+                    : { expectedRunId: error.expectedRunId }),
+                  ...(error.pendingQuestionRequestIds === undefined
+                    ? {}
+                    : { pendingQuestionRequestIds: error.pendingQuestionRequestIds }),
+                },
+              });
+            }
+            if (
+              mode === "steer_or_start" &&
+              (error._tag === "OrchestratorThreadAboveModeLimitError" ||
+                error._tag === "OrchestratorRuntimeModeAboveCeilingError")
+            ) {
+              return steerOrStartConflict("unauthorized", error.message);
+            }
+            if (
+              mode === "steer_or_start" &&
+              error._tag === "OrchestratorSubagentThreadReadOnlyError"
+            ) {
+              return steerOrStartConflict("read_only_thread", error.message);
+            }
+            return error._tag === "OrchestratorSteerBlockedByQuestionError" ||
+              error._tag === "OrchestratorSubagentThreadReadOnlyError"
+              ? failure("thread_not_sendable", error.message)
+              : failure(
+                  "orchestration_error",
+                  `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                );
+          }),
         );
       return {
         threadId: input.threadId,

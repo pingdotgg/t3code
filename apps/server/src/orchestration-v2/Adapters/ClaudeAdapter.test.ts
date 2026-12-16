@@ -10428,6 +10428,24 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
           yield* Effect.scoped(
             Effect.gen(function* () {
               const h = yield* makeClaudeHarness();
+              yield* h.startTurn("Repeated init clears stale options.");
+              yield* h.claude.emitAll([
+                F.init({ effort: "xhigh", fast_mode_state: "on" }),
+                F.init(),
+                F.assistantText("Done after second init."),
+                F.result({ result: "Done after second init." }),
+              ]);
+              assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+              const completedTurn = h.harness
+                .providerTurns()
+                .findLast((turn) => turn.status === "completed");
+              assert.equal(completedTurn?.executedOptions, undefined);
+            }),
+          );
+
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const h = yield* makeClaudeHarness();
               yield* h.startTurn("No effort reported by CLI.");
               yield* h.claude.emitAll([
                 F.init(),

@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
   type ExecutionEnvironmentDescriptor,
   MessageId,
   type OrchestrationV2ProviderCapabilities,
@@ -12,7 +13,7 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -25,6 +26,7 @@ import * as Stream from "effect/Stream";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
@@ -64,7 +66,13 @@ const clientScope = (
   issuedAt: 1,
 });
 
-const makeHarness = (options?: { readonly capabilities?: OrchestrationV2ProviderCapabilities }) =>
+const makeHarness = (options?: {
+  readonly capabilities?: OrchestrationV2ProviderCapabilities;
+  readonly needsOwnTurn?: (text: string) => boolean;
+  readonly steerTurn?: (
+    input: ProviderAdapter.ProviderAdapterSteerInput,
+  ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
+}) =>
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace("steer-or-start");
     const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
@@ -79,6 +87,11 @@ const makeHarness = (options?: { readonly capabilities?: OrchestrationV2Provider
     });
     const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
       ...base,
+      ...(options?.needsOwnTurn === undefined
+        ? {}
+        : {
+            needsOwnTurn: (input) => Effect.succeed(options.needsOwnTurn!(input.text)),
+          }),
       openSession: (input) =>
         base.openSession(input).pipe(
           Effect.map((session) => ({
@@ -86,7 +99,11 @@ const makeHarness = (options?: { readonly capabilities?: OrchestrationV2Provider
             steerTurn: (steerInput) =>
               Effect.sync(() => {
                 steered.push(steerInput);
-              }),
+              }).pipe(
+                Effect.andThen(
+                  options?.steerTurn === undefined ? Effect.void : options.steerTurn(steerInput),
+                ),
+              ),
           })),
         ),
     };
@@ -506,7 +523,8 @@ describe("OrchestratorMcpService mode:'steer_or_start' and executedOptions", () 
             .pipe(Effect.flip);
           assert.equal(legacyArgErr.code, "invalid_request");
 
-          // Unauthorized (narrower client mode than thread's full-access).
+          // Unauthorized (narrower client mode than thread's full-access) -> typed conflict without disclosing runs.
+          const seqBeforeUnauth = yield* orchestrator.getThreadEventSequence(threadId);
           const unauthErr = yield* service
             .sendToThread(clientScope("narrow-client", "approval-required"), {
               threadId,
@@ -514,7 +532,13 @@ describe("OrchestratorMcpService mode:'steer_or_start' and executedOptions", () 
               mode: "steer_or_start",
             })
             .pipe(Effect.flip);
-          assert.equal(unauthErr.code, "runtime_mode_escalation_denied");
+          assert.equal(unauthErr.code, "send_conflict");
+          assert.deepEqual(unauthErr.conflict, {
+            reason: "unauthorized",
+            activeRunId: null,
+            latestRunId: null,
+          });
+          assert.equal(yield* orchestrator.getThreadEventSequence(threadId), seqBeforeUnauth);
 
           // Start a turn on the non-steerable provider.
           const r1Running = yield* watchTurnRunning(orchestrator, threadId);
@@ -730,8 +754,16 @@ describe("OrchestratorMcpService mode:'steer_or_start' and executedOptions", () 
           const status = yield* service.taskStatus(parentScope, task.id);
           assert.equal(status.executedModel, "gpt-6.3-astra");
           assert.deepEqual(status.executedOptions, [{ id: "reasoningEffort", value: "high" }]);
+          // Persisted parent subagent record also carries verified executedOptions.
+          const persistedFinishedTask = (yield* orchestrator.getThreadProjection(
+            parentThreadId,
+          )).subagents.find((candidate) => candidate.id === task.id);
+          assert.deepEqual(persistedFinishedTask?.executedOptions, [
+            { id: "reasoningEffort", value: "high" },
+          ]);
 
           // Finished local child WITHOUT allowStartOnFinishedChild -> conflict, zero side effects!
+          const childSeqBeforeDenied = yield* orchestrator.getThreadEventSequence(childThreadId);
           const deniedFinished = yield* service
             .sendToThread(parentScope, {
               threadId: childThreadId,
@@ -743,6 +775,10 @@ describe("OrchestratorMcpService mode:'steer_or_start' and executedOptions", () 
           assert.equal(deniedFinished.code, "send_conflict");
           assert.equal(deniedFinished.conflict?.reason, "finished_child_requires_permission");
           assert.equal((yield* orchestrator.getThreadProjection(childThreadId)).runs.length, 1);
+          assert.equal(
+            yield* orchestrator.getThreadEventSequence(childThreadId),
+            childSeqBeforeDenied,
+          );
 
           // Finished local child WITH allowStartOnFinishedChild: true -> starts once and returns new taskId.
           const allowedFinished = yield* service.sendToThread(parentScope, {
@@ -755,6 +791,11 @@ describe("OrchestratorMcpService mode:'steer_or_start' and executedOptions", () 
           yield* worker.drain();
           assert.equal(allowedFinished.delivery, "started");
           assert.isDefined(allowedFinished.taskId);
+          // New follow-up task clears prior task's executedOptions until its own run finishes.
+          const followUpSubagent = (yield* orchestrator.getThreadProjection(
+            parentThreadId,
+          )).subagents.find((candidate) => candidate.id === allowedFinished.taskId);
+          assert.equal(followUpSubagent?.executedOptions, undefined);
 
           // Remote delegated child (delegatedFrom set) also requires allowStartOnFinishedChild once finished.
           const remoteChildId = ThreadId.make("thread:remote-delegated-child");
@@ -809,6 +850,174 @@ describe("OrchestratorMcpService mode:'steer_or_start' and executedOptions", () 
             allowStartOnFinishedChild: true,
           });
           assert.equal(allowedRemote.delivery, "started");
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect(
+    "suppresses automatic follow-up queueing on declined steers, checks needsOwnTurn, rejects read-only native subagents, and recovers same-ID retries after archive conflicts",
+    () =>
+      Effect.gen(function* () {
+        let declineNextSteer = false;
+        const { cwd, turns, layer } = yield* makeHarness({
+          needsOwnTurn: (text) => text.includes("needs-own-turn-skill"),
+          steerTurn: (steerInput) =>
+            declineNextSteer
+              ? Effect.fail(
+                  new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                    driver,
+                    providerThreadId: steerInput.providerThread.id,
+                    providerTurnId: steerInput.providerTurnId,
+                  }),
+                )
+              : Effect.void,
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const scope = clientScope();
+
+          const threadId = ThreadId.make("thread:steer-or-start-edge-cases");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create-edge-cases"),
+            threadId,
+            projectId,
+            title: "Edge cases",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+            createdBy: "user",
+            creationSource: "web",
+          });
+
+          // 1. Archive conflict does not burn clientRequestId; unarchive + same-ID retry succeeds.
+          yield* orchestrator.dispatch({
+            type: "thread.archive",
+            commandId: CommandId.make("archive-edge"),
+            threadId,
+          });
+          const seqWhileArchived = yield* orchestrator.getThreadEventSequence(threadId);
+          const archivedErr = yield* service
+            .sendToThread(scope, {
+              threadId,
+              message: "Send while archived",
+              mode: "steer_or_start",
+              clientRequestId: "archive-retry-id",
+            })
+            .pipe(Effect.flip);
+          assert.equal(archivedErr.code, "send_conflict");
+          assert.equal(archivedErr.conflict?.reason, "thread_archived");
+          assert.equal(yield* orchestrator.getThreadEventSequence(threadId), seqWhileArchived);
+
+          yield* orchestrator.dispatch({
+            type: "thread.unarchive",
+            commandId: CommandId.make("unarchive-edge"),
+            threadId,
+          });
+          const r1Running = yield* watchTurnRunning(orchestrator, threadId);
+          const startedAfterUnarchive = yield* service.sendToThread(scope, {
+            threadId,
+            message: "Send while archived",
+            mode: "steer_or_start",
+            clientRequestId: "archive-retry-id",
+          });
+          yield* worker.drain();
+          yield* r1Running;
+          assert.equal(startedAfterUnarchive.delivery, "started");
+
+          // 2. adapter.needsOwnTurn -> rejected as unsteerable_active_run with zero side effects.
+          const seqBeforeNeedsOwnTurn = yield* orchestrator.getThreadEventSequence(threadId);
+          const needsOwnTurnErr = yield* service
+            .sendToThread(scope, {
+              threadId,
+              message: "Run needs-own-turn-skill now",
+              mode: "steer_or_start",
+              clientRequestId: "needs-own-turn",
+            })
+            .pipe(Effect.flip);
+          assert.equal(needsOwnTurnErr.code, "send_conflict");
+          assert.equal(needsOwnTurnErr.conflict?.reason, "unsteerable_active_run");
+          assert.equal(yield* orchestrator.getThreadEventSequence(threadId), seqBeforeNeedsOwnTurn);
+
+          // 3. Provider declines the steer asynchronously in EffectWorker -> NEVER queues a follow-up run!
+          declineNextSteer = true;
+          const declinedSteer = yield* service.sendToThread(scope, {
+            threadId,
+            message: "Steer that provider declines",
+            mode: "steer_or_start",
+            clientRequestId: "declined-steer-id",
+          });
+          yield* worker.drain();
+          declineNextSteer = false;
+          assert.equal(declinedSteer.delivery, "steered");
+          assert.equal(declinedSteer.runId, startedAfterUnarchive.runId);
+          const afterDecline = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(afterDecline.runs.length, 1);
+          assert.equal(afterDecline.runs.filter((run) => run.status === "queued").length, 0);
+          assert.isTrue(
+            afterDecline.turnItems.some(
+              (item) =>
+                item.type === "system_notice" && item.title === "Steer delivery not confirmed",
+            ),
+          );
+          // Same-ID retry still reconciles to the original run with read: false (no reassignment).
+          const declinedRetry = yield* service.sendToThread(scope, {
+            threadId,
+            message: "Steer that provider declines",
+            mode: "steer_or_start",
+            clientRequestId: "declined-steer-id",
+          });
+          assert.equal(declinedRetry.delivery, "steered");
+          assert.equal(declinedRetry.runId, startedAfterUnarchive.runId);
+          assert.equal(declinedRetry.read, false);
+
+          // Complete R1 cleanly.
+          yield* completeTurn(orchestrator, worker, threadId, turns[0]!);
+
+          // 4. Provider-native read-only subagent -> send_conflict { reason: "read_only_thread" }.
+          const nativeSubagentId = ThreadId.make("thread:native-subagent-ro");
+          const eventSink = yield* EventSink.EventSinkV2;
+          const parentShell = (yield* orchestrator.getThreadProjection(threadId)).thread;
+          const roNow = yield* DateTime.now;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make("seed:native-subagent-ro"),
+                type: "thread.created",
+                threadId: nativeSubagentId,
+                occurredAt: roNow,
+                payload: {
+                  ...parentShell,
+                  id: nativeSubagentId,
+                  title: "Provider subagent",
+                  lineage: {
+                    rootThreadId: threadId,
+                    parentThreadId: threadId,
+                    relationshipToParent: "subagent",
+                  },
+                  createdBy: "agent",
+                  creationSource: "provider",
+                  createdAt: roNow,
+                  updatedAt: roNow,
+                },
+              },
+            ],
+          });
+          const roSeq = yield* orchestrator.getThreadEventSequence(nativeSubagentId);
+          const roErr = yield* service
+            .sendToThread(scope, {
+              threadId: nativeSubagentId,
+              message: "Try sending to provider-native subagent",
+              mode: "steer_or_start",
+            })
+            .pipe(Effect.flip);
+          assert.equal(roErr.code, "send_conflict");
+          assert.equal(roErr.conflict?.reason, "read_only_thread");
+          assert.equal(yield* orchestrator.getThreadEventSequence(nativeSubagentId), roSeq);
         }).pipe(Effect.provide(layer));
       }),
   );

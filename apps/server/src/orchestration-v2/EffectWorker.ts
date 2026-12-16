@@ -407,6 +407,27 @@ export const layerExecutor: Layer.Layer<
                     ) {
                       return yield* error;
                     }
+                    // mode: 'steer_or_start' forbids queueing follow-up runs when a live steer
+                    // races with completion or is declined by the provider.
+                    if (effect.request.noQueueFollowUp === true) {
+                      const steerMessageId = effect.request.messageId;
+                      yield* threads
+                        .markSteerUndelivered({
+                          threadId: effect.threadId,
+                          messageId: steerMessageId,
+                          reason: error.steerDeclined ? "steer_declined" : "turn_completed",
+                        })
+                        .pipe(
+                          Effect.catchCause((cause) =>
+                            Effect.logWarning("Failed to mark undelivered steer_or_start message", {
+                              threadId: effect.threadId,
+                              messageId: steerMessageId,
+                              cause,
+                            }),
+                          ),
+                        );
+                      return;
+                    }
                     const projection = yield* threads.getThreadRecords(
                       effect.threadId,
                       ["messages", "runs"],

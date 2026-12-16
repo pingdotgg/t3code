@@ -219,14 +219,34 @@ const handlers = {
       }),
   ),
   t3_thread_send: McpToolAccess.afterForwarding(
-    McpToolAccess.writesThreads(
-      (input) => [input.threadId],
-      (input) =>
-        Effect.gen(function* () {
-          const scope = yield* McpInvocationContext.McpInvocationContext;
-          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-          return yield* service.sendToThread(scope, input);
-        }),
+    McpToolAccess.mapLocalFailure(
+      McpToolAccess.writesThreads(
+        (input) => [input.threadId],
+        (input) =>
+          Effect.gen(function* () {
+            const scope = yield* McpInvocationContext.McpInvocationContext;
+            const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+            return yield* service.sendToThread(scope, input);
+          }),
+      ),
+      (input, error) =>
+        input.mode === "steer_or_start" &&
+        (error.code === "runtime_mode_escalation_denied" ||
+          error.code === "interaction_mode_escalation_denied" ||
+          error.code === "capability_denied")
+          ? new OrchestratorMcpFailure({
+              code: "send_conflict",
+              message: error.message,
+              conflict: {
+                reason: "unauthorized",
+                activeRunId: null,
+                latestRunId: null,
+                ...(input.expectedRunId === undefined
+                  ? {}
+                  : { expectedRunId: input.expectedRunId }),
+              },
+            })
+          : error,
     ),
     // There the thread's parent is here, so only this side can make a follow-up a task.
     (input, environmentId, sent) =>

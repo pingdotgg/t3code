@@ -12957,14 +12957,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
 
           if (message.type === "system" && message.subtype === "init") {
-            if (message.effort !== undefined) {
-              const reportedEffort =
-                typeof message.effort === "string" ? message.effort.trim() : "";
-              context.executedEffort = reportedEffort.length > 0 ? reportedEffort : undefined;
-            }
-            if (message.fast_mode_state !== undefined) {
-              context.executedFastMode = message.fast_mode_state === "on";
-            }
+            const reportedEffort = typeof message.effort === "string" ? message.effort.trim() : "";
+            context.executedEffort = reportedEffort.length > 0 ? reportedEffort : undefined;
+            context.executedFastMode =
+              message.fast_mode_state === undefined ? undefined : message.fast_mode_state === "on";
           }
 
           if (message.type === "assistant" && input.replayed !== true) {
@@ -15130,17 +15126,27 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               live.query.applyFlagSettings(claudeLiveSelectionFlagSettings(selection)),
             ),
             Effect.tapError(() =>
-              Effect.sync(() => {
+              Effect.gen(function* () {
                 live.selection = { ...live.selection, queryIdentity: "" };
                 autoCompactThresholds.delete(live.nativeThreadId);
+                const turn = yield* Ref.get(activeTurn);
+                if (turn !== null) {
+                  turn.executedEffort = undefined;
+                  turn.executedFastMode = undefined;
+                }
               }),
             ),
           );
           live.selection = selection;
           autoCompactThresholds.delete(live.nativeThreadId);
-          // The running turn reads the new model's point on its next usage.
+          // The running turn reads the new model's point on its next usage; earlier init options
+          // no longer reflect the live selection after a mid-turn change.
           const turn = yield* Ref.get(activeTurn);
-          if (turn !== null) autoCompactThresholdReads.delete(turn);
+          if (turn !== null) {
+            autoCompactThresholdReads.delete(turn);
+            turn.executedEffort = undefined;
+            turn.executedFastMode = undefined;
+          }
         });
         const applySelectionLive = (
           live: ClaudeLiveQueryContext,

@@ -631,6 +631,9 @@ export const OrchestratorMcpSendConflictReason = Schema.Literals([
   "stale_expected_run",
   "incompatible_options",
   "finished_child_requires_permission",
+  "read_only_thread",
+  "thread_archived",
+  "unauthorized",
   "ambiguous_thread_state",
 ]);
 export type OrchestratorMcpSendConflictReason = typeof OrchestratorMcpSendConflictReason.Type;

@@ -355,6 +355,19 @@ export const afterForwarding = <P, A, E, R, E2, R2>(
     forwarded,
   );
 
+/** Transforms local handler failures while keeping remote capability checks intact. */
+export const mapLocalFailure = <P, A, E, R, E2>(
+  declaration: Declaration<(params: P) => Effect.Effect<A, E, R>>,
+  map: (params: P, error: E) => E2,
+) =>
+  declare(
+    (params: P) =>
+      (checkedHandler(declaration) as (params: P) => Effect.Effect<A, E, R>)(params).pipe(
+        Effect.mapError((error) => map(params, error)),
+      ),
+    remoteCheckOf(declaration) as RemoteCheck<P> | undefined,
+  );
+
 const fullAccessRequired =
   "Changing projects or environment settings needs a live full-access/default calling thread or a full-access client.";
 const changesEnvironment = "change projects or environment settings";

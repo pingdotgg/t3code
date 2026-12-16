@@ -617,6 +617,7 @@ export interface ThreadManagementServiceShape {
   >;
   readonly getThreadEventSequence: Orchestrator.OrchestratorV2["Service"]["getThreadEventSequence"];
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
+  readonly markSteerUndelivered: Orchestrator.OrchestratorV2["Service"]["markSteerUndelivered"];
   readonly cancelDelegatedTask: Orchestrator.OrchestratorV2["Service"]["cancelDelegatedTask"];
   readonly delegatedTaskResultPending: Orchestrator.OrchestratorV2["Service"]["delegatedTaskResultPending"];
   readonly streamStoredEvents: Orchestrator.OrchestratorV2["Service"]["streamStoredEvents"];
@@ -1060,13 +1061,10 @@ const make = Effect.gen(function* () {
 
     // Turn start would fail on its own after the send reported success; a replay keeps its answer.
     // A live steer and a receipt replay without a target turn need no workspace.
-    const shouldRestoreWorktree = isSteerOrStart
-      ? !replaying &&
-        !startsNewTurn &&
-        target.thread.worktreePath !== null &&
-        !target.runs.some((run) => isActiveRun(run) || run.status === "queued") &&
-        !target.runtimeRequests.some((request) => request.status === "pending")
-      : !missingSteeringTarget && dispatchMode.type !== "steer_active";
+    // mode: 'steer_or_start' never mutates the workspace before the locked orchestrator decision;
+    // when an idle start commits, ProviderTurnStartService restores a missing managed worktree.
+    const shouldRestoreWorktree =
+      !isSteerOrStart && !missingSteeringTarget && dispatchMode.type !== "steer_active";
     if (shouldRestoreWorktree) {
       yield* worktreeRestore
         .restore(target.thread)
@@ -2439,6 +2437,7 @@ const make = Effect.gen(function* () {
     awaitBackgroundTasks,
     getThreadEventSequence: orchestrator.getThreadEventSequence,
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,
+    markSteerUndelivered: orchestrator.markSteerUndelivered,
     cancelDelegatedTask: orchestrator.cancelDelegatedTask,
     delegatedTaskResultPending: orchestrator.delegatedTaskResultPending,
     streamStoredEvents: orchestrator.streamStoredEvents,

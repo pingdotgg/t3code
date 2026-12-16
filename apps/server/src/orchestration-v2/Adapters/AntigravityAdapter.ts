@@ -70,7 +70,11 @@ import {
   type AcpAdapterRuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
 
-import { AntigravityProviderCapabilities } from "../../provider/acp/AntigravityConfig.ts";
+import {
+  AntigravityProviderCapabilities,
+  antigravityModelOptions,
+  antigravityThinkingConfig,
+} from "../../provider/acp/AntigravityConfig.ts";
 
 const ANTIGRAVITY_IDLE_TIMEOUT_MS = 30 * 60_000;
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
@@ -83,15 +87,22 @@ export function antigravityExecutedOptions(input: {
 }): ReadonlyArray<ProviderOptionSelection> | undefined {
   const executedModel = input.executedModel?.trim();
   if (!executedModel || executedModel === input.requestedModel) return undefined;
+  const listedModels = new Set(
+    antigravityModelOptions(input.configOptions).map((entry) => entry.value),
+  );
+  // A complete catalog model ID that happens to end in a thinking-level token is ambiguous.
+  if (listedModels.has(executedModel)) return undefined;
   const separator = executedModel.lastIndexOf("-");
   if (separator <= 0) return undefined;
+  const baseModel = executedModel.slice(0, separator);
   const suffix = executedModel.slice(separator + 1);
   if (!ANTIGRAVITY_THOUGHT_LEVELS.has(suffix)) return undefined;
-  const thoughtOption = input.configOptions.find(
-    (option) =>
-      option.type === "select" &&
-      (option.category === "thought_level" || option.id === "thought_level"),
-  );
+  if (listedModels.size > 0 ? !listedModels.has(baseModel) : baseModel !== input.requestedModel) {
+    return undefined;
+  }
+  const thoughtOption =
+    antigravityThinkingConfig(input.configOptions) ??
+    input.configOptions.find((option) => option.type === "select" && option.id === "thought_level");
   if (thoughtOption?.type !== "select") return undefined;
   const validChoices = new Set(
     thoughtOption.options.flatMap((entry) =>

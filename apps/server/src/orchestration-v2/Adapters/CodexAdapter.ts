@@ -106,6 +106,7 @@ import type {
   ProviderThreadId,
   ProviderTurnId,
   ProviderInstanceId,
+  ProviderOptionSelection,
   ResolvedMcpServer,
   RuntimeMode,
 } from "@t3tools/contracts";
@@ -2647,7 +2648,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const subagentSelections = new Map<string, Omit<ModelSelection, "instanceId">>();
         // A reroute names one turn; until new settings arrive, the thread's model is unknown.
         const reroutedTurnModels = new Map<string, string>();
+        const reroutedTurns = new Set<string>();
         const reroutedThreads = new Set<string>();
+        // Verified runtime options strictly from authoritative Codex responses/notifications
+        // (thread/start, thread/resume, thread/settings/updated); never seeded from spawn args.
+        const reportedThreadOptions = new Map<string, ReadonlyArray<ProviderOptionSelection>>();
+        const recordReportedThreadOptions = (
+          nativeThreadId: string,
+          effort?: string | null,
+          tier?: string | null,
+        ) => {
+          const options: Array<ProviderOptionSelection> = [];
+          if (effort?.trim()) options.push({ id: "reasoningEffort", value: effort.trim() });
+          if (tier?.trim()) options.push({ id: "serviceTier", value: tier.trim() });
+          if (options.length > 0) reportedThreadOptions.set(nativeThreadId, options);
+          else reportedThreadOptions.delete(nativeThreadId);
+        };
         const reportedTurnModel = (nativeThreadId: string, nativeTurnId: string) => {
           const rerouted = reroutedTurnModels.get(nativeTurnId);
           reroutedTurnModels.delete(nativeTurnId);
@@ -2656,9 +2672,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ? undefined
             : subagentSelections.get(nativeThreadId)?.model;
         };
-        const reportedTurnOptions = (nativeThreadId: string) => {
-          if (reroutedThreads.has(nativeThreadId)) return undefined;
-          const options = subagentSelections.get(nativeThreadId)?.options;
+        const reportedTurnOptions = (nativeThreadId: string, nativeTurnId: string) => {
+          const turnRerouted = reroutedTurns.delete(nativeTurnId);
+          if (turnRerouted || reroutedThreads.has(nativeThreadId)) return undefined;
+          const options = reportedThreadOptions.get(nativeThreadId);
           return options !== undefined && options.length > 0 ? options : undefined;
         };
         const pendingSubagentTurns = yield* Ref.make(
@@ -6013,7 +6030,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         );
 
         yield* client.handleServerNotification("thread/settings/updated", (payload) =>
-          Effect.sync(() => reroutedThreads.delete(payload.threadId)).pipe(
+          Effect.sync(() => {
+            reroutedThreads.delete(payload.threadId);
+            recordReportedThreadOptions(
+              payload.threadId,
+              payload.threadSettings.effort,
+              payload.threadSettings.serviceTier,
+            );
+          }).pipe(
             Effect.andThen(
               updateSubagentSelection(
                 payload.threadId,
@@ -6027,7 +6051,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         yield* client.handleServerNotification("model/rerouted", (payload) =>
           Effect.sync(() => {
             reroutedTurnModels.set(payload.turnId, payload.toModel);
+            reroutedTurns.add(payload.turnId);
             reroutedThreads.add(payload.threadId);
+            reportedThreadOptions.delete(payload.threadId);
           }).pipe(Effect.andThen(updateSubagentSelection(payload.threadId, payload.toModel))),
         );
 
@@ -8156,7 +8182,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 (goalsByNativeThread.get(nativeThreadId)?.status === "active" ||
                   (activation !== undefined && !activation.stopped));
               const executedModel = reportedTurnModel(nativeThreadId ?? "", input.nativeTurnId);
-              const executedOptions = reportedTurnOptions(nativeThreadId ?? "");
+              const executedOptions = reportedTurnOptions(nativeThreadId ?? "", input.nativeTurnId);
               const completedTurn: OrchestrationV2ProviderTurn = {
                 id: input.context.providerTurnId,
                 providerThreadId: input.context.providerThread.id,
@@ -8904,23 +8930,37 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               }),
             ),
             // A resume applies new settings without sending thread/settings/updated.
+            // Clear prior verified options first so an incomplete/metadata-only resume never leaks stale options.
             Effect.tap((response) =>
-              decodeCodexChildModel(response).pipe(
-                Effect.flatMap((resumed) =>
-                  resumed.thread.id === threadId
-                    ? Effect.sync(() => reroutedThreads.delete(threadId)).pipe(
-                        Effect.andThen(
-                          updateSubagentSelection(
-                            threadId,
-                            resumed.model,
-                            resumed.reasoningEffort ?? null,
-                            resumed.serviceTier ?? null,
-                          ),
-                        ),
-                      )
-                    : Effect.void,
+              Effect.sync(() => {
+                reportedThreadOptions.delete(threadId);
+              }).pipe(
+                Effect.andThen(
+                  decodeCodexChildModel(response).pipe(
+                    Effect.flatMap((resumed) =>
+                      resumed.thread.id === threadId
+                        ? Effect.sync(() => {
+                            reroutedThreads.delete(threadId);
+                            recordReportedThreadOptions(
+                              threadId,
+                              resumed.reasoningEffort,
+                              resumed.serviceTier,
+                            );
+                          }).pipe(
+                            Effect.andThen(
+                              updateSubagentSelection(
+                                threadId,
+                                resumed.model,
+                                resumed.reasoningEffort ?? null,
+                                resumed.serviceTier ?? null,
+                              ),
+                            ),
+                          )
+                        : Effect.void,
+                    ),
+                    Effect.ignore,
+                  ),
                 ),
-                Effect.ignore,
               ),
             ),
           );
@@ -9689,6 +9729,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                           mcpSession !== undefined,
                         );
                         reroutedThreads.delete(response.thread.id);
+                        recordReportedThreadOptions(
+                          response.thread.id,
+                          response.reasoningEffort,
+                          response.serviceTier,
+                        );
                       }).pipe(
                         Effect.andThen(
                           updateSubagentSelection(
