@@ -58,9 +58,9 @@ const probes = new WeakMap<
   ServerProviderUsageLimits | null
 >();
 const updateTimes = new WeakMap<ServerProviderUsageWindow, string>();
-// A limits-only read can omit the workspace id. Its windows are fresh, but
+// A usage or health check can omit the workspace id. Its windows are fresh, but
 // the retained id still dates from the last probe that supplied it.
-export const retainedWorkspaceTime = new WeakMap<ServerProviderUsageLimits, string>();
+const retainedWorkspaceTime = new WeakMap<ServerProviderUsageLimits, string>();
 // A fallback credential can report its own limits after a workspace confirmed no budgets.
 export const workspaceUsage = new WeakMap<ServerProviderUsageLimits, ServerProviderUsageLimits>();
 
@@ -164,8 +164,15 @@ function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageW
 export function resolveUsageLimitsAfterProbe(input: {
   readonly published: ServerProviderUsageLimits | undefined;
   readonly probed: ServerProviderUsageLimits | undefined;
+  readonly retainedWorkspace?: ServerProvider | undefined;
 }): ServerProviderUsageLimits | undefined {
-  const { published, probed } = input;
+  const { published, probed, retainedWorkspace } = input;
+  if (probed && retainedWorkspace?.auth.workspaceId) {
+    retainedWorkspaceTime.set(
+      probed,
+      usageProbeTime(retainedWorkspace, "workspace") ?? retainedWorkspace.checkedAt,
+    );
+  }
   if (!published) return probed;
   const previous = probes.get(published.windows);
   if (

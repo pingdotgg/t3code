@@ -708,11 +708,15 @@ const make = Effect.gen(function* () {
           const { account } = job;
           if (accounts.get(launchKey(current.key, model)) !== account) return false;
           if (current.provider) updateLogin(account, current.provider);
-          const now = yield* Clock.currentTimeMillis;
+          // A grant issued before a cooldown must rejoin the recovery queue
+          // even if the workspace lease outlasted the deadline.
+          const launch = account.launches.get(attemptId);
           return (
-            !account.launches.get(attemptId)?.previousLogin &&
-            (account.pressure.phase === "healthy" || account.pressure.blockedUntil <= now) &&
-            (account.quota?.reset ?? 0) <= now &&
+            launch !== undefined &&
+            !launch.previousLogin &&
+            (account.pressure.phase === "healthy" ||
+              launch.launchedAt >= account.pressure.blockedUntil) &&
+            !account.quota?.reset &&
             !modelBlocked(account, model)
           );
         });
