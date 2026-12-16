@@ -1346,6 +1346,26 @@ describe("buildThreadFeed", () => {
         .filter((entry) => entry.type === "run-fold")
         .map((fold) => fold.label),
     ).toEqual(["Worked for 8s"]);
+    const retainedReply = {
+      ...assistantMessage("2026-06-20T00:00:02.000Z"),
+      id: TurnItemId.make("item-retained"),
+      messageId: MessageId.make("message-retained"),
+      text: "The first check passed. The client and server agree on the wire format, and the existing test suite covers decoding the older payload.",
+    };
+    const continuationOnly = buildThreadFeed(
+      [
+        userMessage(),
+        retainedReply,
+        steer,
+        after,
+        assistantMessage("2026-06-20T00:00:09.000Z"),
+      ].map((item, position) => projected(item, position)),
+    );
+    const continuationRows = deriveThreadFeedPresentation(continuationOnly, null, new Set());
+    expect(continuationRows.map((entry) => entry.id)).toContain("message-retained");
+    expect(
+      continuationRows.filter((entry) => entry.type === "run-fold").map((fold) => fold.label),
+    ).toEqual(["Continued for 5s"]);
     const foldRunId = messageFoldRunId(feed, "message-progress", presented);
     expect(
       deriveThreadFeedPresentation(feed, null, new Set([foldRunId!])).map((entry) =>

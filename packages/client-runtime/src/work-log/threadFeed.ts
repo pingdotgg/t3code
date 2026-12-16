@@ -1769,14 +1769,15 @@ function deriveThreadFeedRunFolds(
     for (const [index, segment] of segments.entries()) {
       const firstHiddenEntry = segment.entries.find((entry) => hiddenEntryIds.has(entry.id));
       if (!firstHiddenEntry) continue;
-      const firstFold = index === 0;
-      // A gap without a fold is included in the nearest displayed timing row.
+      const { steer } = segment;
+      const startsTurn = steer === null;
+      // A fold covers any following intervals without their own timing row.
       const elapsedMs = computeElapsedMs(
-        firstFold ? turnStart : (segment.steer?.createdAt ?? turnStart),
-        firstFold && interrupted ? turnEnd : (segments[index + 1]?.steer?.createdAt ?? turnEnd),
+        steer?.createdAt ?? turnStart,
+        startsTurn && interrupted ? turnEnd : (segments[index + 1]?.steer?.createdAt ?? turnEnd),
       );
       const duration = elapsedMs === null ? null : formatDuration(elapsedMs, resolve);
-      const label = firstFold
+      const label = startsTurn
         ? interrupted
           ? duration
             ? resolve(msg`You stopped after ${{ duration }}`)
@@ -1799,7 +1800,7 @@ function deriveThreadFeedRunFolds(
       );
       foldsByAnchorId.set(firstHiddenEntry.id, {
         ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
-        runId: segment.steer === null ? runId : steerFoldRunId(runId, segment.steer.id),
+        runId: startsTurn ? runId : steerFoldRunId(runId, steer.id),
         createdAt: firstHiddenEntry.createdAt,
         historyEndOrdinal: lastHiddenEntry && feedEntryHistoryEndOrdinal(lastHiddenEntry),
         hiddenEntryIds: new Set(
