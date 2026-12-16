@@ -37,6 +37,7 @@ import * as DesktopCustomFrontend from "../../app/DesktopCustomFrontend.ts";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopPrimaryPaste from "../../app/DesktopPrimaryPaste.ts";
+import * as SnapShot from "../../snapShot/snapShot.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as DesktopShellEnvironment from "../../shell/DesktopShellEnvironment.ts";
 import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
@@ -178,6 +179,14 @@ export const getPrimaryPasteEnabled = DesktopIpc.makeSyncIpcMethod({
   handler: Effect.fn("desktop.ipc.window.getPrimaryPasteEnabled")(function* () {
     const primaryPaste = yield* DesktopPrimaryPaste.DesktopPrimaryPaste;
     return primaryPaste.enabled;
+  }),
+});
+
+export const isWaylandSession = DesktopIpc.makeSyncIpcMethod({
+  channel: IpcChannels.IS_WAYLAND_SESSION_CHANNEL,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.window.isWaylandSession")(function* () {
+    return SnapShot.isWaylandSession(yield* HostProcess.Platform, yield* HostProcess.Environment);
   }),
 });
 

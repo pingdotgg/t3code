@@ -41,9 +41,9 @@ interface Session {
   requesting: boolean;
 }
 let session: Session | undefined;
-// Each Linux desktop capture request can open a screen-share portal picker that no
+// On Wayland each desktop capture request can open a screen-share portal picker that no
 // rejection reports when dismissed, so keep the stream until sync is turned off.
-const keepWhileIdle = () => navigator.platform.startsWith("Linux");
+const keepWhileIdle = () => window.desktopBridge?.isWaylandSession?.() ?? false;
 
 // Compare each band to its recent energy so drums and quieter transients both register.
 // Never connect to the destination: the system is already playing this audio.
@@ -104,7 +104,7 @@ async function syncSystemAudio(current: Session, stop: () => void) {
   for (const video of stream.getVideoTracks()) video.stop();
   current.requesting = false;
   // A system permission dialog can briefly blur the window. Share the pending
-  // request across refocus. Outside Linux, never keep a stream once the rail has gone away.
+  // request across refocus. Outside Wayland, never keep a stream once the rail has gone away.
   if (rails.size === 0 && !keepWhileIdle()) current.controller.abort();
   const [track] = stream.getAudioTracks();
   if (signal.aborted || track?.label !== "System Audio" || track.readyState !== "live") {
