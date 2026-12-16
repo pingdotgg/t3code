@@ -21,7 +21,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
-import { ProviderIcon } from "../../components/ProviderIcon";
+import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/cn";
 import type { ModelOption } from "../../lib/modelOptions";
@@ -202,11 +202,23 @@ const CommandRow = memo(function CommandRow(props: {
       {props.item.type === "path" ? (
         <PierreEntryIcon path={props.item.path} kind={props.item.kind} size={16} />
       ) : props.item.type === "model" ? (
-        <ProviderIcon
-          iconUrl={props.item.option.providerIconUrl}
-          provider={props.item.option.providerDriver}
-          size={16}
-        />
+        props.item.option.providerBadge?.showBadge ? (
+          <ProviderInstanceIcon
+            iconUrl={props.item.option.providerIconUrl}
+            provider={props.item.option.providerDriver}
+            displayName={props.item.option.providerBadge.displayName}
+            accentColor={props.item.option.providerBadge.accentColor}
+            badgeText={props.item.option.providerBadge.initials}
+            showBadge
+            size={16}
+          />
+        ) : (
+          <ProviderIcon
+            iconUrl={props.item.option.providerIconUrl}
+            provider={props.item.option.providerDriver}
+            size={16}
+          />
+        )
       ) : iconName ? (
         <SymbolView
           name={iconName}

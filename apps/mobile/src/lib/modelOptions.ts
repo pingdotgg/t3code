@@ -387,24 +387,8 @@ export function buildModelOptions(
   return options;
 }
 
-function computeModelOptions(
-  config: T3ServerConfig | null | undefined,
-  fallbackModelSelection: ModelSelection | null,
-  providerInstanceId: ModelSelection["instanceId"] | undefined,
-  projectId: ProjectId | null,
-  includeHidden: boolean,
-): ReadonlyArray<ModelOption> {
-  const options = new Map<string, ModelOption>();
-  const lockedProvider = config?.providers.find(
-    (provider) => provider.instanceId === providerInstanceId,
-  );
-  const matchesLockedProvider = (provider: T3ServerConfig["providers"][number]) => {
-    if (providerInstanceId === undefined || provider.instanceId === providerInstanceId) return true;
-    if (!lockedProvider || provider.driver !== lockedProvider.driver) return false;
-    const groupKey = lockedProvider.continuation?.groupKey;
-    if (groupKey) return provider.continuation?.groupKey === groupKey;
-    return provider.driver !== "antigravity";
-  };
+/** The badge the model picker shows for an instance; other rows use it to match the picker. */
+export function providerInstanceBadgeResolver(config: T3ServerConfig | null | undefined) {
   const registryAgentId = (instanceId: ModelSelection["instanceId"]) => {
     const configValue = config?.settings?.providerInstances[instanceId]?.config;
     if (configValue === null || typeof configValue !== "object") return undefined;
@@ -422,7 +406,7 @@ function computeModelOptions(
     enabled: provider.enabled,
     acpRegistryAgentId: registryAgentId(provider.instanceId),
   }));
-  const providerBadgeFor = (instanceId: ModelSelection["instanceId"]) => {
+  return (instanceId: ModelSelection["instanceId"]) => {
     const snapshot = config?.providers.find((provider) => provider.instanceId === instanceId);
     const instance = config?.settings?.providerInstances[instanceId];
     const driver = snapshot?.driver ?? instance?.driver;
@@ -448,7 +432,27 @@ function computeModelOptions(
       initials: resolveProviderInstanceInitials(entry, badgeEntries),
     };
   };
+}
 
+function computeModelOptions(
+  config: T3ServerConfig | null | undefined,
+  fallbackModelSelection: ModelSelection | null,
+  providerInstanceId: ModelSelection["instanceId"] | undefined,
+  projectId: ProjectId | null,
+  includeHidden: boolean,
+): ReadonlyArray<ModelOption> {
+  const options = new Map<string, ModelOption>();
+  const lockedProvider = config?.providers.find(
+    (provider) => provider.instanceId === providerInstanceId,
+  );
+  const matchesLockedProvider = (provider: T3ServerConfig["providers"][number]) => {
+    if (providerInstanceId === undefined || provider.instanceId === providerInstanceId) return true;
+    if (!lockedProvider || provider.driver !== lockedProvider.driver) return false;
+    const groupKey = lockedProvider.continuation?.groupKey;
+    if (groupKey) return provider.continuation?.groupKey === groupKey;
+    return provider.driver !== "antigravity";
+  };
+  const providerBadgeFor = providerInstanceBadgeResolver(config);
   for (const provider of config?.providers ?? []) {
     if (
       !matchesLockedProvider(provider) ||

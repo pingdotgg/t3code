@@ -526,6 +526,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
         providerStarting === null ? undefined : (
           <ProviderStartingIcon
             environmentId={ctx.activeThreadEnvironmentId ?? null}
+            projectId={ctx.activeProjectId}
             instanceId={providerStarting.instanceId}
             driver={providerStarting.driver}
           />

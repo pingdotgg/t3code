@@ -4259,6 +4259,7 @@ export default function ChatView(props: ChatViewProps) {
                   activeThreadEnvironmentId={
                     displayedThreadRef?.environmentId ?? activeThread.environmentId
                   }
+                  activeProjectId={activeProject?.id ?? null}
                   routeThreadKey={displayedTimelineKey}
                   displayThreadKey={displayedTimelineKey}
                   announceTurnStatus={!isProviderSubagent}

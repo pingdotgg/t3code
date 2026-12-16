@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   type EnvironmentId,
+  type ProjectId,
   PROVIDER_DISPLAY_NAMES,
   type ProviderDriverKind,
   type ProviderInstanceId,
@@ -8,11 +9,7 @@ import {
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
-import {
-  brandProviderInstanceEntries,
-  deriveProviderInstanceEntries,
-  providerInstanceBadgeProps,
-} from "~/providerInstances";
+import { providerInstanceBadgeProps, providerInstanceEntriesFor } from "~/providerInstances";
 import { serverEnvironment } from "~/state/server";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 
@@ -25,16 +22,17 @@ interface ProviderStartingPresentation {
   readonly badgeText: string | undefined;
 }
 
-// Keyed per instance so provider status pushes don't rerender the live row.
+// Keyed per instance so provider status pushes don't rerender the live row. The project is in
+// the key because it decides which siblings are enabled, as in the model picker.
 const providerStartingPresentationAtom = Atom.family((key: string) =>
   Atom.make((get): ProviderStartingPresentation | null => {
-    const [environmentId, instanceId] = key.split("\u0000") as [string, string];
+    const [environmentId, projectId, instanceId] = key.split("\u0000") as [string, string, string];
     const config = get(serverEnvironment.configValueAtom(environmentId as EnvironmentId));
     if (!config) return null;
-    // Every instance, so the badge can tell this one from its siblings.
-    const entries = brandProviderInstanceEntries(
-      deriveProviderInstanceEntries(config.providers),
+    const entries = providerInstanceEntriesFor(
+      config.providers,
       config.settings,
+      projectId ? (projectId as ProjectId) : null,
     );
     const entry = entries.find((candidate) => candidate.instanceId === instanceId);
     if (!entry) return null;
@@ -60,11 +58,14 @@ const providerStartingPresentationAtom = Atom.family((key: string) =>
 /** The logo of the provider a run is waiting on, shown in place of the thinking icon. */
 export function ProviderStartingIcon(props: {
   readonly environmentId: EnvironmentId | null;
+  readonly projectId: ProjectId | null;
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
 }) {
   const presentation = useAtomValue(
-    providerStartingPresentationAtom(`${props.environmentId ?? ""}\u0000${props.instanceId}`),
+    providerStartingPresentationAtom(
+      `${props.environmentId ?? ""}\u0000${props.projectId ?? ""}\u0000${props.instanceId}`,
+    ),
   );
   return (
     <ProviderInstanceIcon

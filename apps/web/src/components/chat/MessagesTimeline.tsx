@@ -32,6 +32,7 @@ import {
   type EnvironmentId,
   type MessageId,
   type OrchestrationV2TurnItem,
+  type ProjectId,
   type RunAttemptId,
   type ServerProviderSkill,
   type RunId,
@@ -355,6 +356,7 @@ interface MessagesTimelineProps {
   onFileOpen?: (attachment: ChatFileAttachment) => void;
   onFileDownload?: (attachment: ChatFileAttachment) => void;
   activeThreadEnvironmentId: EnvironmentId;
+  activeProjectId?: ProjectId | null;
   markdownCwd: string | undefined;
   resolvedTheme: "light" | "dark";
   timestampFormat: TimestampFormat;
@@ -478,6 +480,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onFileOpen = NOOP_OPEN_ATTACHMENT,
   onFileDownload = NOOP_OPEN_ATTACHMENT,
   activeThreadEnvironmentId,
+  activeProjectId = null,
   markdownCwd,
   resolvedTheme,
   timestampFormat,
@@ -1505,6 +1508,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     skills,
     runs,
     activeThreadEnvironmentId,
+    activeProjectId,
     onRevertToTurnCount,
     onRunShellCommand,
     findActive,
