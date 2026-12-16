@@ -18,10 +18,11 @@ const required = [
   "managed-chatgpt-token-worker-native",
   "peer-name-lookup-worker-native",
   "process-launcher-worker-native",
-  "ptylib-sidecar",
   "remove-worktree-contents-worker-native",
   "island-deps/undici/package.json",
 ];
+// The ptylib sidecar is built outside this repository; without it the launcher keeps node-pty.
+const hasPtySidecar = NodeFS.existsSync(NodePath.join(distDir, "ptylib-sidecar"));
 for (const file of required) {
   if (!NodeFS.existsSync(NodePath.join(distDir, file))) {
     throw new Error(`missing dist/${file}; run scripts/build-scriptc-island.mjs first`);
@@ -36,11 +37,8 @@ const copy = (relative, stage) => {
 };
 
 const writeLauncher = (stage, slim) => {
-  const lines = [
-    "#!/bin/sh",
-    'HERE=$(cd "$(dirname "$0")" && pwd)',
-    'export T3_PTY_ADAPTER="${T3_PTY_ADAPTER:-sidecar}"',
-  ];
+  const lines = ["#!/bin/sh", 'HERE=$(cd "$(dirname "$0")" && pwd)'];
+  if (hasPtySidecar) lines.push('export T3_PTY_ADAPTER="${T3_PTY_ADAPTER:-sidecar}"');
   if (slim) {
     lines.push(
       'if [ -z "${SCRIPTC_LIBNODE:-}" ]; then',
@@ -71,12 +69,12 @@ const stageServer = (name, slim) => {
     "managed-chatgpt-token-worker-native",
     "peer-name-lookup-worker-native",
     "process-launcher-worker-native",
-    "ptylib-sidecar",
     "remove-worktree-contents-worker-native",
     "island-deps",
   ]) {
     copy(relative, stage);
   }
+  if (hasPtySidecar) copy("ptylib-sidecar", stage);
   if (!slim) copy("t3-island.libnode", stage);
   writeLauncher(stage, slim);
   return stage;

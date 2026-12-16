@@ -114,8 +114,13 @@ export const InvokedAs = Context.Reference<string>("@t3tools/shared/HostProcess/
   defaultValue: () => process.argv0,
 });
 
+/** scriptc's island runtime rewrites argv[0] for its embedded Node; the executable is the program. */
+export const IsScriptcIsland = Context.Reference<boolean>(
+  "@t3tools/shared/HostProcess/IsScriptcIsland",
+  { defaultValue: () => process.argv[0] === "scriptc" },
+);
+
 export const IsExecutable = Context.Reference<boolean>("@t3tools/shared/HostProcess/IsExecutable", {
-  // scriptc's island runtime rewrites argv[0] for embedded Node; the executable is the program.
   defaultValue: () => NodeSea.isSea() || process.argv[0] === "scriptc",
 });
 

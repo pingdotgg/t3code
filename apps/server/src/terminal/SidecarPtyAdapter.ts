@@ -78,6 +78,8 @@ class FrameDecoder {
 }
 
 interface LiveSession {
+  // Per session and streaming: a frame can end inside a multi-byte character.
+  decode: (bytes: Uint8Array) => string;
   dataCallbacks: Array<(data: string) => void>;
   exitCallbacks: Array<(event: PtyAdapter.PtyExitEvent) => void>;
   exitEvent: PtyAdapter.PtyExitEvent | null;
@@ -114,9 +116,9 @@ class SidecarConnection {
     // consumers clean up instead of hanging on a dead pipe.
     child.on("exit", (code) => {
       for (const session of this.sessions.values()) {
-        for (const callback of session.exitCallbacks) {
-          callback({ exitCode: code ?? 1, signal: null });
-        }
+        const event = { exitCode: code ?? 1, signal: null };
+        session.exitEvent = event;
+        for (const callback of session.exitCallbacks) callback(event);
         session.exitCallbacks.length = 0;
       }
       this.sessions.clear();
@@ -160,7 +162,7 @@ class SidecarConnection {
         const id = new DataView(frame.payload.buffer, frame.payload.byteOffset).getUint32(0, true);
         const session = this.sessions.get(id);
         if (session) {
-          const text = this.textDecoder.decode(frame.payload.slice(4));
+          const text = session.decode(frame.payload.subarray(4));
           for (const callback of session.dataCallbacks) callback(text);
         }
       } else if (frame.type === FrameType.Exit) {
@@ -293,6 +295,10 @@ const make = Effect.sync(() => {
       Effect.tryPromise({
         try: async () => {
           const session: LiveSession = {
+            decode: (() => {
+              const decoder = new TextDecoder();
+              return (bytes: Uint8Array) => decoder.decode(bytes, { stream: true });
+            })(),
             dataCallbacks: [],
             exitCallbacks: [],
             exitEvent: null,

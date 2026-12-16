@@ -8,12 +8,11 @@ import * as NodePath from "node:path";
  * emptied directory removed. A file that cannot move, or a directory a running process keeps
  * writing into, stops that, and everything moves back. Only a folder that is gone is deleted.
  */
-export function removeWorktreeContents(worktreePath: string) {
-  const fs = NodeFS;
+export function removeWorktreeContents(worktreePath: string, fs: typeof NodeFS = NodeFS) {
   // Links move as links, so nothing outside the tree is followed. `from` goes only once empty.
   const movedLinks: string[] = [];
   const moveTree = (from: string, to: string) => {
-    const mode = fs.statSync(from).mode;
+    const { mode } = fs.statSync(from);
     // Moving back, a directory that was never removed is already there and keeps its mode.
     const created = fs.mkdirSync(to, { recursive: true }) !== undefined;
     const entries = fs.readdirSync(from, { withFileTypes: true });
