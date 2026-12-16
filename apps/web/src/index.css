@@ -2906,3 +2906,19 @@ code {
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }
+
+body[data-broadcast] ::highlight(broadcast) {
+  color: transparent;
+  background-color: #808080;
+  text-shadow: none;
+}
+
+body[data-broadcast] :is(input, textarea)[data-broadcast-mask] {
+  -webkit-text-security: disc;
+  caret-color: var(--foreground);
+}
+
+body[data-broadcast] :is([data-broadcast-mask]:not(input, textarea), [data-broadcast-private]) {
+  clip-path: inset(50%);
+  pointer-events: none;
+}
