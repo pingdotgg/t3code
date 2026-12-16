@@ -305,7 +305,6 @@ const packModule = Effect.fn("scriptcIsland.packModule")(function* (src: string,
 const build = Effect.fn("scriptcIsland.build")(function* (input: {
   readonly scriptcCli: string;
   readonly scriptcLibnode: Option.Option<string>;
-  readonly libnodeRecord: Option.Option<string>;
   readonly optimization: string;
   readonly workerOptimization: string;
   readonly clientDist: Option.Option<string>;
@@ -325,10 +324,7 @@ const build = Effect.fn("scriptcIsland.build")(function* (input: {
   const scriptcLibnode = Option.isSome(input.scriptcLibnode)
     ? path.resolve(input.scriptcLibnode.value)
     : yield* defaultLibnode;
-  const libnodeRecord = Option.getOrElse(
-    input.libnodeRecord,
-    () => `$ORIGIN/${path.basename(out)}.libnode`,
-  );
+  const libnodePack = `${out}.libnode`;
   const localVp = path.join(repoRoot, "node_modules", ".bin", "vp");
   const vpBin = (yield* fs.exists(localVp)) ? localVp : "vp";
 
@@ -555,9 +551,10 @@ import("t3-server").catch((error) => {
     : (yield* fs.exists(path.join(defaultClient, "index.html")))
       ? Option.some(defaultClient)
       : Option.none<string>();
+  // Removed first: a build without a client must not ship the one an earlier build staged.
+  const clientOut = path.join(distDir, "island-deps", "client");
+  yield* fs.remove(clientOut, { recursive: true, force: true });
   if (Option.isSome(clientDist) && (yield* fs.exists(path.join(clientDist.value, "index.html")))) {
-    const clientOut = path.join(distDir, "island-deps", "client");
-    yield* fs.remove(clientOut, { recursive: true, force: true });
     yield* fs.makeDirectory(path.dirname(clientOut), { recursive: true });
     yield* fs.copy(clientDist.value, clientOut);
     yield* removeMatching(clientOut, (file) => file.endsWith(".map"));
@@ -577,7 +574,7 @@ import("t3-server").catch((error) => {
     path.join(stageDir, "entry.cjs"),
     `--optimization=${input.optimization}`,
     ...compilePackageNames.map((name) => `--node-island=${name}`),
-    `--libnode=${libnodeRecord}`,
+    `--libnode=$ORIGIN/${path.basename(libnodePack)}`,
     "-o",
     out,
   ]);
@@ -585,9 +582,9 @@ import("t3-server").catch((error) => {
     cwd: server,
     env: { SCRIPTC_LIBNODE: scriptcLibnode },
   });
-  if (libnodeRecord.startsWith("$ORIGIN/")) {
-    yield* fs.remove(`${out}.libnode`, { recursive: true, force: true });
-    yield* fs.copy(scriptcLibnode, `${out}.libnode`);
+  if (scriptcLibnode !== libnodePack) {
+    yield* fs.remove(libnodePack, { recursive: true, force: true });
+    yield* fs.copy(scriptcLibnode, libnodePack);
   }
   yield* Effect.log(`island binary: ${out} (${yield* megabytes(out)})`);
 
@@ -596,6 +593,10 @@ import("t3-server").catch((error) => {
   }
 
   // Sibling native workers keep short-lived helpers off the island server's startup cost.
+  // A skipped worker is removed, so an earlier build's copy is never packaged with this server.
+  for (const name of input.skipWorkers) {
+    yield* fs.remove(path.join(distDir, `${name}-worker-native`), { force: true });
+  }
   if (!input.skipWorkers.includes("claude-history")) {
     const workerStage = path.join(server, ".scriptc-worker-claude");
     yield* fs.remove(workerStage, { recursive: true, force: true });
@@ -815,12 +816,6 @@ const command = Command.make("scriptc-island").pipe(
       {
         scriptcCli: scriptcCliFlag,
         scriptcLibnode: scriptcLibnodeFlag,
-        libnodeRecord: Flag.String("libnode-record").pipe(
-          Flag.withDescription(
-            "Where the binary looks for libnode (default $ORIGIN/t3-island.libnode).",
-          ),
-          Flag.optional,
-        ),
         optimization: Flag.String("optimization").pipe(Flag.withDefault("dev")),
         workerOptimization: Flag.String("worker-optimization").pipe(Flag.withDefault("dev")),
         clientDist: Flag.String("client-dist").pipe(
