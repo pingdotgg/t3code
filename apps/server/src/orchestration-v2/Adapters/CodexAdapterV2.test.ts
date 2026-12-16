@@ -31,6 +31,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
   type ServerProviderModel,
@@ -2572,12 +2573,110 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect.each([
+    { name: "composer", options: { creationSource: "web" }, expected: "user" },
+    {
+      name: "a task created by the user",
+      options: { scheduledTaskId: ScheduledTaskId.make("scheduled-test") },
+      expected: "automation",
+    },
+    {
+      name: "a task created through MCP",
+      options: {
+        createdBy: "agent",
+        creationSource: "mcp",
+        scheduledTaskId: ScheduledTaskId.make("scheduled-mcp-test"),
+      },
+      expected: "automation",
+    },
+    {
+      name: "a message from an MCP tool",
+      options: { createdBy: "agent", creationSource: "mcp" },
+      expected: "agent",
+    },
+    {
+      name: "a message from another thread",
+      options: {
+        createdBy: "agent",
+        creationSource: "server",
+        senderThreadId: ThreadId.make("sender"),
+      },
+      expected: "agent",
+    },
+    {
+      name: "provider continuation",
+      options: { createdBy: "agent", creationSource: "provider" },
+      expected: undefined,
+    },
+  ] as const)("reports the Codex turn trigger for $name", ({ name, options, expected }) =>
+    Effect.gen(function* () {
+      const nativeThreadId = `trigger-thread-${name}`;
+      const nativeTurnId = `trigger-turn-${name}`;
+      const startParams: Array<Record<string, unknown>> = [];
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: `turn-trigger-${name}`,
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Hello" }),
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        }),
+        undefined,
+        (method, params) =>
+          Effect.sync(() => {
+            if (method === "turn/start" && Predicate.isObject(params)) {
+              startParams.push(params as Record<string, unknown>);
+            }
+          }),
+      );
+      const baseInput = makeCodexTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make(`trigger-${name}`),
+        text: "Hello",
+      });
+      yield* harness.runtime.startTurn({
+        ...baseInput,
+        message: {
+          ...baseInput.message,
+          ...options,
+        },
+      });
+      yield* harness.firstTerminal;
+      assert.lengthOf(startParams, 1);
+      const params = startParams[0] as { readonly turnTrigger?: string };
+      if (expected === undefined) assert.notProperty(params, "turnTrigger");
+      else assert.equal(params.turnTrigger, expected);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect.each(["native", "ordinary"] as const)(
     "resumes Codex without a prompt only for an existing conversation (%s)",
     (mode) =>
       Effect.gen(function* () {
         const nativeThreadId = `resume-${mode}`;
         const nativeTurnId = `resume-turn-${mode}`;
+        const startParams: Array<Record<string, unknown>> = [];
         const preamble = codexReplayPreamble({
           nativeThreadId,
           nativeTurnId,
@@ -2617,6 +2716,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               },
             ],
           }),
+          undefined,
+          (method, params) =>
+            Effect.sync(() => {
+              if (method === "turn/start" && Predicate.isObject(params)) {
+                startParams.push(params as Record<string, unknown>);
+              }
+            }),
         );
         const input = {
           ...makeCodexTestTurnInput({
@@ -2634,6 +2740,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         else yield* harness.runtime.startTurn(input);
         yield* harness.firstTerminal;
         assert.equal(harness.terminalEvents()[0]?.status, "completed");
+        if (mode === "native") assert.notProperty(startParams[0], "turnTrigger");
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -4226,6 +4333,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             params: {
               threadId: nativeThreadId,
               expectedTurnId: nativeTurnId,
+              turnTrigger: "automation",
               prompt: CodexAdapterV2.CODEX_PROMPT_SUGGESTION_PROMPT,
               effort: "low",
             },
@@ -4334,6 +4442,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               params: {
                 threadId: nativeThreadId,
                 expectedTurnId: nativeTurnId,
+                turnTrigger: "automation",
                 prompt: CodexAdapterV2.CODEX_PROMPT_SUGGESTION_PROMPT,
                 effort: "low",
               },
