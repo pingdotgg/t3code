@@ -831,6 +831,24 @@ describe("document preview contents", () => {
     ]);
   });
 
+  it("reads EPUB chapters whose manifest media type is not lowercase", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type=" Application/XHTML+XML "/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Chapter text</p></body></html>',
+      );
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.html).toContain("Chapter text");
+  });
+
   it("preserves EPUB table column and column group spans", async () => {
     const archive = new JSZip()
       .file(

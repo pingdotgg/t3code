@@ -11,20 +11,24 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 
 import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
-import { makeLazyProviderAdapter } from "../LazyProviderAdapter.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import type { ClaudeAdapterDriverEnv } from "../../orchestration-v2/Adapters/ClaudeAdapter.ts";
+import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
+import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+import {
+  ClaudeAgentSdkQueryRunnerError,
+  ClaudeProviderCapabilities,
+  type ClaudeAdapterDriverEnv,
+} from "../../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { claudeUsageReader } from "./claudeUsage.ts";
 import { makeClaudeScopedLimitNames, recordClaudeUsageResponse } from "../claudeUsageLimits.ts";
@@ -69,7 +73,6 @@ import {
 import { makeClaudeAuth } from "../ClaudeAuth.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
-import { cacheSuccessfulEffect } from "../SuccessfulEffectCache.ts";
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
@@ -194,13 +197,15 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     // Retain reports until the registry subscribes; end its listener on teardown.
     const workspaceRescans = yield* Queue.unbounded<string, Cause.Done>();
     yield* Effect.addFinalizer(() => Queue.end(workspaceRescans));
-    const adapterContext = yield* Effect.context<ClaudeDriverEnv | Scope.Scope>();
-    const loadOrchestrationAdapter = yield* cacheSuccessfulEffect(
-      Effect.gen(function* () {
-        const adapterModule = yield* Effect.promise(
-          () => import("../../orchestration-v2/Adapters/ClaudeAdapter.ts"),
-        );
-        return yield* adapterModule.createClaudeAdapter(
+    const orchestrationAdapter = yield* makeLazyProviderAdapter({
+      instanceId,
+      driver: DRIVER_KIND,
+      hasNeedsOwnTurn: true,
+      getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
+      planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+      loadModule: () => import("../../orchestration-v2/Adapters/ClaudeAdapter.ts"),
+      create: ({ createClaudeAdapter }) =>
+        createClaudeAdapter(
           {
             instanceId,
             displayName,
@@ -216,14 +221,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
             modelCatalog,
             routeModelCatalog: modelRoutes.route,
           },
-        );
-      }).pipe(Effect.provide(adapterContext)),
-    );
-    const orchestrationAdapter = makeLazyProviderAdapter({
-      instanceId,
-      driver: DRIVER_KIND,
-      hasNeedsOwnTurn: true,
-      load: loadOrchestrationAdapter,
+        ),
     });
     const textGeneration = yield* makeClaudeTextGeneration(
       effectiveConfig,
@@ -540,28 +538,30 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       invalidateCaches: Cache.invalidateAll(capabilitiesProbeCache),
       workspaceRescans: Stream.fromQueue(workspaceRescans),
       // Unreadable settings report no limit; the thread's own notice covers a refused mode.
-      runtimeModeLimitsForCwd: Effect.fn("ClaudeDriver.runtimeModeLimitsForCwd")(
-        function* (cwd: string) {
-          const adapterModule = yield* Effect.promise(
-            () => import("../../orchestration-v2/Adapters/ClaudeAdapter.ts"),
-          );
-          return yield* adapterModule.resolveClaudeModeAvailability({
-            settings: effectiveConfig,
-            homePath: configDir,
-            customHome,
-            cwd,
-            fileSystem,
-            path,
-          });
-        },
-        Effect.map((availability) =>
-          availability.autoDisabledBy === undefined
-            ? []
-            : [{ mode: "auto" as const, reason: availability.autoDisabledBy }],
+      runtimeModeLimitsForCwd: (cwd: string) =>
+        Effect.tryPromise({
+          try: () => import("../../orchestration-v2/Adapters/ClaudeModeAvailability.ts"),
+          catch: (cause) =>
+            new ClaudeAgentSdkQueryRunnerError({ cause, method: "resolveSettings" }),
+        }).pipe(
+          Effect.flatMap(({ resolveClaudeModeAvailability }) =>
+            resolveClaudeModeAvailability({
+              settings: effectiveConfig,
+              homePath: configDir,
+              customHome,
+              cwd,
+              fileSystem,
+              path,
+            }),
+          ),
+          Effect.map((availability) =>
+            availability.autoDisabledBy === undefined
+              ? []
+              : [{ mode: "auto" as const, reason: availability.autoDisabledBy }],
+          ),
+          Effect.orElseSucceed(() => []),
+          Effect.provideService(HostProcess.HomeDirectory, homeDirectory),
         ),
-        Effect.orElseSucceed(() => []),
-        Effect.provideService(HostProcess.HomeDirectory, homeDirectory),
-      ),
       snapshotForCwd: (cwd: string) =>
         snapshot.getSnapshot.pipe(
           Effect.flatMap((machineSnapshot) =>

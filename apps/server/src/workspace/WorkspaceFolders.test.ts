@@ -585,6 +585,8 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             },
           ],
         };
+        // A lookup on the empty table first, so the write has to clear what it learned.
+        assert.isNull(yield* taskFolders.findContaining(path.join(taskRoot, "app")));
         yield* taskFolders.put(taskFolder);
         const expected = {
           folders: [

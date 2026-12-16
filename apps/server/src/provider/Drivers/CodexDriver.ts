@@ -21,14 +21,18 @@ import { ChildProcessSpawner } from "effect/process";
 
 import type * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
 import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
-import { makeLazyProviderAdapter } from "../LazyProviderAdapter.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import type { CodexAdapterDriverEnv } from "../../orchestration-v2/Adapters/CodexAdapter.ts";
-import { codexViewedIdlePolicy } from "../../orchestration-v2/Adapters/CodexViewedIdlePolicy.ts";
+import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
+import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+import {
+  codexViewedIdlePolicy,
+  CodexProviderCapabilities,
+  type CodexAdapterDriverEnv,
+} from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
@@ -80,7 +84,6 @@ import * as CodexManagedTokenBroker from "../CodexManagedTokenBroker.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { cacheSuccessfulEffect } from "../SuccessfulEffectCache.ts";
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("codex");
@@ -289,13 +292,17 @@ export const CodexDriver: ProviderDriver<
         Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),
       );
 
-    const adapterContext = yield* Effect.context<CodexDriverEnv | Scope.Scope>();
-    const loadOrchestrationAdapter = yield* cacheSuccessfulEffect(
-      Effect.gen(function* () {
-        const adapterModule = yield* Effect.promise(
-          () => import("../../orchestration-v2/Adapters/CodexAdapter.ts"),
-        );
-        return yield* adapterModule.createCodexAdapter(
+    const orchestrationAdapter = yield* makeLazyProviderAdapter({
+      instanceId,
+      driver: DRIVER_KIND,
+      checksVersionAtHandshake: true,
+      requiresInstallationWhileRunning: true,
+      viewedIdlePolicy: () => codexViewedIdlePolicy(Deferred.await(loginChanged)),
+      getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+      planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+      loadModule: () => import("../../orchestration-v2/Adapters/CodexAdapter.ts"),
+      create: ({ createCodexAdapter }) =>
+        createCodexAdapter(
           {
             instanceId,
             displayName,
@@ -303,7 +310,6 @@ export const CodexDriver: ProviderDriver<
             environment,
             enabled,
             config: homeConfig,
-            viewedIdlePolicy: () => codexViewedIdlePolicy(Deferred.await(loginChanged)),
           },
           {
             onUsageLimits: (update) => snapshot.applyUsageLimits(update),
@@ -312,16 +318,7 @@ export const CodexDriver: ProviderDriver<
             ),
             compatibility: installation.compatibility,
           },
-        );
-      }).pipe(Effect.provide(adapterContext)),
-    );
-    const orchestrationAdapter = makeLazyProviderAdapter({
-      instanceId,
-      driver: DRIVER_KIND,
-      ...(installation.compatibility === undefined ? {} : { checksVersionAtHandshake: true }),
-      requiresInstallationWhileRunning: true,
-      viewedIdlePolicy: () => codexViewedIdlePolicy(Deferred.await(loginChanged)),
-      load: loadOrchestrationAdapter,
+        ),
     });
 
     // Kick the TTL-gated manifest refresh in the background and classify with the in-memory
