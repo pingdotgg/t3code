@@ -15,6 +15,7 @@ import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { render } from "../../../test/render";
 
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
+import { HtmlRenderFrame } from "../chat/HtmlRenderFrame";
 import { BrowserDocumentFrame, HtmlRenderDocument } from "./BrowserDocumentFrame";
 import { PreviewPositionKey } from "./previewPosition";
 
@@ -22,6 +23,17 @@ const links = vi.hoisted(() => ({
   openLink: vi.fn(async () => undefined),
   openChangeRequestLink: vi.fn(() => false),
   openIssueLink: vi.fn(() => true),
+}));
+const assetUrl = vi.hoisted(() => ({ current: "" }));
+vi.mock("~/assets/longLivedAssetUrls", () => ({
+  useLongLivedAssetUrl: () => ({
+    _tag: "Success",
+    url: assetUrl.current,
+    expiresAt: Date.now() + 60 * 60_000,
+  }),
+}));
+vi.mock("~/assets/assetUrls", () => ({
+  useAssetUrlRefresh: () => async () => assetUrl.current,
 }));
 vi.mock("~/browser/useOpenLink", () => ({ useOpenLink: () => links.openLink }));
 vi.mock("~/lib/openPullRequestLink", () => ({
@@ -419,6 +431,30 @@ it.each([{ name: "a fitted inline frame", containScroll: true, fitted: true }])(
     else expect(scroller.scrollTop).toBeLessThan(scrollTop);
   },
 );
+
+describe("HtmlRenderFrame", () => {
+  it("runs one live copy of the page while it is open full screen", async () => {
+    const src = URL.createObjectURL(new Blob(["<p>Counter</p>"], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    assetUrl.current = src;
+    await using screen = await render(
+      <HtmlRenderFrame
+        environmentId={EnvironmentId.make("environment")}
+        htmlRender={{ attachmentId: "counter", title: "Counter", height: 120 }}
+        threadRef={undefined}
+      />,
+    );
+    await expect.element(screen.getByTitle("Counter")).toBeInTheDocument();
+
+    await screen.getByRole("button", { name: "Open full screen" }).click();
+    await expect.element(page.getByRole("dialog").getByTitle("Counter")).toBeInTheDocument();
+
+    const livePages = [...document.querySelectorAll("iframe")].filter((frame) =>
+      frame.src.startsWith(src),
+    );
+    expect(livePages).toHaveLength(1);
+  });
+});
 
 describe("BrowserDocumentFrame", () => {
   it("opens the next revision where the reader left the page", async () => {
