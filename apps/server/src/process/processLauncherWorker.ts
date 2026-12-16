@@ -88,6 +88,10 @@ output.on("error", () => {
   outputBroken = true;
   accepting = false;
   if (!closing) killRunning();
+  if (exiting) {
+    process.exit(0);
+    return;
+  }
   maybeExit();
 });
 

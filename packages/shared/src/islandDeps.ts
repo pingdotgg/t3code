@@ -64,8 +64,13 @@ const provisionIslandModuleInner = (name: string, seen: Set<string>): boolean =>
     NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
     const temporary = `${target}.provision-${NodeCrypto.randomUUID()}`;
     NodeFS.rmSync(temporary, { recursive: true, force: true });
-    if (hasArchive) extractPackedModule(archive, temporary);
-    else NodeFS.cpSync(source, temporary, { recursive: true });
+    try {
+      if (hasArchive) extractPackedModule(archive, temporary);
+      else NodeFS.cpSync(source, temporary, { recursive: true });
+    } catch (error) {
+      NodeFS.rmSync(temporary, { recursive: true, force: true });
+      throw error;
+    }
     try {
       NodeFS.renameSync(temporary, target);
     } catch (error) {
