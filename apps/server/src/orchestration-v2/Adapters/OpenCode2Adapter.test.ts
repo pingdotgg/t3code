@@ -2772,26 +2772,33 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   // OpenCode automations start turns in an unloaded thread's session without prepareTurn.
-  it.effect("keeps T3 MCP registered when an idle thread unloads", () =>
+  it.effect("keeps T3 MCP registered when an idle thread unloads and the server restarts", () =>
     Effect.gen(function* () {
       const mcp = yield* McpProviderSessions.McpProviderSessions;
       yield* Effect.addFinalizer(() => mcp.clear(threadId));
       yield* setMcpSession(mcp);
       const server = "t3-code-c26f2f1fb6fbbcc2";
+      const gate = makeProviderReplayGate(["restart"]);
+      const restored = yield* Deferred.make<void>();
       let mcpCalls = 0;
-      // The only mcp.remove is the adapter's shutdown, after the unload.
       const { thread, session } = yield* openResumed(
         [
           ...req("mcp.add", "<any>"),
           ...promptSeq(),
           execOk(),
+          ev("session.execution.succeeded", { sessionID: "ses_other" }, "restart"),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          // A fresh process has no runtime MCP servers, and an automation may run before T3's next turn.
+          ...req("mcp.add", { server, "location[directory]": WORK, config: "<any>" }),
           ...req("mcp.remove", { server, "location[directory]": WORK }),
         ],
         {
+          replayGate: gate,
           beforeResponse: (path) =>
-            Effect.sync(() => {
-              if (path === `/api/experimental/mcp/${server}`) mcpCalls += 1;
-            }),
+            path === `/api/experimental/mcp/${server}` && ++mcpCalls === 2
+              ? Deferred.succeed(restored, undefined).pipe(Effect.asVoid)
+              : Effect.void,
         },
       );
       const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
@@ -2799,6 +2806,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
       yield* session.unloadThread!({ providerThread: thread.currentProviderThread() });
       assert.equal(mcpCalls, 1);
+      gate.release("restart");
+      yield* Deferred.await(restored);
     }),
   );
 
