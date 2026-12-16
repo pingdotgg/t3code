@@ -429,6 +429,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       }),
   );
 
+  it.effect(
+    "offers no removal when the managed directory holds only an empty versions folder",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-test-" });
+        yield* fs.makeDirectory(
+          path.join(baseDir, "tools", "antigravity-acp", `${hostPlatform}-x64`, "versions"),
+          { recursive: true },
+        );
+        const { installation } = yield* makeHarness({ baseDir });
+        expect((yield* installation.state).canRemove).toBe(false);
+      }),
+  );
+
   it.effect("keeps withdrawn native releases from activating or launching", () =>
     Effect.gen(function* () {
       let withdrawn = false;
