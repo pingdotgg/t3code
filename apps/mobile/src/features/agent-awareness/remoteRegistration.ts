@@ -746,15 +746,15 @@ export function armAgentAwarenessLiveActivityForLocalWork(input: {
   readonly environmentId: EnvironmentId;
   readonly threadTitle: string;
   readonly projectTitle: string;
-}): void {
+}): Promise<void> {
   if (!canRegisterRemoteLiveActivities() || !relayTokenProvider) {
-    return;
+    return Promise.resolve();
   }
   if (!environmentPublishesAgentActivity(input.environmentId)) {
-    return;
+    return Promise.resolve();
   }
   const expectedDeviceGeneration = deviceRegistrationGeneration;
-  void loadPreferences()
+  return loadPreferences()
     .catch(() => null)
     .then((preferences) => {
       if (deviceRegistrationGeneration !== expectedDeviceGeneration || !relayTokenProvider) {
@@ -767,7 +767,7 @@ export function armAgentAwarenessLiveActivityForLocalWork(input: {
         );
         return;
       }
-      void armAgentAwarenessLiveActivityForLocalWorkNow(input);
+      return armAgentAwarenessLiveActivityForLocalWorkNow(input);
     });
 }
 
