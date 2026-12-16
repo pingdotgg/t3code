@@ -83,6 +83,7 @@ function fakeStandaloneTracker(
         : { host: "linear.app", workspace, scope: "ENG", key: "ENG-1" };
     },
     probeCredential: () => Effect.succeed({ account: "julius", scopes: [] }),
+    getWorkspace: Effect.undefined,
   };
 }
 

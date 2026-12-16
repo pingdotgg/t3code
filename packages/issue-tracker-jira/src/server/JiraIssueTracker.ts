@@ -328,6 +328,8 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       standalone: DESCRIPTOR,
       parseIssueUrl: parseJiraIssueUrl,
 
+      getWorkspace: jira.origin.pipe(Effect.map((origin) => URL.parse(origin)?.hostname)),
+
       probeCredential: (credential) =>
         Effect.all([jira.myself(credential), jira.projects(credential)], {
           concurrency: 2,

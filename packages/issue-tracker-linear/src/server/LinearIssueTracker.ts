@@ -427,6 +427,8 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
           })),
         ),
 
+      getWorkspace: linear.viewer().pipe(Effect.map((data) => data.workspace)),
+
       // The id, not the display name: it is what the involvement filters compare against.
       getViewer: () => linear.viewer().pipe(Effect.map((data) => toActor(data.viewer).login)),
 

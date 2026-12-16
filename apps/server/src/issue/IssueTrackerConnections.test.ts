@@ -72,6 +72,7 @@ describe("IssueTrackerConnections", () => {
       getIssue: unexpectedTrackerCall("getIssue"),
       getComments: unexpectedTrackerCall("getComments"),
       parseIssueUrl: () => null,
+      getWorkspace: Effect.undefined,
       probeCredential: ({ token }) =>
         token === "bad"
           ? Effect.fail(

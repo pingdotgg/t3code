@@ -301,7 +301,7 @@ const make = Effect.gen(function* () {
         if (foreign !== undefined) {
           return yield* new IssueOperationError({
             operation: "link",
-            detail: `This thread already links ${foreign.displayKey} from another workspace: ${foreign.url}`,
+            detail: `This thread already links ${foreign.displayKey} from another workspace.`,
           });
         }
         const { alreadyLinked } = yield* threadIssues

@@ -245,6 +245,11 @@ export interface StandaloneIssueTrackerApi extends IssueTrackerApi {
     },
     IssueTrackerError
   >;
+  /**
+   * The workspace the calling account's stored credential reaches, as its issue URLs name it.
+   * Unlike an issue read, it does not need any one issue to still exist.
+   */
+  readonly getWorkspace: Effect.Effect<string | undefined, IssueTrackerError>;
 }
 
 export function isStandaloneIssueTracker(api: IssueTrackerApi): api is StandaloneIssueTrackerApi {

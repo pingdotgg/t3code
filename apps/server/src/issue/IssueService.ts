@@ -56,7 +56,10 @@ import {
   type TrackerIssueDetail,
   type TrackerIssueLink,
 } from "@t3tools/source-control-core/server/IssueTracker";
-import { asIssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
+import {
+  asIssueTrackerAccount,
+  IssueTrackerAccount,
+} from "@t3tools/source-control-core/server/IssueTrackerHost";
 import { parseUrl } from "@t3tools/shared/url";
 
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
@@ -227,10 +230,10 @@ export class IssueService extends Context.Service<
       select?: { readonly key?: string | undefined; readonly scope?: string | undefined },
     ) => Effect.Effect<IssueScopeRef & { readonly host: string }, IssueError>;
     /**
-     * The scope a link to the issue is stored under, and the one of a thread's `links` that already
-     * names it. A git host's scope and key name one issue. A Linear or Jira key names one per
-     * workspace, in the team or project its URL names, which need not be one the project is bound
-     * to: `url` gives both, and without it the issue is read through `ref`'s project for its URL.
+     * The scope a link to the issue is stored under, and the one of a thread's `links` that names
+     * it. A Linear or Jira key names one issue per workspace, in the team or project its URL names,
+     * which the project need not be bound to: `url` gives both. Without it the workspace is the
+     * one `ref`'s project's account reaches now, so a deleted issue's link can still be found.
      */
     readonly resolveLink: (input: {
       readonly links: ReadonlyArray<ThreadIssueLink>;
@@ -1094,14 +1097,34 @@ const make = Effect.gen(function* () {
           link.host.trim().toLowerCase() === ref.host.trim().toLowerCase() &&
           link.key.trim().toLowerCase() === key,
       );
-      if (sameKey.length === 0 && url === null) return { scope: ref.scope, linked: undefined };
-      // Which workspace a project reads is not kept with a link, and a binding or credential can
-      // change after it was made: only the issue's URL, read now, names the workspace asked for.
-      const named = parse(url ?? (yield* linkMetadata(ref)).url);
+      const inWorkspace = (workspace: string) =>
+        sameKey.find(
+          (link) => parse(link.url)?.workspace.toLowerCase() === workspace.toLowerCase(),
+        );
+      if (url === null) {
+        if (sameKey.length === 0) return { scope: ref.scope, linked: undefined };
+        // Which workspace a project reads is not kept with a link, and a binding or credential
+        // can change after it was made, so the account is asked now. An unknown workspace matches
+        // nothing: the same key and team in another workspace would be an exact match.
+        const { supported } = yield* listProjects({ projectId: ref.projectId });
+        const accountId =
+          supported.find((project) => project.tracker === ref.tracker)?.accountId ?? null;
+        const workspace = yield* standalone.getWorkspace.pipe(
+          Effect.provideService(IssueTrackerAccount, accountId),
+          Effect.mapError(toIssueError("resolveLink")),
+        );
+        if (workspace === undefined) {
+          return yield* new IssueOperationError({
+            operation: "resolveLink",
+            detail: "The connected account's workspace could not be read.",
+          });
+        }
+        return { scope: ref.scope, linked: inWorkspace(workspace) };
+      }
+      const named = parse(url);
       if (named === null) {
         return { scope: ref.scope, linked: links.find((link) => threadIssueKeysEqual(link, ref)) };
       }
-      const workspace = named.workspace.toLowerCase();
       return {
         // A moved issue's URL names another key; the link keeps the scope its own key resolved to.
         scope:
@@ -1109,7 +1132,7 @@ const make = Effect.gen(function* () {
           named.scope.toLowerCase() !== ref.scope.trim().toLowerCase()
             ? named.scope
             : ref.scope,
-        linked: sameKey.find((link) => parse(link.url)?.workspace.toLowerCase() === workspace),
+        linked: inWorkspace(named.workspace),
       };
     },
   );

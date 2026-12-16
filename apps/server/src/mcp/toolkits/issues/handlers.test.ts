@@ -373,6 +373,7 @@ const makeLinearTracker = (
   },
   parseIssueUrl: () => null,
   probeCredential: () => Effect.succeed({ account: "user", scopes: [] }),
+  getWorkspace: Effect.undefined,
   getViewer: () => Effect.succeed("user"),
   listIssues: () => Effect.succeed({ items: [], nextCursor: null }),
   getComments: () => Effect.succeed({ comments: [], nextCursor: null }),
@@ -605,6 +606,7 @@ describe("issue toolkit handlers", () => {
               link.href === url
                 ? { host: "linear.app", workspace: "acme", scope: "ENG", key: "ENG-7" }
                 : null,
+            getWorkspace: Effect.succeed("acme"),
             getIssue: ({ key: requested }) => {
               const canonical = requested.trim().toUpperCase();
               return canonical === "ENG-7"
@@ -662,22 +664,34 @@ describe("issue toolkit handlers", () => {
     const OTHER_PROJECT_ID = ProjectId.make("project-2");
     const OTHER_ACCOUNT_ID = IssueTrackerAccountId.make("account-b");
     const issueUrl = (workspace: string) => `https://linear.app/${workspace}/issue/OPS-7/outage`;
-    const linear = makeLinearTracker({
-      parseIssueUrl: (link) => {
-        const workspace = /^https:\/\/linear\.app\/([^/]+)\/issue\/OPS-7\//.exec(link.href)?.[1];
-        return workspace === undefined
-          ? null
-          : { host: "linear.app", workspace, scope: "OPS", key: "OPS-7" };
-      },
-      getIssue: ({ key }) =>
-        Effect.map(IssueTrackerAccount, (account) => ({
-          ...detail,
-          reactions: [],
-          key,
-          displayKey: key,
-          url: issueUrl(account === null ? "a" : "b"),
-        })),
-    });
+    const workspace = Effect.map(IssueTrackerAccount, (account) => (account === null ? "a" : "b"));
+    const linear = (exists: boolean) =>
+      makeLinearTracker({
+        parseIssueUrl: (link) => {
+          const named = /^https:\/\/linear\.app\/([^/]+)\/issue\/OPS-7\//.exec(link.href)?.[1];
+          return named === undefined
+            ? null
+            : { host: "linear.app", workspace: named, scope: "OPS", key: "OPS-7" };
+        },
+        getWorkspace: workspace,
+        getIssue: ({ key }) =>
+          exists
+            ? Effect.map(workspace, (reached) => ({
+                ...detail,
+                reactions: [],
+                key,
+                displayKey: key,
+                url: issueUrl(reached),
+              }))
+            : Effect.fail(
+                new IssueTrackerError({
+                  tracker: LINEAR,
+                  operation: "getIssue",
+                  reason: "not-found",
+                  detail: "Not found",
+                }),
+              ),
+      });
     const storedLink = (
       scope: string,
       workspace = "a",
@@ -694,9 +708,9 @@ describe("issue toolkit handlers", () => {
       displayKey: "OPS-7",
       title: "Outage",
     });
-    const harnessWith = (issues: ReadonlyArray<ThreadIssueLink>) =>
+    const harnessWith = (issues: ReadonlyArray<ThreadIssueLink>, exists = true) =>
       makeHarness({
-        trackers: [linear],
+        trackers: [linear(exists)],
         binding: { tracker: LINEAR, scope: "ENG" },
         otherProject: {
           id: OTHER_PROJECT_ID,
@@ -756,6 +770,16 @@ describe("issue toolkit handlers", () => {
       ),
     );
 
+    it.effect("unlinks by key a link to an issue the tracker no longer has", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const harness = yield* harnessWith([storedLink("OPS")], false);
+          expect((yield* harness.call("unlink_issue", { key: "OPS-7" })).wasLinked).toBe(true);
+          expect((yield* harness.call("list_thread_issues", {})).issues).toEqual([]);
+        }),
+      ),
+    );
+
     it.effect("keeps by key a link the project made before it was bound to another workspace", () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -777,6 +801,7 @@ describe("issue toolkit handlers", () => {
           expect(yield* harness.call("link_issue", target).pipe(Effect.flip)).toMatchObject({
             _tag: "IssueOperationError",
             operation: "link",
+            detail: "This thread already links OPS-7 from another workspace.",
           });
           expect((yield* harness.call("list_thread_issues", {})).issues).toMatchObject([
             { url: issueUrl("a") },
