@@ -1,6 +1,6 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { Profiler } from "react";
+import { Profiler, type DragEvent as ReactDragEvent } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
@@ -168,4 +168,48 @@ it("does not re-render while typing in the open draft", async () => {
   await act(() => initial.setPrompt(draftId, "Frozen preview, now edited"));
   expect(onRender).toHaveBeenCalledTimes(rendersBeforeTyping);
   await expect.element(row).toHaveAccessibleName("Frozen preview, Unsent draft");
+});
+
+it("claims file drags so the sidebar folder drop zone leaves them alone", async () => {
+  const initial = useComposerDraftStore.getState();
+  using _store = {
+    [Symbol.dispose]: () => useComposerDraftStore.setState(initial, true),
+  };
+  useComposerDraftStore.setState({
+    draftsByThreadKey: {},
+    draftThreadsByThreadKey: {},
+    logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+  });
+  const environmentId = EnvironmentId.make("draft-drop-environment");
+  const draftId = DraftId.make("draft-drop");
+  initial.setProjectDraftThreadId(
+    scopeProjectRef(environmentId, ProjectId.make("draft-drop-project")),
+    draftId,
+    { threadId: ThreadId.make("draft-drop-thread") },
+  );
+  initial.setPrompt(draftId, "Drop an image here");
+  // SidebarFolderDrop only steps aside for drags a row already prevented.
+  const claimedByRow: Record<string, boolean> = {};
+  const recordClaim = (event: ReactDragEvent) => {
+    claimedByRow[event.type] = event.defaultPrevented;
+  };
+  await using screen = await render(
+    <div onDragEnter={recordClaim} onDragOver={recordClaim} onDrop={recordClaim}>
+      <ul>
+        <DraftBlock />
+      </ul>
+    </div>,
+  );
+  const row = screen.getByTestId("sidebar-draft-row");
+  await expect.element(row).toBeInTheDocument();
+
+  const dataTransfer = new DataTransfer();
+  dataTransfer.items.add(new File(["png"], "shot.png", { type: "image/png" }));
+  for (const type of ["dragenter", "dragover", "drop"]) {
+    row
+      .element()
+      .dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
+  }
+
+  expect(claimedByRow).toEqual({ dragenter: true, dragover: true, drop: true });
 });
