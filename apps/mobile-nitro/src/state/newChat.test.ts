@@ -243,16 +243,22 @@ it("keeps the draft until the outbox persists or settles it, and preserves concu
   ]);
   await Promise.all([...listeners].map((listener) => listener("background")));
   expect(JSON.parse(files.get("new-chat-drafts.json")!)).toMatchObject([{ draft: ref }]);
-  // Once the outbox settles the chat, the recovery copy leaves disk before the outbox drops it.
-  await Promise.all([...settledListeners].map((listener) => listener(ref.threadId)));
+  expect(files.get("composer-drafts.json")).toContain("hello");
+  // A later outbox write saves the chat, which releases the recovery copy from memory only.
+  for (const listener of persistedListeners) listener(new Set([ref.threadId]));
   expect(readComposerDraft(key).text).toBe("");
-  expect(appAtomRegistry.get(pendingTasksAtom(m))).toEqual([]);
+  // The outbox drops a settled chat only once this resolves, so both files must be clean by then.
+  await Promise.all([...settledListeners].map((listener) => listener(ref.threadId)));
+  expect(JSON.parse(files.get("new-chat-drafts.json")!)).toEqual([]);
+  expect(files.get("composer-drafts.json")).not.toContain("hello");
   {
     vi.resetModules();
     const chats = await import("./newChat.ts");
     const { appAtomRegistry: registry } = await import("./registry.ts");
+    const composer = await import("./composerDrafts.ts");
     expect(await chats.startNewChatDrafts()).toBe(true);
     expect(registry.get(chats.pendingTasksAtom(m))).toEqual([]);
+    expect(composer.readComposerDraft(key).text).toBe("");
   }
 
   // A chat that finishes delivery before a failed disk write still succeeds and clears its draft.
@@ -290,13 +296,17 @@ it("keeps the draft until the outbox persists or settles it, and preserves concu
   ]);
 });
 
-it("writes the drafts file as soon as the outbox takes the chat", async () => {
-  setComposerDraftText(`env:${currentDraft().threadId}`, "hello");
+it("writes the drafts file as soon as the outbox takes the chat, and both files before it drops it", async () => {
+  const threadId = currentDraft().threadId;
+  setComposerDraftText(`env:${threadId}`, "hello");
+  await Promise.all([...listeners].map((listener) => listener("background")));
   const written = nextDraftsWrite();
 
   expect((await send()).failure).toBeNull();
   await written;
   expect(JSON.parse(files.get("new-chat-drafts.json")!)).toEqual([]);
+  await Promise.all([...settledListeners].map((listener) => listener(threadId)));
+  expect(files.get("composer-drafts.json")).not.toContain("hello");
 });
 
 it("does not carry a permission pick to another environment", async () => {

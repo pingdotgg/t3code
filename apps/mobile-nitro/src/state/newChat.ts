@@ -45,6 +45,7 @@ import {
   type ComposerDraft,
   composerDraftAtom,
   composerDraftHasContentAtom,
+  flushComposerDrafts,
   makeDraftSaver,
   moveComposerDraft,
   readComposerDraft,
@@ -247,15 +248,20 @@ function releaseRecoveryDraft(threadId: ThreadId) {
   if (entry === undefined) return;
   recoveryDrafts.delete(threadId);
   releaseDraft(entry.ref, entry.attachments);
-  return draftSaver.flush();
+}
+
+/** Both draft files drop the chat before the outbox does, so a restart cannot bring it back. */
+async function settleDraft(threadId: ThreadId) {
+  releaseRecoveryDraft(threadId);
+  await Promise.all([draftSaver.flush(), flushComposerDrafts()]);
 }
 
 function ensureOutboxListeners() {
   if (outboxSubscribed) return;
   outboxSubscribed = true;
-  onOutboxThreadSettled(releaseRecoveryDraft);
+  onOutboxThreadSettled(settleDraft);
   onOutboxThreadsPersisted((threadIds) => {
-    for (const threadId of threadIds) void releaseRecoveryDraft(threadId);
+    for (const threadId of threadIds) releaseRecoveryDraft(threadId);
   });
 }
 

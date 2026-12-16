@@ -118,7 +118,7 @@ export function makeDraftSaver(save: () => Promise<void>) {
   return { schedule, flush };
 }
 
-const { schedule: scheduleSave } = makeDraftSaver(async () => {
+const { schedule: scheduleSave, flush: flushComposerDrafts } = makeDraftSaver(async () => {
   if (!(await waitForComposerDraftsLoaded())) return;
   const drafts = Object.fromEntries(
     Object.entries(appAtomRegistry.get(state).drafts).flatMap(([key, draft]) =>
@@ -139,6 +139,8 @@ const { schedule: scheduleSave } = makeDraftSaver(async () => {
   );
   return t3Platform().writeCacheFile(DRAFTS_FILE, encodeDocument({ version: 1, drafts }));
 });
+
+export { flushComposerDrafts };
 
 function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft) {
   void waitForComposerDraftsLoaded();
