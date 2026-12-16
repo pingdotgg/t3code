@@ -3045,6 +3045,7 @@ const ThreadViewBase = Html.component({
         ),
       RequestedStopComposer: ($) =>
         $.evolve({ actionError: null }).run(StopThread.make({ threadId: $.props.threadId })),
+      PressedStopShortcut: ($) => askComposer($, ComposerAsk.Stop()),
       RequestedResumeComposer: ($) => {
         const snapshot = snapshotOf($.queries.thread);
         const meta = snapshot?.meta;
@@ -4000,9 +4001,11 @@ const ThreadViewBase = Html.component({
                   return undefined;
                 }
                 const detail = snapshot?.detail ?? null;
-                return detail !== null && isThreadActiveStatus(detail.status)
+                if (detail === null || !isThreadActiveStatus(detail.status)) return undefined;
+                // A subagent shows no composer, so no Stop to go through.
+                return snapshot?.meta?.providerSubagent != null
                   ? ThreadViewMessage.RequestedStopComposer()
-                  : undefined;
+                  : ThreadViewMessage.PressedStopShortcut();
               }
               case "thread.regenerateTitle":
                 return openFloatingLayer() !== null

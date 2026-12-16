@@ -1770,6 +1770,7 @@ const requestMessage = (seq: number, ask: ComposerAsk): ComposerMessage =>
       }),
     CheckRoom: ({ count }) => ComposerMessage.ReceivedRoomCheck({ seq, count }),
     Focus: () => ComposerMessage.ReceivedFocusRequest({ seq }),
+    Stop: () => ComposerMessage.ReceivedStopRequest({ seq }),
     UseArtifactTemplate: ({ template }) =>
       ComposerMessage.ReceivedArtifactTemplateRequest({ seq, template }),
     Attach: ({ files }) => ComposerMessage.ReceivedAttachRequest({ seq, files: [...files] }),
@@ -8006,6 +8007,13 @@ const releaseFinishesVoice = ($: ComposerStep, pressedAt: number, at: number) =>
   return mode === "hold" || (mode === "auto" && at - pressedAt >= HOLD_THRESHOLD_MS);
 };
 
+const requestStop = ($: ComposerStep, byShortcut: boolean) =>
+  $.model.stopPhase === "pending"
+    ? $
+    : $.evolve({ stopPhase: "pending", stopByShortcut: byShortcut }).emit(
+        ComposerEvents.RequestedStop(),
+      );
+
 /** apps/web's composerShortcutCommands and model picker keys, against this composer's state. */
 const runShortcut = ($: ComposerStep, command: string) => {
   switch (command) {
@@ -8166,6 +8174,7 @@ export const ComposerNoDeps = ComposerDef.make({
       projectClone: null,
       replacing: null,
       stopPhase: null,
+      stopByShortcut: false,
       alternateHeld: false,
       questionDraft: null,
       questionOptionsFocused: false,
@@ -8580,15 +8589,14 @@ export const ComposerNoDeps = ComposerDef.make({
       $.model.stopPhase === "landed"
         ? $.model
         : sendOrWarn($, alternate, messagesFor($.reads.i18n.locale)),
-    PressedStop: ($) =>
-      $.model.stopPhase === "pending"
-        ? $.model
-        : $.evolve({ stopPhase: "pending" }).emit(ComposerEvents.RequestedStop()),
+    PressedStop: ($) => requestStop($, false),
+    ReceivedStopRequest: ($, { seq }) =>
+      requestStop($, true).emit(ComposerEvents.HandledRequest({ seq })),
     ElapsedStopWait: ($) =>
       $.model.stopPhase === "pending" ? $.evolve({ stopPhase: "timedOut" }) : $.model,
     StoppedRun: ($) =>
       $.model.stopPhase === "pending" || $.model.stopPhase === "timedOut"
-        ? $.evolve({ stopPhase: "landed" })
+        ? $.evolve({ stopPhase: $.model.stopByShortcut ? null : "landed" })
         : $.model,
     EndedStopGuard: ($) =>
       $.model.stopPhase === "landed" ? $.evolve({ stopPhase: null }) : $.model,

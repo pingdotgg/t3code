@@ -2212,6 +2212,19 @@ it.effect("Stop takes Send's place while a turn runs, and waits until the stop l
   }).pipe(Effect.provide(composerLayers({}))),
 );
 
+it.effect("the stop shortcut shows Stop as Stopping, like a click, as apps/web (#57268)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      isRunning: true,
+      request: { seq: 1, ask: ComposerAsk.Stop() },
+    });
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Stopping" }))
+      .toHaveAttribute("disabled", "");
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
 it.effect("holding Command while a turn runs flips Send to the alternate action", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, { ...threadComposerProps, isRunning: true });

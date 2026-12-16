@@ -97,6 +97,8 @@ export const ComposerAsk = UiSchema.TaggedEnum({
   CancelReplacement: {},
   /** Hand focus back to the prompt. */
   Focus: {},
+  /** apps/web's stop shortcut: Stop as if pressed, so it shows Stopping the same way. */
+  Stop: {},
   /**
    * apps/web insertArtifactTemplate: the template's prompt at the draft's end, unless the draft
    * already ends with it, and focus in the prompt.
@@ -743,6 +745,8 @@ export const ComposerModel = Schema.Struct({
    * action taking Stop's place ignores clicks for a moment so a repeat Stop click cannot send.
    */
   stopPhase: Schema.NullOr(Schema.Literals(["pending", "timedOut", "landed"])),
+  /** A shortcut asked the stop: no pointer is over the action that takes Stop's place. */
+  stopByShortcut: Schema.Boolean,
   /** Command (Ctrl elsewhere) is held, which flips the send button to the alternate action. */
   alternateHeld: Schema.Boolean,
   /** The answers being given to `pendingQuestion`, while the thread's own draft waits. */
@@ -824,6 +828,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   /** A drawing saved over the draft image `key` in the lightbox, as a new image file. */
   SavedImageDrawing: { key: Schema.String, file: Schema.instanceOf(File) },
   ReceivedFocusRequest: { seq: Schema.Number },
+  ReceivedStopRequest: { seq: Schema.Number },
   ReceivedArtifactTemplateRequest: { seq: Schema.Number, template: ArtifactTemplate },
   ReceivedAttachRequest: { seq: Schema.Number, files: Schema.Array(Schema.instanceOf(File)) },
   ReceivedPasteRequest: { seq: Schema.Number, text: Schema.String, asText: Schema.Boolean },

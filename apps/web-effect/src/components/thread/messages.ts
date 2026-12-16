@@ -128,6 +128,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     attachments: Schema.optional(Schema.Array(UploadedAttachment)),
   },
   RequestedStopComposer: {},
+  /** apps/web: the stop shortcut goes through the composer's Stop, which shows Stopping. */
+  PressedStopShortcut: {},
   /** The composer's "Resume thread", or Enter in its empty draft. */
   RequestedResumeComposer: {},
   SelectedComposerModel: {
