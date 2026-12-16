@@ -192,7 +192,8 @@ export function TimelineMinimap({
   return (
     <div
       className={cn(
-        "pointer-events-none absolute bottom-0 left-0 top-[calc(-1*var(--chat-header-height,0px))] z-40",
+        // Above the collapsed sidebar's restore handle (z-41), which overlaps the rail's start.
+        "pointer-events-none absolute bottom-0 left-0 top-[calc(-1*var(--chat-header-height,0px))] z-42",
         hasPersistentGutter
           ? "opacity-100"
           : "hidden opacity-0 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100 [@media(pointer:fine)]:block",
@@ -205,7 +206,6 @@ export function TimelineMinimap({
       <div
         className={cn(
           "grid h-full w-full items-center select-none",
-          // Keep the arrows clear of the collapsed sidebar handle, which ends at x=24px.
           hasNavigationRoom && "grid-cols-[minmax(0,max-content)_minmax(1rem,1fr)]",
         )}
       >
