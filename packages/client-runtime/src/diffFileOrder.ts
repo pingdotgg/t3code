@@ -105,13 +105,14 @@ const IMPORT_SPECIFIER = /(?:\bfrom|\bimport|\brequire\s*\()\s*\(?\s*["']([^"']+
 
 function importedPaths(
   path: string,
-  lines: ReadonlyArray<string>,
+  files: ReadonlyArray<OrderableDiffFile>,
   exactPaths: ReadonlySet<string>,
   byModulePath: ReadonlyMap<string, string>,
   byModuleName: ReadonlyMap<string, string>,
 ): ReadonlySet<string> {
   const imported = new Set<string>();
-  for (const line of lines) {
+  const scan = (line: string) => {
+    if (!line.includes('"') && !line.includes("'")) return;
     for (const match of line.matchAll(IMPORT_SPECIFIER)) {
       // Bundler queries such as `?worker` or `?url` name the same file.
       const specifier = (match[1] ?? "").replace(/\?.*$/, "");
@@ -129,6 +130,10 @@ function importedPaths(
             (isRelative ? undefined : byModuleName.get(moduleName(resolved))));
       if (target !== undefined && target !== path) imported.add(target);
     }
+  };
+  for (const file of files) {
+    file.additionLines.forEach(scan);
+    file.deletionLines.forEach(scan);
   }
   return imported;
 }
@@ -279,10 +284,10 @@ function orderByImportsAndTier<F extends OrderableDiffFile>(
 
   const imports = new Map<string, ReadonlySet<string>>();
   for (const path of sourcePaths) {
-    const lines = byPath
-      .get(path)!
-      .flatMap((file) => [...file.additionLines, ...file.deletionLines]);
-    imports.set(path, importedPaths(path, lines, exactPaths, byModulePath, byModuleName));
+    imports.set(
+      path,
+      importedPaths(path, byPath.get(path)!, exactPaths, byModulePath, byModuleName),
+    );
   }
   const orderedSource = orderByImports(sourcePaths, imports);
 
