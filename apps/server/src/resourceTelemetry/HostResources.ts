@@ -670,6 +670,18 @@ function cgroupNumber(text: string, pattern: RegExp): number | null {
   return value === undefined ? null : Number(value);
 }
 
+/**
+ * Where `/proc/self/mountinfo` mounts cgroup v2. systemd's hybrid layout keeps the v1 controllers
+ * under `/sys/fs/cgroup` and mounts v2, the only one with per-cgroup PSI, at
+ * `/sys/fs/cgroup/unified`.
+ */
+function cgroup2MountPoint(mountInfo: string): string {
+  const mounts = [...mountInfo.matchAll(/^(?:\S+ ){4}(\S+) .* - cgroup2 /gm)].map((match) =>
+    unescapeMountField(match[1]!),
+  );
+  return mounts.includes(CGROUP_ROOT) ? CGROUP_ROOT : (mounts[0] ?? CGROUP_ROOT);
+}
+
 const make = Effect.fn("makeHostResources")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const platform = yield* HostProcess.Platform;
@@ -695,13 +707,17 @@ const make = Effect.fn("makeHostResources")(function* () {
 
   const readFile = (path: string) => fs.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
 
+  const cgroupRoot = yield* Effect.cached(
+    readFile("/proc/self/mountinfo").pipe(Effect.map(cgroup2MountPoint)),
+  );
+
   // cgroup v2 only; the server's own cgroup, which is `/` inside a container.
   const serverCgroup = Effect.gen(function* () {
     const path =
       platform === "linux"
         ? /^0::(\/.*)$/m.exec(yield* readFile("/proc/self/cgroup"))?.[1]
         : undefined;
-    return path === undefined ? null : `${CGROUP_ROOT}${path.replace(/\/$/, "")}`;
+    return path === undefined ? null : `${yield* cgroupRoot}${path.replace(/\/$/, "")}`;
   });
 
   const readCpuLimit = Effect.fnUntraced(function* (cgroup: string | null) {
@@ -732,9 +748,10 @@ const make = Effect.fn("makeHostResources")(function* () {
       readCpu(probes.cpus);
     const ancestors = new Map<string, CpuLimit>();
     if (cgroup !== null && options?.ancestors) {
+      const root = yield* cgroupRoot;
       for (
         let parent = cgroup.slice(0, cgroup.lastIndexOf("/"));
-        parent.length >= CGROUP_ROOT.length;
+        parent.length >= root.length;
         parent = parent.slice(0, parent.lastIndexOf("/"))
       ) {
         const limit = yield* readCpuLimit(parent);
@@ -1007,6 +1024,7 @@ const make = Effect.fn("makeHostResources")(function* () {
   // Untraced: it runs every few seconds while a client listens.
   const samplePressure = Effect.fnUntraced(function* () {
     const linux = platform === "linux";
+    const root = linux ? yield* cgroupRoot : CGROUP_ROOT;
     const agents = linux ? yield* agentScope.controlGroups : undefined;
     // Without the agents slice, agents run in the server's cgroup (the container, in one), and
     // host PSI also counts other cgroups stalled at their own limits, so that cgroup's PSI counts.
@@ -1016,14 +1034,14 @@ const make = Effect.fn("makeHostResources")(function* () {
     const memoryPsi = linux ? serverMemoryPsi || (yield* readFile("/proc/pressure/memory")) : "";
     const cpuPsi = linux ? yield* readFile("/proc/pressure/cpu") : "";
     // Host I/O PSI counts threads idling on io_uring (e.g. Ghostty) as stalled with the disk idle.
-    const ioCgroup = agents === undefined ? serverCgroupPath : `${CGROUP_ROOT}${agents.slice}`;
+    const ioCgroup = agents === undefined ? serverCgroupPath : `${root}${agents.slice}`;
     const ioPsi = linux
       ? (ioCgroup === null ? "" : yield* readFile(`${ioCgroup}/io.pressure`)) ||
-        (yield* readFile(`${CGROUP_ROOT}/io.pressure`)) ||
+        (yield* readFile(`${root}/io.pressure`)) ||
         (yield* readFile("/proc/pressure/io"))
       : "";
     const agentsPsi =
-      agents === undefined ? "" : yield* readFile(`/sys/fs/cgroup${agents.slice}/memory.pressure`);
+      agents === undefined ? "" : yield* readFile(`${root}${agents.slice}/memory.pressure`);
     const meminfo = agents === undefined ? "" : yield* readFile("/proc/meminfo");
     const memoryAvailable = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
     const memoryTotal = /^MemTotal:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
@@ -1124,7 +1142,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       agents === undefined
         ? []
         : yield* Effect.forEach(agents.scopes, (scope) =>
-            readFile(`/sys/fs/cgroup${scope.path}/cpu.stat`).pipe(
+            readFile(`${root}${scope.path}/cpu.stat`).pipe(
               Effect.map(
                 (stat) => [scope.path, cgroupNumber(stat, /^usage_usec (\d+)$/m)] as const,
               ),
@@ -1169,7 +1187,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       agents === undefined || (next.memory === "none" && next.cpu === "none")
         ? macAgents
         : yield* Effect.forEach(agents.scopes, (scope) =>
-            readFile(`/sys/fs/cgroup${scope.path}/memory.current`).pipe(
+            readFile(`${root}${scope.path}/memory.current`).pipe(
               Effect.map((text): HostPressureAgent => {
                 const usage = cpuUsage.get(scope.path);
                 const before = previousCpu?.usage.get(scope.path);
@@ -1262,7 +1280,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     // Agents in a slice outside the server's cgroup use host memory, not the server's memory.max.
     const agents = cgroup ? yield* agentScope.controlGroups : undefined;
     const agentsOutsideServer =
-      agents !== undefined && !`${CGROUP_ROOT}${agents.slice}/`.startsWith(`${cgroup}/`);
+      agents !== undefined && !`${yield* cgroupRoot}${agents.slice}/`.startsWith(`${cgroup}/`);
     const memoryMax =
       cgroup && !agentsOutsideServer
         ? cgroupNumber(yield* readFile(`${cgroup}/memory.max`), /^(\d+)$/m)
