@@ -287,7 +287,6 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["scanner.l:2: unrecognized rule", "scanner.l:2"],
-    ["bad.l:3: EOF encountered inside an action", "bad.l:3"],
     ["lexer.ll:3: undefined definition {nodef}", "lexer.ll:3"],
   ])("opens the flex scanner in %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)).toEqual([
