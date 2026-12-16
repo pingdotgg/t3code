@@ -1,11 +1,12 @@
 import broadcastCss from "./broadcast.css?inline";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { useLayoutEffect } from "react";
-import { useClientSettings } from "./useSettings";
+import { useClientSettings, useClientSettingsHydrated } from "./useSettings";
 
 const textBlock = "p, .line, [data-line], li, td, th, h1, h2, h3, h4, h5, h6, blockquote";
 
 function inlineText(root: Node) {
+  const block = isElementOfAnyWindow(root) && root.matches(textBlock);
   const parts: Array<{ node: Node; start: number; end: number }> = [];
   let text = "";
   function collect(node: Node) {
@@ -13,8 +14,8 @@ function inlineText(root: Node) {
       const start = text.length;
       text += node.nodeValue;
       parts.push({ node, start, end: text.length });
-    } else if (node !== root && isElementOfAnyWindow(node) && node.matches(textBlock)) {
-      // A nested block owns its own ranges and must not join the text on either side.
+    } else if (node !== root && isElementOfAnyWindow(node) && (!block || node.matches(textBlock))) {
+      // Outside rich text, join only adjacent text siblings. Nested blocks own their ranges.
       text += "\n";
     } else {
       for (let child = node.firstChild; child; child = child.nextSibling) collect(child);
@@ -55,9 +56,10 @@ export function maskBroadcastText(doc: Document) {
 
   // Rich text and syntax highlighting can split a single credential across inline spans.
   const dirty = new Set<Node>();
-  function queue(node: Node) {
-    if (ranges.has(node)) dirty.add(node);
-    dirty.add(node.parentElement?.closest(textBlock) ?? node);
+  function queue(container: Node | null) {
+    if (!container) return;
+    const block = isElementOfAnyWindow(container) && container.closest(textBlock);
+    dirty.add(block || container);
   }
 
   function flush() {
@@ -65,17 +67,13 @@ export function maskBroadcastText(doc: Document) {
       for (const range of ranges.get(root) ?? []) mask?.delete(range);
       ranges.delete(root);
       if (!root.isConnected) continue;
+      const { text, parts } = inlineText(root);
       if (!mask) {
-        const element = isElementOfAnyWindow(root) ? root : root.parentElement;
-        element?.toggleAttribute(
-          "data-broadcast-mask",
-          (element.textContent ?? "").search(sensitive) >= 0,
-        );
+        if (isElementOfAnyWindow(root) && !root.matches("input, textarea")) {
+          root.toggleAttribute("data-broadcast-mask", text.search(sensitive) >= 0);
+        }
         continue;
       }
-      if (root.nodeType === Node.TEXT_NODE && (root.nodeValue ?? "").search(sensitive) < 0)
-        continue;
-      const { text, parts } = inlineText(root);
       const painted: StaticRange[] = [];
       let index = 0;
       for (const match of text.matchAll(sensitive)) {
@@ -116,8 +114,9 @@ export function maskBroadcastText(doc: Document) {
     const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
     let node: Node | null = root;
     while (node) {
-      if (node.nodeType === Node.TEXT_NODE) queue(node);
+      if (node.nodeType === Node.TEXT_NODE) queue(node.parentNode);
       else if (isElementOfAnyWindow(node)) {
+        if (ranges.has(node)) dirty.add(node);
         scanField(node);
         const shadow = node.shadowRoot;
         if (shadow && node.isConnected && !observers.has(shadow)) observe(shadow);
@@ -135,13 +134,10 @@ export function maskBroadcastText(doc: Document) {
 
   function onChanges(changes: MutationRecord[]) {
     for (const change of changes) {
-      if (change.type === "characterData") queue(change.target);
+      if (change.type === "characterData") queue(change.target.parentNode);
       else if (change.type === "attributes") scanField(change.target);
       else {
-        if (isElementOfAnyWindow(change.target)) {
-          const group = change.target.closest(textBlock);
-          if (group) dirty.add(group);
-        }
+        queue(change.target);
         change.removedNodes.forEach(visit);
         change.addedNodes.forEach(visit);
         scanField(change.target);
@@ -185,8 +181,14 @@ export function maskBroadcastText(doc: Document) {
   };
 }
 
-export function useBroadcastMode(view: Window) {
+export function useBroadcastModeEnabled() {
+  const hydrated = useClientSettingsHydrated();
   const enabled = useClientSettings((settings) => settings.broadcastMode);
+  return !hydrated || enabled;
+}
+
+export function useBroadcastMode(view: Window) {
+  const enabled = useBroadcastModeEnabled();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register highlights in each window before it paints
   useLayoutEffect(() => (enabled ? maskBroadcastText(view.document) : undefined), [enabled, view]);
   return enabled;

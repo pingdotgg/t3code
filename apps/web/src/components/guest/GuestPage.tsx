@@ -1,4 +1,4 @@
-import { useClientSettings } from "~/hooks/useSettings";
+import { useBroadcastModeEnabled } from "~/hooks/useBroadcastMode";
 import {
   GUEST_MESSAGE_MAX_LENGTH,
   GUEST_HISTORY_ROUTE,
@@ -322,7 +322,7 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
           onLoadEarlier: () => void loadEarlier(),
         };
 
-  const broadcasting = useClientSettings((settings) => settings.broadcastMode);
+  const broadcasting = useBroadcastModeEnabled();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sets document.title to the shared thread's title
   useEffect(() => {
     if (stream.view) document.title = broadcasting ? "T3 Code" : stream.view.title;

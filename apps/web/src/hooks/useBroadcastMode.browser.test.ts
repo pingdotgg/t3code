@@ -33,6 +33,15 @@ it("masks pasted and streamed credentials without editing the underlying message
   editor.replaceWith(preview);
   await Promise.resolve();
   expect(masked().join("")).toBe("demo@example.org");
+  const price = document.createElement("span");
+  const amount = document.createTextNode("12.50");
+  price.append(amount, " USD");
+  shadow.replaceChildren(price);
+  await Promise.resolve();
+  expect(masked().join("")).toBe("12.50 USD");
+  amount.data = "8.00";
+  await Promise.resolve();
+  expect(masked().join("")).toBe("8.00 USD");
   shadow.textContent = "192.0.2.1";
   await Promise.resolve();
   expect(masked()).toEqual(["192.0.2.1"]);
