@@ -7,18 +7,7 @@ const { Children, mocks } = vi.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => children,
   mocks: {
     alert: vi.fn(),
-    actOnTriage: vi.fn(async (): Promise<unknown> => ({
-      _tag: "Success" as const,
-      value: {
-        ok: true,
-        action: "add_todo",
-        threadId: null,
-        laneThreadId: null,
-        workItemId: null,
-        clarificationPrompt: null,
-        message: "Added to the Todo list.",
-      },
-    })),
+    confirm: vi.fn(),
     refresh: vi.fn(),
     overview: null as unknown,
     overviewPending: false,
@@ -34,22 +23,15 @@ const { Children, mocks } = vi.hoisted(() => ({
     threadShells: [] as ReadonlyArray<unknown>,
     serverConfigs: new Map() as ReadonlyMap<string, { readonly settings: unknown }>,
     onOpenThread: vi.fn(),
-    mutateWorkItem: vi.fn(async (): Promise<unknown> => ({
-      _tag: "Success" as const,
-      value: {},
-    })),
-    refreshDelivery: vi.fn(async (): Promise<unknown> => ({
-      _tag: "Success" as const,
-      value: { item: { delivery: { syncError: null } } },
-    })),
-    createMcmPlan: vi.fn(async (): Promise<unknown> => ({
-      _tag: "Success" as const,
-      value: { threadId: ThreadId.make("thread:mcm"), reused: false, item: {} },
-    })),
+    appendDraft: vi.fn(),
+    mailbox: {} as Record<string, ReturnType<typeof vi.fn>>,
+    commands: {} as Record<string, ReturnType<typeof vi.fn>>,
+    canRespond: true,
   },
 }));
 
 vi.mock("react-native", () => ({
+  Platform: { OS: "ios" },
   View: ({ children, className }: { children?: ReactNode; className?: string }) => (
     <div className={className}>{children}</div>
   ),
@@ -59,12 +41,28 @@ vi.mock("react-native", () => ({
     children,
     onPress,
     disabled,
+    accessibilityLabel,
+    accessibilityState,
+    className,
   }: {
     children?: ReactNode;
     onPress?: () => void;
     disabled?: boolean;
+    accessibilityLabel?: string;
+    accessibilityState?: {
+      readonly expanded?: boolean;
+      readonly selected?: boolean;
+    };
+    className?: string;
   }) => (
-    <button disabled={disabled} onClick={onPress}>
+    <button
+      aria-label={accessibilityLabel}
+      aria-expanded={accessibilityState?.expanded}
+      aria-selected={accessibilityState?.selected}
+      className={className}
+      disabled={disabled}
+      onClick={onPress}
+    >
       {children}
     </button>
   ),
@@ -90,16 +88,81 @@ vi.mock("react-native", () => ({
     </button>
   ),
 }));
-vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+vi.mock("@legendapp/list/react-native", () => ({
+  LegendList: ({
+    data,
+    renderItem,
+    keyExtractor,
+    ListEmptyComponent,
+    ListHeaderComponent,
+    ListFooterComponent,
+    refreshControl,
+  }: {
+    data?: ReadonlyArray<unknown>;
+    renderItem: (info: { readonly item: unknown; readonly index: number }) => ReactNode;
+    keyExtractor?: (item: unknown) => string;
+    ListEmptyComponent?: ReactNode;
+    ListHeaderComponent?: ReactNode;
+    ListFooterComponent?: ReactNode;
+    refreshControl?: ReactNode;
+  }) => (
+    <div>
+      {refreshControl}
+      {ListHeaderComponent}
+      {(data ?? []).length > 0
+        ? (data ?? []).map((item, index) => (
+            <div key={keyExtractor ? keyExtractor(item) : index}>{renderItem({ item, index })}</div>
+          ))
+        : ListEmptyComponent}
+      {ListFooterComponent}
+    </div>
+  ),
+}));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => true }));
-vi.mock("@react-navigation/native", () => ({
-  useNavigation: () => ({ goBack: vi.fn(), dispatch: vi.fn() }),
-  StackActions: { push: (...args: unknown[]) => ({ type: "PUSH", args }) },
+vi.mock("../../native/NativeScrollViewMarker", () => ({
+  NativeScrollView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
 vi.mock("../../components/ui/AppBar", () => ({ AppBar: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
-  AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
-  AppTextInput: () => <input />,
+  AppText: ({
+    children,
+    className,
+    numberOfLines,
+  }: {
+    children?: ReactNode;
+    className?: string;
+    numberOfLines?: number;
+  }) => (
+    <span className={className} data-lines={numberOfLines}>
+      {children}
+    </span>
+  ),
+  AppTextInput: ({
+    accessibilityLabel,
+    value,
+    placeholder,
+    editable,
+    onChangeText,
+    onSubmitEditing,
+  }: {
+    accessibilityLabel?: string;
+    value?: string;
+    placeholder?: string;
+    editable?: boolean;
+    onChangeText?: (value: string) => void;
+    onSubmitEditing?: () => void;
+  }) => (
+    <input
+      aria-label={accessibilityLabel}
+      placeholder={placeholder}
+      disabled={editable === false}
+      value={value}
+      onChange={(event) => onChangeText?.(event.currentTarget.value)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") onSubmitEditing?.();
+      }}
+    />
+  ),
 }));
 vi.mock("../../components/ui/Button", () => ({
   Button: ({
@@ -107,38 +170,81 @@ vi.mock("../../components/ui/Button", () => ({
     tone,
     onPress,
     disabled,
+    loading,
+    accessibilityLabel,
   }: {
     label: ReactNode;
     tone?: string;
     onPress?: () => void;
     disabled?: boolean;
+    loading?: boolean;
+    accessibilityLabel?: string;
   }) => (
-    <button data-tone={tone ?? "secondary"} disabled={disabled} onClick={onPress}>
+    <button
+      data-tone={tone ?? "secondary"}
+      data-loading={String(loading === true)}
+      aria-label={accessibilityLabel}
+      disabled={disabled || loading === true}
+      onClick={onPress}
+    >
       {label}
     </button>
   ),
 }));
-vi.mock("../../components/ui/Dialog", () => ({ alert: mocks.alert }));
-vi.mock("../../components/ui/ScreenContent", () => ({ ScreenContent: Children }));
-vi.mock("../../components/ui/ScreenScrollView", () => ({
-  ScreenScrollView: ({
-    children,
-    refreshControl,
-  }: {
-    children?: ReactNode;
-    refreshControl?: ReactNode;
-  }) => (
-    <div>
-      {refreshControl}
-      {children}
-    </div>
-  ),
+vi.mock("../../components/ui/Dialog", () => ({
+  alert: mocks.alert,
+  confirm: mocks.confirm,
 }));
-vi.mock("../../lib/cn", () => ({ cn: (...values: unknown[]) => values.filter(Boolean).join(" ") }));
+vi.mock("../../components/ui/Menu", () => ({
+  Menu: ({
+    actions,
+    onPressAction,
+    children,
+  }: {
+    actions: ReadonlyArray<{
+      readonly id?: string;
+      readonly title: string;
+      readonly subactions?: ReadonlyArray<{ readonly id?: string; readonly title: string }>;
+    }>;
+    onPressAction?: (event: { readonly nativeEvent: { readonly event: string } }) => void;
+    children?: ReactNode;
+  }) => {
+    const renderActions = (
+      list: ReadonlyArray<{
+        readonly id?: string;
+        readonly title: string;
+        readonly subactions?: ReadonlyArray<{ readonly id?: string; readonly title: string }>;
+      }>,
+    ) =>
+      list.map((action) =>
+        action.subactions?.length ? (
+          <div key={action.id ?? action.title} data-menu-group={action.id}>
+            <span>{action.title}</span>
+            {renderActions(action.subactions)}
+          </div>
+        ) : (
+          <button
+            key={action.id ?? action.title}
+            data-menu-action={action.id}
+            onClick={() => onPressAction?.({ nativeEvent: { event: action.id ?? action.title } })}
+          >
+            {action.title}
+          </button>
+        ),
+      );
+    return (
+      <div data-menu>
+        {children}
+        <div>{renderActions(actions)}</div>
+      </div>
+    );
+  },
+}));
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "receipt-1" }));
 vi.mock("../../state/entities", () => ({
   useProjects: () => mocks.projects,
-  useQuietThreadShells: () => mocks.threadShells,
+  useQuietThreadShells: (enabled = true) => (enabled ? mocks.threadShells : []),
+  useQuietThreadShell: () => null,
   useServerConfigs: () => mocks.serverConfigs,
 }));
 vi.mock("../../state/query", () => ({
@@ -170,10 +276,6 @@ vi.mock("../../state/query", () => ({
     return { data: null, refresh: mocks.refresh, isPending: false, error: null };
   },
 }));
-vi.mock("../../state/use-composer-drafts", () => ({
-  appendComposerDraftText: vi.fn(),
-  getComposerDraftSnapshot: () => ({ text: "" }),
-}));
 vi.mock("../../state/server", () => {
   const token = (kind: string) => ({ kind, permissionAtom: () => ({ kind }) });
   return {
@@ -186,27 +288,47 @@ vi.mock("../../state/server", () => {
       createWorkItemMcmPlan: token("createWorkItemMcmPlan"),
       botRouterConfirmIssueCreate: token("confirmIssueCreate"),
       botRouterActOnTriage: token("actOnTriage"),
-      botLaneEnsure: token("laneEnsure"),
+      updateSettings: token("updateSettings"),
+      botMemory: () => token("botMemory"),
+      botMemoryUpdate: token("botMemoryUpdate"),
       botRouterOverview: () => token("overview"),
       botWatchdogSnapshot: () => token("watchdog"),
       workItemsLive: () => token("workItems"),
-      botLaneRead: () => token("laneRead"),
     },
   };
 });
-vi.mock("../../state/use-atom-command", () => ({
-  useAtomCommand: (resource: { readonly kind?: string }) => {
-    if (resource.kind === "actOnTriage") return mocks.actOnTriage;
-    if (resource.kind === "mutateWorkItem") return mocks.mutateWorkItem;
-    if (resource.kind === "refreshDelivery") return mocks.refreshDelivery;
-    if (resource.kind === "createWorkItemMcmPlan") return mocks.createMcmPlan;
-    return vi.fn(async () => ({ _tag: "Success" }));
+vi.mock("../../state/session", () => ({
+  useEnvironmentScope: () => mocks.canRespond,
+}));
+vi.mock("../../state/threads", () => ({
+  threadEnvironment: {
+    respondToApproval: { kind: "respondApproval" },
+    respondToUserInput: { kind: "respondUserInput" },
   },
 }));
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: (resource: { readonly kind?: string }) => {
+    const kind = resource.kind ?? "";
+    return mocks.commands[kind] ?? mocks.mailbox[kind] ?? vi.fn(async () => ({ _tag: "Success" }));
+  },
+}));
+vi.mock("../../state/use-composer-drafts", () => ({
+  appendComposerDraftText: mocks.appendDraft,
+  getComposerDraftSnapshot: () => ({ text: "" }),
+}));
 
+import { BotMissionInspector } from "./BotMissionInspector";
 import { BotSupervisionScreen } from "./BotSupervisionScreen";
 
 const ENV = EnvironmentId.make("env:1");
+const PROJECT = ProjectId.make("proj:1");
+const OTHER_PROJECT = ProjectId.make("proj:2");
+const THREAD = ThreadId.make("thread:1");
+const LANE = ThreadId.make("bot:lane:thread:1");
+
+const approvalKey = {
+  requestId: "request-approval" as never,
+};
 
 const triageItem = {
   id: "triage:1",
@@ -220,7 +342,7 @@ const triageItem = {
   createdAt: "2026-01-01T00:00:00Z",
   resolvedAt: null,
   triage: {
-    projectId: ProjectId.make("proj:1"),
+    projectId: PROJECT,
     projectTitle: "Business A",
     tracker: "meituan" as const,
     host: "ones.example",
@@ -236,14 +358,13 @@ const triageItem = {
   },
 };
 
-const MATCHED_THREAD = ThreadId.make("thread:matched");
 const matchedTriageItem = {
   ...triageItem,
   triage: {
     ...triageItem.triage,
     matchedThread: {
-      threadId: MATCHED_THREAD,
-      projectId: ProjectId.make("proj:1"),
+      threadId: THREAD,
+      projectId: PROJECT,
       projectTitle: "Business A",
       title: "Asset inventory work",
       branch: "lg/asset-inventory-mvp",
@@ -257,10 +378,73 @@ const multiProjectTriageItem = {
   triage: {
     ...triageItem.triage,
     candidateProjects: [
-      { projectId: ProjectId.make("proj:1"), projectTitle: "Business A" },
-      { projectId: ProjectId.make("proj:2"), projectTitle: "Business B" },
+      { projectId: PROJECT, projectTitle: "Business A" },
+      { projectId: OTHER_PROJECT, projectTitle: "Business B" },
     ],
   },
+};
+
+const approvalItem = {
+  id: "approval:1",
+  kind: "approval" as const,
+  targetThreadId: THREAD,
+  targetTitle: "Run the test command",
+  laneThreadId: null,
+  summary: "Waiting for human approval on the test command.",
+  detail: "npm test",
+  requestId: null,
+  requestThreadId: THREAD,
+  createdAt: "2026-01-01T00:00:00Z",
+  resolvedAt: null,
+  approval: {
+    ...approvalKey,
+    requestKind: "command" as const,
+    prompt: "npm test --watch=false",
+    responseCapability: "live" as const,
+  },
+};
+
+const userInputItem = {
+  id: "input:1",
+  kind: "user_input" as const,
+  targetThreadId: THREAD,
+  targetTitle: "Choose a database",
+  laneThreadId: null,
+  summary: "Asked a question on the thread",
+  detail: null,
+  requestId: null,
+  requestThreadId: THREAD,
+  createdAt: "2026-01-01T00:00:00Z",
+  resolvedAt: null,
+  userInput: {
+    requestId: "request-input" as never,
+    responseCapability: "live" as const,
+    questions: [
+      {
+        id: "database",
+        header: "Database",
+        question: "Which database should we use?",
+        options: [
+          { label: "Postgres", description: "Relational database" },
+          { label: "SQLite", description: "Embedded database" },
+        ],
+        multiSelect: false,
+      },
+    ],
+  },
+};
+
+const watchdogConfirmationItem = {
+  id: "watchdog:1",
+  kind: "watchdog_confirmation" as const,
+  targetThreadId: THREAD,
+  targetTitle: "Stuck work",
+  laneThreadId: LANE,
+  summary: "Thread stopped responding.",
+  detail: null,
+  requestId: null,
+  createdAt: "2026-01-01T00:00:00Z",
+  resolvedAt: null,
 };
 
 const overview = {
@@ -268,8 +452,52 @@ const overview = {
   routerContextTokens: 1200,
   routerContextWindowTokens: 200000,
   totalBypassedEventCount: 7,
+  totalEscalatedEventCount: 0,
   inboxItems: [triageItem],
   lanes: [],
+  updatedAt: "2026-01-01T00:00:00Z",
+};
+
+const threadShell = (overrides: Record<string, unknown> = {}) => {
+  const id = (overrides.id as ThreadId | undefined) ?? THREAD;
+  return {
+    environmentId: ENV,
+    id,
+    title: "Stuck work",
+    projectId: PROJECT,
+    branch: "lg/stuck",
+    archivedAt: null,
+    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+    handoff: null,
+    settledOverride: null,
+    settledAt: null,
+    deletedAt: null,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    source: { status: "running", pendingBackgroundTasks: [] },
+    pullRequests: [],
+    updatedAt: "2026-01-01T00:00:00Z",
+    runtime: {
+      status: "running",
+      activeRunId: "run:1",
+      providerInstanceId: "provider:1",
+      providerName: null,
+      lastError: null,
+      updatedAt: "2026-01-01T00:00:00Z",
+    },
+    latestRun: null,
+    ...overrides,
+  };
+};
+
+const fleetSettings = {
+  botEnabled: true,
+  botThreadId: "thread:bot",
+  botGlobalSupervision: true,
+  botExcludedThreadIds: [],
+  botWatchedThreadIds: [],
+  meituanIntegrationEnabled: true,
+  meituanRequirementsEnabled: true,
 };
 
 let root: Root;
@@ -279,7 +507,7 @@ beforeEach(() => {
   container = document.createElement("div");
   root = createRoot(container);
   mocks.alert.mockClear();
-  mocks.actOnTriage.mockClear();
+  mocks.confirm.mockReset();
   mocks.refresh.mockClear();
   mocks.overview = overview;
   mocks.overviewPending = false;
@@ -293,27 +521,18 @@ beforeEach(() => {
   mocks.workItemsError = null;
   mocks.workItemsData = undefined;
   mocks.threadShells = [];
-  mocks.serverConfigs = new Map([
-    [
-      ENV,
-      {
-        settings: {
-          meituanIntegrationEnabled: true,
-          meituanRequirementsEnabled: true,
-        },
-      },
-    ],
-  ]);
+  mocks.serverConfigs = new Map([[ENV, { settings: fleetSettings }]]);
   mocks.onOpenThread.mockClear();
-  mocks.mutateWorkItem.mockClear();
-  mocks.refreshDelivery.mockClear();
-  mocks.createMcmPlan.mockClear();
+  mocks.appendDraft.mockClear();
+  mocks.canRespond = true;
+  mocks.commands = {};
+  mocks.mailbox = {};
 });
 afterEach(() => {
   act(() => root.unmount());
 });
 
-const renderScreen = () =>
+const renderPanel = () =>
   act(() =>
     root.render(
       <BotSupervisionScreen
@@ -326,674 +545,561 @@ const renderScreen = () =>
     ),
   );
 
-const buttonByLabel = (label: string) =>
-  [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-    (button) => button.textContent?.trim() === label,
+const renderInspector = () =>
+  act(() =>
+    root.render(
+      <BotMissionInspector
+        environmentId={ENV}
+        botName="Bot"
+        activeTab="queue"
+        onTabChange={() => {}}
+        onOpenThread={mocks.onOpenThread}
+        embedded
+      />,
+    ),
   );
 
-describe("BotSupervisionScreen", () => {
-  it("keeps engineering telemetry out of the Router tab and settles a decision in place", async () => {
-    renderScreen();
+const buttonByLabel = (label: string) =>
+  [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) => button.textContent?.trim() === label || button.getAttribute("aria-label") === label,
+  );
+const buttonByAriaLabel = (label: string) =>
+  container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+const buttonContaining = (text: string) =>
+  [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
+    button.textContent?.includes(text),
+  );
+const menuButton = (id: string) =>
+  container.querySelector<HTMLButtonElement>(`button[data-menu-action="${id}"]`);
 
-    expect(container.textContent).not.toContain("Bypassed");
-    // Exactly one primary button on the triage card; the rest are secondary or text.
+describe("BotMissionInspector queue tab", () => {
+  it("shows the two tabs, slim single-line cards, and one primary action", () => {
+    renderInspector();
+
+    expect(buttonByLabel("Needs your call")).toBeDefined();
+    expect(buttonByLabel("Active & deliveries")).toBeDefined();
+    expect(buttonByLabel("Needs your call")?.className).toContain("min-h-11");
+    expect(container.textContent).toContain("New issue");
+    const title = [...container.querySelectorAll("span")].find(
+      (node) => node.textContent === "Fix the narrow card",
+    );
+    expect(title?.dataset.lines).toBe("1");
+    expect(container.textContent).toContain("#2048001");
+    expect(container.textContent).toContain("The card overflows on narrow screens.");
     expect(container.querySelectorAll('[data-tone="primary"]')).toHaveLength(1);
-    expect(buttonByLabel("Start lane")).not.toBeNull();
-    expect(buttonByLabel("Clarify")).not.toBeNull();
-    expect(buttonByLabel("Add to Todo")).not.toBeNull();
-    expect(buttonByLabel("Ignore")).not.toBeNull();
-
-    await act(async () => buttonByLabel("Add to Todo")!.click());
-
-    // The server's English message must never leak into the dialog.
-    expect(mocks.alert).toHaveBeenCalledWith(
-      "Added to the Todo list",
-      "Saved to the Delivery ledger Todo list.",
-    );
-    // While the card is still pending the receipt stays hidden; once the item leaves the inbox
-    // the settled row replaces it in place.
-    expect(container.textContent).not.toContain("Added to the Todo list ·");
-    mocks.overview = { ...overview, inboxItems: [] };
-    renderScreen();
-    expect(container.textContent).toContain(
-      "Added to the Todo list · ONES #2048001 · Fix the narrow card",
-    );
+    expect(buttonByLabel("Start thread")).toBeDefined();
+    expect(buttonByLabel("Save to To do")).toBeDefined();
   });
 
-  it("omits the Missing row when a triage has nothing missing", () => {
-    mocks.overview = {
-      ...overview,
-      inboxItems: [{ ...triageItem, triage: { ...triageItem.triage, missingInfo: "  " } }],
+  it("allows and declines a live approval inline, including session approval from More", async () => {
+    const respondApproval = vi.fn(async () => ({ _tag: "Success", value: {} }));
+    mocks.commands.respondApproval = respondApproval;
+    mocks.overview = { ...overview, inboxItems: [approvalItem] };
+    renderInspector();
+
+    expect(container.textContent).toContain("npm test --watch=false");
+    expect(buttonByLabel("Allow")).toBeDefined();
+    expect(buttonByLabel("Decline")).toBeDefined();
+    expect(buttonByLabel("Allow for session")).toBeDefined();
+
+    await act(async () => buttonByLabel("Allow")!.click());
+    expect(respondApproval).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: {
+        threadId: THREAD,
+        requestId: "request-approval",
+        decision: "accept",
+      },
+    });
+
+    await act(async () => buttonByLabel("Decline")!.click());
+    expect(respondApproval).toHaveBeenLastCalledWith({
+      environmentId: ENV,
+      input: {
+        threadId: THREAD,
+        requestId: "request-approval",
+        decision: "decline",
+      },
+    });
+
+    await act(async () => buttonByLabel("Allow for session")!.click());
+    expect(respondApproval).toHaveBeenLastCalledWith({
+      environmentId: ENV,
+      input: {
+        threadId: THREAD,
+        requestId: "request-approval",
+        decision: "acceptForSession",
+      },
+    });
+  });
+
+  it("answers a single-choice resumable question with inline options", async () => {
+    const respondUserInput = vi.fn(async () => ({ _tag: "Success", value: {} }));
+    mocks.commands.respondUserInput = respondUserInput;
+    mocks.overview = { ...overview, inboxItems: [userInputItem] };
+    renderInspector();
+
+    expect(container.textContent).toContain("Which database should we use?");
+    await act(async () => buttonByLabel("SQLite")!.click());
+    expect(respondUserInput).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: {
+        threadId: THREAD,
+        requestId: "request-input",
+        answers: { database: "SQLite" },
+      },
+    });
+    expect(buttonByLabel("Open thread")).toBeDefined();
+  });
+
+  it("asks for confirmation before forcing recover_now for a watchdog confirmation", async () => {
+    const runAction = vi.fn(async () => ({ _tag: "Success", value: { ok: true } }));
+    mocks.commands.watchdogAction = runAction;
+    mocks.overview = { ...overview, inboxItems: [watchdogConfirmationItem] };
+    renderInspector();
+
+    expect(buttonByLabel("Recover now")).toBeDefined();
+    await act(async () => buttonByLabel("Recover now")!.click());
+    expect(runAction).not.toHaveBeenCalled();
+    expect(mocks.confirm).toHaveBeenCalledTimes(1);
+    const request = mocks.confirm.mock.calls[0]![0] as {
+      readonly onConfirm: () => void;
+      readonly confirmText: string;
     };
-    renderScreen();
-
-    expect(container.textContent).toContain("Problem");
-    expect(container.textContent).not.toContain("Missing");
+    expect(request.confirmText).toBe("Recover now");
+    await act(async () => request.onConfirm());
+    expect(runAction).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: { threadId: THREAD, action: "recover_now", force: true },
+    });
   });
 
-  it("continues a matched active thread and settles with a receipt", async () => {
-    mocks.overview = { ...overview, inboxItems: [matchedTriageItem] };
-    mocks.actOnTriage.mockResolvedValueOnce({
+  it("mutes a watchdog target for one hour without forcing recovery", async () => {
+    const runAction = vi.fn(async () => ({ _tag: "Success", value: { ok: true } }));
+    mocks.commands.watchdogAction = runAction;
+    mocks.overview = { ...overview, inboxItems: [watchdogConfirmationItem] };
+    renderInspector();
+
+    await act(async () => buttonByLabel("Mute 1h")!.click());
+    expect(runAction).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: { threadId: THREAD, action: "mute", durationMinutes: 60 },
+    });
+  });
+
+  it("expands triage details and picks a candidate project from More", async () => {
+    const actOnTriage = vi.fn(async () => ({
       _tag: "Success",
       value: {
         ok: true,
-        action: "continue_thread",
-        threadId: MATCHED_THREAD,
+        action: "start_lane",
+        threadId: null,
         laneThreadId: null,
         workItemId: null,
         clarificationPrompt: null,
         message: null,
       },
-    });
-    renderScreen();
+    }));
+    mocks.commands.actOnTriage = actOnTriage;
+    mocks.overview = { ...overview, inboxItems: [multiProjectTriageItem] };
+    renderInspector();
 
+    expect(container.textContent).not.toContain("BotInboxCard.tsx");
+    await act(async () => menuButton("details")!.click());
+    expect(container.textContent).toContain("BotInboxCard.tsx");
+    expect(container.textContent).toContain("Missing");
+
+    await act(async () => menuButton("project:proj:2")!.click());
+    await act(async () => buttonByLabel("Start thread")!.click());
+    expect(actOnTriage).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: { itemId: "triage:1", action: "start_lane", projectId: OTHER_PROJECT },
+    });
+
+    await act(async () => menuButton("clarify")!.click());
+    expect(actOnTriage).toHaveBeenLastCalledWith({
+      environmentId: ENV,
+      input: { itemId: "triage:1", action: "clarify" },
+    });
+    await act(async () => menuButton("ignore")!.click());
+    expect(actOnTriage).toHaveBeenLastCalledWith({
+      environmentId: ENV,
+      input: { itemId: "triage:1", action: "ignore" },
+    });
+  });
+
+  it("continues a matched thread and shows its details only when expanded", async () => {
+    const actOnTriage = vi.fn(async () => ({
+      _tag: "Success",
+      value: {
+        ok: true,
+        action: "continue_thread",
+        threadId: THREAD,
+        laneThreadId: null,
+        workItemId: null,
+        clarificationPrompt: null,
+        message: null,
+      },
+    }));
+    mocks.commands.actOnTriage = actOnTriage;
+    mocks.overview = { ...overview, inboxItems: [matchedTriageItem] };
+    renderInspector();
+
+    await act(async () => menuButton("details")!.click());
     expect(container.textContent).toContain("Active thread");
     expect(container.textContent).toContain("Asset inventory work");
-    expect(container.textContent).toContain("lg/asset-inventory-mvp");
-    expect(container.textContent).toContain("Touches the same inventory schema.");
-    expect(container.querySelectorAll('[data-tone="primary"]')).toHaveLength(1);
-    expect(buttonByLabel("Continue thread")).not.toBeNull();
-
     await act(async () => buttonByLabel("Continue thread")!.click());
-
-    expect(mocks.actOnTriage).toHaveBeenCalledWith({
+    expect(actOnTriage).toHaveBeenCalledWith({
       environmentId: ENV,
-      input: { itemId: "triage:1", action: "continue_thread", threadId: MATCHED_THREAD },
+      input: { itemId: "triage:1", action: "continue_thread", threadId: THREAD },
     });
-
-    mocks.overview = { ...overview, inboxItems: [] };
-    renderScreen();
-    expect(container.textContent).toContain(
-      "Continued in thread · ONES #2048001 · Fix the narrow card",
-    );
+    expect(mocks.onOpenThread).toHaveBeenCalledWith(THREAD);
   });
 
-  it("offers Start new lane for a matched thread without sending threadId", async () => {
-    mocks.overview = { ...overview, inboxItems: [matchedTriageItem] };
-    renderScreen();
+  it("shows loading and error states with a working Retry, never a fake empty inbox", () => {
+    mocks.overview = null;
+    mocks.overviewPending = true;
+    renderInspector();
+    expect(container.textContent).toContain("Loading…");
+    expect(container.textContent).not.toContain("Nothing needs your call yet");
 
-    await act(async () => buttonByLabel("Start new lane")!.click());
-
-    expect(mocks.actOnTriage).toHaveBeenCalledWith({
-      environmentId: ENV,
-      input: { itemId: "triage:1", action: "start_lane" },
-    });
+    mocks.overviewPending = false;
+    mocks.overviewError = "Overview failed";
+    mocks.refresh.mockClear();
+    renderInspector();
+    expect(container.textContent).toContain("Overview failed");
+    expect(container.textContent).not.toContain("Nothing needs your call yet");
+    act(() => buttonByLabel("Retry")!.click());
+    expect(mocks.refresh).toHaveBeenCalled();
   });
 
-  it("passes the selected candidate project to start_lane and add_todo", async () => {
-    mocks.overview = { ...overview, inboxItems: [multiProjectTriageItem] };
-    renderScreen();
-
-    act(() => buttonByLabel("Business B")!.click());
-    expect(container.textContent).toContain("Business B");
-
-    await act(async () => buttonByLabel("Start lane")!.click());
-    expect(mocks.actOnTriage).toHaveBeenCalledWith({
-      environmentId: ENV,
-      input: { itemId: "triage:1", action: "start_lane", projectId: "proj:2" },
-    });
-
-    await vi.waitFor(() => expect(buttonByLabel("Add to Todo")!.disabled).toBe(false));
-    await act(async () => buttonByLabel("Add to Todo")!.click());
-    expect(mocks.actOnTriage).toHaveBeenLastCalledWith({
-      environmentId: ENV,
-      input: { itemId: "triage:1", action: "add_todo", projectId: "proj:2" },
-    });
-  });
-
-  it("shows Done for closed deliveries and Archived for archived items in the closed section", () => {
-    const now = "2099-01-01T00:00:00.000Z";
-    const baseItem = {
-      projectId: ProjectId.make("proj:1"),
-      description: "",
-      specRevision: 1,
-      version: 1,
-      priority: "P2",
-      createdAt: now,
-      updatedAt: now,
-      executionCount: 0,
-      activeExecutionCount: 0,
+  it("distinguishes the first-time empty state from all caught up", () => {
+    mocks.overview = {
+      ...overview,
+      inboxItems: [],
+      totalBypassedEventCount: 0,
+      totalEscalatedEventCount: 0,
     };
-    mocks.overview = { ...overview, inboxItems: [] };
-    mocks.workItems = [
-      {
-        ...baseItem,
-        id: "legacy-closed",
-        title: "Legacy closed delivery",
-        status: "todo",
-        archived: false,
-        issue: {
-          provider: "meituan",
-          repository: "123",
-          id: "7",
-          url: "https://example.com/7",
-        },
-        deliverySummary: {
-          revision: 1,
-          progress: "delivery_complete",
-          mergedPullRequests: 1,
-          requiredPullRequests: 1,
-          releasedServices: 1,
-          changedServices: 1,
-          synced: true,
-          error: null,
-        },
-      },
-      {
-        ...baseItem,
-        id: "archived-active",
-        title: "Archived active delivery",
-        status: "in_progress",
-        archived: true,
-        issue: {
-          provider: "github",
-          repository: "acme/app",
-          id: "9",
-          url: "https://example.com/9",
-        },
-        deliverySummary: {
-          revision: 1,
-          progress: "awaiting_merge",
-          mergedPullRequests: 0,
-          requiredPullRequests: 1,
-          releasedServices: 0,
-          changedServices: 0,
-          synced: false,
-          error: null,
-        },
-      },
-    ];
-    renderScreen();
+    renderInspector();
+    expect(container.textContent).toContain("Nothing needs your call yet");
 
-    act(() => buttonByLabel("Ledger")!.click());
-    const closedToggle = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (button) => button.textContent?.includes("Closed & archived"),
-    );
-    expect(closedToggle).toBeDefined();
-    act(() => closedToggle!.click());
-
-    expect(container.textContent).toContain("Legacy closed delivery");
-    expect(container.textContent).toContain("Archived active delivery");
-    expect(container.textContent).toContain("Done");
-    expect(container.textContent).toContain("Archived");
-    expect(container.textContent).not.toContain("To do");
-    expect(container.textContent).not.toContain("In progress");
+    mocks.overview = { ...overview, inboxItems: [], totalBypassedEventCount: 4 };
+    renderInspector();
+    expect(container.textContent).toContain("All caught up");
   });
 
-  it("offers only business projects in the Todo picker", () => {
-    mocks.overview = { ...overview, inboxItems: [] };
+  it("groups updates into a recent digest and clears them in one batch", async () => {
+    const dismissMany = vi.fn(async () => ({
+      _tag: "Success",
+      value: { ok: true, dismissedCount: 3, dismissedIds: ["ms:1", "m:2", "m:1"] },
+    }));
+    mocks.commands.dismissMany = dismissMany;
+    mocks.overview = {
+      ...overview,
+      inboxItems: [
+        {
+          id: "ms:1",
+          kind: "milestone_ready",
+          targetThreadId: THREAD,
+          targetTitle: "Sync upstream",
+          laneThreadId: null,
+          summary: "Run completed",
+          detail: null,
+          requestId: null,
+          createdAt: "2026-01-01T01:00:00Z",
+          resolvedAt: null,
+        },
+        {
+          id: "m:1",
+          kind: "mention",
+          targetThreadId: THREAD,
+          targetTitle: "Sync upstream",
+          laneThreadId: null,
+          summary: "Mentioned",
+          detail: null,
+          requestId: null,
+          createdAt: "2026-01-01T02:00:00Z",
+          resolvedAt: null,
+        },
+        {
+          id: "m:2",
+          kind: "mention",
+          targetThreadId: THREAD,
+          targetTitle: "Sync upstream",
+          laneThreadId: null,
+          summary: "Mentioned",
+          detail: null,
+          requestId: null,
+          createdAt: "2026-01-01T03:00:00Z",
+          resolvedAt: null,
+        },
+      ],
+    };
+    renderInspector();
+
+    expect(container.textContent).toContain("Recent updates");
+    expect(container.textContent).toContain("×3");
+    await act(async () => buttonByLabel("Clear all")!.click());
+    expect(dismissMany).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: { itemIds: ["ms:1", "m:2", "m:1"] },
+    });
+  });
+});
+
+describe("BotMissionInspector fleet tab", () => {
+  const openFleet = () => {
+    renderPanel();
+    act(() => buttonByLabel("Active & deliveries")!.click());
+  };
+
+  it("renders summary, health monitor, and probe strip", async () => {
+    mocks.watchdog = {
+      enabled: true,
+      botTarget: null,
+      targets: [],
+      logs: [],
+      updatedAt: "2026-01-01T00:00:00Z",
+      tier1IntervalSeconds: 45,
+    };
+    mocks.threadShells = [threadShell()];
+    openFleet();
+
+    expect(container.textContent).toContain("1 running · 0 waiting");
+    expect(container.textContent).toContain("Healthy");
+    const health =
+      buttonByAriaLabel("Healthy · 1788220800s") ??
+      [...container.querySelectorAll("button")].find(
+        (button) =>
+          button.className.includes("min-h-11") && button.textContent?.includes("Healthy"),
+      );
+    expect(health).toBeDefined();
+    act(() => health!.click());
+    expect(container.textContent).toContain("Bot self-check");
+    expect(buttonByLabel("Probe now")).toBeDefined();
+    mocks.refresh.mockClear();
+    act(() => buttonByLabel("Probe now")!.click());
+    expect(mocks.refresh).toHaveBeenCalled();
+  });
+
+  it("expands a fleet row to its diagnosis and watchdog actions", async () => {
+    const runAction = vi.fn(async () => ({ _tag: "Success", value: { ok: true } }));
+    mocks.commands.watchdogAction = runAction;
+    mocks.watchdog = {
+      enabled: true,
+      botTarget: null,
+      targets: [
+        {
+          threadId: THREAD,
+          title: "Stuck work",
+          targetKind: "supervised_thread",
+          healthStatus: "circuit_open",
+          circuitState: "open",
+          faultKind: "silent_stall",
+          recoveryCount: 3,
+          maxRecoveryAttempts: 3,
+          lastErrorFingerprint: null,
+          lastErrorSummary: "Loop detected",
+          nextRetryAt: null,
+          mutedUntil: null,
+          lastCheckedAt: "2026-01-01T00:00:00Z",
+          lastRecoveredAt: null,
+          lanePath: null,
+          confirmationReason: null,
+          tier2Status: "disabled",
+          tier2CheckedAt: null,
+          tier2Summary: null,
+        },
+      ],
+      logs: [],
+      updatedAt: "2026-01-01T00:00:00Z",
+      tier1IntervalSeconds: 45,
+    };
+    mocks.threadShells = [threadShell()];
+    openFleet();
+
+    expect(container.textContent).toContain("Stuck work");
+    expect(container.textContent).toContain("Auto-retry paused");
+    expect(container.textContent).toContain("1 attention");
+    expect(container.textContent).not.toContain("Fault diagnosis");
+    act(() => buttonByLabel("Diagnosis")!.click());
+    expect(container.textContent).toContain("Fault diagnosis");
+    expect(container.textContent).toContain("Loop detected");
+    await act(async () => buttonByLabel("Resume & retry")!.click());
+    expect(runAction).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: { threadId: THREAD, action: "reset_circuit" },
+    });
+    await act(async () => buttonByLabel("Mute 1h")!.click());
+    expect(runAction).toHaveBeenLastCalledWith({
+      environmentId: ENV,
+      input: { threadId: THREAD, action: "mute", durationMinutes: 60 },
+    });
+  });
+
+  it("opens a thread from the fleet row and pauses supervision from the drawer", async () => {
+    const updateSettings = vi.fn(async () => ({ _tag: "Success", value: {} }));
+    mocks.commands.updateSettings = updateSettings;
+    mocks.threadShells = [threadShell()];
+    mocks.overview = {
+      ...overview,
+      lanes: [
+        {
+          targetThreadId: THREAD,
+          laneThreadId: LANE,
+          targetTitle: "Stuck work",
+          laneStatus: null,
+          laneExists: true,
+          bypassedEventCount: 0,
+          escalatedEventCount: 0,
+          lastEventAt: null,
+          lastEventSummary: null,
+          lanePath: null,
+          targetStatus: "running",
+        },
+      ],
+    };
+    openFleet();
+
+    act(() => buttonByAriaLabel("Stuck work")!.click());
+    expect(mocks.onOpenThread).toHaveBeenCalledWith(THREAD);
+
+    act(() => buttonByLabel("Supervision")!.click());
+    expect(container.textContent).toContain("No supervision events yet.");
+    await act(async () => buttonByLabel("Pause supervision")!.click());
+    expect(updateSettings).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: {
+        patch: { botExcludedThreadIds: [THREAD], botWatchedThreadIds: [] },
+      },
+    });
+  });
+
+  it("collapses paused supervision and resumes with one click", async () => {
+    const updateSettings = vi.fn(async () => ({ _tag: "Success", value: {} }));
+    mocks.commands.updateSettings = updateSettings;
+    mocks.serverConfigs = new Map([
+      [
+        ENV,
+        {
+          settings: {
+            ...fleetSettings,
+            botGlobalSupervision: false,
+            botWatchedThreadIds: [],
+            botExcludedThreadIds: [THREAD],
+          },
+        },
+      ],
+    ]);
+    mocks.threadShells = [threadShell()];
+    openFleet();
+
+    expect(container.textContent).toContain("Paused supervision");
+    expect(container.textContent).not.toContain("Resume");
+    act(() => buttonContaining("Paused supervision")!.click());
+    await act(async () => buttonByLabel("Resume")!.click());
+    expect(updateSettings).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: {
+        patch: { botExcludedThreadIds: [], botWatchedThreadIds: [THREAD] },
+      },
+    });
+  });
+
+  it("lists todos with Start thread and Archive and creates a todo from the dock", async () => {
+    const mutateWorkItem = vi.fn(async () => ({ _tag: "Success", value: {} }));
+    mocks.commands.mutateWorkItem = mutateWorkItem;
     mocks.projects = [
       {
         environmentId: ENV,
-        id: ProjectId.make("proj:1"),
+        id: PROJECT,
         title: "Business A",
-        workspaceRoot: "/work/business-a",
-        isScratch: false,
+        workspaceRoot: "/work/a",
         archivedAt: null,
-      },
-      {
-        environmentId: ENV,
-        id: ProjectId.make("proj:2"),
-        title: "Business B",
-        workspaceRoot: "/work/business-b",
         isScratch: false,
-        archivedAt: null,
-      },
-      {
-        environmentId: ENV,
-        id: ProjectId.make("proj:bot"),
-        title: "Bot workspace",
-        workspaceRoot: "/work/bot",
-        isScratch: false,
-        archivedAt: null,
       },
     ];
-    renderScreen();
+    mocks.workItems = [
+      {
+        id: WorkItemId.make("wi:todo"),
+        projectId: PROJECT,
+        title: "Draft the release notes",
+        description: "",
+        specRevision: 1,
+        version: 1,
+        status: "todo",
+        priority: "P2",
+        archived: false,
+        createdAt: "2099-01-01T00:00:00Z",
+        updatedAt: "2099-01-01T00:00:00Z",
+        executionCount: 0,
+        activeExecutionCount: 0,
+      },
+    ];
+    openFleet();
 
-    act(() => buttonByLabel("Ledger")!.click());
-
+    expect(container.textContent).toContain("Draft the release notes");
     expect(container.textContent).toContain("Business A");
-    expect(container.textContent).toContain("Business B");
-    expect(container.textContent).not.toContain("Bot workspace");
-  });
-});
+    await act(async () => buttonByLabel("Start thread")!.click());
+    expect(mocks.appendDraft).toHaveBeenCalledWith(
+      expect.any(String),
+      [
+        "Pick up this work item and drive it to delivery.",
+        "Work item: Draft the release notes",
+        "Work item id: wi:todo",
+        "Project: Business A",
+      ].join("\n"),
+    );
 
-it("paints lane summary rows by derived lane state instead of a default green dot", () => {
-  const lane = (input: {
-    readonly id: string;
-    readonly title: string;
-    readonly laneStatus?: string | null;
-    readonly targetStatus?: string;
-    readonly targetHasPendingApprovals?: boolean;
-  }) => ({
-    targetThreadId: ThreadId.make(`thread:${input.id}`),
-    laneThreadId: ThreadId.make(`bot:lane:thread:${input.id}`),
-    targetTitle: input.title,
-    laneStatus: input.laneStatus ?? null,
-    laneExists: true,
-    bypassedEventCount: 0,
-    escalatedEventCount: 0,
-    lastEventAt: null,
-    lastEventSummary: null,
-    lanePath: null,
-    ...(input.targetStatus === undefined ? {} : { targetStatus: input.targetStatus }),
-    ...(input.targetHasPendingApprovals === undefined
-      ? {}
-      : { targetHasPendingApprovals: input.targetHasPendingApprovals }),
-  });
-  mocks.overview = {
-    ...overview,
-    inboxItems: [],
-    lanes: [
-      lane({ id: "idle", title: "Idle lane" }),
-      lane({ id: "running", title: "Running lane", targetStatus: "running" }),
-      lane({
-        id: "attention",
-        title: "Attention lane",
-        targetHasPendingApprovals: true,
+    await act(async () => buttonByLabel("Archive")!.click());
+    expect(mutateWorkItem).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: expect.objectContaining({
+        type: "archive",
+        id: WorkItemId.make("wi:todo"),
+        expectedVersion: 1,
+        archived: true,
       }),
-      lane({ id: "failed", title: "Failed lane", targetStatus: "failed" }),
-    ],
-  };
-  renderScreen();
-
-  act(() => buttonByLabel("Lanes")!.click());
-
-  const dots = [...container.querySelectorAll<HTMLElement>("div")].filter(
-    (element) => element.className.includes("size-2") && element.className.includes("rounded-full"),
-  );
-  expect(dots).toHaveLength(4);
-  expect(dots[0]?.className).toContain("bg-foreground-muted/50");
-  expect(dots[1]?.className).toContain("bg-adaptive-emerald-600-400");
-  expect(dots[2]?.className).toContain("bg-warning-foreground");
-  expect(dots[3]?.className).toContain("bg-danger-foreground");
-});
-
-it("labels a failed lane on a completed target as a muted lane error instead of a failed task", () => {
-  mocks.overview = {
-    ...overview,
-    inboxItems: [],
-    lanes: [
-      {
-        targetThreadId: ThreadId.make("thread:completed"),
-        laneThreadId: ThreadId.make("bot:lane:thread:completed"),
-        targetTitle: "Completed lane",
-        laneStatus: "failed",
-        laneExists: true,
-        bypassedEventCount: 0,
-        escalatedEventCount: 0,
-        lastEventAt: null,
-        lastEventSummary: null,
-        lanePath: null,
-        targetStatus: "completed",
-      },
-    ],
-  };
-  renderScreen();
-
-  act(() => buttonByLabel("Lanes")!.click());
-
-  expect(container.textContent).not.toContain("1 task failed");
-  expect(container.textContent).toContain("Lane error");
-  const dots = [...container.querySelectorAll<HTMLElement>("div")].filter(
-    (element) => element.className.includes("size-2") && element.className.includes("rounded-full"),
-  );
-  expect(dots).toHaveLength(1);
-  expect(dots[0]?.className).toContain("bg-foreground-muted/50");
-  expect(dots[0]?.className).not.toContain("bg-danger-foreground");
-});
-
-it("converges a stale failed lane overview against live completed shells", () => {
-  mocks.threadShells = [
-    {
-      environmentId: ENV,
-      id: ThreadId.make("thread:stale"),
-      title: "Stale lane",
-      archivedAt: null,
-      deletedAt: null,
-      settledOverride: null,
-      settledAt: null,
-      hasPendingApprovals: false,
-      hasPendingUserInput: false,
-      source: { status: "completed", pendingBackgroundTasks: [] },
-    },
-    {
-      environmentId: ENV,
-      id: ThreadId.make("bot:lane:thread:stale"),
-      title: "Lane: Stale lane",
-      archivedAt: null,
-      deletedAt: null,
-      settledOverride: null,
-      settledAt: null,
-      hasPendingApprovals: false,
-      hasPendingUserInput: false,
-      source: { status: "completed", pendingBackgroundTasks: [] },
-    },
-  ];
-  mocks.overview = {
-    ...overview,
-    inboxItems: [],
-    lanes: [
-      {
-        targetThreadId: ThreadId.make("thread:stale"),
-        laneThreadId: ThreadId.make("bot:lane:thread:stale"),
-        targetTitle: "Stale lane",
-        laneStatus: "failed",
-        laneExists: true,
-        bypassedEventCount: 0,
-        escalatedEventCount: 0,
-        lastEventAt: null,
-        lastEventSummary: null,
-        lanePath: null,
-        targetStatus: "failed",
-      },
-    ],
-  };
-  renderScreen();
-
-  act(() => buttonByLabel("Lanes")!.click());
-
-  expect(container.textContent).not.toContain("Lane error");
-  const dots = [...container.querySelectorAll<HTMLElement>("div")].filter(
-    (element) => element.className.includes("size-2") && element.className.includes("rounded-full"),
-  );
-  expect(dots).toHaveLength(1);
-  expect(dots[0]?.className).toContain("bg-foreground-muted/50");
-  expect(dots[0]?.className).not.toContain("bg-danger-foreground");
-});
-
-const WORK_ITEM_ID = WorkItemId.make("wi:1");
-const MCM_THREAD = ThreadId.make("thread:mcm");
-
-const deliveryInboxItem = (input?: { readonly activeMcmThreadId?: ThreadId }) => ({
-  id: "delivery:1",
-  kind: "delivery_attention" as const,
-  targetThreadId: null,
-  targetTitle: "Ship the delivery card",
-  laneThreadId: null,
-  summary: "",
-  detail: null,
-  requestId: null,
-  createdAt: "2026-01-01T00:00:00Z",
-  resolvedAt: null,
-  delivery: {
-    workItemId: WORK_ITEM_ID,
-    projectId: ProjectId.make("proj:1"),
-    workItemVersion: 1,
-    scopeRevision: 1,
-    provider: "meituan" as const,
-    issueId: "42",
-    issueUrl: "https://ones.example/42",
-    repository: "repo",
-    reason: "awaiting_plan" as const,
-    progress: "awaiting_plan" as const,
-    requiredPullRequests: 1,
-    mergedPullRequests: 1,
-    changedServices: 1,
-    releasedServices: 0,
-    canConfirmScope: false,
-    canRefreshDelivery: true,
-    canCreateMcm: true,
-    canSkipRelease: true,
-    ...(input?.activeMcmThreadId === undefined
-      ? {}
-      : { activeMcmThreadId: input.activeMcmThreadId }),
-  },
-});
-
-function deliverySummaryItem(input?: {
-  readonly id: string;
-  readonly activeMcmThreadId?: ThreadId;
-  readonly status?: string;
-}) {
-  const now = "2099-01-01T00:00:00.000Z";
-  return {
-    id: WorkItemId.make(input?.id ?? "wi-ledger"),
-    projectId: ProjectId.make("proj:1"),
-    title: "ONES ledger delivery",
-    description: "",
-    constraints: [],
-    acceptanceCriteria: [],
-    specRevision: 1,
-    version: 1,
-    status: input?.status ?? "in_progress",
-    priority: "P2",
-    archived: false,
-    sources: [],
-    executions: [],
-    submission: null,
-    acceptedAt: null,
-    createdAt: now,
-    updatedAt: now,
-    issue: {
-      provider: "meituan",
-      repository: "123",
-      id: "42",
-      url: "https://ones.example/42",
-    },
-    deliverySummary: {
-      revision: 1,
-      progress: "awaiting_plan",
-      mergedPullRequests: 1,
-      requiredPullRequests: 1,
-      releasedServices: 0,
-      changedServices: 1,
-      synced: false,
-      error: null,
-      ...(input?.activeMcmThreadId === undefined
-        ? {}
-        : { activeMcmThreadId: input.activeMcmThreadId }),
-    },
-  };
-}
-
-describe("BotSupervisionScreen delivery release actions", () => {
-  it("creates an MCM plan from the inbox card and opens its thread", async () => {
-    mocks.overview = { ...overview, inboxItems: [deliveryInboxItem()] };
-    renderScreen();
-
-    await act(async () => buttonByLabel("Create MCM")!.click());
-
-    expect(mocks.createMcmPlan).toHaveBeenCalledWith({
-      environmentId: ENV,
-      input: { id: WORK_ITEM_ID },
     });
-    expect(mocks.onOpenThread).toHaveBeenCalledWith(MCM_THREAD);
+
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="New todo"]')!;
+    await act(async () => {
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setValue?.call(input, "Follow up on tests");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => buttonByLabel("Add")!.click());
+    expect(mutateWorkItem).toHaveBeenLastCalledWith({
+      environmentId: ENV,
+      input: expect.objectContaining({
+        type: "create",
+        projectId: PROJECT,
+        title: "Follow up on tests",
+      }),
+    });
+  });
+});
+
+describe("BotSupervisionScreen wrapper", () => {
+  it("renders the shared mission panel and opens threads through the route callback", () => {
+    renderPanel();
+    expect(buttonByLabel("Needs your call")).toBeDefined();
+    expect(container.textContent).toContain("Fix the narrow card");
+    act(() => menuButton("details")!.click());
+    expect(container.textContent).toContain("The card overflows on narrow screens.");
   });
 
-  it("opens the active MCM session from the inbox card", async () => {
+  it("keeps the Missing row out of triage details when nothing is missing", async () => {
     mocks.overview = {
       ...overview,
-      inboxItems: [deliveryInboxItem({ activeMcmThreadId: MCM_THREAD })],
+      inboxItems: [{ ...triageItem, triage: { ...triageItem.triage, missingInfo: "  " } }],
     };
-    renderScreen();
-
-    expect(buttonByLabel("Create MCM")).toBeUndefined();
-    await act(async () => buttonByLabel("Open MCM session")!.click());
-
-    expect(mocks.createMcmPlan).not.toHaveBeenCalled();
-    expect(mocks.onOpenThread).toHaveBeenCalledWith(MCM_THREAD);
-  });
-
-  it("skips release and refreshes the delivery from the inbox card", async () => {
-    mocks.overview = { ...overview, inboxItems: [deliveryInboxItem()] };
-    renderScreen();
-
-    await act(async () => buttonByLabel("Skip release & finish")!.click());
-    await vi.waitFor(() => expect(mocks.refreshDelivery).toHaveBeenCalledTimes(1));
-
-    expect(mocks.mutateWorkItem).toHaveBeenCalledWith({
-      environmentId: ENV,
-      input: expect.objectContaining({
-        type: "skip_release",
-        id: WORK_ITEM_ID,
-        expectedVersion: 1,
-        scopeRevision: 1,
-      }),
-    });
-    expect(mocks.refreshDelivery).toHaveBeenCalledWith({
-      environmentId: ENV,
-      input: { id: WORK_ITEM_ID },
-    });
-  });
-
-  it("creates an MCM plan and skips release from the ledger", async () => {
-    mocks.overview = { ...overview, inboxItems: [] };
-    mocks.workItems = [deliverySummaryItem({ id: "wi-ledger" })];
-    renderScreen();
-    act(() => buttonByLabel("Ledger")!.click());
-
-    expect(buttonByLabel("Skip release & finish")).not.toBeUndefined();
-    await act(async () => buttonByLabel("Create MCM")!.click());
-    expect(mocks.createMcmPlan).toHaveBeenCalledWith({
-      environmentId: ENV,
-      input: { id: WorkItemId.make("wi-ledger") },
-    });
-    expect(mocks.onOpenThread).toHaveBeenCalledWith(MCM_THREAD);
-
-    await vi.waitFor(() => expect(buttonByLabel("Create MCM")!.disabled).toBe(false));
-    await act(async () => buttonByLabel("Skip release & finish")!.click());
-    await vi.waitFor(() => expect(mocks.refreshDelivery).toHaveBeenCalledTimes(1));
-    expect(mocks.mutateWorkItem).toHaveBeenCalledWith({
-      environmentId: ENV,
-      input: expect.objectContaining({
-        type: "skip_release",
-        id: WorkItemId.make("wi-ledger"),
-        expectedVersion: 1,
-        scopeRevision: 1,
-      }),
-    });
-  });
-
-  it("opens an active MCM session from the ledger", async () => {
-    mocks.overview = { ...overview, inboxItems: [] };
-    mocks.workItems = [deliverySummaryItem({ id: "wi-ledger", activeMcmThreadId: MCM_THREAD })];
-    renderScreen();
-    act(() => buttonByLabel("Ledger")!.click());
-
-    expect(buttonByLabel("Create MCM")).toBeUndefined();
-    await act(async () => buttonByLabel("Open MCM session")!.click());
-    expect(mocks.createMcmPlan).not.toHaveBeenCalled();
-    expect(mocks.onOpenThread).toHaveBeenCalledWith(MCM_THREAD);
-  });
-
-  it("hides ledger release actions for a completed delivery", async () => {
-    mocks.overview = { ...overview, inboxItems: [] };
-    mocks.workItems = [
-      deliverySummaryItem({
-        id: "wi-ledger-done",
-        status: "done",
-        activeMcmThreadId: MCM_THREAD,
-      }),
-    ];
-    renderScreen();
-    act(() => buttonByLabel("Ledger")!.click());
-
-    expect(buttonByLabel("Open MCM session")).toBeUndefined();
-    expect(buttonByLabel("Create MCM")).toBeUndefined();
-    expect(buttonByLabel("Skip release & finish")).toBeUndefined();
-  });
-
-  it("disables ledger release actions while a refresh is in flight", async () => {
-    let resolveRefresh!: (value: unknown) => void;
-    mocks.refreshDelivery.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveRefresh = resolve;
-        }),
-    );
-    mocks.overview = { ...overview, inboxItems: [] };
-    mocks.workItems = [
-      deliverySummaryItem({ id: "wi-ledger-busy", activeMcmThreadId: MCM_THREAD }),
-    ];
-    renderScreen();
-    act(() => buttonByLabel("Ledger")!.click());
-
-    await act(async () => buttonByLabel("Refresh")!.click());
-    expect(buttonByLabel("Refresh")!.disabled).toBe(true);
-    expect(buttonByLabel("Open MCM session")!.disabled).toBe(true);
-    expect(buttonByLabel("Skip release & finish")!.disabled).toBe(true);
-    await act(async () =>
-      resolveRefresh({ _tag: "Success", value: { item: { delivery: { syncError: null } } } }),
-    );
+    renderPanel();
+    await act(async () => menuButton("details")!.click());
+    expect(container.textContent).toContain("Problem");
+    expect(container.textContent).not.toContain("Missing");
   });
 });
 
-describe("BotSupervisionScreen query states", () => {
-  it("shows a loading state instead of an empty Router inbox while the overview is pending", () => {
-    mocks.overview = null;
-    mocks.overviewPending = true;
-    renderScreen();
-
-    expect(container.textContent).toContain("Loading…");
-    expect(container.textContent).not.toContain("Nothing needs your attention.");
-  });
-
-  it("shows the overview error with a working Retry instead of a fake empty state", () => {
-    mocks.overview = null;
-    mocks.overviewError = "Overview failed";
-    renderScreen();
-
-    expect(container.textContent).toContain("Overview failed");
-    expect(container.textContent).not.toContain("Nothing needs your attention.");
-    act(() => buttonByLabel("Retry")!.click());
-    expect(mocks.refresh).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not show a fake empty Lanes tab while the overview is pending", () => {
-    mocks.overview = null;
-    mocks.overviewPending = true;
-    renderScreen();
-
-    act(() => buttonByLabel("Lanes")!.click());
-
-    expect(container.textContent).toContain("Loading…");
-    expect(container.textContent).not.toContain("No active lanes.");
-  });
-
-  it("shows a loading state and error retry for the Watchdog tab", () => {
-    mocks.watchdogPending = true;
-    renderScreen();
-    act(() => buttonByLabel("Watchdog")!.click());
-    expect(container.textContent).toContain("Loading…");
-    expect(container.textContent).not.toContain("No supervised threads yet.");
-
-    mocks.watchdogPending = false;
-    mocks.watchdogError = "Watchdog failed";
-    renderScreen();
-    expect(container.textContent).toContain("Watchdog failed");
-    act(() => buttonByLabel("Retry")!.click());
-    expect(mocks.refresh).toHaveBeenCalledTimes(1);
-  });
-
-  it("shows a loading state and error retry for the Ledger tab", () => {
-    mocks.workItemsData = null;
-    mocks.workItemsPending = true;
-    renderScreen();
-    act(() => buttonByLabel("Ledger")!.click());
-    expect(container.textContent).toContain("Loading…");
-    expect(container.textContent).not.toContain("No active deliveries.");
-
-    mocks.workItemsPending = false;
-    mocks.workItemsError = "Ledger failed";
-    renderScreen();
-    expect(container.textContent).toContain("Ledger failed");
-    act(() => buttonByLabel("Retry")!.click());
-    expect(mocks.refresh).toHaveBeenCalledTimes(1);
-  });
-
-  it("refreshes the active tab from pull-to-refresh", () => {
-    renderScreen();
-    act(() =>
-      container.querySelector<HTMLButtonElement>('[data-testid="refresh-control"]')!.click(),
-    );
-    expect(mocks.refresh).toHaveBeenCalledTimes(1);
-
-    mocks.refresh.mockClear();
-    act(() => buttonByLabel("Ledger")!.click());
-    act(() =>
-      container.querySelector<HTMLButtonElement>('[data-testid="refresh-control"]')!.click(),
-    );
-    expect(mocks.refresh).toHaveBeenCalledTimes(1);
-  });
-});
+// Keep the wrapper helper referenced for type checks in this fixture.
+void Children;

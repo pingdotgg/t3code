@@ -14,6 +14,7 @@ import {
   countMobileOpenCircuits,
   countMobileWatchdogAttention,
   filterMobileNonBotProjects,
+  formatMobileCompactAge,
   formatMobileTokenUsage,
   isMobileBotSupervisionEligible,
   isMobileBotSupervisionThreadEligible,
@@ -422,7 +423,7 @@ describe("buildMobileBotSupervisionPatch", () => {
     });
   });
 
-  it("pauses under manual supervision by dropping the watch entry only", () => {
+  it("pauses under manual supervision by excluding the thread and dropping the watch entry", () => {
     expect(
       buildMobileBotSupervisionPatch(
         botSettings({ botWatchedThreadIds: [BASE_THREAD_ID, OTHER_THREAD_ID] }),
@@ -430,7 +431,7 @@ describe("buildMobileBotSupervisionPatch", () => {
         "pause",
       ),
     ).toEqual({
-      botExcludedThreadIds: [],
+      botExcludedThreadIds: [BASE_THREAD_ID],
       botWatchedThreadIds: [OTHER_THREAD_ID],
     });
   });
@@ -480,6 +481,15 @@ describe("Supervision summary helpers", () => {
     expect(mobileContextUsagePercent(500, 200)).toBe(100);
     expect(mobileContextUsagePercent(-1, 200)).toBe(0);
     expect(mobileContextUsagePercent(50, 0)).toBe(0);
+  });
+
+  it("formats compact relative ages for cards and health checks", () => {
+    const now = Date.parse("2026-01-01T12:00:00.000Z");
+    expect(formatMobileCompactAge("2026-01-01T11:59:15.000Z", now)).toBe("45s");
+    expect(formatMobileCompactAge("2026-01-01T11:49:00.000Z", now)).toBe("11m");
+    expect(formatMobileCompactAge("2026-01-01T09:00:00.000Z", now)).toBe("3h");
+    expect(formatMobileCompactAge("2025-12-29T12:00:00.000Z", now)).toBe("3d");
+    expect(formatMobileCompactAge(null, now)).toBe("");
   });
 
   it("reads a lane contract summary", () => {

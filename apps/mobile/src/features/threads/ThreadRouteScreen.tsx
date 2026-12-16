@@ -62,6 +62,8 @@ import { useEnvironmentQuery } from "../../state/query";
 import { dismissGitActionResult, useGitActionProgress } from "../../state/use-vcs-action-state";
 import { vcsEnvironment } from "../../state/vcs";
 import { LoadingScreen } from "../../components/LoadingScreen";
+import { BotDirectThreadFallback } from "../bot/BotDirectThreadFallback";
+import { useBarOverlap } from "../../components/ui/useBarInset";
 import { Platform, Pressable, View } from "react-native";
 import { HeaderHeightContext } from "@react-navigation/elements";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -200,6 +202,15 @@ export interface BotTabChromeProps {
   readonly feedFooter?: ReactNode;
   /** The queue dock drawn directly above the composer. */
   readonly composerAccessory?: ReactNode;
+  /** Compact one-line pending queue banner drawn directly below the AppBar. */
+  readonly topBanner?: ReactNode;
+}
+
+function BotTopBannerSlot(props: { readonly banner?: ReactNode }) {
+  const overlap = useBarOverlap();
+  if (props.banner === undefined || props.banner === null) return null;
+  const banner = props.banner;
+  return <View style={overlap > 0 ? { paddingTop: overlap } : undefined}>{banner}</View>;
 }
 
 const BotTabChromeContext = createContext<BotTabChromeProps | null>(null);
@@ -216,18 +227,21 @@ function ThreadRouteFallbackLayout(props: {
     <ThreadScreenFallback
       header={
         inspectorHeaderShown ? undefined : botTab ? (
-          <AppBar
-            title={botTab.title}
-            {...(props.subtitle !== undefined
-              ? { subtitle: props.subtitle }
-              : botTab.subtitle !== undefined
-                ? { subtitle: botTab.subtitle }
-                : {})}
-            actions={botTab.actions}
-            menus={botTab.menus}
-            onBackToList={goBack}
-            hideBottomBorder
-          />
+          <>
+            <AppBar
+              title={botTab.title}
+              {...(props.subtitle !== undefined
+                ? { subtitle: props.subtitle }
+                : botTab.subtitle !== undefined
+                  ? { subtitle: botTab.subtitle }
+                  : {})}
+              actions={botTab.actions}
+              menus={botTab.menus}
+              onBackToList={goBack}
+              hideBottomBorder
+            />
+            <BotTopBannerSlot banner={botTab.topBanner} />
+          </>
         ) : (
           <AppBar
             title={t("Thread")}
@@ -492,18 +506,28 @@ function ReopenedThreadClose(props: {
 
 export function ThreadRouteScreen(props: ThreadRouteScreenProps) {
   return (
-    <BotTabChromeContext value={props.botTab ?? null}>
-      <ThreadScreenHost>
-        {props.route.params?.draft ? (
-          <NewTaskDraftRouteScreen
-            key={draftRouteIdentity(props.route.params.draft)}
-            route={{ ...props.route, params: props.route.params.draft }}
-          />
-        ) : (
-          <LiveThreadRouteController {...props} />
-        )}
-      </ThreadScreenHost>
-    </BotTabChromeContext>
+    <BotDirectThreadFallback
+      routeParams={props.route.params ?? {}}
+      hasBotTab={props.botTab !== undefined}
+    >
+      {(directBotTab) => {
+        const effectiveProps = directBotTab === null ? props : { ...props, botTab: directBotTab };
+        return (
+          <BotTabChromeContext value={effectiveProps.botTab ?? null}>
+            <ThreadScreenHost>
+              {effectiveProps.route.params?.draft ? (
+                <NewTaskDraftRouteScreen
+                  key={draftRouteIdentity(effectiveProps.route.params.draft)}
+                  route={{ ...effectiveProps.route, params: effectiveProps.route.params.draft }}
+                />
+              ) : (
+                <LiveThreadRouteController {...effectiveProps} />
+              )}
+            </ThreadScreenHost>
+          </BotTabChromeContext>
+        );
+      }}
+    </BotDirectThreadFallback>
   );
 }
 
@@ -1629,14 +1653,17 @@ function ThreadRouteContent(
         botComposerAccessory={props.botTab?.composerAccessory ?? null}
         header={
           props.inspectorPresentation ? null : props.botTab ? (
-            <AppBar
-              title={props.botTab.title}
-              subtitle={threadStatusLabel ?? props.botTab.subtitle ?? undefined}
-              actions={props.botTab.actions}
-              menus={props.botTab.menus}
-              onBackToList={goBack}
-              hideBottomBorder
-            />
+            <>
+              <AppBar
+                title={props.botTab.title}
+                subtitle={threadStatusLabel ?? props.botTab.subtitle ?? undefined}
+                actions={props.botTab.actions}
+                menus={props.botTab.menus}
+                onBackToList={goBack}
+                hideBottomBorder
+              />
+              <BotTopBannerSlot banner={props.botTab.topBanner} />
+            </>
           ) : (
             <ThreadRouteHeader
               title={selectedThread.title}

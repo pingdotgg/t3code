@@ -23,8 +23,13 @@ interface StubConfig {
 // state/bot only reads these atoms, so stub them with writable atoms. This keeps the unit test off
 // the connection runtime (and React Native) behind the real modules.
 vi.mock("./server", async () => {
-  const { Atom } = await import("effect/reactivity");
-  return { environmentServerConfigsAtom: Atom.make(new Map<EnvironmentId, StubConfig>()) };
+  const { Atom, AsyncResult } = await import("effect/reactivity");
+  return {
+    environmentServerConfigsAtom: Atom.make(new Map<EnvironmentId, StubConfig>()),
+    serverEnvironment: {
+      botRouterOverview: () => Atom.make(AsyncResult.success(null)),
+    },
+  };
 });
 vi.mock("./workspace", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -45,6 +50,7 @@ import {
   activeBotEnabledAtom,
   activeBotIconAtom,
   activeBotNameAtom,
+  activeBotPendingDecisionCount,
   activeBotTargetAtom,
   activeBotTargetsAtom,
   effectiveWorkspaceBotEnvironmentIdAtom,
@@ -431,4 +437,32 @@ it("keeps an open Bot screen pinned across disconnects and other hosts reconnect
       selectionChanged: false,
     }),
   ).toBe(hajimi);
+});
+
+it("activeBotPendingDecisionCount counts only unresolved decision blockers, not updates", () => {
+  expect(activeBotPendingDecisionCount(null)).toBe(0);
+  expect(
+    activeBotPendingDecisionCount({
+      inboxItems: [
+        {
+          id: "approval:1",
+          kind: "approval",
+          resolvedAt: null,
+          createdAt: "2026-01-01T00:00:00Z",
+        },
+        {
+          id: "mention:1",
+          kind: "mention",
+          resolvedAt: null,
+          createdAt: "2026-01-01T00:00:00Z",
+        },
+        {
+          id: "approval:2",
+          kind: "approval",
+          resolvedAt: "2026-01-02T00:00:00Z",
+          createdAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+    } as never),
+  ).toBe(1);
 });

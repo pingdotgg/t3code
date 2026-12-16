@@ -48,6 +48,22 @@ function encodeThreadDeepLink(input: {
   }
 }
 
+function encodeBotDeepLink(input: {
+  readonly environmentId?: string;
+  readonly supervision: boolean;
+}): string | null {
+  if (input.environmentId === undefined) {
+    return input.supervision ? "/bot/supervision" : "/bot";
+  }
+  if (input.environmentId.length === 0) return null;
+  try {
+    const environmentId = encodeURIComponent(input.environmentId);
+    return input.supervision ? `/bot/supervision/${environmentId}` : `/bot/${environmentId}`;
+  } catch {
+    return null;
+  }
+}
+
 function normalizeThreadDeepLink(value: string): string | null {
   if (
     value.trim() !== value ||
@@ -59,26 +75,65 @@ function normalizeThreadDeepLink(value: string): string | null {
   }
 
   const parts = value.split("/");
-  if (parts.length !== 4 || parts[0] !== "" || parts[1] !== "threads") {
+  if (parts[0] !== "") return null;
+  if (parts[1] === "threads") {
+    if (parts.length !== 4) return null;
+    try {
+      return encodeThreadDeepLink({
+        environmentId: decodeURIComponent(parts[2] ?? ""),
+        threadId: decodeURIComponent(parts[3] ?? ""),
+      });
+    } catch {
+      return null;
+    }
+  }
+  if (parts[1] === "bot") {
+    if (parts.length === 2) return encodeBotDeepLink({ supervision: false });
+    if (parts.length === 3) {
+      if (parts[2] === "supervision") return encodeBotDeepLink({ supervision: true });
+      try {
+        return encodeBotDeepLink({
+          supervision: false,
+          environmentId: decodeURIComponent(parts[2] ?? ""),
+        });
+      } catch {
+        return null;
+      }
+    }
+    if (parts.length === 4 && parts[2] === "supervision") {
+      try {
+        return encodeBotDeepLink({
+          supervision: true,
+          environmentId: decodeURIComponent(parts[3] ?? ""),
+        });
+      } catch {
+        return null;
+      }
+    }
     return null;
   }
+  return null;
+}
 
-  try {
-    return encodeThreadDeepLink({
-      environmentId: decodeURIComponent(parts[2] ?? ""),
-      threadId: decodeURIComponent(parts[3] ?? ""),
-    });
-  } catch {
+function botDeepLinkOnScreen(pathname: string): string | null {
+  const segments = pathname.split("/").filter((segment) => segment.length > 0);
+  if (segments[0] !== "bot") return null;
+  if (segments[1] === "supervision") {
+    if (segments.length === 2) return "/bot/supervision";
+    if (segments.length === 3) return `/bot/supervision/${segments[2]}`;
     return null;
   }
+  if (segments.length === 1) return "/bot";
+  if (segments.length === 2) return `/bot/${segments[1]}`;
+  return null;
 }
 
 export function threadDeepLinkOnScreen(pathname: string): string | null {
   const match = /^\/threads\/([^/]+)\/([^/]+)(?:\/|$)/.exec(pathname);
-  if (!match?.[1] || !match[2]) {
-    return null;
+  if (match?.[1] && match[2]) {
+    return `/threads/${match[1]}/${match[2]}`;
   }
-  return `/threads/${match[1]}/${match[2]}`;
+  return botDeepLinkOnScreen(pathname);
 }
 
 export function extractAgentNotificationDeepLink(response: unknown): string | null {

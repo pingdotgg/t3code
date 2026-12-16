@@ -1,4 +1,4 @@
-import { createContext, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { PaneContext } from "../../components/ui/Pane";
@@ -7,12 +7,9 @@ import { RoutedFormSheetContext } from "../../components/ui/RoutedFormSheetConte
 import { formSheetDetents } from "../../native/sheet-surface";
 import { InspectorPanes } from "./inspector-host";
 import type { InspectorContent } from "./inspector-panes";
+import { InspectorSheetContext } from "./inspector-sheet-context";
 
-/**
- * Closes the inspector sheet around the inspector, then runs `then` once it is gone: a route
- * presented over a sheet that isn't one of the stack's own would race its dismissal.
- */
-export const InspectorSheetContext = createContext<((then?: () => void) => void) | null>(null);
+export { InspectorSheetContext } from "./inspector-sheet-context";
 
 /** The inspector where the window has no column for it. Its panes draw their own bars. */
 export function WorkspaceInspectorSheet(props: {
