@@ -276,6 +276,37 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }).pipe(Effect.provide(layerKeybindings())),
   );
 
+  it.effect("migrates untouched ctrl+` bot.toggle default to alt+` once", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [
+        { key: "ctrl+`", command: "bot.toggle" },
+      ]);
+
+      const keybindings = yield* Keybindings.Keybindings;
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+
+      const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+      assert.deepEqual(
+        persisted.filter((entry) => entry.command === "bot.toggle"),
+        [{ key: "alt+`", command: "bot.toggle" }],
+      );
+
+      // Rebinding back to ctrl+` stays intact on subsequent startups.
+      yield* keybindings.upsertKeybindingRule({
+        key: "ctrl+`",
+        command: "bot.toggle",
+        replace: { key: "alt+`", command: "bot.toggle" },
+      });
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      const afterManualRevert = yield* readKeybindingsConfig(keybindingsConfigPath);
+      assert.deepEqual(
+        afterManualRevert.filter((entry) => entry.command === "bot.toggle"),
+        [{ key: "ctrl+`", command: "bot.toggle" }],
+      );
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
   it.effect("skips conflicting default keybindings on startup and logs a detailed warning", () => {
     const messages: string[] = [];
     const logger = Logger.make(({ message }) => {

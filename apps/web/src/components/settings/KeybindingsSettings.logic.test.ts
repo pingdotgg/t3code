@@ -2,9 +2,14 @@ import { assert, describe, expect, it } from "vite-plus/test";
 import { type ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import {
   compileResolvedKeybindingsConfig,
+  DEFAULT_RESOLVED_KEYBINDINGS,
   parseKeybindingShortcut,
 } from "@t3tools/shared/keybindings";
-import { resolveShortcutCommand } from "../../keybindings";
+import {
+  keybindingMutationTargets,
+  resolveScopedServerKeybindings,
+  resolveShortcutCommand,
+} from "../../keybindings";
 import { type MessageResolver } from "../../i18n/messages";
 
 import {
@@ -148,7 +153,7 @@ describe("KeybindingsSettings.logic", () => {
         expected: "alt+æ",
         defaultInput: "alt+æ",
       },
-      // US Mac Option+E is a dead key; without a layout map only event.code names the letter.
+      // US Mac Option+E and Option+` are dead keys; event.code identifies them.
       {
         key: "Dead",
         code: "KeyE",
@@ -157,6 +162,15 @@ describe("KeybindingsSettings.logic", () => {
         shiftKey: false,
         expected: "mod+alt+e",
         defaultInput: "mod+alt+e",
+      },
+      {
+        key: "Dead",
+        code: "Backquote",
+        metaKey: false,
+        altKey: true,
+        shiftKey: false,
+        expected: "alt+`",
+        defaultInput: "alt+`",
       },
       // With Cmd held, Safari reports the dead key's spacing accent instead of "Dead".
       {
@@ -307,5 +321,25 @@ describe("KeybindingsSettings.logic", () => {
         when: "",
       }),
     ).toEqual(["Chat: New Local"]);
+  });
+
+  it("skips older servers that lack a defaulted command when mutating and inherits rules across scope", () => {
+    const olderKeybindings = DEFAULT_RESOLVED_KEYBINDINGS.filter(
+      (rule) => rule.command !== "bot.toggle",
+    );
+    const customBot = {
+      command: "bot.toggle" as const,
+      shortcut: parseKeybindingShortcut("ctrl+shift+b")!,
+    };
+    const newerKeybindings = [...olderKeybindings, customBot];
+    const older = { id: "mbp3", serverConfig: { keybindings: olderKeybindings } };
+    const newer = { id: "mbp4", serverConfig: { keybindings: newerKeybindings } };
+
+    expect(keybindingMutationTargets([older, newer], "bot.toggle")).toEqual([newer]);
+    expect(keybindingMutationTargets([older, newer], "sidebar.toggle")).toEqual([older, newer]);
+    expect(keybindingMutationTargets([older], "bot.toggle")).toEqual([older]);
+
+    const resolved = resolveScopedServerKeybindings(olderKeybindings, [older, newer]);
+    expect(resolved.filter((rule) => rule.command === "bot.toggle")).toEqual([customBot]);
   });
 });

@@ -136,6 +136,18 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   },
 ];
 
+const REPLACED_DEFAULT_KEYBINDINGS: ReadonlyArray<{
+  readonly id: string;
+  readonly previous: KeybindingRule;
+  readonly next: KeybindingRule;
+}> = [
+  {
+    id: "bot.toggle:alt+`",
+    previous: { key: "ctrl+`", command: "bot.toggle" },
+    next: defaultKeybinding("bot.toggle", "alt+`"),
+  },
+];
+
 function keybindingShortcutContext(rule: KeybindingRule): string | null {
   const parsed = parseKeybindingShortcut(rule.key);
   if (!parsed) return null;
@@ -499,13 +511,17 @@ const make = Effect.gen(function* () {
       const pendingLateDefaults = LATE_DEFAULT_KEYBINDINGS.filter(
         (late) => !appliedMigrationIds.has(late.id),
       );
+      const pendingReplacedDefaults = REPLACED_DEFAULT_KEYBINDINGS.filter(
+        (replaced) => !appliedMigrationIds.has(replaced.id),
+      );
       const configExists = yield* readConfigExists;
       if (!configExists) {
         yield* writeConfigAtomically(DEFAULT_KEYBINDINGS);
-        if (pendingLateDefaults.length > 0) {
+        if (pendingLateDefaults.length > 0 || pendingReplacedDefaults.length > 0) {
           yield* recordAppliedMigrations([
             ...appliedMigrationIds,
             ...LATE_DEFAULT_KEYBINDINGS.map((late) => late.id),
+            ...REPLACED_DEFAULT_KEYBINDINGS.map((replaced) => replaced.id),
           ]);
         }
         yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
@@ -598,25 +614,37 @@ const make = Effect.gen(function* () {
           commands: skippedDefaults.map((rule) => rule.command),
         });
       }
-      if (defaultsToAppend.length > 0) {
+      const appliedReplacements = pendingReplacedDefaults.filter(
+        ({ previous, next }) =>
+          customConfig.some((entry) => isSameKeybindingRule(entry, previous)) &&
+          !customConfig.some(
+            (entry) =>
+              hasSameShortcutContext(entry, next) ||
+              isSameKeybindingRule(entry, { ...next, when: "false" }),
+          ),
+      );
+      if (defaultsToAppend.length > 0 || appliedReplacements.length > 0) {
         const appendedReplacements = pendingLateDefaults.filter(
           (late) => late.replaceAlongsideWith && defaultsToAppend.includes(late.rule),
         );
         const updatedConfig = customConfig.map(
           (entry) =>
             appendedReplacements.find((late) => isSameKeybindingRule(entry, late.alongside))
-              ?.replaceAlongsideWith ?? entry,
+              ?.replaceAlongsideWith ??
+            appliedReplacements.find((replaced) => isSameKeybindingRule(entry, replaced.previous))
+              ?.next ??
+            entry,
         );
         yield* writeConfigAtomically([...defaultsToAppend, ...updatedConfig]);
       }
-      const settledLateDefaults = pendingLateDefaults.filter(
-        (late) => !skippedDefaults.includes(late.rule),
-      );
-      if (settledLateDefaults.length > 0) {
-        yield* recordAppliedMigrations([
-          ...appliedMigrationIds,
-          ...settledLateDefaults.map((late) => late.id),
-        ]);
+      const settledMigrationIds = [
+        ...pendingLateDefaults
+          .filter((late) => !skippedDefaults.includes(late.rule))
+          .map((late) => late.id),
+        ...pendingReplacedDefaults.map((replaced) => replaced.id),
+      ];
+      if (settledMigrationIds.length > 0) {
+        yield* recordAppliedMigrations([...appliedMigrationIds, ...settledMigrationIds]);
       }
       yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
     }),

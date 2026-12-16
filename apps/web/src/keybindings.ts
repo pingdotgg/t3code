@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import {
   createKeybindingShortcutMatcher,
+  DEFAULT_RESOLVED_KEYBINDINGS,
   duplicateSymbolLetterKey,
   EVENT_CODE_SHORTCUT_KEYS,
   isMacPlatform,
@@ -672,6 +673,54 @@ export function terminalDeleteShortcutData(
   return event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
     ? TERMINAL_DELETE_TO_LINE_START
     : null;
+}
+
+const DEFAULT_KEYBINDING_COMMANDS: ReadonlySet<KeybindingCommand> = new Set(
+  DEFAULT_RESOLVED_KEYBINDINGS.map((binding) => binding.command),
+);
+
+/**
+ * Older servers reject keybinding commands they do not know when decoding the RPC payload.
+ * Every server that knows a defaulted command includes it in its resolved config, so skip
+ * connected servers that omit it while at least one server in scope supports it.
+ */
+export function keybindingMutationTargets<
+  T extends {
+    readonly serverConfig: { readonly keybindings: ResolvedKeybindingsConfig } | null;
+  },
+>(connectedEnvironments: ReadonlyArray<T>, command: KeybindingCommand): ReadonlyArray<T> {
+  if (!DEFAULT_KEYBINDING_COMMANDS.has(command)) return connectedEnvironments;
+  const supported = connectedEnvironments.filter((target) =>
+    target.serverConfig?.keybindings.some((binding) => binding.command === command),
+  );
+  return supported.length > 0 ? supported : connectedEnvironments;
+}
+
+/**
+ * When the representative server is older and omits a defaulted command such as `bot.toggle`,
+ * inherit that command's rules from the first connected server that includes it.
+ */
+export function resolveScopedServerKeybindings(
+  primaryKeybindings: ResolvedKeybindingsConfig | undefined,
+  connectedEnvironments: ReadonlyArray<{
+    readonly serverConfig: { readonly keybindings: ResolvedKeybindingsConfig } | null;
+  }>,
+): ResolvedKeybindingsConfig {
+  const base = primaryKeybindings ?? [];
+  if (connectedEnvironments.length === 0) return base;
+  const presentCommands = new Set(base.map((binding) => binding.command));
+  const inherited: ResolvedKeybindingRule[] = [];
+  for (const command of DEFAULT_KEYBINDING_COMMANDS) {
+    if (presentCommands.has(command)) continue;
+    const provider = connectedEnvironments.find((target) =>
+      target.serverConfig?.keybindings.some((binding) => binding.command === command),
+    );
+    if (!provider?.serverConfig) continue;
+    for (const binding of provider.serverConfig.keybindings) {
+      if (binding.command === command) inherited.push(binding);
+    }
+  }
+  return inherited.length > 0 ? [...base, ...inherited] : base;
 }
 
 export function terminalNavigationShortcutData(

@@ -76,7 +76,10 @@ export function isInsideKeybindingCapture(target: EventTarget | null): boolean {
 }
 
 function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
-  if (event.isComposing || event.keyCode === 229) return undefined;
+  // macOS dead-key chords such as Option+` report key="Dead" with keyCode=229 while not composing.
+  const isModifiedDeadKey =
+    !event.isComposing && event.key === "Dead" && (event.altKey || event.metaKey || event.ctrlKey);
+  if (event.isComposing || (event.keyCode === 229 && !isModifiedDeadKey)) return undefined;
   const { commands, options } = scope;
   const command = resolveShortcutCommand(
     event,
