@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import {
+  BotId,
   ForwardCompatibleArray,
   IsoDateTime,
   ProjectId,
@@ -14,8 +15,7 @@ import { ModelSelection } from "./modelSelection.ts";
 import { OrchestrationV2ThreadLaunchWorkspaceStrategy } from "./orchestrationV2.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 
-export const BotId = TrimmedNonEmptyString.pipe(Schema.brand("BotId"));
-export type BotId = typeof BotId.Type;
+export { BotId };
 
 export const BotKind = Schema.Literals(["personal", "team"]);
 export type BotKind = typeof BotKind.Type;

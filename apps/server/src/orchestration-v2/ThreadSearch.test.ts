@@ -1,5 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
+  BOT_T3_CHANNEL,
+  BotId,
   EnvironmentId,
   EventId,
   MessageId,
@@ -191,10 +193,10 @@ it.layer(layerTest)("ThreadSearch", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       for (const match of ['"needle"', null]) {
-        for (const beforeRowid of [undefined, 500]) {
+        for (const botsOnly of [false, true]) {
           const plan = yield* sql<{
             readonly detail: string;
-          }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]", ...(beforeRowid === undefined ? {} : { beforeRowid }) })}`;
+          }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]", ...(botsOnly ? { botsOnly: true } : {}) })}`;
           assert.isFalse(
             plan.some((row) => row.detail.includes("TEMP B-TREE")),
             plan.map((row) => row.detail).join("\n"),
@@ -865,6 +867,279 @@ it.layer(layerTest)("ThreadSearch.searchThreadsWithOlderSettledRows", (it) => {
       );
       assert.deepEqual((yield* searchMessages([])).matches, []);
     }),
+  );
+
+  it.effect(
+    "botsOnly scopes indexed and scan searches to owner bot chats before limits and skips older settled rows",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const search = yield* ThreadSearch.ThreadSearch;
+        const sql = yield* SqlClient.SqlClient;
+        const project = ProjectId.make("project:bots-search");
+        const deletedProject = ProjectId.make("project:bots-search-deleted");
+        yield* createProject(project);
+        yield* createProject(deletedProject);
+        yield* Effect.flatMap(ProjectStore.ProjectStoreV2, (projects) =>
+          projects.apply({
+            sequence: 0,
+            eventId: EventId.make("deleted:bots-search-project"),
+            aggregateKind: "project",
+            aggregateId: deletedProject,
+            occurredAt: DateTime.formatIso(at(2)),
+            commandId: null,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            type: "project.deleted",
+            payload: { projectId: deletedProject, deletedAt: DateTime.formatIso(at(2)) },
+          }),
+        );
+
+        const now = DateTime.formatIso(at(0));
+        const insertBot = (botId: BotId, name: string) =>
+          sql`
+            INSERT INTO bot (
+              bot_id, name, kind, owner, instructions, rules_rev, model_selection_json,
+              runtime_mode, project_id, workspace_strategy_json, tool_policy_json, wake_json,
+              enabled, created_at, updated_at
+            )
+            VALUES (
+              ${botId}, ${name}, 'personal', 'owner', '', 1, '{}',
+              'full-access', ${project}, '{"type":"root"}', '{"mcpServers":[],"allow":[],"deny":[]}',
+              '{}', 1, ${now}, ${now}
+            )
+          `;
+        const insertConversation = (
+          botId: BotId,
+          channel: string,
+          conversationKey: string,
+          threadId: ThreadId,
+          createdAt = now,
+        ) =>
+          sql`
+            INSERT INTO bot_conversation (
+              bot_id, channel, conversation_key, thread_id, asker_json, created_at
+            )
+            VALUES (
+              ${botId}, ${channel}, ${conversationKey}, ${threadId},
+              ${JSON.stringify({ channel, id: "owner", displayName: "Owner" })}, ${createdAt}
+            )
+          `;
+
+        const botAlpha = BotId.make("bot:alpha");
+        const botBeta = BotId.make("bot:beta");
+        const deletedBot = BotId.make("bot:deleted");
+        yield* insertBot(botAlpha, "Alpha");
+        yield* insertBot(botBeta, "Beta");
+
+        const alphaHistory = ThreadId.make("thread:bot-alpha-history");
+        const alphaLatest = ThreadId.make("thread:bot-alpha-latest");
+        const betaChat = ThreadId.make("thread:bot-beta-chat");
+        const normalThread = ThreadId.make("thread:normal-chat");
+        const slackThread = ThreadId.make("thread:bot-slack");
+        const teamRelayThread = ThreadId.make("thread:bot-relay");
+        const botChannelThread = ThreadId.make("thread:bot-to-bot");
+        const delegateHelperThread = ThreadId.make("thread:bot-delegate");
+        const subagentHelperThread = ThreadId.make("thread:bot-subagent");
+        const routineThread = ThreadId.make("thread:bot-routine");
+        const proactiveChannelThread = ThreadId.make("thread:bot-proactive-channel");
+        const legacyProactiveThread = ThreadId.make("thread:bot-proactive-legacy");
+        const archivedBotThread = ThreadId.make("thread:bot-archived");
+        const deletedBotThread = ThreadId.make("thread:bot-deleted-thread");
+        const deletedBotOwnerThread = ThreadId.make("thread:bot-deleted-bot");
+        const deletedProjectBotThread = ThreadId.make("thread:bot-deleted-project");
+
+        yield* Effect.forEach(
+          [
+            thread(alphaHistory, project, { title: "Older chat", settledAt: at(5) }),
+            message(alphaHistory, "alpha-history-msg", "user", "Check falcon telemetry and 設定", {
+              minute: 1,
+            }),
+            thread(alphaLatest, project, { title: "Latest chat" }),
+            message(alphaLatest, "alpha-latest-msg", "assistant", "Falcon check passed", {
+              minute: 2,
+            }),
+            thread(betaChat, project, { title: "Beta chat" }),
+            message(betaChat, "beta-chat-msg", "user", "Beta falcon summary", { minute: 3 }),
+            thread(normalThread, project, { title: "Falcon normal", settledAt: at(5) }),
+            message(normalThread, "normal-msg", "user", "Falcon in normal coding thread 設定", {
+              minute: 4,
+            }),
+            thread(slackThread, project),
+            message(slackThread, "slack-msg", "user", "Falcon from slack user", { minute: 5 }),
+            thread(teamRelayThread, project),
+            message(teamRelayThread, "relay-msg", "user", "Falcon from relay user", { minute: 6 }),
+            thread(botChannelThread, project),
+            message(botChannelThread, "bot-to-bot-msg", "user", "Falcon from another bot", {
+              minute: 7,
+            }),
+            thread(delegateHelperThread, project),
+            message(delegateHelperThread, "delegate-msg", "assistant", "Falcon from delegate", {
+              minute: 8,
+            }),
+            thread(subagentHelperThread, project, { subagentOf: alphaLatest }),
+            message(subagentHelperThread, "subagent-msg", "assistant", "Falcon from subagent", {
+              minute: 9,
+            }),
+            thread(routineThread, project),
+            message(routineThread, "routine-msg", "assistant", "Falcon from routine", {
+              minute: 10,
+            }),
+            thread(proactiveChannelThread, project),
+            message(proactiveChannelThread, "proactive-ch-msg", "assistant", "Falcon proactive", {
+              minute: 11,
+            }),
+            thread(legacyProactiveThread, project),
+            message(legacyProactiveThread, "proactive-legacy-msg", "assistant", "Falcon legacy", {
+              minute: 12,
+            }),
+            thread(archivedBotThread, project, { archivedAt: at(13) }),
+            message(archivedBotThread, "archived-bot-msg", "user", "Falcon archived bot chat", {
+              minute: 13,
+            }),
+            thread(deletedBotThread, project, { deletedAt: at(14) }),
+            message(deletedBotThread, "deleted-bot-msg", "user", "Falcon deleted bot chat", {
+              minute: 14,
+            }),
+            thread(deletedBotOwnerThread, project),
+            message(deletedBotOwnerThread, "deleted-bot-owner-msg", "user", "Falcon deleted bot", {
+              minute: 15,
+            }),
+            thread(deletedProjectBotThread, deletedProject),
+            message(
+              deletedProjectBotThread,
+              "deleted-project-bot-msg",
+              "user",
+              "Falcon deleted project",
+              { minute: 16 },
+            ),
+          ],
+          projections.apply,
+          { discard: true },
+        );
+
+        yield* insertConversation(
+          botAlpha,
+          BOT_T3_CHANNEL,
+          "older",
+          alphaHistory,
+          DateTime.formatIso(at(1)),
+        );
+        yield* insertConversation(
+          botAlpha,
+          BOT_T3_CHANNEL,
+          "main",
+          alphaLatest,
+          DateTime.formatIso(at(2)),
+        );
+        yield* insertConversation(
+          botBeta,
+          BOT_T3_CHANNEL,
+          "main",
+          betaChat,
+          DateTime.formatIso(at(3)),
+        );
+        yield* insertConversation(botAlpha, "slack", "slack:C1:1", slackThread);
+        yield* insertConversation(botAlpha, "team-relay", "dm:other", teamRelayThread);
+        yield* insertConversation(botAlpha, "bot", "bot:beta", botChannelThread);
+        yield* insertConversation(botAlpha, "delegate", delegateHelperThread, delegateHelperThread);
+        yield* insertConversation(botAlpha, BOT_T3_CHANNEL, "subagent-key", subagentHelperThread);
+        yield* insertConversation(
+          botAlpha,
+          BOT_T3_CHANNEL,
+          `routine:r1:${routineThread}`,
+          routineThread,
+        );
+        yield* insertConversation(
+          botAlpha,
+          "proactive",
+          "behaviour:proactive",
+          proactiveChannelThread,
+        );
+        yield* insertConversation(
+          botAlpha,
+          BOT_T3_CHANNEL,
+          "behaviour:proactive",
+          legacyProactiveThread,
+        );
+        yield* insertConversation(botAlpha, BOT_T3_CHANNEL, "archived", archivedBotThread);
+        yield* insertConversation(botAlpha, BOT_T3_CHANNEL, "deleted", deletedBotThread);
+        yield* insertConversation(deletedBot, BOT_T3_CHANNEL, "main", deletedBotOwnerThread);
+        yield* insertConversation(
+          botAlpha,
+          BOT_T3_CHANNEL,
+          "deleted-project",
+          deletedProjectBotThread,
+        );
+
+        // Newer non-bot threads exceeding the default result limit must not crowd out owner bot chats.
+        yield* Effect.forEach(
+          Array.from({ length: 55 }, (_, index) => {
+            const busy = ThreadId.make(`thread:falcon-busy-${index}`);
+            return [
+              thread(busy, project),
+              message(busy, `falcon-busy-${index}`, "user", "falcon falcon falcon", {
+                minute: 20 + (index % 30),
+              }),
+            ];
+          }).flat(),
+          projections.apply,
+          { discard: true },
+        );
+
+        const botResult = yield* search.search({ query: "falcon", botsOnly: true });
+        assert.deepEqual(
+          new Map(botResult.matches.map((match) => [match.threadId, match.botId])),
+          new Map([
+            [alphaHistory, botAlpha],
+            [alphaLatest, botAlpha],
+            [betaChat, botBeta],
+          ]),
+        );
+
+        // Scan path (2-char CJK skips trigrams) enforces the same owner bot chat scope and returns botId.
+        const scanResult = yield* search.search({ query: "設定", botsOnly: true });
+        assert.deepEqual(
+          scanResult.matches.map((match) => ({ threadId: match.threadId, botId: match.botId })),
+          [{ threadId: alphaHistory, botId: botAlpha }],
+        );
+
+        // Normal search stays unchanged and omits botId.
+        const normalResult = yield* search.search({ query: "falcon" });
+        assert.lengthOf(normalResult.matches, 50);
+        assert.isTrue(normalResult.matches.every((match) => match.botId === undefined));
+
+        // searchThreadsWithOlderSettledRows skips older settled rows when botsOnly is true.
+        let olderSettledCalled = false;
+        const wrapped = yield* ThreadSearch.searchThreadsWithOlderSettledRows({
+          request: {
+            query: "falcon",
+            botsOnly: true,
+            olderSettledBefore: DateTime.formatIso(at(30)),
+          },
+          search: search.search,
+          searchOlderSettled: (input) => {
+            olderSettledCalled = true;
+            return search.searchOlderSettled(input);
+          },
+          sql,
+          readThreads: (threadIds) =>
+            projections.readShellSnapshot({ location: "active", threadIds }),
+          latestSequence: Effect.succeed(9),
+        });
+        assert.isFalse(olderSettledCalled);
+        assert.isUndefined(wrapped.threads);
+        assert.isUndefined(wrapped.snapshotSequence);
+        assert.deepEqual(
+          new Map(wrapped.matches.map((match) => [match.threadId, match.botId])),
+          new Map([
+            [alphaHistory, botAlpha],
+            [alphaLatest, botAlpha],
+            [betaChat, botBeta],
+          ]),
+        );
+      }),
   );
 });
 

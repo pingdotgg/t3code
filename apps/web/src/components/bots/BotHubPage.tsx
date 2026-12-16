@@ -607,53 +607,63 @@ function BotHubBody({
       <div ref={setWorkspaceLayoutElement} className="relative flex min-h-0 flex-1 overflow-hidden">
         <div
           className={cn(
-            "relative flex min-h-0 min-w-0 flex-col overflow-hidden",
+            "@container/bot-pane relative flex min-h-0 min-w-0 flex-col overflow-hidden",
             rightPanelMaximized ? "w-0 flex-none" : "flex-1",
           )}
           inert={rightPanelMaximized}
         >
-          <BotChatCanvas
-            environmentId={environmentId}
-            bot={bot}
-            botState={botState}
-            activeThreadId={activeThreadId}
-            latestRunId={activeThreadShell?.latestRun?.runId ?? null}
-            canOperate={canOperate}
-            onStartedThread={(threadId) => setChatOverride({ mode: "thread", threadId })}
-            onResumeLatest={
-              chatOverride?.mode === "new" && bot.latestThreadId
-                ? () => setChatOverride(null)
-                : undefined
-            }
-          />
-
-          {detailsVisible ? (
-            <BotDetailsCard
-              environmentId={environmentId}
-              bot={bot}
-              activeThreadId={activeThreadId}
-              activeSection={drawerSection}
-              browserOpen={botRightPanelOpen && activeBotSurface?.kind === "preview"}
-              subagentsOpen={
-                botRightPanelOpen &&
-                (activeBotSurface?.kind === "subagents" ||
-                  activeBotSurface?.kind === "thread" ||
-                  activeBotSurface?.kind === "linked-thread")
-              }
-              canOpenBrowser={canOpenBrowser}
-              browserDisabledReason={browserDisabledReason}
-              onOpenSection={(section) => setDrawerSection(section)}
-              onOpenBrowser={() => void openBotBrowser()}
-              onOpenSubagents={openBotSubagents}
-              onNewChat={() => {
-                setDetailsOpen(false);
-                setDetailsPinnedWhilePanelOpen(false);
-                setChatOverride({ mode: "new" });
-              }}
-            />
-          ) : null}
+          <div className="flex min-h-0 flex-1 flex-col @[46rem]/bot-pane:flex-row">
+            {/* Reserve the card's width first. Use spare space on the left to
+                keep the conversation centered in wide panes. */}
+            <div
+              className={cn(
+                "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+                detailsVisible &&
+                  "@[46rem]/bot-pane:ml-[clamp(0px,100%_-_var(--chat-content-max-width)_-_6rem_-_var(--thread-details-panel-width)_-_0.75rem,calc(var(--thread-details-panel-width)_+_0.75rem))]",
+              )}
+            >
+              <BotChatCanvas
+                environmentId={environmentId}
+                bot={bot}
+                botState={botState}
+                activeThreadId={activeThreadId}
+                latestRunId={activeThreadShell?.latestRun?.runId ?? null}
+                canOperate={canOperate}
+                onStartedThread={(threadId) => setChatOverride({ mode: "thread", threadId })}
+                onResumeLatest={
+                  chatOverride?.mode === "new" && bot.latestThreadId
+                    ? () => setChatOverride(null)
+                    : undefined
+                }
+              />
+            </div>
+            {detailsVisible ? (
+              <BotDetailsCard
+                environmentId={environmentId}
+                bot={bot}
+                activeThreadId={activeThreadId}
+                activeSection={drawerSection}
+                browserOpen={botRightPanelOpen && activeBotSurface?.kind === "preview"}
+                subagentsOpen={
+                  botRightPanelOpen &&
+                  (activeBotSurface?.kind === "subagents" ||
+                    activeBotSurface?.kind === "thread" ||
+                    activeBotSurface?.kind === "linked-thread")
+                }
+                canOpenBrowser={canOpenBrowser}
+                browserDisabledReason={browserDisabledReason}
+                onOpenSection={(section) => setDrawerSection(section)}
+                onOpenBrowser={() => void openBotBrowser()}
+                onOpenSubagents={openBotSubagents}
+                onNewChat={() => {
+                  setDetailsOpen(false);
+                  setDetailsPinnedWhilePanelOpen(false);
+                  setChatOverride({ mode: "new" });
+                }}
+              />
+            ) : null}
+          </div>
         </div>
-
         {botRightPanelOpen && activeBotSurface !== null ? (
           <ChatRightPanel
             sheet={shouldUsePlanSidebarSheet}

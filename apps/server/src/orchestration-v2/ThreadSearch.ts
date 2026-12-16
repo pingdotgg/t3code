@@ -1,4 +1,6 @@
 import {
+  BOT_T3_CHANNEL,
+  BotId,
   IsoDateTime,
   MessageId,
   OrchestrationThreadSearchSource,
@@ -100,11 +102,13 @@ const SearchRequest = Schema.Struct({
   projectIds: Schema.NullOr(TokenList),
   /** Threads the caller already lists, left out before the hit limit. */
   excludedThreadIds: TokenList,
+  botsOnly: Schema.optionalKey(Schema.Boolean),
 });
 const SearchRow = Schema.Struct({
   messageId: MessageId,
   threadId: ThreadId,
   projectId: ProjectId,
+  botId: Schema.NullOr(BotId),
   source: OrchestrationThreadSearchSource,
   text: Schema.String,
   messageCreatedAt: Schema.NullOr(IsoDateTime),
@@ -374,18 +378,42 @@ export const messageHitsQuery = (
     hitLimit,
     projectIds,
     excludedThreadIds,
+    botsOnly,
   }: typeof SearchRequest.Encoded,
 ) => sql`
     WITH eligible AS MATERIALIZED (
-      SELECT threads.thread_id, threads.project_id
-      FROM orchestration_v2_projection_threads AS threads
-      INNER JOIN projection_projects AS projects
-        ON projects.project_id = threads.project_id
-      WHERE ${searchableThreadCondition(sql, "threads")}
-        AND projects.deleted_at IS NULL
-        AND (${projectIds} IS NULL
-          OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
-        AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
+      ${
+        botsOnly === true
+          ? sql`
+            SELECT threads.thread_id, threads.project_id, bot_conversations.bot_id
+            FROM bot_conversation AS bot_conversations
+            INNER JOIN bot
+              ON bot.bot_id = bot_conversations.bot_id
+            INNER JOIN orchestration_v2_projection_threads AS threads
+              ON threads.thread_id = bot_conversations.thread_id
+            INNER JOIN projection_projects AS projects
+              ON projects.project_id = threads.project_id
+            WHERE ${searchableThreadCondition(sql, "threads")}
+              AND projects.deleted_at IS NULL
+              AND bot_conversations.channel = ${BOT_T3_CHANNEL}
+              AND bot_conversations.conversation_key NOT LIKE 'routine:%'
+              AND bot_conversations.conversation_key != 'behaviour:proactive'
+              AND (${projectIds} IS NULL
+                OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
+              AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
+          `
+          : sql`
+            SELECT threads.thread_id, threads.project_id, NULL AS bot_id
+            FROM orchestration_v2_projection_threads AS threads
+            INNER JOIN projection_projects AS projects
+              ON projects.project_id = threads.project_id
+            WHERE ${searchableThreadCondition(sql, "threads")}
+              AND projects.deleted_at IS NULL
+              AND (${projectIds} IS NULL
+                OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
+              AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
+          `
+      }
     )
     ${
       match === null
@@ -394,6 +422,7 @@ export const messageHitsQuery = (
             messages.message_id AS "messageId",
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
+            eligible.bot_id AS "botId",
             messages.role AS source,
             json_extract(messages.payload_json, '$.text') AS text,
             messages.created_at AS "messageCreatedAt"
@@ -410,6 +439,7 @@ export const messageHitsQuery = (
             messages.message_id AS "messageId",
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
+            eligible.bot_id AS "botId",
             messages.role AS source,
             json_extract(messages.payload_json, '$.text') AS text,
             messages.created_at AS "messageCreatedAt"
@@ -506,7 +536,7 @@ export class ThreadSearch extends Context.Service<
     /** Message text matches, for clients that rank their own thread list. */
     readonly search: (
       input: OrchestrationSearchThreadsInput &
-        Pick<OrchestrationV2SearchThreadsInput, "projectIds">,
+        Pick<OrchestrationV2SearchThreadsInput, "projectIds" | "botsOnly">,
     ) => Effect.Effect<OrchestrationSearchThreadsResult, ThreadSearchError>;
     /**
      * Title, branch, pull request, and project matches ranked as the command
@@ -687,6 +717,7 @@ export const make = Effect.gen(function* () {
   const searchMessages = Effect.fn("ThreadSearch.search")(function* (
     input: OrchestrationSearchThreadsInput & {
       readonly projectIds: ReadonlyArray<ProjectId> | null;
+      readonly botsOnly?: boolean;
       /** Threads the caller already lists, which must not use up the limit. */
       readonly excludedThreadIds?: ReadonlySet<ThreadId>;
       /** Off for an agent's search, which has no use for the user's picks. */
@@ -721,6 +752,7 @@ export const make = Effect.gen(function* () {
           ...messageSearch,
           projectIds: input.projectIds,
           excludedThreadIds: [...(input.excludedThreadIds ?? [])],
+          ...(input.botsOnly === true ? { botsOnly: true } : {}),
         });
       }),
     );
@@ -790,6 +822,7 @@ export const make = Effect.gen(function* () {
         threadId: row.threadId,
         messageId: row.messageId,
         projectId: row.projectId,
+        ...(row.botId === null ? {} : { botId: row.botId }),
         source: row.source,
         snippet: buildSearchSnippet(text, offset),
         messageCreatedAt: row.messageCreatedAt,
@@ -799,7 +832,11 @@ export const make = Effect.gen(function* () {
   });
 
   const search: ThreadSearch["Service"]["search"] = (input) =>
-    searchMessages({ ...input, projectIds: input.projectIds ?? null });
+    searchMessages({
+      ...input,
+      projectIds: input.projectIds ?? null,
+      botsOnly: input.botsOnly === true,
+    });
 
   const emptyLatest = { latestUserMessageAt: null, hasAnyUserRoleMessage: 0 } as const;
   const rankTitles = Effect.fn("ThreadSearch.rankTitles")(function* <Row>(input: {
@@ -900,10 +937,12 @@ export const make = Effect.gen(function* () {
     });
     const messageHits = matches
       .filter((match) => titleById.has(match.threadId))
-      .map(({ quality: _quality, hits: _hits, messageId: _messageId, ...match }) => ({
-        ...match,
-        title: titleById.get(match.threadId)!,
-      }));
+      .map(
+        ({ quality: _quality, hits: _hits, messageId: _messageId, botId: _botId, ...match }) => ({
+          ...match,
+          title: titleById.get(match.threadId)!,
+        }),
+      );
     // Titles come first, but a fifth of the slots stay for message matches,
     // as the palette keeps its "In messages" section.
     const messageSlots = Math.min(messageHits.length, Math.floor(limit / 5));
@@ -1000,7 +1039,7 @@ export const searchThreadsWithOlderSettledRows = Effect.fn(
   const { olderSettledBefore, environmentLabel, titlesOnly, ...request } = input.request;
   const messages: OrchestrationV2SearchThreadsResult =
     titlesOnly === true ? { matches: [] } : yield* input.search(request);
-  if (olderSettledBefore === undefined) return messages;
+  if (olderSettledBefore === undefined || request.botsOnly === true) return messages;
   // Ranked before the rows' transaction, so scoring never holds the shared reader.
   const threadIds = yield* input.searchOlderSettled({
     query: request.query,

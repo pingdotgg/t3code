@@ -4851,6 +4851,8 @@ export const OrchestrationV2SearchThreadsInput = Schema.Struct({
   projectIds: Schema.optionalKey(Schema.Array(ProjectId)),
   /** The client's name for this environment, which its own ranking also matches. */
   environmentLabel: Schema.optionalKey(Schema.String),
+  /** Limits matches to the owner's bot chats (including historical ones) and attaches `botId`. */
+  botsOnly: Schema.optionalKey(Schema.Boolean),
   /** Skips message search, for pickers that match titles only. */
   titlesOnly: Schema.optionalKey(Schema.Boolean),
 });

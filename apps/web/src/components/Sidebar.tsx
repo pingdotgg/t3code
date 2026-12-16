@@ -3746,7 +3746,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const handleBotSearchEnter = (options?: { readonly split?: "right" | "bottom" }) => {
     const firstBotLink = sidebarContentRef.current?.querySelector<HTMLElement>(
-      '[data-sidebar-row^="bot:"], [data-sidebar-row^="org-bot:"]',
+      '[data-sidebar-row^="bot-chat:"], [data-sidebar-row^="bot:"], [data-sidebar-row^="org-bot:"]',
     );
     if (!firstBotLink) return;
     if (options?.split) {

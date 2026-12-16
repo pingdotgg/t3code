@@ -936,6 +936,41 @@ describe("a bot's secret request", () => {
     });
   }
 
+  it("keeps bot messages and the composer clear of details as the pane resizes", async () => {
+    using _style = appStyles();
+    using _environment = installFakeEnvironment([chat]);
+    using _bots = answerRpc(WS_METHODS.botsList, () =>
+      Effect.succeed({ bots: [{ ...bot, latestThreadId: chat.id }] }),
+    );
+    using _requests = answerRpc(WS_METHODS.botsSecretRequestList, () =>
+      Effect.succeed({ requests: [] }),
+    );
+    await using _app = await openBot();
+    const answer = page.getByText("Answer 29 for bot-chat.");
+    await expect.element(answer).toBeInViewport();
+    const editor = page.getByTestId("composer-editor");
+    const toggle = page.getByRole("button", { name: "Toggle bot details panel" });
+    for (const width of [1180, 1788, 880]) {
+      await page.viewport(width, 1084);
+      await vi.waitFor(() => {
+        const details = document
+          .querySelector("[data-thread-details-card]")!
+          .getBoundingClientRect();
+        const composer = editor
+          .element()
+          .closest('[data-slot="composer-shell"]')!
+          .getBoundingClientRect();
+        expect(details.width).toBeGreaterThan(0);
+        for (const rect of [answer.element().getBoundingClientRect(), composer]) {
+          expect(rect.right <= details.left || rect.top >= details.bottom).toBe(true);
+        }
+      });
+    }
+    await userEvent.click(toggle);
+    await vi.waitFor(() => expect(document.querySelector("[data-thread-details-card]")).toBeNull());
+    await expect.element(editor).toBeInViewport();
+  });
+
   // An owner reads the end of a long chat; a card at the top of the page went unseen.
   it("pops out of the composer under a long chat, above the last message", async () => {
     using _style = appStyles();

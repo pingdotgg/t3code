@@ -127,6 +127,7 @@ export const ThreadSearchScope = Schema.Struct({
     Schema.Record(Schema.String, Schema.Array(ProjectId)),
   ),
   environmentLabels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  botsOnly: Schema.optionalKey(Schema.Boolean),
   titlesOnly: Schema.optionalKey(Schema.Boolean),
 });
 export type ThreadSearchScope = typeof ThreadSearchScope.Type;
@@ -216,9 +217,10 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
       let failures = 0;
 
       for (const environmentId of environmentIds) {
-        const before = options.olderSettledBefore
-          ? get(options.olderSettledBefore(environmentId))
-          : null;
+        const before =
+          !scope.botsOnly && options.olderSettledBefore
+            ? get(options.olderSettledBefore(environmentId))
+            : null;
         if (!searchMessages && before === null) continue;
         const label = scope.environmentLabels?.[environmentId];
         const envProjectIds = scope.projectIdsByEnvironment?.[environmentId];
@@ -228,6 +230,7 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
         const result = get(
           options.getSearchAtom(environmentId, {
             query,
+            ...(scope.botsOnly ? { botsOnly: true } : {}),
             ...(envProjectIds === undefined ? {} : { projectIds: envProjectIds }),
             ...(before === null
               ? {}

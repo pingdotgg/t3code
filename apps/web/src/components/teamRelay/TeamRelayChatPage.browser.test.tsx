@@ -499,6 +499,17 @@ describe("Messaging collaboration", () => {
     ...extra,
   });
 
+  it("searches message text on Enter even when a channel has the same name", async () => {
+    setup();
+    await using _ = await renderAt("g:general");
+    const field = page.getByRole("searchbox", { name: "Search messaging" });
+    await userEvent.fill(field, "general");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(page.getByRole("textbox", { name: "Search messages" }))
+      .toHaveValue("general");
+  });
+
   it("has one rail: channels and DMs sit in the main sidebar, with no second column", async () => {
     setup();
     await using _ = await renderAt("g:general");
