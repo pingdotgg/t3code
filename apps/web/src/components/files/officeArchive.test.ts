@@ -111,6 +111,23 @@ describe("Word preview limits", () => {
   });
 
   const text = "x".repeat(140_000);
+  it("drops several relationships and keeps the ones between them", async () => {
+    const hyperlink = (id: string, target: string) =>
+      `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${target}" TargetMode="External"/>`;
+    const result = await prepared(
+      await wordFile(
+        paragraph("Body text"),
+        {},
+        "",
+        hyperlink("drop1", " https://") +
+          hyperlink("keep", "https://example.com/") +
+          hyperlink("drop2", "\\\\server\\share"),
+      ),
+    );
+    expect(await result.part("word/_rels/document.xml.rels")).toBe(
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${hyperlink("keep", "https://example.com/")}</Relationships>`,
+    );
+  });
   it.each([
     ["on its own", `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`],
     [
