@@ -6600,9 +6600,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               scans.join("\n"),
             );
           }
-          // The fold plan finds work rows through its index and reads no node row. The index
-          // from the cheaper migration 139 lacks the tool name and workspace preparation
-          // expressions, so those two still read the payload until a follow-up restores them.
+          // The fold plan reads work rows from its index: no item or node row, and no payload.
           const foldPlanQuery = turnFoldStatements.find(([text]) =>
             text.includes("FROM json_each(?) AS wanted"),
           );
@@ -6616,6 +6614,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           assert.include(
             foldPlan,
             "USING COVERING INDEX orchestration_v2_projection_nodes_root_idx",
+          );
+          const foldBytecode = copy
+            .prepare(`EXPLAIN ${foldPlanQuery![0]}`)
+            .all(...(foldPlanQuery![1] as ReadonlyArray<NodeSqlite.SQLInputValue>));
+          assert.isFalse(
+            foldBytecode.some(
+              (op) => typeof op.p4 === "string" && (op.p4 === "$.toolName" || op.p4 === "$.input"),
+            ),
           );
           const boundedRunsQuery = turnFoldStatements.find(([text]) =>
             text.includes("SELECT payload_json FROM orchestration_v2_projection_runs"),
