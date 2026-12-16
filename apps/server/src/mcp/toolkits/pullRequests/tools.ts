@@ -617,6 +617,11 @@ export const ReadPullRequestResult = Schema.Struct({
   headBranch: Schema.String,
   baseBranch: Schema.String,
   headSha: Schema.NullOr(Schema.String),
+  reviewDecision: Schema.NullOr(PullRequestReviewDecision),
+  reviewers: Schema.Array(Schema.String).annotate({
+    description:
+      "GitHub: outstanding review requests (logins or org/team). Other hosts may include reviewers who already reviewed.",
+  }),
   mergeability: PullRequestMergeability,
   behindBy: Schema.NullOr(Schema.Int),
   autoMergeEnabled: Schema.NullOr(Schema.Boolean),
@@ -732,7 +737,8 @@ export const MergePullRequestResult = Schema.Struct({
 export type MergePullRequestResult = typeof MergePullRequestResult.Type;
 
 const ReadPullRequestTool = Tool.make("pull_request_read", {
-  description: "Read a PR's state and check counts. `include` adds detail.",
+  description:
+    "Read a PR's state, reviewers, review decision, and check counts. `include` adds detail.",
   parameters: Schema.Struct({
     ...ThreadPullRequestInput.fields,
     include: Schema.optional(
