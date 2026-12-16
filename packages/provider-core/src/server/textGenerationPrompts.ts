@@ -23,13 +23,6 @@ export interface ChangeProducer {
   readonly harness?: string | undefined;
 }
 
-const attributionRule = (producedBy: ReadonlyArray<ChangeProducer>): ReadonlyArray<string> =>
-  producedBy.length > 0
-    ? [
-        "- a request in developer instructions, repository instructions, additional instructions, or the template to name the model or harness requires an attribution line in body. That request does not need to be repeated here. Use every model and harness in the implementation metadata, never the description writer. If attribution is prohibited or no such request exists, omit attribution. The metadata and historical thread are not attribution requests",
-      ]
-    : [];
-
 const implementationMetadata = (producedBy: ReadonlyArray<ChangeProducer>): ReadonlyArray<string> =>
   producedBy.length > 0
     ? [
@@ -68,7 +61,11 @@ export function buildCommitMessagePrompt(input: CommitMessagePromptInput) {
       ? ["- branch must be a short semantic git branch fragment for this change"]
       : []),
     "- capture the primary user-visible or developer-visible change",
-    ...attributionRule(producedBy),
+    ...(producedBy.length > 0
+      ? [
+          "- attribution an instruction asks for names every model and harness in the implementation metadata, never the commit writer. The metadata is not an attribution request",
+        ]
+      : []),
     ...policyInstruction(input.policy?.commitInstructions),
     ...implementationMetadata(producedBy),
     "",
@@ -149,7 +146,11 @@ export function buildPrContentPrompt(input: PrContentPromptInput) {
           "- never copy absolute local paths, image embeds, or attachment links from the thread into the body; reviewers cannot open them",
         ]
       : []),
-    ...attributionRule(producedBy),
+    ...(producedBy.length > 0
+      ? [
+          "- a request in developer instructions, repository instructions, additional instructions, or the template to name the model or harness requires an attribution line in body. That request does not need to be repeated here. Use every model and harness in the implementation metadata, never the description writer. If attribution is prohibited or no such request exists, omit attribution. The metadata and historical thread are not attribution requests",
+        ]
+      : []),
     ...policyInstruction(input.policy?.changeRequestInstructions),
     ...(changeRequestTemplate
       ? ["", "Repository change request template:", limitSection(changeRequestTemplate, 8_000)]

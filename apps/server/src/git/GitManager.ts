@@ -347,12 +347,15 @@ interface ThreadContext {
   // Unlike producedBy, never falls back to the thread's selected model: a commit message
   // should not credit a model that has not run.
   readonly startedProducedBy: ThreadContext["producedBy"];
+  // Co-authored-by values for started runs whose agent has a known git identity.
+  readonly coAuthors: ReadonlyArray<string>;
   // Rendered on demand: only the PR description uses the digest.
   readonly history: () => string | undefined;
 }
 const NO_THREAD_CONTEXT: ThreadContext = {
   producedBy: undefined,
   startedProducedBy: undefined,
+  coAuthors: [],
   history: () => undefined,
 };
 // One action reads its thread once; the commit and the PR description share the result.
@@ -798,6 +801,29 @@ function isCommitAction(
   return action === "commit" || action === "commit_push" || action === "commit_push_pr";
 }
 
+// The identities these agents credit themselves with; "Remove agent credits when merging" strips them.
+const AGENT_CO_AUTHORS: Partial<Record<ProviderDriverKind, string>> = {
+  [ProviderDriverKind.make("claudeAgent")]: "Claude <noreply@anthropic.com>",
+  [ProviderDriverKind.make("codex")]: "Codex <noreply@openai.com>",
+};
+
+function appendCoAuthors(body: string, coAuthors: ReadonlyArray<string>): string {
+  const trimmed = body.trim();
+  const lower = trimmed.toLowerCase();
+  const missing = coAuthors.filter(
+    (coAuthor) => !lower.includes(coAuthor.slice(coAuthor.indexOf("<")).toLowerCase()),
+  );
+  if (missing.length === 0) return trimmed;
+  const trailers = missing.map((coAuthor) => `Co-authored-by: ${coAuthor}`).join("\n");
+  if (trimmed.length === 0) return trailers;
+  const lastParagraph = trimmed.slice(trimmed.lastIndexOf("\n\n") + 1);
+  const endsWithTrailers = lastParagraph
+    .trim()
+    .split("\n")
+    .every((line) => /^[A-Za-z][\w-]*: \S/.test(line));
+  return `${trimmed}${endsWithTrailers ? "\n" : "\n\n"}${trailers}`;
+}
+
 function formatCommitMessage(subject: string, body: string): string {
   const trimmedBody = body.trim();
   if (trimmedBody.length === 0) {
@@ -1039,16 +1065,15 @@ export const make = Effect.gen(function* () {
         .filter((run) => visibleRunIds.has(run.id) && run.startedAt !== null)
         .map((run) => run.modelSelection);
       const providers = yield* providerRegistry.getProviders;
+      const driverOf = (instanceId: ModelSelection["instanceId"]) =>
+        providers.find((provider) => provider.instanceId === instanceId)?.driver ??
+        ProviderDriverKind.make(instanceId);
       const producedBy = Arr.dedupeWith(
         (runSelections.length > 0 ? runSelections : [thread.modelSelection]).map(
           ({ instanceId, model }) => {
             // The instance's displayName is a user label (often an account), not the harness.
             // Default instances are named after their driver; a removed custom one names nothing.
-            const harness =
-              PROVIDER_DISPLAY_NAMES[
-                providers.find((provider) => provider.instanceId === instanceId)?.driver ??
-                  ProviderDriverKind.make(instanceId)
-              ];
+            const harness = PROVIDER_DISPLAY_NAMES[driverOf(instanceId)];
             return harness === undefined ? { model } : { model, harness };
           },
         ),
@@ -1057,6 +1082,9 @@ export const make = Effect.gen(function* () {
       return {
         producedBy,
         startedProducedBy: runSelections.length > 0 ? producedBy : undefined,
+        coAuthors: Arr.dedupe(
+          runSelections.flatMap(({ instanceId }) => AGENT_CO_AUTHORS[driverOf(instanceId)] ?? []),
+        ),
         history: () => {
           const selected = selectHistory({
             messages: visibleTurnItems.flatMap(
@@ -2947,7 +2975,7 @@ export const make = Effect.gen(function* () {
       }
 
       const policy = yield* resolveStylePolicy(input.cwd, input.settings);
-      const { startedProducedBy: producedBy } = input.threadContext
+      const { startedProducedBy: producedBy, coAuthors } = input.threadContext
         ? yield* input.threadContext
         : NO_THREAD_CONTEXT;
 
@@ -2969,11 +2997,12 @@ export const make = Effect.gen(function* () {
           ),
         );
 
+      const body = appendCoAuthors(generated.body, coAuthors);
       return {
         subject: generated.subject,
-        body: generated.body,
+        body,
         ...(generated.branch !== undefined ? { branch: generated.branch } : {}),
-        commitMessage: formatCommitMessage(generated.subject, generated.body),
+        commitMessage: formatCommitMessage(generated.subject, body),
       };
     },
   );

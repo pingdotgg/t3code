@@ -3663,10 +3663,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       action: input.action,
       threadId: input.threadId,
     });
-    return prompts;
+    const message = (yield* runGit(repoDir, ["log", "-1", "--pretty=%B"])).stdout.trim();
+    return { ...prompts, message };
   });
 
-  it.effect("Create PR tells the commit writer which models and harnesses made the change", () =>
+  it.effect("Create PR credits the agents that made the change in the commit", () =>
     Effect.gen(function* () {
       const threadId = ThreadId.make("thread:commit-thread-model");
       const instanceId = claudeWorkProvider.instanceId;
@@ -3702,13 +3703,17 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }
       // The commit prompt carries the producers, not the thread's history.
       expect(prompts.commit).not.toContain("Add the file");
+      // The writer returned an empty body; T3 credits the started Claude run itself.
+      expect(prompts.message).toBe(
+        "Add commit model file\n\nCo-authored-by: Claude <noreply@anthropic.com>",
+      );
     }),
   );
 
   it.effect("commit does not credit the selected model when no run has started", () =>
     Effect.gen(function* () {
       const threadId = ThreadId.make("thread:commit-no-started-run");
-      const { commit } = yield* commitPrompt({
+      const { commit, message } = yield* commitPrompt({
         action: "commit",
         threadId,
         seed: (worktreePath) =>
@@ -3730,6 +3735,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
       expect(commit).not.toContain("Implementation metadata");
       expect(commit).not.toContain("claude-opus-5-5");
+      expect(message).toBe("Add commit model file");
     }),
   );
 
