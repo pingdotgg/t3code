@@ -44,7 +44,8 @@ const REPLY_WAIT_MS = 10_000;
 // Browsers fill the system voice list shortly after load, not on the first call.
 const VOICES_WAIT_MS = 1_500;
 
-const hosts = new Map<string, VoiceModeHost>();
+// A thread can be open in two composers at once, such as a side chat and the main view.
+const hosts = new Map<string, ReadonlyArray<VoiceModeHost>>();
 const hostKey = scopedThreadKey;
 
 let state: VoiceModeState = VOICE_MODE_OFF;
@@ -57,6 +58,13 @@ let clock: ReturnType<typeof setInterval> | null = null;
 let lastDictation: VoiceModeDictation | null = null;
 // The recording voice mode follows, which the composer stops owning once it shows another thread.
 let followed: { readonly session: VoiceInputSession; readonly ownerKey: string } | null = null;
+// The draft voice mode last started a recording for, known before that recording has a session.
+let listeningOwner: string | null = null;
+
+/** The composer now mounted for `started`'s thread; a second composer for it replaces the first. */
+function liveHost(started: VoiceModeHost): VoiceModeHost | null {
+  return host && hostKey(host.threadRef) === hostKey(started.threadRef) ? host : null;
+}
 
 function sameView(a: VoiceModeView, b: VoiceModeView) {
   return (
@@ -127,12 +135,13 @@ function followDictation(session: VoiceInputSession, ownerKey: string) {
   // Levels arrive about 20 times a second; they reach only the machine, never a React render.
   const onLevel = () => {
     if (state.phase !== "listening") return;
-    const activity = session.getActivity();
-    const preview = activity.preview;
+    const preview = session.getActivity().preview;
+    // The session publishes its activity after this listener runs; the history already has the level.
+    const levels = session.getLevelHistory();
     dispatch({
       type: "sample",
       at: Date.now(),
-      level: activity.level,
+      level: levels[levels.length - 1] ?? 0,
       previewLength: preview ? preview.committed.length + preview.tentative.length : 0,
     });
   };
@@ -151,6 +160,7 @@ function stopWatching() {
   releaseDictation = null;
   lastDictation = null;
   followed = null;
+  listeningOwner = null;
   host = null;
 }
 
@@ -168,7 +178,7 @@ function startWatching(current: VoiceModeHost) {
     readingQueued = true;
     queueMicrotask(() => {
       readingQueued = false;
-      if (host === current)
+      if (liveHost(current))
         dispatch({ type: "reading", at: Date.now(), reading: readAloudController.getSnapshot() });
     });
   });
@@ -251,7 +261,7 @@ async function resolveReply(current: VoiceModeHost, runId: string) {
     waitForReply(current.threadRef, runId),
     readingSettings(),
   ]);
-  if (host !== current) return;
+  if (!liveHost(current)) return;
   speakSettings = settings;
   dispatch({
     type: "reply",
@@ -313,18 +323,26 @@ async function showNotice(notice: VoiceModeNotice, current: VoiceModeHost | null
 function runEffect(effect: VoiceModeEffect, current: VoiceModeHost) {
   switch (effect.type) {
     case "start-listening": {
+      // A reply already being read keeps the microphone closed until the reading ends.
+      const reading = readAloudController.getSnapshot();
+      if (reading.status === "loading" || reading.status === "playing") {
+        dispatch({ type: "reading", at: Date.now(), reading });
+        return;
+      }
       const session = current.session();
-      if (session) followDictation(session, current.ownerKey());
+      listeningOwner = current.ownerKey();
+      if (session) followDictation(session, listeningOwner);
       void current.startDictation().finally(() => {
-        if (host !== current) return;
-        const latest = current.session();
-        if (latest && latest !== session) followDictation(latest, current.ownerKey());
+        const live = liveHost(current);
+        if (!live) return;
+        const latest = live.session();
+        if (latest && latest !== session) followDictation(latest, live.ownerKey());
         dispatch({
           type: "listen-settled",
           at: Date.now(),
           attempt: effect.attempt,
           dictation: latest
-            ? readDictation(latest, current.ownerKey())
+            ? readDictation(latest, live.ownerKey())
             : { phase: "idle", errorCode: null, sendQueued: false },
         });
       });
@@ -333,19 +351,35 @@ function runEffect(effect: VoiceModeEffect, current: VoiceModeHost) {
     case "submit":
       current.submit();
       return;
-    case "cancel-listening":
-      if (followed && followed.session.ownerKey === followed.ownerKey) followed.session.cancel();
+    case "cancel-listening": {
+      // A first recording gets its session while it starts, after there was one to follow.
+      const session = followed?.session ?? current.session();
+      const owner = followed?.ownerKey ?? listeningOwner;
+      if (session && owner !== null && session.ownerKey === owner) session.cancel();
       // Also drops a start still waiting on setup, which would record after voice mode ended.
-      current.cancelDictation();
+      // A composer that shows another thread by now keeps that thread's own dictation.
+      if (owner === null || current.ownerKey() === owner) current.cancelDictation();
       return;
+    }
     case "find-reply":
       void resolveReply(current, effect.runId);
       return;
     case "speak": {
       const settings = speakSettings;
       if (!settings) return;
+      // A recording begun by hand is not read over; the machine takes it as the next utterance.
+      const session = current.session();
+      if (session) {
+        listeningOwner = current.ownerKey();
+        followDictation(session, listeningOwner);
+        const dictation = readDictation(session, listeningOwner);
+        if (dictation.phase === "preparing" || dictation.phase === "recording") {
+          dispatch({ type: "dictation", at: Date.now(), dictation });
+          return;
+        }
+      }
       void readAloudController.start(effect.readId, effect.markdown, settings).then(() => {
-        if (host === current)
+        if (liveHost(current))
           dispatch({
             type: "speak-settled",
             at: Date.now(),
@@ -368,20 +402,25 @@ function runEffect(effect: VoiceModeEffect, current: VoiceModeHost) {
 /** The thread composer offers voice mode while it is mounted. */
 export function registerVoiceModeHost(next: VoiceModeHost): () => void {
   const key = hostKey(next.threadRef);
-  hosts.set(key, next);
+  hosts.set(key, [...(hosts.get(key) ?? []), next]);
   if (host && hostKey(host.threadRef) === key) host = next;
   for (const listener of listeners) listener();
   return () => {
-    if (hosts.get(key) !== next) return;
-    hosts.delete(key);
-    // The thread's composer left: another thread is open, so voice mode ends.
-    if (host === next) dispatch({ type: "disable" });
+    const rest = (hosts.get(key) ?? []).filter((mounted) => mounted !== next);
+    if (rest.length > 0) hosts.set(key, rest);
+    else hosts.delete(key);
+    if (host === next) {
+      const other = rest.at(-1);
+      // The thread's last composer left: another thread is open, so voice mode ends.
+      if (other) host = other;
+      else dispatch({ type: "disable" });
+    }
     for (const listener of listeners) listener();
   };
 }
 
 export function enableVoiceMode(ref: ScopedThreadRef) {
-  const next = hosts.get(hostKey(ref));
+  const next = hosts.get(hostKey(ref))?.at(-1);
   if (!next) return;
   if (state.phase !== "off") dispatch({ type: "disable" });
   startWatching(next);

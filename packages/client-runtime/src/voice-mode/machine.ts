@@ -276,6 +276,12 @@ function onDictation(
   dictation: VoiceModeDictation,
   at: number,
 ): VoiceModeTransition {
+  // A recording begun by hand while a reply is read: the reading stops and voice mode listens.
+  if (
+    state.phase === "speaking" &&
+    (dictation.phase === "preparing" || dictation.phase === "recording")
+  )
+    return listen(contextOf(state), at, [{ type: "stop-speaking" }]);
   if (state.phase === "listening") {
     const context = contextOf(state);
     switch (dictation.phase) {

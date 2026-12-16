@@ -2503,7 +2503,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             threadRef={voiceModeThreadRef}
             voiceMode={voiceMode?.view ?? null}
             micShown={Boolean(showMic)}
-            disabled={dictationDisabled || speechInput.busyElsewhere}
+            disabled={
+              !canOperateThread ||
+              environmentUnavailable !== null ||
+              projectSelectionRequired ||
+              speechInput.busyElsewhere
+            }
             shortcutLabel={shortcutLabelForCommand(keybindings, "composer.voiceMode", {
               context: { terminalFocus: false, terminalOpen },
             })}
