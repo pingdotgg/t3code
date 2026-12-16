@@ -749,6 +749,19 @@ describe("composer and pull request shortcuts", () => {
     }
   });
 
+  it("leaves mod+enter and mod+backspace to other text fields during an approval", () => {
+    const context = { approvalPending: true, editableFocus: true, composerFocus: false };
+    for (const key of ["Enter", "Backspace"]) {
+      assert.notInclude(
+        ["approval.accept", "approval.decline"],
+        resolveShortcutCommand(event({ key, metaKey: true }), DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform: "MacIntel",
+          context,
+        }),
+      );
+    }
+  });
+
   const altEffortBindings = compileResolvedKeybindingsConfig([
     { key: "mod+alt+e", command: "composer.effort", when: "!terminalFocus" },
   ]);

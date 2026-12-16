@@ -134,8 +134,16 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
     when: "!terminalFocus && (!editableFocus || composerFocus) && (isMac || !composerFocus || composerEmpty)",
   },
   // After the composer send chords: the last matching rule wins while an approval waits.
-  { key: "mod+enter", command: "approval.accept", when: "approvalPending" },
-  { key: "mod+backspace", command: "approval.decline", when: "approvalPending" },
+  {
+    key: "mod+enter",
+    command: "approval.accept",
+    when: "approvalPending && (!editableFocus || composerFocus)",
+  },
+  {
+    key: "mod+backspace",
+    command: "approval.decline",
+    when: "approvalPending && (!editableFocus || composerFocus)",
+  },
   { key: "mod+n", command: "chat.new", when: "!terminalFocus" },
   { key: "mod+shift+o", command: "chat.new", when: "!terminalFocus" },
   { key: "mod+shift+n", command: "chat.newLocal", when: "!terminalFocus" },

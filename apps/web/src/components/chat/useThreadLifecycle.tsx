@@ -56,6 +56,8 @@ import { titleRegenerationToast } from "../threadTitleRegenerationToast";
 import { newMessageId } from "~/lib/utils";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { getClientSettings } from "../../hooks/useSettings";
+import { readLocalApi } from "../../localApi";
+import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { eventDocument, useOwnerWindow } from "../../lib/ownerWindow";
 import { popOutThread, useReturnToMainWindow } from "../../threadPopoutActions";
 import { threadPopoutsSupported } from "../../threadPopoutStore";
@@ -791,9 +793,20 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         return false;
       if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
       if (event.repeat || !activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
-      void archiveThread(activeThreadRef).then(
-        toastThreadActionFailure(messages(msg("Failed to archive thread"))),
-      );
+      const { title } = activeThreadShell;
+      const threadRef = activeThreadRef;
+      void (async () => {
+        const localApi = readLocalApi();
+        if (getClientSettings().confirmThreadArchive && localApi) {
+          const confirmed = await settlePromise(() =>
+            localApi.dialogs.confirm(messages(msg`Archive thread "${{ title }}"?`)),
+          );
+          if (confirmed._tag === "Failure" || !confirmed.value) return;
+        }
+        return archiveThread(threadRef).then(
+          toastThreadActionFailure(messages(msg("Failed to archive thread"))),
+        );
+      })();
     },
     "thread.delete": ({ event }) => {
       if (eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
