@@ -961,6 +961,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
             expect((yield* generation.generateBranchName(request)).branch).toContain("fix-layout");
           }
           expect(yield* takeRequest("session/start")).toMatchObject({
+            kind: "ephemeral",
             agentConfig: {
               agent: "ask",
               autoApprove: false,

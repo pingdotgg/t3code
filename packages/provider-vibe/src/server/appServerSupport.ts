@@ -134,8 +134,8 @@ export const serveVibeFileTool = Effect.fn("VibeAppServer.serveFileTool")(functi
   if (!filePath) return yield* refuse("invalid_params", "path is required");
   const absolute = path.resolve(root, filePath);
   // Canonicalize the parent directory so a symlinked ancestor cannot redirect the I/O
-  // outside the checkout, then contain-check the canonical target. The canonical path is
-  // what gets read/written, so the check and the I/O cannot diverge.
+  // outside the checkout, then contain-check the canonical target. This does not guard against
+  // a process swapping path components mid-request: it already has the user's file access.
   const parent = yield* fileSystem
     .realPath(path.dirname(absolute))
     .pipe(Effect.orElseSucceed(() => path.dirname(absolute)));
