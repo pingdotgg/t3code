@@ -8445,10 +8445,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const registered = subagents.get(entry.task_id);
               if (registered === undefined || tasks.some((owed) => owed.taskId === entry.task_id))
                 continue;
+              // Not "subagent": the Agent has ended, so it must not count as running.
               tasks.push({
                 taskId: entry.task_id,
-                kind: "subagent",
-                childThreadId: registered.childThreadId,
+                kind: "background_task",
                 ...(registered.task.title ? { description: registered.task.title } : {}),
               });
             }
@@ -16555,10 +16555,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   return updated;
                 });
                 // The subagent wakes this continuation owed are now its run's work.
+                const subagents = yield* Ref.get(sessionSubagentsByTaskId);
                 if (
                   (yield* Ref.get(lastProviderThreadByNativeThread))
                     .get(nativeThreadId)
-                    ?.pendingBackgroundTasks?.some((task) => task.kind === "subagent")
+                    ?.pendingBackgroundTasks?.some((task) => subagents.has(task.taskId))
                 ) {
                   yield* emitRosterUpdate(nativeThreadId, context);
                 }
