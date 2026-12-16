@@ -246,6 +246,19 @@ function applyIncoming(
   return { sequence, events: [...state.events, entry].slice(-INCOMING_LIMIT) };
 }
 
+let overviewRevision = 0;
+
+/**
+ * Each `overviewChanged` as a value never seen before. A refresh trigger fires only when its
+ * value changes, and every `overviewChanged` compares equal to the last, so passing the events
+ * through refreshed the overview (and its unread counts) once and never again.
+ */
+export const overviewChangeSignals = <E, R>(stream: Stream.Stream<TeamRelayChatEvent, E, R>) =>
+  stream.pipe(
+    Stream.filter((event) => event._tag === "overviewChanged"),
+    Stream.map(() => (overviewRevision += 1)),
+  );
+
 function createTeamRelayChatAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | Persistence.EnvironmentCacheStore | R, E>,
   commandScheduler: ReturnType<typeof createAtomCommandScheduler>,
@@ -253,7 +266,7 @@ function createTeamRelayChatAtoms<R, E>(
   const overviewChanges = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
     label: "environment-data:team-relay:chat-overview-changes",
     tag: WS_METHODS.teamRelayChatSubscribe,
-    transform: (stream) => stream.pipe(Stream.filter((event) => event._tag === "overviewChanged")),
+    transform: overviewChangeSignals,
   });
   const chatOverview = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:team-relay:chat-overview",
@@ -317,7 +330,9 @@ function createTeamRelayChatAtoms<R, E>(
       tag: WS_METHODS.teamRelayChatAction,
       scheduler: commandScheduler,
       onSuccess: ({ environmentId, input }, registry) =>
-        ["createChannel", "join", "leave", "startDm", "sendConfidential"].includes(input._tag ?? "")
+        ["createChannel", "join", "leave", "startDm", "sendConfidential", "forward"].includes(
+          input._tag ?? "",
+        )
           ? refreshOverview(environmentId, registry)
           : Effect.void,
     }),

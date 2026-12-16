@@ -1,5 +1,7 @@
 import {
   BOT_WRITE_WINDOW_CHOICES,
+  TEAM_RELAY_FORWARD_TAG,
+  TeamRelayForward,
   type BotWriteWindowChoice,
   TEAM_RELAY_AGENT_REF_ID,
   type TeamRelayAttachment,
@@ -7,6 +9,8 @@ import {
   type TeamRelayReaction,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { KIND, tagValue, tagValues, threadRefsOf, type NostrEvent } from "./nostr.ts";
 import type { RelayConnection } from "./relayConnection.ts";
 
@@ -34,6 +38,14 @@ const attachmentsOf = (event: Pick<NostrEvent, "tags">): Array<TeamRelayAttachme
   });
 
 const GROUP_ID = /^[a-z0-9_-]{1,64}$/;
+
+const decodeForward = Schema.decodeOption(Schema.fromJsonString(TeamRelayForward));
+
+/** A forward's snapshot; a malformed tag leaves the message as its plain-text quote. */
+const forwardOf = (event: Pick<NostrEvent, "tags">): TeamRelayForward | undefined => {
+  const json = event.tags.find((tag) => tag[0] === TEAM_RELAY_FORWARD_TAG)?.[1];
+  return json === undefined ? undefined : Option.getOrUndefined(decodeForward(json));
+};
 
 /** Tag `["t3_agent", environmentId?, threadId?]`: an agent sent this for its author. */
 const AGENT_TAG = "t3_agent";
@@ -92,6 +104,7 @@ const messageOf = (event: NostrEvent): TeamRelayChatMessage => {
     ?.slice(1)
     .filter(isWindowChoice);
   const writeWindow = writeWindowOf(event, mentions);
+  const forwarded = forwardOf(event);
   return {
     ...(refs.rootId && HEX.test(refs.rootId)
       ? {
@@ -120,6 +133,7 @@ const messageOf = (event: NostrEvent): TeamRelayChatMessage => {
         }
       : {}),
     ...(writeWindow === undefined ? {} : { writeWindow }),
+    ...(forwarded === undefined ? {} : { forwarded }),
   };
 };
 

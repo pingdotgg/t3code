@@ -6,6 +6,7 @@ import {
   type TeamRelayChatMessage,
   type TeamRelayChatOverview,
   type TeamRelayReaction,
+  teamRelayForwardComment,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
@@ -15,6 +16,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
+  type ReactNode,
 } from "react";
 import {
   CheckIcon,
@@ -23,6 +25,7 @@ import {
   EllipsisIcon,
   ImageIcon,
   EyeOffIcon,
+  ForwardIcon,
   LinkIcon,
   MessageSquareReplyIcon,
   PencilIcon,
@@ -46,6 +49,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import { TeamRelayAttachments, type TeamRelayImagePreviewSource } from "./TeamRelayAttachments";
 import { TeamRelayAvatar } from "./TeamRelayAvatar";
+import { TeamRelayForwardCard } from "./TeamRelayForwardCard";
 import { useOpenTeamRelayProfile } from "./TeamRelayProfile";
 import {
   RELAY_MESSAGE_TEXT,
@@ -111,6 +115,8 @@ export interface TeamRelayMessageCapabilities {
   readonly edit: boolean;
   readonly pin: boolean;
   readonly markUnread: boolean;
+  /** Copy the message into another conversation; never from a confidential DM. */
+  readonly forward: boolean;
 }
 
 export interface TeamRelayMessageHandlers {
@@ -125,6 +131,7 @@ export interface TeamRelayMessageHandlers {
   ) => void;
   readonly onPin: (message: TeamRelayChatMessage, pinned: boolean) => void;
   readonly onMarkUnread: (messageId: string) => void;
+  readonly onForward: (message: TeamRelayChatMessage) => void;
   readonly onDownload: (attachment: TeamRelayAttachment) => void;
   /** Wraps an author's avatar or name so a click opens their profile. */
   readonly renderPerson?: (pubkey: string, children: ReactElement) => ReactElement;
@@ -214,6 +221,7 @@ export function TeamRelayMessageRow({
   handlers,
   highlighted,
   busy,
+  receipt,
 }: {
   readonly item: TeamRelayMessageItem;
   readonly overview: TeamRelayChatOverview;
@@ -227,9 +235,13 @@ export function TeamRelayMessageRow({
   readonly handlers: TeamRelayMessageHandlers;
   readonly highlighted: boolean;
   readonly busy: boolean;
+  /** The read receipt, when this is this person's last message. */
+  readonly receipt?: ReactNode;
 }) {
   const gt = useGT();
   const message = item.message;
+  const forwarded = item.removed ? undefined : message.forwarded;
+  const text = forwarded ? teamRelayForwardComment(message.content) : message.content;
   const react = (emoji: string) =>
     handlers.onReact(
       message,
@@ -253,7 +265,8 @@ export function TeamRelayMessageRow({
   const timeLabel = time.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const mentioned = message.mentions?.includes(overview.me) && !item.removed;
   const hasMenu =
-    !item.removed && (can.reply || can.react || can.pin || can.markUnread || (own && can.edit));
+    !item.removed &&
+    (can.reply || can.react || can.pin || can.markUnread || can.forward || (own && can.edit));
   const rowRef = useRef<HTMLDivElement>(null);
   const [rowMenu, setRowMenu] = useState<RowMenu | null>(null);
   const openRowMenu = (anchor: RowMenu["anchor"], target: EventTarget | null) => {
@@ -438,7 +451,7 @@ export function TeamRelayMessageRow({
               ? gt`You removed this message. Others can't see it.`
               : gt`This message was removed.`}
           </p>
-        ) : (
+        ) : text === "" ? null : (
           <div
             className="contents"
             onClick={
@@ -452,7 +465,7 @@ export function TeamRelayMessageRow({
             }
           >
             <ChatMarkdown
-              text={message.content}
+              text={text}
               cwd={undefined}
               lineBreaks
               parseRawHtml={false}
@@ -488,7 +501,15 @@ export function TeamRelayMessageRow({
             </Button>
           </div>
         ) : null}
-        {!item.removed && message.attachments.length > 0 ? (
+        {forwarded ? (
+          <TeamRelayForwardCard
+            forward={forwarded}
+            attachments={message.attachments}
+            overview={overview}
+            handlers={handlers}
+          />
+        ) : null}
+        {!item.removed && !forwarded && message.attachments.length > 0 ? (
           <TeamRelayAttachments
             attachments={message.attachments}
             onDownload={handlers.onDownload}
@@ -516,6 +537,7 @@ export function TeamRelayMessageRow({
             onOpen={(invoker) => handlers.onReply(message.id, invoker)}
           />
         ) : null}
+        {receipt}
       </div>
       {rowMenu ? (
         <Menu open onOpenChange={(open) => !open && setRowMenu(null)}>
@@ -618,6 +640,22 @@ function MessageToolbar({
           </Button>
         }
       />
+      {can.forward && (
+        <SharedTooltipTrigger
+          variant="inverted"
+          label={gt`Forward`}
+          render={
+            <Button
+              size="icon"
+              variant="ghost-muted"
+              aria-label={gt`Forward`}
+              onClick={() => handlers.onForward(message)}
+            >
+              <ForwardIcon />
+            </Button>
+          }
+        />
+      )}
       <ToolbarDivider />
       <Menu>
         <MenuTrigger
@@ -709,6 +747,12 @@ function MessageMenuItems({
         <MenuItem onClick={() => copyToClipboard(handlers.messageLink(message), undefined)}>
           <LinkIcon />
           <T>Copy link</T>
+        </MenuItem>
+      ) : null}
+      {full && can.forward ? (
+        <MenuItem onClick={() => handlers.onForward(message)}>
+          <ForwardIcon />
+          <T>Forward…</T>
         </MenuItem>
       ) : null}
       {full && (selection || hasText || image) ? <MenuSeparator /> : null}

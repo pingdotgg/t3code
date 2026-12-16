@@ -27564,5 +27564,30 @@
   "929573e3cfc82ae9": "Jednocześnie można pobierać lub zmieniać tylko jeden model. Poczekaj na zakończenie bieżącej operacji i spróbuj ponownie.",
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",
-  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej."
+  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej.",
+  "34f9d6a0ce6eb3e7": "Add a message (optional)",
+  "05df0aa18bce5f75": "Forward…",
+  "6c3c3b76cc9191b6": "It's sent as a new message from you, with a copy of this message as it is now.",
+  "14e90a20c5b36889": "Find a conversation or person",
+  "c15b87556f2f9400": ["Forwarded to ", ["name"]],
+  "eaeb235c4f274138": "in a direct message",
+  "5f8718fb62eeaa72": "Forward message",
+  "ec5892cc285d726c": "No conversation or person matches.",
+  "3bf74308b36e3c5d": "Forward to",
+  "36365b2ca9573b27": "A copy from when it was forwarded. Later edits to the original don't show here.",
+  "44dfdadaa05baf44": ["Forwarded message from ", ["name"]],
+  "6ffeef4e714290b0": "Send",
+  "b9b51398c44732ee": ["in #", ["channel"]],
+  "52832212c72a0e56": "(no text)",
+  "346ea95e9bfdf322": "New DM",
+  "c3ceb17b6b4ff811": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " file couldn't be shared here and isn't included."],
+        "other": [["count"], " files couldn't be shared here and aren't included."]
+      }
+    ]
+  ]
 }

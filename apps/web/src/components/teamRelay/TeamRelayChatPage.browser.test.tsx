@@ -6,6 +6,8 @@ import {
   type TeamRelayChatOverview,
   type TeamRelayThreadSharing,
 } from "@t3tools/contracts";
+import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex } from "@noble/hashes/utils";
 import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
 import { useState } from "react";
@@ -425,6 +427,245 @@ describe("TeamRelayChatPage", () => {
         requestId: "request-1",
         decision: "accept",
       },
+    });
+  });
+});
+
+describe("Messaging read receipts and forwarding", () => {
+  const CAROL = "c".repeat(64);
+  const message = (
+    id: string,
+    author: string,
+    createdAt: number,
+    content: string,
+    extra: Record<string, unknown> = {},
+  ) => ({ id, author, createdAt, content, edited: false, attachments: [], ...extra });
+  const receipt = (at: number) => ({
+    pubkey: BOB,
+    eventId: "d".repeat(64),
+    at,
+    readAt: at + 5,
+  });
+
+  it("shows Seen inside my last message, even a grouped follow-up with reactions and replies", async () => {
+    setup({
+      history: {
+        messages: [
+          message("m1", BOB, 1_765_000_000, "hello"),
+          message("m2", ME, 1_765_000_010, "first"),
+          message("m3", ME, 1_765_000_020, "lol", {
+            reactions: [{ emoji: "😂", count: 1, authors: [BOB] }],
+            replyCount: 2,
+          }),
+        ],
+        activity: [],
+        hasMore: false,
+        receipts: [receipt(1_765_000_020)],
+      },
+    });
+    {
+      await using _ = await renderAt("g:dm-1");
+      const seen = page.getByText(/^Seen /);
+      await expect.element(seen).toBeVisible();
+      const last = document.querySelector('[data-message-id="m3"]')!;
+      // In the message's own column, after its reactions and replies, not a row of its own.
+      expect(last.querySelectorAll("[data-messaging-receipt]")).toHaveLength(1);
+      expect(document.querySelectorAll("[data-messaging-receipt]")).toHaveLength(1);
+      const text = page.getByText("lol").element().getBoundingClientRect();
+      const line = seen.element().getBoundingClientRect();
+      expect(Math.abs(line.left - text.left)).toBeLessThan(24);
+      expect(line.top).toBeGreaterThan(text.bottom);
+    }
+
+    // A newer message of mine takes the line once it's read.
+    setup({
+      history: {
+        messages: [
+          message("m1", BOB, 1_765_000_000, "hello"),
+          message("m3", ME, 1_765_000_020, "lol"),
+          message("m4", ME, 1_765_000_030, "brb"),
+        ],
+        activity: [],
+        hasMore: false,
+        receipts: [receipt(1_765_000_030)],
+      },
+    });
+    await using _ = await renderAt("g:dm-1");
+    await expect.element(page.getByText(/^Seen /)).toBeVisible();
+    expect(
+      document.querySelectorAll('[data-message-id="m4"] [data-messaging-receipt]'),
+    ).toHaveLength(1);
+    expect(
+      document.querySelectorAll('[data-message-id="m3"] [data-messaging-receipt]'),
+    ).toHaveLength(0);
+  });
+
+  it("forwards from the toolbar to conversations I can post in, or a new DM, with a note", async () => {
+    setup({
+      overview: overview({
+        channels: [
+          ...overview().channels,
+          {
+            groupId: "secret",
+            name: "secret",
+            kind: "private",
+            member: true,
+            members: [ME],
+            lastActivityAt: 1,
+          },
+          {
+            groupId: "old",
+            name: "old",
+            kind: "public",
+            member: true,
+            members: [ME],
+            lastActivityAt: 1,
+            archived: true,
+          },
+          {
+            groupId: "lurk",
+            name: "lurk",
+            kind: "public",
+            member: false,
+            members: [BOB],
+            lastActivityAt: 1,
+          },
+          {
+            groupId: "t3-x",
+            name: "agent thread",
+            kind: "t3_thread",
+            member: true,
+            members: [ME],
+            lastActivityAt: 1,
+            level: "full",
+          },
+        ],
+        people: [
+          { pubkey: ME, displayName: "Me" },
+          { pubkey: BOB, displayName: "Bob" },
+          { pubkey: CAROL, displayName: "Carol" },
+        ],
+      }),
+    });
+    state.run.mockImplementation(async (value) => {
+      const input = (value as { input: { _tag: string } }).input;
+      return {
+        _tag: "Success",
+        value:
+          input._tag === "startDm"
+            ? { groupId: "dm-carol" }
+            : { groupId: "dm-carol", eventId: "e".repeat(64) },
+      };
+    });
+    await using _ = await renderAt("g:general");
+    await userEvent.hover(page.getByText("hello"));
+    await userEvent.click(page.getByRole("button", { name: "Forward" }));
+    const dialog = page.getByRole("dialog", { name: "Forward message" });
+    await expect.element(dialog).toBeVisible();
+    const options = () =>
+      [...document.querySelectorAll("[data-forward-destination]")].map((option) =>
+        option.getAttribute("data-forward-destination"),
+      );
+    // Joined, open conversations, then people without a DM; never archived, unjoined or agent threads.
+    expect(options()).toEqual(["g:general", "g:dm-1", "g:secret", `p:${CAROL}`]);
+    const send = dialog.getByRole("button", { name: "Send" });
+    await expect.element(send).toBeDisabled();
+    await userEvent.fill(
+      page.getByRole("textbox", { name: "Find a conversation or person" }),
+      "car",
+    );
+    expect(options()).toEqual([`p:${CAROL}`]);
+    await userEvent.click(page.getByRole("radio", { name: /Carol/ }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Add a message (optional)" }), "fyi");
+    await userEvent.click(send);
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId,
+      input: { _tag: "startDm", people: [CAROL] },
+    });
+    expect(state.run).toHaveBeenLastCalledWith({
+      environmentId,
+      input: {
+        _tag: "forward",
+        sourceGroupId: "general",
+        eventId: "m1",
+        groupId: "dm-carol",
+        comment: "fyi",
+      },
+    });
+    await expect.element(dialog).not.toBeInTheDocument();
+  });
+
+  it("shows a forward's note and a card of the original, linking it only for those who can read it", async () => {
+    const origin = (groupId: string, id: string) =>
+      bytesToHex(sha256(new TextEncoder().encode(`${groupId}\n${id}`)));
+    const original = "1".repeat(64);
+    const hidden = "2".repeat(64);
+    const quote = "↪ Forwarded from Bob in #general\n> numbers are in\n> (1 file not included)";
+    setup({
+      history: {
+        messages: [
+          message("f1", ME, 1_765_000_100, `fyi\n\n${quote}`, {
+            forwarded: {
+              id: original,
+              author: BOB,
+              createdAt: 1_765_000_000,
+              content: "numbers are in",
+              source: { _tag: "channel", name: "general" },
+              origin: origin("general", original),
+              omittedAttachments: 1,
+            },
+          }),
+          message("f2", BOB, 1_765_000_200, "↪ Forwarded from Carol\n> from elsewhere", {
+            forwarded: {
+              id: hidden,
+              author: BOB,
+              createdAt: 1_765_000_050,
+              content: "from elsewhere",
+              source: { _tag: "other" },
+              origin: origin("somewhere-private", hidden),
+            },
+          }),
+        ],
+        activity: [],
+        hasMore: false,
+      },
+    });
+    await using _ = await renderAt("g:dm-1");
+    await expect.element(page.getByText("numbers are in")).toBeVisible();
+    const first = document.querySelector('[data-message-id="f1"]')!;
+    expect(first.textContent).toContain("fyi");
+    // The plain-text quote is for older clients; this one shows the card instead.
+    expect(first.textContent).not.toContain("↪ Forwarded from");
+    const card = first.querySelector("[data-relay-forward]")!;
+    expect(card.textContent).toContain("Bob");
+    expect(card.textContent).toContain("in #general");
+    expect(card.textContent).toContain("1 file couldn't be shared here and isn't included.");
+    expect(card.textContent).toContain("Forwarded");
+    expect([...card.querySelectorAll("button")].map((b) => b.textContent)).toContain(
+      "Open original",
+    );
+    const second = document.querySelector('[data-message-id="f2"] [data-relay-forward]')!;
+    expect(second.textContent).toContain("from elsewhere");
+    expect(second.textContent).not.toContain("in #");
+    expect([...second.querySelectorAll("button")].map((b) => b.textContent)).not.toContain(
+      "Open original",
+    );
+
+    // Editing a forward edits only my note; the quote stays for older clients.
+    await userEvent.click(page.getByRole("textbox", { name: "Message Bob" }));
+    await userEvent.keyboard("{ArrowUp}");
+    // ArrowUp edits my last message, which is the forward.
+    await expect.element(page.getByRole("textbox", { name: "Message Bob" })).toHaveValue("fyi");
+    await userEvent.fill(page.getByRole("textbox", { name: "Message Bob" }), "for you");
+    await userEvent.keyboard("{Enter}");
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId,
+      input: expect.objectContaining({
+        _tag: "edit",
+        groupId: "dm-1",
+        eventId: "f1",
+        content: `for you\n\n${quote}`,
+      }),
     });
   });
 });
@@ -1313,6 +1554,7 @@ describe("Messaging message context menu", () => {
       "React with 👍",
       "Reply in thread",
       "Copy link",
+      "Forward…",
       "Copy text",
       "Pin to channel",
       "Edit",

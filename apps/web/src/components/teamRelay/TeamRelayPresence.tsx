@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/team-relay-presence";
 import type { TeamRelayChatOverview } from "@t3tools/contracts";
 import { part, plural, useGT, useLocale } from "gt-react";
+import { CheckCheckIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -66,7 +67,10 @@ export function TeamRelayTypingIndicator({
   );
 }
 
-/** "Seen 3:04 PM" or "Seen by 3", with who in a tooltip, under this person's last message. */
+/**
+ * "Seen 3:04 PM" or "Seen by 3", with who in a tooltip. It sits inside this person's last
+ * message, under its text, so it reads with the message rather than at the pane's far edge.
+ */
 export function TeamRelayReadReceiptLine({
   summary,
   overview,
@@ -92,12 +96,18 @@ export function TeamRelayReadReceiptLine({
         { one: part`${{ count }} person`, other: part`${{ count }} people` },
       )}`;
   return (
-    <div
-      data-messaging-receipt=""
-      className="flex justify-end px-3 pb-1 text-2xs text-messaging-muted @md/pane:px-5"
-    >
+    <div data-messaging-receipt="" className="mt-0.5 flex text-2xs text-messaging-muted">
       <Tooltip>
-        <TooltipTrigger render={<span tabIndex={0} aria-label={`${label}: ${names}`} />}>
+        <TooltipTrigger
+          render={
+            <span
+              tabIndex={0}
+              aria-label={`${label}: ${names}`}
+              className="inline-flex items-center gap-1 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            />
+          }
+        >
+          <CheckCheckIcon aria-hidden className="size-3 shrink-0" />
           {label}
         </TooltipTrigger>
         <TooltipPopup>{names}</TooltipPopup>
