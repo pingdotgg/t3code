@@ -648,10 +648,19 @@ const make = Effect.gen(function* () {
         }
         continue;
       }
-      if (pressure.phase === "recovering" && recentLaunches(account) >= pressure.limit) continue;
-      if (pressure.phase === "recovering" && pressure.nextAt > now) {
-        deadline = Math.min(deadline, pressure.nextAt);
-        continue;
+      if (pressure.phase === "recovering") {
+        if (recentLaunches(account) >= pressure.limit) continue;
+        // Space checkout grants too. A slow checkout can yield the next opening,
+        // but a single opening shouldn't send a whole batch through the lease.
+        let nextAt = pressure.nextAt;
+        for (const launch of launches.values()) {
+          if (launch.phase === "granted")
+            nextAt = Math.max(nextAt, launch.launchedAt + Math.ceil(BACKOFF_MS / pressure.limit));
+        }
+        if (nextAt > now) {
+          deadline = Math.min(deadline, nextAt);
+          continue;
+        }
       }
       const selected = nextJob(account);
       if (!selected) continue;
