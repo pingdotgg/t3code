@@ -182,14 +182,14 @@ function reconcileQuota(
     const { auth, usageLimits } = provider;
     if (hold.auth && checkedAt(provider) > hold.at && loginChanged(hold.auth, auth)) return;
     if (!usageLimits || Date.parse(usageLimits.checkedAt) <= hold.at) continue;
-    const budget =
-      typeof model === "object" &&
+    const workspace =
+      typeof model !== "string" &&
       provider.driver === "opencode" &&
-      usageLimits.credentialFingerprint;
-    if (!budget && !usageLimits.windows.length) continue;
+      usageLimits.credentialFingerprint?.startsWith("workspace:");
+    if (!workspace && !usageLimits.windows.length) continue;
     const confirmed =
       !provider.partial &&
-      (!usageLimits.unavailable || (budget && usageLimits.unavailable.reason === "unsupported"));
+      (!usageLimits.unavailable || (workspace && usageLimits.unavailable.reason === "unsupported"));
     const window =
       model === undefined
         ? exhaustedUsageWindow(provider, now, null)
@@ -198,8 +198,8 @@ function reconcileQuota(
               ? !windowLimitsModel(candidate, null) && windowLimitsModel(candidate, model)
               : candidate.id === model.id,
           );
-    // A Console workspace lists all its budgets. A gateway cooldown needs an explicit refill.
-    if (model !== undefined && !window && !budget) continue;
+    // A workspace lists its Go plan and all budgets. A gateway needs an explicit refill.
+    if (model !== undefined && !window && !workspace) continue;
     if (confirmed) confirmedAt = Date.parse(usageLimits.checkedAt);
     const reset = Date.parse(window?.resetsAt ?? "");
     if (!window || window.usedPercent < 100 || reset <= now) {
@@ -377,6 +377,7 @@ const make = Effect.gen(function* () {
       if (report.driver === "opencode" && usageLimits) {
         // A Console budget can cover several upstreams, or selected models on each.
         const pools = new Map<string, ServerProviderUsageWindow[]>();
+        pools.set(launchKey(key, "opencode-go/"), []);
         const held = new Map<string, QuotaHold>();
         // A workspace switch can remove coverage for an entire upstream.
         for (const [pool, account] of accounts) {
