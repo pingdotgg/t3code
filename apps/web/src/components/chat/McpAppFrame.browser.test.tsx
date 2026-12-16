@@ -46,7 +46,11 @@ vi.mock("~/state/server", async (original) => {
   const { Atom } = await import("effect/reactivity");
   return {
     ...(await original<typeof import("~/state/server")>()),
-    environmentServerConfigsAtom: Atom.make(new Map([[EnvironmentId.make("environment"), {}]])),
+    environmentServerConfigsAtom: Atom.make(
+      new Map([
+        [EnvironmentId.make("environment"), { environment: { capabilities: { issues: true } } }],
+      ]),
+    ),
   };
 });
 // The environment's Linear connection, with the project bound to the WEB team.
