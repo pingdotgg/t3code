@@ -9555,6 +9555,7 @@
   "77653142b03d1f67": "Uruchamiaj automatycznie po utworzeniu worktree",
   "14b0d0551eb4b4dc": "Czekaj na zakończenie przed startem agenta",
   "7f8696ec0b38b0db": "Uruchom w worktree wątku, gdy wątek zostanie dokończony",
+  "c932b7b743ef925c": "Run after every turn and send failures to the agent (up to 2 times)",
   "0396d0a4da08cc4f": "Zatrzymaj to działanie, gdy wątek zostanie dokończony",
   "186de0880630db0b": "Otwieraj podgląd automatycznie, gdy to działanie się uruchamia",
   "f02cb349294e714e": "Usuń",

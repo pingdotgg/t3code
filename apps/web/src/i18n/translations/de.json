@@ -8676,6 +8676,7 @@
   "77653142b03d1f67": "Beim Erstellen eines Worktrees automatisch ausführen",
   "14b0d0551eb4b4dc": "Auf den Abschluss warten, bevor der Agent startet",
   "7f8696ec0b38b0db": "Im Worktree des Threads ausführen, wenn der Thread erledigt wird",
+  "c932b7b743ef925c": "Run after every turn and send failures to the agent (up to 2 times)",
   "0396d0a4da08cc4f": "Diese Aktion stoppen, wenn der Thread erledigt wird",
   "186de0880630db0b": "Vorschau automatisch öffnen, wenn diese Aktion läuft",
   "f02cb349294e714e": "Löschen",

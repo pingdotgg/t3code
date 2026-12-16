@@ -47,6 +47,12 @@ export const T3ProjectFileScript = Schema.Struct({
         "When true, the script runs in the thread's worktree each time the thread settles, for example to delete build output. Threads without their own worktree skip it.",
     }),
   ),
+  runAfterTurn: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "When true, the script runs after every completed agent turn. If it fails, the failure is sent back to the agent, up to 2 times in a row.",
+    }),
+  ),
   stopOnSettle: Schema.optionalKey(
     Schema.Boolean.annotate({
       description:

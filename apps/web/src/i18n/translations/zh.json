@@ -7865,6 +7865,7 @@
   "77653142b03d1f67": "创建工作树时自动运行",
   "14b0d0551eb4b4dc": "等待其完成后再启动智能体",
   "7f8696ec0b38b0db": "会话标为已搞定时在该会话的工作树中运行",
+  "c932b7b743ef925c": "Run after every turn and send failures to the agent (up to 2 times)",
   "0396d0a4da08cc4f": "会话标为已搞定时停止此操作",
   "186de0880630db0b": "运行此操作时自动打开预览",
   "f02cb349294e714e": "删除",

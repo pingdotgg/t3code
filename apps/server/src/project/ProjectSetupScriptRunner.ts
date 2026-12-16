@@ -1,6 +1,7 @@
 import { linkOriginIsFenced, ProjectId, type ProjectScript, ThreadId } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import {
+  afterTurnProjectScript,
   projectScriptRuntimeEnv,
   projectScriptTerminalInput,
   resolveProjectScripts,
@@ -72,7 +73,7 @@ export interface ProjectSetupScriptRunnerInput {
   readonly projectId?: string;
   readonly projectCwd?: string;
   readonly worktreePath: string;
-  readonly trigger?: "setup" | "settle";
+  readonly trigger?: "setup" | "settle" | "check";
   readonly canWriteCommand?: Effect.Effect<boolean>;
   readonly project?: {
     readonly id: ProjectId;
@@ -523,7 +524,11 @@ export const make = Effect.gen(function* () {
     const trigger = input.trigger ?? "setup";
     const scripts = resolveProjectScripts(settings, project);
     const script =
-      trigger === "settle" ? settleProjectScript(scripts) : setupProjectScript(scripts);
+      trigger === "settle"
+        ? settleProjectScript(scripts)
+        : trigger === "check"
+          ? afterTurnProjectScript(scripts)
+          : setupProjectScript(scripts);
     if (!script) {
       return {
         status: "no-script",
@@ -534,9 +539,9 @@ export const make = Effect.gen(function* () {
     const terminalId =
       trigger === "settle"
         ? `settle-${script.id}-${(yield* random.uuidV4()).slice(0, 8)}`
-        : `setup-${script.id}`;
-    // A surviving setup shell may still hold a deleted worktree directory.
-    if (trigger === "setup") {
+        : `${trigger}-${script.id}`;
+    // A surviving setup shell may still hold a deleted worktree directory; a check reuses one id per script.
+    if (trigger !== "settle") {
       yield* terminalManager.close({ threadId: input.threadId, terminalId }).pipe(
         Effect.mapError(
           (cause) =>
