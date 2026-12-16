@@ -1,7 +1,7 @@
 import type { ProviderDriverKind, ServerProvider } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 import { BotIcon, type LucideIcon } from "lucide-react";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import {
   hasInstanceBadge,
@@ -12,7 +12,7 @@ import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 
 export function threadRelationshipStatusLabel(
   status: string | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (status) {
     case "preparing":

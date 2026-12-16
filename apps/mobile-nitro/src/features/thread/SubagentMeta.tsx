@@ -11,14 +11,14 @@ import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRu
 import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId, OrchestrationV2Subagent } from "@t3tools/contracts";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useMemo } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { useSecondClock } from "../../lib/useSecondClock.ts";
+import { useElapsedClock } from "../../lib/useSecondClock.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentThreadShells, projectAtomOrNone } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -108,15 +108,20 @@ export function MetaSeparator() {
 
 type ElapsedTiming = Parameters<typeof deriveSubagentElapsedMs>[0];
 
-/** Elapsed time after a separator. Only this text re-renders each second while the agent runs. */
+/** Elapsed time after a separator. Only this text re-renders while the agent runs. */
 export function MetaElapsed(props: { readonly timing: ElapsedTiming }) {
   const m = useMessages();
-  const nowMs = useSecondClock(isActiveSubagentStatus(props.timing.status));
+  const running = isActiveSubagentStatus(props.timing.status);
+  const nowMs = useElapsedClock(
+    running && props.timing.startedAt ? Date.parse(props.timing.startedAt) : null,
+  );
   const elapsedMs = deriveSubagentElapsedMs(props.timing, nowMs);
-  return elapsedMs === null || elapsedMs === 0 ? null : (
+  return elapsedMs === null || (!running && elapsedMs === 0) ? null : (
     <>
       <MetaSeparator />
-      <MetaText>{formatDuration(elapsedMs, m)}</MetaText>
+      <MetaText>
+        {running ? formatLiveDuration(elapsedMs, m) : formatDuration(elapsedMs, m)}
+      </MetaText>
     </>
   );
 }
@@ -162,30 +167,39 @@ export function useSubagentProvider(
 
 export type SubagentProvider = ReturnType<typeof useSubagentProvider>;
 
+export function SubagentProviderMark(props: {
+  readonly provider: SubagentProvider;
+  readonly size: number;
+}) {
+  const theme = useTheme();
+  const { provider, showBadge, driver } = props.provider;
+  const name = provider ? resolveProviderInstanceDisplayName(provider) : null;
+  return showBadge && provider && name !== null ? (
+    <ProviderInstanceIcon
+      driver={provider.driver}
+      iconUrl={provider.iconUrl}
+      size={props.size}
+      displayName={name}
+      accentColor={provider.accentColor}
+      showBadge
+    />
+  ) : driver === undefined ? (
+    <Icon name="cpu" size={props.size - 1} color={theme.iconMuted} />
+  ) : (
+    <ProviderIcon driver={driver} iconUrl={provider?.iconUrl} size={props.size} />
+  );
+}
+
 /** The provider's icon, then its name and the given labels as one truncating line. */
 export function SubagentProviderSegment(props: {
   readonly provider: SubagentProvider;
   readonly labels: ReadonlyArray<string>;
 }) {
-  const theme = useTheme();
-  const { provider, showBadge, driver } = props.provider;
+  const { provider } = props.provider;
   const name = provider ? resolveProviderInstanceDisplayName(provider) : null;
   return (
     <View layout={SEGMENT_LAYOUT}>
-      {showBadge && provider && name !== null ? (
-        <ProviderInstanceIcon
-          driver={provider.driver}
-          iconUrl={provider.iconUrl}
-          size={12}
-          displayName={name}
-          accentColor={provider.accentColor}
-          showBadge
-        />
-      ) : driver === undefined ? (
-        <Icon name="cpu" size={11} color={theme.iconMuted} />
-      ) : (
-        <ProviderIcon driver={driver} iconUrl={provider?.iconUrl} size={12} />
-      )}
+      <SubagentProviderMark provider={props.provider} size={12} />
       <MetaText shrink>{[...(name === null ? [] : [name]), ...props.labels].join(" · ")}</MetaText>
     </View>
   );

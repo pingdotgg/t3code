@@ -2,7 +2,7 @@ import { fileBasename } from "@t3tools/shared/path";
 import { msg, part, plural } from "gt-i18n";
 import { createContext, useContext, useEffect, useState } from "react";
 import {
-  createListDataSource,
+  ListDataSource,
   List,
   type ListItem,
   type ListRenderers,
@@ -89,8 +89,8 @@ const renderers: ListRenderers<Rows> = {
 };
 
 /**
- * Changed-files list shown in the native 3rd Inspector column beside ThreadReviewScreen and
- * PullRequestDiffScreen. Tapping a row expands and scrolls directly to that file in the diff.
+ * Changed-files list shown in the native 3rd Inspector column beside ThreadReviewScreen. Tapping a
+ * row expands and scrolls directly to that file in the diff.
  */
 export function ChangedFilesInspectorPane(props: {
   readonly files: ReadonlyArray<ChangedInspectorFile>;
@@ -101,7 +101,7 @@ export function ChangedFilesInspectorPane(props: {
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("left", "right", "bottom");
-  const [rows] = useState(() => createListDataSource<Rows>());
+  const [rows] = useState(() => new ListDataSource<Rows>());
 
   useEffect(() => {
     const items: Array<ListItem<Rows>> = props.files.map((file) => ({

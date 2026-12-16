@@ -33,6 +33,7 @@ describe("inlineCodeFilePathCandidate", () => {
     ["origin/main", null],
     ["z-ai/glm-5.3", null],
     ["docker/Dockerfile", "docker/Dockerfile"],
+    ["api/Pipfile", "api/Pipfile"],
     // punctuation that names a file in a link destination is syntax in code
     ["!dist/index.js", null],
     ["src/a.ts,src/b.ts", null],
@@ -41,18 +42,32 @@ describe("inlineCodeFilePathCandidate", () => {
     ["odd/C%23.md", null],
     // regression: #30757 an agent's shortened path is not a file
     ["/tmp/claude-1000/...", null],
+    // regression: #47935 a bare root is not a folder chip
+    ["~/", null],
+    ["./", null],
+    ["../", null],
+    ["/", null],
     // regression: #37740 absolute paths with spaces are files, commands are not
     ["/Users/me/Path Test/notes with spaces.md", "/Users/me/Path Test/notes with spaces.md"],
     ["cd /tmp && ls", null],
     ["~\\@work\\notes.md", "~/@work/notes.md"],
     ["~\\$235/mo", null],
     ["\\$0.50", null],
+    // resolvers cut a name at `#` or `?`, so such a path would open a cut-off file
+    ["~/src/C#/Program.cs", null],
+    ["/Users/me/What?.md", null],
+    ["/home/u/a.ts#L12", "/home/u/a.ts#L12"],
+    ["src/a.ts#L12C5-L14C2", "src/a.ts#L12C5-L14C2"],
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });
 });
 
 describe("parseMarkdownFileLink", () => {
+  it("links a bare extensionless build file name", () => {
+    expect(parseMarkdownFileLink("Pipfile")).toEqual({ path: "Pipfile" });
+  });
+
   it.each([
     ["C:%5Crepo%5Cimage.png", "C:\\repo\\image.png"],
     ["app/routes/posts.$postId.tsx", "app/routes/posts.$postId.tsx"],
@@ -64,6 +79,7 @@ describe("parseMarkdownFileLink", () => {
     ["a,b.md", "a,b.md"],
     ["hi!.md", "hi!.md"],
     ["odd/C%23.md", "odd/C#.md"],
+    [".gitignore:3", ".gitignore"],
   ])("recognizes %s as a file", (href, path) => {
     expect(parseMarkdownFileLink(href)?.path).toBe(path);
   });
@@ -117,6 +133,10 @@ describe("parseMarkdownFileLink", () => {
     });
     expect(resolveMarkdownFileLinkTarget(href, "/Users/me/repo")).toBe(
       "/Users/me/agent-output/example/brief #final.txt:3:2",
+    );
+    // Copied and rendered citations percent-encode Windows backslashes.
+    expect(resolveMarkdownFileLinkTarget("sandbox:C:%5CUsers%5Creport.md#L7", "C:\\work")).toBe(
+      "C:\\Users\\report.md:7",
     );
   });
 
@@ -278,6 +298,54 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\$235/mo")).toBe(false);
     expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\@work\\notes.md")).toBe(true);
   });
+
+  it("rejects a rooted path with `#` or `?` in a name but keeps `#L` anchors", () => {
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("~/src/C#/Program.cs")).toBe(false);
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("/Users/me/What?.md")).toBe(false);
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("/home/u/a.ts#L12")).toBe(true);
+  });
+
+  it.each([
+    "src/routes/[id=integer]/+page.svelte",
+    "src/routes/[id=integer]/+page.ts:3:5",
+    "src/routes/[[lang=locale]]/+page.server.ts:3:5",
+    "src/routes/[...rest=path]/+page.ts",
+    "src/routes/{-$locale}/about.tsx",
+    "src/routes/{-$locale}.about.tsx:3:5",
+    "src/routes/files/{$}.tsx",
+    "posts.{-$category}.tsx:3",
+    "files.{$}.tsx#L10",
+  ])("links the param route %s in inline code and markdown", (route) => {
+    expect(INLINE_CODE_FILE_LINK_REGEX.test(route)).toBe(true);
+    expect(parseMarkdownFileLink(route)).not.toBeNull();
+  });
+
+  it.each(["${dir}/file.ts", "${$locale}/file.ts", "${dir}.ts:3", "${$locale}.ts:3"])(
+    "keeps the template expression %s out of inline code and markdown file links",
+    (text) => {
+      expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(false);
+      expect(parseMarkdownFileLink(text)).toBeNull();
+    },
+  );
+
+  it("keeps bare assignments out of inline code and markdown file links", () => {
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("a=b/c.ts")).toBe(false);
+    expect(parseMarkdownFileLink("a=b/c.ts")).toBeNull();
+  });
+
+  it("rejects repeated optional matchers without backtracking", () => {
+    const text = `${"[[a=b]]".repeat(30)}/x=`;
+    expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(false);
+    expect(parseMarkdownFileLink(text)).toBeNull();
+  });
+
+  it("matches nested dotfiles and positioned dotfiles or build files in inline code", () => {
+    expect(
+      ["apps/web/.env", "config/.gitignore", ".gitignore:3", "Makefile:3", "Pipfile:3"].filter(
+        (span) => !INLINE_CODE_FILE_LINK_REGEX.test(span),
+      ),
+    ).toEqual([]);
+  });
 });
 
 describe("absoluteFilePathMatches", () => {
@@ -290,6 +358,19 @@ describe("absoluteFilePathMatches", () => {
     [`see ‛/tmp/dir/file.ts’ now`, "/tmp/dir/file.ts"],
   ])("finds %s as %s", (text, path) => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
+  });
+
+  it.each([
+    ["see C:\\Users\\me\\clip.mp4 now", "C:\\Users\\me\\clip.mp4"],
+    ["see C:/Users/me/clip.mp4 now", "C:/Users/me/clip.mp4"],
+  ])("finds the Windows drive path in %s", (text, path) => {
+    expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
+  });
+
+  it("skips drive paths on a host that cannot open them", () => {
+    expect(
+      absoluteFilePathMatches("see C:\\a\\b.md and /tmp/c.md", false).map((match) => match.path),
+    ).toEqual(["/tmp/c.md"]);
   });
 
   it("ends a path at an ellipsis", () => {
@@ -314,5 +395,13 @@ describe("absoluteFilePathMatches", () => {
     ]) {
       expect(absoluteFilePathMatches(text!).map((match) => match.path)).toEqual([path]);
     }
+  });
+
+  it.each([
+    ["see /home/u/issue#12/log.txt now", []],
+    ["see /Users/me/What?.md now", []],
+    ["Did you read /home/u/a.ts?", ["/home/u/a.ts"]],
+  ])("skips a path with `#` or `?` in a name in %s", (text, paths) => {
+    expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual(paths);
   });
 });

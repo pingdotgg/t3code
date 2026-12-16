@@ -107,7 +107,9 @@ export function makeQuitShortcutHandler(
     if (input.type !== "keyDown") return;
 
     const modifierDown = options.platform === "darwin" ? input.meta : input.control;
-    if (input.isAutoRepeat && modifierDown && key === "q") {
+    const extraModifierDown =
+      (options.platform === "darwin" ? input.control : input.meta) || input.alt || input.shift;
+    if (input.isAutoRepeat && modifierDown && !extraModifierDown && key === "q") {
       const now = Date.now();
       repeatCadenceMs = now - (lastRepeatAt === 0 ? heldSince : lastRepeatAt);
       lastRepeatAt = now;
@@ -118,8 +120,8 @@ export function makeQuitShortcutHandler(
       return;
     }
 
-    if (!modifierDown || input.alt || input.shift || key !== "q") {
-      if (key === modifierKey && !input.alt && !input.shift) return;
+    if (!modifierDown || extraModifierDown || key !== "q") {
+      if (key === modifierKey && !extraModifierDown) return;
 
       // release() also runs on fresh keydown after a missing macOS keyUp.
       if (!input.isAutoRepeat) {
