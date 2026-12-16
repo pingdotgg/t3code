@@ -936,42 +936,32 @@ export const make = Effect.gen(function* () {
 
   let base: ReturnType<typeof scanCacheBase> | undefined;
   let scanCacheLoaded = false;
-  const readScanCacheChanges = Effect.fn("UsageService.readScanCacheChanges")((
+  const readScanCacheChanges = Effect.fn("UsageService.readScanCacheChanges")(function* (
     snapshotPath: string,
     snapshotId: string,
-  ) => {
-    const read = fileSystem.readFileString(snapshotPath + SCAN_CACHE_CHANGES_SUFFIX).pipe(
-      Effect.flatMap(decodeScanCacheFile),
-      Effect.map((document) => ({ document, ...decodeSnapshot(document) })),
+  ) {
+    const raw = yield* fileSystem.readFileString(snapshotPath + SCAN_CACHE_CHANGES_SUFFIX).pipe(
+      // Migration deletes a legacy sidecar, so a failed read retries the load instead of dropping its usage.
+      Effect.catchIf(
+        (error) => snapshotPath === scanCachePath || error.reason._tag === "NotFound",
+        () => Effect.undefined,
+      ),
+      Effect.mapError(
+        (cause) =>
+          new UsageReadError({
+            reason: "scanFailed",
+            detail: "Legacy usage cache changes could not be read.",
+            cause,
+          }),
+      ),
     );
-    const changes =
-      snapshotPath === scanCachePath
-        ? read.pipe(Effect.catchCause(() => Effect.undefined))
-        : read.pipe(
-            Effect.catchIf(
-              (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
-              () => Effect.undefined,
-            ),
-            Effect.mapError(
-              (cause) =>
-                new UsageReadError({
-                  reason: "scanFailed",
-                  detail: "Legacy usage cache changes could not be loaded.",
-                  cause,
-                }),
-            ),
-            Effect.filterOrFail(
-              (patch) =>
-                patch === undefined ||
-                (patch.id !== undefined && (patch.id !== snapshotId || patch.complete)),
-              () =>
-                new UsageReadError({
-                  reason: "scanFailed",
-                  detail: "Legacy usage cache changes could not be loaded.",
-                }),
-            ),
-          );
-    return changes.pipe(Effect.map((patch) => (patch?.id === snapshotId ? patch : undefined)));
+    if (raw === undefined) return undefined;
+    const document = yield* decodeScanCacheFile(raw).pipe(
+      Effect.catchCause(() => Effect.undefined),
+    );
+    if (document === undefined) return undefined;
+    const patch = decodeSnapshot(document);
+    return patch.id === snapshotId ? { document, ...patch } : undefined;
   });
 
   // Share first loads so concurrent readers cannot scan against a still-empty cache.

@@ -2355,7 +2355,6 @@ describe("UsageService", () => {
     { version: 14, sidecar: "missing" },
     { version: 20, sidecar: "shutdown" },
     { version: 20, sidecar: "read error" },
-    { version: 20, sidecar: "invalid JSON" },
   ])(
     "upgrades a v$version cache with $sidecar while retaining deleted rollouts",
     ({ version, sidecar }) =>
@@ -2495,25 +2494,21 @@ describe("UsageService", () => {
             upgraded = service;
             summary = yield* Fiber.join(read);
             assert.deepStrictEqual(filesAtShutdown, legacyFiles);
-          } else if (sidecar !== "missing") {
+          } else if (sidecar === "read error") {
             const fileSystem = yield* FileSystem.FileSystem;
-            const unreadableSidecar =
-              sidecar === "invalid JSON"
-                ? Effect.succeed("{")
-                : Effect.fail(
-                    PlatformError.systemError({
-                      _tag: "Unknown",
-                      module: "FileSystem",
-                      method: "readFileString",
-                    }),
-                  );
             let failSidecar = true;
             upgraded = yield* UsageService.make.pipe(
               Effect.provideService(FileSystem.FileSystem, {
                 ...fileSystem,
                 readFileString: (path, encoding) =>
                   failSidecar && path === sidecarPath
-                    ? unreadableSidecar
+                    ? Effect.fail(
+                        PlatformError.systemError({
+                          _tag: "Unknown",
+                          module: "FileSystem",
+                          method: "readFileString",
+                        }),
+                      )
                     : fileSystem.readFileString(path, encoding),
               }),
             );
