@@ -223,11 +223,6 @@ export function sortLogicalProjectsByRanks<
 export function useSidebarProjectGroupViews(environmentId: EnvironmentId | null = null) {
   const projects = useProjects();
   const { botProjectKeys, nonBotProjectKeys } = useAtomValue(botProjectMembershipAtom);
-  // Bot's fallback workspace can sit inside a real repository. Drop it before grouping, or the
-  // two projects merge under one repository name instead of the repository keeping its own.
-  const sidebarProjects = projects.filter(
-    (project) => !isBotStandaloneProject(project, botProjectKeys, nonBotProjectKeys),
-  );
   const projectOrder = useUiStateStore((store) => store.projectOrder);
   const sortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
   const ranks = useProjectSortRanks(sortOrder, "visible", environmentId);
@@ -235,6 +230,11 @@ export function useSidebarProjectGroupViews(environmentId: EnvironmentId | null 
   const environments = useEnvironmentIdentities();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const resolve = useMessages();
+  // Bot's fallback workspace can sit inside a real repository. Drop it before grouping, or the
+  // two projects merge under one repository name instead of the repository keeping its own.
+  const sidebarProjects = projects.filter(
+    (project) => !isBotStandaloneProject(project, botProjectKeys, nonBotProjectKeys),
+  );
   const orderedProjects = orderItemsByPreferredIds({
     items: sidebarProjects,
     preferredIds: projectOrder,
