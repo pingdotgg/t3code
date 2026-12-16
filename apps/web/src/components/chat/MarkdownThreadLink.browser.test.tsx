@@ -21,8 +21,30 @@ const state = vi.hoisted(() => ({
   linked: new Map<string, string>(),
   connected: [] as Array<string>,
 }));
+vi.mock(import("../../state/threads"), async () => {
+  const { Atom: EffectAtom } = await import("effect/reactivity");
+  const byEnvironment = new Map<string, Atom.Atom<unknown>>();
+  return {
+    environmentThreadShells: {
+      quietThreadShellAtom: (ref: { environmentId: string }) => {
+        let atom = byEnvironment.get(ref.environmentId);
+        if (atom === undefined) {
+          atom = EffectAtom.make(() =>
+            ref.environmentId === "remote"
+              ? state.remote
+              : ref.environmentId === "saved-vm"
+                ? state.cached
+                : null,
+          );
+          byEnvironment.set(ref.environmentId, atom);
+        }
+        return atom;
+      },
+    } as never,
+  };
+});
 vi.mock(import("../../state/entities"), () => ({
-  useQuietThreadShell: ((ref: { environmentId: string } | null) =>
+  readThreadShell: ((ref: { environmentId: string } | null) =>
     ref?.environmentId === "remote"
       ? state.remote
       : ref?.environmentId === "saved-vm"

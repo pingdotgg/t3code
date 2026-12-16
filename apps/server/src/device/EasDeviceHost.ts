@@ -1,3 +1,4 @@
+import { ensureDeviceDirectory } from "./DeviceDirectory.ts";
 /**
  * Cloud simulators from Expo Simulators. A device exists only while a session
  * runs, and every session bills the Expo account until it stops, so this host
@@ -249,10 +250,13 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
   ) {
     if (closed) return yield* unavailable(`${config.label} was replaced or removed.`);
     const entries = update(yield* readLedger);
-    yield* writeFileStringAtomically({
-      filePath: ledgerPath,
-      contents: encodeLedger(entries),
-    }).pipe(
+    yield* ensureDeviceDirectory(server.stateDir, path.dirname(ledgerPath)).pipe(
+      Effect.andThen(
+        writeFileStringAtomically({
+          filePath: ledgerPath,
+          contents: encodeLedger(entries),
+        }),
+      ),
       Effect.provide(services),
       Effect.mapError((cause) =>
         unavailable(
