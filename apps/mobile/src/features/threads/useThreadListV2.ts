@@ -179,8 +179,6 @@ export function useThreadListV2(input: {
         section: "pinned",
         pendingOrder: input.pendingOrder,
         now: layoutTime,
-        settlementEnvironmentIds: input.settlementEnvironmentIds,
-        snoozeEnvironmentIds: input.snoozeEnvironmentIds,
         queuedThreadKeys: input.queuedThreadKeys,
       }),
       active: workingShelfEnabled
@@ -190,20 +188,10 @@ export function useThreadListV2(input: {
             section: "active",
             pendingOrder: input.pendingOrder,
             now: layoutTime,
-            settlementEnvironmentIds: input.settlementEnvironmentIds,
-            snoozeEnvironmentIds: input.snoozeEnvironmentIds,
             queuedThreadKeys: input.queuedThreadKeys,
           }),
     }),
-    [
-      threads,
-      input.pendingOrder,
-      layoutTime,
-      input.settlementEnvironmentIds,
-      input.snoozeEnvironmentIds,
-      input.queuedThreadKeys,
-      workingShelfEnabled,
-    ],
+    [threads, input.pendingOrder, layoutTime, input.queuedThreadKeys, workingShelfEnabled],
   );
   const pinnedReorderMask =
     input.pendingOrder != null
@@ -269,8 +257,6 @@ export function useThreadListV2(input: {
         projectRefs: input.projectRefs,
         searchQuery: input.searchQuery,
         matchedThreadKeys: new Set(input.searchMatches.keys()),
-        settlementEnvironmentIds: input.settlementEnvironmentIds,
-        snoozeEnvironmentIds: input.snoozeEnvironmentIds,
         queuedThreadKeys: input.queuedThreadKeys,
         settledLimit: input.settledLimit,
         now: layoutTime,
@@ -301,8 +287,6 @@ export function useThreadListV2(input: {
       input.projectRefs,
       input.searchQuery,
       input.searchMatches,
-      input.settlementEnvironmentIds,
-      input.snoozeEnvironmentIds,
       input.queuedThreadKeys,
       input.settledLimit,
       layoutTime,

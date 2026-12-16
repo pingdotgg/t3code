@@ -425,7 +425,6 @@ describe("resolveThreadListV2SwipeActions", () => {
       searchQuery: "",
       now: NOW,
       snoozedShelfExpanded: true,
-      snoozeEnvironmentIds: new Set([environmentId]),
     });
     expect(layout.snoozedCount).toBe(1);
   });
@@ -649,7 +648,7 @@ describe("buildThreadListV2Items", () => {
     expect(layout.snoozedCount).toBe(2);
   });
 
-  it("keeps snoozed threads visible on environments without the snooze capability", () => {
+  it("keeps snoozed threads on the snoozed shelf regardless of loaded environment config", () => {
     const layout = buildThreadListV2Items({
       threads: [
         makeThread({
@@ -661,12 +660,11 @@ describe("buildThreadListV2Items", () => {
       ],
       environmentId: null,
       searchQuery: "",
-      snoozeEnvironmentIds: new Set(),
       now: NOW,
     });
 
-    expect(layout.items.map((item) => item.thread.id)).toEqual(["snoozed"]);
-    expect(layout.snoozedCount).toBe(0);
+    expect(layout.items).toEqual([]);
+    expect(layout.snoozedCount).toBe(1);
   });
 
   it("partitions settled threads into a slim shelf", () => {
@@ -1758,16 +1756,16 @@ describe("thread list Woke marker", () => {
         environmentId: null,
         searchQuery: "",
         now,
-        snoozeEnvironmentIds: new Set<EnvironmentId>(),
+        snoozedShelfExpanded: true,
       });
     const list = (now: string) =>
       buildThreadListV2ListItems({
         items: layout(now).items,
         pendingTasks: [],
         snoozeLabelNow: isoAt(BASE_MS),
-      });
-    const before = list(NOW)[0]!;
-    const after = list(isoAt(BASE_MS + 37_500))[0]!;
+      }).find((item) => item.type === "v2-thread")!;
+    const before = list(NOW);
+    const after = list(isoAt(BASE_MS + 37_500));
     expect(before.type === "v2-thread" && before.item.wokeAt).toBeNull();
     expect(after.type === "v2-thread" && after.item.wokeAt).toBe(waking.snoozedUntil);
     expect(after.type === "v2-thread" && after.timeLabel).toBe("");
