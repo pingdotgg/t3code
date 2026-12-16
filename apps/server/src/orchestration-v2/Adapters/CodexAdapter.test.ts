@@ -4742,6 +4742,61 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
+  it.effect("cancels unfinished images when their native thread closes after settlement", () =>
+    Effect.gen(function* () {
+      const { harness, thread, controller, hasPendingBackgroundWork, nativeThreadId } =
+        yield* openCodexHarness({
+          scenario: "codex-image-thread-closed",
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                const emitImage = (id: string, phase: "started" | "completed") =>
+                  controller.emitItem({
+                    phase,
+                    threadId,
+                    turnId,
+                    item: {
+                      type: "imageGeneration",
+                      id,
+                      revisedPrompt: "A friendly green tree",
+                      transparentBackground: true,
+                      status: phase === "started" ? "inProgress" : "completed",
+                      result: "",
+                      ...(phase === "completed" ? { savedPath: `/tmp/${id}.png` } : {}),
+                    },
+                  });
+                yield* emitImage("a", "started");
+                yield* emitImage("a", "completed");
+                yield* emitImage("b", "started");
+                yield* emitImage("c", "started");
+                yield* emitImage("c", "completed");
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+      yield* thread.turn("Generate three.");
+      assert.isTrue(yield* hasPendingBackgroundWork);
+
+      yield* controller.emitNotification("thread/closed", { threadId: nativeThreadId() });
+
+      const lastStatusById = new Map(
+        harness
+          .eventsOf("turn_item.updated")
+          .flatMap((event) =>
+            event.turnItem.type === "dynamic_tool" &&
+            event.turnItem.toolName === "image_gen.imagegen"
+              ? [[event.turnItem.id, event.turnItem.status] as const]
+              : [],
+          ),
+      );
+      assert.deepEqual([...lastStatusById.values()].toSorted(), [
+        "cancelled",
+        "completed",
+        "completed",
+      ]);
+      assert.isFalse(yield* hasPendingBackgroundWork);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
 });
 
 describe("CodexAdapter background commands, Stop containment & MCP apps", () => {
