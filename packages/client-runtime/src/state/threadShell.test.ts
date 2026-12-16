@@ -374,6 +374,14 @@ describe("v2 thread shell lists", () => {
         latestRunCompletedAt: v2Now,
       }),
     ).toBe("user_input");
+    // A run already live when the child asked, which then ended without answering.
+    expect(
+      requestWith({
+        status: "completed",
+        latestRunRequestedAt: before,
+        latestRunCompletedAt: DateTime.makeUnsafe("2026-06-20T00:00:42.000Z"),
+      }),
+    ).toBe("user_input");
     registry.set(snapshotAtom(environmentId), {
       ...v2ShellSnapshot,
       threads: [root, { ...child, status: "queued" as const }],
