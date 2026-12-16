@@ -240,8 +240,10 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       );
     }).pipe(Effect.withSpan("clientRuntime.connection.application.start")),
   );
+  const layerServerConfigSubscription = Layer.succeed(RpcSession.ServerConfigSubscription, options);
   return layerConnectionStartup.pipe(
     Layer.provideMerge(layerConnectionServices),
+    Layer.provideMerge(layerServerConfigSubscription),
     Layer.provideMerge(
       RemoteEnvironmentAuthorization.layerWithOptions(
         options.directWebSocketHeaders === true ? { directWebSocketHeaders: true } : {},
