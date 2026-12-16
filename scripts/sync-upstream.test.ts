@@ -2,6 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   classifyConflicts,
+  newFailures,
+  parseFailures,
   parseMergeTreePaths,
   planTests,
   restoreTranslations,
@@ -64,5 +66,33 @@ describe("planTests", () => {
       { cwd: "apps/web", args: ["test", "run", "--project", "browser", "src/b.browser.test.tsx"] },
       { cwd: ".", args: ["test", "run", "scripts/release-fork.test.ts"] },
     ]);
+  });
+});
+
+describe("parseFailures", () => {
+  it("lists failed tests and unloadable suites by repo-relative file", () => {
+    const report = JSON.stringify({
+      testResults: [
+        {
+          name: "C:\\repo\\apps\\desktop\\a.test.ts",
+          status: "failed",
+          assertionResults: [
+            { fullName: "suite ok", status: "passed" },
+            { fullName: "suite bad", status: "failed" },
+          ],
+        },
+        { name: "C:\\repo\\b.test.ts", status: "failed", assertionResults: [] },
+      ],
+    });
+    expect([...parseFailures(report, "C:\\repo")]).toEqual([
+      "apps/desktop/a.test.ts::suite bad",
+      "b.test.ts::<suite>",
+    ]);
+  });
+});
+
+describe("newFailures", () => {
+  it("keeps only failures that were not failing before", () => {
+    expect(newFailures(new Set(["a", "b"]), new Set(["b", "c"]))).toEqual(["c"]);
   });
 });

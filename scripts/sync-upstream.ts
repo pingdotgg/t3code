@@ -5,6 +5,7 @@
 // Usage: node scripts/sync-upstream.ts [--dry-run] [--push] [--release]
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 const UPSTREAM = "upstream/main";
@@ -60,6 +61,29 @@ export function planTests(files: ReadonlyArray<string>) {
   }));
 }
 
+// Failed tests in a vitest JSON report as `<path from the repo root>::<full name>`; a suite that
+// failed to load counts as one failure for its file.
+export function parseFailures(report: string, treeRoot: string): Set<string> {
+  const failed = new Set<string>();
+  const parsed: {
+    testResults: {
+      name: string;
+      status: string;
+      assertionResults: { fullName: string; status: string }[];
+    }[];
+  } = JSON.parse(report);
+  for (const file of parsed.testResults) {
+    const name = NodePath.relative(treeRoot, file.name).replaceAll("\\", "/");
+    const tests = file.assertionResults.filter((test) => test.status === "failed");
+    if (file.status === "failed" && tests.length === 0) failed.add(`${name}::<suite>`);
+    for (const test of tests) failed.add(`${name}::${test.fullName}`);
+  }
+  return failed;
+}
+
+export const newFailures = (before: ReadonlySet<string>, after: ReadonlySet<string>) =>
+  [...after].filter((test) => !before.has(test));
+
 const root = NodePath.resolve(import.meta.dirname, "..");
 
 function spawn(command: string, args: ReadonlyArray<string>, cwd: string, capture: boolean) {
@@ -84,6 +108,26 @@ function run(command: string, args: ReadonlyArray<string>, cwd: string) {
   }
 }
 
+// Runs the planned tests and returns the failing ones; vitest exits nonzero on failures, so only a
+// missing report counts as a crash.
+function runTests(files: ReadonlyArray<string>, tree: string): Set<string> {
+  const failed = new Set<string>();
+  for (const { cwd, args } of planTests(files)) {
+    const report = NodePath.join(NodeOS.tmpdir(), `sync-upstream-${process.pid}.json`);
+    NodeFS.rmSync(report, { force: true });
+    spawn(
+      "vp",
+      [...args, "--reporter=json", `--outputFile=${report}`],
+      NodePath.join(tree, cwd),
+      false,
+    );
+    if (!NodeFS.existsSync(report))
+      throw new Error(`vp ${args.join(" ")} (${cwd}) wrote no report`);
+    for (const test of parseFailures(NodeFS.readFileSync(report, "utf8"), tree)) failed.add(test);
+  }
+  return failed;
+}
+
 function worktrees() {
   return git(["worktree", "list", "--porcelain"])
     .split(/\r?\n\r?\n/)
@@ -101,7 +145,7 @@ function readCatalog(ref: string, file: string): Catalog {
   return result.status === 0 ? JSON.parse(result.stdout) : {};
 }
 
-function dryRun(startCommit: string, count: number) {
+function predictConflicts(startCommit: string) {
   const result = spawn(
     "git",
     ["merge-tree", "--write-tree", "--name-only", startCommit, UPSTREAM],
@@ -109,9 +153,11 @@ function dryRun(startCommit: string, count: number) {
     true,
   );
   if (result.status !== 0 && result.status !== 1) throw new Error("git merge-tree failed");
-  const { auto, manual } = classifyConflicts(
-    result.status === 1 ? parseMergeTreePaths(result.stdout) : [],
-  );
+  return classifyConflicts(result.status === 1 ? parseMergeTreePaths(result.stdout) : []);
+}
+
+function dryRun(startCommit: string, count: number) {
+  const { auto, manual } = predictConflicts(startCommit);
   console.log(`${count} upstream commits would merge.`);
   if (auto.length > 0) console.log(`Auto-resolvable catalog conflicts:\n  ${auto.join("\n  ")}`);
   if (manual.length > 0) console.log(`Conflicts needing a human:\n  ${manual.join("\n  ")}`);
@@ -136,16 +182,53 @@ function main() {
   const branch = git(["symbolic-ref", "--short", "HEAD"]);
   if (flags.has("--dry-run")) return dryRun(startCommit, count);
 
+  // Fail before the slow install and baseline when a human is needed anyway.
+  const predicted = predictConflicts(startCommit).manual;
+  if (predicted.length > 0) {
+    console.error(`Conflicts that need a human:\n  ${predicted.join("\n  ")}`);
+    process.exit(1);
+  }
+
   const tree = NodePath.join(NodePath.dirname(root), `${NodePath.basename(root)}-sync`);
   const tempBranch = `sync-upstream/${process.hrtime.bigint()}`;
   git(["worktree", "prune"]);
-  if (worktrees().some((entry) => samePath(entry.path, tree))) {
-    git(["worktree", "remove", "--force", tree]);
-  }
+  const removeTree = () => {
+    if (worktrees().some((entry) => samePath(entry.path, tree))) {
+      git(["worktree", "remove", "--force", tree]);
+    }
+    // Windows can leave files behind (locked node_modules); the path is ours, so clear it.
+    NodeFS.rmSync(tree, { recursive: true, force: true });
+  };
+  removeTree();
   if (NodeFS.existsSync(tree))
     throw new Error(`${tree} exists but is not a git worktree; remove it first.`);
   git(["worktree", "add", "-b", tempBranch, tree, startCommit]);
-  const removeTree = () => git(["worktree", "remove", "--force", tree]);
+
+  const step = (name: string, fn: () => void) => {
+    console.log(`\n== ${name}`);
+    try {
+      fn();
+    } catch (error) {
+      console.error(`\nStep failed: ${name}\n${error instanceof Error ? error.message : error}`);
+      console.error(`Worktree kept for inspection: ${tree} (branch ${tempBranch})`);
+      process.exit(1);
+    }
+  };
+
+  const mergeBase = git(["merge-base", startCommit, UPSTREAM]);
+  const forkTests = git(["diff", "--name-only", "--diff-filter=AM", mergeBase, startCommit])
+    .split("\n")
+    .filter((file) => NodeFS.existsSync(NodePath.join(tree, file)));
+  step("vp i", () => run("vp", ["i"], tree));
+  let baseline = new Set<string>();
+  step("fork tests before the merge (baseline)", () => {
+    baseline = runTests(forkTests, tree);
+  });
+  if (baseline.size > 0) {
+    console.warn(
+      `\nWarning: ${baseline.size} tests already fail before the merge:\n  ${[...baseline].join("\n  ")}`,
+    );
+  }
 
   const merge = spawn("git", ["merge", "--no-commit", "--no-ff", UPSTREAM], tree, true);
   if (merge.status !== 0 && merge.status !== 1) throw new Error("git merge failed");
@@ -160,17 +243,6 @@ function main() {
     console.error(`Conflicts that need a human:\n  ${manual.join("\n  ")}`);
     process.exit(1);
   }
-
-  const step = (name: string, fn: () => void) => {
-    console.log(`\n== ${name}`);
-    try {
-      fn();
-    } catch (error) {
-      console.error(`\nStep failed: ${name}\n${error instanceof Error ? error.message : error}`);
-      console.error(`Worktree kept for inspection: ${tree} (branch ${tempBranch})`);
-      process.exit(1);
-    }
-  };
 
   const apps = [...new Set(auto.map((path) => CATALOG.exec(path)![1]!))];
   const fromHead = new Map(
@@ -209,13 +281,17 @@ function main() {
   step("vp run i18n:check", () => run("vp", ["run", "i18n:check"], tree));
   step("vp run check", () => run("vp", ["run", "check"], tree));
 
-  const mergeBase = git(["merge-base", startCommit, UPSTREAM]);
-  const forkTests = git(["diff", "--name-only", "--diff-filter=AM", mergeBase, startCommit])
-    .split("\n")
-    .filter((file) => NodeFS.existsSync(NodePath.join(tree, file)));
-  for (const { cwd, args } of planTests(forkTests)) {
-    step(`vp ${args.join(" ")} (${cwd})`, () => run("vp", args, NodePath.join(tree, cwd)));
-  }
+  step("fork tests after the merge", () => {
+    const broken = newFailures(
+      baseline,
+      runTests(
+        forkTests.filter((file) => NodeFS.existsSync(NodePath.join(tree, file))),
+        tree,
+      ),
+    );
+    if (broken.length > 0)
+      throw new Error(`Tests that passed before the merge now fail:\n  ${broken.join("\n  ")}`);
+  });
 
   git(["add", "-A"], tree);
   git(["commit", "-m", `chore: merge upstream T3 Code (${count} commits)`, "-m", TRAILER], tree);
