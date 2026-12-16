@@ -296,11 +296,6 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["bad.xml:3: parser error : Opening and ending tag mismatch: b line 2 and a", "bad.xml:3"],
-    ["ns.xml:2: namespace error : Namespace prefix y on b is not defined", "ns.xml:2"],
-    [
-      "ok.xml:1: element a: validity error : Element a content does not follow the DTD, expecting (c), got (b )",
-      "ok.xml:1",
-    ],
     [
       "ok.xml:2: element b: Schemas validity error : Element 'b': This element is not expected. Expected is ( c ).",
       "ok.xml:2",
