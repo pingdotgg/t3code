@@ -111,3 +111,25 @@ it.effect("keeps old volumes when switching storage and supports container-only 
     expect(existing.calls.some((args) => args[0] === "volume")).toBe(false);
   }),
 );
+
+it.effect(
+  "reports power separately and can stop the original container after saving a different image",
+  () =>
+    Effect.gen(function* () {
+      const changed = { ...spec, runtime: { ...spec.runtime, baseImage: "node:22" } };
+      for (const state of ["running", "exited"]) {
+        const { docker, calls } = host(
+          "old-id|" + state + "|demo|" + cloudEnvDigest(spec.runtime.baseImage),
+        );
+        expect(yield* docker.status(changed)).toMatchObject({
+          state: "rebuild-required",
+          running: state === "running",
+        });
+        yield* docker.control(changed);
+        expect(calls.filter((args) => args[0] === "stop")).toEqual(
+          state === "running" ? [["stop", "old-id"]] : [],
+        );
+        expect(calls.some((args) => args[0] === "rm")).toBe(false);
+      }
+    }),
+);

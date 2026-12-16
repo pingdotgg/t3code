@@ -111,8 +111,11 @@ export function CloudEnvEditor({
     conflict: gt`Name conflict`,
     "rebuild-required": gt`Rebuild required`,
   };
+  const running = snapshot.running ?? snapshot.state === "running";
   const apply = async (action: CloudEnvApply["action"]) => {
-    if (!spec || !valid || !canEdit || pending) return;
+    // Stop targets the last saved configuration, even with an incomplete draft.
+    const target = action === "stop" ? saved : spec;
+    if (!target || (action !== "stop" && !valid) || !canEdit || pending) return;
     if (action === "rebuild" || action === "reconcile") {
       const api = readLocalApi();
       if (
@@ -128,9 +131,9 @@ export function CloudEnvEditor({
     setNotice(null);
     setPending(true);
     try {
-      const message = await onApply(action, spec, expected);
+      const message = await onApply(action, target, action === "stop" ? saved : expected);
       setError(message);
-      if (!message) setEdit(null);
+      if (!message && action !== "stop") setEdit(null);
     } catch {
       setError(gt`An error occurred.`);
     } finally {
@@ -142,6 +145,11 @@ export function CloudEnvEditor({
   return (
     <div className="grid min-w-0 gap-3 py-3">
       <div className="flex flex-wrap items-center gap-2">
+        {snapshot.state === "rebuild-required" && snapshot.running !== undefined && (
+          <Badge variant={running ? "success" : "secondary"}>
+            {running ? states.running : states.stopped}
+          </Badge>
+        )}
         <Badge variant={snapshot.state === "running" ? "success" : "secondary"}>
           {states[snapshot.state]}
         </Badge>
@@ -204,11 +212,11 @@ export function CloudEnvEditor({
               disabled={disabled}
               onClick={() => void apply("save")}
             >{gt`Save`}</Button>
-            {snapshot.state === "running" && (
+            {running && saved && (
               <Button
                 size="sm"
                 variant="outline"
-                disabled={disabled || !!edit}
+                disabled={pending}
                 onClick={() => void apply("stop")}
               >{gt`Stop`}</Button>
             )}

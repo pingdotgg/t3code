@@ -160,3 +160,27 @@ it("opens the Hub dialog, explicitly notifies and renders a passive notice", asy
   await expect.element(page.getByText("Coordinator notified")).toBeVisible();
   expect(onNotify).toHaveBeenCalledTimes(1);
 });
+
+it("keeps Stop usable after saving a changed base image and preserves unsaved edits", async () => {
+  const saved = { ...spec, runtime: { ...spec.runtime, baseImage: "node:22" } };
+  const onApply = vi.fn(async () => null);
+  await using _screen = await render(
+    <CloudEnvEditor
+      snapshot={{ ...snapshot, spec: saved, state: "rebuild-required", running: true }}
+      initial={spec}
+      canEdit
+      onApply={onApply}
+      refresh={() => {}}
+    />,
+  );
+  await expect.element(page.getByText("Running")).toBeVisible();
+  await expect.element(page.getByText("Rebuild required")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Rebuild" })).toBeEnabled();
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  await expect.element(stop).toBeEnabled();
+  const image = page.getByRole("combobox", { name: "Base image" });
+  await userEvent.fill(image, "invalid image");
+  await userEvent.click(stop);
+  expect(onApply).toHaveBeenCalledExactlyOnceWith("stop", saved, saved);
+  await expect.element(image).toHaveValue("invalid image");
+});

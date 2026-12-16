@@ -84,8 +84,8 @@ const command = Command.make(
       if (action === "exec") return yield* docker.control(spec, args, forward);
       if (action === "stop") yield* docker.control(spec);
       else if (action !== "status") yield* docker.reconcile(spec, action === "rebuild", githubAuth);
-      const { state, repositories } = yield* docker.status(spec);
-      yield* Console.log({ state, repositories });
+      const { state, running, repositories } = yield* docker.status(spec);
+      yield* Console.log({ state, running, repositories });
     }),
 );
 if (import.meta.main) {

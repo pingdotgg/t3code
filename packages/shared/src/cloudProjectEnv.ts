@@ -220,7 +220,12 @@ export function cloudDocker(run: Run) {
         repositories.push({ path, status });
       }
     }
-    return { spec, state, repositories };
+    return {
+      spec,
+      state,
+      repositories,
+      ...(!info.conflict && info.id ? { running: info.running } : {}),
+    };
   });
   const reconcile = Effect.fn("CloudEnv.reconcile")(function* (
     spec: CloudProjectEnvSpec,

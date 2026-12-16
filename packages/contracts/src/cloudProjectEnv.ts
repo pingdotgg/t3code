@@ -108,6 +108,8 @@ export function cloudEnvDiff(before: CloudProjectEnvSpec | null, after: CloudPro
 }
 
 export const CloudEnvSnapshot = Schema.Struct({
+  /** Observed power state, independent of whether the desired image or mount changed. */
+  running: Schema.optionalKey(Schema.Boolean),
   spec: Schema.NullOr(CloudProjectEnvSpec),
   state: Schema.Literals([
     "unconfigured",
