@@ -7,6 +7,7 @@ import {
   localPasswordPending,
   type LocalPasswordDestination,
 } from "@t3tools/client-runtime/secret-request";
+import Constants from "expo-constants";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffectEvent, useContext, useLayoutEffect, useRef, useState } from "react";
 import { AppState, View, type TextInputInstance } from "react-native";
@@ -18,7 +19,11 @@ import type { LocalPasswordInputProps } from "./LocalPasswordInput.types";
 
 export function LocalPasswordInput(props: LocalPasswordInputProps) {
   // Pending physical-device validation of password association and app snapshots.
-  return __DEV__ ? <AvailableInput {...props} /> : props.children;
+  return __DEV__ || Constants.expoConfig?.extra?.appVariant === "development" ? (
+    <AvailableInput {...props} />
+  ) : (
+    props.children
+  );
 }
 
 function AvailableInput({
@@ -53,13 +58,14 @@ function AvailableInput({
   if (review !== key)
     return (
       <>
-        {children}
         <Button
-          label={gt`Use AutoFill`}
-          tone="secondary"
+          label={gt`Use Password AutoFill`}
+          icon={{ ios: "key.fill", android: "lock" }}
+          tone="primary"
           fullWidth
           onPress={() => setReview(key)}
         />
+        {children}
       </>
     );
   return (
@@ -140,13 +146,14 @@ export function PasswordReview({
       <View>
         <AppTextInput
           ref={field}
+          autoFocus
           secureTextEntry
           textContentType="password"
           autoCorrect={false}
           autoCapitalize="none"
           spellCheck={false}
           accessibilityLabel={gt`Password`}
-          placeholder={gt`Password`}
+          placeholder={gt`Choose a login above the keyboard`}
           returnKeyType="done"
           onChangeText={(value) => {
             if (closed.current) return;
