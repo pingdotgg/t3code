@@ -101,6 +101,7 @@ import {
 import {
   insightSource,
   markBlockquoteAlerts,
+  rawBreakProbeSource,
   mathSourceOffsets,
   speechSourceOffsets,
   utf16Offsets,
@@ -462,7 +463,18 @@ function renderUncachedWordsHtml(
       : null;
     const source = escaped?.source ?? markdown;
     const insight = openInsights ? insightSource(source, render) : null;
-    let rawHtml = markBlockquoteAlerts(insight?.html ?? render(source), insight?.marker ?? null);
+    const probeSource = preview || userMessage ? null : rawBreakProbeSource(source);
+    const probe =
+      probeSource === null
+        ? null
+        : openInsights
+          ? (insightSource(probeSource, render)?.html ?? render(probeSource))
+          : render(probeSource);
+    let rawHtml = markBlockquoteAlerts(
+      insight?.html ?? render(source),
+      insight?.marker ?? null,
+      probe,
+    );
     const sourceOffset = insight?.toOriginal ?? utf16Offsets(source);
     const offsetOf =
       escaped === null ? sourceOffset : (byte: number) => escaped.toOriginal(sourceOffset(byte));

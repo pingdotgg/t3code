@@ -5,6 +5,7 @@ import { assert, it } from "@effect/vitest";
 import {
   insightSource,
   markBlockquoteAlerts,
+  rawBreakProbeSource,
   mathSourceOffsets,
   speechSourceOffsets,
   utf16Offsets,
@@ -28,6 +29,17 @@ it("opens insight blocks and GitHub alerts as apps/web's wordsHast", () => {
   assert.isNull(insightSource("```\n★ Insight ─────\n```", render));
   const inline = render("> [!TIP] **x**");
   assert.strictEqual(markBlockquoteAlerts(inline, null), inline);
+});
+
+it("opens a GitHub alert whose marker line ends with a hard break, not a raw <br />", () => {
+  const text =
+    "> [!NOTE]  \n> **Hard** break\n\n> [!NOTE]<br>Raw inline\n\n> [!NOTE]<br />\n> Raw newline";
+  const probeSource = rawBreakProbeSource(text);
+  assert.strictEqual(
+    markBlockquoteAlerts(render(text), null, probeSource === null ? null : render(probeSource)),
+    '<blockquote data-alert="note">\n<p><strong>Hard</strong> break</p>\n</blockquote>\n<blockquote>\n<p>[!NOTE]<br>Raw inline</p>\n</blockquote>\n<blockquote>\n<p>[!NOTE]<br />\nRaw newline</p>\n</blockquote>\n',
+  );
+  assert.include(markBlockquoteAlerts(render("> [!TIP]\\\n> Backslash"), null), 'data-alert="tip"');
 });
 
 it("points formulas in a message with insight blocks at the message's own text", () => {

@@ -126,29 +126,56 @@ export function insightSource(text: string, render: RenderWords): InsightSource 
   }
 }
 
-const ALERT_QUOTE = /(<blockquote)([^>]*>\n?)(<p[^>]*>)([^<]*)(<\/p>\n?)?/g;
+const RAW_BREAK = "<br data-t3-raw-br />";
+const ALERT_QUOTE =
+  /(<blockquote)([^>]*>\n?)(<p[^>]*>)([^<]*)(<\/p>\n?|<br \/>\n|<br data-t3-raw-br \/>\n)?/g;
+
+/**
+ * The source to render as `markBlockquoteAlerts`' probe: Words writes a raw `<br />` before a
+ * newline just as it writes a Markdown hard break, so the probe renders raw ones apart.
+ */
+export function rawBreakProbeSource(source: string): string | null {
+  return source.includes("[!") && source.includes("<br />")
+    ? source.replaceAll("<br />", RAW_BREAK)
+    : null;
+}
 
 /**
  * remarkGithubAlerts, and the insight blocks `insightSource` wrote: a quote whose first line is
  * `[!NOTE]` (or an insight's marker) loses the marker and carries `data-alert`. An alert marker
- * followed by more inline content on its line stays text.
+ * followed by more inline content on its line stays text, unless a Markdown hard break ends the
+ * line. `probe` is the HTML of `rawBreakProbeSource`, when the message has a raw `<br />`.
  */
-export function markBlockquoteAlerts(html: string, insightMarker: RegExp | null): string {
+export function markBlockquoteAlerts(
+  html: string,
+  insightMarker: RegExp | null,
+  probe: string | null = null,
+): string {
   if (!html.includes("<blockquote")) return html;
+  const rawBreaks =
+    probe === null ? null : [...probe.matchAll(ALERT_QUOTE)].map(([, , , , , end]) => end);
+  let index = 0;
   return html.replace(
     ALERT_QUOTE,
-    (whole, open: string, rest: string, paragraph: string, text: string, close?: string) => {
+    (whole, open: string, rest: string, paragraph: string, text: string, end?: string) => {
+      const at = index++;
+      const hardBreak = end === "<br />\n" && (rawBreaks === null || rawBreaks[at] === "<br />\n");
+      const close = end?.startsWith("</p>") ? end : undefined;
       const insight = insightMarker?.exec(text);
       const alert = GITHUB_ALERT_MARKER.exec(text);
       const match = insight
         ? ([insight[0], "insight"] as const)
-        : alert && (/[\r\n]$/.test(alert[0]) || close !== undefined)
+        : alert && (/[\r\n]$/.test(alert[0]) || close !== undefined || hardBreak)
           ? ([alert[0], alert[1] ?? ""] as const)
           : null;
       if (match === null) return whole;
       const remaining = text.slice(match[0].length);
       const kept =
-        remaining === "" && close !== undefined ? "" : `${paragraph}${remaining}${close ?? ""}`;
+        remaining === "" && close !== undefined
+          ? ""
+          : remaining === "" && hardBreak && !insight
+            ? paragraph
+            : `${paragraph}${remaining}${end ?? ""}`;
       return `${open} data-alert="${match[1].toLowerCase()}"${rest}${kept}`;
     },
   );
