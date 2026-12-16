@@ -11,7 +11,9 @@ import { newThreadId } from "~/lib/utils";
 import { resolveProjectDefaultProviderModelSelection } from "~/providerInstances";
 import { useProject } from "~/state/entities";
 import { readEnvironment, readEnvironmentProviders } from "~/state/environments";
+import { threadTitlesRead } from "~/state/orchestration";
 import { threadEnvironment } from "~/state/threads";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 
@@ -31,9 +33,18 @@ export function useCreateIssueThread(
   const [creating, setCreating] = useState(false);
   const [unlinkedThreadId, setUnlinkedThreadId] = useState<ThreadId | null>(null);
   const createThread = useOrchestrationCommand(threadEnvironment.create, { reportFailure: false });
+  const readTitles = useAtomCommand(threadTitlesRead, { reportFailure: false });
 
-  const createEmptyThread = async () => {
+  const getOrCreateThread = async () => {
     if (!project) return;
+    if (unlinkedThreadId) {
+      // Only a successful lookup can distinguish deletion from a delayed shell update.
+      const titles = await readTitles({ environmentId, input: { threadIds: [unlinkedThreadId] } });
+      if (titles._tag === "Failure" || titles.value[unlinkedThreadId] !== undefined) {
+        return unlinkedThreadId;
+      }
+      setUnlinkedThreadId(null);
+    }
     const settings = readEnvironment(environmentId)?.serverConfig?.settings;
     const providers = readEnvironmentProviders(environmentId) ?? [];
     if (!settings) throw new Error(m(msg("The server refused it.")));
@@ -72,7 +83,7 @@ export function useCreateIssueThread(
   };
 
   const createAndOpen = async () => {
-    const threadId = unlinkedThreadId ?? (await createEmptyThread());
+    const threadId = await getOrCreateThread();
     if (!threadId) return;
     if (!(await linkIssue(threadId))) {
       setUnlinkedThreadId(threadId);
