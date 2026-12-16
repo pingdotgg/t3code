@@ -470,11 +470,15 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
       ranges: [{ start: 0, end: 8 }],
     });
     expect(typo("edietur", "e\u0301diteur")?.ranges).toEqual([{ start: 0, end: 8 }]);
-    const nfdPackage = "パッケージ".normalize("NFD");
-    expect(typo("パッケジ", nfdPackage)).toMatchObject({
-      quality: 0.45,
-      ranges: [{ start: 0, end: nfdPackage.length }],
-    });
+  });
+
+  it.for([
+    ["composed", "パッケージ"],
+    ["decomposed", "パッケージ".normalize("NFD")],
+  ] as const)("matches a one-character typo in a %s kana title", ([, title]) => {
+    expect(
+      scoreThreadSearch(foldSearchQuery("パッケジ"), thread(title), NOW, { typos: true }),
+    ).toMatchObject({ quality: 0.45, ranges: [{ start: 0, end: title.length }] });
   });
 });
 
