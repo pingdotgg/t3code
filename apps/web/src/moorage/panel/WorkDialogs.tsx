@@ -136,55 +136,47 @@ function ParentChoice({
   );
 }
 
-/** Accept or Reject, with the person's words. Accepting needs them. */
-export function DecideDialog({
+/** Reject, with an optional reason; a rejected item is finished for good, so it asks first. */
+export function RejectDialog({
   row,
-  decision,
+  open,
   onClose,
-  onDecided,
 }: {
   readonly row: WorkRowView;
-  readonly decision: "accept" | "reject" | null;
+  readonly open: boolean;
   readonly onClose: () => void;
-  readonly onDecided?: (() => void) | undefined;
 }) {
   const [words, setWords] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const accept = decision === "accept";
   const close = () => {
     setWords("");
     setProblem(null);
     onClose();
   };
   const send = async () => {
-    if (decision === null) return;
-    if (accept && words.trim() === "") return setProblem("Write in your words why you accept it.");
     setSending(true);
-    const result = await decide(row, decision, words);
+    const result = await decide(row, "reject", words);
     setSending(false);
     if (result) return setProblem(result.problem);
     close();
-    onDecided?.();
   };
   return (
-    <Dialog open={decision !== null} onOpenChange={(next) => (next ? undefined : close())}>
+    <Dialog open={open} onOpenChange={(next) => (next ? undefined : close())}>
       <DialogPopup className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>
-            {accept ? "Accept" : "Reject"} {itemName(row)}
-          </DialogTitle>
+          <DialogTitle>Reject {itemName(row)}</DialogTitle>
           <DialogDescription>{row.title}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          <Field label={accept ? "In your words, why yes" : "Why not (optional)"}>
+          <Field label="Why not (optional)">
             {(id) => (
               <Textarea
                 id={id}
                 autoFocus
                 value={words}
                 onChange={(event) => setWords(event.target.value)}
-                placeholder={accept ? "Yes, build this first." : "Not needed any more."}
+                placeholder="Not needed any more."
               />
             )}
           </Field>
@@ -194,13 +186,8 @@ export function DecideDialog({
           <Button variant="outline" size="sm" onClick={close}>
             Cancel
           </Button>
-          <Button
-            size="sm"
-            variant={accept ? "default" : "destructive"}
-            disabled={sending}
-            onClick={() => void send()}
-          >
-            {accept ? "Accept" : "Reject"}
+          <Button size="sm" variant="destructive" disabled={sending} onClick={() => void send()}>
+            Reject
           </Button>
         </DialogFooter>
       </DialogPopup>
@@ -208,7 +195,16 @@ export function DecideDialog({
   );
 }
 
-/** Only a person marks an item Done. */
+export async function confirmAccept(row: WorkRowView) {
+  const result = await decide(row, "accept", "");
+  if (result)
+    toastManager.add({
+      type: "error",
+      title: `${itemName(row)} was not accepted`,
+      description: result.problem,
+    });
+}
+
 export async function confirmDone(row: WorkRowView) {
   const result = await markDone(row);
   toastManager.add(

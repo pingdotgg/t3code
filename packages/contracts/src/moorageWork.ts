@@ -517,7 +517,7 @@ export const MoorageWorkDecideInput = Schema.Struct({
   number: MoorageWorkNumber,
   expectedRevision: PositiveInt,
   decision: Schema.Literals(["accept", "reject"]),
-  /** The person's words. An accept needs them, except one made by Work on it. */
+  /** Why, in the words of whoever decided; optional. */
   words: Schema.optionalKey(Words),
   way: Schema.optionalKey(Schema.Literal("work_on_it")),
 });
@@ -646,7 +646,6 @@ export class MoorageWorkRejectedError extends Schema.TaggedError<MoorageWorkReje
       "area-not-in-list",
       "tag-not-in-vocabulary",
       "move-not-allowed",
-      "words-required",
       "line-missing",
       "acceptance-cover-missing",
       "parent-requirement-missing",
@@ -679,8 +678,6 @@ export class MoorageWorkRejectedError extends Schema.TaggedError<MoorageWorkReje
         return `The product has no tag called ${named}.`;
       case "move-not-allowed":
         return `It can't move to ${named} from where it is.`;
-      case "words-required":
-        return "Write in your words why you accept it.";
       case "line-missing":
         return `It has no acceptance line ${named}.`;
       case "acceptance-cover-missing":

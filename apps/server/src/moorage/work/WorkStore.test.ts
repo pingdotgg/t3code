@@ -181,7 +181,7 @@ describe("WorkStore", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("lets only a person decide, keeps their words, and never overwrites a change", () =>
+  it.effect("lets a person or an agent decide without words, and never overwrites a change", () =>
     Effect.gen(function* () {
       yield* withProject;
       const work = yield* WorkStore.WorkStore;
@@ -189,17 +189,6 @@ describe("WorkStore", () => {
         { project: "wayfarer-app", kind: "story", title: "Share", area: "sharing" },
         PERSON,
       );
-      const byAgent = yield* work
-        .decide(
-          { number: story.number, expectedRevision: 1, decision: "accept", words: "ok" },
-          AGENT,
-        )
-        .pipe(Effect.flip);
-      assert.strictEqual(byAgent._tag, "MoorageWorkRejectedError");
-      const noWords = yield* work
-        .decide({ number: story.number, expectedRevision: 1, decision: "accept" }, PERSON)
-        .pipe(Effect.flip);
-      assert.deepInclude(noWords, { reason: "words-required" });
 
       yield* work.update({ number: story.number, expectedRevision: 1, title: "Mine" }, PERSON);
       const stale = yield* work
@@ -208,20 +197,19 @@ describe("WorkStore", () => {
       assert.strictEqual(stale._tag, "MoorageWorkChangedError");
 
       const accepted = yield* work.decide(
-        { number: story.number, expectedRevision: 2, decision: "accept", words: "build it" },
-        PERSON,
+        { number: story.number, expectedRevision: 2, decision: "accept" },
+        AGENT,
       );
       assert.strictEqual(accepted.state, "accepted");
-      assert.deepInclude(accepted.decisions[0], { words: "build it", by: PERSON });
+      assert.deepInclude(accepted.decisions[0], { words: null, by: AGENT });
       assert.deepInclude(accepted.timeline.at(-1), { from: "proposed", to: "accepted" });
       const done = yield* work
         .markDone({ number: story.number, expectedRevision: 3 }, PERSON)
         .pipe(Effect.flip);
       assert.deepInclude(done, { reason: "move-not-allowed" });
 
-      // Done, copying and removing are the person's too.
+      // Copying and removing stay with the person.
       for (const refused of [
-        work.markDone({ number: story.number, expectedRevision: 3 }, AGENT),
         work.put({ items: [accepted] }, AGENT),
         work.remove({ numbers: [story.number] }, AGENT),
       ])
@@ -352,7 +340,7 @@ describe("WorkStore", () => {
       }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("takes Work on it as the person's accept of a Proposed Story, without words", () =>
+  it.effect("takes Work on it as the person's accept of a Proposed Story", () =>
     Effect.gen(function* () {
       yield* withProject;
       const work = yield* WorkStore.WorkStore;
@@ -360,13 +348,6 @@ describe("WorkStore", () => {
         { project: "wayfarer-app", kind: "story", title: "A" },
         PERSON,
       );
-      const notByAgent = yield* work
-        .decide(
-          { number: story.number, expectedRevision: 1, decision: "accept", way: "work_on_it" },
-          AGENT,
-        )
-        .pipe(Effect.flip);
-      assert.strictEqual(notByAgent._tag, "MoorageWorkRejectedError");
       const notARejection = yield* work
         .decide(
           { number: story.number, expectedRevision: 1, decision: "reject", way: "work_on_it" },

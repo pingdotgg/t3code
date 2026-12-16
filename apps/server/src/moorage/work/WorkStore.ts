@@ -1024,7 +1024,6 @@ const make = Effect.gen(function* () {
   const decide = Effect.fn("WorkStore.decide")((input: MoorageWorkDecideInput, by: Actor) =>
     committing(
       Effect.gen(function* () {
-        yield* personOnly(by);
         const kinds = yield* taxonomy;
         const row = yield* existingItem(input.number);
         yield* changeChecked(kinds, row, input.expectedRevision);
@@ -1035,8 +1034,6 @@ const make = Effect.gen(function* () {
         // Work on it is the person's yes by itself.
         if (way === "work_on_it" && to !== "accepted")
           return yield* rejected("move-not-allowed", to);
-        if (to === "accepted" && words === null && way === "owner_words")
-          return yield* rejected("words-required");
         const now = yield* Clock.currentTimeMillis;
         const sequence = yield* nextSequence("work_decisions", row.id);
         yield* sql`
@@ -1063,7 +1060,6 @@ const make = Effect.gen(function* () {
   const markDone = Effect.fn("WorkStore.markDone")((input: MoorageWorkMarkDoneInput, by: Actor) =>
     committing(
       Effect.gen(function* () {
-        yield* personOnly(by);
         const kinds = yield* taxonomy;
         const row = yield* existingItem(input.number);
         yield* changeChecked(kinds, row, input.expectedRevision);

@@ -16,7 +16,7 @@ import { defaultCheckout, useCheckouts } from "../products/scope";
 import { tieWhenSent } from "../products/store";
 import { itemStatus } from "../shared/look";
 import { useOpenTiedThread } from "./threadTies";
-import { confirmDone, DecideDialog } from "./WorkDialogs";
+import { confirmAccept, confirmDone, RejectDialog } from "./WorkDialogs";
 import { decide, useMayChangeWork } from "./workActions";
 import { itemName, linesToAgree, nextStep, type Action } from "./workItem";
 
@@ -34,7 +34,7 @@ export function WorkItemStrip({ row }: { readonly row: WorkRowView }) {
   const { handleNewThread } = useHandleNewThread();
   const checkout = defaultCheckout(useCheckouts(row.project), usePrimaryEnvironmentId());
   const [pending, setPending] = useState<Pending | null>(null);
-  const [deciding, setDeciding] = useState<"accept" | "reject" | null>(null);
+  const [rejecting, setRejecting] = useState(false);
   const openThread = useOpenTiedThread();
   const readOnly = !useMayChangeWork();
   const { title, note, actions } = nextStep(row);
@@ -59,7 +59,8 @@ export function WorkItemStrip({ row }: { readonly row: WorkRowView }) {
     if (opened !== null) tieWhenSent(opened.threadId, row.number);
   };
   const act = (action: Action) => {
-    if (action === "accept" || action === "reject") return setDeciding(action);
+    if (action === "accept") return void confirmAccept(row);
+    if (action === "reject") return setRejecting(true);
     if (action === "mark-done") return void confirmDone(row);
     if (action === "open-thread") {
       const tie = row.threads?.findLast((entry) => entry.how === "worked_on");
@@ -122,7 +123,7 @@ export function WorkItemStrip({ row }: { readonly row: WorkRowView }) {
         </div>
       ) : null}
       <StartDialog pending={pending} onClose={() => setPending(null)} />
-      <DecideDialog row={row} decision={deciding} onClose={() => setDeciding(null)} />
+      <RejectDialog row={row} open={rejecting} onClose={() => setRejecting(false)} />
     </section>
   );
 }

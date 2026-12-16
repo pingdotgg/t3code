@@ -15,7 +15,7 @@ import { PanelHeader } from "./PanelHeader";
 import { itemKey, itemName } from "./workItem";
 import { isBare, NothingWritten, WorkItemFolds, WorkItemMain } from "./WorkItemOverview";
 import { WorkItemStrip } from "./WorkItemStrip";
-import { confirmDone, DecideDialog, EditDialog, MilestoneDialog } from "./WorkDialogs";
+import { confirmDone, EditDialog, MilestoneDialog, RejectDialog } from "./WorkDialogs";
 import { tiedTo } from "./threadTies";
 import { tieThread, untieThread, useMayChangeWork, useWholeRow } from "./workActions";
 import { usePlaces, WorkItemWhere, type WhereActions } from "./WorkItemWhere";
@@ -146,11 +146,7 @@ export function WorkItemView({
           onClose={() => setOpened(null)}
         />
         <MilestoneDialog row={row} open={opened === "milestone"} onClose={() => setOpened(null)} />
-        <DecideDialog
-          row={row}
-          decision={opened === "reject" ? "reject" : null}
-          onClose={() => setOpened(null)}
-        />
+        <RejectDialog row={row} open={opened === "reject"} onClose={() => setOpened(null)} />
 
         <div key={key} className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
           <header className="px-4 pt-1 pb-4 @lg/item:px-5">

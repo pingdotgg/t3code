@@ -82,12 +82,14 @@ const setup = Effect.gen(function* () {
 });
 
 describe("Work tools", () => {
-  it("offer no way to accept, reject, mark Done, copy or remove", () => {
+  it("offer no way to copy or remove", () => {
     assert.deepStrictEqual(Object.keys(WorkToolkit.tools), [
       "work_list",
       "work_read",
       "work_file",
       "work_update",
+      "work_decide",
+      "work_mark_done",
       "work_note",
       "work_record_landing",
       "work_link_pull_request",
@@ -218,6 +220,37 @@ describe("Work tools", () => {
         out.notes.map(({ text }) => text),
         ["Changed the parent."],
       );
+    }),
+  );
+
+  it.effect("accept, reject and mark Done as the agent, without words", () =>
+    Effect.gen(function* () {
+      const { call, store } = yield* setup;
+      const project = "wayfarer-app";
+      const feature = yield* call("work_file", { project, kind: "feature", title: "Trip links" });
+      const accepted = yield* call("work_decide", {
+        number: feature.number,
+        expectedRevision: feature.revision,
+        decision: "accept",
+      });
+      assert.strictEqual(accepted.state, "accepted");
+      const done = yield* call("work_mark_done", {
+        number: feature.number,
+        expectedRevision: accepted.revision,
+      });
+      assert.strictEqual(done.state, "done");
+      const { item } = yield* store.get(feature.number);
+      assert.deepInclude(item.decisions[0]?.by, { type: "agent", client: "codex" });
+      assert.deepInclude(item.done?.by, { type: "agent", client: "codex" });
+
+      const bug = yield* call("work_file", { project, kind: "bug", title: "A link ends early" });
+      const rejected = yield* call("work_decide", {
+        number: bug.number,
+        expectedRevision: bug.revision,
+        decision: "reject",
+        words: "Not a bug.",
+      });
+      assert.strictEqual(rejected.state, "rejected");
     }),
   );
 

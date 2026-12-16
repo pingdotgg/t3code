@@ -265,6 +265,20 @@ const make = Effect.gen(function* () {
         return refOf(item);
       }),
     ),
+    work_decide: McpToolAccess.writesWithCapability((input) =>
+      Effect.gen(function* () {
+        const service = yield* work();
+        const { actor } = yield* caller();
+        return refOf(yield* service.decide(input, actor));
+      }),
+    ),
+    work_mark_done: McpToolAccess.writesWithCapability((input) =>
+      Effect.gen(function* () {
+        const service = yield* work();
+        const { actor } = yield* caller();
+        return refOf(yield* service.markDone(input, actor));
+      }),
+    ),
     work_note: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const service = yield* work();

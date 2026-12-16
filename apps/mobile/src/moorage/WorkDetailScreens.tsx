@@ -26,13 +26,11 @@ const told = (problem: string | null) => {
   return problem === null;
 };
 
-/** Accept needs the person's words; Reject may have them. */
+/** Accept or Reject; the words are optional. */
 function Decide({ row }: { readonly row: WorkRow }) {
   const [words, setWords] = useState("");
   const [sending, setSending] = useState(false);
   const decide = async (decision: "accept" | "reject") => {
-    if (decision === "accept" && words.trim() === "")
-      return Alert.alert("Accept", "Write in your words why you accept it.");
     setSending(true);
     if (told(await decideItem(row, decision, words))) setWords("");
     setSending(false);
@@ -41,7 +39,7 @@ function Decide({ row }: { readonly row: WorkRow }) {
     <View className="gap-3">
       <TextInput
         accessibilityLabel="Your words"
-        placeholder="In your words, why yes or why not"
+        placeholder="Why (optional)"
         value={words}
         onChangeText={setWords}
         className="rounded-lg border border-border px-3 py-2 text-base text-foreground"

@@ -191,7 +191,7 @@ const ReadTool = Tool.make("work_read", {
 
 const FileTool = Tool.make("work_file", {
   description:
-    "File an Epic, Feature, Story or Bug; it shows in this thread as filed here, Proposed until the person accepts it. To plan a Feature with its Stories, file the Feature first, then each Story with the Feature as its parent. Write what a person gets and why, as a product owner would: no file paths, line numbers or Given/When/Then. New requirements are numbered 1, 2, … in order, and an acceptance line's covers names them. Never file a step of your own work.",
+    "File an Epic, Feature, Story or Bug; it shows in this thread as filed here, Proposed until it is accepted. To plan a Feature with its Stories, file the Feature first, then each Story with the Feature as its parent. Write what a person gets and why, as a product owner would: no file paths, line numbers or Given/When/Then. New requirements are numbered 1, 2, … in order, and an acceptance line's covers names them. Never file a step of your own work.",
   parameters: Schema.Struct({
     project: MoorageProductSlug.annotate({ description: "A Project slug from work_list." }),
     kind: Schema.Literals(["epic", "feature", "story", "bug"]),
@@ -216,7 +216,7 @@ const FileTool = Tool.make("work_file", {
 
 const UpdateTool = Tool.make("work_update", {
   description:
-    "Change a Work Item's words or its parent, from the revision you last read. Only the person accepts, rejects or marks an item Done; no tool does.",
+    "Change a Work Item's words or its parent, from the revision you last read. To accept or reject it use work_decide, and work_mark_done to mark it Done.",
   parameters: Schema.Struct({
     ...NumberParameter,
     expectedRevision: PositiveInt,
@@ -235,6 +235,45 @@ const UpdateTool = Tool.make("work_update", {
   .annotate(Tool.Title, "Update a Work Item")
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, offeredWhereWorkIsKept);
+
+const DecideTool = Tool.make("work_decide", {
+  description:
+    "Accept or reject a Proposed Work Item when the person asks you to, from the revision you last read. Accepting makes it Ready; rejecting finishes it for good.",
+  parameters: Schema.Struct({
+    ...NumberParameter,
+    expectedRevision: PositiveInt,
+    decision: Schema.Literals(["accept", "reject"]),
+    words: Schema.optionalKey(
+      TrimmedNonEmptyString.check(Schema.isMaxLength(16_384)).annotate({
+        description: "Why, if the person said.",
+      }),
+    ),
+  }),
+  success: WorkItemRef,
+  failure: WorkToolFailure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Accept or reject")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, offeredWhereWorkIsKept);
+
+const MarkDoneTool = Tool.make("work_mark_done", {
+  description:
+    "Mark a Work Item Done when the person asks you to, from the revision you last read. A Story or Bug must be Merged, On dev or Released first; an Epic or Feature must be accepted.",
+  parameters: Schema.Struct({ ...NumberParameter, expectedRevision: PositiveInt }),
+  success: WorkItemRef,
+  failure: WorkToolFailure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Mark Done")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, offeredWhereWorkIsKept);
@@ -309,12 +348,14 @@ const AttachTool = Tool.make("work_attach", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, offeredWhereWorkIsKept);
 
-/** Accept, reject, Done, copying and removing stay with the person: no tool here does them. */
+/** Copying and removing stay with the person: no tool here does them. */
 export const WorkToolkit = Toolkit.make(
   ListTool,
   ReadTool,
   FileTool,
   UpdateTool,
+  DecideTool,
+  MarkDoneTool,
   NoteTool,
   RecordLandingTool,
   LinkPullRequestTool,
