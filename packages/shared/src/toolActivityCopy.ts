@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import {
@@ -12,7 +12,7 @@ export function dynamicToolTitle(
   toolName: string | null | undefined,
   input: unknown,
   retainedTitle?: string | null,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | undefined {
   const title = describeDynamicToolTitle(toolName, input, retainedTitle);
   switch (title?.kind) {
@@ -33,7 +33,7 @@ export function dynamicToolTitle(
 export function computerToolCallLabel(
   call: ComputerToolCall,
   running: boolean,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const app = call.app?.name;
   switch (call.kind) {
@@ -96,7 +96,7 @@ export function computerToolCallLabel(
 /** @public */
 export function formatSearchToolLabel(
   data: Record<string, unknown> | undefined,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | undefined {
   const { query, glob, target } = searchToolLabelParts(data);
   if (query && target) return resolve(msg`Searched ${{ query }} in ${{ target }}`);
@@ -108,7 +108,7 @@ export function formatSearchToolLabel(
 }
 
 /** @public */
-export function formatReadToolLabel(path: string, extraCount = 0, resolve: M = mFallback): string {
+export function formatReadToolLabel(path: string, extraCount = 0, resolve: M = mSource): string {
   const trimmed = path.trim();
   if (!trimmed) {
     return extraCount > 0

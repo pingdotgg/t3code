@@ -6,11 +6,10 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 import { useEffect } from "react";
 
 import { useThreadRouteRef } from "~/hooks/useThreadRouteTarget";
-import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { authEnvironment } from "~/state/auth";
 import { usePrimaryEnvironmentId } from "~/state/environments";
@@ -61,7 +60,7 @@ export async function createExternalBrowserPairingLink(
     authEnvironment.createPairingCredential,
     {
       environmentId,
-      input: { label: m(msg("Browser extension")), scopes: [AuthBrowserHostServeScope] },
+      input: { label: mSource(msg("Browser extension")), scopes: [AuthBrowserHostServeScope] },
     },
     { reportFailure: false },
   );

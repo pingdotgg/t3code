@@ -86,6 +86,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openScheduledTask } from "../../navigation/rootNavigation.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import type { DraftAttachment } from "../../state/composerAttachments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -98,6 +99,7 @@ import { Shimmer } from "../../ui/Shimmer.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
+import { VoiceMessage } from "./AttachmentStrip.tsx";
 import {
   FileQuoteCard,
   openAssistantCitationSheet,
@@ -109,6 +111,7 @@ import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import { userMessageMarkdown } from "./userMessageText.ts";
+import { HomeWidgetCard } from "./HomeWidgetCard.tsx";
 import { TimelineHtmlRender } from "./HtmlRender.tsx";
 import { TimelineMcpApp } from "./McpApp.tsx";
 import { useMcpSignIn } from "./McpSignInSheet.tsx";
@@ -123,6 +126,7 @@ import { ViewedImages } from "./ViewedImages.tsx";
 import {
   AttachmentFileCard,
   AttachmentImage,
+  FILE_CARD_WIDTH,
   isImageAttachment,
   isMediaAttachment,
   UserMessageMedia,
@@ -159,7 +163,11 @@ function useActions(): TimelineActions {
 
 /** One feed entry as a list cell, with the screen state that changes how it draws. */
 export interface TimelineRow {
-  readonly entry: ThreadFeedEntry;
+  readonly entry: ThreadFeedEntry & {
+    readonly pendingRecordings?: ReadonlyArray<DraftAttachment>;
+    readonly pendingMediaLabel?: string;
+    readonly pendingFileLabel?: string;
+  };
   /** Expanded work rows among this entry's activities, joined, so a toggle redraws the cell. */
   readonly expandedRowIds: ReadonlyArray<string>;
   readonly showAssistantMeta: boolean;
@@ -492,6 +500,7 @@ function UserMessageBubbleContent(props: {
     readonly start: number;
   }>;
 }) {
+  const { workspaceRoot } = useActions();
   const theme = useTheme();
   const bubbleImages = props.bubbleAttachments.filter(isImageAttachment);
   return (
@@ -559,7 +568,12 @@ function UserMessageBubbleContent(props: {
         ),
       )}
       {props.markdown !== null ? (
-        <MessageMarkdown threadRef={props.threadRef} text={props.markdown} variant="userBubble" />
+        <MessageMarkdown
+          threadRef={props.threadRef}
+          workspaceRoot={workspaceRoot}
+          text={props.markdown}
+          variant="userBubble"
+        />
       ) : props.text.length > 0 ? (
         <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
           {props.shown}
@@ -690,13 +704,14 @@ const AutomationMessage = memo(function AutomationMessage(props: {
 });
 
 const UserMessage = memo(function UserMessage(props: {
-  readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
+  readonly entry: Extract<TimelineRow["entry"], { type: "message" }>;
 }) {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
   const { threadRef } = useActions();
   const { message } = props.entry;
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
   const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
   const bubbleViews = useState(() => new Map<string, NativeView>())[0];
@@ -745,11 +760,14 @@ const UserMessage = memo(function UserMessage(props: {
       ? []
       : // A referenced file reads as a plain label in the text, so its card stays to open it.
         attachments.filter((attachment) => !(standaloneMedia && isMediaAttachment(attachment)));
+  const recordings = props.entry.pendingRecordings ?? [];
+  const hasAttachments = recordings.length > 0 || bubbleAttachments.length > 0;
   const voiceOnly =
     standaloneMedia &&
+    !props.entry.pendingFileLabel &&
     !body.text.trim() &&
     body.quotes.length === 0 &&
-    bubbleAttachments.length > 0 &&
+    hasAttachments &&
     bubbleAttachments.every((attachment) => voiceMessageDuration(attachment) !== null);
   return (
     <View>
@@ -772,6 +790,11 @@ const UserMessage = memo(function UserMessage(props: {
         ) : presentation.attribution === "guest" ? (
           <GuestMessageName name={presentation.guestName ?? m(msg("Guest"))} />
         ) : null}
+        {props.entry.pendingMediaLabel ? (
+          <Text fontSize={14} color={theme.secondary} numberOfLines={1}>
+            {props.entry.pendingMediaLabel}
+          </Text>
+        ) : null}
         {media.length > 0 ? (
           <UserMessageMedia threadRef={threadRef} attachments={media} maxWidth={mediaWidth} />
         ) : null}
@@ -785,15 +808,42 @@ const UserMessage = memo(function UserMessage(props: {
           />
         ))}
         {fileCards === null &&
-        (text.length > 0 ||
-          bubbleAttachments.length > 0 ||
-          citations.length > 0 ||
-          body.quotes.length > 0) ? (
+        (text.length > 0 || hasAttachments || citations.length > 0 || body.quotes.length > 0) ? (
           <View
             layout={voiceOnly ? { gap: 8 } : USER_BUBBLE_LAYOUT}
             style={voiceOnly ? undefined : styles.userBubble}
           >
             {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
+            {props.entry.pendingFileLabel ? (
+              <Text
+                layout={{ width: Math.min(FILE_CARD_WIDTH, mediaWidth - 28) }}
+                fontSize={16}
+                color={theme.userBubbleForeground}
+                numberOfLines={1}
+              >
+                {props.entry.pendingFileLabel}
+              </Text>
+            ) : null}
+            {recordings.map((recording, index) => (
+              <Pressable
+                key={recording.id}
+                layout={{ alignSelf: "flex-start" }}
+                onPress={() =>
+                  navigation.push("ThreadAttachment", {
+                    ...threadRef,
+                    attachment: {
+                      messageId: message.id,
+                      recordingIndex: index,
+                      name: recording.name,
+                      mimeType: recording.mimeType,
+                      sizeBytes: recording.sizeBytes,
+                    },
+                  })
+                }
+              >
+                <VoiceMessage duration={voiceMessageDuration(recording)!} />
+              </Pressable>
+            ))}
             <UserMessageBubbleContent
               threadRef={threadRef}
               citations={citations}
@@ -826,7 +876,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   readonly showMeta: boolean;
 }) {
   const theme = useTheme();
-  const { threadRef, canQuote, onQuote } = useActions();
+  const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
   const { message } = props.entry;
   const embedWidth = useTimelineEmbedWidth();
   const views = useState(() => new Map<string, NativeView>())[0];
@@ -843,7 +893,14 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   return (
     <View layout={props.showMeta ? ASSISTANT_OUTER_META : ASSISTANT_OUTER_COMPACT}>
       {hasText ? (
-        <MessageMarkdown threadRef={threadRef} text={text} streaming={message.streaming} />
+        <MessageMarkdown
+          threadRef={threadRef}
+          workspaceRoot={workspaceRoot}
+          text={text}
+          streaming={message.streaming}
+          mediaSizes={message.mediaSizes}
+          reply={message.projectedItem}
+        />
       ) : null}
       {attachments.map((attachment) =>
         isImageAttachment(attachment) ? (
@@ -1194,7 +1251,7 @@ function WorkRowDetail(props: {
 }) {
   const { row } = props;
   const m = useMessages();
-  const { threadRef } = useActions();
+  const { threadRef, workspaceRoot } = useActions();
   const theme = useTheme();
   const answer = row.workEntry.questionAnswer;
   if (answer) {
@@ -1241,7 +1298,9 @@ function WorkRowDetail(props: {
             : m(msg("Loading output…"));
     return (
       <View layout={{ paddingLeft: 28, paddingTop: 4, paddingBottom: 4, gap: 6 }}>
-        {text ? <MessageMarkdown threadRef={threadRef} text={text} /> : null}
+        {text ? (
+          <MessageMarkdown threadRef={threadRef} workspaceRoot={workspaceRoot} text={text} />
+        ) : null}
         {status ? <DetailText text={status} /> : null}
       </View>
     );
@@ -1651,7 +1710,11 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
             </Pressable>
           ) : null}
         </View>
-        <MessageMarkdown threadRef={threadRef} text={stripDisplayedPlanMarkdown(props.markdown)} />
+        <MessageMarkdown
+          threadRef={threadRef}
+          workspaceRoot={workspaceRoot}
+          text={stripDisplayedPlanMarkdown(props.markdown)}
+        />
         <View layout={{ flexDirection: "row" }}>
           <Button
             label={saving ? m(msg("Saving...")) : m(msg("Save to workspace"))}
@@ -1896,16 +1959,18 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
       return <HtmlRenderEntry entry={entry} />;
     case "recording-proof":
       return <RecordingProofEntry entry={entry} />;
+    case "home-widget":
+      return <HomeWidgetEntry widgetId={entry.widgetId} />;
     case "mcp-app":
       return <McpAppEntry entry={entry} />;
   }
 }
 
 function SentMessageEntry(props: { readonly text: string }) {
-  const { threadRef } = useActions();
+  const { threadRef, workspaceRoot } = useActions();
   return (
     <View layout={SENT_MESSAGE_OUTER}>
-      <MessageMarkdown threadRef={threadRef} text={props.text} />
+      <MessageMarkdown threadRef={threadRef} workspaceRoot={workspaceRoot} text={props.text} />
     </View>
   );
 }
@@ -2039,6 +2104,11 @@ function RecordingProofEntry(props: {
       ) : null}
     </View>
   );
+}
+
+function HomeWidgetEntry(props: { readonly widgetId: string }) {
+  const { threadRef } = useActions();
+  return <HomeWidgetCard environmentId={threadRef.environmentId} widgetId={props.widgetId} />;
 }
 
 function McpAppEntry(props: { readonly entry: Extract<ThreadFeedEntry, { type: "mcp-app" }> }) {

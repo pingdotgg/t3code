@@ -11,7 +11,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 /** The states a sample thread can be in; each maps to the status the sidebar row derives. */
 export type PreviewStatus =
@@ -191,8 +191,12 @@ export function seededPreviewRandom(seed: number): () => number {
 /** A new mix of sample threads, for checking a layout against threads it was not tuned for. */
 function randomSpecs(random: () => number): ReadonlyArray<PreviewSpec> {
   const pick = <T>(values: ReadonlyArray<T>) => values[Math.floor(random() * values.length)]!;
-  // Each title once, in a random order.
-  const titles = TITLES.map((_, index) => index).sort(() => random() - 0.5);
+  // Each title once, in a random order. A random sort comparator favors the original order.
+  const titles = TITLES.map((_, index) => index);
+  for (let index = titles.length - 1; index > 0; index -= 1) {
+    const swap = Math.floor(random() * (index + 1));
+    [titles[index], titles[swap]] = [titles[swap]!, titles[index]!];
+  }
   return titles.map((title) => {
     const status = pick(STATUSES);
     const running =
@@ -371,7 +375,7 @@ export function previewThreads(input: {
 }): ReadonlyArray<PreviewThread> {
   const context = {
     ...input,
-    resolve: input.resolve ?? mFallback,
+    resolve: input.resolve ?? mSource,
     projects: previewProjects(input.environmentId),
   };
   const specs = input.random === null ? EXAMPLES : randomSpecs(input.random);
