@@ -9068,26 +9068,33 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
         let remoteReadFailures = 0;
         let configReadFailures = 0;
+        const remoteFailed = yield* Deferred.make<void>();
+        const remoteRetried = yield* Deferred.make<void>();
+        const configFailed = yield* Deferred.make<void>();
+        const configRetried = yield* Deferred.make<void>();
         const spawner = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
             if (!ChildProcess.isStandardCommand(command)) return yield* delegate.spawn(command);
             const args = command.args.map(String);
-            if (args[0] === "remote" && remoteReadFailures === 0) {
-              remoteReadFailures += 1;
-              return makeFailedHandle(
-                "fatal: unable to read config file '/private/repo/.git/config': Permission denied\n",
-              );
+            if (args[0] === "remote") {
+              if (remoteReadFailures === 0) {
+                remoteReadFailures += 1;
+                yield* Deferred.succeed(remoteFailed, undefined);
+                return makeFailedHandle(
+                  "fatal: unable to read config file '/private/repo/.git/config': Permission denied\n",
+                );
+              }
+              yield* Deferred.succeed(remoteRetried, undefined);
             }
-            if (
-              args[0] === "config" &&
-              args[1] === "--get" &&
-              args[2] === "t3.test" &&
-              configReadFailures === 0
-            ) {
-              configReadFailures += 1;
-              return makeFailedHandle(
-                "fatal: unable to read config file '/private/repo/.git/config': No such file or directory\n",
-              );
+            if (args[0] === "config" && args[1] === "--get" && args[2] === "t3.test") {
+              if (configReadFailures === 0) {
+                configReadFailures += 1;
+                yield* Deferred.succeed(configFailed, undefined);
+                return makeFailedHandle(
+                  "fatal: unable to read config file '/private/repo/.git/config': No such file or directory\n",
+                );
+              }
+              yield* Deferred.succeed(configRetried, undefined);
             }
             return yield* delegate.spawn(command);
           }),
@@ -9097,16 +9104,26 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           Effect.provide(layerServerConfig),
         );
 
-        const { remoteRead, configValue } = yield* TestClock.withLive(
+        const advanceUntil = (done: Deferred.Deferred<void>) =>
           Effect.gen(function* () {
-            const remoteRead = yield* driver.resolveWorktreeBaseRemote({
-              cwd,
-              refName: initialBranch,
-            });
-            const configValue = yield* driver.readConfigValue(cwd, "t3.test");
-            return { remoteRead, configValue };
-          }),
-        );
+            while (!(yield* Deferred.isDone(done))) {
+              yield* TestClock.adjust("50 millis");
+            }
+          });
+
+        const remoteFiber = yield* driver
+          .resolveWorktreeBaseRemote({ cwd, refName: initialBranch })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(remoteFailed);
+        yield* advanceUntil(remoteRetried);
+        const remoteRead = yield* Fiber.join(remoteFiber);
+
+        const configFiber = yield* driver
+          .readConfigValue(cwd, "t3.test")
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(configFailed);
+        yield* advanceUntil(configRetried);
+        const configValue = yield* Fiber.join(configFiber);
 
         assert.equal(remoteReadFailures, 1);
         assert.equal(configReadFailures, 1);
