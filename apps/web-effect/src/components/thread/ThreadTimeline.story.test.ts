@@ -106,6 +106,37 @@ describe("ThreadTimeline", () => {
     }),
   );
 
+  it.effect(
+    "stops following the end from Home until the reader is back there, as apps/web (#55127)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* Story.make(ThreadTimeline, props);
+        const atEnd = ThreadTimelineEvents.Scrolled({ firstRowId: "m-1", atEnd: true });
+        const away = ThreadTimelineEvents.Scrolled({ firstRowId: "m-1", atEnd: false });
+        const toStart = ThreadTimelineEvents.RequestedScrollToStart({ loadHistory: false });
+        s.send(ThreadTimelineMessage.PressedHome()).emitted(
+          ThreadTimelineEvents.NavigatedAway(),
+          toStart,
+        );
+        // The eased scroll still starts at the end, so that first report must not resume following.
+        s.send(scrolled(true, false)).emitted(atEnd);
+        assert.isNotNull(s.model.toStart);
+        s.send(scrolled(false, true)).emitted(away);
+        assert.isNotNull(s.model.toStart);
+        s.send(scrolled(true, false)).emitted(atEnd);
+        assert.isNull(s.model.toStart);
+
+        // A newer scroll request, such as End or a sent message, ends it too.
+        s.send(ThreadTimelineMessage.PressedHome()).emitted(
+          ThreadTimelineEvents.NavigatedAway(),
+          toStart,
+        );
+        s.props((current) => ({ ...current, scrollRequest: { rowId: null, nonce: 5 } }));
+        s.send(scrolled(true, false)).emitted(atEnd);
+        assert.isNull(s.model.toStart);
+      }),
+  );
+
   it.effect("has nothing to hide when it mounts without rows", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadTimeline, { ...props, rows: [] });

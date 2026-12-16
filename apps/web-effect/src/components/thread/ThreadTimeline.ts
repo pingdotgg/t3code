@@ -673,6 +673,12 @@ export const ThreadTimeline = Html.component({
     followHeld: Schema.Boolean,
     /** `NavigatedAway` was reported and the list hasn't reached the end since. */
     released: Schema.Boolean,
+    /**
+     * The composer's Home key for this scroll request, as apps/web's scrollToStart releases follow:
+     * the list doesn't follow its end, or rows measured on the way up pin the eased scroll there.
+     * It ends once the list leaves the end and comes back to rest there, or a new request.
+     */
+    toStart: Schema.NullOr(Schema.Struct({ nonce: Schema.Number, leftEnd: Schema.Boolean })),
     /** The reader's place the list opened on; see `resume`. */
     opening: Schema.NullOr(Opening),
     /**
@@ -720,6 +726,7 @@ export const ThreadTimeline = Html.component({
       expanded: {},
       collapsedCitation: null,
       followHeld: false,
+      toStart: null,
       opening:
         $.props.resume === undefined
           ? null
@@ -771,11 +778,16 @@ export const ThreadTimeline = Html.component({
           ? $
           : $.evolve({ released: true }).emit(ThreadTimelineEvents.NavigatedAway()),
       PressedLoadEarlier: ($) => $.emit(ThreadTimelineEvents.RequestedLoadEarlier()),
-      PressedHome: ($) =>
-        ($.model.released
-          ? $
-          : $.evolve({ released: true }).emit(ThreadTimelineEvents.NavigatedAway())
-        ).emit(ThreadTimelineEvents.RequestedScrollToStart({ loadHistory: $.props.hasEarlier })),
+      PressedHome: ($) => {
+        const held = $.evolve({
+          toStart: { nonce: $.props.scrollRequest.nonce, leftEnd: false },
+        });
+        return (
+          $.model.released
+            ? held
+            : held.evolve({ released: true }).emit(ThreadTimelineEvents.NavigatedAway())
+        ).emit(ThreadTimelineEvents.RequestedScrollToStart({ loadHistory: $.props.hasEarlier }));
+      },
       PressedLoadGap: ($, { seamItemId }) =>
         $.emit(ThreadTimelineEvents.RequestedLoadGap({ seamItemId })),
       RequestedReadAloudReveal: ($, { messageId }) => {
@@ -813,12 +825,24 @@ export const ThreadTimeline = Html.component({
         // Held before the report moves `resume`, which follows the reader from here.
         const opening = openingOf($.props, $.model);
         const released = $.model.released && !atEnd;
+        const held = $.model.toStart;
+        const toStart =
+          held === null || held.nonce !== $.props.scrollRequest.nonce
+            ? null
+            : !atEnd
+              ? held.leftEnd
+                ? held
+                : { ...held, leftEnd: true }
+              : held.leftEnd && !scrolling
+                ? null
+                : held;
         return (
           $.model.followHeld ||
           placement !== $.model.placement ||
           opening !== $.model.opening ||
-          released !== $.model.released
-            ? $.evolve({ followHeld: false, placement, opening, released })
+          released !== $.model.released ||
+          toStart !== $.model.toStart
+            ? $.evolve({ followHeld: false, placement, opening, released, toStart })
             : $
         ).emit(ThreadTimelineEvents.Scrolled({ firstRowId: layout.keys[first] ?? null, atEnd }));
       },
@@ -952,7 +976,9 @@ export const ThreadTimeline = Html.component({
               props.scrollContainer === undefined ? "nearest" : { selector: props.scrollContainer },
             // An anchored turn stays where it was placed; the reply grows below it.
             followEnd:
-              model.followHeld || anchorKey !== undefined
+              model.followHeld ||
+              anchorKey !== undefined ||
+              model.toStart?.nonce === props.scrollRequest.nonce
                 ? false
                 : { threshold: FOLLOW_THRESHOLD_PX },
             ...(fullscreenIndex < 0 ? {} : { sticky: [fullscreenIndex] }),
