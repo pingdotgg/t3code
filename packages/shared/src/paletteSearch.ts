@@ -19,7 +19,7 @@ const COMBINING_ACCENTS = /[\u0300-\u036f]/g;
 // A decomposed accent ("e\u0301") stays in folded text; a query is folded composed, without it.
 const COMBINING_ACCENT = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\ufe20-\ufe2f]/;
 const KANA_VOICING_MARK = /[\u3099\u309a]/;
-const COMBINING_ACCENT_ALL = new RegExp(COMBINING_ACCENT.source, "g");
+const LETTER_MARKS_ALL = new RegExp(`${COMBINING_ACCENT.source}|${KANA_VOICING_MARK.source}`, "g");
 // Emoji and other symbols can be searched for, so they start words too.
 const SYMBOL = /\p{So}/u;
 const JOIN_CONTROL = /[\u200C\u200D]/;
@@ -253,10 +253,22 @@ function exactPhrase(normalizedQuery: string): string | null {
     : null;
 }
 
+// A decomposed voicing mark stays with its kana ("ハ\u309A"), as accents stay with their letter.
+function skipLetterMarks(text: string, from: number): number {
+  let position = from;
+  while (
+    position < text.length &&
+    (COMBINING_ACCENT.test(text[position]!) || KANA_VOICING_MARK.test(text[position]!))
+  ) {
+    position++;
+  }
+  return position;
+}
+
 function wordEnd(field: SearchField, index: number): number {
-  let end = field.accented ? skipAccents(field.text, index + 1) : index + 1;
+  let end = field.accented ? skipLetterMarks(field.text, index + 1) : index + 1;
   while (end < field.text.length && !field.wordStarts[end] && ALPHANUMERIC.test(field.text[end]!)) {
-    end = field.accented ? skipAccents(field.text, end + 1) : end + 1;
+    end = field.accented ? skipLetterMarks(field.text, end + 1) : end + 1;
   }
   return end;
 }
@@ -414,7 +426,7 @@ function matchJoinedWords(field: SearchField, token: string): TokenMatch | null 
   };
   const plainWord = (start: number, end: number) => {
     const slice = field.text.slice(start, end);
-    return field.accented ? slice.replace(COMBINING_ACCENT_ALL, "") : slice;
+    return field.accented ? slice.replace(LETTER_MARKS_ALL, "") : slice;
   };
   for (
     let start = field.text.indexOf(token[0]!);
