@@ -146,6 +146,29 @@ describe("applyProviderInstanceSettings", () => {
 
     expect(entry?.enabled).toBe(false);
   });
+
+  it("keeps legacy Grok selectable when an older server still runs it", () => {
+    const instanceId = ProviderInstanceId.make("grok");
+    const [entry] = applyProviderInstanceSettings(
+      deriveProviderInstanceEntries([
+        provider({
+          provider: ProviderDriverKind.make("grok"),
+          instanceId: "grok",
+          models: [model("grok-4.7")],
+        }),
+      ]),
+      {
+        providerInstances: {
+          [instanceId]: { driver: ProviderDriverKind.make("grok"), enabled: true },
+        },
+        projectSettingsOverrides: {},
+      },
+      null,
+    );
+
+    expect(entry?.enabled).toBe(true);
+    expect(entry?.models.map((item) => item.slug)).toEqual(["grok-4.7"]);
+  });
 });
 
 describe("resolveSelectableProviderInstance", () => {

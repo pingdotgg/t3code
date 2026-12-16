@@ -189,6 +189,34 @@ describe("mobile model options", () => {
     },
   );
 
+  it("lists legacy Grok models when an older server still runs that driver", () => {
+    const instanceId = ProviderInstanceId.make("grok");
+    const selection = { instanceId, model: "grok-4.7" };
+    const config = {
+      providers: [
+        {
+          instanceId,
+          driver: "grok",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [{ slug: "grok-4.7", name: "Grok 4.7", capabilities: null }],
+        },
+      ],
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [instanceId]: { driver: ProviderDriverKind.make("grok"), enabled: true },
+        },
+      },
+    } as unknown as ServerConfig;
+
+    const options = buildModelOptions(config, selection, undefined, null);
+    expect(options.map((option) => option.slug)).toEqual(["grok-4.7"]);
+    expect(options[0]?.isUnavailable).toBeUndefined();
+    expect(isModelSelectionUnavailable(config, selection, null)).toBe(false);
+  });
+
   it("rejects stored selections whose provider is not usable", () => {
     const config = {
       providers: [

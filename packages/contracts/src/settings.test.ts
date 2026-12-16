@@ -16,6 +16,7 @@ import {
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
   ServerSettings,
   ServerSettingsPatch,
   withIdleCompaction,
@@ -269,6 +270,77 @@ describe("ServerSettings project overrides across versions", () => {
       defaultAutoPull: false,
       addedByNewerServer: { mode: "kept" },
     });
+  });
+});
+
+describe("resolveReportedProviderEnabled", () => {
+  const instanceId = ProviderInstanceId.make("grok");
+  const projectId = ProjectId.make("project-a");
+  const live = {
+    instanceId,
+    driver: "grok",
+    enabled: true,
+    installed: true,
+    availability: "available" as const,
+    auth: { status: "authenticated" },
+  };
+  const settings: ServerSettings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    providerInstances: {
+      [instanceId]: { driver: ProviderDriverKind.make("grok"), enabled: true },
+    },
+  };
+
+  it("keeps legacy Grok selectable when an older server still runs it", () => {
+    expect(resolveProjectProviderInstanceEnabled(settings, null, instanceId)).toBe(false);
+    expect(resolveReportedProviderEnabled(settings, null, live)).toBe(true);
+    expect(
+      resolveReportedProviderEnabled(settings, null, {
+        instanceId: live.instanceId,
+        driver: live.driver,
+        enabled: live.enabled,
+        installed: live.installed,
+        auth: live.auth,
+      }),
+    ).toBe(true);
+  });
+
+  it("leaves retired Grok off when the server no longer runs it", () => {
+    expect(
+      resolveReportedProviderEnabled(settings, null, {
+        ...live,
+        enabled: false,
+        installed: false,
+        availability: "unavailable",
+      }),
+    ).toBe(false);
+  });
+
+  it("still honors an off switch and a project override for a live Grok server", () => {
+    expect(
+      resolveReportedProviderEnabled(
+        {
+          ...settings,
+          providerInstances: {
+            [instanceId]: { driver: ProviderDriverKind.make("grok"), enabled: false },
+          },
+        },
+        null,
+        live,
+      ),
+    ).toBe(false);
+    expect(
+      resolveReportedProviderEnabled(
+        {
+          ...settings,
+          projectSettingsOverrides: {
+            [projectId]: { providerInstances: { [instanceId]: { enabled: false } } },
+          },
+        },
+        projectId,
+        live,
+      ),
+    ).toBe(false);
   });
 });
 

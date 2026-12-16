@@ -17,6 +17,7 @@ import {
   isManagedDriverAllowed,
   isProviderDriverKind,
   resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
 } from "@t3tools/contracts";
 import { normalizeSelectionOptions } from "@t3tools/shared/model";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
@@ -86,16 +87,36 @@ function providerDisplayLabel(provider: {
 function isProviderEnabledForProject(
   config: T3ServerConfig | null | undefined,
   provider:
-    | { readonly instanceId: ModelSelection["instanceId"]; readonly enabled: boolean }
+    | {
+        readonly instanceId: ModelSelection["instanceId"];
+        readonly driver?: string;
+        readonly enabled: boolean;
+        readonly installed?: boolean;
+        readonly availability?: "available" | "unavailable";
+        readonly auth?: { readonly status: string };
+      }
     | undefined,
   projectId: ProjectId | null,
 ): boolean {
   if (!provider) {
     return false;
   }
-  return config?.settings
-    ? resolveProjectProviderInstanceEnabled(config.settings, projectId, provider.instanceId)
-    : provider.enabled;
+  if (!config?.settings) return provider.enabled;
+  if (
+    provider.driver === undefined ||
+    provider.installed === undefined ||
+    provider.auth === undefined
+  ) {
+    return resolveProjectProviderInstanceEnabled(config.settings, projectId, provider.instanceId);
+  }
+  return resolveReportedProviderEnabled(config.settings, projectId, {
+    instanceId: provider.instanceId,
+    driver: provider.driver,
+    enabled: provider.enabled,
+    installed: provider.installed,
+    availability: provider.availability,
+    auth: provider.auth,
+  });
 }
 
 function isProjectDisabledOverride(
