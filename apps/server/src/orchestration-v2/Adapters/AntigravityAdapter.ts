@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as EffectAcpErrors from "effect-acp/errors";
@@ -184,6 +185,7 @@ export function makeAntigravityAcpAdapterFlavor(
       const plans = makeAntigravityUpdateStepsPlans();
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
+      const startOrder = yield* Semaphore.make(1);
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
       return {
         ...runtime,
@@ -212,34 +214,44 @@ export function makeAntigravityAcpAdapterFlavor(
           payload: Parameters<typeof runtime.prompt>[0],
           promptOptions?: Parameters<typeof runtime.prompt>[1],
         ) {
-          if (
-            !profileMcpChecked &&
-            profileDirectory !== undefined &&
-            profileMcpLogFile !== undefined
-          ) {
-            const stopped = yield* Deferred.make<void>();
-            stopProfileMcpWait = stopped;
-            const ready = yield* waitForAntigravityProfileMcpServers(
-              profileDirectory,
-              profileMcpLogFile,
-            ).pipe(
-              Effect.provideService(FileSystem.FileSystem, options.fileSystem),
-              Effect.provideService(Path.Path, options.path),
-              Effect.as(true),
-              Effect.raceFirst(Deferred.await(stopped).pipe(Effect.as(false))),
-              Effect.ensuring(Effect.sync(() => (stopProfileMcpWait = undefined))),
-            );
-            if (!ready) {
-              // Stop came before the prompt reached agy, so its cancel had nothing to target.
-              if (promptOptions?.dispatched) {
-                yield* Deferred.succeed(promptOptions.dispatched, undefined);
-              }
-              return { stopReason: "cancelled" as const };
-            }
-            profileMcpChecked = true;
+          if (profileDirectory === undefined || profileMcpLogFile === undefined) {
+            reads.reset();
+            return yield* runtime.prompt(payload, promptOptions);
           }
-          reads.reset();
-          return yield* runtime.prompt(payload, promptOptions);
+          // A steer sent during the readiness wait must reach agy after the prompt it follows.
+          const dispatched = promptOptions?.dispatched ?? (yield* Deferred.make<void>());
+          const sending = yield* startOrder.withPermit(
+            Effect.gen(function* () {
+              if (!profileMcpChecked) {
+                const stopped = yield* Deferred.make<void>();
+                stopProfileMcpWait = stopped;
+                const ready = yield* waitForAntigravityProfileMcpServers(
+                  profileDirectory,
+                  profileMcpLogFile,
+                ).pipe(
+                  Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+                  Effect.provideService(Path.Path, options.path),
+                  Effect.as(true),
+                  Effect.raceFirst(Deferred.await(stopped).pipe(Effect.as(false))),
+                  Effect.ensuring(Effect.sync(() => (stopProfileMcpWait = undefined))),
+                );
+                if (!ready) {
+                  // Stop came before the prompt reached agy, so its cancel had nothing to target.
+                  yield* Deferred.succeed(dispatched, undefined);
+                  return undefined;
+                }
+                profileMcpChecked = true;
+              }
+              reads.reset();
+              const sending = yield* runtime
+                .prompt(payload, { ...promptOptions, dispatched })
+                .pipe(Effect.forkChild({ startImmediately: true }));
+              yield* Effect.raceFirst(Deferred.await(dispatched), Fiber.await(sending));
+              return sending;
+            }),
+          );
+          if (sending === undefined) return { stopReason: "cancelled" as const };
+          return yield* Fiber.join(sending);
         }),
         cancel: Effect.suspend(() =>
           stopProfileMcpWait === undefined
