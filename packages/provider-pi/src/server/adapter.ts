@@ -497,6 +497,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         (yield* sessionHeaderNamesCwd(input.initialNativeThreadId))
           ? input.initialNativeThreadId
           : undefined;
+      let activeSubagentDelegationMode: "mcp" | "native" = "mcp";
       const startConnection = Effect.fnUntraced(function* (sessionPath?: string) {
         const connectionScope = yield* Scope.fork(scope, "sequential");
         return yield* Effect.gen(function* () {
@@ -506,6 +507,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 Effect.orElseSucceed(() => "mcp" as const),
               )
             : ("mcp" as const);
+          activeSubagentDelegationMode = subagentDelegationMode;
           const launch = buildPiRpcLaunch({
             launchArgs: resolvedLaunchArgs.args,
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
@@ -3331,6 +3333,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 extensionPath,
                 // Approvals would wait on a user no one asks; the guard blocks every call instead.
                 runtimeMode: "full-access" as const,
+                subagentDelegationMode: activeSubagentDelegationMode,
               }
             : {
                 environment: options.environment,

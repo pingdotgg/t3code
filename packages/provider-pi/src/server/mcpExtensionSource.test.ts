@@ -140,6 +140,18 @@ describe("Pi orchestration prompt section", () => {
     bridge.restoreActiveTools([...bridge.getActiveTools(), "subagent"]);
     await start();
     assert.include(sections.t3_code_orchestration, t3CodeOrchestrationSections(true)[0]!);
+
+    const mcpForced = await loadMcpBridge({
+      activatesOnRegistration: true,
+      subagentDelegationMode: "mcp",
+    });
+    mcpForced.restoreActiveTools([...mcpForced.getActiveTools(), "subagent"]);
+    const mcpSections: Record<string, string> = {};
+    await mcpForced.handlers.get("before_agent_start")!(
+      { systemPrompt: "base", systemPromptOptions: { sections: mcpSections } },
+      { ui: { notify: assert.fail } },
+    );
+    assert.include(mcpSections.t3_code_orchestration, t3CodeOrchestrationSections(false)[0]!);
   });
 });
 
