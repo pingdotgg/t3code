@@ -831,6 +831,10 @@
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
     },
+    "./bot": {
+      "types": "./src/bot.ts",
+      "default": "./src/bot.ts"
+    },
     "./bot-inbox": {
       "types": "./src/botInbox.ts",
       "default": "./src/botInbox.ts"
