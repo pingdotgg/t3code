@@ -87,6 +87,10 @@ export interface AgentsMcpToolsApi {
   >;
   /** The servers as the Labs MCP gateway sees them, sign-ins included. */
   readonly mcpGatewayServers: Effect.Effect<McpGatewayServers, McpToolsError>;
+  /** One project's own servers; an older server answers with the environment's, without `projectId`. */
+  readonly projectMcpGatewayServers: (
+    projectId: ProjectId,
+  ) => Effect.Effect<McpGatewayServers, McpToolsError>;
   /** Servers the environment's agents load from their own configs. */
   readonly agentMcpServers: Effect.Effect<AgentMcpServers, McpToolsError>;
   /** Saves a server under `name`, or removes it with null. */
@@ -95,10 +99,14 @@ export interface AgentsMcpToolsApi {
     config: McpServerConfig | null,
   ) => Effect.Effect<void, McpToolsError>;
   /** The page to approve the sign-in on. */
-  readonly mcpSignInStart: (server: string) => Effect.Effect<string, McpToolsError>;
+  readonly mcpSignInStart: (
+    server: string,
+    projectId?: ProjectId | null,
+  ) => Effect.Effect<string, McpToolsError>;
   readonly mcpSignInComplete: (
     server: string,
     callbackUrl: string,
+    projectId?: ProjectId | null,
   ) => Effect.Effect<void, McpToolsError>;
   /**
    * With `removingFrom`, the sign-in stays while another config uses it: a project's, or the
@@ -107,6 +115,7 @@ export interface AgentsMcpToolsApi {
   readonly mcpSignOut: (
     server: string,
     removingFrom?: ProjectId | null,
+    projectId?: ProjectId | null,
   ) => Effect.Effect<void, McpToolsError>;
   /** Removes one project's server. */
   readonly removeProjectMcpServer: (
@@ -154,6 +163,14 @@ export const make = Effect.gen(function* () {
         Effect.mapError(fail("mcpGatewayServers")),
       );
     }),
+    projectMcpGatewayServers: Effect.fn("SettingsAgentsApi.projectMcpGatewayServers")(
+      function* (projectId) {
+        const client = yield* getClient;
+        return yield* client[WS_METHODS.mcpGatewayServers]({ projectId }).pipe(
+          Effect.mapError(fail("mcpGatewayServers")),
+        );
+      },
+    ),
     agentMcpServers: Effect.gen(function* () {
       const client = yield* getClient;
       return yield* client[WS_METHODS.toolsAgentMcpServers]({}).pipe(
@@ -168,28 +185,35 @@ export const make = Effect.gen(function* () {
         ),
       );
     }),
-    mcpSignInStart: Effect.fn("SettingsAgentsApi.mcpSignInStart")(function* (server) {
+    mcpSignInStart: Effect.fn("SettingsAgentsApi.mcpSignInStart")(function* (server, projectId) {
       const client = yield* getClient;
-      const result = yield* client[WS_METHODS.mcpGatewaySignInStart]({ server }).pipe(
-        Effect.mapError(fail("mcpSignInStart", server)),
-      );
+      const result = yield* client[WS_METHODS.mcpGatewaySignInStart]({
+        server,
+        ...(projectId == null ? {} : { projectId }),
+      }).pipe(Effect.mapError(fail("mcpSignInStart", server)));
       return result.authorizationUrl;
     }),
     mcpSignInComplete: Effect.fn("SettingsAgentsApi.mcpSignInComplete")(
-      function* (server, callbackUrl) {
+      function* (server, callbackUrl, projectId) {
         const client = yield* getClient;
-        yield* client[WS_METHODS.mcpGatewaySignInComplete]({ server, callbackUrl }).pipe(
-          Effect.mapError(fail("mcpSignInComplete", server)),
-        );
+        yield* client[WS_METHODS.mcpGatewaySignInComplete]({
+          server,
+          callbackUrl,
+          ...(projectId == null ? {} : { projectId }),
+        }).pipe(Effect.mapError(fail("mcpSignInComplete", server)));
       },
     ),
-    mcpSignOut: Effect.fn("SettingsAgentsApi.mcpSignOut")(function* (server, removingFrom) {
-      const client = yield* getClient;
-      yield* client[WS_METHODS.mcpGatewaySignOut]({
-        server,
-        ...(removingFrom === undefined ? {} : { removingFrom }),
-      }).pipe(Effect.mapError(fail("mcpSignOut", server)));
-    }),
+    mcpSignOut: Effect.fn("SettingsAgentsApi.mcpSignOut")(
+      function* (server, removingFrom, projectId) {
+        const client = yield* getClient;
+        yield* client[WS_METHODS.mcpGatewaySignOut]({
+          server,
+          ...(removingFrom === undefined ? {} : { removingFrom }),
+          ...(projectId == null ? {} : { projectId }),
+        }).pipe(Effect.mapError(fail("mcpSignOut", server)));
+      },
+    ),
+
     removeProjectMcpServer: Effect.fn("SettingsAgentsApi.removeProjectMcpServer")(
       function* (name, projectId) {
         const client = yield* getClient;

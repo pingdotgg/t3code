@@ -4,6 +4,7 @@ import {
   type AgentMcpServerSource,
   type McpGatewayServer,
   type McpServerConfig,
+  type McpServerProjectOverrides,
   type McpServerTransport,
   type McpStartupFailure,
   type ProjectId,
@@ -353,4 +354,15 @@ export function mcpFailureSettingPath(
     : failure.definedBy === "project"
       ? `projectSettingsOverrides.${failure.projectId}.mcpServers.${failure.name}`
       : `mcpServers.${failure.name}`;
+}
+
+/** apps/web's projectMcpServerConfigs: a project's own servers. An entry without a transport only switches the environment's server. */
+export function projectMcpServerConfigs(
+  overrides: McpServerProjectOverrides | undefined,
+): Readonly<Record<string, McpServerConfig>> {
+  return Object.fromEntries(
+    Object.entries(overrides ?? {}).flatMap(([name, { enabled, transport }]) =>
+      transport === undefined ? [] : [[name, { enabled, transport }]],
+    ),
+  );
 }

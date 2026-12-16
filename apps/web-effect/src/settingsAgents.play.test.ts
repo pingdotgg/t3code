@@ -1,5 +1,5 @@
 import { Component } from "effect/ui";
-import { ProviderInstanceId, SecretProviderId } from "@t3tools/contracts";
+import { ProjectId, ProviderInstanceId, SecretProviderId } from "@t3tools/contracts";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
@@ -19,6 +19,7 @@ import { ToolsSettings } from "./components/settings/ToolsSettings.ts";
 import { ProvidersSettings } from "./components/settings/ProvidersSettings.ts";
 import { TERMINAL_OPERATE_SCOPE } from "./components/settings/AgentsScopes.ts";
 import { SettingsSectionProps } from "./components/settings/SettingsSectionProps.ts";
+import { scopeProjectKey } from "./components/settings/CoreScopeSentence.ts";
 import { I18n } from "./i18n/I18n.ts";
 import * as SettingsAgentsApi from "./services/SettingsAgentsApi.ts";
 import * as Toast from "./ui/Toast.ts";
@@ -378,6 +379,64 @@ it.effect(
         ),
       ),
     ),
+);
+
+it.effect(
+  "tools: a project's own MCP servers show for that project, with sign-in, as apps/web (#53674)",
+  () => {
+    const projectId = ProjectId.make("project-1");
+    const project = {
+      id: projectId,
+      environmentId: memoryEnvironmentId,
+      title: "codething",
+      workspaceRoot: "/repo",
+      defaultProvider: ProviderInstanceId.make("codex"),
+      defaultModel: "gpt-5",
+    };
+    const docs = {
+      enabled: true,
+      transport: { type: "http" as const, url: "https://docs.example/mcp", headers: [] },
+    };
+    const sectionProps = { ...props, projects: [project], environmentId: memoryEnvironmentId };
+    return Effect.gen(function* () {
+      const play = yield* mount("tools", {
+        ...sectionProps,
+        projectScope: scopeProjectKey(project),
+      });
+      yield* play.expect(Locator.text("This project's servers")).toExist();
+      yield* play.expect(Locator.text("Only agents working in this project get these.")).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Sign in to docs" })).toExist();
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Remove docs from T3 Code" }))
+        .toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Edit docs" })).toHaveCount(0);
+      yield* play
+        .expect(
+          Locator.text(
+            "These servers apply to the whole environment. Select All projects to change them.",
+          ),
+        )
+        .toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Sign in to docs" }));
+      yield* play.expect(Locator.text("Sign in to docs")).toExist();
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith(
+          {},
+          Layer.merge(
+            SettingsAgentsApiFixtures.makeMemory({
+              projectMcpServers: { [projectId]: { docs } },
+            }),
+            ServerConfigFixtures.makeMemory(
+              ServerConfigFixtures.serverConfig({
+                settings: { projectSettingsOverrides: { [projectId]: { mcpServers: { docs } } } },
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+  },
 );
 
 it.effect("secrets: add, validate and remove a 1Password provider", () =>

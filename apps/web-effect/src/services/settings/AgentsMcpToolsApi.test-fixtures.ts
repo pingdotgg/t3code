@@ -16,8 +16,14 @@ export const memoryAgentMcpServer: AgentMcpServer = {
   ],
 };
 
-/** One HTTP server that signs in with OAuth; signing in through the dialog signs it in. */
-export const makeMemory = Effect.gen(function* () {
+/**
+ * One HTTP server that signs in with OAuth; signing in through the dialog signs it in. A
+ * project's own servers come from `projectServers`.
+ */
+export const makeMemory = Effect.fn("AgentsMcpToolsApiFixtures.makeMemory")(function* (
+  projectServers: Readonly<Record<string, Record<string, McpServerConfig>>> = {},
+) {
+  const projectConfigs = yield* Ref.make(projectServers);
   const configs = yield* Ref.make<Record<string, McpServerConfig>>({
     tracker: {
       enabled: true,
@@ -57,6 +63,14 @@ export const makeMemory = Effect.gen(function* () {
         ),
       };
     }),
+    projectMcpGatewayServers: (projectId) =>
+      Effect.map(Ref.get(projectConfigs), (byProject) => ({
+        enabled: true,
+        projectId,
+        servers: Object.entries(byProject[projectId] ?? {}).map(([name, config]) =>
+          gatewayServer(name, config, new Set()),
+        ),
+      })),
     agentMcpServers: Effect.succeed({ servers: [memoryAgentMcpServer] }),
     saveMcpServer: (name, config) =>
       Ref.update(configs, (current) => {

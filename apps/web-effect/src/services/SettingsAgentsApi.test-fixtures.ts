@@ -1,4 +1,9 @@
-import { AuthSessionId, EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  AuthSessionId,
+  EnvironmentId,
+  type McpServerConfig,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -105,6 +110,8 @@ export interface SettingsAgentsMemoryOptions {
   readonly access?: AgentsAccess;
   readonly peerLinks?: ReadonlyArray<AgentsPeerLink>;
   readonly sourceControl?: AgentsSourceControl;
+  /** Each project's own MCP servers, as the gateway lists them. */
+  readonly projectMcpServers?: Readonly<Record<string, Record<string, McpServerConfig>>>;
   /** Sees each provider refresh the page asks for. */
   readonly onRefreshProviders?: (
     instanceId: ProviderInstanceId | null,
@@ -483,7 +490,7 @@ export const makeMemory = (options: SettingsAgentsMemoryOptions = {}) =>
           ),
         ...(yield* AgentsDevicesApiFixtures.makeMemory),
         ...(yield* AgentsSourceControlApiFixtures.makeMemory),
-        ...(yield* AgentsMcpToolsApiFixtures.makeMemory),
+        ...(yield* AgentsMcpToolsApiFixtures.makeMemory(options.projectMcpServers)),
         ...(yield* AgentsProvidersApiFixtures.makeMemory),
       } satisfies SettingsAgentsApi["Service"];
     }),

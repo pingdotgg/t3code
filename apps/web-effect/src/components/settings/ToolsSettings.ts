@@ -14,6 +14,7 @@ import {
   type AgentMcpServers,
   type AgentMcpServerSource,
   type McpGatewayServer,
+  type McpGatewayServers,
   type ServerSettings,
 } from "@t3tools/contracts";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
@@ -29,6 +30,7 @@ import { messagesFor } from "../../i18n/messages.ts";
 import {
   GetAgentMcpServers,
   GetMcpGatewayServers,
+  GetProjectMcpGatewayServers,
   GetMcpServerSettings,
   McpToolsTag,
 } from "../../queries/settings/GetMcpTools.ts";
@@ -83,6 +85,7 @@ import {
   type McpServerGroup,
   type McpServerNote,
   type McpServerNoteTone,
+  projectMcpServerConfigs,
 } from "./toolsSettingsLogic.ts";
 
 // Port of apps/web/src/components/settings/ToolsSettingsPanel.tsx and McpServerDialog.tsx.
@@ -110,6 +113,8 @@ type Form = typeof Form.Type;
 
 const SignIn = Schema.Struct({
   server: Schema.String,
+  /** The project whose own server this is; the environment's when null. */
+  projectId: Schema.NullOr(ProjectId),
   phase: Schema.Literals(["starting", "ready", "finishing", "failed"]),
   url: Schema.NullOr(Schema.String),
   message: Schema.String,
@@ -149,7 +154,7 @@ const ToolsSettingsMessage = UiSchema.TaggedEnum({
   CompletedSaveForm: { error: Schema.NullOr(Schema.String) },
   NoticedEditedServerRemoved: { name: Schema.String },
   CheckedSignInNext: { server: Schema.NullOr(Schema.String) },
-  PressedSignIn: { server: Schema.String },
+  PressedSignIn: { server: Schema.String, projectId: Schema.NullOr(ProjectId) },
   StartedSignIn: { server: Schema.String, url: Schema.String },
   FailedSignIn: { server: Schema.String, message: Schema.String },
   ChangedCallbackUrl: { value: Schema.String },
@@ -158,7 +163,7 @@ const ToolsSettingsMessage = UiSchema.TaggedEnum({
   ClosedSignIn: {},
   PressedOpenSignInPage: {},
   PressedCopySignInLink: {},
-  PressedSignOut: { server: Schema.String },
+  PressedSignOut: { server: Schema.String, projectId: Schema.NullOr(ProjectId) },
   CompletedSignOut: { server: Schema.String, error: Schema.NullOr(Schema.String) },
   PressedRecheck: {},
   PressedRetryAgents: {},
@@ -247,7 +252,7 @@ class TurnOnAgentServer extends Command.Service<TurnOnAgentServer>()(
 class SignOutServer extends Command.Service<SignOutServer>()(
   "settings/ToolsSettings/SignOutServer",
   {
-    args: { name: Schema.String },
+    args: { name: Schema.String, projectId: Schema.NullOr(ProjectId) },
     success: Schema.Void,
     error: SettingsAgentsApi.SettingsAgentsError,
     invalidates: () => [McpToolsTag],
@@ -256,13 +261,13 @@ class SignOutServer extends Command.Service<SignOutServer>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return ({ name }) => api.mcpSignOut(name);
+      return ({ name, projectId }) => api.mcpSignOut(name, undefined, projectId);
     }),
   );
 }
 
 class StartSignIn extends Command.Service<StartSignIn>()("settings/ToolsSettings/StartSignIn", {
-  args: { name: Schema.String },
+  args: { name: Schema.String, projectId: Schema.NullOr(ProjectId) },
   success: Schema.String,
   error: SettingsAgentsApi.SettingsAgentsError,
   mode: "switch",
@@ -270,7 +275,7 @@ class StartSignIn extends Command.Service<StartSignIn>()("settings/ToolsSettings
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return ({ name }) => api.mcpSignInStart(name);
+      return ({ name, projectId }) => api.mcpSignInStart(name, projectId);
     }),
   );
 }
@@ -278,7 +283,11 @@ class StartSignIn extends Command.Service<StartSignIn>()("settings/ToolsSettings
 class CompleteSignIn extends Command.Service<CompleteSignIn>()(
   "settings/ToolsSettings/CompleteSignIn",
   {
-    args: { name: Schema.String, callbackUrl: Schema.String },
+    args: {
+      name: Schema.String,
+      callbackUrl: Schema.String,
+      projectId: Schema.NullOr(ProjectId),
+    },
     success: Schema.Void,
     error: SettingsAgentsApi.SettingsAgentsError,
     mode: "switch",
@@ -288,7 +297,8 @@ class CompleteSignIn extends Command.Service<CompleteSignIn>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return ({ name, callbackUrl }) => api.mcpSignInComplete(name, callbackUrl);
+      return ({ name, callbackUrl, projectId }) =>
+        api.mcpSignInComplete(name, callbackUrl, projectId);
     }),
   );
 }
@@ -487,7 +497,11 @@ const AddressText = (h: H, key: string, summary: string) =>
     children: [summary],
   });
 
-function noteCopy(note: McpServerNote, m: M): { readonly label: string; readonly detail: string } {
+function noteCopy(
+  note: McpServerNote,
+  project: boolean,
+  m: M,
+): { readonly label: string; readonly detail: string } {
   switch (note.kind) {
     case "signed-in-turned-off":
       return {
@@ -518,12 +532,16 @@ function noteCopy(note: McpServerNote, m: M): { readonly label: string; readonly
         label: m(
           msg({ context: "MCP server authenticates via custom HTTP headers" })`Uses headers`,
         ),
-        detail: m(msg("Uses the headers set here. Every agent gets it.")),
+        detail: project
+          ? m(msg("Uses the headers set here. Every agent in this project gets it."))
+          : m(msg("Uses the headers set here. Every agent gets it.")),
       };
     case "no-sign-in":
       return {
         label: m(msg({ context: "MCP server needs no OAuth sign-in" })`No sign-in`),
-        detail: m(msg("Needs no sign-in. Every agent gets it.")),
+        detail: project
+          ? m(msg("Needs no sign-in. Every agent in this project gets it."))
+          : m(msg("Needs no sign-in. Every agent gets it.")),
       };
     case "local":
       return {
@@ -543,8 +561,8 @@ function noteCopy(note: McpServerNote, m: M): { readonly label: string; readonly
   }
 }
 
-const NoteBadge = (h: H, key: string, note: McpServerNote, m: M) => {
-  const { label, detail } = noteCopy(note, m);
+const NoteBadge = (h: H, key: string, note: McpServerNote, project: boolean, m: M) => {
+  const { label, detail } = noteCopy(note, project, m);
   return TipText(h, {
     key,
     label: detail,
@@ -1074,7 +1092,10 @@ const SignInDialog = (h: H, signIn: typeof SignIn.Type, m: M) =>
             }).children(m(msg("Cancel"))),
             signIn.url === null && signIn.phase === "failed"
               ? Button(h, {
-                  onPress: ToolsSettingsMessage.PressedSignIn({ server: signIn.server }),
+                  onPress: ToolsSettingsMessage.PressedSignIn({
+                    server: signIn.server,
+                    projectId: signIn.projectId,
+                  }),
                 }).children(m(msg("Try again")))
               : Button(h, {
                   type: "submit",
@@ -1159,7 +1180,9 @@ export const ToolsSettings = Html.component({
   model: Schema.Struct({
     form: Schema.NullOr(Form),
     signIn: Schema.NullOr(SignIn),
-    signingOut: Schema.NullOr(Schema.String),
+    signingOut: Schema.NullOr(
+      Schema.Struct({ server: Schema.String, projectId: Schema.NullOr(ProjectId) }),
+    ),
     /** The server whose Remove confirm is open, what it removes, and whether that is running. */
     removing: Schema.NullOr(
       Schema.Struct({ server: Schema.String, source: RemoveSource, busy: Schema.Boolean }),
@@ -1191,6 +1214,21 @@ export const ToolsSettings = Html.component({
       args: ({ props }) =>
         props.environmentId === null ? undefined : { environmentId: props.environmentId },
       restore: false,
+    },
+    // apps/web's project section: the selected project's own servers, above the environment's.
+    projectGateway: {
+      query: GetProjectMcpGatewayServers,
+      args: ({ props, queries }) => {
+        const projectIds = projectScopeMembers(props);
+        if (projectIds.length === 0) return undefined;
+        const overrides = Option.getOrNull(AsyncResult.value(queries.config))?.settings
+          .projectSettingsOverrides;
+        return {
+          environmentId: props.environmentId,
+          projectIds,
+          saved: JSON.stringify(projectIds.map((id) => overrides?.[id]?.mcpServers ?? null)),
+        };
+      },
     },
   },
   reads: { i18n: I18n },
@@ -1359,12 +1397,19 @@ export const ToolsSettings = Html.component({
         server === null || $.model.signIn !== null
           ? $.model
           : $.evolve({
-              signIn: { server, phase: "starting", url: null, message: "", callbackUrl: "" },
-            }).run(signInStart(server)),
-      PressedSignIn: ($, { server }) =>
+              signIn: {
+                server,
+                projectId: null,
+                phase: "starting",
+                url: null,
+                message: "",
+                callbackUrl: "",
+              },
+            }).run(signInStart(server, null)),
+      PressedSignIn: ($, { server, projectId }) =>
         $.evolve({
-          signIn: { server, phase: "starting", url: null, message: "", callbackUrl: "" },
-        }).run(signInStart(server)),
+          signIn: { server, projectId, phase: "starting", url: null, message: "", callbackUrl: "" },
+        }).run(signInStart(server, projectId)),
       StartedSignIn: ($, { server, url }) =>
         $.model.signIn?.server !== server || $.model.signIn.phase !== "starting"
           ? $.model
@@ -1385,7 +1430,7 @@ export const ToolsSettings = Html.component({
         if (signIn.phase === "finishing") return $.model;
         const { server } = signIn;
         return $.evolve({ signIn: { ...signIn, phase: "finishing" } }).run(
-          CompleteSignIn.make({ name: server, callbackUrl }).pipe(
+          CompleteSignIn.make({ name: server, callbackUrl, projectId: signIn.projectId }).pipe(
             Command.match({
               onSuccess: () => ToolsSettingsMessage.FinishedSignIn({ server }),
               onFailure: (error) =>
@@ -1409,11 +1454,11 @@ export const ToolsSettings = Html.component({
         $.model.signIn?.url ? $.run(OpenPage.make({ url: $.model.signIn.url })) : $.model,
       PressedCopySignInLink: ($) =>
         $.model.signIn?.url ? $.run(CopyLink.make({ url: $.model.signIn.url })) : $.model,
-      PressedSignOut: ($, { server }) =>
+      PressedSignOut: ($, { server, projectId }) =>
         $.model.signingOut !== null
           ? $.model
-          : $.evolve({ signingOut: server }).run(
-              SignOutServer.make({ name: server }).pipe(
+          : $.evolve({ signingOut: { server, projectId } }).run(
+              SignOutServer.make({ name: server, projectId }).pipe(
                 Command.match({
                   onSuccess: () => ToolsSettingsMessage.CompletedSignOut({ server, error: null }),
                   onFailure: (error) =>
@@ -1520,23 +1565,26 @@ export const ToolsSettings = Html.component({
       const settings = Option.getOrNull(AsyncResult.value(h.queries.settings));
       const projectScoped = projectScopeMembers(h.props).length > 0;
       const canWriteSettings = grantsScope(grants, AuthSettingsWriteScope);
-      // Servers are environment-wide, like the other settings a project scope can't change.
-      const canEdit = canManage && canWriteSettings && settings !== null && !projectScoped;
-      const editDisabledReason = !canManage
-        ? undefined
-        : !canWriteSettings
+      const canChange = canManage && canWriteSettings && settings !== null;
+      // The environment's servers are environment-wide, like the other settings a project can't change.
+      const canEdit = canChange && !projectScoped;
+      const writeDisabledReason =
+        canManage && !canWriteSettings
           ? m(
               msg(
                 "This connection lacks permission to change settings on the selected environment.",
               ),
             )
-          : projectScoped
-            ? m(
-                msg(
-                  "MCP servers apply to the whole environment. Select All projects to change them.",
-                ),
-              )
-            : undefined;
+          : undefined;
+      const editDisabledReason =
+        writeDisabledReason ??
+        (canManage && projectScoped
+          ? m(
+              msg(
+                "These servers apply to the whole environment. Select All projects to change them.",
+              ),
+            )
+          : undefined);
       const configs = settings?.configs ?? {};
       const managed =
         settings?.managedBy === null || settings === null
@@ -1544,12 +1592,28 @@ export const ToolsSettings = Html.component({
           : m(msg`Managed by ${{ organization: settings.managedBy }}.`);
       const addLocked = settings?.addLocked === true;
       const addReason = addLocked ? managed : editDisabledReason;
-      const notice =
-        editDisabledReason === undefined
+      const noticeOf = (reason: string | undefined) =>
+        reason === undefined
           ? null
           : h.p
               .class("px-4 py-2 text-xs text-muted-foreground first:rounded-t-xl")
-              .children(editDisabledReason);
+              .children(reason);
+      const notice = noticeOf(editDisabledReason);
+      /** Whose servers a table lists: the environment's, or one project's own. */
+      interface ServerRowsScope {
+        readonly project: { readonly id: ProjectId; readonly workspaceRoot: string } | null;
+        readonly configs: Readonly<Record<string, McpServerConfig>>;
+        readonly canEdit: boolean;
+        readonly reason: string | undefined;
+        readonly notice: typeof notice;
+      }
+      const environmentRows: ServerRowsScope = {
+        project: null,
+        configs,
+        canEdit,
+        reason: editDisabledReason,
+        notice,
+      };
       const config = Option.getOrNull(AsyncResult.value(h.queries.config));
       const scopeMembers = projectScopeMembers(h.props);
       const failures = canManage
@@ -1572,6 +1636,235 @@ export const ToolsSettings = Html.component({
           workspaceRoot: project.workspaceRoot,
         };
       };
+      /** The environment's servers, or with `project` that project's own, as apps/web's McpServerRows. */
+      const serverRows = (value: McpGatewayServers, waiting: boolean, rows: ServerRowsScope) => {
+        const project = rows.project;
+        const projectId = project?.id ?? null;
+        const offImpact = gatewayOffImpact(value.enabled, value.servers);
+        const { groups, showGroupHeaders } = groupMcpServers(value.servers);
+        const hasTopBanner = offImpact !== null || rows.notice !== null;
+        const row = (server: McpGatewayServer, divided: boolean, topRounded: boolean) => {
+          const config = configOfName(rows.configs, server.name);
+          const locked = settings?.locked.includes(server.name) === true;
+          const lockedReason = locked ? managed : undefined;
+          const note = mcpServerNote(server, config);
+          const key = `${projectId ?? ""}:${server.name}`;
+          const signingOut =
+            model.signingOut?.server === server.name && model.signingOut.projectId === projectId;
+          const signInControl =
+            server.signIn === "signed-in"
+              ? Button(h, {
+                  variant: "outline",
+                  size: "sm",
+                  disabled: signingOut,
+                  onPress: ToolsSettingsMessage.PressedSignOut({ server: server.name, projectId }),
+                })
+                  .attr("aria-busy", signingOut ? "true" : undefined)
+                  .attr("aria-label", m(msg`Sign out of ${{ server: server.name }}`))
+                  .children(signingOut ? m(msg("Signing out…")) : m(msg("Sign out")))
+              : classifyMcpServerGroup(server) === "needs-sign-in"
+                ? Button(h, {
+                    variant: offersSignIn(server) ? "default" : "outline",
+                    size: "sm",
+                    disabled: !offersSignIn(server),
+                    onPress: ToolsSettingsMessage.PressedSignIn({ server: server.name, projectId }),
+                  })
+                    .attr("aria-label", m(msg`Sign in to ${{ server: server.name }}`))
+                    .children(m(msg("Sign in")))
+                : note?.kind === "unreachable"
+                  ? Button(h, {
+                      variant: "outline",
+                      size: "sm",
+                      disabled: waiting,
+                      onPress: ToolsSettingsMessage.PressedRecheck(),
+                    })
+                      .attr("aria-busy", waiting ? "true" : undefined)
+                      .attr("aria-label", m(msg`Check ${{ server: server.name }} again`))
+                      .children(waiting ? m(msg("Checking…")) : m(msg("Check again")))
+                  : null;
+          const menuReason = lockedReason ?? rows.reason;
+          // apps/web: Edit and Remove sit on the row, not behind a menu.
+          const menu =
+            config === undefined
+              ? h.span.attr("aria-hidden", "true").class("inline-block size-8 shrink-0 sm:size-7")
+              : h.span.class("inline-flex items-center gap-1").children(
+                  project === null &&
+                    EditControl(
+                      h,
+                      `edit-reason:${key}`,
+                      menuReason,
+                      Button(h, {
+                        variant: "ghost",
+                        size: "icon-sm",
+                        disabled: !rows.canEdit || locked,
+                        focusableWhenDisabled: menuReason !== undefined,
+                        onPress: ToolsSettingsMessage.PressedEdit({ server: server.name }),
+                      })
+                        .attr("aria-label", m(msg`Edit ${{ server: server.name }}`))
+                        .children(LucideIcon(h, Pencil, { size: 16 })),
+                    ),
+                  EditControl(
+                    h,
+                    `remove-reason:${key}`,
+                    menuReason,
+                    RemoveButton(
+                      h,
+                      m,
+                      server.name,
+                      {
+                        kind: "config",
+                        http: config.transport.type === "http",
+                        projectId,
+                        projectLabel: project?.workspaceRoot ?? null,
+                      },
+                      !rows.canEdit || locked,
+                      menuReason !== undefined,
+                      true,
+                    ),
+                  ),
+                );
+          return h.div
+            .key(`server:${key}`)
+            .class(
+              ROW,
+              canManage ? "grid-cols-[minmax(0,1fr)_auto] gap-x-3" : "grid-cols-1",
+              SUBGRID_ROW,
+              divided ? "border-t border-border/50" : "",
+              topRounded ? "@max-[42rem]/tools-table:rounded-t-xl" : "",
+            )
+            .children(
+              h.div.class("flex min-w-0 items-center gap-2").children(
+                ServerTitle(
+                  h,
+                  server.name,
+                  server.name,
+                  server.icon,
+                  config?.transport.type === "stdio",
+                  server.unavailable === "turned-off",
+                ),
+                lockedReason === undefined
+                  ? null
+                  : TipText(h, {
+                      key: `locked:${key}`,
+                      label: lockedReason,
+                      focusable: true,
+                      class: "inline-flex shrink-0 items-center text-muted-foreground",
+                      children: [
+                        h.span
+                          .attr("role", "img")
+                          .attr("aria-label", lockedReason)
+                          .class("inline-flex")
+                          .children(LucideIcon(h, Building, { size: 14 })),
+                      ],
+                    }),
+                note === null
+                  ? null
+                  : h.span
+                      .class("inline-flex shrink-0 @min-[42rem]/tools-table:hidden")
+                      .children(NoteBadge(h, `note-narrow:${key}`, note, project !== null, m)),
+              ),
+              h.div
+                .class(
+                  "col-start-1 row-start-2 min-w-0 @min-[42rem]/tools-table:col-start-2 @min-[42rem]/tools-table:row-start-1",
+                  note === null ? "@min-[42rem]/tools-table:col-span-2" : "",
+                )
+                .children(AddressText(h, key, server.summary)),
+              note === null
+                ? null
+                : h.div
+                    .class("hidden min-w-0 @min-[42rem]/tools-table:block")
+                    .children(NoteBadge(h, `note:${key}`, note, project !== null, m)),
+              canManage
+                ? h.div
+                    .class(
+                      "col-start-2 row-span-2 row-start-1 flex items-center justify-end gap-1.5 @min-[42rem]/tools-table:col-start-4 @min-[42rem]/tools-table:row-span-1",
+                    )
+                    .children(signInControl, menu)
+                : null,
+            );
+        };
+        return [
+          offImpact === null ? null : GatewayOffRow(h, offImpact, m),
+          rows.notice,
+          h.div.class("@container/tools-table").children(
+            h.div.class(canManage ? TOOLS_GRID_ACTIONS : TOOLS_GRID_READONLY).children(
+              ColumnHeader(
+                h,
+                [
+                  m(msg({ context: "table column heading for MCP server name" })`Server`),
+                  m(
+                    msg({
+                      context: "table column heading for MCP server URL or command",
+                    })`Address or command`,
+                  ),
+                  "",
+                  ...(canManage ? [""] : []),
+                ],
+                !hasTopBanner,
+              ),
+              ...groups.flatMap(({ group, servers }, groupIndex) => [
+                showGroupHeaders
+                  ? h.h3
+                      .key(`group:${group}`)
+                      .class(
+                        "px-4 pt-2.5 pb-1 text-xs font-medium text-muted-foreground @min-[42rem]/tools-table:col-span-full",
+                        groupIndex > 0 ? "border-t border-border/50" : "",
+                      )
+                      .children(groupLabel(group, m))
+                  : null,
+                ...servers.map((server, rowIndex) =>
+                  row(
+                    server,
+                    rowIndex > 0 || (!showGroupHeaders && groupIndex > 0),
+                    !hasTopBanner && !showGroupHeaders && groupIndex === 0 && rowIndex === 0,
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        ];
+      };
+      const savedOverrides = config?.settings.projectSettingsOverrides;
+      // The selected project on this environment: one entry, or one per checkout it has here.
+      const scopedProjects = projectScopeMembers(h.props).flatMap((projectId) => {
+        const project = h.props.projects.find(
+          (candidate) =>
+            candidate.id === projectId && candidate.environmentId === h.props.environmentId,
+        );
+        return project === undefined
+          ? []
+          : [{ id: projectId, workspaceRoot: project.workspaceRoot }];
+      });
+      const projectLists = Option.getOrNull(AsyncResult.value(h.queries.projectGateway)) ?? [];
+      const projectSections = scopedProjects.map((project, index) => {
+        const own = projectMcpServerConfigs(savedOverrides?.[project.id]?.mcpServers);
+        // An older server ignores the project and lists the environment's, shown below anyway.
+        const listed = projectLists[index];
+        if (
+          Object.keys(own).length === 0 ||
+          listed === undefined ||
+          listed.projectId !== project.id ||
+          listed.servers.length === 0
+        ) {
+          return null;
+        }
+        return Settings.Section(h, {
+          id: `project-mcp-servers-${project.id}`,
+          title: m(msg("This project's servers")),
+          description: h.span.children(
+            m(msg("Only agents working in this project get these.")),
+            scopedProjects.length > 1 &&
+              h.span.class("block truncate font-mono text-xs").children(project.workspaceRoot),
+          ),
+          children: serverRows(listed, false, {
+            project,
+            configs: own,
+            canEdit: canChange,
+            reason: writeDisabledReason,
+            notice: noticeOf(writeDisabledReason),
+          }),
+        });
+      });
       return Settings.Page(h).children(
         failures.length > 0 &&
           Settings.Section(h, {
@@ -1667,6 +1960,7 @@ export const ToolsSettings = Html.component({
               }).key(failure.key);
             }),
           }),
+        ...projectSections,
         Settings.Section(h, {
           id: "mcp-servers",
           title: m(msg("MCP servers")),
@@ -1722,188 +2016,7 @@ export const ToolsSettings = Html.component({
                   }),
                 ];
               }
-              const offImpact = gatewayOffImpact(value.enabled, value.servers);
-              const { groups, showGroupHeaders } = groupMcpServers(value.servers);
-              const hasTopBanner = offImpact !== null || editDisabledReason !== undefined;
-              const row = (server: McpGatewayServer, divided: boolean, topRounded: boolean) => {
-                const config = configOfName(configs, server.name);
-                const locked = settings?.locked.includes(server.name) === true;
-                const lockedReason = locked ? managed : undefined;
-                const note = mcpServerNote(server, config);
-                const signingOut = model.signingOut === server.name;
-                const signInControl =
-                  server.signIn === "signed-in"
-                    ? Button(h, {
-                        variant: "outline",
-                        size: "sm",
-                        disabled: signingOut,
-                        onPress: ToolsSettingsMessage.PressedSignOut({ server: server.name }),
-                      })
-                        .attr("aria-busy", signingOut ? "true" : undefined)
-                        .attr("aria-label", m(msg`Sign out of ${{ server: server.name }}`))
-                        .children(signingOut ? m(msg("Signing out…")) : m(msg("Sign out")))
-                    : classifyMcpServerGroup(server) === "needs-sign-in"
-                      ? Button(h, {
-                          variant: offersSignIn(server) ? "default" : "outline",
-                          size: "sm",
-                          disabled: !offersSignIn(server),
-                          onPress: ToolsSettingsMessage.PressedSignIn({ server: server.name }),
-                        })
-                          .attr("aria-label", m(msg`Sign in to ${{ server: server.name }}`))
-                          .children(m(msg("Sign in")))
-                      : note?.kind === "unreachable"
-                        ? Button(h, {
-                            variant: "outline",
-                            size: "sm",
-                            disabled: result.waiting,
-                            onPress: ToolsSettingsMessage.PressedRecheck(),
-                          })
-                            .attr("aria-busy", result.waiting ? "true" : undefined)
-                            .attr("aria-label", m(msg`Check ${{ server: server.name }} again`))
-                            .children(result.waiting ? m(msg("Checking…")) : m(msg("Check again")))
-                        : null;
-                const menuReason = lockedReason ?? editDisabledReason;
-                // apps/web: Edit and Remove sit on the row, not behind a menu.
-                const menu =
-                  config === undefined
-                    ? h.span
-                        .attr("aria-hidden", "true")
-                        .class("inline-block size-8 shrink-0 sm:size-7")
-                    : h.span.class("inline-flex items-center gap-1").children(
-                        EditControl(
-                          h,
-                          `edit-reason:${server.name}`,
-                          menuReason,
-                          Button(h, {
-                            variant: "ghost",
-                            size: "icon-sm",
-                            disabled: !canEdit || locked,
-                            focusableWhenDisabled: menuReason !== undefined,
-                            onPress: ToolsSettingsMessage.PressedEdit({ server: server.name }),
-                          })
-                            .attr("aria-label", m(msg`Edit ${{ server: server.name }}`))
-                            .children(LucideIcon(h, Pencil, { size: 16 })),
-                        ),
-                        EditControl(
-                          h,
-                          `remove-reason:${server.name}`,
-                          menuReason,
-                          RemoveButton(
-                            h,
-                            m,
-                            server.name,
-                            {
-                              kind: "config",
-                              http: config.transport.type === "http",
-                              projectId: null,
-                              projectLabel: null,
-                            },
-                            !canEdit || locked,
-                            menuReason !== undefined,
-                            true,
-                          ),
-                        ),
-                      );
-                return h.div
-                  .key(`server:${server.name}`)
-                  .class(
-                    ROW,
-                    canManage ? "grid-cols-[minmax(0,1fr)_auto] gap-x-3" : "grid-cols-1",
-                    SUBGRID_ROW,
-                    divided ? "border-t border-border/50" : "",
-                    topRounded ? "@max-[42rem]/tools-table:rounded-t-xl" : "",
-                  )
-                  .children(
-                    h.div.class("flex min-w-0 items-center gap-2").children(
-                      ServerTitle(
-                        h,
-                        server.name,
-                        server.name,
-                        server.icon,
-                        config?.transport.type === "stdio",
-                        server.unavailable === "turned-off",
-                      ),
-                      lockedReason === undefined
-                        ? null
-                        : TipText(h, {
-                            key: `locked:${server.name}`,
-                            label: lockedReason,
-                            focusable: true,
-                            class: "inline-flex shrink-0 items-center text-muted-foreground",
-                            children: [
-                              h.span
-                                .attr("role", "img")
-                                .attr("aria-label", lockedReason)
-                                .class("inline-flex")
-                                .children(LucideIcon(h, Building, { size: 14 })),
-                            ],
-                          }),
-                      note === null
-                        ? null
-                        : h.span
-                            .class("inline-flex shrink-0 @min-[42rem]/tools-table:hidden")
-                            .children(NoteBadge(h, `note-narrow:${server.name}`, note, m)),
-                    ),
-                    h.div
-                      .class(
-                        "col-start-1 row-start-2 min-w-0 @min-[42rem]/tools-table:col-start-2 @min-[42rem]/tools-table:row-start-1",
-                        note === null ? "@min-[42rem]/tools-table:col-span-2" : "",
-                      )
-                      .children(AddressText(h, server.name, server.summary)),
-                    note === null
-                      ? null
-                      : h.div
-                          .class("hidden min-w-0 @min-[42rem]/tools-table:block")
-                          .children(NoteBadge(h, `note:${server.name}`, note, m)),
-                    canManage
-                      ? h.div
-                          .class(
-                            "col-start-2 row-span-2 row-start-1 flex items-center justify-end gap-1.5 @min-[42rem]/tools-table:col-start-4 @min-[42rem]/tools-table:row-span-1",
-                          )
-                          .children(signInControl, menu)
-                      : null,
-                  );
-              };
-              return [
-                offImpact === null ? null : GatewayOffRow(h, offImpact, m),
-                notice,
-                h.div.class("@container/tools-table").children(
-                  h.div.class(canManage ? TOOLS_GRID_ACTIONS : TOOLS_GRID_READONLY).children(
-                    ColumnHeader(
-                      h,
-                      [
-                        m(msg({ context: "table column heading for MCP server name" })`Server`),
-                        m(
-                          msg({
-                            context: "table column heading for MCP server URL or command",
-                          })`Address or command`,
-                        ),
-                        "",
-                        ...(canManage ? [""] : []),
-                      ],
-                      !hasTopBanner,
-                    ),
-                    ...groups.flatMap(({ group, servers }, groupIndex) => [
-                      showGroupHeaders
-                        ? h.h3
-                            .key(`group:${group}`)
-                            .class(
-                              "px-4 pt-2.5 pb-1 text-xs font-medium text-muted-foreground @min-[42rem]/tools-table:col-span-full",
-                              groupIndex > 0 ? "border-t border-border/50" : "",
-                            )
-                            .children(groupLabel(group, m))
-                        : null,
-                      ...servers.map((server, rowIndex) =>
-                        row(
-                          server,
-                          rowIndex > 0 || (!showGroupHeaders && groupIndex > 0),
-                          !hasTopBanner && !showGroupHeaders && groupIndex === 0 && rowIndex === 0,
-                        ),
-                      ),
-                    ]),
-                  ),
-                ),
-              ];
+              return serverRows(value, result.waiting, environmentRows);
             },
           }),
         }),
@@ -1935,6 +2048,7 @@ export const ToolsSettings = Html.component({
     Component.provide([
       GetMcpServerSettings.layer,
       GetMcpGatewayServers.layer,
+      GetProjectMcpGatewayServers.layer,
       GetAgentMcpServers.layer,
       GetSessionGrants.layer,
       SaveServer.layer,
@@ -1948,8 +2062,8 @@ export const ToolsSettings = Html.component({
     ]),
   );
 
-function signInStart(server: string) {
-  return StartSignIn.make({ name: server }).pipe(
+function signInStart(server: string, projectId: ProjectId | null) {
+  return StartSignIn.make({ name: server, projectId }).pipe(
     Command.match({
       onSuccess: (url) => ToolsSettingsMessage.StartedSignIn({ server, url }),
       onFailure: (error) =>
