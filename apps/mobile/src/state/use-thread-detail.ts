@@ -8,6 +8,7 @@ import type { EnvironmentThread } from "@t3tools/client-runtime/state/shell";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
+  type ThreadSyncError,
 } from "@t3tools/client-runtime/state/threads";
 import type {
   EnvironmentId,
@@ -36,7 +37,7 @@ const EMPTY_QUIET_VISIBLE_TURN_ITEMS_ATOM = Atom.make<
 const EMPTY_THREAD_STATUS_ATOM = Atom.make<EnvironmentThreadState["status"]>(
   EMPTY_ENVIRONMENT_THREAD_STATE.status,
 ).pipe(Atom.withLabel("mobile-thread-status:empty"));
-const EMPTY_THREAD_ERROR_ATOM = Atom.make<Option.Option<string>>(Option.none()).pipe(
+const EMPTY_THREAD_ERROR_ATOM = Atom.make<Option.Option<ThreadSyncError>>(Option.none()).pipe(
   Atom.withLabel("mobile-thread-error:empty"),
 );
 const EMPTY_THREAD_HISTORY_ATOM = Atom.make<EnvironmentThreadState["history"]>(
@@ -65,7 +66,7 @@ export function useSelectedThreadDetailStatus(): EnvironmentThreadState["status"
   );
 }
 
-export function useSelectedThreadDetailError(): Option.Option<string> {
+export function useSelectedThreadDetailError(): Option.Option<ThreadSyncError> {
   const { selectedThreadDetailRef } = useThreadSelection();
   return useAtomValue(
     selectedThreadDetailRef === null

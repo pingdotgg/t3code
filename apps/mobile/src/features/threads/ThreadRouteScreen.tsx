@@ -124,7 +124,7 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
-import { threadErrorText } from "@t3tools/client-runtime/state/threads";
+import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
@@ -511,7 +511,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   const detailStatus = useSelectedThreadDetailStatus();
   const detailError = useSelectedThreadDetailError();
   const [errorBeforeConnected, setErrorBeforeConnected] = useState(() =>
-    routeConnectionState === "connected" ? Option.none<string>() : detailError,
+    routeConnectionState === "connected" ? Option.none<ThreadSyncError>() : detailError,
   );
   if (routeConnectionState !== "connected" && errorBeforeConnected !== detailError) {
     setErrorBeforeConnected(detailError);
@@ -720,7 +720,7 @@ function ThreadRouteHeader(
 function ThreadRouteContent(
   props: ThreadRouteScreenProps & {
     readonly detailStatus: ReturnType<typeof useSelectedThreadDetailStatus>;
-    readonly detailError: string | null;
+    readonly detailError: ThreadSyncError | null;
   },
 ) {
   const gt = useGT();
@@ -1466,7 +1466,7 @@ function ThreadRouteContent(
       : projectThreadContentPresentation(
           {
             hasDetail: selectedThreadDetail !== null,
-            detailError: props.detailError,
+            detailError: props.detailError === null ? null : threadErrorText(props.detailError, m),
             detailDeleted: props.detailStatus === "deleted",
             connectionState: routeConnectionState,
             resolve: m,
