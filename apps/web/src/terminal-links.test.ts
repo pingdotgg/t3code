@@ -285,6 +285,15 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["scanner.l:2: unrecognized rule", "scanner.l:2"],
+    ["lexer.ll:3: undefined definition {nodef}", "lexer.ll:3"],
+  ])("opens the flex scanner in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
   it("opens the Java file in a javac diagnostic at its line", () => {
     expect(
       extractTerminalLinks(
@@ -606,6 +615,9 @@ describe("extractTerminalLinks", () => {
       "src/Program.fs:10:5",
     ],
     ["src/Module.vb(10,5)", ": error BC30451: 'x' is not declared.", "src/Module.vb:10:5"],
+    ["main.d(12,5)", ": Error: undefined identifier `x`", "main.d:12:5"],
+    ["source/app.d(3)", ": Deprecation: use `y` instead", "source/app.d:3"],
+    ["main.pas(12,5)", ' Error: Identifier not found "x"', "main.pas:12:5"],
   ])(
     "offers the closing location in the compiler diagnostic %s as the fallback",
     (text, rest, fallback) => {

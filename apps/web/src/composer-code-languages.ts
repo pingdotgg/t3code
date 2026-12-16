@@ -55,6 +55,7 @@ export type CodeBlockLanguage = { readonly id: string; readonly label: string };
 const LANGUAGE_ALIASES: Record<string, string> = {
   assembly: "asm",
   cs: "csharp",
+  "c#": "csharp",
   "c++": "cpp",
   js: "javascript",
   md: "markdown",
