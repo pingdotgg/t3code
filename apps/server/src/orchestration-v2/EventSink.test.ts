@@ -11,6 +11,7 @@ import {
   EventId,
   MessageId,
   NodeId,
+  PlanId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -1021,6 +1022,820 @@ describe("EventSinkV2 batching and isolation", () => {
         ),
       );
     },
+  );
+
+  it.effect(
+    "commits pure provider batches in one atomic worker IPC and isolates constraint failures",
+    () =>
+      Effect.gen(function* () {
+        const writerBatches: Array<{ readonly atomic: boolean; readonly size: number }> = [];
+        const originalPostMessage = NodeWorkerThreads.Worker.prototype.postMessage;
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            vi
+              .spyOn(NodeWorkerThreads.Worker.prototype, "postMessage")
+              .mockImplementation(function (this: NodeWorkerThreads.Worker, ...args) {
+                const [message] = args as [
+                  {
+                    readonly atomic?: boolean;
+                    readonly stmtId?: number;
+                    readonly sql?: string;
+                    readonly batch?: ReadonlyArray<unknown>;
+                  },
+                ];
+                if (message && ("stmtId" in message || "sql" in message || "batch" in message)) {
+                  writerBatches.push({
+                    atomic: message.atomic === true,
+                    size: message.batch ? message.batch.length : 1,
+                  });
+                }
+                return originalPostMessage.apply(this, args);
+              }),
+          ),
+          (spy) => Effect.sync(() => spy.mockRestore()),
+        );
+
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "provider-batch-atomic-" });
+        const stores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
+          Layer.provide(NodeCrypto.layerDigest),
+          Layer.provideMerge(SqlitePersistence.layerFromPath(path.join(dir, "statev2.sqlite"))),
+        );
+
+        yield* Effect.gen(function* () {
+          const sink = yield* EventSink.EventSinkV2;
+          const projections = yield* ProjectionStore.ProjectionStoreV2;
+          const now = yield* DateTime.now;
+          const threadIds = ["one-shot", "retry-a", "retry-dup", "retry-b"].map((id) =>
+            ThreadId.make(id),
+          );
+          yield* sink.write({
+            events: threadIds.map((threadId) =>
+              threadCreatedEvent(`created:${threadId}`, makeThread(threadId, now)),
+            ),
+          });
+          const run = makeRun(threadIds[0]!, RunId.make("run:one-shot"), now, {
+            status: "running",
+          });
+          yield* sink.write({ events: [runEvent("created:run", "run.created", run, now)] });
+
+          // Part 1: pure multi-entity provider batch commits in 1 atomic writer IPC.
+          const gateStarted = yield* Deferred.make<void>();
+          const gateRelease = yield* Deferred.make<void>();
+          const burstPulled = yield* Deferred.make<void>();
+          const input = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent, Cause.Done>();
+          let pulls = 0;
+          let first = true;
+          const touchedAt = DateTime.add(now, { minutes: 2 });
+          const oneShotConsumer = yield* sink
+            .consumeProviderEvents(
+              Stream.fromQueue(input).pipe(
+                Stream.tap(() =>
+                  ++pulls === 4 ? Deferred.succeed(burstPulled, undefined) : Effect.void,
+                ),
+              ),
+              (raw) => {
+                if (first) {
+                  first = false;
+                  return Deferred.succeed(gateStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(gateRelease)),
+                  );
+                }
+                if (raw.type === "node.updated") {
+                  return sink
+                    .write({ events: [nodeUpdatedEvent("batch:node", raw.node, touchedAt)] })
+                    .pipe(Effect.asVoid);
+                }
+                if (raw.type === "message.updated") {
+                  return sink
+                    .write({ events: [messageUpdatedEvent("batch:msg", raw.message, touchedAt)] })
+                    .pipe(Effect.asVoid);
+                }
+                if (raw.type === "turn_item.updated") {
+                  return sink
+                    .write({
+                      events: [turnItemUpdatedEvent("batch:item", raw.turnItem, touchedAt)],
+                    })
+                    .pipe(Effect.asVoid);
+                }
+                return Effect.void;
+              },
+              Effect.succeed(false),
+              Effect.succeed(true),
+            )
+            .pipe(Effect.forkScoped({ startImmediately: true }));
+
+          yield* Queue.offer(input, {
+            type: "node.updated",
+            driver: TEST_PROVIDER_DRIVER,
+            node: makeNode(threadIds[0]!, NodeId.make("node:gate"), now),
+          });
+          yield* Deferred.await(gateStarted);
+          yield* Queue.offerAll(input, [
+            {
+              type: "node.updated",
+              driver: TEST_PROVIDER_DRIVER,
+              node: makeNode(threadIds[0]!, NodeId.make("node:one-shot"), touchedAt, {
+                runId: run.id,
+              }),
+            },
+            {
+              type: "message.updated",
+              driver: TEST_PROVIDER_DRIVER,
+              message: makeMessage(threadIds[0]!, MessageId.make("msg:one-shot"), touchedAt, {
+                runId: run.id,
+                streaming: true,
+              }),
+            },
+            {
+              type: "turn_item.updated",
+              driver: TEST_PROVIDER_DRIVER,
+              turnItem: makeDynamicToolItem(
+                threadIds[0]!,
+                TurnItemId.make("item:one-shot"),
+                touchedAt,
+                { runId: run.id, status: "running" },
+              ),
+            },
+          ]);
+          yield* Deferred.await(burstPulled);
+          yield* TestClock.adjust(0);
+          yield* Queue.end(input);
+
+          writerBatches.length = 0;
+          yield* Deferred.succeed(gateRelease, undefined);
+          yield* Fiber.join(oneShotConsumer);
+          assert.strictEqual(writerBatches.length, 1);
+          assert.isTrue(writerBatches[0]!.atomic);
+          assert.strictEqual(
+            DateTime.toEpochMillis((yield* projections.getThread(threadIds[0]!)).updatedAt),
+            DateTime.toEpochMillis(touchedAt),
+          );
+          const records = yield* projections.getThreadRecords(threadIds[0]!, [
+            "nodes",
+            "messages",
+            "turnItems",
+          ]);
+          assert.lengthOf(records.nodes, 1);
+          assert.lengthOf(records.messages, 1);
+          assert.lengthOf(records.turnItems, 1);
+
+          // Part 2: duplicate event id in a multi-stream batch retries unit-by-unit atomically.
+          const retryThreads = threadIds.slice(1);
+          const retryGateStarted = yield* Deferred.make<void>();
+          const retryGateRelease = yield* Deferred.make<void>();
+          const retryPulled = yield* Deferred.make<void>();
+          let retryArrivals = 0;
+          const retryQueues = yield* Effect.forEach(retryThreads, () =>
+            Queue.unbounded<ProviderAdapter.ProviderAdapterEvent, Cause.Done>(),
+          );
+          const retryConsumers = yield* Effect.forEach(retryQueues, (queue, index) => {
+            let isGate = index === 0;
+            return sink
+              .consumeProviderEvents(
+                Stream.fromQueue(queue).pipe(
+                  Stream.tap(() =>
+                    ++retryArrivals === 4 ? Deferred.succeed(retryPulled, undefined) : Effect.void,
+                  ),
+                ),
+                (raw) => {
+                  if (isGate) {
+                    isGate = false;
+                    return Deferred.succeed(retryGateStarted, undefined).pipe(
+                      Effect.andThen(Deferred.await(retryGateRelease)),
+                    );
+                  }
+                  if (raw.type !== "message.updated") return Effect.void;
+                  return sink
+                    .write({
+                      events: [
+                        messageUpdatedEvent(
+                          index === 1 ? `created:${threadIds[0]!}` : `retry:ok:${index}`,
+                          raw.message,
+                          DateTime.add(now, { minutes: index + 5 }),
+                        ),
+                      ],
+                    })
+                    .pipe(Effect.asVoid);
+                },
+                Effect.succeed(false),
+                Effect.succeed(true),
+              )
+              .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
+          });
+
+          yield* Queue.offer(retryQueues[0]!, {
+            type: "message.updated",
+            driver: TEST_PROVIDER_DRIVER,
+            message: makeMessage(retryThreads[0]!, MessageId.make("msg:retry-gate"), now),
+          });
+          yield* Deferred.await(retryGateStarted);
+          for (const [index, threadId] of retryThreads.entries()) {
+            yield* Queue.offer(retryQueues[index]!, {
+              type: "message.updated",
+              driver: TEST_PROVIDER_DRIVER,
+              message: makeMessage(threadId, MessageId.make(`msg:retry:${index}`), now),
+            });
+          }
+          yield* Deferred.await(retryPulled);
+          yield* TestClock.adjust(0);
+          yield* Effect.forEach(retryQueues, Queue.end, { discard: true });
+
+          writerBatches.length = 0;
+          yield* Deferred.succeed(retryGateRelease, undefined);
+          const exits = yield* Effect.forEach(retryConsumers, Fiber.join);
+          assert.isTrue(Exit.isSuccess(exits[0]!));
+          assert.isTrue(Exit.isFailure(exits[1]!));
+          assert.isTrue(Exit.isSuccess(exits[2]!));
+          assert.isTrue(writerBatches.every((entry) => entry.atomic));
+          assert.strictEqual(writerBatches.length, 4);
+          assert.lengthOf(
+            (yield* projections.getThreadRecords(retryThreads[0]!, ["messages"])).messages,
+            1,
+          );
+          assert.lengthOf(
+            (yield* projections.getThreadRecords(retryThreads[1]!, ["messages"])).messages,
+            0,
+          );
+          assert.lengthOf(
+            (yield* projections.getThreadRecords(retryThreads[2]!, ["messages"])).messages,
+            1,
+          );
+          assert.strictEqual(
+            DateTime.toEpochMillis((yield* projections.getThread(retryThreads[1]!)).updatedAt),
+            DateTime.toEpochMillis(now),
+          );
+        }).pipe(
+          Effect.provide(EventSink.layer.pipe(Layer.provideMerge(stores))),
+          Effect.provideService(
+            ConfigProvider.ConfigProvider,
+            ConfigProvider.fromUnknown({ T3CODE_PROVIDER_COMMIT_BATCHING: true }),
+          ),
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "materializes deferred provider batches safely across fallbacks, failures, plans, and position reservations",
+    () =>
+      Effect.gen(function* () {
+        const writerBatches: Array<{ readonly atomic: boolean; readonly size: number }> = [];
+        const originalPostMessage = NodeWorkerThreads.Worker.prototype.postMessage;
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            vi
+              .spyOn(NodeWorkerThreads.Worker.prototype, "postMessage")
+              .mockImplementation(function (this: NodeWorkerThreads.Worker, ...args) {
+                const [message] = args as [
+                  {
+                    readonly atomic?: boolean;
+                    readonly stmtId?: number;
+                    readonly sql?: string;
+                    readonly batch?: ReadonlyArray<unknown>;
+                  },
+                ];
+                if (message && ("stmtId" in message || "sql" in message || "batch" in message)) {
+                  writerBatches.push({
+                    atomic: message.atomic === true,
+                    size: message.batch ? message.batch.length : 1,
+                  });
+                }
+                return originalPostMessage.apply(this, args);
+              }),
+          ),
+          (spy) => Effect.sync(() => spy.mockRestore()),
+        );
+
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "provider-batch-materialize-" });
+        const database = SqlitePersistence.layerFromPath(path.join(dir, "statev2.sqlite"));
+        const stores = Layer.mergeAll(
+          EventStore.layer,
+          ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+          TurnItemPositionStore.layer,
+        ).pipe(Layer.provideMerge(database));
+
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const sink = yield* EventSink.EventSinkV2;
+          const projections = yield* ProjectionStore.ProjectionStoreV2;
+          const positions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+          const now = yield* DateTime.now;
+          const tOrder = ThreadId.make("mat:order");
+          const tPlan = ThreadId.make("mat:plan");
+          const tDeadPriorOk = ThreadId.make("mat:dead-prior-ok");
+          const tDeadStream = ThreadId.make("mat:dead-stream");
+          const tDeadAfter = ThreadId.make("mat:dead-after");
+          const tTouchPriorDup = ThreadId.make("mat:touch-prior-dup");
+          const tTouchCur = ThreadId.make("mat:touch-cur");
+          const tRebasePrior = ThreadId.make("mat:rebase-prior");
+          const tRebaseFail = ThreadId.make("mat:rebase-fail");
+          const tRebaseAfter = ThreadId.make("mat:rebase-after");
+          const allThreads = [
+            tOrder,
+            tPlan,
+            tDeadPriorOk,
+            tDeadStream,
+            tDeadAfter,
+            tTouchPriorDup,
+            tTouchCur,
+            tRebasePrior,
+            tRebaseFail,
+            tRebaseAfter,
+          ];
+          yield* sink.write({
+            events: allThreads.map((threadId) =>
+              threadCreatedEvent(`created:${threadId}`, makeThread(threadId, now)),
+            ),
+          });
+          const orderRun = makeRun(tOrder, RunId.make("run:mat:order"), now, { status: "running" });
+          const planRun = makeRun(tPlan, RunId.make("run:mat:plan"), now, { status: "running" });
+          yield* sink.write({
+            events: [
+              runEvent("created:run:order", "run.created", orderRun, now),
+              runEvent("created:run:plan", "run.created", planRun, now),
+            ],
+          });
+
+          const msgEvent = (
+            threadId: ThreadId,
+            id: string,
+            at = now,
+            runId?: RunId,
+          ): ProviderAdapter.ProviderAdapterEvent => ({
+            type: "message.updated",
+            driver: TEST_PROVIDER_DRIVER,
+            message: makeMessage(threadId, MessageId.make(id), at, runId ? { runId } : undefined),
+          });
+          const toolItemEvent = (
+            itemId: TurnItemId,
+            runId: RunId,
+          ): ProviderAdapter.ProviderAdapterEvent => ({
+            type: "turn_item.updated",
+            driver: TEST_PROVIDER_DRIVER,
+            turnItem: makeDynamicToolItem(tOrder, itemId, now, { runId, status: "running" }),
+          });
+          const writeMsg = (
+            raw: ProviderAdapter.ProviderAdapterEvent,
+            eventId: string,
+            at = now,
+            onlyIf?: Effect.Effect<boolean>,
+          ) =>
+            raw.type === "message.updated"
+              ? sink
+                  .write({
+                    ...(onlyIf ? { onlyIf } : {}),
+                    events: [messageUpdatedEvent(eventId, raw.message, at)],
+                  })
+                  .pipe(Effect.asVoid)
+              : Effect.void;
+
+          let gateCounter = 0;
+          const runProviderBatch = <E>(
+            streams: ReadonlyArray<{
+              readonly events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
+              readonly handle: (
+                raw: ProviderAdapter.ProviderAdapterEvent,
+                index: number,
+              ) => Effect.Effect<void, E>;
+            }>,
+          ) =>
+            Effect.gen(function* () {
+              const gateStarted = yield* Deferred.make<void>();
+              const gateRelease = yield* Deferred.make<void>();
+              const allPulled = yield* Deferred.make<void>();
+              const totalEvents = streams.reduce((sum, entry) => sum + entry.events.length, 0);
+              let pulls = 0;
+              const gateQueue = yield* Queue.unbounded<
+                ProviderAdapter.ProviderAdapterEvent,
+                Cause.Done
+              >();
+              const gateConsumer = yield* sink
+                .consumeProviderEvents(
+                  Stream.fromQueue(gateQueue),
+                  () =>
+                    Deferred.succeed(gateStarted, undefined).pipe(
+                      Effect.andThen(Deferred.await(gateRelease)),
+                    ),
+                  Effect.succeed(false),
+                  Effect.succeed(true),
+                )
+                .pipe(Effect.forkScoped({ startImmediately: true }));
+              const queues = yield* Effect.forEach(streams, () =>
+                Queue.unbounded<ProviderAdapter.ProviderAdapterEvent, Cause.Done>(),
+              );
+              const consumers = yield* Effect.forEach(queues, (queue, streamIndex) => {
+                let eventIndex = 0;
+                return sink
+                  .consumeProviderEvents(
+                    Stream.fromQueue(queue).pipe(
+                      Stream.tap(() =>
+                        ++pulls === totalEvents
+                          ? Deferred.succeed(allPulled, undefined)
+                          : Effect.void,
+                      ),
+                    ),
+                    (raw) => streams[streamIndex]!.handle(raw, eventIndex++),
+                    Effect.succeed(false),
+                    Effect.succeed(true),
+                  )
+                  .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
+              });
+              yield* Queue.offer(gateQueue, {
+                type: "node.updated",
+                driver: TEST_PROVIDER_DRIVER,
+                node: makeNode(tOrder, NodeId.make(`node:gate:${++gateCounter}`), now),
+              });
+              yield* Queue.end(gateQueue);
+              yield* Deferred.await(gateStarted);
+              for (const [index, entry] of streams.entries()) {
+                yield* Queue.offerAll(queues[index]!, entry.events);
+              }
+              yield* Deferred.await(allPulled);
+              yield* Effect.forEach(queues, Queue.end, { discard: true });
+              yield* TestClock.adjust(0);
+              writerBatches.length = 0;
+              yield* Deferred.succeed(gateRelease, undefined);
+              yield* Fiber.join(gateConsumer);
+              return yield* Effect.forEach(consumers, Fiber.join);
+            });
+
+          // 1. Staged turn-item.updated + TurnItemPositionStore.reserve stay 1 atomic IPC and preserve
+          // ordinal order; direct TurnItemPositionStore.allocate materializes staged items first.
+          const itemA = TurnItemId.make("item:order:a");
+          const itemB = TurnItemId.make("item:order:b");
+          const [reserveExit] = yield* runProviderBatch([
+            {
+              events: [
+                toolItemEvent(itemA, orderRun.id),
+                toolItemEvent(itemB, orderRun.id),
+                msgEvent(tOrder, "msg:order:b-flush", now, orderRun.id),
+              ],
+              handle: (raw) =>
+                Effect.gen(function* () {
+                  if (raw.type === "turn_item.updated" && raw.turnItem.id === itemA) {
+                    yield* sink.write({
+                      events: [turnItemUpdatedEvent("order:a", raw.turnItem, now)],
+                    });
+                  } else if (raw.type === "turn_item.updated" && raw.turnItem.id === itemB) {
+                    yield* positions.reserve({
+                      threadId: tOrder,
+                      turnItemId: itemB,
+                      runId: orderRun.id,
+                    });
+                  } else {
+                    yield* sink.write({
+                      events: [
+                        turnItemUpdatedEvent(
+                          "order:b",
+                          makeDynamicToolItem(tOrder, itemB, now, {
+                            runId: orderRun.id,
+                            status: "completed",
+                          }),
+                          now,
+                        ),
+                      ],
+                    });
+                  }
+                }),
+            },
+          ]);
+          assert.isTrue(Exit.isSuccess(reserveExit!));
+          assert.strictEqual(writerBatches.length, 1);
+          assert.isTrue(writerBatches[0]!.atomic);
+
+          const itemC = TurnItemId.make("item:order:c");
+          const itemD = TurnItemId.make("item:order:d");
+          let allocatedD = -1;
+          const [allocateExit] = yield* runProviderBatch([
+            {
+              events: [toolItemEvent(itemC, orderRun.id), toolItemEvent(itemD, orderRun.id)],
+              handle: (raw) =>
+                raw.type === "turn_item.updated" && raw.turnItem.id === itemC
+                  ? sink
+                      .write({ events: [turnItemUpdatedEvent("order:c", raw.turnItem, now)] })
+                      .pipe(Effect.asVoid)
+                  : Effect.gen(function* () {
+                      allocatedD = yield* positions.allocate({
+                        threadId: tOrder,
+                        turnItemId: itemD,
+                        runId: orderRun.id,
+                      });
+                      yield* sink.write({
+                        events: [
+                          turnItemUpdatedEvent(
+                            "order:d",
+                            makeDynamicToolItem(tOrder, itemD, now, {
+                              runId: orderRun.id,
+                              status: "completed",
+                            }),
+                            now,
+                          ),
+                        ],
+                      });
+                    }),
+            },
+          ]);
+          assert.isTrue(Exit.isSuccess(allocateExit!));
+          const orderedItems = (yield* projections.getThreadRecords(tOrder, ["turnItems"]))
+            .turnItems;
+          const ordinalOf = (id: TurnItemId) =>
+            orderedItems.find((item) => item.id === id)?.ordinal ?? -1;
+          assert.isBelow(ordinalOf(itemA), ordinalOf(itemB));
+          assert.isBelow(ordinalOf(itemC), ordinalOf(itemD));
+          assert.strictEqual(allocatedD, ordinalOf(itemD));
+
+          // 2. plan.updated is not deferred, so a subsequent plan.updated reads the earlier plan.
+          const planId = PlanId.make("plan:mat:1");
+          const planNodeId = NodeId.make("node:mat:plan");
+          let seenPreviousStatus: string | undefined;
+          const makePlanEvent = (
+            status: "active" | "completed",
+          ): ProviderAdapter.ProviderAdapterEvent => ({
+            type: "plan.updated",
+            driver: TEST_PROVIDER_DRIVER,
+            plan: {
+              id: planId,
+              threadId: tPlan,
+              runId: planRun.id,
+              nodeId: planNodeId,
+              status,
+              kind: "todo_list",
+              steps: [],
+            },
+          });
+          const [planExit] = yield* runProviderBatch([
+            {
+              events: [
+                makePlanEvent("active"),
+                msgEvent(tPlan, "msg:plan-between", now, planRun.id),
+                makePlanEvent("completed"),
+              ],
+              handle: (raw, index) =>
+                raw.type === "plan.updated"
+                  ? Effect.gen(function* () {
+                      if (index === 2) {
+                        seenPreviousStatus = (yield* projections.getPlan(tPlan, planId))?.status;
+                      }
+                      yield* sink.write({
+                        events: [
+                          {
+                            id: EventId.make(`plan:mat:${index + 1}`),
+                            type: "plan.updated",
+                            threadId: tPlan,
+                            runId: planRun.id,
+                            nodeId: planNodeId,
+                            driver: TEST_PROVIDER_DRIVER,
+                            occurredAt: now,
+                            payload: raw.plan,
+                          },
+                        ],
+                      });
+                    })
+                  : writeMsg(raw, "plan:between"),
+            },
+          ]);
+          assert.isTrue(Exit.isSuccess(planExit!));
+          assert.strictEqual(seenPreviousStatus, "active");
+
+          // 3. Prior constraint fallback rolls back earlier inserts, skips a current unit whose stream
+          // already failed, and lets subsequent units run nested sql.withTransaction cleanly.
+          const deadPriorAt = DateTime.add(now, { minutes: 3 });
+          const deadExits = yield* runProviderBatch([
+            {
+              events: [msgEvent(tDeadPriorOk, "msg:dead-prior-ok", deadPriorAt)],
+              handle: (raw) => writeMsg(raw, "dead:prior-ok", deadPriorAt),
+            },
+            {
+              events: [msgEvent(tDeadStream, "msg:dead-1"), msgEvent(tDeadStream, "msg:dead-2")],
+              handle: (raw, index) => {
+                if (raw.type !== "message.updated") return Effect.void;
+                if (index === 0) return writeMsg(raw, `created:${tOrder}`);
+                return Effect.gen(function* () {
+                  yield* sink.write({
+                    events: [
+                      messageUpdatedEvent(
+                        "dead:cur-staged",
+                        makeMessage(tDeadStream, MessageId.make("msg:dead-staged"), now),
+                        DateTime.add(now, { minutes: 4 }),
+                      ),
+                    ],
+                  });
+                  yield* writeMsg(raw, "dead:cur-mat", now, Effect.succeed(true));
+                });
+              },
+            },
+            {
+              events: [msgEvent(tDeadAfter, "msg:dead-after")],
+              handle: (raw) => writeMsg(raw, "dead:after", now, Effect.succeed(true)),
+            },
+          ]);
+          assert.isTrue(Exit.isSuccess(deadExits[0]!));
+          assert.isTrue(Exit.isFailure(deadExits[1]!));
+          assert.isTrue(Exit.isSuccess(deadExits[2]!));
+          assert.lengthOf(
+            (yield* projections.getThreadRecords(tDeadPriorOk, ["messages"])).messages,
+            1,
+          );
+          assert.strictEqual(
+            DateTime.toEpochMillis((yield* projections.getThread(tDeadPriorOk)).updatedAt),
+            DateTime.toEpochMillis(deadPriorAt),
+          );
+          assert.lengthOf(
+            (yield* projections.getThreadRecords(tDeadStream, ["messages"])).messages,
+            0,
+          );
+          assert.lengthOf(
+            (yield* projections.getThreadRecords(tDeadAfter, ["messages"])).messages,
+            1,
+          );
+
+          // 4. Single-group prior fallback isolates the failed prior unit and restores active current
+          // unit threadTouches cleared during fallback.
+          const curTouchAt = DateTime.add(now, { minutes: 6 });
+          const touchExits = yield* runProviderBatch([
+            {
+              events: [msgEvent(tTouchPriorDup, "msg:touch-dup")],
+              handle: (raw) => writeMsg(raw, `created:${tOrder}`),
+            },
+            {
+              events: [msgEvent(tTouchCur, "msg:touch-cur", curTouchAt)],
+              handle: (raw) =>
+                raw.type === "message.updated"
+                  ? Effect.gen(function* () {
+                      yield* writeMsg(raw, "touch:cur-staged", curTouchAt);
+                      yield* sink.write({
+                        onlyIf: Effect.succeed(true),
+                        events: [
+                          {
+                            ...nodeUpdatedEvent(
+                              "touch:cur-mat",
+                              makeNode(tTouchCur, NodeId.make("node:touch-cur"), now),
+                              now,
+                            ),
+                            cleanup: true,
+                          },
+                        ],
+                      });
+                    })
+                  : Effect.void,
+            },
+          ]);
+          assert.isTrue(Exit.isFailure(touchExits[0]!));
+          assert.isTrue(Exit.isSuccess(touchExits[1]!));
+          assert.strictEqual(
+            DateTime.toEpochMillis((yield* projections.getThread(tTouchCur)).updatedAt),
+            DateTime.toEpochMillis(curTouchAt),
+          );
+
+          // 5. When the first unit to materialize later fails, prior committed writes, published events,
+          // and thread timestamps are preserved while the failed unit rolls back cleanly.
+          const rebasePriorAt = DateTime.add(now, { minutes: 9 });
+          const rebaseAfterAt = DateTime.add(now, { minutes: 10 });
+          const highWater = yield* sink.latestSequence();
+          const liveStream = yield* sink.stream({ afterSequence: highWater }).pipe(
+            Stream.takeUntil((stored) => stored.event.id === EventId.make("rebase:after")),
+            Stream.runCollect,
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          const rebaseExits = yield* runProviderBatch([
+            {
+              events: [msgEvent(tRebasePrior, "msg:rebase-prior", rebasePriorAt)],
+              handle: (raw) => writeMsg(raw, "rebase:prior", rebasePriorAt),
+            },
+            {
+              events: [msgEvent(tRebaseFail, "msg:rebase-fail")],
+              handle: (raw) =>
+                raw.type === "message.updated"
+                  ? Effect.gen(function* () {
+                      yield* writeMsg(
+                        raw,
+                        "rebase:fail-staged",
+                        DateTime.add(now, { minutes: 11 }),
+                      );
+                      yield* sink.write({
+                        onlyIf: Effect.succeed(true),
+                        events: [
+                          nodeUpdatedEvent(
+                            "rebase:fail-mat",
+                            makeNode(tRebaseFail, NodeId.make("node:rebase-fail"), now),
+                            now,
+                          ),
+                        ],
+                      });
+                      return yield* Effect.fail("injected-unit-failure");
+                    })
+                  : Effect.void,
+            },
+            {
+              events: [msgEvent(tRebaseAfter, "msg:rebase-after", rebaseAfterAt)],
+              handle: (raw) => writeMsg(raw, "rebase:after", rebaseAfterAt),
+            },
+          ]);
+          assert.isTrue(Exit.isSuccess(rebaseExits[0]!));
+          assert.isTrue(Exit.isFailure(rebaseExits[1]!));
+          assert.isTrue(Exit.isSuccess(rebaseExits[2]!));
+          assert.deepEqual(
+            Array.from(yield* Fiber.join(liveStream), (stored) => stored.event.id),
+            [EventId.make("rebase:prior"), EventId.make("rebase:after")],
+          );
+          assert.lengthOf(
+            (yield* projections.getThreadRecords(tRebasePrior, ["messages"])).messages,
+            1,
+          );
+          assert.strictEqual(
+            DateTime.toEpochMillis((yield* projections.getThread(tRebasePrior)).updatedAt),
+            DateTime.toEpochMillis(rebasePriorAt),
+          );
+          assert.lengthOf(
+            (yield* projections.getThreadRecords(tRebaseFail, ["messages"])).messages,
+            0,
+          );
+          assert.strictEqual(
+            DateTime.toEpochMillis((yield* projections.getThread(tRebaseFail)).updatedAt),
+            DateTime.toEpochMillis(now),
+          );
+          assert.lengthOf(
+            (yield* projections.getThreadRecords(tRebaseAfter, ["messages"])).messages,
+            1,
+          );
+
+          // 6. When the final unit in a mixed batch materializes and fails (with no trailing unit),
+          // prior committed events still publish, advance projection metadata, and keep timestamps.
+          const rebaseTailPriorAt = DateTime.add(now, { minutes: 12 });
+          const tailHighWater = yield* sink.latestSequence();
+          const tailLiveStream = yield* sink
+            .stream({ afterSequence: tailHighWater })
+            .pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped({ startImmediately: true }));
+          const tailExits = yield* runProviderBatch([
+            {
+              events: [msgEvent(tRebasePrior, "msg:rebase-tail-prior", rebaseTailPriorAt)],
+              handle: (raw) => writeMsg(raw, "rebase:tail-prior", rebaseTailPriorAt),
+            },
+            {
+              events: [msgEvent(tRebaseFail, "msg:rebase-tail-fail")],
+              handle: (raw) =>
+                raw.type === "message.updated"
+                  ? Effect.gen(function* () {
+                      yield* writeMsg(
+                        raw,
+                        "rebase:tail-fail-staged",
+                        DateTime.add(now, { minutes: 13 }),
+                      );
+                      yield* sink.write({
+                        onlyIf: Effect.succeed(true),
+                        events: [
+                          nodeUpdatedEvent(
+                            "rebase:tail-fail-mat",
+                            makeNode(tRebaseFail, NodeId.make("node:rebase-tail-fail"), now),
+                            now,
+                          ),
+                        ],
+                      });
+                      return yield* Effect.fail("injected-final-unit-failure");
+                    })
+                  : Effect.void,
+            },
+          ]);
+          assert.isTrue(Exit.isSuccess(tailExits[0]!));
+          assert.isTrue(Exit.isFailure(tailExits[1]!));
+          const tailPublished = Array.from(yield* Fiber.join(tailLiveStream));
+          assert.deepEqual(
+            tailPublished.map((stored) => stored.event.id),
+            [EventId.make("rebase:tail-prior")],
+          );
+          const [metaRow] = yield* sql<{ readonly last_sequence: number }>`
+            SELECT last_sequence
+            FROM orchestration_v2_projection_metadata
+            WHERE projection_name = 'thread-projections'
+          `;
+          assert.strictEqual(metaRow?.last_sequence, tailPublished[0]!.sequence);
+          assert.strictEqual(
+            DateTime.toEpochMillis((yield* projections.getThread(tRebasePrior)).updatedAt),
+            DateTime.toEpochMillis(rebaseTailPriorAt),
+          );
+          assert.lengthOf(
+            (yield* projections.getThreadRecords(tRebasePrior, ["messages"])).messages,
+            2,
+          );
+          assert.lengthOf(
+            (yield* projections.getThreadRecords(tRebaseFail, ["messages"])).messages,
+            0,
+          );
+          assert.strictEqual(
+            DateTime.toEpochMillis((yield* projections.getThread(tRebaseFail)).updatedAt),
+            DateTime.toEpochMillis(now),
+          );
+        }).pipe(
+          Effect.provide(EventSink.layer.pipe(Layer.provideMerge(stores))),
+          Effect.provideService(
+            ConfigProvider.ConfigProvider,
+            ConfigProvider.fromUnknown({ T3CODE_PROVIDER_COMMIT_BATCHING: true }),
+          ),
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("groups shutdown commits across batches and stays idempotent", () => {

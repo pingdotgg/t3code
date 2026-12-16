@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as Statement from "effect/sql/Statement";
 
 export class TurnItemPositionStoreError extends Schema.TaggedError<TurnItemPositionStoreError>()(
   "TurnItemPositionStoreError",
@@ -15,6 +16,17 @@ export class TurnItemPositionStoreError extends Schema.TaggedError<TurnItemPosit
 ) {}
 
 const isTurnItemPositionStoreError = Schema.is(TurnItemPositionStoreError);
+
+export interface ProviderBatchPositionCoordinator {
+  readonly stageWrites: (writes: ReadonlyArray<Statement.Statement<unknown>>) => boolean;
+  readonly inTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, unknown, R>;
+}
+
+export class ProviderBatchPositionState extends Context.Reference<
+  ProviderBatchPositionCoordinator | undefined
+>("t3/orchestration-v2/TurnItemPositionStore/ProviderBatchPositionState", {
+  defaultValue: () => undefined,
+}) {}
 
 export interface TurnItemPositionStoreV2Shape {
   readonly allocate: (input: {
@@ -28,6 +40,9 @@ export interface TurnItemPositionStoreV2Shape {
     readonly keepExisting?: boolean;
     readonly moveToEnd?: boolean;
   }) => Effect.Effect<number, TurnItemPositionStoreError>;
+  readonly reserve: (
+    input: Parameters<TurnItemPositionStoreV2Shape["allocate"]>[0],
+  ) => Effect.Effect<void, TurnItemPositionStoreError>;
   readonly normalize: (
     item: OrchestrationV2TurnItem,
     runOrdinal?: number,
@@ -99,7 +114,9 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
         function* (input) {
           const { threadId, turnItemId } = input;
           const { writes, position } = preparePosition(sql, input);
-          const results = yield* sql.batch([...writes, position] as const);
+          const coordinator = yield* ProviderBatchPositionState;
+          const run = sql.batch([...writes, position] as const);
+          const results = yield* coordinator === undefined ? run : coordinator.inTransaction(run);
           const ordinal = (results.at(-1)?.[0] as { readonly ordinal: number } | undefined)
             ?.ordinal;
           if (ordinal === undefined) {
@@ -121,8 +138,31 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           ),
       );
 
+    const reserve: TurnItemPositionStoreV2Shape["reserve"] =
+      /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
+      Effect.fnUntraced(
+        function* (input) {
+          const { writes } = preparePosition(sql, input);
+          const coordinator = yield* ProviderBatchPositionState;
+          if (coordinator !== undefined && coordinator.stageWrites(writes)) {
+            return;
+          }
+          const run = sql.batch(writes);
+          yield* coordinator === undefined ? run : coordinator.inTransaction(run);
+        },
+        (effect, { threadId, turnItemId }) =>
+          effect.pipe(
+            Effect.mapError((cause) =>
+              isTurnItemPositionStoreError(cause)
+                ? cause
+                : new TurnItemPositionStoreError({ threadId, turnItemId, cause }),
+            ),
+          ),
+      );
+
     return TurnItemPositionStoreV2.of({
       allocate,
+      reserve,
       // Per-event normalization shares the enclosing orchestration span.
       normalize: Effect.fnUntraced(function* (item, runOrdinal, moveToEnd = false) {
         return yield* allocate({
