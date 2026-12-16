@@ -784,6 +784,9 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.tool-overrides.set":
     case "thread.visit":
     case "thread.mark-unread":
+    case "thread.event-wait.register":
+    case "thread.event-wait.signal":
+    case "thread.event-wait.cancel":
     case "thread.metadata.update":
     case "thread.pull-request.link":
     case "thread.pull-request.unlink":
@@ -4809,6 +4812,111 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   // Recheck under the lock after reading the host. Record the watch first so wake events carry it.
+  const dispatchEventWait = Effect.fn("Orchestrator.dispatchEventWait")(function* (
+    command: Extract<
+      OrchestrationV2Command,
+      {
+        readonly type:
+          | "thread.event-wait.register"
+          | "thread.event-wait.signal"
+          | "thread.event-wait.cancel";
+      }
+    >,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    const thread = yield* projectionStore
+      .getThread(command.threadId)
+      .pipe(mapDispatchError(command));
+    const waits = thread.eventWaits ?? [];
+    const wait =
+      command.type === "thread.event-wait.register"
+        ? command.wait
+        : waits.find((w) => w.id === command.waitId);
+    if (command.type !== "thread.event-wait.register" && wait === undefined) return;
+    if (
+      thread.deletedAt !== null ||
+      thread.archivedAt !== null ||
+      thread.settledOverride === "settled" ||
+      isProviderNativeSubagentThread(thread)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Event waits require an active, writable thread.",
+      });
+    }
+    if (command.type === "thread.event-wait.register") {
+      const existing = waits.find((w) => w.id === command.wait.id);
+      if (existing !== undefined) {
+        if (
+          existing.event === command.wait.event &&
+          existing.key === command.wait.key &&
+          existing.reason === command.wait.reason &&
+          existing.continuation === command.wait.continuation
+        )
+          return;
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "This event wait ID is already registered with different instructions.",
+        });
+      }
+    }
+    if (command.type === "thread.event-wait.register" && waits.length >= 32) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "A thread can have at most 32 pending event waits.",
+      });
+    }
+    const now = yield* DateTime.now;
+    yield* emit(
+      events,
+      command,
+    )({
+      type:
+        command.type === "thread.event-wait.register"
+          ? "thread.event-wait.registered"
+          : command.type === "thread.event-wait.signal"
+            ? "thread.event-wait.signalled"
+            : "thread.event-wait.cancelled",
+      threadId: thread.id,
+      providerInstanceId: thread.providerInstanceId,
+      occurredAt: now,
+      payload: {
+        ...thread,
+        eventWaits:
+          command.type === "thread.event-wait.register"
+            ? [...waits, command.wait]
+            : waits.filter((w) => w.id !== command.waitId),
+        updatedAt: now,
+      },
+    });
+    if (command.type !== "thread.event-wait.signal" || wait === undefined) return;
+    yield* dispatchMessage(
+      {
+        type: "message.dispatch",
+        commandId: command.commandId,
+        threadId: thread.id,
+        messageId: MessageId.make(`message:event-wait:${wait.id}`),
+        text: `Event ${wait.event} (${wait.key}) signalled.\n\n${wait.continuation}${command.detail === undefined ? "" : `\n\nEvent detail:\n${command.detail}`}`,
+        notification: {
+          source: { kind: "event", waitId: wait.id, event: wait.event, key: wait.key },
+          outcome: "completed",
+          summary: `${wait.event}: ${wait.reason}`,
+          ...(command.detail === undefined ? {} : { detail: command.detail }),
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      },
+      events,
+      effects,
+    );
+  });
+
   const dispatchPullRequestWatchSync = Effect.fn("orchestrationV2.dispatch.pullRequestWatchSync")(
     function* (
       command: Extract<
@@ -5828,6 +5936,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             archivedAt: now,
+            eventWaits: [],
             titleRegeneration: null,
             titleRefreshMessageId: null,
             guestShare: null,
@@ -5843,6 +5952,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             settledOverride: "settled",
+            eventWaits: [],
             settledAt: alreadySettled ? thread.settledAt : (command.settledAt ?? now),
             // Settled threads refuse recovery, so an armed resume would stay hidden until un-settled.
             limitRecovery: thread.limitRecovery
@@ -18315,6 +18425,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
         if (
           thread.settledOverride !== null ||
+          (thread.eventWaits?.length ?? 0) > 0 ||
           DateTime.toEpochMillis(thread.updatedAt) > DateTime.toEpochMillis(command.snapshotAt)
         ) {
           return yield* new OrchestratorDispatchError({
@@ -18578,6 +18689,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       case "thread.pull-request-watch.checks-reopen":
         yield* dispatchThreadMutation(command, events, effects);
+        break;
+      case "thread.event-wait.register":
+      case "thread.event-wait.signal":
+      case "thread.event-wait.cancel":
+        yield* dispatchEventWait(command, events, effects);
         break;
       case "thread.pull-request-watch.sync":
         yield* dispatchPullRequestWatchSync(command, events, effects);
@@ -19133,6 +19249,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.background-work.settle" ||
           // A stale visit changes no read state.
           command.type === "thread.visit" ||
+          command.type === "thread.event-wait.register" ||
+          command.type === "thread.event-wait.signal" ||
+          command.type === "thread.event-wait.cancel" ||
           // A read can answer a watch again before a push's reopen lands; nothing is left to clear.
           command.type === "thread.pull-request-watch.checks-reopen" ||
           // Automatic discovery skips pull requests explicitly owned by another thread.

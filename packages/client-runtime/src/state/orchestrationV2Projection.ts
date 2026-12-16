@@ -365,6 +365,9 @@ export function applyOrchestrationV2ProjectionEvent(
     case "thread.pinned":
     case "thread.unpinned":
     case "thread.pin-reordered":
+    case "thread.event-wait.registered":
+    case "thread.event-wait.signalled":
+    case "thread.event-wait.cancelled":
     case "thread.metadata-updated":
     case "thread.runtime-mode-updated":
     case "thread.interaction-mode-updated":

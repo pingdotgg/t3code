@@ -3440,3 +3440,155 @@ it.effect(
     }).pipe(Effect.provide(layer));
   },
 );
+
+it.effect.each([false, true])("consumes event waits and resumes once (busy: %s)", (busy) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:event-wait");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create:event-wait"),
+      threadId,
+      projectId: ProjectId.make("project:event-wait"),
+      title: "Event waiter",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const wait = {
+      id: "wait:checkout",
+      event: "checkout.ready",
+      key: "request-1",
+      reason: "Checkout occupied",
+      continuation: "Verify the lease and continue the cleanup.",
+    };
+    const register = {
+      type: "thread.event-wait.register",
+      commandId: CommandId.make("register:event-wait"),
+      threadId,
+      wait,
+    } as const;
+    yield* orchestrator.dispatch(register);
+    yield* orchestrator.dispatch(register);
+    yield* orchestrator.dispatch({
+      ...register,
+      commandId: CommandId.make("register:other-wait"),
+      wait: { ...wait, id: "wait:other", key: "request-2" },
+    });
+    assert.equal((yield* projections.getThread(threadId)).eventWaits?.length, 2);
+    const summary = (yield* projections.getThreadShell(threadId))?.pendingEventWaits?.[0];
+    assert.deepEqual(summary, {
+      id: wait.id,
+      event: wait.event,
+      key: wait.key,
+      reason: wait.reason,
+    });
+    if (busy) {
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("user:event-wait"),
+        threadId,
+        messageId: MessageId.make("message:user:event-wait"),
+        text: "Check another detail.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      assert.equal((yield* projections.getThread(threadId)).eventWaits?.length, 2);
+    }
+    const signal = {
+      type: "thread.event-wait.signal",
+      commandId: CommandId.make("signal:event-wait"),
+      threadId,
+      waitId: wait.id,
+      detail: "The checkout is eligible for a claim.",
+    } as const;
+    const result = yield* orchestrator.dispatch(signal);
+    assert.ok(
+      result.storedEvents.some(({ event }) => event.type === "thread.event-wait.signalled"),
+    );
+    const projection = yield* projections.getThreadProjection(threadId);
+    assert.deepEqual(
+      projection.thread.eventWaits?.map((w) => w.id),
+      ["wait:other"],
+    );
+    const message = projection.messages.find((m) => m.notification?.source.kind === "event")!;
+    assert.equal(message.creationSource, "server");
+    assert.include(message.text, wait.continuation);
+    assert.include(message.text, signal.detail);
+    assert.deepEqual(message.notification?.source, {
+      kind: "event",
+      waitId: wait.id,
+      event: wait.event,
+      key: wait.key,
+    });
+    assert.equal(
+      projection.runs.find((run) => run.userMessageId === message.id)?.status,
+      busy ? "queued" : "starting",
+    );
+    assert.ok(
+      result.storedEvents.some(
+        ({ event }) => event.type === "message.updated" && event.payload.id === message.id,
+      ),
+    );
+    assert.ok(
+      result.storedEvents.some(
+        ({ event }) => event.type === "run.created" && event.payload.userMessageId === message.id,
+      ),
+    );
+    yield* orchestrator.dispatch({
+      ...register,
+      commandId: CommandId.make("register:next-generation"),
+      wait: { ...wait, id: "wait:next-generation" },
+    });
+    yield* orchestrator.dispatch(signal);
+    yield* orchestrator.dispatch({
+      ...signal,
+      commandId: CommandId.make("signal:duplicate:event-wait"),
+    });
+    assert.equal(
+      (yield* projections.getThreadProjection(threadId)).runs.length,
+      projection.runs.length,
+    );
+    yield* orchestrator.dispatch({
+      type: "thread.event-wait.cancel",
+      commandId: CommandId.make("cancel:other-wait"),
+      threadId,
+      waitId: "wait:other",
+    });
+    yield* orchestrator.dispatch({
+      ...signal,
+      commandId: CommandId.make("signal:cancelled:event-wait"),
+      waitId: "wait:other",
+    });
+    assert.deepEqual(
+      (yield* projections.getThread(threadId)).eventWaits?.map((w) => w.id),
+      ["wait:next-generation"],
+    );
+    assert.equal(
+      (yield* projections.getThreadProjection(threadId)).runs.length,
+      projection.runs.length,
+    );
+    yield* orchestrator.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make("archive:event-wait"),
+      threadId,
+    });
+    assert.deepEqual((yield* projections.getThread(threadId)).eventWaits, []);
+    yield* orchestrator.dispatch({
+      ...signal,
+      commandId: CommandId.make("signal:archived:event-wait"),
+      waitId: "wait:next-generation",
+    });
+    assert.equal(
+      (yield* projections.getThreadProjection(threadId)).runs.length,
+      projection.runs.length,
+    );
+  }).pipe(Effect.provide(layerTest)),
+);

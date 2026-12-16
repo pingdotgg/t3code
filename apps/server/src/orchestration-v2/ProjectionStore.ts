@@ -1402,6 +1402,9 @@ export function applyToProjection(
     case "thread.pinned":
     case "thread.unpinned":
     case "thread.pin-reordered":
+    case "thread.event-wait.registered":
+    case "thread.event-wait.signalled":
+    case "thread.event-wait.cancelled":
     case "thread.metadata-updated":
     case "thread.runtime-mode-updated":
     case "thread.interaction-mode-updated":
@@ -3053,6 +3056,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.tool-overrides-updated":
             case "thread.visited":
             case "thread.marked-unread":
+            case "thread.event-wait.registered":
+            case "thread.event-wait.signalled":
+            case "thread.event-wait.cancelled":
             case "thread.metadata-updated":
             case "thread.pull-request-synced":
             case "thread.issue-synced":

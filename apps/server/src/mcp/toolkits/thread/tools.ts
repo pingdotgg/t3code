@@ -1,5 +1,8 @@
 import {
   OrchestratorMcpEnvironmentTarget,
+  ThreadEventWait,
+  ThreadEventCallback,
+  ThreadEventWaitRegistration,
   ScheduledTaskId,
   ScheduledTask,
   OrchestrationSearchThreadsInput,
@@ -33,6 +36,66 @@ import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+
+const EventWaitTool = Tool.make("t3_event_wait", {
+  description:
+    "Register a durable one-shot event wait and a continuation for this thread. Call before registering the external work, then give its emitter the returned callback. End your turn while waiting; T3 resumes it when the callback is signalled. No polling or running provider process is needed. A new turn does not cancel the wait. Reuse clientRequestId on retries; cancel an unneeded callback with t3_event_cancel.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: Schema.optional(ThreadId),
+    event: ThreadEventWait.fields.event,
+    key: ThreadEventWait.fields.key,
+    reason: ThreadEventWait.fields.reason,
+    continuation: ThreadEventWait.fields.continuation,
+    clientRequestId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+  }),
+  success: ThreadEventWaitRegistration,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+  ],
+})
+  .annotate(Tool.Title, "Wait for an event")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Idempotent, true);
+
+const EventSignalTool = Tool.make("t3_event_signal", {
+  description:
+    "Signal a registered event callback. T3 consumes its wait and queues its continuation atomically as a native notification. Repeated, cancelled or completed callbacks do not wake it again. The event means the owner can recheck its prerequisite; it does not grant a lease or permission.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    callback: ThreadEventCallback,
+    detail: Schema.optional(Schema.String.check(Schema.isMaxLength(2000))),
+  }),
+  success: OrchestrationV2DispatchCommandResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+  ],
+})
+  .annotate(Tool.Title, "Signal an event")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Idempotent, true);
+
+const EventCancelTool = Tool.make("t3_event_cancel", {
+  description:
+    "Cancel an event callback without starting its continuation. Other event waits remain registered. Settling, archiving or deleting the thread also ends its event waits.",
+  parameters: Schema.Struct({ callback: ThreadEventCallback }),
+  success: OrchestrationV2DispatchCommandResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+  ],
+})
+  .annotate(Tool.Title, "Cancel an event wait")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Idempotent, true);
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
@@ -285,6 +348,9 @@ export const ThreadToolkit = Toolkit.make(
   ThreadTransferTool,
   ThreadOrganizeTool,
   ThreadGroupTool,
+  EventWaitTool,
+  EventSignalTool,
+  EventCancelTool,
   PendingRequestTool,
   QueueTool,
   SubmitOutputTool,
