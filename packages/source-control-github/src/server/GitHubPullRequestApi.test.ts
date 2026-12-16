@@ -21,6 +21,7 @@ import * as GitHubQuota from "./GitHubQuota.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
+import * as GitHubPullRequestProvider from "./GitHubPullRequestProvider.ts";
 import { KnownWorkflowRuns, makeChecksRevalidator } from "./gitHubConditionalChecks.ts";
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
@@ -1456,7 +1457,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         ],
       });
       const read = Effect.flatMap(GitHubPullRequestApi.GitHubPullRequestApi, (cli) =>
-        cli.listUnfinishedWorkflowRuns({
+        cli.listWorkflowRunChecks({
           cwd: "/w",
           repository: "acme/web",
           host: "github.com",
@@ -2743,6 +2744,64 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("keeps a manual workflow visible after it finishes outside the PR rollup", () =>
+    Effect.gen(function* () {
+      const provider = yield* GitHubPullRequestProvider.make;
+      const run = {
+        id: 202,
+        name: "Scripts Tests",
+        html_url: "https://github.com/acme/web/actions/runs/202",
+        head_branch: "feat/page",
+        event: "workflow_dispatch",
+      };
+      const other = {
+        ...run,
+        id: 203,
+        html_url: "https://github.com/acme/web/actions/runs/203",
+        head_branch: "elsewhere",
+        status: "completed",
+        conclusion: "failure",
+      };
+      for (const conclusion of [null, "failure", "cancelled", "success"]) {
+        const etag = `"${conclusion}"`;
+        const workflow_runs = [
+          { ...run, status: conclusion ? "completed" : "in_progress", conclusion },
+          other,
+          { ...run, id: 204, event: "push", status: "completed", conclusion: "success" },
+        ];
+        mockedExecute.mockImplementation((call) => {
+          if (call.kind === "graphql") {
+            const number = call.variables?.["number"];
+            const detail = coreResponse({
+              number,
+              headRefName: number === 8 ? other.head_branch : run.head_branch,
+              headRepositoryOwner: { __typename: "User", login: "acme" },
+            });
+            return Effect.succeed(output(encodeJson(detail)));
+          }
+          if (call.path.includes("event=pull_request")) {
+            return Effect.succeed(output(encodeJson(workflowRuns([]))));
+          }
+          return Effect.succeed(
+            call.ifNoneMatch === etag
+              ? output("", false, false, {}, 304)
+              : output(encodeJson({ workflow_runs }), false, false, { etag }),
+          );
+        });
+        const detail = yield* provider.getChangeRequest(pullRequestInput);
+        expect(detail.checks).toMatchObject([
+          { name: run.name, status: conclusion ?? "pending", url: run.html_url },
+        ]);
+      }
+      // A 304 reuses the same commit's runs for a different PR branch.
+      const second = yield* provider.getChangeRequest({ ...pullRequestInput, number: 8 });
+      expect(restCallsTo("actions/runs?")).toContainEqual(
+        expect.objectContaining({ ifNoneMatch: '"success"' }),
+      );
+      expect(second.checks).toMatchObject([{ status: "failure", url: other.html_url }]);
+    }),
+  );
+
   it.effect.each([true, false])(
     "finds and approves waiting workflows (fork: %s)",
     (isCrossRepository) =>
@@ -3036,7 +3095,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       );
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
 
-      const runs = yield* cli.listUnfinishedWorkflowRuns({
+      const runs = yield* cli.listWorkflowRunChecks({
         cwd: "/w",
         repository: "acme/web",
         host: "github.com",

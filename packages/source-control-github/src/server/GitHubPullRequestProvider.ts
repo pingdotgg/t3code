@@ -30,9 +30,9 @@ import * as Arr from "effect/Array";
 import type {
   GitHubPullRequestCore,
   GitHubPullRequestListItem,
-  GitHubUnfinishedWorkflowRun,
   GitHubViewerAccess,
   GitHubWorkflowRunApproval,
+  GitHubWorkflowRunCheck,
 } from "./gitHubPullRequestJson.ts";
 import { definition } from "../shared/definition.ts";
 
@@ -205,28 +205,38 @@ function withWorkflowApprovals(
   ];
 }
 
-// GitHub adds a run's check runs only as its jobs start, so a queued run can have none yet.
-function withUnfinishedWorkflowRuns(
+function withWorkflowRunChecks(
   checks: ReadonlyArray<PullRequestCheck>,
-  runs: ReadonlyArray<GitHubUnfinishedWorkflowRun>,
+  runs: ReadonlyArray<GitHubWorkflowRunCheck>,
+  localHeadBranch: string | null,
 ): ReadonlyArray<PullRequestCheck> {
-  const runningRunIds = new Set<number>();
+  // A finished job can precede the next job in a running workflow.
+  const represented = new Set<number>();
+  const running = new Set<number>();
   for (const check of checks) {
-    if (check.status !== "pending" && check.status !== "action-required") continue;
     const id = workflowRunIdOf(check.url);
-    if (id !== null) runningRunIds.add(Number(id));
+    if (id === null) continue;
+    represented.add(Number(id));
+    if (check.status === "pending" || check.status === "action-required") running.add(Number(id));
   }
   return [
     ...checks,
     ...runs
-      .filter((run) => !runningRunIds.has(run.id))
+      .filter((run) => {
+        // The cached Actions response is shared by every branch at this SHA.
+        if (run.manualBranch !== undefined && run.manualBranch !== localHeadBranch) return false;
+        const active = run.status === "pending" || run.status === "action-required";
+        return !(active ? running : represented).has(run.id);
+      })
       .map((run): PullRequestCheck => ({
         name: run.name,
         status: run.status,
         description:
           run.status === "action-required"
             ? "This job is waiting for its environment's reviewers."
-            : "This workflow run has not finished.",
+            : run.status === "pending"
+              ? "This workflow run has not finished."
+              : null,
         url: run.url,
       })),
   ];
@@ -408,14 +418,14 @@ export const make = Effect.gen(function* () {
       );
   };
 
-  const readUnfinishedRuns = (
+  const readWorkflowRuns = (
     input: NumberedRef,
     pullRequest: Pick<GitHubPullRequestCore, "state" | "headSha" | "workflowRuns">,
   ) =>
     pullRequest.state !== "open" || pullRequest.headSha == null
       ? Effect.succeed([])
       : cli
-          .listUnfinishedWorkflowRuns({
+          .listWorkflowRunChecks({
             ...input,
             headSha: pullRequest.headSha,
             runs: pullRequest.workflowRuns?.unfinished,
@@ -431,16 +441,20 @@ export const make = Effect.gen(function* () {
     input: NumberedRef,
   ) {
     const pullRequest = yield* cli.getPullRequestDetail(input);
-    const [approvals, unfinishedRuns] = yield* Effect.zip(
+    const [approvals, workflowRuns] = yield* Effect.zip(
       readApprovals(input, pullRequest),
-      readUnfinishedRuns(input, pullRequest),
+      readWorkflowRuns(input, pullRequest),
       { concurrent: true },
     );
     return {
       ...pullRequest,
       author: withAvatar(pullRequest.author, new Map(), input.host),
       checks: withWorkflowApprovals(
-        withUnfinishedWorkflowRuns(pullRequest.checks, unfinishedRuns),
+        withWorkflowRunChecks(
+          pullRequest.checks,
+          workflowRuns,
+          pullRequest.isCrossRepository === false ? pullRequest.headBranch : null,
+        ),
         approvals.runs,
         approvals.unavailable,
       ),
@@ -456,7 +470,7 @@ export const make = Effect.gen(function* () {
     return {
       state: read.state,
       headSha: read.headSha,
-      checks: withUnfinishedWorkflowRuns(read.checks, yield* readUnfinishedRuns(input, read)),
+      checks: withWorkflowRunChecks(read.checks, yield* readWorkflowRuns(input, read), null),
       workflowApprovalsRequired: 0,
     };
   });
