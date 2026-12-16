@@ -690,6 +690,16 @@ function resolveWordTarget(folder: string, target: string) {
   return segments.join("/");
 }
 
+function omitXmlRanges(xml: string, ranges: readonly { start: number; end: number }[]) {
+  let kept = "";
+  let offset = 0;
+  for (const { start, end } of ranges) {
+    kept += xml.slice(offset, start);
+    offset = end;
+  }
+  return kept + xml.slice(offset);
+}
+
 function wordPartTypes() {
   const defaults = new Map<string, string>();
   const overrides = new Map<string, string>();
@@ -792,8 +802,7 @@ function wordPartTypes() {
         }
       });
       parser.write(xml).close();
-      for (const range of removed.toReversed())
-        xml = xml.slice(0, range.start) + xml.slice(range.end);
+      xml = omitXmlRanges(xml, removed);
       return xml;
     },
   };
@@ -1128,8 +1137,7 @@ async function wordExpansion(
       }
     });
     parser.write(xml).close();
-    for (const range of removed.toReversed())
-      xml = xml.slice(0, range.start) + xml.slice(range.end);
+    xml = omitXmlRanges(xml, removed);
     archive.file(relPath, xml);
   }
   return { costs, truncated, omitted };
@@ -1266,8 +1274,7 @@ export async function boundedArchive(
       if (roles && [...roles].every((role) => WORD_DISABLED_PARTS.has(role))) continue;
       // Picture bullets come out, and their list levels keep the text bullets Word falls back to.
       if (roles?.has("numbering") && cost.pictures.length > 0) {
-        for (const range of cost.pictures.toReversed())
-          xml = xml.slice(0, range.start) + xml.slice(range.end);
+        xml = omitXmlRanges(xml, cost.pictures);
         cost = wordXmlCost(xml, roles);
         wordInputTruncated = true;
       }
@@ -1405,8 +1412,7 @@ export async function prepareOffice(
       }
     });
     parser.write(xml).close();
-    for (const range of removed.toReversed())
-      xml = xml.slice(0, range.start) + xml.slice(range.end);
+    xml = omitXmlRanges(xml, removed);
     result.archive.file(root, xml);
   }
   return {
