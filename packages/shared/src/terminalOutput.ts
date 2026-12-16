@@ -722,6 +722,16 @@ class Terminal {
         }
         return;
       }
+      case "L":
+        // Lines pushed past the live window fall off, as they do below a screen's bottom.
+        this.lines.splice(
+          this.row,
+          0,
+          ...Array.from({ length: Math.min(count, LIVE_LINES) }, () => []),
+        );
+        this.lines.length = Math.min(this.lines.length, LIVE_LINES);
+        this.col = 0;
+        return;
       case "s":
         this.saved = { row: this.row, col: this.col };
         return;
@@ -1292,9 +1302,18 @@ function lastFrame(line: string): string {
 }
 
 export function terminalOutputCollapseRedraws(text: string): string {
-  return /\r(?!\n)/.test(text)
-    ? text.replaceAll("\r\n", "\n").split("\n").map(lastFrame).join("\n")
-    : text;
+  if (!/\r(?!\n)/.test(text)) return text;
+  const normalized = text.replaceAll("\r\n", "\n");
+  let result = "";
+  let start = 0;
+  for (let at = normalized.indexOf("\r"); at !== -1; at = normalized.indexOf("\r", start)) {
+    const line = normalized.lastIndexOf("\n", at) + 1;
+    const newline = normalized.indexOf("\n", at);
+    const end = newline === -1 ? normalized.length : newline;
+    result += normalized.slice(start, line) + lastFrame(normalized.slice(line, end));
+    start = end;
+  }
+  return result + normalized.slice(start);
 }
 
 const SAVED_CSI = /(?:\u001b\0*\[|\u009b)([0-?\0]*)([ -/][ -/\0]*)?([@-~])/uy;
