@@ -67,7 +67,6 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { msg, T, useGT, useLocale, useMessages, Var, plural, part, type Msg } from "gt-react";
-import { m } from "../../i18n/messages";
 
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
@@ -83,12 +82,7 @@ import {
   useEnvironmentHttpBaseUrl,
   type EnvironmentPresentation,
 } from "../../state/environments";
-import {
-  useProjects,
-  useQuietThreadShell,
-  useThreadShell,
-  useVisibleThreadShells,
-} from "../../state/entities";
+import { useProjects, useQuietThreadShell, useDestinationThreadShells } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
@@ -945,6 +939,7 @@ function ScheduledTaskRow({
   const [busy, setBusy] = useState(false);
   const [deliveriesOpen, setDeliveriesOpen] = useState(false);
   const isWebhook = task.schedule.type === "webhook";
+  const runStatus = reportedScheduledRunStatus(task);
   const toggle = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
     label: "scheduled task enabled",
   });
@@ -1011,11 +1006,11 @@ function ScheduledTaskRow({
               gt`Not scheduled`
             )}
           </span>
-          {reportedScheduledRunStatus(task) === "queued" ? (
+          {runStatus === "queued" ? (
             <Badge variant="outline">{gt({ context: "scheduled task run status" })`Queued`}</Badge>
-          ) : task.lastRunStatus !== "never" ? (
-            <Badge variant={statusVariant(task.lastRunStatus)}>
-              {messages(RUN_STATUS_LABELS[task.lastRunStatus])}
+          ) : runStatus !== "never" ? (
+            <Badge variant={statusVariant(runStatus)}>
+              {messages(RUN_STATUS_LABELS[runStatus])}
             </Badge>
           ) : null}
           {task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread" ? (
@@ -1449,7 +1444,7 @@ const THREAD_MODE_LABELS: Record<ScheduledTaskThreadMode, string> = {
 
 function useScheduledTaskThread(environmentId: EnvironmentId, threadId: ThreadId | null) {
   const ref = threadId === null ? null : scopeThreadRef(environmentId, threadId);
-  const shell = useThreadShell(ref);
+  const shell = useQuietThreadShell(ref);
   // The shell can omit older settled threads; their family read still carries the row.
   const family = useEnvironmentQuery(
     ref !== null && shell === null ? threadFamilies.familyAtom(environmentId, ref.threadId) : null,
@@ -1487,7 +1482,7 @@ function ScheduledTaskDestination({
       : threadMode === "new_thread"
         ? gt`New thread each run`
         : gt`Started by the first run`;
-  const shells = useVisibleThreadShells(open);
+  const shells = useDestinationThreadShells(open);
   // Mounts older settled threads matching the query, which shells may leave out.
   useThreadSearch(open && projectId ? [environmentId] : [], query, {
     titlesOnly: true,
@@ -1739,7 +1734,9 @@ function ScheduledTaskEditorForm({
         type: "error",
         title,
         description:
-          error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : String(error),
+          error instanceof Error
+            ? (thrownErrorMessage(error, messages) ?? error.message)
+            : String(error),
       }),
     );
   };
@@ -1765,14 +1762,15 @@ function ScheduledTaskEditorForm({
       reportFailure(gt`Scheduled task is incomplete`, gt`Add a title, prompt, project, and model.`);
       return;
     }
-    const parsedFilters = parseWebhookFilterDrafts(draft.filters, m);
+    const parsedFilters = parseWebhookFilterDrafts(draft.filters, messages);
     if (draft.scheduleMode === "webhook" && "error" in parsedFilters) {
       reportFailure(gt`Invalid filter`, parsedFilters.error);
       return;
     }
-    const schedule = scheduleFromDraft(draft);
+    const schedule = scheduleFromDraft(draft, messages);
     if (schedule === null) {
-      for (const error of scheduleDraftErrors(draft)) reportFailure(error.title, error.description);
+      for (const error of scheduleDraftErrors(draft, messages))
+        reportFailure(error.title, error.description);
       return;
     }
     if (

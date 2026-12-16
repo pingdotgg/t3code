@@ -90,6 +90,13 @@ const readStats = (host: string, number?: number) =>
   Effect.flatMap(makeStatsLookup, (lookup) => lookup(host, number));
 
 const stats = { additions: 3, deletions: 1 };
+const resetAt = NOW + 600_000;
+const exhausted = (resource: string) => ({
+  "x-ratelimit-resource": resource,
+  "x-ratelimit-limit": "10000",
+  "x-ratelimit-remaining": "0",
+  "x-ratelimit-reset": String(resetAt / 1000),
+});
 
 describe("GitHubGraphQlAuth", () => {
   it.effect("asks again with the user's own credential when the app token gets NOT_FOUND", () => {
@@ -133,7 +140,7 @@ describe("GitHubGraphQlAuth", () => {
     },
   );
 
-  it.effect("pauses the host on a RATE_LIMITED answer sent with HTTP 200", () => {
+  it.effect("keeps a shared pause when a RATE_LIMITED answer omits the quota resource", () => {
     const reset = Math.floor(NOW / 1000) + 600;
     const { layer, requests } = harness(() =>
       json(
@@ -153,6 +160,58 @@ describe("GitHubGraphQlAuth", () => {
       expect(requests).toHaveLength(1);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect.each(["graphql", "core"] as const)(
+    "only pauses the exhausted %s quota for the credential that spent it",
+    (resource) => {
+      const headers = exhausted(resource);
+      const { layer, requests } = harness((request) => {
+        if (requests.length === 1) {
+          return resource === "graphql"
+            ? json(
+                {
+                  data: null,
+                  errors: [{ type: "RATE_LIMITED", message: "API rate limit exceeded" }],
+                },
+                { headers },
+              )
+            : json({ message: "API rate limit exceeded" }, { status: 403, headers });
+        }
+        return request.url.endsWith("/graphql")
+          ? json({ data: { _0_repository: { pullRequest: stats } } })
+          : json({ login: "octocat" });
+      });
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        const api = yield* GitHubRest.GitHubRest;
+        const graphql = Effect.asVoid(readStats("github.com"));
+        const rest = Effect.asVoid(
+          api.rest({ host: "github.com", operation: "user", path: "user" }),
+        );
+        const [blocked, available] =
+          resource === "graphql" ? ([graphql, rest] as const) : ([rest, graphql] as const);
+        expect(yield* Effect.flip(blocked)).toMatchObject({
+          _tag: "GitHubApiRateLimitError",
+          retryAt: resetAt,
+          resource,
+        });
+        yield* available;
+        expect(
+          yield* Effect.flip(
+            blocked.pipe(Effect.provideService(SourceControlRateLimit.Interactive, true)),
+          ),
+        ).toMatchObject({
+          _tag: "SourceControlRateLimitPausedError",
+          retryAt: resetAt,
+          resource,
+        });
+        yield* blocked.pipe(Effect.provideService(SourceControlRateLimit.CredentialScope, "other"));
+        expect(requests).toHaveLength(3);
+        yield* TestClock.setTime(resetAt);
+        yield* blocked;
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect("traces batch cost and quota without exposing the request", () => {
     const spans: Array<Tracer.NativeSpan> = [];
@@ -217,6 +276,10 @@ describe("GitHubGraphQlAuth", () => {
         { data: null, errors: [{ message: "You have exceeded a secondary rate limit." }] },
         { status: 403, headers: { "retry-after": "60" } },
       ),
+      json(
+        { message: "You have exceeded a secondary rate limit." },
+        { status: 403, headers: exhausted("graphql") },
+      ),
     ];
     const { layer, invalidations } = harness(() => answers.shift()!);
     return Effect.gen(function* () {
@@ -229,6 +292,11 @@ describe("GitHubGraphQlAuth", () => {
         _tag: "GitHubApiRateLimitError",
         retryAt: NOW + 60_000,
       });
+      const host = "github.secondary.test";
+      expect((yield* Effect.flip(readStats(host)))._tag).toBe("GitHubApiRateLimitError");
+      const api = yield* GitHubRest.GitHubRest;
+      const rest = api.rest({ host, operation: "user", path: "user" });
+      expect((yield* Effect.flip(rest))._tag).toBe("SourceControlRateLimitPausedError");
       expect(invalidations()).toBe(1);
     }).pipe(Effect.provide(layer));
   });
