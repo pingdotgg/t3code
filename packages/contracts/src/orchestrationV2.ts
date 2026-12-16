@@ -898,6 +898,10 @@ export const OrchestrationV2RestartCancelledBackgroundWork = Schema.Struct({
   id: Schema.optional(TrimmedNonEmptyString),
   /** The agent was waiting on this work, so its restart note wakes the agent even for a shell. */
   awaited: Schema.optional(Schema.Literal(true)),
+  /** How long it had run when it was stopped; set for work a provider switch stopped. */
+  ranForMs: Schema.optional(NonNegativeInt),
+  /** The last lines of its output when it was stopped; set for work a provider switch stopped. */
+  outputTail: Schema.optional(Schema.String.check(Schema.isMaxLength(2_000))),
 });
 export type OrchestrationV2RestartCancelledBackgroundWork =
   typeof OrchestrationV2RestartCancelledBackgroundWork.Type;
@@ -978,6 +982,12 @@ export const OrchestrationV2Run = Schema.Struct({
   delegatedTaskId: Schema.optional(NodeId),
   workStartedAt: Schema.optional(Schema.DateTimeUtc),
   restartCancelledBackgroundWork: Schema.optional(
+    Schema.Array(OrchestrationV2RestartCancelledBackgroundWork),
+  ),
+  /** The run may stop the session's background work to apply its model or provider. */
+  stopBackgroundWork: Schema.optional(Schema.Literal(true)),
+  /** Background work this run's provider switch stopped; its turn is told so it can rerun it. */
+  providerSwitchStoppedWork: Schema.optional(
     Schema.Array(OrchestrationV2RestartCancelledBackgroundWork),
   ),
   sourcePlanRef: Schema.optional(
@@ -3859,6 +3869,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     modelSelection: ModelSelection,
+    /** Stop the current session's background agents and commands instead of refusing the change. */
+    stopBackgroundWork: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-session.detach"),
@@ -3879,6 +3891,11 @@ export const OrchestrationV2Command = Schema.Union([
     idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
     /** Start a new provider session without the thread's earlier context. Never steers. */
     freshContext: Schema.optional(Schema.Boolean),
+    /**
+     * A model or provider change stops the current session's background agents and commands
+     * instead of refusing; the new turn is told what was stopped so it can rerun it.
+     */
+    stopBackgroundWork: Schema.optional(Schema.Literal(true)),
     /** Asks the run for a result as data matching this JSON Schema. Never steers. */
     outputSchema: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
     commandId: CommandId,
@@ -4674,6 +4691,8 @@ export const OrchestrationV2SearchThreadsInput = Schema.Struct({
   projectIds: Schema.optionalKey(Schema.Array(ProjectId)),
   /** The client's name for this environment, which its own ranking also matches. */
   environmentLabel: Schema.optionalKey(Schema.String),
+  /** Limits matches to the owner's bot chats (including historical ones) and attaches `botId`. */
+  botsOnly: Schema.optionalKey(Schema.Boolean),
   /** Skips message search, for pickers that match titles only. */
   titlesOnly: Schema.optionalKey(Schema.Boolean),
 });

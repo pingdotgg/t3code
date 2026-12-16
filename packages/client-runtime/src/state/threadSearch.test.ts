@@ -139,6 +139,12 @@ it("asks environments that omit older settled threads for their rows, with the c
   // Message hits stay in the caller's projects without an older settled cut too.
   registry.get(search.results(makeThreadSearchKey([envB], "needle", scope)));
   expect(inputs).toEqual([[envB, { query: "needle", projectIds: [projectB] }]]);
+  inputs.length = 0;
+  registry.get(search.results(makeThreadSearchKey([envA, envB], "needle", { botsOnly: true })));
+  expect(inputs).toEqual([
+    [envA, { query: "needle", botsOnly: true }],
+    [envB, { query: "needle", botsOnly: true }],
+  ]);
 
   registry.dispose();
 });

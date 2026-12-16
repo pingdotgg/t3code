@@ -120,6 +120,7 @@ import {
   restartCancelledBackgroundWorkNote,
   stoppedDelegatedTasksNote,
 } from "./RestartBackgroundNote.ts";
+import { providerSwitchStoppedWorkNote } from "./providerSwitchStoppedWork.ts";
 
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
@@ -2124,6 +2125,9 @@ export const layer: Layer.Layer<
           ? ""
           : restartCancelledBackgroundWorkNote(restartCancelledWork),
         stoppedTasks.length === 0 ? "" : stoppedDelegatedTasksNote(stoppedTasks),
+        (run.providerSwitchStoppedWork?.length ?? 0) === 0
+          ? ""
+          : providerSwitchStoppedWorkNote(run.providerSwitchStoppedWork!),
         scheduledContext,
       ]
         .filter((part) => part !== "")

@@ -19,6 +19,7 @@ import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
+import * as DesktopWorkUpdateFeed from "./DesktopWorkUpdateFeed.ts";
 
 export const flushCallbacks = Effect.yieldNow;
 
@@ -48,6 +49,11 @@ export interface UpdatesHarnessOptions {
   readonly savedChannel?: DesktopAppSettings.DesktopSettings["updateChannel"];
   /** Adds a WSL backend beside the primary, as on a Windows host with WSL enabled. */
   readonly wslBackend?: boolean;
+  /** Makes this a Work build whose feed grants come from this effect. */
+  readonly workFeedGrant?: Effect.Effect<
+    DesktopWorkUpdateFeed.WorkUpdateFeedGrant,
+    DesktopWorkUpdateFeed.DesktopWorkUpdateFeedError
+  >;
 }
 
 export function makeHarness(options: UpdatesHarnessOptions = {}) {
@@ -58,6 +64,11 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const checkAllowedDowngrade: boolean[] = [];
   let fullChangelog = false;
   const feedUrls: ElectronUpdater.ElectronUpdaterFeedUrl[] = [];
+  /** The updater's calls in order, for proving what a check or download was set up with. */
+  const updaterCalls: string[] = [];
+  let requestHeaders: Record<string, string> | null = null;
+  let disableDifferentialDownload = false;
+  let workGrantCount = 0;
   const listeners = new Map<string, Set<(...args: readonly unknown[]) => void>>();
   const sentStates: DesktopUpdateState[] = [];
   const installSteps: string[] = [];
@@ -83,6 +94,12 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     setFeedURL: (options) =>
       Effect.sync(() => {
         feedUrls.push(options);
+        updaterCalls.push("setFeedURL");
+      }),
+    setRequestHeaders: (headers) =>
+      Effect.sync(() => {
+        requestHeaders = headers;
+        updaterCalls.push("setRequestHeaders");
       }),
     setAutoDownload: () => Effect.void,
     setAutoInstallOnAppQuit: () => Effect.void,
@@ -97,14 +114,19 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
       Effect.sync(() => {
         fullChangelog = value;
       }),
-    setDisableDifferentialDownload: () => options.setDisableDifferentialDownload ?? Effect.void,
+    setDisableDifferentialDownload: (value) =>
+      Effect.sync(() => {
+        disableDifferentialDownload = value;
+      }).pipe(Effect.andThen(options.setDisableDifferentialDownload ?? Effect.void)),
     checkForUpdates: () =>
       Effect.sync(() => {
         checkCount += 1;
+        updaterCalls.push("checkForUpdates");
         checkAllowedDowngrade.push(allowDowngrade);
       }).pipe(Effect.andThen(options.checkForUpdates ?? Effect.void)),
     downloadUpdate: Effect.sync(() => {
       downloadCount += 1;
+      updaterCalls.push("downloadUpdate");
     }).pipe(Effect.andThen(options.downloadUpdate ?? Effect.void)),
     prepareInstall: options.prepareInstall ?? Effect.void,
     quitAndInstall: () =>
@@ -321,9 +343,24 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
       }),
   });
 
+  const layerWorkFeed =
+    options.workFeedGrant === undefined
+      ? DesktopWorkUpdateFeed.layerPublic
+      : Layer.succeed(
+          DesktopWorkUpdateFeed.DesktopWorkUpdateFeed,
+          DesktopWorkUpdateFeed.DesktopWorkUpdateFeed.of({
+            enabled: true,
+            fetchGrant: Effect.sync(() => {
+              workGrantCount += 1;
+              updaterCalls.push("fetchGrant");
+            }).pipe(Effect.andThen(options.workFeedGrant)),
+          }),
+        );
+
   const layer = DesktopUpdates.layer.pipe(
     Layer.provide(Layer.succeed(HostProcess.UserId, 1000)),
     Layer.provide(layerFileSystem),
+    Layer.provide(layerWorkFeed),
     Layer.provide(DesktopUpdatePolicy.layerTest(options.policy)),
     Layer.provideMerge(layerUpdater),
     Layer.provideMerge(layerPowerMonitor),
@@ -358,6 +395,10 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     previousInstallRecord: () => previousInstallRecord,
     downloadCount: () => downloadCount,
     feedUrls: (): ElectronUpdater.ElectronUpdaterFeedUrl[] => feedUrls,
+    updaterCalls,
+    requestHeaders: () => requestHeaders,
+    disableDifferentialDownload: () => disableDifferentialDownload,
+    workGrantCount: () => workGrantCount,
     fullChangelog: () => fullChangelog,
     /** Whether each feed check could offer an older release, and the flag now. */
     checkAllowedDowngrade,

@@ -134,7 +134,7 @@ export const SETUP_QUESTIONS =
   "In your owner's chat, use the provider's structured question tool (AskUserQuestion or its equivalent) for setup. Offer concrete choices and let the owner type their own answer. Ask in plain text only if the tool is unavailable. Never ask for credentials this way.";
 
 const COMPANY_CONTEXT =
-  "You work at Truly Free (Truly Free Home) in TruCode. Both names refer to the same company. Your mission applies across projects.";
+  "You work at Truly Free (Truly Free Home) in TruHub. Both names refer to the same company. Your mission applies across projects.";
 
 // Recompute capabilities for each turn. Never seed a person's profile, connected accounts,
 // available hosts or permission snapshot into a bot's persistent files.
@@ -191,7 +191,7 @@ const agentsTemplate = (input: { readonly name: string; readonly kind?: BotKind 
   return [
     `# ${name === "" ? "Bot Operating Manual" : name}`,
     "",
-    `You are ${name === "" ? "a bot" : name}, a ${input.kind ?? "personal"} bot in TruCode. This folder is your living brain.`,
+    `You are ${name === "" ? "a bot" : name}, a ${input.kind ?? "personal"} bot in TruHub. This folder is your living brain.`,
     "",
     COMPANY_CONTEXT,
     "",

@@ -45,7 +45,7 @@ import {
   unwrapGiftWrap,
   type NostrEvent,
 } from "./nostr.ts";
-import { presenceDraft, receiptDraft, typingDraft } from "./presence.ts";
+import { presenceDraft, receiptDraft, statusDraft, typingDraft } from "./presence.ts";
 import { openRelayConnection } from "./relayConnection.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as TeamRelay from "./TeamRelay.ts";
@@ -119,7 +119,7 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
   readonly laptops?: boolean;
   readonly appData?: boolean;
   readonly unscopedSearch?: boolean;
-  /** Accepts presence and typing (relayed, never stored) and read receipts (stored). */
+  /** Accepts presence and typing (relayed, never stored), read receipts and statuses (stored). */
   readonly presence?: boolean;
   /** A relay from before `teamrelay.listcontacts`: unknown method. */
   readonly noContacts?: boolean;
@@ -163,7 +163,12 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
       : [...people].filter(([, p]) => p.id === personId).map(([k]) => k);
 
   const canRead = (pubkey: string, event: NostrEvent) => {
-    if (event.kind === KIND.profile || event.kind === KIND.presence) return true;
+    if (
+      event.kind === KIND.profile ||
+      event.kind === KIND.presence ||
+      event.kind === KIND.userStatus
+    )
+      return true;
     if (event.kind === KIND.appData) return event.pubkey === pubkey;
     if (bots.has(pubkey)) {
       const channel = channels.get(tagValue(event, "h") ?? "");
@@ -301,11 +306,16 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
       if (
         event.kind === KIND.presence ||
         event.kind === KIND.typing ||
-        event.kind === KIND.readReceipt
+        event.kind === KIND.readReceipt ||
+        event.kind === KIND.userStatus
       ) {
         if (!options.presence) {
           refusedKinds.push(event.kind);
           return `restricted: kind ${event.kind} is not accepted`;
+        }
+        if (event.kind === KIND.userStatus) {
+          yield* store(event);
+          return null;
         }
         if (event.kind === KIND.presence) {
           yield* relay(event);
@@ -1738,6 +1748,84 @@ describe("TeamRelayChat presence, typing and receipts", () => {
           expect((yield* Queue.take(live))._tag).toBe("typing");
         }),
       ),
+  );
+
+  it.effect(
+    "publishes this person's status, forwards others' live and on subscribe, and drops cleared ones",
+    () =>
+      withRelay({ checkLevels: true, presence: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const bob = yield* bobConnection(fake);
+          const bobSends = (
+            draft: Omit<NostrEvent, "id" | "sig" | "pubkey" | "created_at">,
+            at = NOW,
+          ) => bob.publish(signEvent(BOB_KEY, { ...draft, created_at: at }));
+          const meeting = {
+            emoji: "🗓️",
+            text: "In a meeting",
+            expiresAt: "2025-12-06T06:46:40.000Z",
+            dnd: true,
+          };
+          // Stored before this server connects: a new subscription learns it first.
+          yield* bobSends(statusDraft(meeting), NOW - 10);
+          const live = yield* Queue.unbounded<TeamRelayChatEvent>();
+          yield* chat.subscribe({ conversation: null }).pipe(
+            Stream.runForEach((event) =>
+              event._tag === "status" ? Queue.offer(live, event) : Effect.void,
+            ),
+            Effect.forkScoped,
+          );
+          expect(yield* Queue.take(live)).toEqual({
+            _tag: "status",
+            pubkey: BOB,
+            status: meeting,
+            at: NOW - 10,
+          });
+
+          // Mine goes out as a NIP-38 status and reaches my own clients.
+          const lunch = { emoji: "🥪", text: "Lunch", expiresAt: null, dnd: false };
+          expect(yield* chat.publishStatus(lunch)).toBe(true);
+          const sent = fake.events.findLast(
+            (e) => e.kind === KIND.userStatus && e.pubkey === ALICE,
+          )!;
+          expect(sent.content).toBe("Lunch");
+          expect(tagValue(sent, "d")).toBe("general");
+          expect(tagValue(sent, "emoji")).toBe("🥪");
+          expect(yield* Queue.take(live)).toMatchObject({
+            _tag: "status",
+            pubkey: ALICE,
+            status: lunch,
+          });
+
+          // Bob clears his: an empty status reads as none, live and for later subscribers.
+          yield* bobSends(statusDraft(null), NOW + 5);
+          expect(yield* Queue.take(live)).toEqual({
+            _tag: "status",
+            pubkey: BOB,
+            status: null,
+            at: NOW + 5,
+          });
+          const later = yield* chat.subscribe({ conversation: null }).pipe(
+            Stream.filter((event) => event._tag === "status"),
+            Stream.take(1),
+            Stream.runCollect,
+          );
+          expect(later).toEqual([{ _tag: "status", pubkey: ALICE, status: lunch, at: NOW }]);
+        }),
+      ),
+  );
+
+  it.effect("stops publishing statuses after a relay refuses the kind", () =>
+    withRelay({ checkLevels: true }, (fake) =>
+      Effect.gen(function* () {
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const status = { emoji: null, text: "Heads down", expiresAt: null, dnd: false };
+        expect(yield* chat.publishStatus(status)).toBe(false);
+        expect(yield* chat.publishStatus(status)).toBe(false);
+        expect(fake.refusedKinds.filter((kind) => kind === KIND.userStatus)).toHaveLength(1);
+      }),
+    ),
   );
 
   it.effect("throttles typing and sends a receipt only when a channel's cursor moves forward", () =>

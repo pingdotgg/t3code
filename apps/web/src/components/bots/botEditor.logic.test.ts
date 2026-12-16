@@ -9,6 +9,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   addAccessPerson,
+  addFallback,
+  moveFallback,
   botToDraft,
   botUpsertInput,
   EMPTY_BOT_DRAFT,
@@ -23,6 +25,24 @@ import {
 } from "./botEditor.logic";
 
 const selection = { instanceId: "claudeAgent", model: "claude-haiku-4-5" } as ModelSelection;
+
+it("keeps an ordered fallback list, one entry per provider, and sends null for the default", () => {
+  const claude2 = { instanceId: "claude2", model: "claude-sonnet" } as ModelSelection;
+  const codex = { instanceId: "codex", model: "gpt-5.5" } as ModelSelection;
+  const list = addFallback(addFallback([], claude2), codex);
+  expect(list).toEqual([claude2, codex]);
+  expect(addFallback(list, { ...claude2, model: "claude-opus" })).toEqual([
+    codex,
+    { ...claude2, model: "claude-opus" },
+  ]);
+  expect(moveFallback(list, 1, -1)).toEqual([codex, claude2]);
+  expect(moveFallback(list, 0, -1)).toBe(list);
+  const draft = { ...EMPTY_BOT_DRAFT, name: "Upstream Sync" };
+  expect(botUpsertInput(draft, selection).fallbackModelSelections).toBeNull();
+  expect(
+    botUpsertInput({ ...draft, fallbackModelSelections: list }, selection).fallbackModelSelections,
+  ).toEqual(list);
+});
 
 it("sends a bot's character only when the draft changed it, and null to clear it", () => {
   const saved = botToDraft({

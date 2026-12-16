@@ -60,6 +60,10 @@ export function SidebarMessagingHeader({
   const handleEnter = (splitPosition?: "right" | "bottom") => {
     const trimmed = searchQuery.trim();
     if (!connected || trimmed === "") return;
+    if (!splitPosition) {
+      openDialog("search", { initialQuery: trimmed });
+      return;
+    }
     const data = overview.data;
     if (data !== null) {
       const needle = trimmed.toLowerCase();
@@ -75,17 +79,10 @@ export function SidebarMessagingHeader({
           groupId: matchedChannel.groupId,
         });
         onNavigate();
-        if (splitPosition) {
-          openTargetBeside(
-            { kind: "messaging-chat", environmentId, conversationKey },
-            { position: splitPosition, title: channelTitle(matchedChannel, data) },
-          );
-          return;
-        }
-        void navigate({
-          to: CHAT_PATH,
-          search: { c: conversationKey },
-        });
+        openTargetBeside(
+          { kind: "messaging-chat", environmentId, conversationKey },
+          { position: splitPosition, title: channelTitle(matchedChannel, data) },
+        );
         return;
       }
       const matchedPeer = data.confidentialPeers.find((peer) =>
@@ -97,17 +94,10 @@ export function SidebarMessagingHeader({
           peer: matchedPeer.peer,
         });
         onNavigate();
-        if (splitPosition) {
-          openTargetBeside(
-            { kind: "messaging-chat", environmentId, conversationKey },
-            { position: splitPosition, title: displayName(matchedPeer.peer, data.people) },
-          );
-          return;
-        }
-        void navigate({
-          to: CHAT_PATH,
-          search: { c: conversationKey },
-        });
+        openTargetBeside(
+          { kind: "messaging-chat", environmentId, conversationKey },
+          { position: splitPosition, title: displayName(matchedPeer.peer, data.people) },
+        );
         return;
       }
     }

@@ -79,8 +79,8 @@ const ownerDisconnectedInstruction = (
   const prefix = `This ${automated ? "automated " : ""}turn is for the local owner`;
   const reason =
     status === "unreachable"
-      ? "TruCode could not verify their TruSphere identity right now. Do not guess a name or profile."
-      : "TruSphere sign-in is not connected, so TruCode could not verify a display name. Do not guess one.";
+      ? "TruHub could not verify their TruSphere identity right now. Do not guess a name or profile."
+      : "TruSphere sign-in is not connected, so TruHub could not verify a display name. Do not guess one.";
   return `${prefix}, but ${reason} Continue helping with the local tools and context available. If sign-in is needed, direct them to Settings → Messaging.`;
 };
 
@@ -89,8 +89,8 @@ const unverifiedOwnerDmInstruction = (
 ): string => {
   const reason =
     status === "unreachable" || status === "unverifiable"
-      ? "TruCode could not verify their TruSphere owner identity right now"
-      : "TruSphere sign-in is not connected, so TruCode could not verify their owner identity";
+      ? "TruHub could not verify their TruSphere owner identity right now"
+      : "TruSphere sign-in is not connected, so TruHub could not verify their owner identity";
   return `This Messaging turn could not be verified as the current owner (${reason}), so owner access is withheld. Do not guess a name or profile, keep the owner's private memory and personal context separate, and direct them to Settings → Messaging if sign-in is needed.`;
 };
 
@@ -99,12 +99,12 @@ const teamDisconnectedInstruction = (
   automated: boolean,
 ): string => {
   const prefix = automated
-    ? "This automated team bot turn runs from TruCode"
-    : "This team bot turn is from TruCode";
+    ? "This automated team bot turn runs from TruHub"
+    : "This team bot turn is from TruHub";
   const reason =
     status === "unreachable"
-      ? "TruCode could not verify their TruSphere identity right now. Do not guess a name or profile."
-      : "TruSphere sign-in is not connected, so TruCode could not verify a display name. Do not guess one.";
+      ? "TruHub could not verify their TruSphere identity right now. Do not guess a name or profile."
+      : "TruSphere sign-in is not connected, so TruHub could not verify a display name. Do not guess one.";
   return `${prefix}, but ${reason} Treat this as a shared team conversation, not private owner context, and continue helping with what is available. If sign-in is needed, direct them to Settings → Messaging.`;
 };
 
@@ -120,23 +120,23 @@ const verifiedOwnerInstruction = (name: string, guest: boolean, automated: boole
 const guestInstruction = (name: string | undefined, teamBot: boolean): string => {
   if (teamBot) {
     return name === undefined
-      ? "This team bot turn is for a guest requester, and TruCode could not verify a display name for them. Do not guess one. Treat this as a shared team conversation, not private owner context, do not assume internal team membership or permissions, and continue helping with what is available."
+      ? "This team bot turn is for a guest requester, and TruHub could not verify a display name for them. Do not guess one. Treat this as a shared team conversation, not private owner context, do not assume internal team membership or permissions, and continue helping with what is available."
       : `This team bot turn is for a guest requester, display name ${quoteName(name)}. Treat this as a shared team conversation, not private owner context, and do not assume internal team membership or permissions. ${ADDRESSING_GUARD}`;
   }
   return name === undefined
-    ? "This turn is for a guest requester (not your owner), and TruCode could not verify a display name for them. Do not guess one. Keep the owner's private memory and personal context separate, and continue helping with what is available."
+    ? "This turn is for a guest requester (not your owner), and TruHub could not verify a display name for them. Do not guess one. Keep the owner's private memory and personal context separate, and continue helping with what is available."
     : `This turn is for a guest requester (not your owner), display name ${quoteName(name)}. Keep the owner's private memory and personal context separate. ${ADDRESSING_GUARD}`;
 };
 
 const teamRequesterInstruction = (name: string | undefined, verifiedMember: boolean): string => {
   if (verifiedMember) {
     return name === undefined
-      ? "This team bot turn is for a team channel requester, and TruCode could not verify a display name for them. Do not guess one. Treat this as a shared team conversation, not private owner context, and continue helping with what is available."
+      ? "This team bot turn is for a team channel requester, and TruHub could not verify a display name for them. Do not guess one. Treat this as a shared team conversation, not private owner context, and continue helping with what is available."
       : `This team bot turn is for a team channel requester, display name ${quoteName(name)}. Treat this as a shared team conversation, not private owner context. ${ADDRESSING_GUARD}`;
   }
   return name === undefined
-    ? "This team bot turn is for a team channel requester, and TruCode could not verify a display name or whether they are an internal team member or a guest. Do not guess a name, treat this as a shared team conversation rather than private owner context, do not assume internal team membership or permissions, and continue helping with what is available."
-    : `This team bot turn is for a team channel requester, display name ${quoteName(name)}. TruCode could not verify whether they are an internal team member or a guest; treat this as a shared team conversation, not private owner context, and do not assume internal team membership or permissions. ${ADDRESSING_GUARD}`;
+    ? "This team bot turn is for a team channel requester, and TruHub could not verify a display name or whether they are an internal team member or a guest. Do not guess a name, treat this as a shared team conversation rather than private owner context, do not assume internal team membership or permissions, and continue helping with what is available."
+    : `This team bot turn is for a team channel requester, display name ${quoteName(name)}. TruHub could not verify whether they are an internal team member or a guest; treat this as a shared team conversation, not private owner context, and do not assume internal team membership or permissions. ${ADDRESSING_GUARD}`;
 };
 
 export const resolveBotTurnIdentity = Effect.fnUntraced(function* (
@@ -220,7 +220,7 @@ export const resolveBotTurnIdentity = Effect.fnUntraced(function* (
           ownerGatewayEligible: BotThreads.ownerGatewayTurn(asker),
           trusphereState: "verified",
           trusphereGuest,
-          instruction: `This ${automated ? "automated " : ""}turn is for the local owner, but TruCode could not verify a display name from TruSphere for this turn. Do not guess one. Continue helping with the local tools and context available. If sign-in is needed, direct them to Settings → Messaging.`,
+          instruction: `This ${automated ? "automated " : ""}turn is for the local owner, but TruHub could not verify a display name from TruSphere for this turn. Do not guess one. Continue helping with the local tools and context available. If sign-in is needed, direct them to Settings → Messaging.`,
         };
       }
       return {
@@ -266,7 +266,7 @@ export const resolveBotTurnIdentity = Effect.fnUntraced(function* (
           trusphereState: "verified",
           trusphereGuest,
           instruction:
-            "This turn is for the owner over Messaging, but TruCode could not verify a display name from TruSphere for this turn. Do not guess one. Continue helping with what is available. If sign-in is needed, direct them to Settings → Messaging.",
+            "This turn is for the owner over Messaging, but TruHub could not verify a display name from TruSphere for this turn. Do not guess one. Continue helping with what is available. If sign-in is needed, direct them to Settings → Messaging.",
         };
       }
       return {
@@ -288,7 +288,7 @@ export const resolveBotTurnIdentity = Effect.fnUntraced(function* (
         ...(displayName === undefined ? {} : { displayName }),
         instruction:
           displayName === undefined
-            ? "This turn was sent by another bot in an owner-started chain, and TruCode could not verify a sender display name. Do not guess one. Continue helping with what is available."
+            ? "This turn was sent by another bot in an owner-started chain, and TruHub could not verify a sender display name. Do not guess one. Continue helping with what is available."
             : `This turn was sent by another bot in an owner-started chain, sender ${quoteName(displayName)} (not the owner directly). Keep private memory scoped appropriately. ${ADDRESSING_GUARD}`,
       };
     }
@@ -321,7 +321,7 @@ export const resolveBotTurnIdentity = Effect.fnUntraced(function* (
         trusphereState: "verified",
         trusphereGuest,
         instruction:
-          "This team bot turn is from TruCode, but TruCode could not verify a display name from TruSphere for this turn. Do not guess one. Treat this as a shared team conversation, not private owner context, and continue helping with what is available. If sign-in is needed, direct them to Settings → Messaging.",
+          "This team bot turn is from TruHub, but TruHub could not verify a display name from TruSphere for this turn. Do not guess one. Treat this as a shared team conversation, not private owner context, and continue helping with what is available. If sign-in is needed, direct them to Settings → Messaging.",
       };
     }
     if (trusphereGuest) {
@@ -341,7 +341,7 @@ export const resolveBotTurnIdentity = Effect.fnUntraced(function* (
       displayName,
       trusphereGuest: false,
       instruction: automated
-        ? `This automated team bot turn runs from TruCode under the signed-in team member, display name ${quoteName(displayName)}. Treat this as a shared team conversation, not private owner context. ${ADDRESSING_GUARD}`
+        ? `This automated team bot turn runs from TruHub under the signed-in team member, display name ${quoteName(displayName)}. Treat this as a shared team conversation, not private owner context. ${ADDRESSING_GUARD}`
         : `This team bot turn is for a signed-in team member, display name ${quoteName(displayName)}. Treat this as a shared team conversation, not private owner context. ${ADDRESSING_GUARD}`,
     };
   }

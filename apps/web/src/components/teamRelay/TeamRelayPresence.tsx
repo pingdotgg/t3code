@@ -4,17 +4,12 @@ import {
   typingPeople,
   type ReadReceiptSummary,
 } from "@t3tools/client-runtime/state/team-relay-presence";
-import type { TeamRelayChatOverview, TeamRelayPresenceStatus } from "@t3tools/contracts";
-import { T, part, plural, useGT, useLocale } from "gt-react";
-import { useEffect, useState, type ReactElement } from "react";
+import type { TeamRelayChatOverview } from "@t3tools/contracts";
+import { part, plural, useGT, useLocale } from "gt-react";
+import { useEffect, useState } from "react";
 
-import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { TeamRelayAvatar } from "./TeamRelayAvatar";
 import { displayName } from "./teamRelayChat.logic";
-import { personOf } from "./teamRelayAvatar.logic";
 
 /** The clock for lapsing presence: re-read every 30 s, a fifth of a status's lifetime. */
 export function usePresenceClock() {
@@ -25,18 +20,6 @@ export function usePresenceClock() {
     return () => clearInterval(timer);
   }, []);
   return now;
-}
-
-function usePresenceLabel() {
-  const gt = useGT();
-  return (status: TeamRelayPresenceStatus) =>
-    status === "online"
-      ? gt({ context: "presence status" })`Active`
-      : status === "away"
-        ? gt({ context: "presence status" })`Away`
-        : status === "dnd"
-          ? gt`Do Not Disturb`
-          : gt({ context: "presence status" })`Offline`;
 }
 
 /** "Bryant is typing…" above the composer; nothing when nobody is. */
@@ -120,70 +103,5 @@ export function TeamRelayReadReceiptLine({
         <TooltipPopup>{names}</TooltipPopup>
       </Tooltip>
     </div>
-  );
-}
-
-/**
- * A person's card when their name or avatar is clicked: who they are, whether they're around,
- * and a way to message them. Org details from TruSphere land here once it can serve them.
- */
-export function TeamRelayPersonPopover({
-  pubkey,
-  overview,
-  presence,
-  trigger,
-  onMessage,
-}: {
-  readonly pubkey: string;
-  readonly overview: TeamRelayChatOverview;
-  readonly presence: TeamRelayPresenceStatus;
-  readonly trigger: ReactElement;
-  readonly onMessage?: ((pubkey: string) => void) | undefined;
-}) {
-  const gt = useGT();
-  const presenceLabel = usePresenceLabel();
-  const name = displayName(pubkey, overview.people);
-  const person = personOf(pubkey, overview.people);
-  const me = (person?.sameAs ?? pubkey) === overview.me;
-  return (
-    <Popover>
-      <PopoverTrigger
-        render={
-          <button
-            type="button"
-            aria-label={gt`Profile of ${{ name }}`}
-            className="cursor-pointer rounded-md text-start outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-          />
-        }
-      >
-        {trigger}
-      </PopoverTrigger>
-      <PopoverPopup align="start" className="w-72">
-        <div className="flex items-center gap-3" data-messaging-profile="">
-          <TeamRelayAvatar pubkey={pubkey} people={overview.people} size={36} presence={presence} />
-          <div className="grid min-w-0 gap-0.5">
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate font-semibold text-base">{name}</span>
-              {person?.bot ? (
-                <Badge variant="outline" size="sm">
-                  <T context="noun, an AI bot">Bot</T>
-                </Badge>
-              ) : null}
-            </span>
-            <span className="text-messaging-muted text-sm">{presenceLabel(presence)}</span>
-          </div>
-        </div>
-        {onMessage && !me ? (
-          <Button
-            className="mt-3 w-full"
-            size="sm"
-            variant="outline"
-            onClick={() => onMessage(pubkey)}
-          >
-            {gt({ context: "verb, start a direct message" })`Message`}
-          </Button>
-        ) : null}
-      </PopoverPopup>
-    </Popover>
   );
 }

@@ -316,6 +316,8 @@ const makeEntityId = <Brand extends string>(brand: Parameters<typeof Schema.bran
 
 export const ThreadId = makeEntityId("ThreadId");
 export type ThreadId = typeof ThreadId.Type;
+export const BotId = makeEntityId("BotId");
+export type BotId = typeof BotId.Type;
 export const ProjectId = makeEntityId("ProjectId");
 export type ProjectId = typeof ProjectId.Type;
 export const EnvironmentId = makeEntityId("EnvironmentId");

@@ -132,6 +132,7 @@ const inMemoryChat = (
         return Effect.succeed({ messages: [], activity: [], hasMore: false });
       },
       subscribe: () => Stream.empty,
+      publishStatus: () => Effect.succeed(false),
       ...overrides,
     }),
   );
@@ -506,7 +507,7 @@ it.effect("every tool says clearly when Messaging is not set up or signed in", (
     ] as const) {
       const result = yield* callTool(tool, input).pipe(Effect.provide(notConfigured.layer));
       expect(result.code).toBe("capability_denied");
-      expect(result.message).toContain("TruCode Messaging is not set up");
+      expect(result.message).toContain("TruHub Messaging is not set up");
     }
 
     const unbound = handlersWith({

@@ -47,14 +47,30 @@ vi.mock("~/state/teamRelay", () => ({
     chatHistory: () => "history",
     chatLive: () => "live",
     threadSharing: () => "sharing",
+    personCards: () => "cards",
+    personProfile: () => "profile",
+    myProfile: () => "mine",
+    bots: () => "bots",
+    updateMyProfile: {},
     chatAction: {},
     chatHistoryPage: {},
     threadShareAction: { permissionAtom: () => Atom.make(true) },
   },
 }));
 vi.mock("~/state/query", () => ({
-  useEnvironmentQuery: (atom: "overview" | "history" | "live" | "sharing" | "status") => ({
-    data: state[atom],
+  useEnvironmentQuery: (
+    atom:
+      | "overview"
+      | "history"
+      | "live"
+      | "sharing"
+      | "status"
+      | "cards"
+      | "profile"
+      | "mine"
+      | "bots",
+  ) => ({
+    data: atom in state ? state[atom as keyof typeof state] : null,
     isPending: false,
     error: null,
     failure: null,
@@ -497,6 +513,17 @@ describe("Messaging collaboration", () => {
     edited: false,
     attachments: [],
     ...extra,
+  });
+
+  it("searches message text on Enter even when a channel has the same name", async () => {
+    setup();
+    await using _ = await renderAt("g:general");
+    const field = page.getByRole("searchbox", { name: "Search messaging" });
+    await userEvent.fill(field, "general");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(page.getByRole("textbox", { name: "Search messages" }))
+      .toHaveValue("general");
   });
 
   it("has one rail: channels and DMs sit in the main sidebar, with no second column", async () => {

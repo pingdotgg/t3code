@@ -150,7 +150,7 @@ it.effect("runs a bot's turn asking before writes, with its policy and instructi
     assert.strictEqual(policy.runtimeMode, "approval-required");
     assert.deepStrictEqual(policy.bot?.toolPolicy, toolPolicy);
     const instructions = policy.bot?.instructions ?? "";
-    assert.include(instructions, "You are Virginia, a personal bot running in TruCode");
+    assert.include(instructions, "You are Virginia, a personal bot running in TruHub");
     assert.include(instructions, "t3_bot_skill_propose");
     assert.include(
       instructions,
@@ -319,7 +319,7 @@ it.effect("runs a bot's turn in the bot's own mode, still through the base polic
 it.effect("tells a bot with blank instructions who it is, and about routines it may manage", () =>
   Effect.gen(function* () {
     const instructions = (yield* resolve(botThreadId)).bot?.instructions ?? "";
-    assert.include(instructions, "You are a team bot running in TruCode");
+    assert.include(instructions, "You are a team bot running in TruHub");
     assert.include(instructions, "bot_routines");
     assert.include(instructions, "t3_bot_list, t3_bot_create, t3_bot_message");
     assert.notInclude(instructions, "## Your standing instructions");
@@ -379,7 +379,7 @@ it.effect(
         (yield* resolve(botThreadId).pipe(Effect.provide(layer(true, false, { brainPath })))).bot
           ?.instructions ?? "";
       const order = [
-        "## You are a TruCode bot",
+        "## You are a TruHub bot",
         "## Your brain workspace",
         "## Your standing instructions",
         "## Your operating manual (AGENTS.md)",

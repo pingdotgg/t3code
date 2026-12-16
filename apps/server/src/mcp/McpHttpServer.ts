@@ -1680,7 +1680,7 @@ const layerBotSkillsToolkit = toolkitRegistration(BotSkillsToolkit, BotSkillsHan
 
 export const layerBotFleetToolkit = toolkitRegistration(BotFleetToolkit, BotFleetHandlers.layer);
 
-/** TruCode Messaging as the environment's person, for their own threads only. */
+/** TruHub Messaging as the environment's person, for their own threads only. */
 const layerMessagingToolkit = toolkitRegistration(MessagingToolkit, MessagingHandlers.layer);
 
 const layerDeviceStandardToolkitRegistration = servedToolkitRegistration(

@@ -118,8 +118,21 @@ it.each([
   ["development", ["t3code-dev", "trucode-dev"]],
   ["preview", ["t3code-preview", "trucode-preview"]],
   ["production", ["t3code", "trucode"]],
-])("registers the TruCode scheme beside upstream's for APP_VARIANT=%j", async (value, schemes) => {
-  const config = await loadConfig(value);
-  expect(config.scheme).toEqual(schemes);
-  expect(config.extra?.truCode?.scheme).toBe(schemes[1]);
+])(
+  "registers the fork's trucode scheme beside upstream's for APP_VARIANT=%j",
+  async (value, schemes) => {
+    const config = await loadConfig(value);
+    expect(config.scheme).toEqual(schemes);
+    expect(config.extra?.truCode?.scheme).toBe(schemes[1]);
+  },
+);
+
+// TruHub's OS-facing copy names itself, never upstream.
+it("brands permission prompts and widget descriptions", async () => {
+  const config = await loadConfig("production");
+  const upstreamName = ["T3", "Code"].join(" ");
+  expect(JSON.stringify(config)).not.toContain(upstreamName);
+  expect(config.ios?.infoPlist?.NSLocalNetworkUsageDescription).toBe(
+    "Allow TruHub to connect to TruHub servers on your local network or tailnet.",
+  );
 });

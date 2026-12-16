@@ -119,6 +119,7 @@ import {
   deriveProviderExtensionStatuses,
   deriveReportedModelSelection,
   deriveResumableRunId,
+  deriveStopAndSwitchRunId,
   formatModelSelectionEffort,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
@@ -169,6 +170,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { registerActiveChatShortcutContext } from "../activeChatShortcutContext";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
 import { SplitViewActiveContext, WorkspacePaneContext } from "./split/splitViewContext";
 import { WorkspaceMutationIdContext } from "./chat/ChatMarkdownMedia";
@@ -1095,6 +1097,10 @@ export default function ChatView(props: ChatViewProps) {
     !isServerThread || serverProjection === null
       ? null
       : deriveResumableRunId(serverProjection, serverRuntime);
+  const stopAndSwitchRunId =
+    !isServerThread || serverProjection === null
+      ? null
+      : deriveStopAndSwitchRunId(serverProjection);
   const canResume =
     serverProjection !== null &&
     canResumeThread(serverProjection, resumableRunId, hasHeldQueuedRuns);
@@ -3278,6 +3284,7 @@ export default function ChatView(props: ChatViewProps) {
         activeElement?.getAttribute("data-testid") === "composer-editor" &&
         isInSideChatPane(activeElement) === embedded,
       draftThreadRoute: routeKind === "draft",
+      hasQueuedMessage: routeKind !== "draft" && queuedRunsControlRef.current?.hasQueued() === true,
       turnRunning: phase === "running" || phase === "connecting",
       // A queued-message edit, question answer, active dictation, or resolving attachment owns the composer.
       composerEmpty:
@@ -3294,6 +3301,14 @@ export default function ChatView(props: ChatViewProps) {
     };
   };
   const getShortcutContextStable = useStableCallback(getShortcutContext);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets the sidebar's thread traversal, which hears keys first, read this chat's composer and queue
+  useEffect(() => {
+    if (embedded || backgroundThread) return;
+    return registerActiveChatShortcutContext(() => {
+      const { composerFocus, hasQueuedMessage } = getShortcutContextStable();
+      return { composerFocus, hasQueuedMessage };
+    });
+  }, [backgroundThread, embedded, getShortcutContextStable]);
   const timelineSkills = activeProviderStatus
     ? resolveProviderSkillsForCwd(activeProviderStatus, gitCwd)
     : EMPTY_PROVIDER_SKILLS;
@@ -3526,12 +3541,13 @@ export default function ChatView(props: ChatViewProps) {
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus: scheduleComposerFocusStable,
   });
-  const { onResume, isResuming } = useComposerResume({
+  const { onResume, onStopAndSwitch, isResuming } = useComposerResume({
     environmentId,
     routeThreadKey,
     currentRouteThreadKeyRef,
     activeThread,
     resumableRunId,
+    stopAndSwitchRunId,
     hasHeldQueuedRuns,
     canResume: canResume && missingWorkspace === null,
     isSendBusy,
@@ -3590,6 +3606,7 @@ export default function ChatView(props: ChatViewProps) {
     panelAnimationDurationMs,
     keepFullHistory,
     freshSessionAvailable: freshSessionCommandAvailable,
+    pendingBackgroundTasks,
     resumeCompactionTokens,
     usageLimitsKey,
     usageLimitsOffered,
@@ -3645,6 +3662,7 @@ export default function ChatView(props: ChatViewProps) {
   };
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
   const onComposerResumeStable = useStableCallback(onResume);
+  const onStopAndSwitchStable = useStableCallback(onStopAndSwitch);
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
   // Rebuilt on every item update but only read from key handlers, so the composer can skip those.
   const readPromptHistoryStable = useStableCallback(readPromptHistory);
@@ -3766,7 +3784,7 @@ export default function ChatView(props: ChatViewProps) {
           canOperateThread={canOperateThread}
           steerShortcut={steerShortcut}
           editShortcutLabel={shortcutLabelForCommand(keybindings, "thread.editQueuedMessage", {
-            context: { composerFocus: true },
+            context: { composerFocus: true, hasQueuedMessage: true },
           })}
           environmentId={activeThread.environmentId}
           threadId={activeThread.id}
@@ -4183,6 +4201,9 @@ export default function ChatView(props: ChatViewProps) {
                 threadErrorIsServerRuntimeError ? (serverRuntime?.lastErrorCode ?? null) : null
               }
               threadErrorBannerKey={threadErrorBannerKey}
+              onStopAndSwitch={
+                stopAndSwitchRunId !== null && !isResuming ? onStopAndSwitchStable : null
+              }
               setThreadError={setThreadError}
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
             />

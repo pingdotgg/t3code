@@ -8,6 +8,7 @@ import {
   TeamRelayOrgRole,
   TeamRelayThreadShareLevel,
 } from "./teamRelay.ts";
+import { TeamRelayPersonStatus } from "./teamRelayPeople.ts";
 
 /**
  * Team Relay chat (Labs): channels, DMs and shared T3 threads, read and written by this server
@@ -321,6 +322,15 @@ export const TeamRelayChatEvent = Schema.Union([
   Schema.TaggedStruct("typing", { key: Schema.String, pubkey: Pubkey, expiresIn: Schema.Number }),
   /** Someone read further in the conversation on screen; sent only with receipts on. */
   Schema.TaggedStruct("receipt", { key: Schema.String, receipt: TeamRelayReadReceipt }),
+  /**
+   * A key's custom status from the relay (current ones first, on subscribe); `null` cleared it.
+   * `at` is when it was set, so the newest across a person's keys wins over a TruSphere card's.
+   */
+  Schema.TaggedStruct("status", {
+    pubkey: Pubkey,
+    status: Schema.NullOr(TeamRelayPersonStatus),
+    at: Schema.Number,
+  }),
 ]);
 export type TeamRelayChatEvent = typeof TeamRelayChatEvent.Type;
 

@@ -436,6 +436,12 @@ export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination
 
 /** Which Messaging messages notify on this device. Per-conversation choices override it. */
 export const MessagingNotifications = Schema.Literals(["off", "dms-and-mentions", "all"]);
+
+/** `until` is the status's `expiresAt`; `null` lasts until the status is cleared. */
+export const MessagingDoNotDisturbFromStatus = Schema.Struct({
+  until: Schema.NullOr(Schema.String),
+});
+export type MessagingDoNotDisturbFromStatus = typeof MessagingDoNotDisturbFromStatus.Type;
 export type MessagingNotifications = typeof MessagingNotifications.Type;
 
 /** One conversation's notifications: every new message, only mentions and replies, or none. */
@@ -1278,6 +1284,12 @@ export const WorktreeCleanup = Schema.NullOr(
 );
 export type WorktreeCleanup = typeof WorktreeCleanup.Type;
 
+const PROVIDER_FAILOVER_MODEL_SELECTIONS_MAX = 8;
+export const ProviderFailoverModelSelections = Schema.Array(ModelSelection).check(
+  Schema.isMaxLength(PROVIDER_FAILOVER_MODEL_SELECTIONS_MAX),
+);
+export type ProviderFailoverModelSelections = typeof ProviderFailoverModelSelections.Type;
+
 export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "worktreeCleanup",
   "defaultModelSelection",
@@ -1618,6 +1630,12 @@ export const ServerSettings = Schema.Struct({
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** A thread whose provider hits a limit moves to the next fallback and resends its turn. */
+  providerFailoverEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** The fallback order for threads; empty means the other signed-in providers in settings order. */
+  providerFailoverModelSelections: ProviderFailoverModelSelections.pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
@@ -1673,6 +1691,13 @@ export const ServerSettings = Schema.Struct({
   messagingReadReceipts: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Do Not Disturb: others see it as this person's presence, and Messaging stops notifying. */
   messagingDoNotDisturb: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /**
+   * Set when a custom status turned Do Not Disturb on, with that status's expiry; the status
+   * clearing or lapsing turns it back off. `null` when Do Not Disturb is the person's own.
+   */
+  messagingDoNotDisturbFromStatus: Schema.NullOr(MessagingDoNotDisturbFromStatus).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   /** Skipped top-level runs kept per workflow; older ones are deleted. */
   workflowSkippedRunsKept: WorkflowSkippedRunsKept.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT)),
@@ -2396,6 +2421,8 @@ export const ServerSettingsPatch = Schema.Struct({
   sidebarAutoSettleKeepPullRequests: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
+  providerFailoverEnabled: Schema.optionalKey(Schema.Boolean),
+  providerFailoverModelSelections: Schema.optionalKey(ProviderFailoverModelSelections),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -2415,6 +2442,9 @@ export const ServerSettingsPatch = Schema.Struct({
   teamRelayTruSphereUrl: Schema.optionalKey(Schema.String),
   messagingReadReceipts: Schema.optionalKey(Schema.Boolean),
   messagingDoNotDisturb: Schema.optionalKey(Schema.Boolean),
+  messagingDoNotDisturbFromStatus: Schema.optionalKey(
+    Schema.NullOr(MessagingDoNotDisturbFromStatus),
+  ),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),

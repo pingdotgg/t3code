@@ -33,7 +33,7 @@ A managed policy lets an administrator set defaults, lock settings, and restrict
 
 ## Assign a private machine to a personal bot
 
-First provision an isolated machine for the owner. Link it in TruCode and sign in to the provider on that machine. On the computer running the personal bot, add this top-level field to the managed policy using the linked environment ID and the owner's TruSphere person ID.
+First provision an isolated machine for the owner. Link it in TruHub and sign in to the provider on that machine. On the computer running the personal bot, add this top-level field to the managed policy using the linked environment ID and the owner's TruSphere person ID.
 
 ```json
 {

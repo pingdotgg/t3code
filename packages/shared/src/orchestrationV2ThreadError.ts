@@ -5,6 +5,9 @@ import type {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+/** Failure code of a turn refused because replacing the session would end its background work. */
+export const BACKGROUND_WORK_BLOCKS_SWITCH_CODE = "background_work_blocks_switch";
+
 type ErrorTurnItem = Extract<OrchestrationV2TurnItem, { type: "error" }>;
 /** Only error items are read, so callers may pass items stripped of other fields. */
 type FailureScanTurnItem =

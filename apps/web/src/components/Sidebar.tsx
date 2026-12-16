@@ -145,6 +145,7 @@ import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
+import { readActiveChatShortcutContext } from "../activeChatShortcutContext";
 import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
@@ -3729,7 +3730,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           capture
             ? threadTraversalDirectionFromCommand(candidate) !== null
             : threadJumpIndexFromCommand(candidate) !== null,
-        readContext: () => threadShortcutContext(routeThreadRef),
+        readContext: () => ({
+          ...threadShortcutContext(routeThreadRef),
+          ...readActiveChatShortcutContext(),
+          messagingFocus: appSectionForPath(router.state.location.pathname) === "messaging",
+        }),
       });
       const navigateToRowKey = (targetRowKey: string | null) => {
         if (!targetRowKey) return false;
@@ -3778,6 +3783,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     orderedRowKeys,
     routeRowKey,
     routeThreadRef,
+    router,
     threadByKey,
   ]);
 
@@ -3902,7 +3908,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const handleBotSearchEnter = (options?: { readonly split?: "right" | "bottom" }) => {
     const firstBotLink = sidebarContentRef.current?.querySelector<HTMLElement>(
-      '[data-sidebar-row^="bot:"], [data-sidebar-row^="org-bot:"]',
+      '[data-sidebar-row^="bot-chat:"], [data-sidebar-row^="bot:"], [data-sidebar-row^="org-bot:"]',
     );
     if (!firstBotLink) return;
     if (options?.split) {

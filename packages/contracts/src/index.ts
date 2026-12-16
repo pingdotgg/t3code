@@ -41,6 +41,7 @@ export * from "./pullRequestReviewGuide.ts";
 export * from "./issue.ts";
 export * from "./teamRelay.ts";
 export * from "./teamRelayChat.ts";
+export * from "./teamRelayPeople.ts";
 export * from "./truCodeKeybindings.ts";
 export * from "./teamRelayCapabilities.ts";
 export * from "./trusphere.ts";
@@ -99,3 +100,4 @@ export * from "./clientRpcPermissions.ts";
 
 export * from "./readAloud.ts";
 export * from "./extension.ts";
+export * from "./workUpdates.ts";

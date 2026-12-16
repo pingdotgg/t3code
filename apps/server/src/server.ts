@@ -18,6 +18,8 @@ import * as BotThreads from "./bots/BotThreads.ts";
 import * as BotWorkspace from "./bots/BotWorkspace.ts";
 import * as BotWriteWindows from "./bots/BotWriteWindows.ts";
 import * as KevBinding from "./bots/KevBinding.ts";
+import * as SignedHttpClient from "./signedHttp/SignedHttpClient.ts";
+import * as WorkUpdateToken from "./workUpdates/WorkUpdateToken.ts";
 import * as ServerExtensionHost from "./extensions/ServerExtensionHost.ts";
 import * as TruSphereGateway from "./bots/TruSphereGateway.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
@@ -94,6 +96,7 @@ import * as BotSecretUse from "./bots/BotSecretUse.ts";
 import * as BotBundles from "./bots/BotBundles.ts";
 import * as RoutineEventRouter from "./routineTriggers/RoutineEventRouter.ts";
 import * as TeamRelayChat from "./teamRelay/TeamRelayChat.ts";
+import * as TeamRelayPeople from "./teamRelay/TeamRelayPeople.ts";
 import * as TeamRelayHost from "./teamRelay/TeamRelayHost.ts";
 import * as TeamRelaySocket from "./teamRelay/TeamRelaySocket.ts";
 import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
@@ -714,9 +717,20 @@ const layerTaskFolders = TaskFolders.layer.pipe(
 // Turn identity and sign-in share the relay that holds this environment's account binding.
 const layerTeamRelay = TeamRelay.layer.pipe(Layer.provide(KevBinding.layerLive));
 
+const layerTruSphereCredential = KevBinding.layerSignedHttpCredential.pipe(
+  Layer.provide(KevBinding.layerLive),
+);
+
 // The build's extension, signing its remote calls with the same binding.
-const layerServerExtensionHost = ServerExtensionHost.layerLive(
-  KevBinding.layerSignedHttpCredential.pipe(Layer.provide(KevBinding.layerLive)),
+const layerServerExtensionHost = ServerExtensionHost.layerLive(layerTruSphereCredential);
+
+// Work builds' update feed tokens, fetched from TruSphere with the same binding.
+const layerWorkUpdateTokenRoute = WorkUpdateToken.routeLayer.pipe(
+  Layer.provide(
+    WorkUpdateToken.layer.pipe(
+      Layer.provide(SignedHttpClient.layerLive.pipe(Layer.provide(layerTruSphereCredential))),
+    ),
+  ),
 );
 
 // One instance: orchestration reads bot policies and answer grants from it, BotService writes them.
@@ -1063,6 +1077,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
     ServerHttp.layerOtlpTracesProxyRoute,
     ServerHttp.layerDesktopReadinessProofRoute,
+    layerWorkUpdateTokenRoute,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
@@ -1148,7 +1163,12 @@ const layerMakeRoutes = Layer.mergeAll(
       ),
       Layer.provideMerge(
         TeamRelayBots.layer.pipe(
-          Layer.provideMerge(Layer.mergeAll(TeamRelayChat.layer, TeamRelayHost.layer)),
+          Layer.provideMerge(
+            Layer.mergeAll(
+              TeamRelayPeople.layerLive.pipe(Layer.provideMerge(TeamRelayChat.layer)),
+              TeamRelayHost.layer,
+            ),
+          ),
           Layer.provide(TeamRelaySocket.layer),
           // Sign-in also binds this server for Kev through TruSphere.
           Layer.provideMerge(layerTeamRelay),

@@ -304,6 +304,7 @@ describe("BotsSection", () => {
       },
       wake: { mentions: true, directMessages: true, routines: true },
       enabled: true,
+      fallbackModelSelections: null,
     });
     expect(state.setBehaviours).not.toHaveBeenCalled();
   });
@@ -361,7 +362,9 @@ describe("BotsSection", () => {
     await using _ = await render(<BotsSection />);
     await userEvent.click(page.getByRole("button", { name: "Edit Helper" }));
     await userEvent.click(page.getByRole("button", { name: "Save" }));
-    expect(state.upsert.mock.calls).toStrictEqual([[{ environmentId, input }]]);
+    expect(state.upsert.mock.calls).toStrictEqual([
+      [{ environmentId, input: { ...input, fallbackModelSelections: null } }],
+    ]);
   });
 
   it("edits the default abilities and saves one tool glob per line", async () => {
@@ -404,6 +407,7 @@ describe("BotsSection", () => {
         },
         wake: { mentions: true, directMessages: true, routines: true },
         enabled: true,
+        fallbackModelSelections: null,
       },
     });
   });
@@ -435,6 +439,7 @@ describe("BotsSection", () => {
         },
         wake: { mentions: true, directMessages: true, routines: true },
         enabled: true,
+        fallbackModelSelections: null,
       },
     });
   });

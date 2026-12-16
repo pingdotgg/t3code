@@ -60,6 +60,10 @@ type WhenToken =
   | { type: "lparen" }
   | { type: "rparen" };
 
+// Text fields and the terminal keep Option+arrows for the caret; Messaging uses them for its list.
+const ALT_ARROW_THREAD_TRAVERSAL_WHEN =
+  "!messagingFocus && !terminalFocus && (!editableFocus || composerFocus)";
+
 export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+b", command: "sidebar.toggle" },
   { key: "f6", command: "workspace.focusNext" },
@@ -99,14 +103,14 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+alt+a", command: "theme.select", when: "!terminalFocus" },
   { key: "mod+alt+shift+a", command: "appearance.cycle", when: "!terminalFocus" },
   { key: "mod+alt+shift+t", command: "themeEditor.toggle" },
-  // TruCode sections, in the switcher's order. Mod+1..9 and Mod+Shift+B stay with threads.
+  // TruHub sections, in the switcher's order. Mod+1..9 and Mod+Shift+B stay with threads.
   // On macOS the Usage page takes Mod+Alt+3 (Cmd+Shift+3 is the screenshot key), so Bots yields there.
   { key: "mod+alt+1", command: "code.open", when: "!terminalFocus" },
   { key: "mod+alt+2", command: "teamRelay.open", when: "!terminalFocus" },
   { key: "mod+alt+3", command: "bots.open", when: "!terminalFocus && !usagePageOpen" },
   { key: "mod+alt+f", command: "sidebar.search", when: "!terminalFocus" },
   { key: "mod+alt+shift+b", command: "bots.new", when: "!terminalFocus" },
-  // TruCode universal split view shortcuts.
+  // TruHub universal split view shortcuts.
   { key: "mod+alt+\\", command: "split.openPicker", when: "!terminalFocus" },
   {
     key: "mod+alt+arrowleft",
@@ -144,9 +148,28 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
     when: "!terminalFocus && !previewFocus && (!editableFocus || (composerFocus && composerEmpty))",
   },
   { key: "mod+shift+enter", command: "thread.steerQueuedMessage", when: "!terminalFocus" },
-  { key: "alt+arrowup", command: "messaging.previous", when: "!composerFocus && !terminalFocus" },
-  { key: "alt+arrowdown", command: "messaging.next", when: "!composerFocus && !terminalFocus" },
-  { key: "alt+arrowup", command: "thread.editQueuedMessage", when: "composerFocus" },
+  {
+    key: "alt+arrowup",
+    command: "messaging.previous",
+    when: "messagingFocus && !composerFocus && !terminalFocus",
+  },
+  {
+    key: "alt+arrowdown",
+    command: "messaging.next",
+    when: "messagingFocus && !composerFocus && !terminalFocus",
+  },
+  // In the composer, Option+Up edits the last queued message when there is one.
+  {
+    key: "alt+arrowup",
+    command: "thread.previous",
+    when: `${ALT_ARROW_THREAD_TRAVERSAL_WHEN} && (!composerFocus || !hasQueuedMessage)`,
+  },
+  { key: "alt+arrowdown", command: "thread.next", when: ALT_ARROW_THREAD_TRAVERSAL_WHEN },
+  {
+    key: "alt+arrowup",
+    command: "thread.editQueuedMessage",
+    when: "composerFocus && hasQueuedMessage",
+  },
   { key: "mod+enter", command: "composer.sendAlternate", when: "composerFocus && turnRunning" },
   {
     key: "mod+enter",

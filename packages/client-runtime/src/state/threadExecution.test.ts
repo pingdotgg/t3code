@@ -17,10 +17,12 @@ import { usageLimitBlockedRun } from "@t3tools/shared/orchestrationV2ThreadError
 import { describe, expect, it } from "vite-plus/test";
 
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
+import { BACKGROUND_WORK_BLOCKS_SWITCH_CODE } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   canResumeThread,
   deriveLatestThreadRun,
   deriveResumableRunId,
+  deriveStopAndSwitchRunId,
   deriveThreadActivityRun,
   deriveThreadRuntime,
   isBackgroundWorkStopPending,
@@ -186,6 +188,44 @@ describe("thread execution presentation", () => {
       ],
     } as unknown as typeof v2Projection;
     expect(deriveResumableRunId(projection, null)).toBe(resumes ? stopped.id : null);
+  });
+
+  it("offers stop-and-switch only for the latest run refused over background work", () => {
+    const refused = { ...run("refused", 1, "failed"), rootNodeId: NodeId.make("root") };
+    const item = {
+      id: TurnItemId.make("refused-error"),
+      threadId: v2Projection.thread.id,
+      runId: refused.id,
+      nodeId: refused.rootNodeId,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      type: "error" as const,
+      status: "failed" as const,
+      title: "Provider error",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      failure: {
+        class: "provider_error" as const,
+        message: "Claude is still running background agents or commands",
+        code: BACKGROUND_WORK_BLOCKS_SWITCH_CODE,
+        retryable: null,
+      },
+    };
+    const projection = { ...v2Projection, runs: [refused], turnItems: [item] };
+    expect(deriveStopAndSwitchRunId(projection)).toBe(refused.id);
+    expect(
+      deriveStopAndSwitchRunId({
+        ...projection,
+        turnItems: [{ ...item, failure: { ...item.failure, code: "other" } }],
+      }),
+    ).toBeNull();
+    expect(
+      deriveStopAndSwitchRunId({ ...projection, runs: [refused, run("next", 2, "completed")] }),
+    ).toBeNull();
   });
 
   it("keeps a subscription limit visible while later messages stay queued", () => {

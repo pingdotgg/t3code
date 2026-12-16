@@ -489,7 +489,7 @@ export const layerSignedHttpCredential = Layer.effect(
       }),
       isDeadCredentialCode: (code) => DEAD_BINDING_CODES.has(code),
       missingCredentialMessage:
-        "TruCode isn't connected to TruSphere. Connect it in Settings → Messaging.",
+        "TruHub isn't connected to TruSphere. Connect it in Settings → Messaging.",
       forget: binding.forget,
     });
   }),

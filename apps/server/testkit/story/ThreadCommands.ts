@@ -111,6 +111,7 @@ interface SendOptions {
   readonly linkedSender?: OrchestrationV2LinkedSender;
   readonly deliveryIntent?: "auto" | "steer" | "restart";
   readonly freshContext?: boolean;
+  readonly stopBackgroundWork?: true;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly notification?: OrchestrationV2Notification;
 }
@@ -137,6 +138,7 @@ const dispatchMessage = (
   ...(options.linkedSender === undefined ? {} : { linkedSender: options.linkedSender }),
   ...(options.deliveryIntent === undefined ? {} : { deliveryIntent: options.deliveryIntent }),
   ...(options.freshContext === undefined ? {} : { freshContext: options.freshContext }),
+  ...(options.stopBackgroundWork === undefined ? {} : { stopBackgroundWork: true }),
   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
   ...(options.notification === undefined ? {} : { notification: options.notification }),
   dispatchMode,
@@ -191,18 +193,25 @@ export const Thread = {
       ),
   }),
 
-  continue: (threadId: ThreadId): CommandBuilder => ({
+  continue: (
+    threadId: ThreadId,
+    options: Pick<SendOptions, "modelSelection" | "stopBackgroundWork"> & {
+      readonly from?: "interrupted" | "failed";
+    } = {},
+  ): CommandBuilder => ({
     _tag: "CommandBuilder",
-    label: "resume last interrupted run",
+    label: `resume last ${options.from ?? "interrupted"} run`,
     threadId,
     build: Effect.fn("Story.Thread.continue")(function* (ctx, tid) {
       const { runs } = yield* projectionOf(ctx.orchestrator, tid);
+      const from = options.from ?? "interrupted";
       const source = yield* orFail(
-        runs.findLast((run) => run.status === "interrupted"),
-        `Thread.continue: ${tid} has no interrupted run`,
+        runs.findLast((run) => run.status === from),
+        `Thread.continue: ${tid} has no ${from} run`,
       );
+      const { from: _from, ...sendOptions } = options;
       return {
-        ...dispatchMessage(ctx, tid, "continue", "", { type: "start_immediately" }, {}),
+        ...dispatchMessage(ctx, tid, "continue", "", { type: "start_immediately" }, sendOptions),
         manualContinuationOfRunId: source.id,
       };
     }),

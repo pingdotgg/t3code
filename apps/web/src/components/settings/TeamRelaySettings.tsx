@@ -194,7 +194,11 @@ function PresenceSection() {
         {...setting("messaging-presence")}
         title={gt`Do Not Disturb`}
         settingKeys={["messagingDoNotDisturb"]}
-        description={gt`Others see you as busy, and Messaging doesn't notify you.`}
+        description={
+          settings.messagingDoNotDisturbFromStatus === null
+            ? gt`Others see you as busy, and Messaging doesn't notify you.`
+            : gt`On until your status clears. Others see you as busy, and Messaging doesn't notify you.`
+        }
         control={
           <ScopedSwitch
             settingKeys={["messagingDoNotDisturb"]}

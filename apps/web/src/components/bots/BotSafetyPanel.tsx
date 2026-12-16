@@ -365,7 +365,7 @@ export function BotSafetyPanel({
 
       <SettingsSection
         title={gt`Memory`}
-        description={gt`Each person who talks to this bot gets a memory of their own. Only you, from TruCode, can change the notes every conversation shares.`}
+        description={gt`Each person who talks to this bot gets a memory of their own. Only you, from TruHub, can change the notes every conversation shares.`}
       >
         <SettingsRow
           title={<T>Shared notes</T>}

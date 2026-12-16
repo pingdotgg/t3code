@@ -80,7 +80,7 @@ it.effect("gives a bot its own seeded brain folder under the bots project", () =
       );
       const agents = yield* fileSystem.readFileString(path.join(brain.brainPath, "AGENTS.md"));
       assert.isTrue(agents.startsWith("# Café Helper!\n"));
-      assert.include(agents, "You are Café Helper!, a team bot in TruCode.");
+      assert.include(agents, "You are Café Helper!, a team bot in TruHub.");
       assert.include(agents, "## Standing Mission & Working Preferences");
       assert.include(agents, "Do not copy or duplicate the standing mission here");
       assert.include(agents, "## First-Time Onboarding");
@@ -99,7 +99,7 @@ it.effect("gives a bot its own seeded brain folder under the bots project", () =
           "AGENTS.md",
         ),
       );
-      assert.include(unbriefed, "You are Scout, a personal bot in TruCode.");
+      assert.include(unbriefed, "You are Scout, a personal bot in TruHub.");
       assert.include(unbriefed, "confirmed working preferences");
     }),
   ),

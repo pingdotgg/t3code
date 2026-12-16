@@ -39,6 +39,7 @@ import { Textarea } from "../ui/textarea";
 import { dialogPrimaryVariant } from "./messagingDialog";
 import { channelPeople, displayName, otherPeople } from "./teamRelayChat.logic";
 import { TeamRelayAvatar } from "./TeamRelayAvatar";
+import { TeamRelayPersonPopover } from "./TeamRelayProfile";
 import { TeamRelayPeoplePicker } from "./TeamRelayPeoplePicker";
 import { useTeamRelayChatAction } from "./useTeamRelayChatAction";
 
@@ -486,16 +487,25 @@ export function TeamRelayChannelInfoDialog({
                           key={member}
                           className="flex min-h-9 items-center gap-2.5 rounded-md px-2 py-1 text-sm"
                         >
-                          <TeamRelayAvatar
+                          <TeamRelayPersonPopover
                             pubkey={member}
-                            people={overview.people}
-                            size={24}
-                            surface="elevated"
+                            overview={overview}
+                            trigger={
+                              <span className="flex min-w-0 items-center gap-2.5">
+                                <TeamRelayAvatar
+                                  pubkey={member}
+                                  people={overview.people}
+                                  size={24}
+                                  surface="elevated"
+                                />
+                                <span className="truncate">
+                                  {displayName(member, overview.people)}
+                                  {member === overview.me ? ` ${gt`(you)`}` : ""}
+                                </span>
+                              </span>
+                            }
                           />
-                          <span className="flex-1 truncate">
-                            {displayName(member, overview.people)}
-                            {member === overview.me ? ` ${gt`(you)`}` : ""}
-                          </span>
+                          <span className="flex-1" />
                           {editable && member !== overview.me && channel.kind !== "t3_thread" ? (
                             <Button
                               size="icon-xs"

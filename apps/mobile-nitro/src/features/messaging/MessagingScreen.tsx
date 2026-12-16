@@ -51,7 +51,7 @@ export function MessagingScreen() {
             title={m(msg("Messaging isn't set up here"))}
             detail={m(
               msg(
-                "Connect to a TruCode server that has Messaging turned on. Its relay is set in Settings → Messaging on that computer.",
+                "Connect to a TruHub server that has Messaging turned on. Its relay is set in Settings → Messaging on that computer.",
               ),
             )}
           />

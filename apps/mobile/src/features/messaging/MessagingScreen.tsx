@@ -40,7 +40,7 @@ export function MessagingScreen() {
       <EmptyState
         variant="plain"
         title={gt`Messaging isn't set up here`}
-        detail={gt`Connect to a TruCode server that has Messaging turned on. Its relay is set in Settings → Messaging on that computer.`}
+        detail={gt`Connect to a TruHub server that has Messaging turned on. Its relay is set in Settings → Messaging on that computer.`}
       />
     );
   }
