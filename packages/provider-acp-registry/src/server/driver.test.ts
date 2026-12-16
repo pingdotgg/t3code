@@ -100,6 +100,23 @@ function providerWithModels(
 }
 
 describe("acpRegistrySnapshotReadiness", () => {
+  it("labels the route segment of an ACP model slug as the sub-provider", () => {
+    const provider = providerWithModels(
+      [
+        { id: "commandcode/zai-org/GLM-5.3", name: "GLM-5.3", description: null },
+        { id: "opencode-go/glm-5.3", name: "GLM-5.3", description: null },
+        { id: "glm-5.3", name: "GLM-5.3", description: null },
+      ],
+      "opencode-go/glm-5.3",
+    );
+
+    expect(provider.models.map(({ slug, subProvider }) => [slug, subProvider])).toEqual([
+      ["commandcode/zai-org/GLM-5.3", "commandcode"],
+      ["opencode-go/glm-5.3", "opencode-go"],
+      ["glm-5.3", undefined],
+    ]);
+  });
+
   it("keeps authentication unknown when an agent permits a discovery session before sign-in", () => {
     const snapshot = buildCheckedAcpRegistrySnapshot({
       ...identity,

@@ -56,6 +56,7 @@ vi.mock(import("./AcpRegistrySearchStep"), async (original) => ({
     onPrepared: (agent: AcpRegistrySearchAgent) => void;
     onManualConfiguration: () => void;
     onLocalConfiguration: () => void;
+    onOmpConfiguration?: () => void;
   }) => (
     <div>
       <button type="button" onClick={() => props.onPrepared(preparedAgent)}>
@@ -67,6 +68,11 @@ vi.mock(import("./AcpRegistrySearchStep"), async (original) => ({
       <button type="button" onClick={props.onLocalConfiguration}>
         Use local command
       </button>
+      {props.onOmpConfiguration ? (
+        <button type="button" onClick={props.onOmpConfiguration}>
+          Use OMP
+        </button>
+      ) : null}
     </div>
   )) as never,
 }));
@@ -231,6 +237,32 @@ describe("AddProviderInstanceDialog environment routing", () => {
         environment: [
           expect.objectContaining({ name: "DSH_PROFILE", value: "work", sensitive: false }),
         ],
+      },
+    });
+    expect(actions.onOpenChange).toHaveBeenCalledWith(false);
+    expect(signInStep()).toBeNull();
+  });
+
+  it("adds OMP through the local ACP preset", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    await click("Show more");
+    await click("Use OMP");
+
+    expect(input("#add-provider-acpRegistry-manual-commandPath").value).toBe("omp");
+    expect(input('input[aria-label="Argument 1"]').value).toBe("acp");
+    await click("Next");
+    expect(input("#add-provider-label").value).toBe("OMP");
+    await click("Add instance");
+
+    expect(settingsHooks.mutate).toHaveBeenCalledWith({
+      operation: "create",
+      instanceId: "acpRegistry_omp",
+      instance: {
+        driver: "acpRegistry",
+        enabled: true,
+        displayName: "OMP",
+        config: { source: "local", commandPath: "omp", commandArgs: ["acp"] },
       },
     });
     expect(actions.onOpenChange).toHaveBeenCalledWith(false);

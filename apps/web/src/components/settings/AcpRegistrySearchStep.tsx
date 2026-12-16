@@ -137,6 +137,7 @@ interface AcpRegistrySearchStepProps {
   readonly onPrepared: (agent: AcpRegistrySearchAgent) => void;
   readonly onManualConfiguration: () => void;
   readonly onLocalConfiguration?: () => void;
+  readonly onOmpConfiguration?: () => void;
 }
 
 export function AcpRegistrySearchStep({
@@ -146,6 +147,7 @@ export function AcpRegistrySearchStep({
   onPrepared,
   onManualConfiguration,
   onLocalConfiguration,
+  onOmpConfiguration,
 }: AcpRegistrySearchStepProps) {
   const gt = useGT();
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
@@ -219,6 +221,17 @@ export function AcpRegistrySearchStep({
             variant="outline"
           >
             <T>Local ACP command</T>
+          </Button>
+        ) : null}
+        {onOmpConfiguration ? (
+          <Button
+            disabled={preparingId !== null}
+            onClick={onOmpConfiguration}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            OMP
           </Button>
         ) : null}
       </form>

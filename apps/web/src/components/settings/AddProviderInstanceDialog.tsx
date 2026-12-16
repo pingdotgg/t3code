@@ -257,7 +257,9 @@ export function AddProviderInstanceDialog({
       : gt`Select an ACP or configure one manually.`;
   const wizardStepSummaries = isAcpRegistry
     ? ([
-        isLocalAcp ? gt`Local ACP command` : (selectedAcp?.name ?? (manualAgentId || null)),
+        isLocalAcp
+          ? label.trim() || gt`Local ACP command`
+          : (selectedAcp?.name ?? (manualAgentId || null)),
         previewLabel,
         null,
       ] as const)
@@ -362,23 +364,36 @@ export function AddProviderInstanceDialog({
     setHasAttemptedSubmit(false);
   };
 
-  const handleLocalAcpConfiguration = () => {
+  const configureLocalAcp = (preset?: {
+    readonly label: string;
+    readonly commandPath: string;
+    readonly commandArgs: ReadonlyArray<string>;
+  }) => {
     setDriver(ACP_REGISTRY_DRIVER_KIND);
     setSelectedAcp(null);
     setIsManualAcpConfiguration(true);
     setConfigByDriver((existing) => ({
       ...existing,
-      [ACP_REGISTRY_DRIVER_KIND]: { source: "local", commandArgs: [] },
+      [ACP_REGISTRY_DRIVER_KIND]: {
+        source: "local",
+        ...(preset
+          ? { commandPath: preset.commandPath, commandArgs: [...preset.commandArgs] }
+          : { commandArgs: [] }),
+      },
     }));
     setIdentityByDriver((existing) =>
       updateProviderIdentityDraft(existing, ACP_REGISTRY_DRIVER_KIND, {
-        label: gt`Local ACP`,
+        label: preset?.label ?? gt`Local ACP`,
         instanceIdOverride: null,
       }),
     );
     setLocalEnvironment([]);
     setHasAttemptedSubmit(false);
   };
+
+  const handleLocalAcpConfiguration = () => configureLocalAcp();
+  const handleOmpConfiguration = () =>
+    configureLocalAcp({ label: "OMP", commandPath: "omp", commandArgs: ["acp"] });
 
   // A policy that owns this driver's launch settings also rules out ChatGPT's own runtime.
   const driverLocks = managedInstanceLocks(managedPolicy, driver, m);
@@ -561,7 +576,9 @@ export function AddProviderInstanceDialog({
                           <div className="flex items-start justify-between gap-3">
                             <div>
                               <h3 className="text-sm font-medium text-foreground">
-                                {isLocalAcp ? gt`Local ACP command` : gt`Enter manually`}
+                                {isLocalAcp
+                                  ? label.trim() || gt`Local ACP command`
+                                  : gt`Enter manually`}
                               </h3>
                               <p className="mt-0.5 text-xs text-muted-foreground">
                                 {isLocalAcp
@@ -611,6 +628,7 @@ export function AddProviderInstanceDialog({
                             onPrepared={handleAcpPrepared}
                             onManualConfiguration={handleManualAcpConfiguration}
                             onLocalConfiguration={handleLocalAcpConfiguration}
+                            onOmpConfiguration={handleOmpConfiguration}
                           />
                           {isAcpRegistry && hasAttemptedSubmit && acpSelectionError ? (
                             <p className="mt-2 text-2xs text-destructive">{acpSelectionError}</p>

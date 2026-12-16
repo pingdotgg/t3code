@@ -175,6 +175,13 @@ const MAINTENANCE = makeManualOnlyProviderMaintenanceCapabilities({
   packageName: null,
 });
 
+function modelSubProvider(slug: string): string | undefined {
+  const separator = slug.indexOf("/");
+  if (separator <= 0) return undefined;
+  const prefix = slug.slice(0, separator).trim();
+  return prefix.length > 0 && prefix.length <= 64 ? prefix : undefined;
+}
+
 function modelsFromDiscovery(
   discovery:
     | Pick<
@@ -225,13 +232,17 @@ function modelsFromDiscovery(
             capabilities,
           },
         ]
-      : discovered.map((model) => ({
-          slug: model.id,
-          name: model.name,
-          isCustom: false,
-          ...(model.id === discovery?.currentModelId ? { isDefault: true } : {}),
-          capabilities: capabilitiesFor(model),
-        }));
+      : discovered.map((model) => {
+          const subProvider = modelSubProvider(model.id);
+          return {
+            slug: model.id,
+            name: model.name,
+            ...(subProvider ? { subProvider } : {}),
+            isCustom: false,
+            ...(model.id === discovery?.currentModelId ? { isDefault: true } : {}),
+            capabilities: capabilitiesFor(model),
+          };
+        });
   return providerModelsFromSettings(builtInModels, customModels, capabilities);
 }
 
