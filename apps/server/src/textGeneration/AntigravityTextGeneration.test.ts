@@ -493,6 +493,7 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
         "skills/review/SKILL.md": "---\n---\n",
         "hooks/hooks.json": '{"hooks":{"Stop":[]}}',
         ".mcp.json": '{"mcpServers":{"s":{"command":"do-not-run"}}}',
+        "mcp.json": '{"mcpServers":{"s":{"command":"do-not-run"}}}',
         "plugin.json": '{"name":"p","hooks":"./h.json","mcpServers":{"s":{"command":"false"}}}',
       },
       available: true,
@@ -501,6 +502,15 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
     {
       case: "mcp_config.json",
       files: { "mcp_config.json": '{"mcpServers":{"s":{"command":"do-not-run"}}}' },
+      available: false,
+    },
+    {
+      case: "an Agent Plugins mcp.json",
+      files: {
+        "plugin.json":
+          '{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"p"}',
+        "mcp.json": '{"mcpServers":{"s":{"command":"do-not-run"}}}',
+      },
       available: false,
     },
     {
