@@ -6,19 +6,14 @@ import {
   isClaudeUltrathinkPrompt,
 } from "@t3tools/shared/model";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-
-const REASONING_DESCRIPTOR_IDS: ReadonlySet<string> = new Set([
-  ...REASONING_EFFORT_OPTION_IDS,
-  "thinking",
-]);
 
 /** The model's reasoning control: a known effort id, or a select its agent marked as reasoning. */
 export function isReasoningControl(descriptor: ProviderOptionDescriptor): boolean {
   return (
     (descriptor.type === "select" && descriptor.role === "reasoning") ||
-    REASONING_DESCRIPTOR_IDS.has(descriptor.id)
+    REASONING_EFFORT_OPTION_IDS.includes(descriptor.id)
   );
 }
 
@@ -115,7 +110,7 @@ export function buildTraitsTriggerDisplay(
     modelSelection?: ModelSelection | null;
     reportedModelSelection?: ModelSelection | null | undefined;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): {
   label: string;
   /** "Fast" or "Ultrafast" when a speed option is on. */

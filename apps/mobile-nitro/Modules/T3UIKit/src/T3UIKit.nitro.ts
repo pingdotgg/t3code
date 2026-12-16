@@ -19,7 +19,7 @@ export interface AlertButton {
 export interface AttachmentPickerOptions {
   /** At most this many picks; the photo picker stops selection there. */
   readonly selectionLimit: number;
-  /** Lets the photo picker offer videos too. */
+  /** Allows library videos and hold-to-record in the camera. */
   readonly includeVideos: boolean;
   /** Images over this, or of another format, are rendered again as JPEG until they fit. */
   readonly maxImageBytes: number;
@@ -27,7 +27,11 @@ export interface AttachmentPickerOptions {
   readonly maxImageEdge: number;
   /** MIME types an image may keep its own bytes in. */
   readonly imageMimeTypes: string[];
+  readonly maxVideoBytes: number;
   readonly shutterLabel: string;
+  readonly recordingLabel: string;
+  readonly startVideoLabel: string;
+  readonly stopVideoLabel: string;
 }
 
 /** A picked file, copied under the cache directory's `composer-attachments/`. */
@@ -135,6 +139,12 @@ export declare class T3UIKit extends HybridObject {
   /** Hides the floating tab bar while a tab has a screen pushed, like apps/mobile on a phone. */
   setComposeTabHidden(hidden: boolean): void;
 
+  /**
+   * Android's compose FAB above the docked tab bar belongs to the Chats tab, so it shows only while
+   * that tab is selected. iOS keeps its compose button beside the tab bar and ignores this.
+   */
+  setComposeFabShown(shown: boolean): void;
+
   /** A native action sheet over the top view controller; resolves the chosen index, or -1. */
   chooseOption(title: string, options: ChoiceOption[]): Promise<number>;
 
@@ -178,8 +188,17 @@ export declare class T3UIKit extends HybridObject {
     toastMessage: string,
   ): Promise<void>;
 
-  /** An alert with a text field; resolves the text, or undefined when cancelled. */
-  prompt(title: string, initialValue: string, confirmTitle: string): Promise<string | undefined>;
+  /**
+   * An alert with a text field; resolves the text, or undefined when cancelled. An empty `message`
+   * or `placeholder` shows none.
+   */
+  prompt(
+    title: string,
+    message: string,
+    placeholder: string,
+    initialValue: string,
+    confirmTitle: string,
+  ): Promise<string | undefined>;
 
   /**
    * An alert of secret fields that stay out of autofill, suggestions and password saving; its
@@ -226,7 +245,7 @@ export declare class T3UIKit extends HybridObject {
   pickMedia(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
 
   /**
-   * Takes one photo, fitted like a photo pick. Resolves empty when cancelled;
+   * Takes a photo or records a video with audio. Resolves empty when cancelled;
    * rejects when there is no camera or access is denied.
    */
   takePhoto(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
@@ -338,10 +357,16 @@ export declare class T3UIKit extends HybridObject {
   hideVoicePill(): void;
 
   /**
-   * Syncs the native chrome palette. Android also switches its bottom navigation style; iOS takes
-   * only the TextInput colors.
+   * Syncs the native chrome palette from a JSON config. Android also takes the navigation colors
+   * and connection state; iOS takes only the TextInput colors.
    */
   setAndroidNavigationStyle(style: string): void;
+
+  /**
+   * Android: how far, in dp, above the window's bottom edge an expanded split's sidebar tab bar
+   * sits, so the detail can line its bottom controls up with it. iOS returns 0.
+   */
+  androidBottomChromeLine(): number;
 
   /**
    * iOS hardware/chrome posture: `"phone"`, `"pad"`, `"duo-folded"`, `"duo-unfolded-portrait"`,

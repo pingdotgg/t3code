@@ -15,6 +15,7 @@ type Token =
 
 interface Pattern {
   readonly tokens: ReadonlyArray<Token>;
+  readonly fast: ((relativePath: string) => boolean) | undefined;
   readonly negated: boolean;
   readonly folderOnly: boolean;
 }
@@ -54,6 +55,22 @@ function isTrailingCharacterEscaped(line: string): boolean {
   let backslashes = 0;
   while (line[line.length - 2 - backslashes] === "\\") backslashes += 1;
   return backslashes % 2 === 1;
+}
+
+// ASCII-only `literal`, `**/literal` and `*suffix` rules compare the same on UTF-16 and UTF-8,
+// so they can skip encoding the path.
+function compileFastMatcher(tokens: ReadonlyArray<Token>) {
+  const start = tokens[0]?.type === "folders" ? (tokens[1]?.type === "star" ? 2 : 1) : 0;
+  let literal = "";
+  for (const token of tokens.slice(start)) {
+    if (token.type !== "char" || token.char.charCodeAt(0) > 0x7f) return undefined;
+    literal += token.char;
+  }
+  if (start === 0) return (rel: string) => rel === literal;
+  if (start === 2)
+    return literal && !literal.includes("/") ? (rel: string) => rel.endsWith(literal) : undefined;
+  const suffix = `/${literal}`;
+  return (rel: string) => rel === literal || rel.endsWith(suffix);
 }
 
 function parseLine(rawLine: string): Pattern | undefined {
@@ -102,7 +119,7 @@ function parseLine(rawLine: string): Pattern | undefined {
       tokens.push({ type: "char", char: chars[++index]! });
     } else tokens.push({ type: "char", char });
   }
-  return { tokens, negated, folderOnly };
+  return { tokens, fast: compileFastMatcher(tokens), negated, folderOnly };
 }
 
 /**
@@ -168,11 +185,14 @@ export function parseIgnoreFile(contents: string): IgnoreFile {
   const patterns = contents.split("\n").flatMap((line) => parseLine(line) ?? []);
   return {
     decide: (relativePath, isFolder) => {
-      const path = globBytes(relativePath);
+      let path: ReadonlyArray<string> | undefined;
       for (let index = patterns.length - 1; index >= 0; index -= 1) {
         const pattern = patterns[index]!;
         if (pattern.folderOnly && !isFolder) continue;
-        if (matches(pattern.tokens, path)) return pattern.negated ? "included" : "ignored";
+        const matched = pattern.fast
+          ? pattern.fast(relativePath)
+          : matches(pattern.tokens, (path ??= globBytes(relativePath)));
+        if (matched) return pattern.negated ? "included" : "ignored";
       }
       return undefined;
     },
