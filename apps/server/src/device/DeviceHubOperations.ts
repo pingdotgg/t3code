@@ -228,9 +228,9 @@ export const makeDeviceHubOperations = (options: {
   // timestamp (such as never-booted iPads), so supplement from simctl.
   const listIosSimulators = Effect.gen(function* () {
     const listed = yield* run("xcrun", ["simctl", "list", "devices", "available", "--json"]);
-    if (listed.code !== 0) return [];
+    if (listed.code !== 0) return undefined;
     const parsed = decodeSimctlDeviceList(listed.stdout);
-    if (Option.isNone(parsed)) return [];
+    if (Option.isNone(parsed)) return undefined;
     const simulators: Array<HostDevice> = [];
     for (const [runtimeIdentifier, runtimeDevices] of Object.entries(parsed.value.devices)) {
       const version = iosSimulatorVersion(runtimeIdentifier);
@@ -330,20 +330,26 @@ export const makeDeviceHubOperations = (options: {
         }
       }
     }
-    const simulatorsUnlisted =
+    let simulatorsUnlisted =
       hubList.simulators.length === 0 &&
       (hubList.errors ?? []).some((error) => SIMULATOR_LIST_FAILED.test(error.message));
     if (!simulatorsUnlisted && (yield* options.platformAvailable("ios"))) {
-      const seenIosIds = new Set(
-        devices
-          .filter((device) => device.platform === "ios")
-          .map((device) => device.id.toUpperCase()),
-      );
-      for (const simulator of yield* listIosSimulators) {
-        const key = simulator.id.toUpperCase();
-        if (!seenIosIds.has(key)) {
-          seenIosIds.add(key);
-          devices.push(simulator);
+      const simctlSimulators = yield* listIosSimulators;
+      if (simctlSimulators === undefined) {
+        simulatorsUnlisted = true;
+        details.push("Could not list iOS simulators (xcrun simctl list devices available --json).");
+      } else {
+        const seenIosIds = new Set(
+          devices
+            .filter((device) => device.platform === "ios")
+            .map((device) => device.id.toUpperCase()),
+        );
+        for (const simulator of simctlSimulators) {
+          const key = simulator.id.toUpperCase();
+          if (!seenIosIds.has(key)) {
+            seenIosIds.add(key);
+            devices.push(simulator);
+          }
         }
       }
     }
