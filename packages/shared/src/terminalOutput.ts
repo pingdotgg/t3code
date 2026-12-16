@@ -690,11 +690,13 @@ class Terminal {
       case "K":
         this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, numbers[0] ?? 0);
         return;
-      case "M":
-        this.lines.splice(this.row, count);
-        if (this.row === this.lines.length) this.lines.push([]);
+      case "M": {
+        // Rows below move up and blank rows refill the bottom, keeping the window's height.
+        const deleted = this.lines.splice(this.row, count).length;
+        this.lines.push(...Array.from({ length: deleted }, () => []));
         this.col = 0;
         return;
+      }
       case "J": {
         const mode = numbers[0] ?? 0;
         if (mode === 0) {

@@ -40,6 +40,7 @@ describe("appendTerminalOutput", () => {
 
   it("deletes lines at the cursor row and moves the rest up", () => {
     expect(feed(["a\nb\nc\u001b[A\u001b[M\n"]).text).toBe("a\nc\n");
+    expect(feed(["a\nb\nc\u001b[A\u001b[M\u001b[BZ"]).text).toBe("a\nc\nZ");
   });
 
   it("redraws several lines in place when the cursor moves up", () => {
