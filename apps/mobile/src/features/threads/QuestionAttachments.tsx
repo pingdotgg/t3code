@@ -18,8 +18,8 @@ import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useNavigation } from "@react-navigation/native";
-import { useGT } from "gt-react-native";
-import { m } from "../../i18n/messages";
+import { useMessages, useGT } from "gt-react-native";
+
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { useServerConfigs } from "../../state/entities";
@@ -48,6 +48,7 @@ export function QuestionAttachments(props: {
   /** Places the text field and the attach row separately, such as the field beside the options. */
   children: (parts: { field: ReactNode; toolbar: ReactNode }) => ReactNode;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const { selectedThread } = useThreadSelection();
   const navigation = useNavigation();
@@ -167,6 +168,14 @@ export function QuestionAttachments(props: {
   };
   const field = (
     <View className="gap-2">
+      {canAttach ? (
+        <ComposerAttachmentButton
+          disabled={props.disabled}
+          supportsFiles={capabilities.fileAttachments !== undefined}
+          onPickMedia={pick}
+          onPickFiles={() => pick("files")}
+        />
+      ) : null}
       <ComposerAttachmentStrip
         environmentId={environmentId}
         attachments={attachments}

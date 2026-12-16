@@ -1,6 +1,6 @@
-import { msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   AuthOrchestrationOperateScope,
@@ -291,6 +291,7 @@ export function usePendingThreadRequests(input: {
   readonly interactionMode?: ProviderInteractionMode;
   readonly modelSelection?: ModelSelection | null;
 }) {
+  const m = useMessages();
   const {
     environmentId,
     activeThreadId,
