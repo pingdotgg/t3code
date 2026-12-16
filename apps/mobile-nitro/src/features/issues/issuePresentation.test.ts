@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { IssueComment, IssueEvent } from "@t3tools/contracts";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 
 import { issueTimeline } from "./issuePresentation.ts";
 
@@ -24,7 +24,7 @@ describe("issueTimeline", () => {
   it("interleaves events with comments and drops a comment two pages both carry", () => {
     const timeline = issueTimeline(
       { comments: [comment("b", "2026-11-01T03:00:00Z")], events: [closed] },
-      mFallback,
+      mSource,
       [comment("a", "2026-11-01T01:00:00Z"), comment("b", "2026-11-01T03:00:00Z")],
     );
     expect(

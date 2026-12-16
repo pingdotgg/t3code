@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./annotationDrawing": "./src/annotationDrawing.ts",
+    "./directoryEntries": "./src/directoryEntries.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": {
       "types": "./src/formatBytes.ts",
@@ -52,6 +53,10 @@
     "./themePalettes": {
       "types": "./src/themePalettes.ts",
       "import": "./src/themePalettes.ts"
+    },
+    "./sidebarRowLayout": {
+      "types": "./src/sidebarRowLayout.ts",
+      "import": "./src/sidebarRowLayout.ts"
     },
     "./themeCss": {
       "types": "./src/themeCss.ts",
@@ -176,6 +181,10 @@
     "./schemaJson": {
       "types": "./src/schemaJson.ts",
       "import": "./src/schemaJson.ts"
+    },
+    "./clientSettingsFile": {
+      "types": "./src/clientSettingsFile.ts",
+      "import": "./src/clientSettingsFile.ts"
     },
     "./schemaYaml": {
       "types": "./src/schemaYaml.ts",
@@ -364,6 +373,10 @@
     "./threadLinks": {
       "types": "./src/threadLinks.ts",
       "import": "./src/threadLinks.ts"
+    },
+    "./workflowRunLinks": {
+      "types": "./src/workflowRunLinks.ts",
+      "import": "./src/workflowRunLinks.ts"
     },
     "./composerContextReferences": {
       "types": "./src/composerContextReferences.ts",
@@ -764,7 +777,7 @@
     "effect": "catalog:",
     "ffi-rs": "1.3.2",
     "get-east-asian-width": "^1.6.0",
-    "gt-i18n": "2.0.0-samsara.15",
+    "gt-i18n": "12.0.0-samsara.21",
     "hast-util-sanitize": "^5.0.2",
     "mdast-util-directive": "catalog:",
     "mdast-util-to-hast": "^13.2.1",
@@ -791,6 +804,7 @@
     "@types/mdast": "^4.0.4",
     "@types/node": "catalog:",
     "hast-util-to-html": "^9.0.5",
+    "koffi": "3.3.6",
     "micromark-util-types": "catalog:",
     "vite-plus": "catalog:"
   }

@@ -4,11 +4,13 @@ import {
   EventId,
   MessageId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   ScheduledTaskId,
   ThreadId,
   type OrchestrationV2DomainEvent,
+  type ServerProvider,
   IssueTrackerKind,
   type ThreadIssueLink,
   type ThreadLinkedPullRequest,
@@ -25,9 +27,12 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadSearch from "./ThreadSearch.ts";
+import { resolveSearchThreadInput } from "../ws.ts";
 
 const layerTest = Layer.mergeAll(
   ThreadSearch.layer,
@@ -219,6 +224,54 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           );
         }
       }
+    }),
+  );
+
+  it.effect("reads only the scoped projects' threads through the project index", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const plan = yield* sql<{
+        readonly detail: string;
+      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: '["project"]', excludedThreadIds: "[]" })}`;
+      assert.isTrue(
+        plan.some((row) =>
+          row.detail.includes("orchestration_v2_projection_threads_project_updated_idx"),
+        ),
+        plan.map((row) => row.detail).join("\n"),
+      );
+    }),
+  );
+
+  it.effect("reads unscoped eligible threads through the active shell index", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const plan = yield* sql<{
+        readonly detail: string;
+      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]" })}`;
+      assert.isTrue(
+        plan.some((row) =>
+          row.detail.includes("orchestration_v2_projection_threads_active_shell_idx"),
+        ),
+        plan.map((row) => row.detail).join("\n"),
+      );
+
+      // Older settled title search must reject rows on indexed settled and lineage columns
+      // before SQLite reads the table row and parses payload_json.
+      const olderSettled = yield* sql<{
+        readonly opcode: string;
+        readonly p1: number;
+        readonly p3: number;
+      }>`EXPLAIN ${ThreadSearch.olderSettledTitleCandidatesQuery(sql, { before: "2026-06-01T00:00:00.000Z", projectIds: null })}`;
+      const seekIndex = olderSettled.findIndex((row) => row.opcode === "DeferredSeek");
+      assert.isAtLeast(seekIndex, 0);
+      const seek = olderSettled[seekIndex]!;
+      const tableReadIndex = olderSettled.findIndex(
+        (row, index) => index > seekIndex && row.opcode === "Column" && row.p1 === seek.p3,
+      );
+      const indexReadsBeforeTable = olderSettled
+        .slice(seekIndex + 1, tableReadIndex)
+        .filter((row) => row.opcode === "Column" && row.p1 === seek.p1);
+      assert.isAtLeast(indexReadsBeforeTable.length, 4);
     }),
   );
 
@@ -645,14 +698,22 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         assert.sameMembers(yield* threadIds("res"), [threadId, addresses]);
         // A two-character CJK word scans, and an accented word still finds its plain spelling.
         const resume = ThreadId.make("thread:resume");
+        const decomposed = ThreadId.make("thread:decomposed");
         yield* Effect.forEach(
-          [thread(resume, project), message(resume, "resume", "user", "Review resume 部署")],
+          [
+            thread(resume, project),
+            message(resume, "resume", "user", "Review resume 部署"),
+            thread(decomposed, project),
+            message(decomposed, "decomposed", "user", "Review re\u0301sume\u0301 部署"),
+          ],
           projections.apply,
           { discard: true },
         );
         for (const query of ["résumé 部署", "resume 部署", "résumé"]) {
           assert.include(yield* threadIds(query), resume, query);
         }
+        // The scan strips separate accents as the index does.
+        assert.include(yield* threadIds("resume 部署"), decomposed);
         // A short word's plain letter still finds that letter written as an accented capital.
         const capitals = ThreadId.make("thread:capitals");
         yield* Effect.forEach(
@@ -692,10 +753,23 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
             [trust, true],
           ],
         );
+        const cyrillic = ThreadId.make("thread:cyrillic");
+        yield* Effect.forEach(
+          [
+            thread(cyrillic, project),
+            message(cyrillic, "cyrillic", "user", "Обновить ПОИСК ΟΔΥΣΣΕΑΣ"),
+          ],
+          projections.apply,
+          { discard: true },
+        );
         // Without the index (an SQLite build without FTS5 trigrams) search scans instead.
         yield* sql`DROP TABLE orchestration_v2_message_search`;
         assert.deepEqual(yield* threadIds("検索"), [threadId]);
         assert.deepEqual(yield* threadIds("fts"), [threadId]);
+        // lower() folds only ASCII, so a scan still matches other scripts in any case.
+        for (const query of ["обновить поиск", "οδυσσεας"]) {
+          assert.deepEqual(yield* threadIds(query), [cyrillic], query);
+        }
       }),
   );
 });
@@ -1057,4 +1131,148 @@ it.effect("searches on the reader worker while the writer is busy", () =>
       );
     }).pipe(Effect.provide(layerFile));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "resolveSearchThreadInput picks worktree, project-root, or override skills and preserves explicit skills",
+  () =>
+    Effect.gen(function* () {
+      const defaultProviderId = ProviderInstanceId.make("claudeAgent");
+      const overrideProviderId = ProviderInstanceId.make("codex");
+      const projectId = ProjectId.make("project:search-skills");
+      const worktreeThreadId = ThreadId.make("thread:search-skills-worktree");
+      const rootThreadId = ThreadId.make("thread:search-skills-root");
+      const providers: ReadonlyArray<ServerProvider> = [
+        {
+          instanceId: defaultProviderId,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          installed: true,
+          version: "1.0.0",
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-11-05T00:00:00.000Z",
+          models: [],
+          slashCommands: [],
+          skills: [
+            {
+              name: "machine-skill",
+              displayName: "Machine Skill",
+              path: "/skills/machine/SKILL.md",
+              enabled: true,
+            },
+          ],
+          workspaceSnapshots: [
+            {
+              cwd: "/workspace/worktree-a",
+              checkedAt: "2026-11-05T00:00:00.000Z",
+              slashCommands: [],
+              skills: [
+                {
+                  name: "worktree-skill",
+                  displayName: "Worktree Skill",
+                  path: "/workspace/worktree-a/.agents/skills/worktree-skill/SKILL.md",
+                  enabled: true,
+                },
+              ],
+            },
+            {
+              cwd: `/work/${projectId}`,
+              checkedAt: "2026-11-05T00:00:00.000Z",
+              slashCommands: [],
+              skills: [
+                {
+                  name: "project-skill",
+                  displayName: "Project Skill",
+                  path: `/work/${projectId}/.agents/skills/project-skill/SKILL.md`,
+                  enabled: true,
+                },
+              ],
+            },
+          ],
+        },
+        {
+          instanceId: overrideProviderId,
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          installed: true,
+          version: "1.0.0",
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-11-05T00:00:00.000Z",
+          models: [],
+          slashCommands: [],
+          skills: [
+            {
+              name: "codex-skill",
+              displayName: "Codex Skill",
+              path: "/skills/codex/SKILL.md",
+              enabled: true,
+            },
+          ],
+        },
+      ];
+      const testLayer = Layer.effect(
+        ProviderRegistry.ProviderRegistry,
+        Effect.map(ProviderRegistry.ProviderRegistry, (base) =>
+          ProviderRegistry.ProviderRegistry.of({
+            ...base,
+            getProviders: Effect.succeed(providers),
+          }),
+        ),
+      ).pipe(Layer.provideMerge(makeMcpTestBaseLayer({ prefix: "t3-search-skills-" })));
+
+      yield* Effect.gen(function* () {
+        yield* createProject(projectId);
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const makeThreadEvent = (id: ThreadId, worktreePath: string | null) => {
+          const base = thread(id, projectId);
+          if (base.type !== "thread.created") return base;
+          return {
+            ...base,
+            providerInstanceId: defaultProviderId,
+            payload: {
+              ...base.payload,
+              providerInstanceId: defaultProviderId,
+              modelSelection: { instanceId: defaultProviderId, model: "claude-sonnet-4-5" },
+              worktreePath,
+            },
+          };
+        };
+        yield* projections.apply(makeThreadEvent(worktreeThreadId, "/workspace/worktree-a"));
+        yield* projections.apply(makeThreadEvent(rootThreadId, null));
+
+        const fromWorktree = yield* resolveSearchThreadInput({
+          threadId: worktreeThreadId,
+          query: "Worktree Skill",
+        });
+        assert.deepEqual(fromWorktree.skills, [
+          { name: "worktree-skill", displayName: "Worktree Skill" },
+        ]);
+
+        const fromProjectRoot = yield* resolveSearchThreadInput({
+          threadId: rootThreadId,
+          query: "Project Skill",
+        });
+        assert.deepEqual(fromProjectRoot.skills, [
+          { name: "project-skill", displayName: "Project Skill" },
+        ]);
+
+        const fromOverrideProvider = yield* resolveSearchThreadInput({
+          threadId: rootThreadId,
+          providerInstanceId: overrideProviderId,
+          query: "Codex Skill",
+        });
+        assert.deepEqual(fromOverrideProvider.skills, [
+          { name: "codex-skill", displayName: "Codex Skill" },
+        ]);
+
+        const explicit = yield* resolveSearchThreadInput({
+          threadId: rootThreadId,
+          query: "Legacy",
+          skills: [{ name: "legacy-skill", displayName: "Legacy Skill" }],
+        });
+        assert.deepEqual(explicit.skills, [{ name: "legacy-skill", displayName: "Legacy Skill" }]);
+      }).pipe(Effect.provide(testLayer));
+    }).pipe(Effect.scoped),
 );

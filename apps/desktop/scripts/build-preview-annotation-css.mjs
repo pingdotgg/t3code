@@ -4,11 +4,13 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 import { compile } from "tailwindcss";
+import { parseSync } from "vite-plus";
 
 const directory = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const appRoot = NodePath.join(directory, "..");
 const sourcePath = NodePath.join(appRoot, "src", "preview", "Annotation.css");
 const preloadPath = NodePath.join(appRoot, "src", "preview", "PickPreload.ts");
+const drawingPath = NodePath.join(appRoot, "src", "preview", "AnnotationDrawing.ts");
 const outputPath = NodePath.join(appRoot, "src", "preview", "AnnotationStyles.generated.ts");
 const require = NodeModule.createRequire(import.meta.url);
 const tailwindRoot = NodePath.dirname(require.resolve("tailwindcss/package.json"));
@@ -17,16 +19,33 @@ const [annotationSource, preloadSource, drawingSource, themeSource, preflightSou
   await Promise.all([
     NodeFSP.readFile(sourcePath, "utf8"),
     NodeFSP.readFile(preloadPath, "utf8"),
-    NodeFSP.readFile(NodePath.join(appRoot, "src", "preview", "AnnotationDrawing.ts"), "utf8"),
+    NodeFSP.readFile(drawingPath, "utf8"),
     NodeFSP.readFile(NodePath.join(tailwindRoot, "theme.css"), "utf8"),
     NodeFSP.readFile(NodePath.join(tailwindRoot, "preflight.css"), "utf8"),
   ]);
 
+function withoutComments(path, source) {
+  const parsed = parseSync(path, source);
+  if (parsed.errors.length > 0) {
+    throw new Error(`Could not parse ${path}: ${parsed.errors[0].message}`);
+  }
+  // Comments are prose; scanning them turns words like "underline" into rules in the tracked output.
+  let code = "";
+  let codeStart = 0;
+  for (const comment of parsed.comments) {
+    code += `${source.slice(codeStart, comment.start)} `;
+    codeStart = comment.end;
+  }
+  code += source.slice(codeStart);
+
+  return code;
+}
+const code = [
+  withoutComments(preloadPath, preloadSource),
+  withoutComments(drawingPath, drawingSource),
+].join("\n");
 const candidates = new Set(
-  Array.from(
-    `${preloadSource}\n${drawingSource}`.matchAll(/!?-?[A-Za-z0-9_:@/.[\]()%,-]+/g),
-    (match) => match[0],
-  ),
+  Array.from(code.matchAll(/!?-?[A-Za-z0-9_:@/.[\]()%,-]+/g), (match) => match[0]),
 );
 const compilerInput = [
   themeSource,
