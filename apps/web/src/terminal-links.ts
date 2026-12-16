@@ -547,6 +547,7 @@ export function extractTerminalLinks(
           continues,
         )
       : [];
+  const goConfigFile = /^go\.(?:mod|work):\d+(?=: )/u.exec(separatedLine);
   // A line cut off by the viewport does not show where its message ends.
   const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
   const swiftFile = continues ? null : SWIFT_ERROR_FILE_PATTERN.exec(separatedLine);
@@ -556,6 +557,7 @@ export function extractTerminalLinks(
     line,
     "path",
     [
+      ...(goConfigFile ? [goConfigFile] : []),
       ...(dashScript ? [dashScript] : []),
       ...(swiftFile ? [swiftFile] : []),
       ...(includeFile ? [includeFile] : []),
