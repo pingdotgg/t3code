@@ -2134,6 +2134,8 @@ interface ActiveAcpTurn {
   promptSettling: object | undefined;
   /** Counts reconcile requests from session updates; a scan taken before the latest is stale. */
   outlivingSubagentRequests: number;
+  /** Clock millis until which Stop's final transcript reads may run; set by the first of them. */
+  stopDrainDeadline: number | undefined;
   /** Done when Stop interrupts the turn, so a roster scan in flight is abandoned. */
   readonly stopRequested: Deferred.Deferred<void>;
   finalized: boolean;
@@ -2707,6 +2709,7 @@ const emptySnapshotState = (): SnapshotMessageState => ({
 
 /** How long a Stop waits for the agent to confirm before the user is offered Force stop. */
 const ACP_STOP_CONFIRM_TIMEOUT_MS = 10_000;
+const ACP_STOP_TRANSCRIPT_DRAIN_BUDGET_MS = 3_000;
 const TOOL_UPDATE_PERSIST_EVERY = 10;
 
 // Agents can resend whole calls while streaming arguments.
@@ -5283,6 +5286,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           subagent: ActiveAcpSubagent,
           finalize: boolean,
           stop?: Deferred.Deferred<void>,
+          /** Clock millis after which the read is given up and open entries settle unread. */
+          deadline?: number,
         ) {
           const readTranscript = flavor.readSubagentTranscript;
           if (readTranscript === undefined) return false;
@@ -5292,14 +5297,26 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const nativeTaskId =
                 subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id);
               const siblings = yield* subagentSiblings(subagent);
-              const { entries, model } = yield* readTranscript({
+              const unread = { entries: [], model: undefined };
+              const read = readTranscript({
                 sessionId: subagent.rootSessionId,
                 nativeTaskId,
                 childSessionId: subagent.childSessionId,
                 launch: { title: subagent.task.title, prompt: subagent.task.prompt },
                 siblings,
                 finalize,
-              }).pipe(Effect.catchCause(() => Effect.succeed({ entries: [], model: undefined })));
+              }).pipe(Effect.catchCause(() => Effect.succeed(unread)));
+              const { entries, model } = yield* stop !== undefined
+                ? // A stopped drain's read is discarded, and whoever stopped it waits on this permit.
+                  Effect.raceFirst(read, Effect.as(Deferred.await(stop), unread))
+                : deadline !== undefined
+                  ? Effect.timeoutOrElse(read, {
+                      duration: Duration.millis(
+                        Math.max(0, deadline - (yield* Clock.currentTimeMillis)),
+                      ),
+                      orElse: () => Effect.succeed(unread),
+                    })
+                  : read;
               if (stop !== undefined && (yield* Deferred.isDone(stop))) return false;
               if (model !== undefined && model !== subagent.task.model) {
                 subagent.task = { ...subagent.task, model, updatedAt: yield* DateTime.now };
@@ -5753,7 +5770,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
           if (acpSubagentStatusIsTerminal(taskStatus)) {
             yield* stopSubagentTranscriptFollower(subagent);
-            yield* drainSubagentTranscript(subagent, true);
+            // Stop reads what each child wrote last, but all of them share one short wait:
+            // a slow disk must not keep the turn from stopping.
+            if (context.interrupted && context.stopDrainDeadline === undefined) {
+              context.stopDrainDeadline =
+                (yield* Clock.currentTimeMillis) + ACP_STOP_TRANSCRIPT_DRAIN_BUDGET_MS;
+            }
+            yield* drainSubagentTranscript(
+              subagent,
+              true,
+              undefined,
+              context.interrupted ? context.stopDrainDeadline : undefined,
+            );
             yield* startSubagentTrailingTranscriptDrain(subagent, taskStatus);
           }
 
@@ -13090,6 +13118,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               interrupted: false,
               promptSettling: undefined,
               outlivingSubagentRequests: 0,
+              stopDrainDeadline: undefined,
               stopRequested: yield* Deferred.make<void>(),
               finalized: false,
               finalizedStatus: null,

@@ -2742,6 +2742,91 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect.each([
+    { disk: "slow", settled: "interrupted" },
+    { disk: "healthy", settled: "completed" },
+  ] as const)("stops a turn whose worker transcript is on a $disk disk", ({ disk, settled }) =>
+    Effect.gen(function* () {
+      const readEntered = yield* Deferred.make<void>();
+      let slowReads = false;
+      let commandFinished = false;
+      const promptCancelled = yield* Deferred.make<void>();
+      const agy = yield* openAgyHarness({
+        runtime: {
+          onCancel: () => Deferred.succeed(promptCancelled, undefined).pipe(Effect.asVoid),
+          onPrompt: Effect.fn("slowTranscript.onPrompt")(function* (_payload, _options, ctrl) {
+            yield* ctrl.emitSessionUpdate(
+              normalizeAntigravitySessionUpdate({
+                sessionId: SESSION_ID,
+                update: swarmAddTool("call_w", "worker-w", "w", "completed", "worker-w"),
+              }).update,
+            );
+            yield* Deferred.await(promptCancelled);
+            return { stopReason: "cancelled" as const };
+          }),
+        },
+        flavorOverrides: {
+          outlivingSubagentsAtWork: () => Effect.succeed([]),
+          subagentsOutlivingPrompt: ({ nativeTaskIds }) =>
+            Effect.succeed({ atWork: nativeTaskIds, parked: [], ended: [] }),
+          readSubagentTranscript: () =>
+            Effect.gen(function* () {
+              if (slowReads) {
+                yield* Deferred.succeed(readEntered, undefined);
+                return yield* Effect.never;
+              }
+              return {
+                entries: [
+                  {
+                    kind: "tool",
+                    itemId: "w-cmd",
+                    toolCall: {
+                      toolCallId: "w-cmd",
+                      kind: "execute",
+                      title: "run_command",
+                      status: commandFinished ? "completed" : "inProgress",
+                      command: "sleep 2",
+                      data: {},
+                    },
+                  },
+                ],
+                model: undefined,
+              };
+            }),
+        },
+      });
+      const commandStatus = () =>
+        agy.harness.eventsOf("turn_item.updated").findLast((e) => e.turnItem.id.includes("w-cmd"))
+          ?.turnItem.status;
+
+      const turn = yield* agy.thread.startTurn("start");
+      yield* agy.harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "running");
+      yield* TestClock.adjust("1 second");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.id.includes("w-cmd") && e.turnItem.status === "running",
+      );
+      if (disk === "slow") {
+        slowReads = true;
+        yield* TestClock.adjust("5 seconds");
+        yield* Deferred.await(readEntered);
+      } else {
+        // Written since the follower last looked: only Stop's own read can show it.
+        commandFinished = true;
+      }
+
+      // On the slow disk the follower's read and Stop's own both hang; Stop gives up on them
+      // after its budget and settles the open command unread.
+      const stopping = yield* turn
+        .interrupt({ requestRuntimeRestart: true })
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      if (disk === "slow") yield* TestClock.adjust("3 seconds");
+      yield* Fiber.join(stopping);
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      assert.equal(commandStatus(), settled);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect(
     "adopts a parked worker, retries a cancelled wake and clears Waiting on a quiet kill",
     () =>
