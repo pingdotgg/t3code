@@ -453,8 +453,8 @@ function toPeoplePolicyCheck(raw: RawPolicyEvaluation): PullRequestCheck | null 
   if (configuration.isBlocking !== true || !PEOPLE_POLICY_TYPES.has(typeId)) return null;
   const evaluation = raw.status.trim().toLowerCase();
   const rejected = evaluation === "rejected" || evaluation === "broken";
-  // A met policy stays listed so a watch holding on its name clears, but stops being required:
-  // otherwise it alone would count, hiding optional builds still running or failed.
+  // A met policy is not required: otherwise it alone would count, hiding optional builds still
+  // running or failed.
   const status: PullRequestCheck["status"] =
     evaluation === "approved"
       ? "success"
@@ -505,6 +505,11 @@ function toPolicyCheck(raw: RawPolicyEvaluation, isDraft: boolean): PullRequestC
 
 export interface AzureDevOpsPolicyCheckPage {
   readonly checks: ReadonlyArray<PullRequestCheck>;
+  /**
+   * Met reviewer, comment and work-item policies. They stay listed so a watch holding on one's
+   * name clears, but only beside other checks: alone they would read as CI that passed.
+   */
+  readonly metPolicies: ReadonlyArray<PullRequestCheck>;
   /** Evaluations of every policy type, so filtered rows cannot hide a next page. */
   readonly rawCount: number;
 }
@@ -516,13 +521,24 @@ export function decodePolicyChecksJson(
 ): Result.Result<AzureDevOpsPolicyCheckPage, DecodeFailure> {
   const decoded = decodePolicyEvaluations(raw);
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
-  return Result.succeed({
-    checks: decoded.success.flatMap((evaluation) => {
-      const check = toPolicyCheck(evaluation, input.isDraft);
-      return check === null ? [] : [check];
-    }),
-    rawCount: decoded.success.length,
-  });
+  const checks: PullRequestCheck[] = [];
+  const metPolicies: PullRequestCheck[] = [];
+  for (const evaluation of decoded.success) {
+    const check = toPolicyCheck(evaluation, input.isDraft);
+    if (check === null) continue;
+    const met =
+      !CHECK_POLICY_TYPES.has(evaluation.configuration.type.id.toLowerCase()) &&
+      (check.status === "success" || check.status === "skipped");
+    (met ? metPolicies : checks).push(check);
+  }
+  return Result.succeed({ checks, metPolicies, rawCount: decoded.success.length });
+}
+
+export function joinPolicyCheckPages(
+  pages: ReadonlyArray<AzureDevOpsPolicyCheckPage>,
+): ReadonlyArray<PullRequestCheck> {
+  const checks = pages.flatMap((page) => page.checks);
+  return checks.length === 0 ? [] : [...checks, ...pages.flatMap((page) => page.metPolicies)];
 }
 
 const RawIterationSchema = Schema.Struct({

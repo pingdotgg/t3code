@@ -24,6 +24,8 @@ import {
   decodeIterationsJson,
   decodeLabelsJson,
   decodePolicyChecksJson,
+  joinPolicyCheckPages,
+  type AzureDevOpsPolicyCheckPage,
   decodePullRequestJson,
   decodePullRequestListJson,
   decodeThreadsJson,
@@ -648,7 +650,7 @@ export const make = Effect.gen(function* () {
           operation: "listPolicyChecks",
           cause,
         });
-      const checks: PullRequestCheck[] = [];
+      const pages: AzureDevOpsPolicyCheckPage[] = [];
       for (let skip = 0; skip < MAX_POLICY_EVALUATIONS; skip += POLICY_EVALUATIONS_PER_PAGE) {
         const result = yield* executeJson({
           cwd: input.cwd,
@@ -669,8 +671,10 @@ export const make = Effect.gen(function* () {
         if (result.stdoutTruncated) return yield* unreadable("Policy output was truncated");
         const page = decodePolicyChecksJson(result.stdout.trim(), { isDraft: input.isDraft });
         if (!Result.isSuccess(page)) return yield* unreadable(page.failure);
-        checks.push(...page.success.checks);
-        if (page.success.rawCount < POLICY_EVALUATIONS_PER_PAGE) return sortChecks(checks);
+        pages.push(page.success);
+        if (page.success.rawCount < POLICY_EVALUATIONS_PER_PAGE) {
+          return sortChecks(joinPolicyCheckPages(pages));
+        }
       }
       return yield* unreadable("Policy evaluations exceeded the read limit");
     }),

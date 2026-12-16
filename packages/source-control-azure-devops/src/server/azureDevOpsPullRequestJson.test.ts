@@ -6,6 +6,7 @@ import {
   decodeIterationChangesJson,
   decodeIterationsJson,
   decodePolicyChecksJson,
+  joinPolicyCheckPages,
   decodePullRequestJson,
   decodePullRequestListJson,
   decodeThreadsJson,
@@ -304,8 +305,12 @@ describe("decodePolicyChecksJson", () => {
     },
   });
 
-  const decodeOne = (value: unknown, isDraft = false) =>
-    expectSuccess(decodePolicyChecksJson(asJson([value]), { isDraft })).checks[0];
+  const decodePage = (values: ReadonlyArray<unknown>, isDraft = false) =>
+    expectSuccess(decodePolicyChecksJson(asJson(values), { isDraft }));
+  const decodeOne = (value: unknown, isDraft = false) => {
+    const page = decodePage([value], isDraft);
+    return [...page.checks, ...page.metPolicies][0];
+  };
 
   it.each([["approved", "success"]])("reads a build evaluation %s as %s", (status, expected) => {
     expect(decodeOne(evaluation(status, { buildId: 21959 }))?.status).toBe(expected);
@@ -335,6 +340,22 @@ describe("decodePolicyChecksJson", () => {
       required: false,
     });
     expect(decodeOne(reviewers("queued", { isBlocking: false }))).toBeUndefined();
+  });
+
+  it("lists a met reviewer policy only beside other checks", () => {
+    const approved = evaluation(
+      "approved",
+      null,
+      {},
+      { type: { id: "c6a1889d-b943-4856-b76f-9e46bb6b0df2", displayName: "Comment requirements" } },
+    );
+    // Alone it would read as CI that passed before any build registered.
+    expect(joinPolicyCheckPages([decodePage([approved])])).toEqual([]);
+    expect(
+      joinPolicyCheckPages([decodePage([evaluation("running", null)]), decodePage([approved])]).map(
+        (check) => check.name,
+      ),
+    ).toEqual(["PR validation", "Comment requirements"]);
   });
 
   it("links a build to its results page, in the project the policy belongs to", () => {
@@ -383,6 +404,7 @@ describe("decodePolicyChecksJson", () => {
     const row = evaluation("queued", null, {}, configuration);
     expect(expectSuccess(decodePolicyChecksJson(asJson([row]), { isDraft: false }))).toEqual({
       checks: [],
+      metPolicies: [],
       rawCount: 1,
     });
   });
