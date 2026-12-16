@@ -1141,6 +1141,15 @@ function shortestSpan(places: ReadonlyArray<ReadonlyArray<number>>): {
   readonly start: number;
   readonly length: number;
 } {
+  if (places.length > 0 && places.every((at) => at.length === 1)) {
+    let start = Infinity;
+    let end = -Infinity;
+    for (const at of places) {
+      start = Math.min(start, at[0]!);
+      end = Math.max(end, at[0]!);
+    }
+    return { start, length: end - start };
+  }
   const hits = places
     .flatMap((at, word) => at.map((index) => ({ index, word })))
     .sort((left, right) => left.index - right.index);
