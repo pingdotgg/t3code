@@ -118,6 +118,8 @@ export const ProviderAdapterEvent = Schema.Union([
     providerThread: OrchestrationV2ProviderThread,
     /** Work remaining at this point in the event stream, including native continuations. */
     pendingBackgroundWork: Schema.optional(Schema.Boolean),
+    /** A roster snapshot does not claim ownership of the app thread. */
+    backgroundRosterOnly: Schema.optional(Schema.Literal(true)),
     /** Persist idle background snapshots before a run subscriber exists. */
     sessionScoped: Schema.optional(Schema.Boolean),
     retainedNativeTurnIds: Schema.optional(Schema.Array(Schema.String)),

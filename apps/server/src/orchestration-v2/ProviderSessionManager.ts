@@ -1004,9 +1004,13 @@ export const layerWithOptions = (
         event: ProviderAdapter.ProviderAdapterEvent,
       ) {
         const signal = { type: "event", event } as const;
+        let delivered = false;
         for (const { queue, accept } of (yield* Ref.get(subscribers)).values()) {
-          if (accept === undefined || accept(event)) yield* Queue.offer(queue, signal);
+          if (accept === undefined || accept(event)) {
+            if (yield* Queue.offer(queue, signal)) delivered = true;
+          }
         }
+        return delivered;
       });
 
       const failSubscribers = Effect.fn("ProviderSessionManager.failSubscribers")(function* (
@@ -3470,7 +3474,17 @@ export const layerWithOptions = (
                     });
                   }
                   // Requests and recovered background commands can arrive before a run subscribes.
-                  const threadId = sessionScopedArtifactThreadId(event);
+                  const scopedThreadId = sessionScopedArtifactThreadId(event);
+                  const needsRosterPersistence =
+                    scopedThreadId === undefined &&
+                    !(yield* publishToSubscribers(entry.eventSubscribers, event)) &&
+                    event.type === "provider_thread.updated" &&
+                    event.backgroundRosterOnly === true;
+                  const threadId =
+                    scopedThreadId ??
+                    (needsRosterPersistence
+                      ? (event.providerThread.appThreadId ?? undefined)
+                      : undefined);
                   if (threadId !== undefined) {
                     yield* Effect.gen(function* () {
                       const current = (yield* Ref.get(sessions)).get(
@@ -3503,8 +3517,6 @@ export const layerWithOptions = (
                           ),
                         );
                     }).pipe(entry.requestEventPermit.withPermits(1));
-                  } else {
-                    yield* publishToSubscribers(entry.eventSubscribers, event);
                   }
                   yield* releaseLiveOutput;
                   if (nativeEvent.type === "turn_item.updated") {

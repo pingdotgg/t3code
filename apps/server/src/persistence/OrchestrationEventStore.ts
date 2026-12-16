@@ -230,6 +230,9 @@ function metadataForV2Event(event: OrchestrationV2DomainEvent): Record<string, u
       : { providerInstanceId: event.providerInstanceId }),
     ...(event.rawEventId === undefined ? {} : { rawEventId: event.rawEventId }),
     ...(event.cleanup === undefined ? {} : { cleanup: event.cleanup }),
+    ...(event.type === "provider-thread.updated" && event.backgroundRosterOnly === true
+      ? { backgroundRosterOnly: true }
+      : {}),
   };
 }
 
@@ -253,6 +256,9 @@ const rowToV2StoredEvent = Effect.fnUntraced(function* (row: ApplicationEventRow
       : { providerInstanceId: values.providerInstanceId }),
     ...(values.rawEventId === undefined ? {} : { rawEventId: values.rawEventId }),
     ...(values.cleanup === undefined ? {} : { cleanup: values.cleanup }),
+    ...(values.backgroundRosterOnly === undefined
+      ? {}
+      : { backgroundRosterOnly: values.backgroundRosterOnly }),
   });
   const { sequence, commandId } = yield* decodeV2StoredEventHeader({
     sequence: row.sequence,

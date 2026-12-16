@@ -1490,6 +1490,7 @@ export function applyToProjection(
         ...base,
         thread:
           event.payload.appThreadId === base.thread.id &&
+          event.backgroundRosterOnly !== true &&
           !isQueuedProviderThreadPlaceholder(event.payload)
             ? {
                 ...base.thread,
@@ -3510,9 +3511,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   writes,
                   sql<PayloadRow>`
                 SELECT payload_json
-                FROM orchestration_v2_projection_threads
-                WHERE thread_id = ${event.payload.appThreadId}
-                LIMIT 1
+                  FROM orchestration_v2_projection_threads
+                  WHERE thread_id = ${event.payload.appThreadId}
+                    AND (${event.backgroundRosterOnly === true ? 1 : 0} = 0
+                      OR active_provider_thread_id = ${event.payload.id})
+                  LIMIT 1
               `,
                 );
                 const threadRow = threadRows[0];
