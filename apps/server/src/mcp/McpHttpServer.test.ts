@@ -116,7 +116,7 @@ const layerLiveThreadShell = Layer.effect(
 
 const makeLayerPullRequestsSupport = (
   prefix: string,
-  servesProject: PullRequestService.PullRequestService["Service"]["servesProject"],
+  forgeCapabilities: PullRequestService.PullRequestService["Service"]["forgeCapabilities"],
 ) => {
   const layerSupport = makeLayerMcpSupport(prefix);
   const layerPullRequests = PullRequestService.layer.pipe(
@@ -130,7 +130,7 @@ const makeLayerPullRequestsSupport = (
     Effect.map(PullRequestService.PullRequestService, (real) =>
       PullRequestService.PullRequestService.of({
         ...real,
-        servesProject,
+        forgeCapabilities,
       }),
     ),
   ).pipe(Layer.provide(layerPullRequests));
@@ -1471,7 +1471,15 @@ it.effect(
         const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
         const supportContext = yield* Layer.build(
           makeLayerPullRequestsSupport("t3-mcp-pr-list-", (projectId) =>
-            Effect.succeed(projectId !== "project-noForgeToken"),
+            Effect.succeed(
+              new Map<string, Array<"ci_logs" | "ci_rerun">>(
+                projectId === "project-noForgeToken"
+                  ? []
+                  : projectId === "project-forgejo"
+                    ? [["codeberg.org", []]]
+                    : [["github.com", ["ci_logs", "ci_rerun"]]],
+              ),
+            ),
           ),
         );
         const eventSink = Context.get(supportContext, EventSink.EventSinkV2);
@@ -1551,6 +1559,9 @@ it.effect(
             "ci_rerun",
           ]),
         );
+        const forgejo = yield* listedTools(yield* issueFor("forgejo", false));
+        expect(forgejo).toContain("pull_request_read");
+        expect(forgejo.filter((name) => name.startsWith("ci_"))).toEqual([]);
         const noForgeTools = yield* listedTools(noForgeToken);
         expect(noForgeTools).toEqual(
           expect.arrayContaining(["link_pull_request", "watch_pull_request"]),

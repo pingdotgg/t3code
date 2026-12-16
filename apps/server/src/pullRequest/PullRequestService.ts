@@ -280,9 +280,13 @@ export class PullRequestService extends Context.Service<
     /** Emits when the host reports a change; empty where the host has no event feed. */
     /** Resolves the project when run, so a caller's shared project reads cover it. */
     readonly changes: (input: PullRequestRef) => Effect.Effect<Stream.Stream<void>>;
-    /** Whether the project's checkout is on a forge T3 reads change requests from. */
-    readonly servesProject: (projectId: ProjectId) => Effect.Effect<boolean>;
-    /** The project as `servesProject` sees it: identity resolved, its forge refined. */
+    /** CI tools by host. A forge with no CI support still serves PRs. */
+    readonly forgeCapabilities: (
+      projectId: ProjectId,
+      links: ReadonlyArray<ThreadPullRequestKey>,
+      branch?: ThreadPullRequestKey,
+    ) => Effect.Effect<ForgeCapabilities, PullRequestError>;
+    /** The project as `forgeCapabilities` sees it: identity resolved, its forge refined. */
     readonly addressedProject: (
       projectId: ProjectId,
     ) => Effect.Effect<OrchestrationProjectShell | undefined, PullRequestError>;
@@ -382,6 +386,8 @@ const ACTION_ACCESS_REFUSALS: Record<PullRequestAction, string> = {
 
 const REVIEWER_REQUEST_REFUSAL = "You need write access on this repository to ask for a review.";
 const LABEL_CHANGE_REFUSAL = "You need triage access on this repository to change its labels.";
+
+export type ForgeCapabilities = ReadonlyMap<string, ReadonlyArray<"ci_logs" | "ci_rerun">>;
 
 export interface SupportedProject {
   readonly cursorKey: string;
@@ -1479,12 +1485,37 @@ const make = Effect.gen(function* () {
   const canonicalRef = <I extends PullRequestRef>(input: I) =>
     resolveCanonicalRef(input).pipe(Effect.map(({ ref }) => ref));
 
-  // A failed read keeps the tools: their calls report the failure.
-  const servesProject: PullRequestService["Service"]["servesProject"] = (projectId) =>
-    listWorkspaceProjects({ projectId }).pipe(
-      Effect.map(({ supported }) => supported.length > 0),
-      Effect.orElseSucceed(() => true),
-    );
+  const forgeCapabilities: PullRequestService["Service"]["forgeCapabilities"] = Effect.fn(
+    "PullRequestService.forgeCapabilities",
+  )(function* (projectId, links, branch) {
+    const { projects, supported } = yield* listWorkspaceProjects({ projectId });
+    const hosts = new Map<string, Array<"ci_logs" | "ci_rerun">>();
+    const add = ({ host, api }: SupportedProject, key = host.toLowerCase()) => {
+      const tools: Array<"ci_logs" | "ci_rerun"> = [];
+      if (api.getCheckLogs) tools.push("ci_logs");
+      if (api.rerunChecks) tools.push("ci_rerun");
+      hosts.set(key, tools);
+    };
+    for (const project of supported) add(project);
+    // Numbered PRs use the checkout's host when present. The branch PR is addressed by URL.
+    const identity = projects[0]?.repositoryIdentity;
+    const own =
+      identity &&
+      sourceControlDefinitions.changeRequestHost(identity, identity.provider)?.toLowerCase();
+    const tried = new Set<string>();
+    for (const link of branch ? [branch, ...links] : links) {
+      const host = link.host.toLowerCase();
+      if (hosts.has(host) || (own && host !== own && link !== branch)) continue;
+      const key = listCursorKey(host, link.repository);
+      if (tried.has(key)) continue;
+      tried.add(key);
+      const project = yield* requireProject({ projectId, ...link }).pipe(
+        Effect.catchTags({ PullRequestUnavailableError: () => Effect.undefined }),
+      );
+      if (project) add(project, host);
+    }
+    return hosts;
+  }, withSharedProjectReads);
 
   const addressedProject: PullRequestService["Service"]["addressedProject"] = (projectId) =>
     listWorkspaceProjects({ projectId }).pipe(
@@ -4774,7 +4805,7 @@ const make = Effect.gen(function* () {
     if (read === undefined) {
       return yield* new PullRequestOperationError({
         operation: "checkLogs",
-        detail: "This host cannot read check logs.",
+        detail: `T3 cannot read check logs on ${project.host}. Follow the repository’s CI instructions or open the check on the host.`,
       });
     }
     const checks = yield* selectChecks(project, input, "checkLogs");
@@ -4811,7 +4842,7 @@ const make = Effect.gen(function* () {
     if (rerun === undefined) {
       return yield* new PullRequestOperationError({
         operation: "rerunChecks",
-        detail: "This host cannot re-run checks.",
+        detail: `T3 cannot re-run checks on ${project.host}. Follow the repository’s CI instructions or open the check on the host.`,
       });
     }
     // A cached failed job may have been retried or superseded since it was displayed.
@@ -5055,7 +5086,7 @@ const make = Effect.gen(function* () {
     ),
     activity: credentialCached(activity),
     changes,
-    servesProject,
+    forgeCapabilities,
     addressedProject,
     preview: credentialCached(preview),
     threadComments,
