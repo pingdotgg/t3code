@@ -122,6 +122,22 @@ describe("main app return location", () => {
     await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe(THREAD_PATH));
   });
 
+  it("does not reopen Settings with Forward after Start from the importer returns to the page under it", async () => {
+    await using screen = await render(<ReturnControls />, { router: "/" });
+    const router = screen.router!;
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+
+    await settled(router, router.navigate({ href: "/settings/about" }));
+    await settled(router, router.navigate({ href: "/welcome#agents:environment-one" }));
+    await settled(router, router.navigate({ to: "/", replace: true }));
+    await vi.waitFor(() => expect(router.state.location.state.__TSR_index).toBe(0));
+
+    using go = vi.spyOn(router.history, "go");
+    router.history.forward();
+    await vi.waitFor(() => expect(go).toHaveBeenCalledWith(-1));
+    await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe("/"));
+  });
+
   it("closes Settings after Back from a project importer that has no page before it", async () => {
     await using screen = await render(<ReturnControls />, {
       router: "/welcome#projects:environment-one",

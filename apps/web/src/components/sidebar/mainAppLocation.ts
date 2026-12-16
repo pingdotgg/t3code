@@ -44,8 +44,8 @@ interface AppModalReturnLocation {
   /** Whether the history entry is exactly `href`, so it can be stepped back to. */
   readonly isHistoryEntry: boolean;
   readonly threadTarget: ThreadRouteTarget | null;
-  /** The project importer opened from Settings, directly over its entries. */
-  readonly isImporterOverAppModal: boolean;
+  /** Keys of the Settings entries the project importer opened directly over; empty otherwise. */
+  readonly importerOverAppModalKeys: readonly string[];
 }
 // Pages a modal can return to, in history order; the last one is under the current entry. A
 // stack, because a page opened from a modal (the project importer) can be left back to that modal.
@@ -84,11 +84,11 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
     const historyIndex = router.state.location.state.__TSR_index;
     // A page at or after this entry was replaced or left by going back, so it is no longer
     // under the current entry.
-    let replacedImporterOverAppModal = false;
+    let replacedImporterOverAppModalKeys: readonly string[] = [];
     while ((appModalReturnLocations.at(-1)?.historyIndex ?? Number.NaN) >= historyIndex) {
       const left = appModalReturnLocations.pop();
-      if (left?.historyIndex === historyIndex && left.isImporterOverAppModal) {
-        replacedImporterOverAppModal = true;
+      if (left?.historyIndex === historyIndex) {
+        replacedImporterOverAppModalKeys = left.importerOverAppModalKeys;
       }
     }
     if (isAppModalPage(pathname)) {
@@ -96,17 +96,19 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
       if (key) appModalEntryKeys.push(key);
       return;
     }
-    const isOverAppModal = appModalEntryKeys.length > 0;
+    const precedingAppModalKeys = appModalEntryKeys;
     appModalEntryKeys = [];
     const returnLocation = appModalReturnLocations.at(-1);
     // Leaving the importer forward closes Settings too: step back to the page Settings opened
     // over and push again, so the modal's entries are dropped as when Settings closes.
     if (
-      replacedImporterOverAppModal &&
+      replacedImporterOverAppModalKeys.length > 0 &&
       !isImporterPage(pathname) &&
       returnLocation?.isHistoryEntry &&
       returnLocation.historyIndex >= initialHistoryIndex
     ) {
+      // Returning to the same URL pushes nothing, which would leave Settings a Forward stop.
+      dismissAppModalEntries(replacedImporterOverAppModalKeys);
       const { href } = router.state.location;
       const unsubscribe = router.history.subscribe(() => {
         unsubscribe();
@@ -121,7 +123,7 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
       historyIndex,
       isHistoryEntry: href === router.state.location.href,
       threadTarget: resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {}),
-      isImporterOverAppModal: isOverAppModal && isImporterPage(pathname),
+      importerOverAppModalKeys: isImporterPage(pathname) ? precedingAppModalKeys : [],
     });
     if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
   };
