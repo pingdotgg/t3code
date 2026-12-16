@@ -65,6 +65,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly version?: string | null;
   readonly signedIn?: boolean;
   readonly unified?: boolean;
+  readonly userHome?: string;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -88,7 +89,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
     authMethod: "oauth-personal",
-    environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
+    environment: { PATH: "/usr/bin:/bin", HOME: input.userHome ?? USER_HOME },
     executable: Effect.succeed({
       executablePath,
       version: input.version === undefined ? "1.5.22" : input.version,
@@ -187,6 +188,30 @@ describe("Antigravity usage limits", () => {
         expect(yield* usage.accountEmail).toBe("person@x.com");
         yield* usage.clear;
         expect(yield* usage.accountEmail).toBeUndefined();
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("runs an agy launcher that finds its binary under the user's home", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const userHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-home-" });
+        const binary = path.join(userHome, ".local", "libexec", "agy");
+        yield* fs.makeDirectory(path.dirname(binary), { recursive: true });
+        yield* fs.writeFileString(
+          binary,
+          `#!/bin/sh\n${writeLoginLog}\nprintf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}\n`,
+        );
+        yield* fs.chmod(binary, 0o755);
+        // Some agy installs put a /bin/sh launcher on PATH that execs `$HOME/.local/libexec/agy`.
+        const usage = yield* probeWith({
+          userHome,
+          script: 'exec "$HOME/.local/libexec/agy" "$@"',
+        });
+        const limits = yield* usage.probe;
+        expect(limits.unavailable).toBeUndefined();
+        expect(limits.windows).toHaveLength(3);
       }).pipe(Effect.scoped),
     );
 
