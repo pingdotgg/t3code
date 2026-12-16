@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the SDK's synchronous spawn callback must record ownership before releasing the child.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -37,6 +38,69 @@ const readRecord = (recordPath: string) => {
   }
 };
 
+/** The macOS process calls, replaceable so tests run on any host and signal nothing real. */
+export const DarwinSystem = Context.Reference<{
+  readonly execFileSync: (
+    file: string,
+    args: ReadonlyArray<string>,
+    options: NodeChildProcess.ExecFileSyncOptionsWithStringEncoding,
+  ) => string;
+  readonly kill: (pid: number, signal: NodeJS.Signals) => void;
+}>("t3/process/ProviderProcesses/DarwinSystem", {
+  defaultValue: () => ({
+    execFileSync: NodeChildProcess.execFileSync,
+    kill: (pid, signal) => process.kill(pid, signal),
+  }),
+});
+
+// macOS has no /proc, and the ACP tree controller is Linux only, so ask ps. `lstart` has whole
+// seconds, so a pid reused within the same second is not detected. Returns undefined for a pid
+// that is gone or a zombie, and throws when ps cannot tell.
+const darwinIdentity = (system: typeof DarwinSystem.Service, pid: number) => {
+  let output: string;
+  try {
+    output = system.execFileSync(
+      "/bin/ps",
+      ["-o", "pid=,ppid=,pgid=,stat=,lstart=", "-p", String(pid)],
+      {
+        encoding: "utf8",
+        env: { ...process.env, LC_ALL: "C", TZ: "UTC0" },
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 5_000,
+      },
+    );
+  } catch (cause) {
+    // ps exits 1 when no process has the pid.
+    if ((cause as { readonly status?: unknown }).status === 1) return undefined;
+    throw cause;
+  }
+  const [, ppid, pgid, state, ...started] = output.trim().split(/\s+/);
+  if (state?.startsWith("Z")) return undefined;
+  const startedAt = Date.parse(`${started.join(" ")} UTC`);
+  if (!Number.isFinite(startedAt)) throw new Error(`Cannot read the start time of pid ${pid}`);
+  return { pid, ppid: Number(ppid), pgid: Number(pgid), startTime: `darwin:${startedAt / 1_000}` };
+};
+
+const linuxProcesses = () => {
+  const boot = NodeFS.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+  const controller = PosixProcessTree.makePosixProcessTreeController("linux");
+  return {
+    identity: (pid: number) => {
+      const observed = controller.identity(pid);
+      if (observed === undefined || PosixProcessTree.posixProcessIsZombie(observed)) {
+        return undefined;
+      }
+      return { ...observed, startTime: `${boot}:${observed.startTime}` };
+    },
+    signalKill: (pid: number) => controller.signalProcess(pid, "SIGKILL"),
+  };
+};
+
+const darwinProcesses = (system: typeof DarwinSystem.Service) => ({
+  identity: (pid: number) => darwinIdentity(system, pid),
+  signalKill: (pid: number) => system.kill(pid, "SIGKILL"),
+});
+
 export const ProviderProcesses = Context.Reference<{
   readonly register?: (pid: number) => () => void;
   readonly hasOtherLiveOwner: boolean;
@@ -44,24 +108,20 @@ export const ProviderProcesses = Context.Reference<{
 
 const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
-  if (platform !== "linux") return { hasOtherLiveOwner: false };
+  if (platform !== "linux" && platform !== "darwin") return { hasOtherLiveOwner: false };
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const processLauncher = yield* ProcessLauncher.ProcessLauncher;
   const runSync = Effect.runSyncWith(yield* Effect.context<never>());
   const directory = NodePath.join(stateDir, "provider-processes");
   const hostname = NodeOS.hostname();
-  const boot = NodeFS.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-  const controller = PosixProcessTree.makePosixProcessTreeController(platform);
-  const identity = (pid: number) => {
-    const observed = controller.identity(pid);
-    if (observed === undefined || PosixProcessTree.posixProcessIsZombie(observed)) return undefined;
-    return { ...observed, startTime: `${boot}:${observed.startTime}` };
-  };
+  const darwinSystem = yield* DarwinSystem;
+  const { identity, signalKill } =
+    platform === "linux" ? linuxProcesses() : darwinProcesses(darwinSystem);
   const matches = (expected: typeof ProcessIdentity.Type) =>
     identity(expected.pid)?.startTime === expected.startTime;
   const kill = (survivor: typeof ProcessIdentity.Type) => {
     try {
-      controller.signalProcess(survivor.pid, "SIGKILL");
+      signalKill(survivor.pid);
     } catch {}
   };
   const owner = identity(process.pid);
@@ -100,29 +160,37 @@ const make = Effect.gen(function* () {
     const record = readRecord(recordPath);
     if (record === undefined) continue;
     if (record.hostname !== hostname || record.stateDir !== stateDir) continue;
-    if (matches(record.owner)) {
-      if (record.owner.pid !== process.pid) hasOtherLiveOwner = true;
-      continue;
-    }
-    let survived = false;
-    for (const survivor of record.processes) {
-      if (survivor.pid === process.pid || !matches(survivor)) continue;
-      // Never infer ownership from argv, executable names, or group membership.
-      // As in the ACP controller, starttime blocks reuse between observations.
-      // Node has no pidfd_send_signal, so the final read-to-signal race remains.
-      kill(survivor);
-      for (let attempt = 0; matches(survivor) && !survived; attempt++) {
-        survived = attempt === 100;
-        if (!survived) yield* Effect.sleep("10 millis");
+    const reap = Effect.gen(function* () {
+      if (matches(record.owner)) {
+        if (record.owner.pid !== process.pid) hasOtherLiveOwner = true;
+        return;
       }
-    }
-    // Like a failed slice stop, an unkillable CLI must not keep the server down;
-    // its record stays so the next start retries.
-    if (survived) {
-      yield* Effect.logWarning("Could not stop a provider left by a previous server", { file });
-      continue;
-    }
-    NodeFS.rmSync(recordPath, { force: true });
+      let survived = false;
+      for (const survivor of record.processes) {
+        if (survivor.pid === process.pid || !matches(survivor)) continue;
+        // Never infer ownership from argv, executable names, or group membership.
+        // As in the ACP controller, starttime blocks reuse between observations.
+        // Node has no pidfd_send_signal, so the final read-to-signal race remains.
+        kill(survivor);
+        for (let attempt = 0; matches(survivor) && !survived; attempt++) {
+          survived = attempt === 100;
+          if (!survived) yield* Effect.sleep("10 millis");
+        }
+      }
+      // Like a failed slice stop, an unkillable CLI must not keep the server down;
+      // its record stays so the next start retries.
+      if (survived) {
+        yield* Effect.logWarning("Could not stop a provider left by a previous server", { file });
+        return;
+      }
+      NodeFS.rmSync(recordPath, { force: true });
+    });
+    // Only darwin's ps can fail to answer; the record then stays for the next start.
+    yield* reap.pipe(
+      Effect.catchDefect((cause) =>
+        Effect.logWarning("Could not check a provider left by a previous server", { file, cause }),
+      ),
+    );
   }
 
   // The launcher's own parent is checked so a reused PID of a dead launcher is not trusted.

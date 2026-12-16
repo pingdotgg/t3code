@@ -177,3 +177,154 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("ProviderProcess
     ),
   );
 });
+
+// A fake process table stands in for macOS, so these run on every host and signal nothing real.
+const LSTART = "Wed Dec 16 12:00:00 2026";
+const LATER = "Wed Dec 16 12:00:01 2026";
+const START = `darwin:${Date.UTC(2026, 11, 16, 12, 0, 0) / 1000}`;
+type Row = { readonly ppid?: number; readonly stat?: string; readonly lstart?: string };
+
+const fakeDarwin = (rows: ReadonlyArray<readonly [number, Row]>) => {
+  const table = new Map<number, Row>([[process.pid, {}], ...rows]);
+  const killed: Array<number> = [];
+  const calls: Array<{ file: string; args: ReadonlyArray<string>; options: unknown }> = [];
+  const failing = new Set<number>();
+  const system: typeof ProviderProcesses.DarwinSystem.Service = {
+    execFileSync: (file, args, options) => {
+      calls.push({ file, args, options });
+      const pid = Number(args.at(-1));
+      if (failing.has(pid)) throw Object.assign(new Error("ETIMEDOUT"), { status: null });
+      const row = table.get(pid);
+      if (row === undefined) throw Object.assign(new Error("no such pid"), { status: 1 });
+      return `${pid} ${row.ppid ?? 1} ${pid} ${row.stat ?? "S"}  ${row.lstart ?? LSTART}    \n`;
+    },
+    kill: (pid) => {
+      killed.push(pid);
+      table.delete(pid);
+    },
+  };
+  return { killed, calls, failing, system };
+};
+
+const writeRecords = (
+  records: ReadonlyArray<{
+    readonly owner: readonly [number, string];
+    readonly processes: ReadonlyArray<readonly [number, string]>;
+  }>,
+) =>
+  Effect.gen(function* () {
+    const { stateDir } = yield* ServerConfig.ServerConfig;
+    const directory = NodePath.join(stateDir, "provider-processes");
+    NodeFS.mkdirSync(directory, { recursive: true });
+    return records.map(({ owner, processes }) => {
+      const instanceId = NodeCrypto.randomUUID();
+      const path = NodePath.join(directory, `${instanceId}.json`);
+      NodeFS.writeFileSync(
+        path,
+        JSON.stringify({
+          version: 1,
+          instanceId,
+          hostname: NodeOS.hostname(),
+          stateDir,
+          owner: { pid: owner[0], startTime: owner[1] },
+          processes: processes.map(([pid, startTime]) => ({ pid, startTime, pgid: pid })),
+        }),
+      );
+      return path;
+    });
+  });
+
+const darwinTest = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.scoped,
+    Effect.provideService(HostProcess.Platform, "darwin"),
+    Effect.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "t3-darwin-ownership-" }).pipe(
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
+  );
+
+describe("ProviderProcesses on darwin", () => {
+  it.live("records a provider with the start time ps reports", () =>
+    darwinTest(
+      Effect.gen(function* () {
+        const ps = fakeDarwin([[4001, { ppid: process.pid }]]);
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const context = yield* Layer.build(ProviderProcesses.layer).pipe(
+          Effect.provideService(ProviderProcesses.DarwinSystem, ps.system),
+        );
+        const register = Context.get(context, ProviderProcesses.ProviderProcesses).register;
+        assert(register !== undefined);
+        register(4001);
+        const directory = NodePath.join(stateDir, "provider-processes");
+        const processes = NodeFS.readdirSync(directory).flatMap(
+          (file) =>
+            JSON.parse(NodeFS.readFileSync(NodePath.join(directory, file), "utf8")).processes,
+        );
+        expect(processes).toEqual([{ pid: 4001, startTime: START, pgid: 4001 }]);
+        expect(ps.calls.at(-1)).toMatchObject({
+          file: "/bin/ps",
+          args: ["-o", "pid=,ppid=,pgid=,stat=,lstart=", "-p", "4001"],
+          options: { env: { LC_ALL: "C", TZ: "UTC0" } },
+        });
+      }),
+    ),
+  );
+
+  it.live("kills only live recorded processes whose start time still matches", () =>
+    darwinTest(
+      Effect.gen(function* () {
+        const ps = fakeDarwin([
+          [4001, {}],
+          [4002, { lstart: LATER }],
+          [4003, { stat: "Z" }],
+          [4004, {}],
+          [4005, { lstart: LATER }],
+          [4006, {}],
+          [4007, {}],
+        ]);
+        const paths = yield* writeRecords([
+          { owner: [3000, START], processes: [[4001, START]] },
+          { owner: [3000, START], processes: [[4002, START]] },
+          { owner: [3000, START], processes: [[4003, START]] },
+          { owner: [4004, START], processes: [[4006, START]] },
+          // The owner's pid now belongs to another process, so its provider is orphaned.
+          { owner: [4005, START], processes: [[4007, START]] },
+        ]);
+        const context = yield* Layer.build(ProviderProcesses.layer).pipe(
+          Effect.provideService(ProviderProcesses.DarwinSystem, ps.system),
+        );
+        expect(Context.get(context, ProviderProcesses.ProviderProcesses).hasOtherLiveOwner).toBe(
+          true,
+        );
+        expect(ps.killed.toSorted()).toEqual([4001, 4007]);
+        expect(paths.map((path) => NodeFS.existsSync(path))).toEqual([
+          false,
+          false,
+          false,
+          true,
+          false,
+        ]);
+      }),
+    ),
+  );
+
+  it.live("keeps the record and signals nothing when ps cannot tell", () =>
+    darwinTest(
+      Effect.gen(function* () {
+        const ps = fakeDarwin([
+          [4001, {}],
+          [4004, {}],
+        ]);
+        ps.failing.add(4004);
+        const paths = yield* writeRecords([{ owner: [4004, START], processes: [[4001, START]] }]);
+        yield* Layer.build(ProviderProcesses.layer).pipe(
+          Effect.provideService(ProviderProcesses.DarwinSystem, ps.system),
+        );
+        expect(ps.killed).toEqual([]);
+        expect(NodeFS.existsSync(paths[0]!)).toBe(true);
+      }),
+    ),
+  );
+});
