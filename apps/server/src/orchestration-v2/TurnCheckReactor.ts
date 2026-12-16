@@ -122,6 +122,8 @@ const make = Effect.gen(function* () {
       observeCompletion: {
         onOutputLine: (line) =>
           Effect.sync(() => {
+            // PowerShell echoes the completion wrapper's continuation lines with a ">> " prompt.
+            if (line.startsWith(">> ")) return;
             lines.push(line);
             if (lines.length > TURN_CHECK_OUTPUT_LINES) lines.shift();
           }),
