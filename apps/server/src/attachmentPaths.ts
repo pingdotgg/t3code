@@ -7,6 +7,7 @@ export function hasVersionedText(extension: string) {
     extension === ".odp" ||
     extension === ".ipynb" ||
     extension === ".xlsx" ||
+    extension === ".docx" ||
     extension === ".epub"
   );
 }
