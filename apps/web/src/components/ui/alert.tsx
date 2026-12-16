@@ -112,7 +112,7 @@ function Alert({
             {icon}
           </div>
         )}
-        {/* Capped at its text's width, so a short message in a w-fit alert keeps the action on its line. */}
+        {/* max-w-max: in a w-fit alert, a basis wider than short text would wrap the action. */}
         {content.length > 0 && (
           <div className="flex min-w-0 max-w-max grow basis-[min(10rem,calc(100%-1.5rem))] flex-col gap-0.5">
             {content}
