@@ -1728,13 +1728,25 @@ const agentScope: Parameters<ThreadHandoff.ThreadHandoff["Service"]["propose"]>[
 };
 
 /** The laptop's thread with its agent mid-turn, which `release` ends. */
-const runningThread = (laptopFolder: string, boxFolder: string, root: string) =>
+const runningThread = (
+  laptopFolder: string,
+  boxFolder: string,
+  root: string,
+  laptopProjects?: ReadonlyArray<Project>,
+) =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
     const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
     const b = yield* serveBox(boxFolder, path.join(root, "box-state"), turns);
     const releases = yield* Queue.unbounded<void>();
-    const a = yield* makeLaptop(laptopFolder, turns, Queue.take(releases));
+    const a = yield* makeLaptop(
+      laptopFolder,
+      turns,
+      Queue.take(releases),
+      undefined,
+      undefined,
+      laptopProjects,
+    );
     yield* linkTo(a.links, b, "full-access");
     yield* a.handoff.start_();
     yield* createThread(a, laptopFolder);
@@ -1815,4 +1827,39 @@ it.live(
         expect(settled.thread.handoff).toMatchObject({ state: "departed" });
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("an agent naming another project of its machine gets that repository's project there", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      // A scratch folder with a commit and no remote: its own repository matches nothing there.
+      const scratch = path.join(root, "laptop-scratch");
+      yield* fileSystem.makeDirectory(scratch);
+      yield* git(scratch, ["init", "--quiet", "--initial-branch=main"]);
+      yield* fileSystem.writeFileString(path.join(scratch, "notes.md"), "# findings\n");
+      yield* git(scratch, ["add", "."]);
+      yield* git(scratch, ["commit", "--quiet", "-m", "start"]);
+      const { a } = yield* runningThread(scratch, boxRepo, root, [
+        projectAt("project:laptop", scratch),
+        projectAt("project:repo", laptopRepo),
+      ]);
+
+      const proposed = yield* a.handoff.propose(agentScope, {
+        environmentId: box.environmentId,
+        projectId: ProjectId.make("project:repo"),
+      });
+      expect(proposed).toMatchObject({ environmentId: box.environmentId });
+      const card = yield* a.orchestrator
+        .getThreadProjection(threadId)
+        .pipe(
+          Effect.map((projection) =>
+            projection.turnItems.find((item) => item.type === "handoff_request"),
+          ),
+        );
+      expect(card).toMatchObject({ projectId: "project:box" });
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );

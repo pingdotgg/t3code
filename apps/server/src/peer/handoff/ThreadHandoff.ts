@@ -1017,14 +1017,6 @@ const make = Effect.gen(function* () {
       if (yield* cannotPack(thread)) {
         return yield* new ThreadHandoffError({ reason: "refused", message: NOT_GIT });
       }
-      // Agents see their own machine's project ids; the destination's is matched by repository.
-      const projectHint =
-        input.projectId === undefined ||
-        Option.isSome(
-          yield* projects.getById(input.projectId).pipe(Effect.orElseSucceed(Option.none)),
-        )
-          ? undefined
-          : input.projectId;
       const suggested =
         input.environmentId === undefined
           ? undefined
@@ -1032,6 +1024,31 @@ const make = Effect.gen(function* () {
               Effect.map(Option.getOrUndefined),
               Effect.orElseSucceed(() => undefined),
             );
+      const named =
+        input.projectId === undefined
+          ? undefined
+          : yield* projects.getById(input.projectId).pipe(
+              Effect.map(Option.getOrUndefined),
+              Effect.orElseSucceed(() => undefined),
+            );
+      // Agents see their own machine's project ids: the one named here is matched there by its
+      // repository now, so a project that machine lacks is refused before the user accepts.
+      let projectHint = named === undefined ? input.projectId : undefined;
+      if (named !== undefined && input.environmentId !== undefined && suggested !== undefined) {
+        const match = yield* inspectRemoteProject(
+          scopeFor(thread),
+          input.environmentId,
+          named.id,
+        ).pipe(
+          Effect.mapError(
+            (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
+          ),
+        );
+        if (match.projectId === null) {
+          return yield* new ThreadHandoffError({ reason: "refused", message: match.reason });
+        }
+        projectHint = match.projectId;
+      }
       const suggestion =
         input.environmentId === undefined
           ? {}
