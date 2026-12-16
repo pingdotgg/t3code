@@ -23923,10 +23923,10 @@
   "08f33bc5c4b000c6": "Koordinatorchatten är inte tillgänglig.",
   "43aa34b36c281a80": "Det gick inte att starta pipelinen.",
   "8ea341bc1e9c6c0b": "Running",
-  "2dd42284e686b948": [
+  "a2cad1e7788ab260": [
     "Cancel \"",
     ["name"],
-    "\"?\\nThe running step is stopped. You can retry or skip it afterwards."
+    "\"?\nThe running step is stopped. You can retry or skip it afterwards."
   ],
   "7760192626f9dace": [
     [
@@ -23997,10 +23997,10 @@
     ]
   ],
   "65bff35152f2c7f2": "Lägg till minst ett steg.",
-  "c31e00973caa61b0": [
+  "fb3c3a836a8e643d": [
     "Rerun from \"",
     ["name"],
-    "\"?\\nThis step and every step after it run again. Earlier steps keep their results."
+    "\"?\nThis step and every step after it run again. Earlier steps keep their results."
   ],
   "0f93fcac5b061130": ["valfritt, upp till ", ["max"]],
   "f2f0123fedd40a9b": "Koordinator",
