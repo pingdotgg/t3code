@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - plain local servers stand in for LAN services.
+// oxlint-disable effecttsgo/node-builtin-import -- plain local servers stand in for LAN services.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
@@ -429,6 +429,7 @@ describe("HtmlRender", () => {
         .publish({ localImages: true, threadId, path: huge, title: "X", height: 200 })
         .pipe(Effect.flip);
       expect(tooLarge).toBeInstanceOf(HtmlRender.HtmlRenderFileTooLargeError);
+      expect(tooLarge.message).toBe(`${huge} is 25.1 MiB; a page must be at most 25.0 MiB.`);
     }).pipe(Effect.provide(layerTest)),
   );
 
