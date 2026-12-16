@@ -356,7 +356,7 @@ import {
   RevertConfirmHost,
 } from "./chat/ChatOverlayHosts";
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
-import { useCitedHistory } from "./chat/citationProcedure";
+import { useCitedHistory, useUserMessageHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
@@ -378,6 +378,7 @@ import {
   WorkspaceTitlebarControls,
 } from "./chat/PanelLayoutControls";
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
+import { ThreadPurposeCard } from "./chat/ThreadPurposeCard";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import {
@@ -945,6 +946,28 @@ export default function ChatView(props: ChatViewProps) {
     pendingServerThreadStartFromOriginByThreadId,
     setPendingServerThreadStartFromOriginByThreadId,
   ] = useState<Record<string, boolean>>({});
+  const [purposeJump, setPurposeJump] = useState<{
+    threadKey: string;
+    key: string;
+    messageId: MessageId;
+  } | null>(null);
+  if (purposeJump && purposeJump.threadKey !== routeThreadKey) setPurposeJump(null);
+  const jumpToPaused = useStableCallback((messageId: MessageId) => {
+    setPurposeJump({ threadKey: routeThreadKey, key: newMessageId(), messageId });
+  });
+  const pendingJump = purposeJump?.threadKey === routeThreadKey ? purposeJump : null;
+  const jumpHistory = useUserMessageHistory(
+    pendingJump && { ...routeThreadRef, key: pendingJump.key, messageId: pendingJump.messageId },
+  );
+  const finishJump = useStableCallback((found: boolean) => {
+    if (!found)
+      toastManager.add({ type: "warning", title: gt`Could not load the earlier message` });
+    setPurposeJump(null);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Report a failed history request once and release its subscription.
+  useEffect(() => {
+    if (jumpHistory._tag === "failed") finishJump(false);
+  }, [jumpHistory, finishJump]);
   const legendListRef = useRef<LegendListRef | null>(null);
   const conversationArea = workspaceAreaProps("conversation", 1, gt`Conversation`);
   const [composerOverlayElement, setComposerOverlayElement] = useState<HTMLDivElement | null>(null);
@@ -4156,6 +4179,8 @@ export default function ChatView(props: ChatViewProps) {
                   activeThreadKey={activeThreadKey}
                   syncing={threadSyncPhase !== null}
                   detailLoading={threadDetailLoading}
+                  purposeJump={jumpHistory._tag === "found" ? pendingJump : null}
+                  onPurposeJump={finishJump}
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
                   onCiteAssistantText={citeAssistantTextStable}
@@ -4645,6 +4670,20 @@ export default function ChatView(props: ChatViewProps) {
                 />
 
                 <ThreadDetailsPanel
+                  below={
+                    serverProjection?.thread.purpose &&
+                    serverProjection.thread.id === detailsThreadId ? (
+                      <ThreadPurposeCard
+                        key={routeThreadKey}
+                        card={serverProjection.thread.purpose}
+                        threadRef={{
+                          environmentId: detailsEnvironmentId,
+                          threadId: detailsThreadId,
+                        }}
+                        onJump={jumpToPaused}
+                      />
+                    ) : null
+                  }
                   anchor={threadPanelPopoverAnchorRef}
                   handle={threadPanelPopoverHandle}
                   forceNewWorktree={multipleModelSelections !== null}

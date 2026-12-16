@@ -57,7 +57,7 @@ import { Menu, MenuPopup } from "../ui/menu";
 
 interface ThreadDetailsPanelProps extends Pick<
   ComponentProps<typeof ThreadDetailsCard>,
-  "anchor" | "handle"
+  "anchor" | "handle" | "below"
 > {
   forceNewWorktree?: boolean;
   environmentId: EnvironmentId;
@@ -162,6 +162,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   return (
     <ThreadDetailsCard
       threadRef={{ environmentId: props.environmentId, threadId: props.threadId }}
+      below={props.below}
       anchor={props.anchor}
       handle={props.handle}
       contentKey={`${order.join()}:${THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])

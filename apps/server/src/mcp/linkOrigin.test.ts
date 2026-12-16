@@ -680,6 +680,47 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
     }),
   );
 
+  it.effect(
+    "keeps a pinned purpose through a focus change and exposes the automatic summary on unpin",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = yield* usersOwnThread;
+        const update = (focus: string, previous: "pause" | "keep" | "clear") =>
+          call(trusted, "t3_thread_update", {
+            threadId,
+            action: "purpose",
+            purpose: { summary: { text: focus, scope: [] }, focus, previous },
+          }).pipe(
+            Effect.tap((result) =>
+              Effect.sync(() => assert.isFalse(result.isError, JSON.stringify(result.content))),
+            ),
+          );
+        const pin = (text: string | null) =>
+          orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make(text ? "pin" : "unpin"),
+            threadId,
+            purpose: { type: "pin", value: text ? { text, scope: [] } : null },
+          });
+        const read = () =>
+          orchestrator.getThreadProjection(threadId).pipe(Effect.map((p) => p.thread.purpose));
+        yield* update("Measure load", "keep");
+        yield* pin("Manage jobs");
+        yield* update("Investigate cleanup", "pause");
+        yield* update("Check exclusions", "keep");
+        const card = yield* read();
+        assert.equal(card?.pinned?.text, "Manage jobs");
+        assert.equal(card?.focus.text, "Check exclusions");
+        assert.equal(card?.paused?.text, "Measure load");
+        yield* pin(null);
+        assert.isNull((yield* read())?.pinned);
+        assert.equal((yield* read())?.summary.text, "Check exclusions");
+        yield* update("Measure load", "clear");
+        assert.isNull((yield* read())?.paused);
+      }),
+  );
+
   it.effect("records an agent's answer to a live question as the agent's, not the user's", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

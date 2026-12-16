@@ -37,6 +37,22 @@ const notLoaded = {
 } satisfies CitedThreadSnapshot;
 
 describe("loadCitedHistory", () => {
+  it("loads a paused user message through multiple pages without treating it as a citation", async () => {
+    let pages = 0;
+    const target = { ...notLoaded, message: "user" } as const;
+    const result = await loadCitedHistory({
+      signal: new AbortController().signal,
+      userMessage: true,
+      readThread: async () => (pages === 2 ? target : notLoaded),
+      loadThrough: async () => {
+        pages++;
+        return { _tag: "loaded" };
+      },
+    });
+    expect(result._tag).toBe("found");
+    expect((await scriptedHistory([target]).run())._tag).toBe("failed");
+  });
+
   it("pages history toward a response outside the loaded window", async () => {
     const history = scriptedHistory([notLoaded, notLoaded, { ...notLoaded, message: "assistant" }]);
     await expect(history.run()).resolves.toEqual({ _tag: "found" });

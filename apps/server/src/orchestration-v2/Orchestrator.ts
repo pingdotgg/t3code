@@ -1,4 +1,6 @@
 import type {
+  ThreadPurpose,
+  ThreadPurposeUpdate,
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
   OrchestrationV2SearchThreadInput,
@@ -935,6 +937,26 @@ function askedForLinkedMachine(
   const normalize = (text: string | undefined) => text?.trim().toLowerCase() ?? "";
   const hint = normalize(card.hint);
   return hint !== "" && hint === normalize(linked.hint) && hint === normalize(linked.linkedLabel);
+}
+
+function updatePurpose(
+  current: ThreadPurpose | undefined,
+  update: ThreadPurposeUpdate,
+): ThreadPurpose | undefined {
+  if (update.type === "pin") return current && { ...current, pinned: update.value };
+  const { summary, focus, previous } = update.value;
+  return {
+    summary,
+    pinned: current?.pinned ?? null,
+    focus:
+      current?.focus.text === focus ? current.focus : { text: focus, messageId: update.messageId },
+    paused:
+      previous === "pause"
+        ? (current?.focus ?? null)
+        : previous === "clear"
+          ? null
+          : (current?.paused ?? null),
+  };
 }
 
 // A workspace change detaches the session, which can settle the calling run at once. Queuing its
@@ -5875,6 +5897,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   };
           return {
             ...thread,
+            ...(command.purpose === undefined
+              ? {}
+              : { purpose: updatePurpose(thread.purpose, command.purpose) }),
             ...(command.title === undefined ? {} : { title: command.title, titleRenamed: true }),
             ...(command.limitRecovery === undefined ? {} : { limitRecovery }),
             ...(command.limitRecovery !== undefined &&

@@ -16,6 +16,7 @@ import { expect, vi } from "vite-plus/test";
 import * as ServerSettings from "../serverSettings.ts";
 import { SECRET_REDACTED } from "../settingsSecrets.ts";
 import * as TextGenerators from "./TextGenerators.ts";
+import { evaluateThreadPurpose } from "./ThreadPurpose.ts";
 
 const ID = ProviderInstanceId.make("router");
 
@@ -188,5 +189,141 @@ it.effect("checks unsaved settings, keeping the saved key behind a redaction mar
       .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream), Effect.flip);
     expect(refused.detail).toContain("policy");
     expect(seen).toHaveLength(requestsBefore);
+  }),
+);
+
+it.effect("thread purpose only sends requests to an enabled loopback generator", () =>
+  Effect.gen(function* () {
+    const upstream = vi.fn<typeof fetch>(async (_url, init) => {
+      expect(init?.redirect).toBe("error");
+      expect(JSON.parse(String(init?.body))).toMatchObject({
+        model: "qwen",
+        chat_template_kwargs: { enable_thinking: false },
+        messages: [
+          { role: "system", content: "instructions" },
+          { role: "user", content: "input" },
+        ],
+      });
+      return Response.json({ choices: [{ message: { content: "ok" } }] });
+    });
+    const generate = (config: Partial<TextGeneratorConfig>) =>
+      TextGenerators.TextGenerators.pipe(
+        Effect.flatMap((service) => service.localQwen(ID, "qwen", "instructions", "input")),
+        Effect.provide(layer(config)),
+        Effect.provideService(FetchHttpClient.Fetch, upstream),
+      );
+    const baseUrl = "http://127.0.0.1:17549/v1";
+    yield* Effect.flip(generate({ baseUrl: "https://127.0.0.1.example.com/v1" }));
+    yield* Effect.flip(generate({ baseUrl, enabled: false }));
+    expect(upstream).not.toHaveBeenCalled();
+    expect(yield* generate({ baseUrl })).toBe("ok");
+    expect(upstream).toHaveBeenCalledTimes(1);
+  }),
+);
+
+it.effect("Jev selects the transition, and only local Qwen writes the card", () =>
+  Effect.gen(function* () {
+    const jev = ProviderInstanceId.make("jev");
+    const target = { id: ID, model: "local" };
+    const config = TextGenerators.layer.pipe(
+      Layer.provide(
+        ServerSettings.layerTest({
+          textGenerators: {
+            [ID]: { kind: "openaiCompatible", baseUrl: "http://127.0.0.1:17549/v1" },
+            [jev]: {
+              kind: "openaiCompatible",
+              baseUrl: "https://api.typesafe.ai/v1",
+              apiKey: "test-only",
+            },
+          },
+        }),
+      ),
+      Layer.provide(FetchHttpClient.layer),
+      Layer.provide(NodeServices.layer),
+      Layer.provide(NodeCrypto.layer),
+    );
+    const card = {
+      summary: { text: "Organize a walk", scope: [] },
+      focus: { text: "Choose a route", messageId: null },
+      paused: null,
+      pinned: { text: "Pin stays local", scope: [] },
+    };
+    const requests = ["Plan the menu"];
+    const upstream = vi.fn<typeof fetch>();
+    const run = evaluateThreadPurpose(target, card, requests, jev).pipe(
+      Effect.provide(config),
+      Effect.provideService(FetchHttpClient.Fetch, upstream),
+    );
+    const reply = (choice: string, confidence: number) =>
+      Response.json({ answers: { transition: { type: "choice", choice, confidence } } });
+    upstream.mockResolvedValueOnce(reply("pause", 0.9)).mockResolvedValueOnce(
+      Response.json({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                summary: card.summary,
+                focus: "Plan the menu",
+                previous: "clear",
+              }),
+            },
+          },
+        ],
+      }),
+    );
+    expect((yield* run)?.previous).toBe("pause");
+    const [url, init] = upstream.mock.calls[0]!;
+    const [writer] = upstream.mock.calls[1]!;
+    expect(String(url)).toBe("https://api.typesafe.ai/v1/systemone");
+    expect(init?.redirect).toBe("error");
+    expect(JSON.parse(String(init?.body)).state).toEqual({
+      focus: card.focus.text,
+      paused: null,
+      history: [],
+      latest: requests[0],
+    });
+    expect(String(writer)).toBe("http://127.0.0.1:17549/v1/chat/completions");
+    upstream
+      .mockResolvedValueOnce(reply("unsure", 0.9))
+      .mockResolvedValueOnce(reply("pause", 0.2))
+      .mockResolvedValueOnce(reply("unchanged", 0.9))
+      .mockResolvedValueOnce(reply("resume", 0.99))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    expect(yield* run).toBeNull();
+    expect(yield* run).toBeNull();
+    expect(yield* run).toBeNull();
+    yield* Effect.flip(run);
+    yield* Effect.flip(run);
+    expect(upstream).toHaveBeenCalledTimes(7);
+    const resumed = evaluateThreadPurpose(
+      target,
+      { ...card, focus: { text: "Plan the menu", messageId: null }, paused: card.focus },
+      ["The bridge is open, which route now?"],
+      jev,
+    ).pipe(Effect.provide(config), Effect.provideService(FetchHttpClient.Fetch, upstream));
+    upstream.mockResolvedValueOnce(reply("resume", 0.91)).mockResolvedValueOnce(
+      Response.json({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                summary: { text: "Changed", scope: [] },
+                focus: "Pick a route across the bridge",
+              }),
+            },
+          },
+        ],
+      }),
+    );
+    expect(yield* resumed).toEqual({
+      previous: "clear",
+      summary: card.summary,
+      focus: "Pick a route across the bridge",
+    });
+    const writerRequest = JSON.parse(String(upstream.mock.calls[8]![1]?.body));
+    expect(JSON.parse(writerRequest.messages[1].content)).toEqual({
+      subject: card.focus.text,
+      latest: "The bridge is open, which route now?",
+    });
   }),
 );
