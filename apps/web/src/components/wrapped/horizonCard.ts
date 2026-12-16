@@ -550,6 +550,32 @@ export function measure(
   return measureCtx.measureText(s).width + track * size * s.length;
 }
 
+export interface InkBounds {
+  /* From the text origin to the first ink: the glyph's left side bearing. */
+  readonly left: number;
+  readonly ascent: number;
+  readonly descent: number;
+}
+
+/* Where a string's ink sits against its origin and baseline, so text can be aligned by what is drawn instead of by its em box. */
+export function inkBounds(s: string, size: number, weight: number, mono: boolean): InkBounds {
+  const estimate = {
+    left: size * 0.05,
+    ascent: size * 0.74,
+    descent: /[gjpqy,;]/.test(s) ? size * 0.2 : 0,
+  };
+  if (typeof document === "undefined") return estimate;
+  if (!measureCtx) measureCtx = document.createElement("canvas").getContext("2d");
+  if (!measureCtx) return estimate;
+  measureCtx.font = fontOf(size, weight, mono);
+  const m = measureCtx.measureText(s);
+  return {
+    left: -m.actualBoundingBoxLeft,
+    ascent: m.actualBoundingBoxAscent,
+    descent: Math.max(0, m.actualBoundingBoxDescent),
+  };
+}
+
 export function fit(
   s: string,
   size: number,
