@@ -10,6 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -357,6 +358,12 @@ const cleanupFixture = (
     let outboxStatus: string | null = null;
     let scheduledThreadIds: string[] = [];
     let branchPullRequests: Record<string, GitManager.GitBranchPullRequest> = {};
+    let branchPullRequestLookup:
+      | ((input: {
+          cwd: string;
+          branch: string;
+        }) => Effect.Effect<GitManager.GitBranchPullRequest | null, PlatformError.PlatformError>)
+      | null = null;
     let fullStatusCalls = 0;
     let statusCommands = 0;
     let gitInspections = 0;
@@ -515,8 +522,10 @@ const cleanupFixture = (
       ),
       Effect.provideService(GitManager.GitManager, {
         invalidateStatus: () => Effect.void,
-        branchPullRequest: (input: { branch: string }) =>
-          Effect.sync(() => branchPullRequests[input.branch] ?? null),
+        branchPullRequest: (input: { cwd: string; branch: string }) =>
+          branchPullRequestLookup !== null
+            ? branchPullRequestLookup(input)
+            : Effect.sync(() => branchPullRequests[input.branch] ?? null),
         commitPullRequest: (input: { commit: string }) =>
           Effect.sync(
             () =>
@@ -598,6 +607,9 @@ const cleanupFixture = (
       },
       setBranchPullRequests: (next: typeof branchPullRequests) => {
         branchPullRequests = next;
+      },
+      setBranchPullRequestLookup: (next: typeof branchPullRequestLookup) => {
+        branchPullRequestLookup = next;
       },
       threadBranches: () => threads.map((thread) => thread.branch),
       setOnLiveCheck: (hook: Effect.Effect<void>) => {
@@ -1271,6 +1283,109 @@ it.live.each([
       expect(yield* fs.exists(root)).toBe(outcome === "kept");
     }),
   ),
+);
+
+it.live(
+  "removes a task folder whose thread's pull request was merged in a tracked repository",
+  () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const {
+          service,
+          fs,
+          repo,
+          command,
+          setTaskFolders,
+          setThreads,
+          setBranchPullRequestLookup,
+        } = yield* cleanupFixture({
+          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          worktreeOnMerge: true,
+          worktreeUnchanged: false,
+          worktreeOnDelete: true,
+          worktreeAfterDays: null,
+          worktreeSettledAfterDays: null,
+        });
+        const projectRemote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+        yield* command(projectRemote, ["init", "--bare", "-b", "main"]);
+        yield* command(repo, ["remote", "add", "origin", projectRemote]);
+        yield* command(repo, ["push", "origin", "main"]);
+        const trackedRemote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+        yield* command(trackedRemote, ["init", "--bare", "-b", "main"]);
+        const folder = `${repo}/dist/api`;
+        yield* fs.makeDirectory(folder, { recursive: true });
+        yield* command(folder, ["init", "-b", "main"]);
+        yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
+        yield* command(folder, ["config", "user.name", "Cleanup test"]);
+        yield* fs.writeFileString(`${folder}/tracked.txt`, "original\n");
+        yield* command(folder, ["add", "."]);
+        yield* command(folder, ["commit", "-m", "initial"]);
+        yield* command(folder, ["remote", "add", "origin", trackedRemote]);
+        yield* command(folder, ["push", "origin", "main"]);
+        const context = yield* Layer.build(
+          layerTaskFoldersWithGit({
+            workspaceRoot: repo,
+            trackedFolders: [{ name: "api", path: folder }],
+            thread: null,
+          }).pipe(Layer.provide(NodeCrypto.layer)),
+        );
+        const taskFolders = Context.get(context, TaskFolders.TaskFolders);
+        const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });
+        const { taskFolder } = yield* taskFolders.create({
+          plan: plan!,
+          branch: "task",
+          projectStart: { refName: "main", baseRefName: "main" },
+          startFromOrigin: false,
+          projectCommands: "permitted",
+        });
+        const root = taskFolder.root;
+        const trackedCheckout = taskFolder.repositories[0]!.worktreePath;
+        // The pull request lives in the tracked repository; the project checkout has no commits.
+        yield* fs.writeFileString(`${trackedCheckout}/tracked.txt`, "shipped\n");
+        yield* command(trackedCheckout, ["commit", "-am", "ship"]);
+        yield* command(trackedCheckout, ["push", "origin", "task"]);
+        const headSha = (yield* command(trackedCheckout, ["rev-parse", "HEAD"])).stdout.trim();
+        yield* command(folder, ["merge", "--no-ff", "-m", "merge pull request", "task"]);
+        yield* command(folder, ["push", "origin", "main"]);
+        const trackedRealPath = yield* fs.realPath(trackedCheckout);
+        setBranchPullRequestLookup((input) =>
+          Effect.gen(function* () {
+            // Like the real lookup, the repository comes from the checkout's remotes.
+            if ((yield* fs.realPath(input.cwd)) !== trackedRealPath || input.branch !== "task")
+              return null;
+            return {
+              number: 7,
+              title: "Task",
+              url: "https://github.com/example/api/pull/7",
+              baseRef: "main",
+              headRef: "task",
+              headSha,
+              state: "merged",
+              repositoryKey: null,
+              updatedAt: "2026-06-08T12:00:00.000Z",
+            } as GitManager.GitBranchPullRequest;
+          }),
+        );
+        setTaskFolders(taskFolders);
+        setThreads([
+          shell({
+            branch: "task",
+            worktreePath: taskFolder.projectPath,
+            status: "completed",
+            createdAt: at(-3 * DAY_MS),
+            latestRunCompletedAt: at(-2 * DAY_MS),
+            updatedAt: at(-2 * DAY_MS),
+          }),
+        ]);
+
+        const report = yield* service.runNow;
+
+        expect(report.entries.find((entry) => entry.path === root)).toMatchObject({
+          outcome: "removed",
+        });
+        expect(yield* fs.exists(root)).toBe(false);
+      }),
+    ),
 );
 
 const mergedTaskFolderWithNestedCheckout = (
