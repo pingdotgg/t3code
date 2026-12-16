@@ -103,7 +103,7 @@ export function useProjectGroupUpdate() {
   const canOrganizeProjectGroup = (members: ReadonlyArray<ProjectGroupMember>) =>
     members.every(
       (member) =>
-        serverConfigs.get(member.environmentId)?.environment.capabilities.projectOrganization ===
+        serverConfigs.get(member.environmentId)?.environment?.capabilities?.projectOrganization ===
         true,
     );
 

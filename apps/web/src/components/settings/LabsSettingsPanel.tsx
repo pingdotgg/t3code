@@ -38,6 +38,7 @@ export function LabsSettingsPanel() {
   return (
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt("Beta")}>
+        <ArcSpacesRow />
         <BoringSidebarRow />
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
@@ -50,6 +51,35 @@ export function LabsSettingsPanel() {
         <AgentFeedbackRow />
       </SettingsSection>
     </SettingsPageContainer>
+  );
+}
+
+function ArcSpacesRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("arc-spaces")}
+      devicePreference
+      description={gt(
+        "Organize each project folder into its own Arc-style Space with custom theme colors, a bottom space switcher, swipe gestures, and Ctrl+1–9 shortcuts.",
+      )}
+      control={
+        <Switch
+          checked={settings.arcSpacesEnabled && !settings.boringSidebarEnabled}
+          onCheckedChange={(checked) => {
+            const enabled = Boolean(checked);
+            updateSettings({
+              arcSpacesEnabled: enabled,
+              ...(enabled ? { boringSidebarEnabled: false } : {}),
+            });
+          }}
+          aria-label={gt("Arc Spaces (per project folder)")}
+        />
+      }
+    />
   );
 }
 

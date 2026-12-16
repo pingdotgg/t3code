@@ -1310,6 +1310,52 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* Arc Spaces: subtle per-project atmospheric wash inspired by Arc / Arcify,
+   preserving T3 Code's contrast hierarchy in both light and dark modes. */
+[data-arc-space-color] {
+  --sidebar: color-mix(in srgb, var(--color-zinc-50) 84%, var(--arc-space-tint-light));
+  --sidebar-control-surface: color-mix(
+    in srgb,
+    var(--color-zinc-100) 76%,
+    var(--arc-space-tint-light)
+  );
+  --sidebar-row-hover: color-mix(in srgb, var(--color-white) 52%, var(--arc-space-tint-light) 22%);
+  --sidebar-row-active: color-mix(in srgb, var(--color-white) 92%, var(--arc-space-tint-light));
+  --sidebar-row-selected: color-mix(in srgb, var(--color-white) 86%, var(--arc-space-tint-light));
+  --sidebar-border: color-mix(in srgb, var(--color-zinc-200) 74%, var(--arc-space-tint-light));
+  --sidebar-stage-fade: var(--sidebar);
+  background-color: var(--sidebar);
+  transition: background-color 220ms ease;
+
+  @variant dark {
+    --sidebar: color-mix(in srgb, #07080a 89%, var(--arc-space-tint-dark));
+    --sidebar-control-surface: color-mix(in srgb, #12141a 82%, var(--arc-space-tint-dark));
+    --sidebar-row-hover: color-mix(in srgb, rgb(255 255 255 / 9%) 80%, var(--arc-space-tint-dark));
+    --sidebar-row-active: color-mix(
+      in srgb,
+      rgb(255 255 255 / 13%) 76%,
+      var(--arc-space-tint-dark)
+    );
+    --sidebar-row-selected: color-mix(
+      in srgb,
+      rgb(255 255 255 / 10%) 80%,
+      var(--arc-space-tint-dark)
+    );
+    --sidebar-border: color-mix(in srgb, rgb(255 255 255 / 10%) 76%, var(--arc-space-tint-dark));
+    --sidebar-stage-fade: var(--sidebar);
+  }
+}
+
+.arc-space-switcher-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  mask-image: linear-gradient(to right, black 0%, black calc(100% - 14px), transparent 100%);
+}
+
+.arc-space-switcher-scroll::-webkit-scrollbar {
+  display: none;
+}
+
 /* Modified files get a muted blue so added and deleted files lead. Built from the info token,
    which themes do not override, so it stays blue in every theme. */
 :root {

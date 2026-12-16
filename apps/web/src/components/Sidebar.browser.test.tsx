@@ -100,6 +100,7 @@ describe("sidebar header new thread", () => {
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
+      arcSpacesEnabled: false,
       boringSidebarEnabled: scenario.mode === "boring",
     });
     const projects = [project("active"), project("idle")].slice(0, scenario.count);
@@ -714,5 +715,55 @@ describe("sidebar settled pagination", () => {
     const loadedRows = screen.container.querySelectorAll("[data-thread-item]").length;
     await act(() => moreButton.click());
     expect(screen.container.querySelectorAll("[data-thread-item]")).toHaveLength(loadedRows);
+  });
+});
+
+describe("sidebar Arc Spaces mode", () => {
+  it("renders per-project Spaces, switches Space on click, and creates threads inside the active Space", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      arcSpacesEnabled: true,
+      boringSidebarEnabled: false,
+    });
+    const alpha = project("alpha");
+    const beta = project("beta");
+    const startThread = vi.fn().mockResolvedValue(null);
+    vi.mocked(useProjects).mockReturnValue([alpha, beta]);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: alpha.environmentId, projectId: alpha.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: startThread,
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const switcher = screen.container.querySelector("[data-arc-space-switcher]");
+    expect(switcher).not.toBeNull();
+
+    const betaPill = screen.getByRole("tab", { name: "beta", exact: true });
+    await expect.element(betaPill).toBeInTheDocument();
+    await userEvent.click(betaPill);
+
+    const newThreadInBeta = screen.container.querySelector<HTMLButtonElement>(
+      "[data-arc-new-thread-btn]",
+    );
+    expect(newThreadInBeta).not.toBeNull();
+    await userEvent.click(newThreadInBeta!);
+
+    expect(startThread).toHaveBeenCalledWith({
+      environmentId: beta.environmentId,
+      projectId: beta.id,
+    });
   });
 });

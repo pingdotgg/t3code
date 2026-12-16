@@ -83,9 +83,11 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
+  type WheelEvent as ReactWheelEvent,
 } from "react";
 import { type AnyRouter, useRouter } from "@tanstack/react-router";
 
@@ -186,6 +188,7 @@ import {
   applySidebarThreadDrop,
   filterSidebarV2VisibleThreads,
   groupSidebarThreadsByProject,
+  hasUnseenCompletion,
   sidebarFolderExpansionKeys,
   buildBulkTitleRegenerationContextMenuItem,
   buildBulkUnpinContextMenuItem,
@@ -204,6 +207,7 @@ import {
   resolveSidebarDropVerb,
   resolveSidebarThreadSection,
   resolveSidebarReorderableThreadKeys,
+  resolveThreadLastVisitedAt,
   searchSidebarThreads,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
@@ -290,6 +294,25 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
+import {
+  cycleArcSpaceKey,
+  findSpaceKeyForMemberProject,
+  isArcSpaceColorId,
+  reorderArcSpaces,
+  resolveActiveArcSpaceKey,
+  resolveArcSpaceColor,
+} from "./sidebar/arcSpaces";
+import {
+  SidebarArcNewThreadButton,
+  SidebarArcSpaceDivider,
+  SidebarArcSpaceHeader,
+} from "./sidebar/SidebarArcSpaceHeader";
+import {
+  SidebarArcSpaceSwitcher,
+  type ArcSpaceBadgeSummary,
+} from "./sidebar/SidebarArcSpaceSwitcher";
+import { isEditableFocused } from "../lib/editableFocus";
+import { isTerminalFocused } from "../lib/terminalFocus";
 
 function sameSidebarProviderEntries(
   left: ReadonlyMap<string, SidebarProviderEntry>,
@@ -1026,7 +1049,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       );
     },
   });
+  const arcSpacesEnabled = useClientSettings((settings) => settings.arcSpacesEnabled);
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
+  const arcSpacesActive = arcSpacesEnabled && !boringSidebarEnabled;
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
@@ -1048,6 +1073,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const projectGroupsRef = useRef(projectGroups);
   const persistedProjectScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
   const setPersistedProjectScopeKeys = useUiStateStore((store) => store.setSidebarProjectScopeKeys);
+  const spaceColorsByKey = useUiStateStore((store) => store.sidebarSpaceColorsByKey);
+  const arcSpaceOrder = useUiStateStore((store) => store.sidebarArcSpaceOrder);
+  const setArcSpaceOrder = useUiStateStore((store) => store.setSidebarArcSpaceOrder);
+  const setSidebarSpaceColor = useUiStateStore((store) => store.setSidebarSpaceColor);
+  const arcPinnedCollapsedByKey = useUiStateStore((store) => store.sidebarArcPinnedCollapsedByKey);
+  const toggleArcPinnedCollapsed = useUiStateStore(
+    (store) => store.toggleSidebarArcPinnedCollapsed,
+  );
+  const arcSpaceExplicitAll = useUiStateStore((store) => store.sidebarArcSpaceExplicitAll);
+  const setArcSpaceExplicitAll = useUiStateStore((store) => store.setSidebarArcSpaceExplicitAll);
+  const threadLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
+  const lastSpaceSwipeAtRef = useRef(0);
   const [projectScopeMenuState, dispatchProjectScopeMenu] = useReducer(
     reduceSidebarProjectScopeMenuState,
     { open: false, query: "" },
@@ -1119,22 +1156,58 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // The viewport outlives the scope and does not anchor, so a new list starts at the top.
   const setProjectScopeKeys = (keys: readonly string[]) => {
     clearSelection();
+    setArcSpaceExplicitAll(keys.length === 0);
     setPersistedProjectScopeKeys(keys);
     scrollSidebarToTop(sidebarContentRef.current);
   };
+  const selectArcSpace = useStableCallback((spaceKey: string | null) => {
+    clearSelection();
+    setArcSpaceExplicitAll(spaceKey === null);
+    setPersistedProjectScopeKeys(spaceKey === null ? [] : [spaceKey]);
+    scrollSidebarToTop(sidebarContentRef.current);
+  });
   // A scope whose project is gone reads as all projects once every snapshot has
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
-  const scopeGroups = pickableProjectGroups(projectGroups);
+  const scopeGroups = orderItemsByPreferredIds({
+    items: pickableProjectGroups(projectGroups),
+    preferredIds: arcSpacesActive ? arcSpaceOrder : [],
+    getId: (space) => space.projectKey,
+  });
   const archivedProjectKeys = new Set(
     projectGroups.filter((project) => project.archived).map((project) => project.projectKey),
   );
-  const chosenProjectScopeKeys = resolveSidebarProjectScopeKeys({
+  const rawChosenProjectScopeKeys = resolveSidebarProjectScopeKeys({
     groups: projectGroups,
     keys: persistedProjectScopeKeys,
     settings: projectGroupingSettings,
     canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
   }).filter((key) => !archivedProjectKeys.has(key));
+  const threads = useQuietThreadShells();
+  const routeThreadShell =
+    routeThreadKey === null
+      ? null
+      : (threads.find((candidate) => threadShellKey(candidate) === routeThreadKey) ?? null);
+  const activeRouteMemberProjectKey = routeThreadShell
+    ? `${routeThreadShell.environmentId}:${routeThreadShell.projectId}`
+    : routeDraftThread
+      ? `${routeDraftThread.environmentId}:${routeDraftThread.projectId}`
+      : null;
+  const resolvedArcSpaceKey =
+    arcSpacesActive && scopeGroups.length > 0
+      ? resolveActiveArcSpaceKey({
+          spaces: scopeGroups,
+          chosenScopeKeys: rawChosenProjectScopeKeys,
+          explicitAll: arcSpaceExplicitAll,
+          activeThreadProjectKey: activeRouteMemberProjectKey,
+        })
+      : null;
+  const chosenProjectScopeKeys =
+    arcSpacesActive && scopeGroups.length > 0
+      ? resolvedArcSpaceKey === null
+        ? []
+        : [resolvedArcSpaceKey]
+      : rawChosenProjectScopeKeys;
   const chosenProjectGroups = scopeGroups.filter((project) =>
     chosenProjectScopeKeys.includes(project.projectKey),
   );
@@ -1148,7 +1221,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ),
           ),
         );
-  const threads = useQuietThreadShells();
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -1180,7 +1252,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     delegatedUnderParent,
     findThread: (key) => threads.find((candidate) => threadShellKey(candidate) === key),
   });
-  const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
+  const revealedArcSpaceKey =
+    arcSpacesActive && revealWidensScope
+      ? findSpaceKeyForMemberProject(scopeGroups, activeRouteMemberProjectKey)
+      : null;
+  const projectScopeKeys = revealWidensScope
+    ? revealedArcSpaceKey !== null
+      ? [revealedArcSpaceKey]
+      : []
+    : chosenProjectScopeKeys;
   const projectScopeKey = projectScopeKeys.length === 0 ? null : projectScopeKeys.join("\n");
   const toggleProjectScopeKey = (key: string) =>
     setProjectScopeKeys(
@@ -1196,8 +1276,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   useEffect(() => {
     if (!revealWidensScope) return;
     clearSelection();
+    if (arcSpacesActive && revealedArcSpaceKey !== null) {
+      setArcSpaceExplicitAll(false);
+      setPersistedProjectScopeKeys([revealedArcSpaceKey]);
+      return;
+    }
+    if (arcSpacesActive) {
+      setArcSpaceExplicitAll(true);
+    }
     setPersistedProjectScopeKeys([]);
-  }, [clearSelection, revealWidensScope, setPersistedProjectScopeKeys]);
+  }, [
+    arcSpacesActive,
+    clearSelection,
+    revealWidensScope,
+    revealedArcSpaceKey,
+    setArcSpaceExplicitAll,
+    setPersistedProjectScopeKeys,
+  ]);
   const revealActiveRow = useActiveRowReveal(routeReveal, routeRowThreadKey, routeKeyInPlace);
   const [departingThreadKey, setDepartingThreadKey] = useState<string | null>(null);
   if (departingThreadKey !== null && departingThreadKey !== routeThreadKey) {
@@ -1224,9 +1319,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     matches: (item, query) =>
       projectScopeFilter.contains(item, query, (candidate) => candidate.label),
   });
-  const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
+  const scopedProjectGroups = revealWidensScope
+    ? revealedArcSpaceKey !== null
+      ? scopeGroups.filter((project) => project.projectKey === revealedArcSpaceKey)
+      : []
+    : chosenProjectGroups;
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
-  const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
+  const scopedProjectKeys =
+    scopedProjectGroups.length === 0
+      ? null
+      : new Set(
+          scopedProjectRefs.map(
+            (projectRef) => `${projectRef.environmentId}:${projectRef.projectId}`,
+          ),
+        );
+  const activeArcSpace =
+    arcSpacesActive && scopedProjectGroups.length === 1 ? (scopedProjectGroups[0] ?? null) : null;
+  const activeArcSpaceKey = activeArcSpace?.projectKey ?? null;
+  const activeArcSpaceColor = activeArcSpace
+    ? resolveArcSpaceColor(activeArcSpace, spaceColorsByKey)
+    : null;
+  const activeArcSpaceHasCustomColor =
+    activeArcSpace !== null && isArcSpaceColorId(spaceColorsByKey[activeArcSpace.projectKey]);
+  const activeSpacePinnedCollapsed =
+    activeArcSpace !== null && Boolean(arcPinnedCollapsedByKey[activeArcSpace.projectKey]);
   const threadSearch = useThreadSearch(
     connectedEnvironmentIds,
     threadSearchQuery,
@@ -3070,6 +3186,152 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     threadByKey,
   ]);
 
+  // Arc Spaces keyboard shortcuts: Ctrl+0 (All), Ctrl+1..9 (Space N), Ctrl+Option+Left/Right or Alt+[/] (cycle).
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown for Arc Space switching shortcuts
+  useEffect(() => {
+    if (!arcSpacesActive || scopeGroups.length === 0) return;
+    const spaceKeys = scopeGroups.map((space) => space.projectKey);
+    const onSpaceKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.repeat ||
+        event.metaKey ||
+        isCommandPaletteOpen() ||
+        isModelPickerOpen() ||
+        isTerminalFocused()
+      ) {
+        return;
+      }
+      const isMac = isMacPlatform(navigator.platform);
+      const isCyclePrev =
+        (isMac && event.ctrlKey && event.altKey && !event.shiftKey && event.key === "ArrowLeft") ||
+        (!isMac && event.altKey && !event.ctrlKey && !event.shiftKey && event.key === "[");
+      const isCycleNext =
+        (isMac && event.ctrlKey && event.altKey && !event.shiftKey && event.key === "ArrowRight") ||
+        (!isMac && event.altKey && !event.ctrlKey && !event.shiftKey && event.key === "]");
+      if (isCyclePrev || isCycleNext) {
+        if (isEditableFocused()) return;
+        const nextKey = cycleArcSpaceKey(
+          spaceKeys,
+          activeArcSpaceKey,
+          isCycleNext ? "next" : "previous",
+        );
+        if (nextKey !== null) {
+          event.preventDefault();
+          event.stopPropagation();
+          selectArcSpace(nextKey);
+        }
+        return;
+      }
+      if (event.ctrlKey && !event.altKey && !event.shiftKey && !isEditableFocused()) {
+        if (event.key === "0") {
+          event.preventDefault();
+          event.stopPropagation();
+          selectArcSpace(null);
+          return;
+        }
+        const digit = Number.parseInt(event.key, 10);
+        if (digit >= 1 && digit <= 9) {
+          const targetKey = spaceKeys[digit - 1];
+          if (targetKey) {
+            event.preventDefault();
+            event.stopPropagation();
+            selectArcSpace(targetKey);
+          }
+        }
+      }
+    };
+    window.addEventListener("keydown", onSpaceKeyDown);
+    return () => window.removeEventListener("keydown", onSpaceKeyDown);
+  }, [activeArcSpaceKey, arcSpacesActive, scopeGroups, selectArcSpace]);
+
+  const handleSidebarSpaceSwipeWheel = (event: ReactWheelEvent<HTMLDivElement>) => {
+    if (!arcSpacesActive || scopeGroups.length <= 1) return;
+    if (
+      event.target instanceof Element &&
+      event.target.closest(".arc-space-switcher-scroll") !== null
+    ) {
+      return;
+    }
+    const absX = Math.abs(event.deltaX);
+    const absY = Math.abs(event.deltaY);
+    if (absX < 32 || absX < absY * 1.5) return;
+    const now = Date.now();
+    if (now - lastSpaceSwipeAtRef.current < 380) return;
+    lastSpaceSwipeAtRef.current = now;
+    const spaceKeys = scopeGroups.map((space) => space.projectKey);
+    const nextKey = cycleArcSpaceKey(
+      spaceKeys,
+      activeArcSpaceKey,
+      event.deltaX > 0 ? "next" : "previous",
+    );
+    if (nextKey !== null) {
+      selectArcSpace(nextKey);
+    }
+  };
+
+  const arcSpaceBadgesByKey = (() => {
+    const badges = new Map<string, ArcSpaceBadgeSummary>();
+    if (!arcSpacesActive || scopeGroups.length === 0) return badges;
+    const memberToSpace = new Map<string, string>();
+    for (const space of scopeGroups) {
+      for (const ref of space.memberProjectRefs) {
+        memberToSpace.set(`${ref.environmentId}:${ref.projectId}`, space.projectKey);
+      }
+    }
+    for (const thread of listedThreads) {
+      const threadKey = threadShellKey(thread);
+      if (
+        delegatedUnderParent.has(threadKey) ||
+        thread.settledOverride === "settled" ||
+        effectiveSnoozed(thread, { now: snoozeNow })
+      ) {
+        continue;
+      }
+      const spaceKey = memberToSpace.get(`${thread.environmentId}:${thread.projectId}`);
+      if (!spaceKey) continue;
+      const working = isThreadWorking(thread);
+      const lastVisitedAt = resolveThreadLastVisitedAt(
+        thread.lastVisitedAt,
+        threadLastVisitedAtById[threadKey],
+      );
+      const unread = !working && hasUnseenCompletion({ ...thread, lastVisitedAt });
+      const prev = badges.get(spaceKey);
+      badges.set(spaceKey, {
+        activeCount: (prev?.activeCount ?? 0) + 1,
+        workingCount: (prev?.workingCount ?? 0) + (working ? 1 : 0),
+        unreadCount: (prev?.unreadCount ?? 0) + (unread ? 1 : 0),
+      });
+    }
+    return badges;
+  })();
+
+  const cleanableActiveThreadKeys =
+    arcSpacesActive && activeArcSpace
+      ? activeThreads
+          .filter((thread) => !isThreadWorking(thread) && serverConfigs.has(thread.environmentId))
+          .map((thread) => threadShellKey(thread))
+      : [];
+
+  const handleCleanSpaceActiveThreads =
+    cleanableActiveThreadKeys.length > 0
+      ? () => {
+          const threadsToSettle = cleanableActiveThreadKeys
+            .map((key) => threadByKey.get(key))
+            .filter((thread): thread is EnvironmentThreadShell => thread !== undefined);
+          if (!checkThreadOperations(threadsToSettle, true)) return;
+          settleThreads(cleanableActiveThreadKeys);
+        }
+      : undefined;
+
+  const sidebarArcSpaceStyle = activeArcSpaceColor
+    ? ({
+        "--arc-space-tint-light": activeArcSpaceColor.lightTint,
+        "--arc-space-tint-dark": activeArcSpaceColor.darkTint,
+        "--arc-space-accent": activeArcSpaceColor.accent,
+      } as CSSProperties)
+    : undefined;
+
   const showJumpHints = useThreadJumpHintsVisible(keybindings, routeThreadRef);
   const draftJumpLabelById = showJumpHints
     ? new Map(
@@ -3122,7 +3384,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
   return (
-    <SidebarFolderDrop>
+    <SidebarFolderDrop
+      arcSpaceColor={activeArcSpaceColor?.id}
+      style={sidebarArcSpaceStyle}
+      onWheel={arcSpacesActive ? handleSidebarSpaceSwipeWheel : undefined}
+    >
       <SidebarChromeHeader isElectron={isElectron} />
       <SidebarContent
         ref={sidebarContentRef}
@@ -3377,6 +3643,36 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
+            {arcSpacesActive && scopeGroups.length > 0 && !isSearchingThreads ? (
+              <SidebarArcSpaceHeader
+                activeSpace={activeArcSpace}
+                spaceColor={activeArcSpaceColor}
+                hasCustomColor={activeArcSpaceHasCustomColor}
+                totalSpacesCount={scopeGroups.length}
+                pinnedCount={pinnedThreads.length}
+                pinnedCollapsed={activeSpacePinnedCollapsed}
+                activeThreadCount={cleanableActiveThreadKeys.length}
+                canPinSpace={activeArcSpace ? canPinProject(activeArcSpace) : false}
+                onTogglePinnedCollapsed={() => {
+                  if (activeArcSpace) toggleArcPinnedCollapsed(activeArcSpace.projectKey);
+                }}
+                onSelectColor={(color) => {
+                  if (activeArcSpace) setSidebarSpaceColor(activeArcSpace.projectKey, color);
+                }}
+                onTogglePinSpace={() => {
+                  if (activeArcSpace) toggleProjectGroupPin(activeArcSpace);
+                }}
+                onNewThread={() => {
+                  if (activeArcSpace) startThreadInProjectFolder(activeArcSpace);
+                  else handleNewThreadClick();
+                }}
+                onOpenProjectSettings={(event) => {
+                  if (activeArcSpace) handleProjectSettings(event, activeArcSpace);
+                }}
+                onAddSpace={openAddProjectCommandPalette}
+                onCleanActiveThreads={handleCleanSpaceActiveThreads}
+              />
+            ) : null}
           </SidebarGroup>
         }
       >
@@ -3660,10 +3956,36 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onDraftContextMenu={handleDraftContextMenu}
                       />,
                     ];
+                    let renderedArcDivider = false;
                     for (const item of sidebarListItems) {
                       if (item.kind === "thread") {
                         // Folders draw active rows in their own place below.
                         if (projectFolders !== null && item.section === "active") continue;
+                        if (
+                          arcSpacesActive &&
+                          activeArcSpace !== null &&
+                          activeSpacePinnedCollapsed &&
+                          dragState === null &&
+                          item.section === "pinned"
+                        ) {
+                          continue;
+                        }
+                        if (
+                          arcSpacesActive &&
+                          activeArcSpace !== null &&
+                          dragState === null &&
+                          !renderedArcDivider &&
+                          item.section === "active"
+                        ) {
+                          renderedArcDivider = true;
+                          items.push(
+                            <SidebarArcSpaceDivider
+                              key="arc-space-divider"
+                              activeThreadCount={cleanableActiveThreadKeys.length}
+                              onCleanActiveThreads={handleCleanSpaceActiveThreads}
+                            />,
+                          );
+                        }
                         items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                         continue;
                       }
@@ -3864,6 +4186,40 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
         </SidebarGroup>
       </SidebarContent>
+      {arcSpacesActive && scopeGroups.length > 0 ? (
+        <>
+          {!isSearchingThreads ? (
+            <SidebarArcNewThreadButton
+              spaceName={activeArcSpace?.displayName ?? null}
+              disabled={projects.length === 0}
+              onClick={() => {
+                if (activeArcSpace) startThreadInProjectFolder(activeArcSpace);
+                else handleNewThreadClick();
+              }}
+            />
+          ) : null}
+          <SidebarArcSpaceSwitcher
+            spaces={scopeGroups}
+            activeSpaceKey={activeArcSpaceKey}
+            customColorsByKey={spaceColorsByKey}
+            badgeBySpaceKey={arcSpaceBadgesByKey}
+            onSelectSpace={selectArcSpace}
+            onAddSpace={openAddProjectCommandPalette}
+            onReorderSpaces={(draggedKey, targetKey) => {
+              setArcSpaceOrder(reorderArcSpaces(scopeGroups, draggedKey, targetKey));
+            }}
+            onSpaceContextMenu={(event, space) => {
+              event.preventDefault();
+              event.stopPropagation();
+              handleProjectFolderContextMenu(
+                space,
+                { x: event.clientX, y: event.clientY },
+                "mouse",
+              );
+            }}
+          />
+        </>
+      ) : null}
       <SidebarChromeFooter />
     </SidebarFolderDrop>
   );

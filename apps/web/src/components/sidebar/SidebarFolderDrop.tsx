@@ -5,10 +5,16 @@ import {
 import * as Schema from "effect/Schema";
 import { FolderPlusIcon } from "lucide-react";
 import { useGT } from "gt-react";
-import { useState, type DragEvent, type ReactNode } from "react";
+import {
+  useState,
+  type CSSProperties,
+  type DragEvent,
+  type ReactNode,
+  type WheelEvent,
+} from "react";
 
 import { useOpenLocalWorkspace } from "../../hooks/useOpenLocalWorkspace";
-import { randomUUID } from "../../lib/utils";
+import { cn, randomUUID } from "../../lib/utils";
 import { resolveDroppedFolderPath } from "../chat/folderDrop";
 import { splitTransferredFiles } from "../chat/workspaceFileDrop";
 import { setFileDragActive } from "../Sidebar.logic";
@@ -27,7 +33,13 @@ function isFileDrag(event: DragEvent) {
  * this zone then stays hidden and only picks up folders from the drop.
  * Browsers expose no absolute paths, so only the desktop app can add them.
  */
-export function SidebarFolderDrop(props: { children: ReactNode }) {
+export function SidebarFolderDrop(props: {
+  children: ReactNode;
+  className?: string | undefined;
+  style?: CSSProperties | undefined;
+  onWheel?: ((event: WheelEvent<HTMLDivElement>) => void) | undefined;
+  arcSpaceColor?: string | undefined;
+}) {
   const gt = useGT();
   const [isActive, setIsActive] = useState(false);
   const openLocalWorkspace = useOpenLocalWorkspace();
@@ -95,7 +107,10 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
 
   return (
     <div
-      className="relative flex min-h-0 flex-1 flex-col"
+      className={cn("relative flex min-h-0 flex-1 flex-col", props.className)}
+      style={props.style}
+      data-arc-space-color={props.arcSpaceColor}
+      onWheel={props.onWheel}
       onDragEnter={onDragOver}
       onDragOver={onDragOver}
       onDragLeave={(event) => {

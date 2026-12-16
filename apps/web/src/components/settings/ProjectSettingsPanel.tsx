@@ -55,6 +55,7 @@ import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ProjectRepositoriesSettings } from "./ProjectRepositoriesSettings";
 import { ProjectWorktreeLayoutSettings } from "./ProjectWorktreeLayoutSettings";
+import { ProjectContextSettings } from "./ProjectContextSettings";
 import {
   defaultProjectIcon,
   hasDefaultProjectIcon,
@@ -691,6 +692,11 @@ function ProjectDetail({
             </>
           ) : null}
         </SettingsSection>
+        <ProjectContextSettings
+          environmentId={filePickerProject.environmentId}
+          cwd={filePickerProject.workspaceRoot}
+          disabled={!canEditGroup}
+        />
         <ProjectDefaultsSettings category="project" />
         <ProjectActionsSettings />
         <ProjectRepositoriesSettings members={group.memberProjects} />

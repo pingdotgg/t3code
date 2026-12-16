@@ -28,6 +28,10 @@ export interface PersistedUiState {
   defaultAdvertisedEndpointKey?: string | null;
   sidebarProjectScopeKey?: string | null;
   sidebarProjectScopeKeys?: string[];
+  sidebarSpaceColorsByKey?: Record<string, string>;
+  sidebarArcSpaceOrder?: string[];
+  sidebarArcPinnedCollapsedByKey?: Record<string, boolean>;
+  sidebarArcSpaceExplicitAll?: boolean;
   pullRequestMergeMethod?: string;
 }
 
@@ -35,6 +39,10 @@ export interface UiProjectState {
   projectExpandedById: Record<string, boolean>;
   projectOrder: string[];
   sidebarProjectScopeKeys: string[];
+  sidebarSpaceColorsByKey: Record<string, string>;
+  sidebarArcSpaceOrder: string[];
+  sidebarArcPinnedCollapsedByKey: Record<string, boolean>;
+  sidebarArcSpaceExplicitAll: boolean;
 }
 
 export interface UiThreadState {
@@ -56,6 +64,10 @@ const initialState: UiState = {
   projectExpandedById: {},
   projectOrder: [],
   sidebarProjectScopeKeys: [],
+  sidebarSpaceColorsByKey: {},
+  sidebarArcSpaceOrder: [],
+  sidebarArcPinnedCollapsedByKey: {},
+  sidebarArcSpaceExplicitAll: false,
   threadLastVisitedAtById: {},
   defaultAdvertisedEndpointKey: null,
   pullRequestMergeMethod: "merge",
@@ -87,6 +99,18 @@ function sanitizeBooleanRecord(value: unknown): Record<string, boolean> {
   return Object.fromEntries(
     Object.entries(value).filter(
       (entry): entry is [string, boolean] => entry[0].length > 0 && typeof entry[1] === "boolean",
+    ),
+  );
+}
+
+function sanitizeStringRecord(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object") {
+    return {};
+  }
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      (entry): entry is [string, string] =>
+        entry[0].length > 0 && typeof entry[1] === "string" && entry[1].length > 0,
     ),
   );
 }
@@ -144,6 +168,10 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
     sidebarProjectScopeKeys: sanitizeStringArray(
       parsed.sidebarProjectScopeKeys ?? [parsed.sidebarProjectScopeKey],
     ),
+    sidebarSpaceColorsByKey: sanitizeStringRecord(parsed.sidebarSpaceColorsByKey),
+    sidebarArcSpaceOrder: sanitizeStringArray(parsed.sidebarArcSpaceOrder),
+    sidebarArcPinnedCollapsedByKey: sanitizeBooleanRecord(parsed.sidebarArcPinnedCollapsedByKey),
+    sidebarArcSpaceExplicitAll: parsed.sidebarArcSpaceExplicitAll === true,
     pullRequestMergeMethod: isPullRequestMergeMethod(parsed.pullRequestMergeMethod)
       ? parsed.pullRequestMergeMethod
       : initialState.pullRequestMergeMethod,
@@ -185,6 +213,10 @@ export function persistState(state: UiState): void {
         threadLastVisitedAtById: state.threadLastVisitedAtById,
         defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
         sidebarProjectScopeKeys: state.sidebarProjectScopeKeys,
+        sidebarSpaceColorsByKey: state.sidebarSpaceColorsByKey,
+        sidebarArcSpaceOrder: state.sidebarArcSpaceOrder,
+        sidebarArcPinnedCollapsedByKey: state.sidebarArcPinnedCollapsedByKey,
+        sidebarArcSpaceExplicitAll: state.sidebarArcSpaceExplicitAll,
         // Older clients read only this field.
         sidebarProjectScopeKey:
           state.sidebarProjectScopeKeys.length === 1
@@ -277,6 +309,54 @@ function setSidebarProjectScopeKeys(state: UiState, projectKeys: readonly string
   };
 }
 
+function setSidebarSpaceColor(state: UiState, spaceKey: string, color: string | null): UiState {
+  if (!spaceKey) return state;
+  const current = state.sidebarSpaceColorsByKey[spaceKey];
+  if (color === null) {
+    if (current === undefined) return state;
+    const next = { ...state.sidebarSpaceColorsByKey };
+    delete next[spaceKey];
+    return { ...state, sidebarSpaceColorsByKey: next };
+  }
+  if (current === color) return state;
+  return {
+    ...state,
+    sidebarSpaceColorsByKey: {
+      ...state.sidebarSpaceColorsByKey,
+      [spaceKey]: color,
+    },
+  };
+}
+
+function setSidebarArcSpaceOrder(state: UiState, order: readonly string[]): UiState {
+  const nextOrder = sanitizeStringArray(order);
+  if (
+    nextOrder.length === state.sidebarArcSpaceOrder.length &&
+    nextOrder.every((key, index) => key === state.sidebarArcSpaceOrder[index])
+  ) {
+    return state;
+  }
+  return { ...state, sidebarArcSpaceOrder: nextOrder };
+}
+
+function toggleSidebarArcPinnedCollapsed(state: UiState, spaceKey: string): UiState {
+  if (!spaceKey) return state;
+  const nextCollapsed = !state.sidebarArcPinnedCollapsedByKey[spaceKey];
+  return {
+    ...state,
+    sidebarArcPinnedCollapsedByKey: {
+      ...state.sidebarArcPinnedCollapsedByKey,
+      [spaceKey]: nextCollapsed,
+    },
+  };
+}
+
+function setSidebarArcSpaceExplicitAll(state: UiState, explicitAll: boolean): UiState {
+  return state.sidebarArcSpaceExplicitAll === explicitAll
+    ? state
+    : { ...state, sidebarArcSpaceExplicitAll: explicitAll };
+}
+
 function setPullRequestMergeMethod(state: UiState, method: PullRequestMergeMethod): UiState {
   return state.pullRequestMergeMethod === method
     ? state
@@ -365,6 +445,10 @@ interface UiStateStore extends UiState {
   markThreadUnread: (threadId: string, latestTurnCompletedAt: string | null | undefined) => void;
   setDefaultAdvertisedEndpointKey: (key: string | null) => void;
   setSidebarProjectScopeKeys: (projectKeys: readonly string[]) => void;
+  setSidebarSpaceColor: (spaceKey: string, color: string | null) => void;
+  setSidebarArcSpaceOrder: (order: readonly string[]) => void;
+  toggleSidebarArcPinnedCollapsed: (spaceKey: string) => void;
+  setSidebarArcSpaceExplicitAll: (explicitAll: boolean) => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
   setProjectExpanded: (projectIds: string | readonly string[], expanded: boolean) => void;
   reorderProjects: (
@@ -384,6 +468,13 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
     set((state) => setDefaultAdvertisedEndpointKey(state, key)),
   setSidebarProjectScopeKeys: (projectKeys) =>
     set((state) => setSidebarProjectScopeKeys(state, projectKeys)),
+  setSidebarSpaceColor: (spaceKey, color) =>
+    set((state) => setSidebarSpaceColor(state, spaceKey, color)),
+  setSidebarArcSpaceOrder: (order) => set((state) => setSidebarArcSpaceOrder(state, order)),
+  toggleSidebarArcPinnedCollapsed: (spaceKey) =>
+    set((state) => toggleSidebarArcPinnedCollapsed(state, spaceKey)),
+  setSidebarArcSpaceExplicitAll: (explicitAll) =>
+    set((state) => setSidebarArcSpaceExplicitAll(state, explicitAll)),
   setPullRequestMergeMethod: (method) => set((state) => setPullRequestMergeMethod(state, method)),
   setProjectExpanded: (projectIds, expanded) =>
     set((state) => setProjectExpanded(state, projectIds, expanded)),

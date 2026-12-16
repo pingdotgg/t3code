@@ -20,6 +20,10 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     projectExpandedById: {},
     projectOrder: [],
     sidebarProjectScopeKeys: [],
+    sidebarSpaceColorsByKey: {},
+    sidebarArcSpaceOrder: [],
+    sidebarArcPinnedCollapsedByKey: {},
+    sidebarArcSpaceExplicitAll: false,
     threadLastVisitedAtById: {},
     defaultAdvertisedEndpointKey: null,
     pullRequestMergeMethod: "merge",
@@ -118,6 +122,10 @@ describe("parsePersistedState", () => {
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
+      sidebarSpaceColorsByKey: {},
+      sidebarArcSpaceOrder: [],
+      sidebarArcPinnedCollapsedByKey: {},
+      sidebarArcSpaceExplicitAll: false,
       pullRequestMergeMethod: "merge",
     });
   });
@@ -204,6 +212,10 @@ describe("uiStateStore persistence", () => {
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
+      sidebarSpaceColorsByKey: {},
+      sidebarArcSpaceOrder: [],
+      sidebarArcPinnedCollapsedByKey: {},
+      sidebarArcSpaceExplicitAll: false,
       sidebarProjectScopeKey: null,
       pullRequestMergeMethod: "merge",
     });
