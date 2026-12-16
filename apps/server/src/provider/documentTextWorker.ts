@@ -34,6 +34,12 @@ const WORD_DRAWING_NAMESPACES = new Set([
   "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
   "http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing",
 ]);
+const IMAGE_PATH =
+  /^(?:file:|[a-z]:[\\/]|[\\/]|\.{1,2}[\\/])|^(?:\S+|[^\\/]*[\\/].*)\.(?:png|jpe?g|gif|bmp|svg|webp|tiff?|emf|wmf)$/iu;
+const DRAWING_PICTURE_NAMESPACES = new Set([
+  "http://schemas.openxmlformats.org/drawingml/2006/picture",
+  "http://purl.oclc.org/ooxml/drawingml/picture",
+]);
 const WORD_STYLE_ELEMENTS = new Set([
   "styles",
   "docDefaults",
@@ -132,6 +138,7 @@ interface XmlNode {
   pptxHidden?: boolean;
   docxHidden?: boolean;
   docxHiddenContent?: boolean;
+  wordPictureDescription?: string;
   spaceCount?: number;
   wordOutlineHeadingLevel?: number;
   wordMergeCovered?: boolean;
@@ -215,6 +222,36 @@ function namespaceOf(tagName: string, scope: readonly XmlNode[]) {
   const colon = tagName.lastIndexOf(":");
   const binding = colon === -1 ? "xmlns" : `xmlns:${tagName.slice(0, colon)}`;
   return scope.findLast((node) => Object.hasOwn(node.attrs, binding))?.attrs[binding];
+}
+
+function isDecorativePicture(node: XmlNode) {
+  for (const marker of all(node, "decorative"))
+    if (XML_SCHEMA_TRUE.test(marker.attrs.val ?? "1")) return true;
+  return false;
+}
+
+function joinTextParts(node: XmlNode): string {
+  let output = "";
+  for (const part of text(node)) {
+    if (typeof part === "string") output += part;
+    else if (typeof part === "object") output += "[object Object]";
+    else throw new TypeError("Cannot convert a Symbol value to a string");
+  }
+  return output;
+}
+
+// Pandoc repeats a standalone picture's alt text as a separate visible caption.
+function omitRepeatedWordDescription(figure: XmlNode | string | undefined, caption: XmlNode) {
+  if (!figure || typeof figure === "string" || figure.name !== "p") return;
+  const style = childNamed(childNamed(caption, "pPr"), "pStyle")?.attrs.val;
+  if (style !== "ImageCaption" && style !== "Caption") return;
+  const picture = all(figure, "pic", ["txbxContent"]).find(
+    (pic) => pic.imageDescription !== undefined,
+  );
+  if (!picture?.imageDescription) return;
+  const parts = [...text(figure)].filter((part) => typeof part !== "string" || part.trim());
+  if (parts.length === 1 && picture.imageDescription === joinTextParts(caption).trim())
+    delete picture.imageDescription;
 }
 
 function isSpreadsheetElement(node: XmlNode) {
@@ -659,11 +696,39 @@ function xml(
       extension === ".docx" &&
       node.name === "docPr" &&
       (parent.name === "anchor" || parent.name === "inline") &&
-      ["true", "1"].includes(tag.attributes.hidden?.trim() ?? "") &&
       WORD_DRAWING_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
     ) {
-      parent.docxHidden = true;
+      if (["true", "1"].includes(tag.attributes.hidden?.trim() ?? "")) parent.docxHidden = true;
+      // Only wp:docPr describes the picture for readers. pic:cNvPr often holds a source path.
+      const description = tag.attributes.descr?.trim();
+      if (
+        parent.name === "inline" &&
+        stack.at(-2)?.name === "drawing" &&
+        description &&
+        !IMAGE_PATH.test(description) &&
+        WORD_DRAWING_NAMESPACES.has(namespaceOf(openTags.at(-1)!.name, stack) ?? "") &&
+        !isDecorativePicture(node)
+      ) {
+        parent.wordPictureDescription = description;
+      }
     }
+    if (extension === ".docx" && node.name === "pic" && parent.name === "graphicData") {
+      const drawing = stack.at(-3);
+      if (
+        drawing?.wordPictureDescription &&
+        stack.at(-2)?.name === "graphic" &&
+        DRAWING_PICTURE_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "") &&
+        !XML_SCHEMA_TRUE.test(
+          childNamed(childNamed(node, "nvPicPr"), "cNvPr")?.attrs.hidden ?? "",
+        ) &&
+        !isDecorativePicture(node)
+      ) {
+        node.imageDescription = drawing.wordPictureDescription;
+        node.hasText = true;
+      }
+    }
+    if (extension === ".docx" && node.name === "p")
+      omitRepeatedWordDescription(parent.children.at(-2), node);
     if (extension === ".docx" && node.name === "outlineLvl" && parent.name === "pPr") {
       const owner = stack.at(-2);
       const outline = Number(node.attrs.val?.match(/^\s*[+-]?\d+\s*$/u)?.[0]);
@@ -1579,18 +1644,32 @@ function* notebook(source: string): Generator<TextPart, void> {
         "data" in output &&
         output.data &&
         typeof output.data === "object" &&
-        ("text/plain" in output.data || "text/markdown" in output.data)
+        ("text/plain" in output.data ||
+          "text/markdown" in output.data ||
+          "text/latex" in output.data)
       ) {
         const plain = outputText(
           "text/plain" in output.data ? output.data["text/plain"] : undefined,
         );
-        const placeholder = plain === "<IPython.core.display.Markdown object>";
-        if ("text/markdown" in output.data && (placeholder || !NOTEBOOK_OUTPUT_TEXT.test(plain))) {
+        let text = plain;
+        const markdownPlaceholder = plain === "<IPython.core.display.Markdown object>";
+        if (
+          "text/markdown" in output.data &&
+          (markdownPlaceholder || !NOTEBOOK_OUTPUT_TEXT.test(plain))
+        ) {
           const markdown = outputText(output.data["text/markdown"]);
-          yield* line(placeholder && !NOTEBOOK_OUTPUT_TEXT.test(markdown) ? plain : markdown);
-        } else {
-          yield* line(plain);
+          if (!markdownPlaceholder || NOTEBOOK_OUTPUT_TEXT.test(markdown)) text = markdown;
         }
+        if (
+          "text/latex" in output.data &&
+          (!NOTEBOOK_OUTPUT_TEXT.test(text) ||
+            plain === "<IPython.core.display.Math object>" ||
+            plain === "<IPython.core.display.Latex object>")
+        ) {
+          const latex = outputText(output.data["text/latex"]);
+          if (NOTEBOOK_OUTPUT_TEXT.test(latex)) text = latex;
+        }
+        yield* line(text);
       } else if ("output_type" in output && output.output_type === "error") {
         const name = outputText("ename" in output ? output.ename : undefined);
         const value = outputText("evalue" in output ? output.evalue : undefined);
@@ -2652,7 +2731,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
       }
       if (rtfNote === undefined) result += value;
       else rtfNote += rtfNote === "" ? value.replace(/^[^\S\uFEFF]+/u, "") : value;
-      if ([".epub", ".odt", ".ods", ".odp"].includes(extension)) {
+      if ([".epub", ".odt", ".ods", ".odp", ".docx"].includes(extension)) {
         // Soft hyphens stay in the output but do not decide where a visible word ends.
         let end = value.length;
         while (value[end - 1] === "\u00ad") end--;

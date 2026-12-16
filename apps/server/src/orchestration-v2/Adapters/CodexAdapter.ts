@@ -51,13 +51,11 @@ import {
   type AgentFeedbackMode,
   codexMcpToolApprovalKey,
   CodexSettings,
-  defaultInstanceIdForDriver,
   isOrchestrationV2WorkActive,
   type OrchestrationV2GoalCommand,
   mcpServerVariableRecord,
   OrchestrationV2ProviderGoal,
   parseGoalCommand,
-  ProviderDriverKind,
   ProviderMcpSignInError,
   ProviderSetupError,
   type ServerProviderCompatibilityAdvisory,
@@ -91,7 +89,6 @@ import type {
   OrchestrationV2ExecutionNode,
   ModelSelection,
   OrchestrationV2PlanArtifact,
-  OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderFailure,
   OrchestrationV2ProviderRetry,
   OrchestrationV2ProviderSession,
@@ -116,7 +113,6 @@ import * as CodexClient from "effect-codex-app-server/client";
 import * as CodexErrors from "effect-codex-app-server/errors";
 import * as CodexSchema from "effect-codex-app-server/schema";
 import * as Cause from "effect/Cause";
-import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -207,13 +203,21 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { buildWorkspaceInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 
-const CODEX_PROVIDER = ProviderDriverKind.make("codex");
+import {
+  CODEX_DRIVER_KIND,
+  CodexAppServerClientFactory,
+  codexViewedIdlePolicy,
+  CodexProviderCapabilities,
+  type CodexAppServerClientFactoryShape,
+  type CodexAppServerClientOpenInput,
+} from "./CodexAdapterSupport.ts";
+
+const CODEX_PROVIDER = CODEX_DRIVER_KIND;
+
 const CODEX_CAPACITY_MAX_RETRIES = 5;
 const CODEX_LATE_INTERRUPT_MAX_RETRIES = 2;
 // How long Stop waits for Codex to end the turn before the user is offered Force stop.
 const CODEX_STOP_CONFIRM_TIMEOUT_MS = 10_000;
-export const CODEX_DRIVER_KIND = CODEX_PROVIDER;
-export const CODEX_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(CODEX_DRIVER_KIND);
 
 type CodexFileChangeKinds = Readonly<
   Record<string, CodexSchema.V2ItemStartedNotification__PatchChangeKind>
@@ -386,108 +390,6 @@ const CODEX_CLIENT_CAPABILITIES = {
   optOutNotificationMethods: ["turn/diff/updated"],
   extensions: { [MCP_APP_EXTENSION_ID]: { mimeTypes: [MCP_APP_MIME_TYPE] } },
 } as const;
-
-export const codexViewedIdlePolicy = (invalidated: Effect.Effect<void> = Effect.never) => ({
-  timeoutMs: 8 * 60 * 1000,
-  invalidated,
-});
-
-export const CodexProviderCapabilities = {
-  sessions: {
-    supportsMultipleProviderThreadsPerSession: true,
-    supportsModelSwitchInSession: true,
-    supportsProviderSwitchingViaHandoff: true,
-    supportsRuntimeModeSwitchInSession: true,
-    pendingRequestsSurviveRestart: false,
-  },
-  threads: {
-    canCreateEmptyThread: true,
-    canReadThreadSnapshot: true,
-    canRollbackThread: true,
-    canForkThread: true,
-    canForkFromTurn: true,
-    canForkWhileSourceRunning: true,
-    canForkFromSubagentThread: true,
-    exposesNativeThreadId: true,
-  },
-  turns: {
-    exposesNativeTurnId: true,
-    emitsTurnStarted: true,
-    emitsTurnCompleted: true,
-    supportsInterrupt: true,
-    supportsNativeResume: true,
-    supportsActiveSteering: true,
-    activeSteeringDuringCompaction: true,
-    supportsSteeringByInterruptRestart: true,
-    supportsQueuedMessages: true,
-    terminalStatusQuality: "strong",
-  },
-  streaming: {
-    streamsAssistantText: true,
-    streamsReasoning: true,
-    streamsToolOutput: true,
-    streamsPlanText: true,
-    emitsMessageCompleted: true,
-  },
-  tools: {
-    exposesToolItemIds: true,
-    emitsToolStarted: true,
-    emitsToolCompleted: true,
-    emitsToolOutput: true,
-    supportsMcpTools: true,
-    supportsDynamicToolCallbacks: true,
-  },
-  approvals: {
-    supportsCommandApproval: true,
-    supportsFileReadApproval: true,
-    supportsFileChangeApproval: true,
-    supportsApplyPatchApproval: true,
-    approvalsHaveNativeRequestIds: true,
-    approvalCallbacksAreLiveOnly: true,
-    approvalsCanOriginateFromSubagents: true,
-  },
-  planning: {
-    emitsPlanUpdated: true,
-    emitsTodoList: true,
-    emitsProposedPlan: true,
-    supportsStructuredQuestions: true,
-    planDeltasHaveItemIds: true,
-  },
-  subagents: {
-    supportsSubagents: true,
-    exposesSubagentThreadIds: true,
-    emitsSubagentLifecycle: true,
-    canWaitForSubagents: true,
-    canCloseSubagents: true,
-    canForkSubagentThread: true,
-  },
-  context: {
-    acceptsSystemContext: true,
-    acceptsDeveloperContext: true,
-    acceptsSyntheticUserContext: true,
-    canGenerateSummaries: true,
-    canConsumeHandoffSummaries: true,
-    supportsDeltaHandoff: true,
-    supportsFullThreadHandoff: true,
-    maxRecommendedHandoffChars: null,
-  },
-  checkpointing: {
-    appCanCheckpointFilesystem: true,
-    supportsNestedCheckpointScopes: true,
-    providerCanRollbackConversation: true,
-    providerRollbackReturnsSnapshot: true,
-    providerCanReadConversationSnapshot: true,
-  },
-  identity: {
-    nativeThreadIds: "strong",
-    nativeTurnIds: "strong",
-    nativeItemIds: "strong",
-    nativeRequestIds: "strong",
-  },
-  runtimePolicy: {
-    enforcement: "native",
-  },
-} satisfies OrchestrationV2ProviderCapabilities;
 
 function toProtocolError(
   detail: string,
@@ -1032,6 +934,23 @@ function codexReasoningEffort(
     (descriptor?.type === "select" ? descriptor.currentValue : undefined) ??
     codexDefaultReasoningEffortOverride(modelSelection.model)
   );
+}
+
+// Retries and resumes can reuse the original message without a new submission.
+function codexTurnTrigger(
+  turn: ProviderAdapter.ProviderAdapterTurnInput,
+): "user" | "automation" | "agent" | undefined {
+  if (turn.resume === true || turn.restartContinuationOfRunId !== undefined) return undefined;
+  const { createdBy, creationSource, scheduledTaskId, senderThreadId } = turn.message;
+  // A task inherits its author's identity, including on manual and webhook runs.
+  if (scheduledTaskId !== undefined) return "automation";
+  if (createdBy === "agent" && (senderThreadId !== undefined || creationSource === "mcp")) {
+    return "agent";
+  }
+  if (createdBy === "user" && (creationSource === "web" || creationSource === "mobile")) {
+    return "user";
+  }
+  return undefined;
 }
 
 export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnStartParams")(
@@ -1813,28 +1732,6 @@ type CodexSubAgentActivityItem = Extract<
   { readonly type: "subAgentActivity" }
 >;
 
-export interface CodexAppServerClientFactoryShape {
-  readonly open: (input: {
-    readonly instanceId: ProviderInstanceId;
-    readonly threadId: ThreadId;
-    readonly providerSessionId: OrchestrationV2ProviderSession["id"];
-    readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
-    readonly settings: CodexSettings;
-    readonly environment: NodeJS.ProcessEnv;
-  }) => Effect.Effect<
-    CodexClient.CodexAppServerClient["Service"] & {
-      readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
-    },
-    ProviderAdapter.ProviderAdapterOpenSessionError,
-    Scope.Scope
-  >;
-}
-
-export class CodexAppServerClientFactory extends Context.Service<
-  CodexAppServerClientFactory,
-  CodexAppServerClientFactoryShape
->()("t3/orchestration-v2/Adapters/CodexAdapter/CodexAppServerClientFactory") {}
-
 /** MCP startup grace in milliseconds; the 1 s default excludes cold npx/uvx servers from the first model request. */
 export const CODEX_THREAD_CONFIG = {
   "tools.update_plan.enabled": true,
@@ -2244,107 +2141,91 @@ function isSensitiveCodexProtocolKey(key: string): boolean {
   );
 }
 
-export const layerAppServerClientFactory: Layer.Layer<
-  CodexAppServerClientFactory,
-  never,
+export const openCodexAppServerClient: (
+  input: CodexAppServerClientOpenInput,
+) => Effect.Effect<
+  Effect.Success<ReturnType<CodexAppServerClientFactoryShape["open"]>>,
+  ProviderAdapter.ProviderAdapterOpenSessionError,
+  | Scope.Scope
   | ChildProcessSpawner.ChildProcessSpawner
   | PortScanner.PortDiscovery
   | ProviderEventLoggers.ProviderEventLoggers
-> = Layer.effect(
-  CodexAppServerClientFactory,
-  Effect.gen(function* () {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const { native: nativeEventLogger } = yield* ProviderEventLoggers.ProviderEventLoggers;
-    const agentScope = yield* AgentScope;
-    const portDiscovery = yield* PortScanner.PortDiscovery;
-
-    return CodexAppServerClientFactory.of({
-      open: Effect.fn("CodexAdapter.open")(function* (input) {
-        const scope = yield* Scope.Scope;
-        const environment = {
-          ...codexAppServerEnvironment(input.environment),
-          ...(input.settings.homePath ? { CODEX_HOME: input.settings.homePath } : {}),
-        };
-        const binaryPath = input.settings.binaryPath || "codex";
-        const args = yield* resolveCodexAppServerArgs({
-          binaryPath,
-          launchArgs: resolveCodexLaunchArgs(input.settings.launchArgs, input.environment),
-          cwd: yield* HostProcess.WorkingDirectory,
-          environment,
-        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-        const { command, unit } = yield* makeCodexAppServerSpawnCommand({
-          command: binaryPath,
-          args,
-          env: environment,
-          threadId: input.threadId,
-        }).pipe(Effect.provideService(AgentScope, agentScope));
-        // Finalizers run in reverse order: reap detached work after terminating the app-server.
-        if (unit !== undefined) yield* Scope.addFinalizer(scope, agentScope.stop(unit));
-        const handle = yield* spawner.spawn(command).pipe(
-          Effect.provideService(Scope.Scope, scope),
-          Effect.mapError(
-            (cause) =>
-              new ProviderAdapter.ProviderAdapterOpenSessionError({
-                driver: CODEX_PROVIDER,
-                providerSessionId: input.providerSessionId,
-                cause,
-              }),
-          ),
-        );
-        yield* trackAgentProcess(agentScope, scope, handle.pid, "codex");
-        if (unit !== undefined) yield* agentScope.hold(unit, handle.pid);
-        // Its shells carry each thread's T3CODE_THREAD_ID, so port discovery reads listeners' threads.
-        yield* Effect.acquireRelease(Effect.sync(portDiscovery.trackAgent), (release) =>
-          Effect.sync(release),
-        );
-        const protocolLogger = makeCodexAppServerProtocolLogger({
-          nativeEventLogger,
+> = Effect.fn("CodexAdapter.open")(function* (input: CodexAppServerClientOpenInput) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const { native: nativeEventLogger } = yield* ProviderEventLoggers.ProviderEventLoggers;
+  const agentScope = yield* AgentScope;
+  const portDiscovery = yield* PortScanner.PortDiscovery;
+  const scope = yield* Scope.Scope;
+  const environment = {
+    ...codexAppServerEnvironment(input.environment),
+    ...(input.settings.homePath ? { CODEX_HOME: input.settings.homePath } : {}),
+  };
+  const binaryPath = input.settings.binaryPath || "codex";
+  const args = yield* resolveCodexAppServerArgs({
+    binaryPath,
+    launchArgs: resolveCodexLaunchArgs(input.settings.launchArgs, input.environment),
+    cwd: yield* HostProcess.WorkingDirectory,
+    environment,
+  }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+  const { command, unit } = yield* makeCodexAppServerSpawnCommand({
+    command: binaryPath,
+    args,
+    env: environment,
+    threadId: input.threadId,
+  }).pipe(Effect.provideService(AgentScope, agentScope));
+  // Finalizers run in reverse order: reap detached work after terminating the app-server.
+  if (unit !== undefined) yield* Scope.addFinalizer(scope, agentScope.stop(unit));
+  const handle = yield* spawner.spawn(command).pipe(
+    Effect.provideService(Scope.Scope, scope),
+    Effect.mapError(
+      (cause) =>
+        new ProviderAdapter.ProviderAdapterOpenSessionError({
+          driver: CODEX_PROVIDER,
           providerSessionId: input.providerSessionId,
-        });
-        const clientOptions: CodexClient.CodexAppServerClientOptions =
-          protocolLogger === undefined
-            ? {}
-            : {
-                logIncoming: true,
-                logOutgoing: true,
-                logger: protocolLogger,
-              };
-        const context = yield* Layer.build(CodexClient.layerChildProcess(handle, clientOptions));
-        const client = yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
-          Effect.provide(context),
-        );
-        const jobPids = agentScope.windowsJobPids;
-        if (unit === undefined || jobPids === undefined) return client;
-        return {
-          ...client,
-          windowsShellThreads: Effect.gen(function* () {
-            const binding = yield* WindowsProcessEnvironment.NativeBinding;
-            if (binding === null) return [];
-            // MCP servers also inherit T3CODE_THREAD_ID. Codex stamps CODEX_THREAD_ID on its shells.
-            const processes = WindowsProcessEnvironment.readNativeWindowsProcessEnvironments(
-              binding,
-              jobPids(unit),
-              "CODEX_THREAD_ID",
-            );
-            if (!processes) return [];
-            return [...processes.values()].flatMap(({ value }) => (value ? [value] : []));
-          }),
+          cause,
+        }),
+    ),
+  );
+  yield* trackAgentProcess(agentScope, scope, handle.pid, "codex");
+  if (unit !== undefined) yield* agentScope.hold(unit, handle.pid);
+  // Its shells carry each thread's T3CODE_THREAD_ID, so port discovery reads listeners' threads.
+  yield* Effect.acquireRelease(Effect.sync(portDiscovery.trackAgent), (release) =>
+    Effect.sync(release),
+  );
+  const protocolLogger = makeCodexAppServerProtocolLogger({
+    nativeEventLogger,
+    providerSessionId: input.providerSessionId,
+  });
+  const clientOptions: CodexClient.CodexAppServerClientOptions =
+    protocolLogger === undefined
+      ? {}
+      : {
+          logIncoming: true,
+          logOutgoing: true,
+          logger: protocolLogger,
         };
-      }),
-    });
-  }),
-);
-
-export type CodexAdapterDriverEnv =
-  | CodexAppServerClientFactory
-  | Digest.Digest
-  | FileSystem.FileSystem
-  | IdAllocator.IdAllocatorV2
-  | McpProviderSessions.McpProviderSessions
-  | Path.Path
-  | PortScanner.PortDiscovery
-  | ServerSettings.ServerSettingsService
-  | ServerConfig;
+  const context = yield* Layer.build(CodexClient.layerChildProcess(handle, clientOptions));
+  const client = yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
+    Effect.provide(context),
+  );
+  const jobPids = agentScope.windowsJobPids;
+  if (unit === undefined || jobPids === undefined) return client;
+  return {
+    ...client,
+    windowsShellThreads: Effect.gen(function* () {
+      const binding = yield* WindowsProcessEnvironment.NativeBinding;
+      if (binding === null) return [];
+      // MCP servers also inherit T3CODE_THREAD_ID. Codex stamps CODEX_THREAD_ID on its shells.
+      const processes = WindowsProcessEnvironment.readNativeWindowsProcessEnvironments(
+        binding,
+        jobPids(unit),
+        "CODEX_THREAD_ID",
+      );
+      if (!processes) return [];
+      return [...processes.values()].flatMap(({ value }) => (value ? [value] : []));
+    }),
+  };
+});
 
 export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(function* (
   {
@@ -3053,6 +2934,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const response = yield* client.raw.request("thread/sample", {
               threadId: nativeThreadId,
               expectedTurnId: nativeTurnId,
+              turnTrigger: "automation",
               prompt: PROMPT_SUGGESTION_INSTRUCTION,
               effort: "low",
             });
@@ -9182,10 +9064,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
             pendingTurn.hasPrompt = input.length > 0;
             pendingTurn.startSent = true;
+            const turnTrigger = pendingTurn.hasPrompt ? codexTurnTrigger(turnInput) : undefined;
             const started = yield* client
               .request("turn/start", {
                 ...turnStartParams,
                 input,
+                ...(turnTrigger === undefined ? {} : { turnTrigger }),
                 // Retries and continuations resend no prompt, so they carry no steers to confirm.
                 ...(turnInput.message.carriedSteerMessageIds === undefined || input.length === 0
                   ? {}
@@ -10011,7 +9895,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               }
               yield* startNativeTurn(
                 turnInput,
-                !continuation
+                turnInput.resume !== true
                   ? yield* toCodexInput(turnInput.message, turnInput.modelSelection.model)
                   : [],
                 continuesRestartGoal,
