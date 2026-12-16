@@ -6,6 +6,7 @@ import {
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -82,9 +83,15 @@ export const make = Effect.gen(function* () {
   // Discovery re-reads the login shell so a tool installed since launch
   // resolves here and in every later spawn. Thread views, the palette and
   // mobile also run discovery, so one interactive shell serves a short window.
+  // Only cache refreshes that actually applied a PATH; timeouts or missing PATH stay retryable.
   const [refreshPath, invalidatePathRefresh] = yield* refreshPathFromLoginShell().pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    Effect.cachedInvalidateWithTTL(Duration.seconds(10)),
+    Effect.cachedInvalidateWithTTL(
+      Exit.match({
+        onSuccess: (applied) => (applied ? Duration.seconds(10) : Duration.zero),
+        onFailure: () => Duration.zero,
+      }),
+    ),
   );
 
   const probe = <Kind extends VcsDriverKind>(

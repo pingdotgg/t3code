@@ -1788,7 +1788,7 @@ it.live(
         scopes: [AuthOrchestrationReadScope, AuthAccessReadScope],
       };
       const observedAuthAccessSessionIds: Array<AuthSessionId> = [];
-      const observedActivitySessions: Array<AuthSessionId> = [];
+      const observedActivityReports: Array<readonly [ClientActivityClientId, AuthSessionId]> = [];
       const updatedSecretReference = {
         provider: SecretProviderId.make("personal"),
         reference: "op://Private/OpenAI/rotated-key",
@@ -1892,7 +1892,7 @@ it.live(
               ...base,
               reportClientActivity: (sessionId, rpcClientId, input) =>
                 Effect.sync(() => {
-                  observedActivitySessions.push(sessionId);
+                  observedActivityReports.push([input.clientId, sessionId]);
                 }).pipe(Effect.andThen(base.reportClientActivity(sessionId, rpcClientId, input))),
             }),
           ),
@@ -2126,9 +2126,13 @@ it.live(
         new Set(observedAuthAccessSessionIds),
         new Set([sessionA.sessionId, sessionB.sessionId]),
       );
+      assert.equal(observedActivityReports.length, 2);
       assert.deepEqual(
-        new Set(observedActivitySessions),
-        new Set([sessionA.sessionId, sessionB.sessionId]),
+        new Map(observedActivityReports),
+        new Map([
+          [ClientActivityClientId.make("client-a"), sessionA.sessionId],
+          [ClientActivityClientId.make("client-b"), sessionB.sessionId],
+        ]),
       );
     }).pipe(Effect.scoped),
 );
