@@ -462,7 +462,6 @@ function useThreadListSearchMatches(input: {
 }) {
   const { threads, projectRefs, projectTitleByKey, environmentLabelById } = input;
   const [now] = useState(() => Date.now());
-  const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
   const scope = useMemo(
     () =>
       projectRefs === null
@@ -471,6 +470,12 @@ function useThreadListSearchMatches(input: {
     [projectRefs],
   );
   const search = useThreadSearch(input.environmentIds, input.query, scope);
+  // Starts as the order an empty search settles on, so the first render does not set it and render again.
+  const [shownOrder, setShownOrder] = useState<ShownOrder>(() => ({
+    query: search.query,
+    keys: [],
+    shown: 0,
+  }));
   const rankedKeys = useMemo(() => {
     if (search.matches.length === 0) return [];
     const subjectByKey = new Map(

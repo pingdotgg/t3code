@@ -3,6 +3,7 @@ import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
 import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts";
 import { WebSocket as NitroWebSocket } from "nitro-networking";
+import { Platform } from "nitro-ui-core";
 import { markStartupPhase, startupTraceIsActive } from "./startupTrace.ts";
 
 import { makeConstructor, type NativeSocket } from "./webSocketConnection.ts";
@@ -31,9 +32,10 @@ function openHeaderSocket(url: string, headers: Readonly<Record<string, string>>
   };
 }
 
+// Android sockets all go through OkHttp, which shares one connection pool and the system trust store.
 const openSocket = makeConstructor((url, headers) =>
-  headers !== undefined && Object.keys(headers).length > 0
-    ? openHeaderSocket(url, headers)
+  Platform.OS === "android" || (headers !== undefined && Object.keys(headers).length > 0)
+    ? openHeaderSocket(url, headers ?? {})
     : new NitroWebSocket(url),
 );
 let tracedSocketCount = 0;

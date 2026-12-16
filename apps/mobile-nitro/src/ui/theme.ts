@@ -180,7 +180,10 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
         ? resolved
         : withVisibleSelection(applyAndroidThemeVariables(resolved, themeId, appearance));
   // Clerk's profile pages keep its build-time palette (the default theme) under any app theme.
-  const clerk = getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance);
+  const clerk =
+    themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you"
+      ? baseVariables
+      : getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance);
   return {
     /** Every theme variable, for roles with no name here (the markdown palette). */
     variables: v,
