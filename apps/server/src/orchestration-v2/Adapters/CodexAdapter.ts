@@ -2271,7 +2271,7 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
     Pick<CodexAdapterOptions, "viewedIdlePolicy">,
   hooks: Pick<
     CodexAdapterOptions,
-    "onUsageLimits" | "resolveRuntime" | "compatibility" | "models"
+    "onUsageLimits" | "usageLogin" | "resolveRuntime" | "compatibility" | "models"
   > = {},
 ) {
   const clientFactory = yield* CodexAppServerClientFactory;
@@ -2334,6 +2334,7 @@ export interface CodexAdapterOptions {
   readonly environment: NodeJS.ProcessEnv;
   readonly clientFactory: CodexAppServerClientFactoryShape;
   readonly onUsageLimits?: ManagedServerProvider["applyUsageLimits"];
+  readonly usageLogin?: () => Deferred.Deferred<void>;
   /** The provider's published models, read per turn for catalog defaults. */
   readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
   readonly resolveRuntime?: Effect.Effect<CodexEffectiveRuntime, ProviderSetupError, Scope.Scope>;
@@ -2389,6 +2390,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     }),
     openSession: Effect.fn("CodexAdapter.openSession")(
       function* (input) {
+        const usageLogin = adapterOptions.usageLogin?.();
         const scope = yield* Scope.Scope;
         const resolvedRuntime =
           adapterOptions.resolveRuntime === undefined
@@ -5942,7 +5944,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               });
             }
             const update = codexRateLimitsToUpdate(payload.rateLimits, previous);
-            if (update && adapterOptions.onUsageLimits) {
+            // A running app-server can still report the previous login's allowance.
+            if (
+              update &&
+              adapterOptions.onUsageLimits &&
+              usageLogin === adapterOptions.usageLogin?.()
+            ) {
               const checkedAt = DateTime.formatIso(yield* DateTime.now);
               yield* adapterOptions.onUsageLimits({ ...update, checkedAt });
             }

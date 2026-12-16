@@ -628,6 +628,8 @@ export const OpenCodeDriver: ProviderDriver<
       if (limits !== undefined && limits.unavailable?.reason !== "unsupported") return limits;
       // Without a Console workspace the server reports nothing, but a local Go key still has usage.
       const legacy = yield* legacyUsageLimits;
+      if (limits?.credentialFingerprint && legacy.needsUsageAccess)
+        return { ...legacy, credentialFingerprint: limits.credentialFingerprint };
       return limits !== undefined && legacy.unavailable?.reason === "unsupported" ? limits : legacy;
     }).pipe(
       // Each inner stage (version probe, server startup/verify, usage HTTP reads) bounds itself,

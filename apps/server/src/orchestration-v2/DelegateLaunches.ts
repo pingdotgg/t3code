@@ -377,9 +377,11 @@ const make = Effect.gen(function* () {
       if (report.driver === "opencode" && usageLimits) {
         // A Console budget can cover several upstreams, or selected models on each.
         const pools = new Map<string, ServerProviderUsageWindow[]>();
+        const held = new Map<string, QuotaHold>();
         // A workspace switch can remove coverage for an entire upstream.
         for (const [pool, account] of accounts) {
           if (!account.modelResets.size || (pool !== key && !pool.startsWith(`${key}\0`))) continue;
+          for (const [id, hold] of account.modelResets) held.set(id, hold);
           // A failed provider listing leaves all-spend budgets without aliases.
           pools.set(
             pool,
@@ -389,7 +391,15 @@ const make = Effect.gen(function* () {
           );
         }
         for (const window of usageLimits.windows) {
+          const previous = held.get(window.id);
           for (const pool of openCodePools(report.instanceId, window)) {
+            // A budget can move to an entirely new set of aliases in one refresh.
+            if (
+              previous &&
+              window.usedPercent >= 100 &&
+              !accounts.get(pool)?.modelResets.has(window.id)
+            )
+              accountFor(pool).modelResets.set(window.id, previous);
             const windows = pools.get(pool) ?? [];
             windows.push(window);
             pools.set(pool, windows);
@@ -446,9 +456,9 @@ const make = Effect.gen(function* () {
       const { usageLimits } = provider;
       if (!usageLimits) continue;
       for (const window of usageLimits.windows) {
-        if (window.usedPercent < 100) continue;
+        if (window.usedPercent < 100 || modelResets.has(window.id)) continue;
         const budget = provider.driver === "opencode" && (window.modelIds || window.providerIds);
-        if (!budget && (modelResets.has(window.id) || windowLimitsModel(window, null))) continue;
+        if (!budget && windowLimitsModel(window, null)) continue;
         // Claude can publish a rejected window before the terminal identifies
         // the model. Match both the family and reset before using older evidence.
         if (Date.parse(usageLimits.checkedAt) <= since) {
