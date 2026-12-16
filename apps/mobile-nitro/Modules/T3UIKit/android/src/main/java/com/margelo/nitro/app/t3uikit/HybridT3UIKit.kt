@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -661,7 +662,13 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       }
     }
 
-  override fun prompt(title: String, initialValue: String, confirmTitle: String): Promise<String?> =
+  override fun prompt(
+    title: String,
+    message: String,
+    placeholder: String,
+    initialValue: String,
+    confirmTitle: String,
+  ): Promise<String?> =
     Promise.async {
       suspendCancellableCoroutine { cont ->
         mainHandler.post {
@@ -673,6 +680,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           var resolved = false
           val pad = (24 * activity.resources.displayMetrics.density).toInt()
           val field = outlinedField(activity)
+          if (placeholder.isNotEmpty()) field.hint = placeholder
           val input = field.editText!!.apply {
             setText(initialValue)
             setSelection(initialValue.length)
@@ -684,6 +692,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           }
           val dialog = MaterialAlertDialogBuilder(activity)
             .setTitle(title)
+            .apply { if (message.isNotEmpty()) setMessage(message) }
             .setView(wrapper)
             .setPositiveButton(confirmTitle) { _, _ ->
               resolved = true
@@ -1181,6 +1190,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   }
 
   override fun isListScrolling(): Boolean = ListScrollActivity.isScrolling
+
+  override fun androidBottomChromeLine(): Double =
+    AndroidNavigationChrome.bottomChromeLinePx / Resources.getSystem().displayMetrics.density.toDouble()
 
   override fun waitForScrollIdle(): Promise<Unit> {
     if (!ListScrollActivity.isScrolling) return Promise.resolved(Unit)
