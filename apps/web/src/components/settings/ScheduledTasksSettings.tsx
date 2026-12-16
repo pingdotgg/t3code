@@ -1033,12 +1033,13 @@ function ScheduledTaskRow({
             onCheckedChange={() => void act("toggle")}
           />
           <Menu>
+            {/* Not disabled while busy: the menu returns focus here after Run now, and act() ignores repeats. */}
             <MenuTrigger
               render={
                 <Button
                   size="icon-sm"
                   variant="ghost"
-                  disabled={busy || !canOperate}
+                  disabled={!canOperate}
                   aria-label={gt`Actions for ${{ title: task.title }}`}
                 />
               }
