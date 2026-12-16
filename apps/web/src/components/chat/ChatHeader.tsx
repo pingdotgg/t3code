@@ -7,6 +7,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "~/contextMenuSource";
+import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -29,6 +30,7 @@ import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
+import { useProjectIconFallbacks } from "../../state/projects";
 import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -90,6 +92,8 @@ export const ChatHeader = memo(function ChatHeader({
   onFindInThread,
 }: ChatHeaderProps) {
   const gt = useGT();
+  const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const iconFallbacks = useProjectIconFallbacks(activeProject, projectGroupingSettings);
   const activeProjectName = activeProject?.isScratch ? gt("No project") : activeProject?.title;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
@@ -289,7 +293,11 @@ export const ChatHeader = memo(function ChatHeader({
                   </>
                 }
               >
-                <ProjectFavicon project={activeProject} className="size-3.5" />
+                <ProjectFavicon
+                  project={activeProject}
+                  fallbackProjects={iconFallbacks}
+                  className="size-3.5"
+                />
                 <MiddleTruncate
                   data-slot="workspace-breadcrumb-text"
                   value={activeProjectName ?? ""}
