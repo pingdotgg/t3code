@@ -319,13 +319,26 @@ internal fun linkAt(layout: Layout, x: Int, y: Int): String? {
   return spanned.getSpans(offset, offset, MarkdownLinkSpan::class.java).firstOrNull()?.url
 }
 
-/** The image under a point of `layout`, in the layout's own coordinates. */
+/**
+ * The image drawn under a point of `layout`, in the layout's own coordinates. Judged by the image's
+ * own bounds, not the nearest caret, so a link right beside an image keeps its taps.
+ */
 internal fun imageAt(layout: Layout, x: Int, y: Int): String? {
   val spanned = layout.text as? Spanned ?: return null
-  val offset = offsetAt(layout, x, y) ?: return null
-  val image = spanned.getSpans(offset, offset, MarkdownImageSpan::class.java).firstOrNull()
-    ?: if (offset > 0) spanned.getSpans(offset - 1, offset, MarkdownImageSpan::class.java).firstOrNull() else null
-  return image?.url
+  if (y < 0 || y > layout.height) return null
+  val line = layout.getLineForVertical(y)
+  val lineStart = layout.getLineStart(line)
+  val lineEnd = layout.getLineEnd(line)
+  for (image in spanned.getSpans(lineStart, lineEnd, MarkdownImageSpan::class.java)) {
+    val start = spanned.getSpanStart(image)
+    val end = spanned.getSpanEnd(image)
+    if (start < lineStart) continue
+    val a = layout.getPrimaryHorizontal(start)
+    // An offset at the line's end measures on the next line.
+    val b = if (end < lineEnd) layout.getPrimaryHorizontal(end) else layout.getLineRight(line)
+    if (x >= min(a, b) && x <= max(a, b)) return image.url
+  }
+  return null
 }
 
 private fun withAlpha(color: Int, alpha: Int): Int = (color and 0x00FFFFFF) or (alpha shl 24)
