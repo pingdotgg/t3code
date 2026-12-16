@@ -652,7 +652,12 @@ export default defineConfig({
           "**/*.{test,spec,story,testkit}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
           "apps/server/testkit/**/*.{ts,tsx}",
         ],
-        excludeFiles: [...legacyMockSoupAllowlist, ...Object.keys(forkLegacyMockSoupAllowlist)],
+        // infra/relay/ is skipped from upstream sync; keep its legacy tests untouched.
+        excludeFiles: [
+          "infra/relay/**",
+          ...legacyMockSoupAllowlist,
+          ...Object.keys(forkLegacyMockSoupAllowlist),
+        ],
         rules: { "t3code/no-mock-soup-in-tests": "error" },
       },
       ...Object.entries(forkLegacyMockSoupAllowlist).map(([file, maxOccurrences]) => ({

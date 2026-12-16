@@ -8,22 +8,27 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientError from "effect/http/HttpClientError";
+import { FetchHttpClient } from "effect/http";
 
 import * as Devices from "./Devices.ts";
 import * as AgentActivityRows from "./AgentActivityRows.ts";
 import * as DeliveryAttempts from "./DeliveryAttempts.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as LiveActivities from "./LiveActivities.ts";
-import { makePgliteRelayDb } from "../persistence/pgliteTestDb.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as AgentActivityPublisher from "./AgentActivityPublisher.ts";
-import * as WebCrypto from "../WebCrypto.ts";
-import * as FcmAssertionSigner from "./FcmAssertionSigner.ts";
-import * as FcmClient from "./FcmClient.ts";
 import * as FcmDeliveries from "./FcmDeliveries.ts";
-import * as FcmDeliveryQueueSender from "./FcmDeliveryQueueSender.ts";
+
+const layerPublisher = AgentActivityPublisher.layer.pipe(
+  Layer.provide(
+    Layer.succeed(FcmDeliveries.FcmDeliveries, {
+      wake: () => Effect.die("unexpected private wake"),
+      replayForDevice: () => Effect.die("unexpected Android replay"),
+      enqueue: () => Effect.succeed(null),
+      process: () => Effect.void,
+    }),
+  ),
+);
 import * as ApnsDeliveries from "./ApnsDeliveries.ts";
 import * as ApnsClient from "./ApnsClient.ts";
 import * as ApnsProviderTokens from "./ApnsProviderTokens.ts";
@@ -158,63 +163,7 @@ function layerRegistrationReplay(input: {
   readonly devices: Devices.Devices["Service"];
   readonly liveActivities: LiveActivities.LiveActivities["Service"];
   readonly queuedJobs: Array<SignedApnsDeliveryJob>;
-  readonly queuedFcmJobs: Array<unknown>;
 }) {
-  const layerRejectHttpClient = Layer.succeed(
-    HttpClient.HttpClient,
-    HttpClient.make((request) =>
-      Effect.fail(
-        new HttpClientError.HttpClientError({
-          reason: new HttpClientError.TransportError({
-            request,
-            description: "unexpected HTTP call in MobileRegistrations.test.ts",
-          }),
-        }),
-      ),
-    ),
-  );
-  const layerRelayDb = Layer.unwrap(Effect.map(makePgliteRelayDb, ({ layer }) => layer));
-  const dependencies = Layer.mergeAll(
-    Layer.succeed(Devices.Devices, input.devices),
-    Layer.succeed(AgentActivityRows.AgentActivityRows, makeAgentActivityRows()),
-    Layer.succeed(EnvironmentLinks.EnvironmentLinks, makeEnvironmentLinks()),
-    Layer.succeed(LiveActivities.LiveActivities, input.liveActivities),
-    Layer.succeed(DeliveryAttempts.DeliveryAttempts, makeDeliveryAttempts()),
-    RelayConfiguration.layer(config),
-    Layer.succeed(ApnsDeliveryQueue.ApnsDeliveryQueueSender, {
-      send: (body) =>
-        Effect.sync(() => {
-          input.queuedJobs.push(body);
-        }),
-    }),
-    Layer.succeed(FcmDeliveryQueueSender.FcmDeliveryQueueSender, {
-      send: (body) =>
-        Effect.sync(() => {
-          input.queuedFcmJobs.push(body);
-        }),
-    }),
-    layerRelayDb,
-  ).pipe(Layer.provideMerge(layerRejectHttpClient));
-
-  const layerPublisher = AgentActivityPublisher.layer.pipe(
-    Layer.provide(
-      FcmDeliveries.layer.pipe(
-        Layer.provide(
-          FcmClient.layer.pipe(
-            Layer.provide(
-              FcmAssertionSigner.layer.pipe(
-                Layer.provide(
-                  Layer.succeed(WebCrypto.WebCrypto, { subtle: globalThis.crypto.subtle }),
-                ),
-              ),
-            ),
-          ),
-        ),
-        Layer.provide(dependencies),
-      ),
-    ),
-  );
-
   return MobileRegistrations.layer.pipe(
     Layer.provide(layerPublisher),
     Layer.provide(
@@ -224,7 +173,23 @@ function layerRegistrationReplay(input: {
     ),
     Layer.provide(ApnsDeliveryQueue.layer.pipe(Layer.provide(NodeCryptoLayer.layer))),
     Layer.provide(NodeCryptoLayer.layerMac),
-    Layer.provide(dependencies),
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(Devices.Devices, input.devices),
+        Layer.succeed(AgentActivityRows.AgentActivityRows, makeAgentActivityRows()),
+        Layer.succeed(EnvironmentLinks.EnvironmentLinks, makeEnvironmentLinks()),
+        Layer.succeed(LiveActivities.LiveActivities, input.liveActivities),
+        Layer.succeed(DeliveryAttempts.DeliveryAttempts, makeDeliveryAttempts()),
+        RelayConfiguration.layer(config),
+        Layer.succeed(ApnsDeliveryQueue.ApnsDeliveryQueueSender, {
+          send: (body) =>
+            Effect.sync(() => {
+              input.queuedJobs.push(body);
+            }),
+        }),
+      ),
+    ),
+    Layer.provide(FetchHttpClient.layer),
   );
 }
 
@@ -233,7 +198,6 @@ describe("MobileRegistrations", () => {
     "does not remotely start a Live Activity when a device registers after work is already active",
     () => {
       const queuedJobs: Array<SignedApnsDeliveryJob> = [];
-      const queuedFcmJobs: Array<unknown> = [];
       const registeredDevices: Array<Parameters<Devices.Devices["Service"]["register"]>[0]> = [];
       const devices = makeDevices({
         register: (input) =>
@@ -279,12 +243,7 @@ describe("MobileRegistrations", () => {
         expect(result).toEqual({ ok: true });
         expect(registeredDevices).toHaveLength(1);
         expect(queuedJobs).toEqual([]);
-        expect(queuedFcmJobs).toEqual([]);
-      }).pipe(
-        Effect.provide(
-          layerRegistrationReplay({ devices, liveActivities, queuedJobs, queuedFcmJobs }),
-        ),
-      );
+      }).pipe(Effect.provide(layerRegistrationReplay({ devices, liveActivities, queuedJobs })));
     },
   );
 });

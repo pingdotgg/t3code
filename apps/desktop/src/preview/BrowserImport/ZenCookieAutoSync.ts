@@ -50,6 +50,7 @@ export interface ZenCookieAutoSyncConfigureInput {
 export interface ZenCookieAutoSyncOptions {
   /** Tests fold one real edit in milliseconds; production keeps the burst-folding default. */
   readonly debounceMs?: number;
+  readonly getSession: BrowserSession.BrowserSession["Service"]["getSession"];
 }
 
 interface ManagedMapping {
@@ -120,12 +121,10 @@ export class ZenCookieAutoSync extends Context.Service<
   }
 >()("@t3tools/desktop/preview/BrowserImport/ZenCookieAutoSync") {}
 
-const make = Effect.fn("ZenCookieAutoSync.make")(function* (
-  options: ZenCookieAutoSyncOptions = {},
-) {
+const make = Effect.fn("ZenCookieAutoSync.make")(function* (options: ZenCookieAutoSyncOptions) {
   const debounceMs = options.debounceMs ?? DEBOUNCE_MS;
   const managedPolicy = yield* DesktopManagedPolicy.DesktopManagedPolicy;
-  const browserSession = yield* BrowserSession.BrowserSession;
+  const getSession = options.getSession;
   // Fail closed on a policy that cannot be read. The policy service caches its own read, so
   // checking before every configure/sync is cheap and still notices a cached denial.
   const policyAllowed = checkBrowserImportPolicy(managedPolicy.read).pipe(
@@ -240,11 +239,7 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (
   ) {
     if (environmentId === null) return undefined;
     const partition = BrowserSession.resolvePartitionScope(environmentId, mapping.targetProfileId);
-    return yield* browserSession.getSession(
-      partition.scope,
-      partition.persistent,
-      partition.namespace,
-    );
+    return yield* getSession(partition.scope, partition.persistent, partition.namespace);
   });
 
   const writeCookies = Effect.fnUntraced(function* (
@@ -625,4 +620,9 @@ const make = Effect.fn("ZenCookieAutoSync.make")(function* (
 export const layerWithOptions = (options: ZenCookieAutoSyncOptions) =>
   Layer.effect(ZenCookieAutoSync, make(options));
 
-export const layer = layerWithOptions({});
+export const layer = Layer.effect(
+  ZenCookieAutoSync,
+  Effect.flatMap(BrowserSession.BrowserSession, (browserSession) =>
+    make({ getSession: browserSession.getSession }),
+  ),
+);

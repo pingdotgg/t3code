@@ -24,6 +24,7 @@ import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveOptionalSelfInvocation } from "./meituan/meituanSsoMcpRegistration.ts";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
+import { routineSpan } from "@t3tools/shared/observability";
 import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   extractKeybindingOverrides,
@@ -80,10 +81,8 @@ import {
   type GitRunStackedActionResult,
   type GitManagerServiceError,
   type MessageId,
-  type AcpRegistryDeleteSessionInput,
   type AcpRegistryDisableProviderInput,
   type AcpRegistryListProvidersInput,
-  type AcpRegistryListSessionsInput,
   type AcpRegistrySetProviderInput,
   OrchestrationGetFullThreadDiffError,
   OrchestrationSearchThreadsError,
@@ -1886,9 +1885,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       });
     });
 
-    const projectShellItems = Effect.fn("ws.orchestrationV2.projectShellItems")(function* (
-      events: ReadonlyArray<ShellApplicationEvent>,
-    ) {
+    const projectShellItems = Effect.fn("ws.orchestrationV2.projectShellItems", {
+      attributes: routineSpan,
+    })(function* (events: ReadonlyArray<ShellApplicationEvent>) {
       const coalesced = coalesceShellApplicationEvents(events);
       const missing = coalesced.flatMap((stored) =>
         "event" in stored && !shellReads.has(stored.event) ? [stored.event] : [],
@@ -3549,13 +3548,7 @@ const layerWsRpc = (
                 ...result,
                 tasks: result.tasks.map(({ webhook: _webhook, ...task }) => task),
               };
-        // A project's layout command is its owner's code: only a session that may already run
-        // commands on the host has it run from a worktree request.
-        const projectCommands: TaskFolders.ProjectCommands =
-          currentSession.scopes.includes(AuthOrchestrationOperateScope) ||
-          currentSession.scopes.includes(AuthTerminalOperateScope)
-            ? "permitted"
-            : "request-not-permitted";
+        const projectCommands = projectCommandsForScopes(currentSession.scopes);
         const authorizeEffect = <A, E, R>(
           requiredScope: AuthEnvironmentScope,
           effect: Effect.Effect<A, E, R>,
@@ -3563,112 +3556,6 @@ const layerWsRpc = (
           currentSession.scopes.includes(requiredScope)
             ? effect
             : Effect.fail(rpcAuthorizationError(requiredScope));
-
-        const listAcpRegistrySessions = Effect.fn("ws.acpRegistry.listSessions")(function* (
-          input: AcpRegistryListSessionsInput,
-        ) {
-          const project = yield* acpRegistrySessions.project(input.projectId);
-          const { instance, manager } = yield* acpRegistrySessions.sessionManager(input.instanceId);
-          // Only a probed agent advertises listing, so a read never installs or first-starts one.
-          const snapshot = yield* instance.snapshot.getSnapshot;
-          if (snapshot.nativeSessions?.canList !== true) {
-            return yield* new AcpRegistryOperationError({
-              reason: "session_list_unsupported",
-              message: "The ACP agent does not advertise session listing.",
-            });
-          }
-          const listed = yield* manager.listSessions({
-            cwd: project.workspaceRoot,
-            ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
-          });
-          const sessions = yield* Effect.forEach(
-            listed.sessions,
-            (session) => {
-              const idInput = {
-                driver: instance.driverKind,
-                instanceId: input.instanceId,
-                sessionId: session.sessionId,
-              };
-              return acpRegistrySessions.findOwner(idInput).pipe(
-                Effect.flatMap((owner) => {
-                  const threadId = owner ?? AcpRegistrySessions.importedThreadId(idInput);
-                  return threadManagement.getThreadShell(threadId).pipe(
-                    Effect.map((thread) => ({
-                      ...session,
-                      importedThreadId: thread === null ? null : threadId,
-                      ...(thread !== null &&
-                      AgentSessionImporter.isNativeHistoryPending({
-                        historyOrigin: thread.historyOrigin,
-                        hasRun: thread.latestRunId !== null,
-                      })
-                        ? { nativeHistoryPending: true }
-                        : {}),
-                    })),
-                    Effect.mapError(
-                      (cause) =>
-                        new AcpRegistryOperationError({
-                          reason: "session_import_failed",
-                          message: "Could not inspect existing imported ACP sessions.",
-                          cause,
-                        }),
-                    ),
-                  );
-                }),
-              );
-            },
-            { concurrency: 16 },
-          );
-          return { ...listed, sessions };
-        });
-
-        const deleteAcpRegistrySession = Effect.fn("ws.acpRegistry.deleteSession")(function* (
-          input: AcpRegistryDeleteSessionInput,
-        ) {
-          return yield* acpRegistryRuntimeCoordinator.withSessionMutation(
-            Effect.gen(function* () {
-              const project = yield* acpRegistrySessions.project(input.projectId);
-              const { instance, manager } = yield* acpRegistrySessions.sessionManager(
-                input.instanceId,
-              );
-              const snapshot = yield* instance.snapshot.getSnapshot;
-              if (snapshot.nativeSessions?.canDelete !== true) {
-                return yield* new AcpRegistryOperationError({
-                  reason: "session_delete_unsupported",
-                  message: "The ACP agent does not advertise session deletion.",
-                });
-              }
-              const idInput = {
-                driver: instance.driverKind,
-                instanceId: input.instanceId,
-                sessionId: input.sessionId,
-              };
-              const threadId =
-                (yield* acpRegistrySessions.findOwner(idInput)) ??
-                AcpRegistrySessions.importedThreadId(idInput);
-              const importedThread = yield* threadManagement.getThreadShell(threadId).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new AcpRegistryOperationError({
-                      reason: "session_delete_failed",
-                      message: "Could not inspect the imported ACP session mapping.",
-                      cause,
-                    }),
-                ),
-              );
-              if (importedThread !== null) {
-                return yield* new AcpRegistryOperationError({
-                  reason: "session_delete_failed",
-                  message: "Delete the imported T3 thread before deleting its native ACP session.",
-                });
-              }
-              yield* manager.deleteSession({
-                cwd: project.workspaceRoot,
-                sessionId: input.sessionId,
-              });
-              return { deleted: true } as const;
-            }),
-          );
-        });
 
         const listAcpRegistryProviders = Effect.fn("ws.acpRegistry.listProviders")(function* (
           input: AcpRegistryListProvidersInput,
@@ -3762,10 +3649,7 @@ const layerWsRpc = (
           yield* providerRegistry.refreshInstance(input.instanceId);
           return { disabled: true } as const;
         });
-        const refreshGitStatus = (cwd: string) =>
-          vcsStatusBroadcaster
-            .refreshStatus(cwd)
-            .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid);
+        const refreshStatus = (cwd: string) => refreshGitStatus(vcsStatusBroadcaster, cwd);
 
         const getOrchestrationV2ArchivedShellSnapshot = Effect.fn(
           "ws.orchestrationV2.getArchivedShellSnapshot",
@@ -3805,45 +3689,15 @@ const layerWsRpc = (
           return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
         });
 
-        const resolveSearchThreadInput = Effect.fn("ws.orchestrationV2.resolveSearchThreadInput")(
-          function* (input: OrchestrationV2SearchThreadInput) {
-            if (input.skills !== undefined) return input;
-            const records = yield* threadManagement
-              .getThreadRecords(input.threadId, [])
-              .pipe(Effect.option);
-            if (Option.isNone(records)) return input;
-            const thread = records.value.thread;
-            const cwd =
-              thread.worktreePath ??
-              Option.match(
-                yield* projectService
-                  .getById(thread.projectId)
-                  .pipe(Effect.orElseSucceed(() => Option.none())),
-                {
-                  onNone: () => null,
-                  onSome: (project) => project.workspaceRoot,
-                },
-              );
-            const providers = yield* providerRegistry.getProviders;
-            const targetInstanceId = input.providerInstanceId ?? thread.providerInstanceId;
-            const provider = providers.find(
-              (candidate) => candidate.instanceId === targetInstanceId,
-            );
-            if (provider === undefined) return input;
-            const rawSkills =
-              (cwd === null
-                ? undefined
-                : provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd)?.skills) ??
-              provider.skills;
-            const skills = rawSkills.slice(0, 1_000).map((skill) => ({
-              name: skill.name.slice(0, 200),
-              ...(skill.displayName === undefined
-                ? {}
-                : { displayName: skill.displayName.slice(0, 200) }),
-            }));
-            return { ...input, skills };
-          },
-        );
+        const resolveSearchInput = (input: OrchestrationV2SearchThreadInput) =>
+          resolveSearchThreadInput(input).pipe(
+            Effect.provideService(
+              ThreadManagementService.ThreadManagementService,
+              threadManagement,
+            ),
+            Effect.provideService(ProjectService.ProjectService, projectService),
+            Effect.provideService(ProviderRegistry.ProviderRegistry, providerRegistry),
+          );
 
         const handlers = RemainingWsRpcGroup.of({
           [WS_METHODS.issuesList]: (input) => issues.list(input),
@@ -3901,13 +3755,13 @@ const layerWsRpc = (
               ),
             ),
           [ORCHESTRATION_V2_WS_METHODS.searchThread]: (input) =>
-            resolveSearchThreadInput(input).pipe(
+            resolveSearchInput(input).pipe(
               Effect.flatMap((resolved) => threadManagement.searchThread(resolved)),
               Effect.mapError((cause) => new OrchestrationV2SearchThreadError({ cause })),
             ),
           [ORCHESTRATION_V2_WS_METHODS.searchThreadStream]: (input) =>
             Stream.unwrap(
-              resolveSearchThreadInput(input).pipe(
+              resolveSearchInput(input).pipe(
                 Effect.map((resolved) => threadManagement.searchThreadStream(resolved)),
               ),
             ).pipe(Stream.mapError((cause) => new OrchestrationV2SearchThreadError({ cause }))),
@@ -4244,7 +4098,7 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({
               "provider.instance_id": input.instanceId,
               "project.id": input.projectId,
-            }).pipe(Effect.andThen(listAcpRegistrySessions(input))),
+            }).pipe(Effect.andThen(acpRegistrySessions.listSessions(input))),
           [WS_METHODS.serverImportAcpRegistrySession]: (input) =>
             Effect.annotateCurrentSpan({
               "provider.instance_id": input.instanceId,
@@ -4254,7 +4108,7 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({
               "provider.instance_id": input.instanceId,
               "project.id": input.projectId,
-            }).pipe(Effect.andThen(deleteAcpRegistrySession(input))),
+            }).pipe(Effect.andThen(acpRegistrySessions.deleteSession(input))),
           [WS_METHODS.serverListAcpRegistryProviders]: (input) =>
             Effect.annotateCurrentSpan({
               "provider.instance_id": input.instanceId,
@@ -4715,7 +4569,7 @@ const layerWsRpc = (
                   ),
               onCloned: (clone) =>
                 projectService.finishClone(clone).pipe(
-                  Effect.flatMap((project) => refreshGitStatus(project.workspaceRoot)),
+                  Effect.flatMap((project) => refreshStatus(project.workspaceRoot)),
                   Effect.ignoreCause({ log: true }),
                 ),
             }),
@@ -4765,7 +4619,7 @@ const layerWsRpc = (
               Effect.ensuring(
                 repositoryIdentityResolver
                   .resolve(input.cwd, { refresh: true })
-                  .pipe(Effect.andThen(refreshGitStatus(input.cwd))),
+                  .pipe(Effect.andThen(refreshStatus(input.cwd))),
               ),
             ),
           [WS_METHODS.projectsSearchEntries]: (input) =>
@@ -5005,67 +4859,56 @@ const layerWsRpc = (
               Effect.matchCauseEffect({
                 onFailure: (cause) => Effect.failCause(cause),
                 onSuccess: (result) =>
-                  refreshGitStatus(input.cwd).pipe(Effect.ignore({ log: true }), Effect.as(result)),
+                  refreshStatus(input.cwd).pipe(Effect.ignore({ log: true }), Effect.as(result)),
               }),
             ),
           [WS_METHODS.gitRunStackedAction]: (input) =>
-            Stream.callback<
-              GitActionProgressEvent,
-              GitManagerServiceError,
-              Effect.Services<ReturnType<typeof assertCheckoutIdle>>
-            >((queue) =>
+            Stream.unwrap(
               Effect.context<Effect.Services<ReturnType<typeof assertCheckoutIdle>>>().pipe(
-                Effect.flatMap((services) =>
-                  workspaceAccess.run(
-                    input,
-                    gitWorkflow.runStackedAction(input, {
-                      actionId: input.actionId,
-                      progressReporter: {
-                        publish: (event) => Queue.offer(queue, event).pipe(Effect.asVoid),
-                      },
-                      // Checked once the branch name is ready: preparing it can take a while.
-                      beforeCheckout: assertCheckoutIdle(
-                        "GitWorkflowService.runStackedAction",
-                        input.cwd,
-                      ).pipe(Effect.provide(services)),
-                    }),
-                  ),
-                ),
-                Effect.matchCauseEffect({
-                  // Earlier steps (branch, commit) may have landed before the failing one.
-                  onFailure: (cause) =>
-                    refreshGitStatus(input.cwd).pipe(Effect.andThen(Queue.failCause(queue, cause))),
-                  onSuccess: (result) =>
-                    (input.threadId === undefined
-                      ? Effect.void
-                      : linkCreatedPullRequest({
-                          threadId: input.threadId,
-                          cwd: input.cwd,
-                          result,
-                          commandId: serverCommandId("pr-created-link"),
-                        }).pipe(
-                          Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),
-                          Effect.provideService(ProjectService.ProjectService, projectService),
-                          Effect.provideService(
-                            RepositoryIdentityResolver.RepositoryIdentityResolver,
-                            repositoryIdentityResolver,
-                          ),
-                        )
-                    ).pipe(
-                      Effect.andThen(
-                        refreshPushedPullRequests(input, result).pipe(
-                          Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),
-                          Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
-                          Effect.provideService(
-                            PullRequestService.PullRequestService,
-                            pullRequests,
+                Effect.map((services) =>
+                  runGitStackedActionStream(input, {
+                    gitWorkflow: {
+                      runStackedAction: (actionInput, options) =>
+                        workspaceAccess.run(
+                          actionInput,
+                          gitWorkflow.runStackedAction(actionInput, options),
+                        ),
+                    },
+                    refreshStatus,
+                    beforeCheckout: assertCheckoutIdle(
+                      "GitWorkflowService.runStackedAction",
+                      input.cwd,
+                    ).pipe(Effect.provide(services)),
+                    onSuccess: (result) =>
+                      (input.threadId === undefined
+                        ? Effect.void
+                        : linkCreatedPullRequest({
+                            threadId: input.threadId,
+                            cwd: input.cwd,
+                            result,
+                            commandId: serverCommandId("pr-created-link"),
+                          }).pipe(
+                            Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),
+                            Effect.provideService(ProjectService.ProjectService, projectService),
+                            Effect.provideService(
+                              RepositoryIdentityResolver.RepositoryIdentityResolver,
+                              repositoryIdentityResolver,
+                            ),
+                          )
+                      ).pipe(
+                        Effect.andThen(
+                          refreshPushedPullRequests(input, result).pipe(
+                            Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),
+                            Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
+                            Effect.provideService(
+                              PullRequestService.PullRequestService,
+                              pullRequests,
+                            ),
                           ),
                         ),
                       ),
-                      Effect.andThen(refreshGitStatus(input.cwd)),
-                      Effect.andThen(Queue.end(queue).pipe(Effect.asVoid)),
-                    ),
-                }),
+                  }),
+                ),
               ),
             ),
           [WS_METHODS.gitResolvePullRequest]: (input) => gitWorkflow.resolvePullRequest(input),
@@ -5079,7 +4922,7 @@ const layerWsRpc = (
                 ).pipe(Effect.andThen(gitWorkflow.preparePullRequestThread(input))),
                 input.mode === "local",
               )
-              .pipe(Effect.tap(() => refreshGitStatus(input.cwd))),
+              .pipe(Effect.tap(() => refreshStatus(input.cwd))),
           [WS_METHODS.vcsListRefs]: (input) => gitWorkflow.listRefs(input),
           [WS_METHODS.vcsCreateWorktree]: (input) =>
             // A project that tracks repositories gets a task folder, as its new worktree threads do.
@@ -5102,7 +4945,7 @@ const layerWsRpc = (
                   ),
                 ),
               )
-              .pipe(Effect.tap(() => refreshGitStatus(input.cwd))),
+              .pipe(Effect.tap(() => refreshStatus(input.cwd))),
           [WS_METHODS.vcsRemoveWorktree]: (input) =>
             // A thread's worktree may be a task folder: its repositories' worktrees go with it.
             workspaceAccess.validate({ cwd: input.path }).pipe(
@@ -5152,7 +4995,7 @@ const layerWsRpc = (
                 Effect.tap(() =>
                   input.switchRef
                     ? vcsStatusBroadcaster.refreshAfterCheckout(input.cwd)
-                    : refreshGitStatus(input.cwd),
+                    : refreshStatus(input.cwd),
                 ),
               ),
           [WS_METHODS.vcsSwitchRef]: (input) =>
@@ -5167,7 +5010,7 @@ const layerWsRpc = (
           [WS_METHODS.vcsInit]: (input) =>
             workspaceAccess
               .run(input, vcsProvisioning.initRepository(input))
-              .pipe(Effect.tap(() => refreshGitStatus(input.cwd))),
+              .pipe(Effect.tap(() => refreshStatus(input.cwd))),
           [WS_METHODS.reviewGetBranchCommits]: (input) =>
             workspaceAccess
               .validate(input, false)
@@ -5544,125 +5387,90 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const sql = yield* SqlClient.SqlClient;
-    // Connection residency spans hours; auth, session lifecycle, and per-RPC handlers own their spans.
-    const serve = Effect.fnUntraced(function* (
-      request: HttpServerRequest.HttpServerRequest,
-      session: EnvironmentAuth.AuthenticatedSession,
-      transport: { url: URL } | { socket: Socket.Socket },
-    ) {
-      const noiseSocket = "socket" in transport ? transport.socket : undefined;
-      const splitFrames =
-        "url" in transport && transport.url.searchParams.has(SOCKET_FRAME_PARTS_QUERY_PARAM);
-      const settingsClient =
-        "url" in transport ? readSettingsClient(transport.url) : { secretReferences: true };
-      // Noise sockets carry no URL, so they keep the default single-chunk ack window.
-      const ackWindow =
-        "url" in transport
-          ? parseSocketAckWindow(transport.url.searchParams.get(SOCKET_ACK_WINDOW_QUERY_PARAM))
-          : undefined;
-      const sessions = yield* SessionStore.SessionStore;
-      const reportProfiles = yield* serverBrowser.profileReporter;
-      const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
-        const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
-        yield* RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
-          Effect.provideService(
-            RpcServer.Protocol,
-            withOutputWindow(protocol, ackWindow === undefined ? {} : { ackWindow }),
+    const sharedRpcDependencies = Layer.mergeAll(
+      Layer.succeed(ThreadPrediction.ThreadPrediction, threadPrediction),
+      // Handler-context reporters see only request defects, not server-wide defects.
+      DefectReporter.layer,
+      AcpRegistrySessions.layer,
+      Layer.succeed(ProjectionStoreV2, projectionStore),
+      // Installs outlive the connection that started them and lock across clients.
+      Layer.succeed(ProviderMaintenanceRunner.ProviderMaintenanceRunner, providerMaintenanceRunner),
+      Layer.succeed(NpmRelease.NpmRelease, npmRelease),
+      Layer.succeed(SpotlightExclusion.SpotlightExclusion, spotlightExclusion),
+      Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate),
+      // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
+      Layer.succeed(PullRequestService.PullRequestService, pullRequests),
+      Layer.succeed(IssueService.IssueService, issues),
+      Layer.succeed(ThreadIssueService.ThreadIssueService, threadIssues),
+      Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
+      OtlpEndpointCheck.layer,
+      Layer.succeed(PullRequestReviewGuideService.PullRequestReviewGuideService, reviewGuides),
+      Layer.succeed(PeerLinks.PeerLinks, peerLinks),
+      Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests),
+      Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff),
+      Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay),
+      Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing),
+      SourceControlDiscovery.layer.pipe(
+        Layer.provide(
+          SourceControlProviderRegistry.layer.pipe(
+            Layer.provide(SourceControlBuiltInDrivers.layer),
+            Layer.provideMerge(GitVcsDriver.layer),
+            Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),
           ),
+        ),
+      ),
+    ).pipe(Layer.provideMerge(Layer.succeed(SqlClient.SqlClient, sql)));
+    const startServerRpc = (connection: WsConnectionContext, connectionScope: Scope.Scope) =>
+      Effect.flatMap(serverBrowser.profileReporter, (reportProfiles) =>
+        RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
           Effect.provide(
             Layer.merge(
-              RpcAuthorization.layer(session.scopes, { noiseSession: noiseSocket !== undefined }),
-              rpcInstrumentationLayer,
-            ),
-          ),
-          Effect.forkScoped,
-        );
-        return httpEffect;
-      }).pipe(
-        Effect.provide(
-          layerWsRpc(
-            session,
-            serverBrowser,
-            reportProfiles,
-            settingsClient,
-            yield* Effect.scope,
-            router,
-            noiseSocket === undefined && isDirectRouteRequest(request)
-              ? {
-                  maxUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
-                  ...(isTailscalePeerRequest(request) ? { tailscalePeer: true as const } : {}),
-                }
-              : undefined,
-          ).pipe(
-            Layer.provideMerge(RpcSerialization.layerJson),
-            Layer.provide(Layer.succeed(ThreadPrediction.ThreadPrediction, threadPrediction)),
-            // Handler-context reporters see only request defects, not server-wide defects.
-            Layer.provide(DefectReporter.layer),
-            Layer.provide(AcpRegistrySessions.layer),
-            Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
-            Layer.provide(Layer.succeed(ProjectionStoreV2, projectionStore)),
-            // Installs outlive the connection that started them and lock across clients.
-            Layer.provide(
-              Layer.succeed(
-                ProviderMaintenanceRunner.ProviderMaintenanceRunner,
-                providerMaintenanceRunner,
-              ),
-            ),
-            Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
-            Layer.provide(Layer.succeed(SpotlightExclusion.SpotlightExclusion, spotlightExclusion)),
-            Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
-            // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
-            Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
-            Layer.provide(Layer.succeed(IssueService.IssueService, issues)),
-            Layer.provide(Layer.succeed(ThreadIssueService.ThreadIssueService, threadIssues)),
-            Layer.provide(
-              Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
-            ),
-            Layer.provide(OtlpEndpointCheck.layer),
-            Layer.provide(
-              Layer.succeed(
-                PullRequestReviewGuideService.PullRequestReviewGuideService,
-                reviewGuides,
-              ),
-            ),
-            Layer.provide(
-              Layer.mergeAll(
-                Layer.succeed(PeerLinks.PeerLinks, peerLinks),
-                Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests),
-                Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff),
-                Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay),
-                Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing),
-              ),
-            ),
-            Layer.provide(
-              SourceControlDiscovery.layer.pipe(
-                Layer.provide(
-                  SourceControlProviderRegistry.layer.pipe(
-                    Layer.provide(SourceControlBuiltInDrivers.layer),
-                    Layer.provideMerge(GitVcsDriver.layer),
-                    Layer.provide(
-                      VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer)),
-                    ),
-                  ),
-                ),
-              ),
+              connection.middleware,
+              layerWsRpc(
+                connection.session,
+                serverBrowser,
+                reportProfiles,
+                connection.settingsClient,
+                connectionScope,
+                router,
+                connection.directFileAttachments,
+              ).pipe(Layer.provide(sharedRpcDependencies)),
             ),
           ),
         ),
       );
+    // Connection residency spans hours; auth, session lifecycle, and per-RPC handlers own their spans.
+    const serveNoiseRpc = Effect.fnUntraced(function* (
+      request: HttpServerRequest.HttpServerRequest,
+      session: EnvironmentAuth.AuthenticatedSession,
+      noiseSocket: Socket.Socket,
+    ) {
+      const sessions = yield* SessionStore.SessionStore;
+      const connectionScope = yield* Effect.scope;
+      const connection: WsConnectionContext = {
+        session,
+        settingsClient: { secretReferences: true },
+        directFileAttachments: undefined,
+        middleware: Layer.merge(
+          RpcAuthorization.layer(session.scopes, { noiseSession: true }),
+          rpcInstrumentationLayer,
+        ),
+      };
+      const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
+        const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
+        yield* startServerRpc(connection, connectionScope).pipe(
+          Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol, {})),
+          Effect.forkScoped,
+        );
+        return httpEffect;
+      }).pipe(Effect.provide(RpcSerialization.layerJson));
       const framedRpcWebSocketHttpEffect = rpcWebSocketHttpEffect.pipe(
         Effect.provideService(
           HttpServerRequest.HttpServerRequest,
-          // The RPC server upgrades the request itself, so its socket is
-          // wrapped through the request it reads.
           Object.create(request, {
-            ...(noiseSocket ? { headers: { value: {} } } : {}),
+            headers: { value: {} },
             upgrade: {
-              value: Effect.map(
-                noiseSocket ? Effect.succeed(noiseSocket) : request.upgrade,
-                (socket) =>
-                  withSocketHeartbeat(splitFrames ? splitLargeSocketFrames(socket) : socket),
-              ),
+              value: Effect.succeed(withSocketHeartbeat(noiseSocket)),
             },
           }),
         ),
@@ -5683,47 +5491,9 @@ export const layer = Layer.unwrap(
         () => sessions.markDisconnected(session.sessionId),
       );
     });
-    const websocket = HttpRouter.add(
-      "GET",
-      "/ws",
-      Effect.gen(function* () {
-        const request = yield* HttpServerRequest.HttpServerRequest;
-        const url = requestUrl(request);
-        if (Option.isNone(url) || !hasCompatibleOrchestrationProtocol(url.value)) {
-          return HttpServerResponse.jsonUnsafe(
-            {
-              code: "orchestration_protocol_incompatible",
-              message: `Update this client to one that supports orchestration protocol ${ORCHESTRATION_PROTOCOL_VERSION}.`,
-              orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-            },
-            { status: 426 },
-          );
-        }
-        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-        const session = yield* serverAuth.authenticateWebSocketUpgrade(request, "rpc").pipe(
-          Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
-            failEnvironmentAuthInvalid(
-              EnvironmentAuth.serverAuthCredentialReason(error),
-              EnvironmentAuth.serverAuthDpopFailureReason(error),
-              EnvironmentAuth.serverAuthCredentialFailureReason(error),
-            ),
-          ),
-          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
-            failEnvironmentInternal("internal_error", error),
-          ),
-        );
-        // Desktop bootstrap sessions connect to their own backend, including same-machine WSL.
-        if (session.subject === "desktop-bootstrap") {
-          delete NodeHttpServerRequest.toIncomingMessage(request).headers[
-            "sec-websocket-extensions"
-          ];
-        }
-        return yield* serve(request, session, { url: url.value });
-      }).pipe(
-        Effect.catchTags({
-          EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
-          EnvironmentInternalError: HttpServerRespondable.toResponse,
-        }),
+    const websocket = makeWsRoute((connection) =>
+      Effect.flatMap(Effect.scope, (connectionScope) =>
+        startServerRpc(connection, connectionScope),
       ),
     );
     return Layer.merge(
@@ -5732,7 +5502,7 @@ export const layer = Layer.unwrap(
         (request, session, socket, media) =>
           media
             ? serveNoiseMedia(request, session, socket, router)
-            : serve(request, session, { socket }).pipe(Effect.orDie),
+            : serveNoiseRpc(request, session, socket).pipe(Effect.orDie),
         (request, guest, socket) =>
           serveNoiseMedia(request, guest, socket, router).pipe(
             Effect.provideService(NoiseGuestCall, true),
