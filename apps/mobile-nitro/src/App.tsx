@@ -226,7 +226,21 @@ export function App() {
     let cancelled = false;
     let stopIntents: (() => void) | undefined;
     let stopShares: (() => void) | undefined;
-    // Native queues intents and shares until their listeners attach, so these can wait for launch.
+    let sharesLoading = false;
+    const loadShares = (immediate: boolean) => {
+      if (sharesLoading) return;
+      sharesLoading = true;
+      void import("./features/sharing/incomingShareRuntime.ts")
+        .then(({ installIncomingShareRuntime }) => {
+          if (!cancelled) stopShares = installIncomingShareRuntime({ immediate });
+        })
+        .catch(() => undefined);
+    };
+    // Android keeps one pending share until a listener attaches, so attach before launch settles.
+    try {
+      t3Platform().setIncomingShareListener(() => loadShares(true));
+    } catch {}
+    // Native queues intents until their listener attaches, so they can wait for launch.
     const stopAfterLaunch = afterLaunch(() => {
       setDeferredReady(true);
       const stopPreload = preloadLazyComponents();
@@ -235,11 +249,7 @@ export function App() {
           if (!cancelled) stopIntents = installAppIntents();
         })
         .catch(() => undefined);
-      void import("./features/sharing/incomingShareRuntime.ts")
-        .then(({ installIncomingShareRuntime }) => {
-          if (!cancelled) stopShares = installIncomingShareRuntime();
-        })
-        .catch(() => undefined);
+      loadShares(false);
       return stopPreload;
     });
     return () => {
@@ -248,7 +258,12 @@ export function App() {
       stopAgentRowLayout();
       stopShortcuts();
       stopIntents?.();
-      stopShares?.();
+      if (stopShares) stopShares();
+      else {
+        try {
+          t3Platform().setIncomingShareListener(undefined);
+        } catch {}
+      }
       stopSplitSync();
     };
   }, []);
