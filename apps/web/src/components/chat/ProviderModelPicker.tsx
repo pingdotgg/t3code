@@ -451,7 +451,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                 className="h-4"
                 size="compact"
                 // The control's -mx-0.5 on SVGs would let the tab cover more of the logo.
-                iconClassName={cn("size-4 !mx-0", props.activeProviderIconClassName)}
+                iconClassName={cn("size-4 mx-0!", props.activeProviderIconClassName)}
                 indicatorBackground={props.instanceIndicatorBackground ?? "var(--contrast-input)"}
               />
             </span>
