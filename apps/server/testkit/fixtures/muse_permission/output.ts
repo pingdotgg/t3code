@@ -65,6 +65,7 @@ export function assertMusePermissionOutput(
       (item) =>
         item.type === "command_execution" &&
         item.input.includes(MUSE_PERMISSION_APPROVED_FILE) &&
+        item.description === "Create approval marker file" &&
         item.status === "completed",
     ),
   );
