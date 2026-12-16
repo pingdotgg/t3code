@@ -680,6 +680,13 @@ class Terminal {
       case "f":
         // Rows count from the top of the window: there is no fixed screen height.
         return this.moveTo(count - 1, Math.max(1, numbers[1] || 1) - 1);
+      case "b": {
+        // REP repeats the character left of the cursor, capped at maxChars like ICH.
+        const before = sliceLine(this.lines[this.row]!, Math.max(0, this.col - 2), this.col);
+        const character = [...before.map((run) => run.text).join("")].at(-1);
+        if (character !== undefined) this.write(character.repeat(Math.min(count, this.maxChars)));
+        return;
+      }
       case "X": {
         const line = this.lines[this.row]!;
         const width = Math.min(count, lineWidth(line) - this.col);
