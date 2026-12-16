@@ -46,6 +46,33 @@ describe("renderWebhookPrompt", () => {
     assert.equal(rendered.prompt, `Triage: <webhook-data-id>${inert}</webhook-data-id>${NOTE}`);
   });
 
+  it("resolves bare [] wildcards at the root and inside nested arrays", () => {
+    const render = (bodyText: string, expression: string) =>
+      renderWebhookPrompt(expression, { ...githubPullRequest, bodyText }, "id", true);
+
+    const root = render(
+      JSON.stringify([{ event: "push" }, { event: "release" }]),
+      "{{body.[].event}}",
+    );
+    assert.equal(root.prompt, '[\n  "push",\n  "release"\n]');
+    assert.deepEqual(root.missing, []);
+
+    const nested = render(
+      JSON.stringify({ matrix: [["a", "b"], ["c"]], items: [{ name: "one" }] }),
+      "{{body.matrix[].[]}}|{{body.items[].name}}",
+    );
+    assert.equal(nested.prompt, '[\n  "a",\n  "b",\n  "c"\n]|[\n  "one"\n]');
+    assert.deepEqual(nested.missing, []);
+
+    const nullList = render(JSON.stringify({ items: null }), "{{body.items[].name}}");
+    assert.equal(nullList.prompt, "[]");
+    assert.deepEqual(nullList.missing, []);
+
+    const nonArray = render(JSON.stringify({ items: { name: "one" } }), "{{body.items[].name}}");
+    assert.equal(nonArray.prompt, "");
+    assert.deepEqual(nonArray.missing, ["body.items[].name"]);
+  });
+
   it("keeps skill mentions in a request from naming a skill", () => {
     const text =
       "costs $20 and $123. run $triage now or €triage now, x$triage and [$triage](skills/triage)";

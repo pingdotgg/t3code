@@ -113,8 +113,12 @@ function lookup(root: unknown, segments: ReadonlyArray<string>): unknown {
       return undefined;
     const wildcard = WILDCARD.exec(segment);
     const key = wildcard ? wildcard[1]! : segment;
-    if (!Object.hasOwn(current, key)) return undefined;
-    current = (current as Record<string, unknown>)[key];
+    if (wildcard && key === "") {
+      if (!Array.isArray(current)) return undefined;
+    } else {
+      if (!Object.hasOwn(current, key)) return undefined;
+      current = (current as Record<string, unknown>)[key];
+    }
     if (!wildcard) continue;
     if (current === null) return [];
     if (!Array.isArray(current)) return undefined;
