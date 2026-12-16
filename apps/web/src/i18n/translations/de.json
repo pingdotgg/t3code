@@ -10827,6 +10827,9 @@
     }
   ],
   "58ac05b9fbce58ce": "Wird gestoppt...",
+  "22846f707d082550": "Alle stoppen",
+  "90a9287acbfc9f3c": "Alle stoppen",
+  "c72a3aac535e1f30": "Über diese Verbindung lässt sich dieser Agent nicht einzeln stoppen. Den übergeordneten Thread und alle seine Aufgaben stoppen?",
   "4bf9327818b58241": "Stoppen",
   "b39e709c216e32ce": [
     "Dieser Thread lief zuletzt auf ",

@@ -1199,7 +1199,6 @@ export function ProjectCoordinatorHubPage(props: {
                     routeKind="server"
                     embedded={hubParentPanel}
                     embeddedPanelSheet
-                    workerBoardVisible={boardDocked && rightPaneMode.kind === "board"}
                     extraBubbledThreads={extraBubbledThreads}
                     onInspectChildThread={handleInspectBubbledThread}
                     embeddedUsage={{ handle: usageHandle, workers: workerModels }}

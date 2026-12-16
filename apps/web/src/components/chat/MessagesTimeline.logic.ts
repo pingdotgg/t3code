@@ -1,3 +1,6 @@
+import { threadLinkRefs, hasThreadLinks } from "@t3tools/shared/threadLinks";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { Delegation } from "./DelegatedThreadPill";
 import * as DateTime from "effect/DateTime";
 import { msg, plural, part } from "gt-react";
 import {
@@ -1659,8 +1662,71 @@ function attachTrailingToolGroupsToAssistant(
   return result;
 }
 
+type AssistantEntry = Extract<TimelineEntry | MessagesTimelineRow, { kind: "message" }>;
+const cachedThreadLinks = new WeakMap<
+  AssistantEntry["message"],
+  { environmentId: string; keys: string[] }
+>();
+
+function linkedChildren(
+  entries: readonly (TimelineEntry | MessagesTimelineRow)[],
+  delegation: Delegation,
+) {
+  const environmentId = delegation.parent.environmentId;
+  const keys = new Set<string>();
+  for (const entry of entries) {
+    if (
+      entry.kind !== "message" ||
+      entry.message.role !== "assistant" ||
+      !hasThreadLinks(entry.message.text)
+    )
+      continue;
+    const message = entry.message;
+    let cached = cachedThreadLinks.get(message);
+    if (cached?.environmentId !== environmentId) {
+      cached = {
+        environmentId,
+        keys: threadLinkRefs(message.text, environmentId).map(scopedThreadKey),
+      };
+      cachedThreadLinks.set(message, cached);
+    }
+    for (const key of cached.keys) keys.add(key);
+  }
+  return keys;
+}
+
+export function delegatedCardIds(
+  entries: readonly TimelineEntry[],
+  delegation: Delegation | undefined,
+) {
+  if (!delegation) return undefined;
+  const linked = linkedChildren(entries, delegation);
+  const hidden = new Set<string>();
+  for (const [key, { task }] of delegation.byChild) {
+    if (linked.has(key) || isOrchestrationV2WorkActive(task.status)) hidden.add(task.id);
+  }
+  return hidden;
+}
+
+// Only visible assistant rows count. A folded reply or Zen mode must not hide a live task.
+export function unlinkedActiveChildren(
+  rows: readonly MessagesTimelineRow[],
+  delegation: Delegation | undefined,
+) {
+  if (!delegation) return [];
+  const active = [...delegation.byChild.values()].filter(({ task }) =>
+    isOrchestrationV2WorkActive(task.status),
+  );
+  if (!active.length) return [];
+  const linked = linkedChildren(rows, delegation);
+  return active.filter(({ ref }) => !linked.has(scopedThreadKey(ref)));
+}
+
 // Hide delegation rows only when task ids identify durable child cards; prompts can repeat.
-function withoutSubagentDelegationRows(entries: ReadonlyArray<TimelineEntry>) {
+function withoutSubagentDelegationRows(
+  entries: ReadonlyArray<TimelineEntry>,
+  hidden?: ReadonlySet<string>,
+) {
   const childrenByRun = new Map<RunId, Set<string>>();
   for (const entry of entries) {
     if (entry.kind !== "event" || entry.projectedItem.item.type !== "subagent") continue;
@@ -1671,6 +1737,13 @@ function withoutSubagentDelegationRows(entries: ReadonlyArray<TimelineEntry>) {
     childrenByRun.set(item.runId, children);
   }
   return entries.filter((entry) => {
+    if (
+      entry.kind === "event" &&
+      entry.projectedItem.item.type === "subagent" &&
+      entry.projectedItem.visibility === "local" &&
+      hidden?.has(entry.projectedItem.item.subagentId)
+    )
+      return false;
     if (entry.kind !== "work" || workEntryDisplayIndicatesToolFailure(entry.entry)) return true;
     const item = entry.entry.projectedItem?.item ?? entry.entry.structuredPayload;
     if (
@@ -1799,6 +1872,7 @@ function timelineRowEntries(
     | "latestRun"
     | "runningRunId"
     | "pendingApprovalRequestIds"
+    | "hiddenDelegatedCards"
   >,
 ) {
   const visibility = input.toolCallVisibility ?? "showAll";
@@ -1838,7 +1912,10 @@ function timelineRowEntries(
         entry.entry.projectedItem?.item.deferredWork?.deferredTurn === true,
     );
   }
-  return withoutSubagentDelegationRows(settleSupersededReasoning(shown));
+  return withoutSubagentDelegationRows(
+    settleSupersededReasoning(shown),
+    input.hiddenDelegatedCards,
+  );
 }
 
 function deriveTimelineTurnFolds(
@@ -1887,6 +1964,7 @@ export function deriveMessagesTimelineRows(
     latestRun?: TimelineLatestRun | null;
     runningRunId?: RunId | null;
     expandedRunIds?: ReadonlySet<RunId>;
+    hiddenDelegatedCards?: ReadonlySet<string> | undefined;
     subagentRequests?: ReadonlyMap<ThreadId, "approval" | "user_input"> | undefined;
     expandedAttemptIds?: ReadonlySet<RunAttemptId>;
     expandedWorkGroupIds?: ReadonlySet<string>;

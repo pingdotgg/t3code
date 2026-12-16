@@ -10725,6 +10725,9 @@
     }
   ],
   "58ac05b9fbce58ce": "Deteniendo...",
+  "22846f707d082550": "Detener todo",
+  "90a9287acbfc9f3c": "Detener todo",
+  "c72a3aac535e1f30": "Esta conexión no permite detener solo a este agente. ¿Quieres detener el hilo principal y todas sus tareas?",
   "4bf9327818b58241": "Detener",
   "b39e709c216e32ce": [
     "Este hilo se ejecutó por última vez en ",

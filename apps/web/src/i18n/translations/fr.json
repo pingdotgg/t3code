@@ -10798,6 +10798,9 @@
     }
   ],
   "58ac05b9fbce58ce": "Arrêt...",
+  "22846f707d082550": "Tout arrêter",
+  "90a9287acbfc9f3c": "Tout arrêter",
+  "c72a3aac535e1f30": "Cette connexion ne permet pas d’arrêter uniquement cet agent. Arrêter le fil parent et toutes ses tâches ?",
   "4bf9327818b58241": "Arrêter",
   "b39e709c216e32ce": [
     "Ce fil a tourné pour la dernière fois sur ",

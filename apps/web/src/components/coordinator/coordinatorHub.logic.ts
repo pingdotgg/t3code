@@ -129,9 +129,42 @@ export function isCoordinatorThreadTitle(title: string): boolean {
 
 type BackgroundTasks = EnvironmentThreadShell["pendingBackgroundTasks"];
 
-export function backgroundTasksForBanner(tasks: BackgroundTasks, boardVisible: boolean) {
-  // Stop interrupts the whole roster, so keep mixed work visible together.
-  return boardVisible && tasks.every((task) => task.kind === "subagent") ? [] : tasks;
+export interface DelegatedThread {
+  readonly ref: ScopedThreadRef;
+  readonly task: OrchestrationV2Subagent;
+}
+
+export function delegatedThreads(
+  parent: ScopedThreadRef,
+  tasks: ReadonlyArray<OrchestrationV2Subagent>,
+) {
+  const byChild = new Map<string, DelegatedThread>();
+  for (const task of tasks) {
+    if (task.origin !== "app_owned" || task.workflow || task.threadId !== parent.threadId) continue;
+    const ref = task.childThreadId
+      ? scopeThreadRef(parent.environmentId, task.childThreadId)
+      : task.remoteChild &&
+        scopeThreadRef(task.remoteChild.environmentId, task.remoteChild.threadId);
+    if (!ref) continue;
+    const key = scopedThreadKey(ref);
+    const previous = byChild.get(key);
+    if (!previous || isPreferredSubagentRecord(task, previous.task, undefined)) {
+      byChild.set(key, { ref, task });
+    }
+  }
+  return byChild;
+}
+
+export function backgroundTasksForBanner(
+  tasks: BackgroundTasks,
+  represented: ReadonlyMap<string, DelegatedThread>,
+) {
+  if (!tasks.length || !represented.size) return tasks;
+  const active = new Set<string>();
+  for (const { task } of represented.values()) {
+    if (isOrchestrationV2WorkActive(task.status)) active.add(task.id);
+  }
+  return tasks.filter((task) => task.kind !== "subagent" || !active.has(task.taskId));
 }
 
 export function coordinatorRowRuntime(
@@ -540,7 +573,7 @@ export function sidebarCoordinators(
   return { byProject, hidden, listed: hidden.length ? listed : threads };
 }
 
-function resolveShellAttention(
+export function resolveShellAttention(
   shell: Pick<
     EnvironmentThreadShell,
     "hasPendingApprovals" | "hasPendingUserInput" | "pendingSubagentRequest"

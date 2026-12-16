@@ -40,6 +40,7 @@ import {
 import { useTimelineRewind } from "./chat/useTimelineRewind";
 import {
   backgroundTasksForBanner,
+  delegatedThreads,
   isCoordinatorThreadTitle,
   resolveCoordinatorHubRouteForThread,
 } from "./coordinator/coordinatorHub.logic";
@@ -113,6 +114,7 @@ import {
   type ChatFileAttachment,
   type EnvironmentId,
   type MessageId,
+  type NodeId,
   type ModelSelection,
   type PreviewAnnotationPayload,
   ProviderInstanceId,
@@ -523,7 +525,6 @@ type ChatViewProps =
       /** A side chat in its parent's right panel; the parent keeps the keyboard and workspace UI. */
       embedded?: SideChatParentPanel;
       embeddedPanelSheet?: boolean;
-      workerBoardVisible?: boolean;
       extraBubbledThreads?: ReadonlyArray<ChildPendingThreadSource>;
       onInspectChildThread?: (threadRef: ScopedThreadRef) => void;
       embeddedUsage?: {
@@ -2515,6 +2516,20 @@ export default function ChatView(props: ChatViewProps) {
     (isServerThread && (activeThreadShell?.issues?.length ?? 0) > 0);
   const { eligible: projectedSubagents, rolledBackOnlyChildThreadIds } =
     partitionProjectionSubagents(serverProjection);
+  const delegated = delegatedThreads(routeThreadRef, projectedSubagents);
+  const bannerTasks = backgroundTasksForBanner(pendingBackgroundTasks, delegated);
+  const stopDelegatedTask = useStableCallback(
+    async (target: ScopedThreadRef, subagentId?: NodeId) => {
+      if (!readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope)) return;
+      const result = await interruptThreadTurn({
+        environmentId: target.environmentId,
+        input: { threadId: target.threadId, ...(subagentId === undefined ? {} : { subagentId }) },
+      });
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        toastManager.add({ type: "error", title: gt`Could not stop subagent` });
+      }
+    },
+  );
   const pendingSubagentTasks = (activeThreadShell?.pendingBackgroundTasks ?? []).flatMap((task) =>
     task.kind === "subagent" ? [task] : [],
   );
@@ -3053,10 +3068,8 @@ export default function ChatView(props: ChatViewProps) {
     isWorking,
     // A waiting run is checkpoint drain; Stop there reaches its background work.
     runIsLive: (isWorking && activeRuntime?.status !== "waiting") || phase === "connecting",
-    pendingBackgroundTasks: backgroundTasksForBanner(
-      pendingBackgroundTasks,
-      props.routeKind === "server" && props.workerBoardVisible === true,
-    ),
+    pendingBackgroundTasks,
+    bannerTasks,
     turnItems: serverProjection?.turnItems ?? EMPTY_TURN_ITEMS,
     activePendingApproval,
     activePendingUserInput,
@@ -4354,6 +4367,17 @@ export default function ChatView(props: ChatViewProps) {
                   {...(embedded ? {} : { onForkFromRun: onForkFromRunStable })}
                   onOpenThread={onOpenRelatedThreadStable}
                   subagentRequests={subagentRequests}
+                  delegation={
+                    delegated.size
+                      ? {
+                          byChild: delegated,
+                          parent: routeThreadRef,
+                          inspect: onInspectChildThread,
+                          stop: canOperateThread ? stopDelegatedTask : undefined,
+                          open: onOpenRelatedThreadStable,
+                        }
+                      : undefined
+                  }
                   parentThreadLink={parentThreadLink}
                   workflowOpening={workflowOpening}
                   supportsConversationRollback={supportsConversationRollback}
