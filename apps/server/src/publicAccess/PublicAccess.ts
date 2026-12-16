@@ -52,12 +52,16 @@ import {
 /** The file `t3 status` and `t3 pair` read while the server runs. */
 export const PUBLIC_ACCESS_STATE_FILE = "public-access.json";
 const FUNNEL_MARKER_FILE = "public-access-funnel.json";
+const CHILD_MARKER_FILE = "public-access-child.json";
 
 const URL_WAIT = Duration.seconds(45);
 const MAX_CONSECUTIVE_FAILURES = 5;
 const HEALTHY_RUN = Duration.minutes(1);
 const FUNNEL_TIMEOUT = Duration.seconds(30);
 
+const ChildMarker = Schema.Struct({ pid: Schema.Int, provider: Schema.String });
+const encodeChildMarker = Schema.encodeEffect(Schema.fromJsonString(ChildMarker));
+const decodeChildMarker = Schema.decodeEffect(Schema.fromJsonString(ChildMarker));
 const encodeStateJson = Schema.encodeEffect(Schema.fromJsonString(ServerPublicAccess));
 const sameStatus = Schema.toEquivalence(ServerPublicAccess);
 const sameTunnel = Schema.toEquivalence(Schema.UndefinedOr(PublicAccessTunnelSettings));
@@ -148,6 +152,7 @@ const make = Effect.gen(function* () {
   const tunnelState = yield* SubscriptionRef.make<PublicAccessStatus>({ state: "off" });
   const stateFile = path.join(config.stateDir, PUBLIC_ACCESS_STATE_FILE);
   const funnelMarker = path.join(config.stateDir, FUNNEL_MARKER_FILE);
+  const childMarker = path.join(config.stateDir, CHILD_MARKER_FILE);
 
   const readSetting = settings.getSettings.pipe(
     Effect.map((value) => value.publicAccess),
@@ -233,6 +238,11 @@ const make = Effect.gen(function* () {
     const command = foregroundTunnelCommand(tunnel, localPort);
     const child = yield* spawnFirst(command.candidates);
     if (Option.isNone(child)) return { kind: "cli-missing" as const };
+    yield* encodeChildMarker({ pid: Number(child.value.pid), provider: tunnel.provider }).pipe(
+      Effect.flatMap((text) => fileSystem.writeFileString(childMarker, text)),
+      Effect.ignore,
+    );
+    yield* Effect.addFinalizer(() => fileSystem.remove(childMarker).pipe(Effect.ignore));
     const found = yield* Deferred.make<string>();
     const zrok = { armed: false };
     const onLine = (line: string) => {
@@ -413,7 +423,47 @@ const make = Effect.gen(function* () {
     (effect) => Effect.ignoreCause(effect),
   );
 
+  /**
+   * A server killed outright leaves its tunnel CLI running and the port public. Stop that one
+   * process, by the PID recorded when it was started, if it still looks like that CLI.
+   */
+  const reapStaleChild = Effect.gen(function* () {
+    if (platform === "win32") return;
+    const text = yield* fileSystem.readFileString(childMarker).pipe(Effect.orElseSucceed(() => ""));
+    if (text === "") return;
+    yield* fileSystem.remove(childMarker).pipe(Effect.ignore);
+    const marker = yield* decodeChildMarker(text).pipe(Effect.option);
+    if (Option.isNone(marker) || marker.value.pid <= 1) return;
+    const { pid, provider } = marker.value;
+    const names = ["cloudflared", "ngrok", "zrok", "zrok2"].filter((name) =>
+      name.startsWith(provider),
+    );
+    const ps = yield* spawner
+      .spawn(ChildProcess.make("ps", ["-o", "command=", "-p", String(pid)], { stdin: "ignore" }))
+      .pipe(
+        Effect.flatMap((handle) =>
+          handle.stdout.pipe(
+            Stream.decodeText(),
+            Stream.runFold(
+              () => "",
+              (acc, chunk) => acc + chunk,
+            ),
+          ),
+        ),
+        Effect.scoped,
+        Effect.orElseSucceed(() => ""),
+      );
+    const executable = ps.trim().split(/\s+/u)[0]?.split("/").at(-1) ?? "";
+    if (!names.includes(executable)) return;
+    yield* Effect.try({
+      try: () => process.kill(pid, "SIGTERM"),
+      catch: (cause) => new PublicAccessError({ detail: String(cause) }),
+    }).pipe(Effect.ignore);
+    yield* Effect.logInfo("Stopped a tunnel left running by an earlier server", { provider, pid });
+  });
+
   const supervise = Effect.fn("PublicAccess.supervise")(function* (localPort: number) {
+    yield* reapStaleChild;
     const changed = yield* settings.subscribeChanges;
     const initial = yield* readSetting;
     yield* Stream.concat(
