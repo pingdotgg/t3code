@@ -70,7 +70,12 @@ export const loadedPolicy = Effect.fn("ManagedPolicy.loadedPolicy")(function* (
  */
 export function deniedBy(
   policy: Pick<ManagedPolicy["Service"], "document">,
-  capability: "webhookTasks" | "telemetry" | "previewTunnel" | "worktreeLayoutCommands",
+  capability:
+    | "webhookTasks"
+    | "linearAgent"
+    | "telemetry"
+    | "previewTunnel"
+    | "worktreeLayoutCommands",
 ): string | undefined {
   return policy.document?.limits?.[capability] === false ? policy.document.organization : undefined;
 }
@@ -148,6 +153,7 @@ function summarizeLimits(
     maxRuntimeMode,
     clients,
     webhookTasks,
+    linearAgent,
     telemetry,
     browserCookieImport,
     previewTunnel,
@@ -163,6 +169,7 @@ function summarizeLimits(
     ...(clients === undefined ? {} : { clients }),
     ...(connect ? {} : { connect: false }),
     ...(webhookTasks === undefined ? {} : { webhookTasks }),
+    ...(linearAgent === undefined ? {} : { linearAgent }),
     ...(telemetry === undefined ? {} : { telemetry }),
     ...(browserCookieImport === undefined ? {} : { browserCookieImport }),
     ...(previewTunnel === undefined ? {} : { previewTunnel }),

@@ -46,8 +46,9 @@ only commits. `main` stays as it was.
   Start chat / Run pipeline from any tracker's issue to upstream's Issues (`issue-launch` in
   client-runtime, `issueLaunch.ts` in shared, `IssueLaunchService`, the Issues page and panel, the
   mobile and Nitro issue screens). Keep upstream's Issues behaviour and re-apply those additions.
-  Never bring back a separate Linear page, route, tab, package or connection. In upstream files keep
-  the composer context kinds `issue` and the legacy `linear-issue` (old messages still hold it), the
+  Never bring back a separate Linear page, route, tab, package or connection (the Linear agent's
+  own app install is not one; see Linear agent). In upstream files keep the composer context kinds
+  `issue` and the legacy `linear-issue` (old messages still hold it), the
   `issueBranchTemplates` server setting, `issueLaunch` in the server config, `issueType` in the issue
   detail, and the optional `issue` on `start_pipeline` and `t3_thread_launch`.
 - **Host capacity.** Admits new turns only while the machine has headroom and shows waiting turns as
@@ -130,6 +131,59 @@ only commits. `main` stays as it was.
   - If upstream adds a new Connect entry point, CLI command, setting or relay call, switch it off at a
     chokepoint here and say so in the report. Keep the tests asserting that Connect stays off
     (`cloud/connectUnavailable.test.ts`, the web and mobile `publicConfig` tests).
+- **Linear agent.** People assign an issue to the J4 app or @mention it in Linear, and J4 runs a
+  chat or pipeline on the host and mirrors it into Linear's agent session. See
+  [linear-agent.md](../docs/user/linear-agent.md) and
+  [18_linear-agent.md](../docs/internals/18_linear-agent.md). Fork modules, all new files:
+  `apps/server/src/linearAgent/`, `persistence/LinearAgentSchema.ts`, `mcp/toolkits/linearAgent/`,
+  `cli/linear.ts`, contracts `linearAgent.ts`, `packages/issue-tracker-linear` `LinearAgentApi.ts`,
+  web `components/linearAgent`, client-runtime `linearAgent`, and the mobile and Nitro feature
+  folders. Small edits in upstream files, and what to keep when they conflict:
+  - `webhookRoute.ts` (and its test): the `linear-agent` hook prefix branch.
+  - `webhookTemplate.ts`: the exported wrap and neutralize helper for untrusted text.
+  - `server.ts`: the `LinearAgentHttp` route and `LinearAgentRuntime.layer`, which rides in the
+    `PeerLinkRequests` provide step because that `.pipe` is at its 20-step limit.
+  - `ws.ts`: the `linearAgent.*` handlers and the redaction of status secrets for clients without
+    settings write.
+  - `binCli.ts`: the `linearCommand` registration.
+  - `McpHttpServer.ts`: the Linear agent toolkit registration; `agentContextBudget.json`: its measured
+    tool list size.
+  - `RpcAuthorization.ts` and `RpcInstrumentation.ts`: the `linearAgent.*` entries.
+  - `Migrations.ts`: the call to `LinearAgentSchema.ts` after the numbered migrations.
+  - Test layers (`ws.test.ts`, `AgentContextBudget.test.ts`, the wire benchmark): the Linear agent
+    service mocks.
+  - contracts `issue.ts`: the `linear-agent` `ThreadIssueLinkSource` literal.
+  - `managedPolicy.ts`, `ManagedPolicy.ts`, `policyTemplates.ts`, shared `managedPolicyFile.ts` and
+    `managed-policy.md`: the `linearAgent` limit.
+  - `rpc.ts` and `clientRpcPermissions.ts`: the `linearAgent.*` methods and scopes; `index.ts`: the
+    export.
+  - client-runtime `contractLabels.ts` and `rpc/client.ts`: the `linearAgent` labels and
+    subscription tags; `package.json` exports for `./linear-agent*`. `issue-tracker-linear`
+    `package.json`: the `./server/LinearAgentApi` export.
+  - Web: the `IssueTrackerSettings.tsx` slot (it also opens the Linear row for the search target),
+    the `CommandPalette.tsx` entry, `settingsSearch.ts`, the wizard host in `routes/__root.tsx`, and
+    the indicators in `ChatHeader.tsx`, `PipelineRunView.tsx` and `SidebarThreadRow.tsx`.
+  - Mobile: the section in `SettingsServerControlsRouteScreen.tsx` (and its test) and the indicators
+    in `ThreadDetailScreen.tsx`, `thread-list-v2-items.tsx` and `PipelineRunSheet.tsx`. Nitro: the
+    section in `SourceControlScreens.tsx` and the indicators in `ThreadListRow.tsx`,
+    `ThreadScreen.tsx` and `PipelineRunSheet.tsx`.
+  - i18n catalogs: the new keys are appended at the end of each file, in upstream's key order. On a
+    conflict keep upstream's file and run `vp run i18n:generate`; if that reorders the whole file,
+    restore upstream's order and append only the missing keys.
+
+  Keep the `linear-agent` hook prefix branch, the link source literal and the `linearAgent` policy
+  limit. The schema rule below applies: `LinearAgentSchema.ts` is never a numbered migration and
+  runs from `Migrations.ts` after the others.
+
+  The Linear agent has no public-URL setting of its own: its host, OAuth and service modules read
+  `PublicAccess.resolveUrl` (the fork's public access) when they need the URL. Setting the URL is
+  done only in Public access, and the Linear agent's clients read the tunnel state from the server
+  config's `publicAccess`.
+
+  The Linear agent's own OAuth app installs and its `/api/linear-agent/*` routes are intended. They
+  are not the "separate Linear connection" the Linear and issue launch bullet bans: that rule is
+  about Linear issue browsing, which stays on upstream's issue tracker connection.
+
 - **J4 Code releases.** `fork/` and `.github/workflows/fork-*.yml`. See [README.md](README.md).
 - **J4 Code Nitro.** `rebrand.ts source` rebrands `apps/mobile-nitro` and strips T3 Connect from it
   at release time only, with patterns that fail when upstream moves what they match. After the
@@ -153,6 +207,7 @@ upstream migration with the same id as already applied, and the app would refuse
 uses `apps/server/src/persistence/PipelineSchema.ts`. Multi-repo
 (`projection_projects.tracked_folders_json`, `task_folders`) uses `MultiRepoSchema.ts` next to it,
 which renames a `task_folders` table from an older port to `task_folders_fork_v1` and never drops it.
+The Linear agent uses `LinearAgentSchema.ts`.
 
 ## Report
 

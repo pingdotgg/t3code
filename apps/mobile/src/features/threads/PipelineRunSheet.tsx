@@ -4,6 +4,7 @@ import { useGT } from "gt-react-native";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { LinearAgentThreadBar } from "../../components/LinearAgentIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
@@ -37,6 +38,11 @@ export function PipelineRunSheet({ route }: StaticScreenProps<PipelineRunRoutePa
       <SheetHeader
         title={run?.definition.name ?? gt`Pipeline`}
         onClose={() => navigation.goBack()}
+      />
+      <LinearAgentThreadBar
+        environmentId={environmentId}
+        threadId={null}
+        runId={PipelineRunId.make(route.params.runId)}
       />
       <ScreenContent>
         <ScrollView

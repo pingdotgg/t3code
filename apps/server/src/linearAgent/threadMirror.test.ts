@@ -1,0 +1,135 @@
+import { assert, describe, it } from "@effect/vitest";
+import type { OrchestrationV2Run, OrchestrationV2TurnItem } from "@t3tools/contracts";
+
+import { computeThreadMirror, type ThreadSnapshot } from "./threadMirror.ts";
+
+const todo = {
+  id: "item-1",
+  ordinal: 1,
+  type: "todo_list",
+  planId: "plan-1",
+  steps: [{ id: "a", text: "Read", status: "running" }],
+} as unknown as OrchestrationV2TurnItem;
+
+const snapshot = (
+  mode: ThreadSnapshot["mode"],
+  over: Partial<Pick<ThreadSnapshot, "runs" | "items">> = {},
+): ThreadSnapshot => ({
+  threadId: "thread-1",
+  mode,
+  runs: [],
+  items: [todo],
+  requests: [],
+  pending: [],
+  ...over,
+});
+
+const run = (id: string, ordinal: number, status: string, started = true) =>
+  ({
+    id,
+    ordinal,
+    status,
+    startedAt: started ? "2026-01-01T00:00:00.000Z" : null,
+  }) as unknown as OrchestrationV2Run;
+
+const answer = (runId: string, text: string) =>
+  ({
+    id: `msg-${runId}`,
+    ordinal: 10,
+    type: "assistant_message",
+    runId,
+    text,
+    streaming: false,
+  }) as unknown as OrchestrationV2TurnItem;
+
+const providerError = (retry: boolean) =>
+  ({
+    id: "err-1",
+    ordinal: 5,
+    type: "error",
+    failure: { message: "Overloaded" },
+    ...(retry ? { retry: { attempt: 1, maxAttempts: 3, retryDelayMs: 1000 } } : {}),
+  }) as unknown as OrchestrationV2TurnItem;
+
+it("a chat mirrors its todos as the plan, a pipeline step does not", () => {
+  assert.strictEqual(computeThreadMirror(snapshot("chat"), () => false).ops.length, 1);
+  assert.strictEqual(computeThreadMirror(snapshot("step"), () => false).ops.length, 0);
+});
+
+describe("which run outcome ends the session", () => {
+  const cases: ReadonlyArray<{
+    readonly name: string;
+    readonly runs: ReadonlyArray<OrchestrationV2Run>;
+    readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+    readonly activities: ReadonlyArray<readonly [string, string]>;
+    readonly states: ReadonlyArray<string>;
+  }> = [
+    {
+      name: "a completed run answers and is done",
+      runs: [run("r1", 1, "completed")],
+      items: [answer("r1", "Fixed it.")],
+      activities: [["response", "Fixed it."]],
+      states: ["done"],
+    },
+    {
+      name: "a failed run reports an error",
+      runs: [run("r1", 1, "failed")],
+      items: [],
+      activities: [["error", "The run failed. See the thread in J4 Code for details."]],
+      states: ["error"],
+    },
+    {
+      name: "an interrupted run was stopped from J4",
+      runs: [run("r1", 1, "interrupted")],
+      items: [],
+      activities: [["response", "Stopped from J4 Code"]],
+      states: ["stopped"],
+    },
+    {
+      name: "an older run answers without ending a session whose next run is active",
+      runs: [run("r1", 1, "completed"), run("r2", 2, "running")],
+      items: [answer("r1", "First part done.")],
+      activities: [["response", "First part done."]],
+      states: [],
+    },
+    {
+      name: "a follow-up cancelled before it started leaves the earlier answer to end the session",
+      runs: [run("r1", 1, "completed"), run("r2", 2, "cancelled", false)],
+      items: [answer("r1", "Fixed it.")],
+      activities: [["response", "Fixed it."]],
+      states: ["done"],
+    },
+    {
+      name: "a retried provider error is progress, not an ending",
+      runs: [run("r1", 1, "running")],
+      items: [providerError(true)],
+      activities: [["thought", "Retrying after a provider error: Overloaded"]],
+      states: [],
+    },
+    {
+      name: "a final provider error is shown, the run status decides the state",
+      runs: [run("r1", 1, "running")],
+      items: [providerError(false)],
+      activities: [["error", "Overloaded"]],
+      states: [],
+    },
+  ];
+  it.each(cases)("$name", (testCase) => {
+    const { ops } = computeThreadMirror(
+      snapshot("chat", { runs: testCase.runs, items: testCase.items }),
+      () => false,
+    );
+    assert.deepStrictEqual(
+      ops.flatMap((op) =>
+        op.activity === undefined
+          ? []
+          : [[String(op.activity.content["type"]), String(op.activity.content["body"])]],
+      ),
+      testCase.activities.map(([type, body]) => [type, body]),
+    );
+    assert.deepStrictEqual(
+      ops.flatMap((op) => (op.state === undefined ? [] : [op.state])),
+      [...testCase.states],
+    );
+  });
+});

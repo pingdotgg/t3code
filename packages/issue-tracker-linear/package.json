@@ -7,6 +7,10 @@
       "types": "./src/shared/issueUrl.ts",
       "import": "./src/shared/issueUrl.ts"
     },
+    "./server/LinearAgentApi": {
+      "types": "./src/server/LinearAgentApi.ts",
+      "import": "./src/server/LinearAgentApi.ts"
+    },
     "./server/driver": {
       "types": "./src/server/driver.ts",
       "import": "./src/server/driver.ts"

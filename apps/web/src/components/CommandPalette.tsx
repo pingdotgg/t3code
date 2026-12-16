@@ -90,6 +90,10 @@ import {
   WorkflowIcon,
 } from "lucide-react";
 import { openPipelineCoordinator } from "./chat/openPipelineCoordinator";
+import { LinearIcon } from "./Icons";
+import { openLinearAgentWizard } from "./linearAgent/linearAgentWizardStore";
+import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { linearAgentEnvironment } from "../state/linearAgent";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
@@ -612,6 +616,10 @@ function OpenCommandPaletteDialog(props: {
       )
     : undefined;
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
+  const linearAgentEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  const canSetUpLinearAgent = useAtomValue(
+    linearAgentEnvironment.saveApp.permissionAtom(linearAgentEnvironmentId),
+  );
   const activeThreadServerConfig = useServerConfigs().get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
   );
@@ -2004,6 +2012,19 @@ function OpenCommandPaletteDialog(props: {
   }
 
   actionItems.push(...currentThreadActionItems);
+
+  if (linearAgentEnvironmentId !== null && canSetUpLinearAgent) {
+    actionItems.push({
+      kind: "action",
+      value: "action:set-up-linear-agent",
+      searchTerms: ["linear", "agent", "mention", "assign", "webhook", "wizard", "set up", "setup"],
+      title: gt`Set up Linear agent`,
+      icon: <LinearIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        openLinearAgentWizard(linearAgentEnvironmentId);
+      },
+    });
+  }
 
   actionItems.push({
     kind: "action",

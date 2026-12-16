@@ -511,6 +511,22 @@ import {
   PipelineRunSubscribeInput,
   PipelineUpsertInput,
 } from "./pipeline.ts";
+import {
+  LinearAgentCheckPublicUrlInput,
+  LinearAgentError,
+  LinearAgentListTeamsResult,
+  LinearAgentOrganizationInput,
+  LinearAgentPublicUrlCheckResult,
+  LinearAgentSaveAppInput,
+  LinearAgentSaveRouteInput,
+  LinearAgentSessionLink,
+  LinearAgentSetEnabledInput,
+  LinearAgentStartInstallInput,
+  LinearAgentStartInstallResult,
+  LinearAgentStartTestInput,
+  LinearAgentStatus,
+  LinearAgentStatusInput,
+} from "./linearAgent.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -742,6 +758,17 @@ export const WS_METHODS = {
   pipelineRunsRevise: "pipelineRuns.revise",
   pipelineRunsCancel: "pipelineRuns.cancel",
   pipelineRunsSetPauseBefore: "pipelineRuns.setPauseBefore",
+  linearAgentSubscribeStatus: "linearAgent.subscribeStatus",
+  linearAgentSubscribeSessions: "linearAgent.subscribeSessions",
+  linearAgentSaveApp: "linearAgent.saveApp",
+  linearAgentCheckPublicUrl: "linearAgent.checkPublicUrl",
+  linearAgentStartInstall: "linearAgent.startInstall",
+  linearAgentDisconnectWorkspace: "linearAgent.disconnectWorkspace",
+  linearAgentRemove: "linearAgent.remove",
+  linearAgentSetEnabled: "linearAgent.setEnabled",
+  linearAgentListTeams: "linearAgent.listTeams",
+  linearAgentSaveRoute: "linearAgent.saveRoute",
+  linearAgentStartTest: "linearAgent.startTest",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2656,6 +2683,76 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
   error: EnvironmentAuthorizationError,
 });
 
+const LinearAgentRpcError = Schema.Union([LinearAgentError, EnvironmentAuthorizationError]);
+
+const WsLinearAgentSubscribeStatusRpc = Rpc.make(WS_METHODS.linearAgentSubscribeStatus, {
+  payload: LinearAgentStatusInput,
+  success: LinearAgentStatus,
+  error: LinearAgentRpcError,
+  stream: true,
+});
+
+const WsLinearAgentSubscribeSessionsRpc = Rpc.make(WS_METHODS.linearAgentSubscribeSessions, {
+  payload: LinearAgentStatusInput,
+  success: Schema.Array(LinearAgentSessionLink),
+  error: LinearAgentRpcError,
+  stream: true,
+});
+
+const WsLinearAgentSaveAppRpc = Rpc.make(WS_METHODS.linearAgentSaveApp, {
+  payload: LinearAgentSaveAppInput,
+  success: LinearAgentStatus,
+  error: LinearAgentRpcError,
+});
+
+const WsLinearAgentCheckPublicUrlRpc = Rpc.make(WS_METHODS.linearAgentCheckPublicUrl, {
+  payload: LinearAgentCheckPublicUrlInput,
+  success: LinearAgentPublicUrlCheckResult,
+  error: LinearAgentRpcError,
+});
+
+const WsLinearAgentStartInstallRpc = Rpc.make(WS_METHODS.linearAgentStartInstall, {
+  payload: LinearAgentStartInstallInput,
+  success: LinearAgentStartInstallResult,
+  error: LinearAgentRpcError,
+});
+
+const WsLinearAgentDisconnectWorkspaceRpc = Rpc.make(WS_METHODS.linearAgentDisconnectWorkspace, {
+  payload: LinearAgentOrganizationInput,
+  success: LinearAgentStatus,
+  error: LinearAgentRpcError,
+});
+
+const WsLinearAgentRemoveRpc = Rpc.make(WS_METHODS.linearAgentRemove, {
+  payload: LinearAgentStatusInput,
+  success: LinearAgentStatus,
+  error: LinearAgentRpcError,
+});
+
+const WsLinearAgentSetEnabledRpc = Rpc.make(WS_METHODS.linearAgentSetEnabled, {
+  payload: LinearAgentSetEnabledInput,
+  success: LinearAgentStatus,
+  error: LinearAgentRpcError,
+});
+
+const WsLinearAgentListTeamsRpc = Rpc.make(WS_METHODS.linearAgentListTeams, {
+  payload: LinearAgentOrganizationInput,
+  success: LinearAgentListTeamsResult,
+  error: LinearAgentRpcError,
+});
+
+const WsLinearAgentSaveRouteRpc = Rpc.make(WS_METHODS.linearAgentSaveRoute, {
+  payload: LinearAgentSaveRouteInput,
+  success: LinearAgentStatus,
+  error: LinearAgentRpcError,
+});
+
+const WsLinearAgentStartTestRpc = Rpc.make(WS_METHODS.linearAgentStartTest, {
+  payload: LinearAgentStartTestInput,
+  success: LinearAgentStatus,
+  error: LinearAgentRpcError,
+});
+
 const WsPipelinesSubscribeRpc = Rpc.make(WS_METHODS.pipelinesSubscribe, {
   payload: PipelineListInput,
   success: PipelineListResult,
@@ -2941,6 +3038,17 @@ export const WsRpcGroup = RpcGroup.make(
   WsAgentFeedbackAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
+  WsLinearAgentSubscribeStatusRpc,
+  WsLinearAgentSubscribeSessionsRpc,
+  WsLinearAgentSaveAppRpc,
+  WsLinearAgentCheckPublicUrlRpc,
+  WsLinearAgentStartInstallRpc,
+  WsLinearAgentDisconnectWorkspaceRpc,
+  WsLinearAgentRemoveRpc,
+  WsLinearAgentSetEnabledRpc,
+  WsLinearAgentListTeamsRpc,
+  WsLinearAgentSaveRouteRpc,
+  WsLinearAgentStartTestRpc,
   WsPipelinesSubscribeRpc,
   WsPipelinesUpsertRpc,
   WsPipelinesDeleteRpc,

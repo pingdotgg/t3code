@@ -52,10 +52,9 @@ export function normalizePublicAccess(
   return { ok: true, value: parsed?.ok === true ? { ...value, url: parsed.url } : value };
 }
 
-// Checked by hand: cloudflared 2026.12.0 prints the trycloudflare.com URL in a banner.
-// zrok 2 (`zrok2` 2.x) was checked by hand against its --help: it has no `share reserved`, a
-// reserved name is made with `zrok2 create name` and shared with `-n <namespace>:<name>`. ngrok 3.x,
-// zrok 1.x and Tailscale 1.9x follow their documentation; they were not installed where this was written.
+// Checked by hand: cloudflared 2026.12.0 and zrok 2.0.x (no `share reserved`; a name is made with
+// `create name` and shared with `--name-selection <namespace>:<name>`; zrok 1 is not supported).
+// ngrok 3.x and Tailscale 1.9x follow their documentation.
 export interface TunnelCommand {
   /** Executables to try in order; the first one on PATH wins, with its own arguments. */
   readonly candidates: ReadonlyArray<{
@@ -109,29 +108,24 @@ export function foregroundTunnelCommand(
         ],
       };
     case "zrok": {
-      const target = loopbackTarget(local);
-      const name = tunnel.name;
+      // zrok 2 ships as `zrok2` or `zrok` (Homebrew, the installer script). `zrok2` goes first:
+      // beside it, `zrok` is usually zrok 1, which has no `--name-selection`.
+      const args = [
+        "share",
+        "public",
+        loopbackTarget(local),
+        ...(tunnel.name === undefined
+          ? []
+          : [
+              "--name-selection",
+              tunnel.name.includes(":") ? tunnel.name : `public:${tunnel.name}`,
+            ]),
+        "--headless",
+      ];
       return {
         candidates: [
-          {
-            executable: "zrok",
-            args:
-              name === undefined
-                ? ["share", "public", target, "--headless"]
-                : ["share", "reserved", name, "--headless"],
-          },
-          {
-            executable: "zrok2",
-            args: [
-              "share",
-              "public",
-              target,
-              ...(name === undefined
-                ? []
-                : ["--name-selection", name.includes(":") ? name : `public:${name}`]),
-              "--headless",
-            ],
-          },
+          { executable: "zrok2", args },
+          { executable: "zrok", args },
         ],
       };
     }
@@ -171,6 +165,12 @@ export function tunnelUrlIsStable(tunnel: PublicAccessTunnelSettings): boolean {
 
 const HTTPS_URL = /https:\/\/[A-Za-z0-9][A-Za-z0-9.-]*(?::\d+)?/u;
 
+// The last label needs a letter, so a version number like `2.0.12` is not a host.
+const HOST = String.raw`[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)*\.[A-Za-z0-9-]*[A-Za-z][A-Za-z0-9-]*`;
+const BARE_HOST = new RegExp(String.raw`endpoints:\s*(${HOST})(?![\w.-])|^\s*(${HOST})\s*$`, "u");
+// zrok colours its log lines when it thinks it has a terminal.
+const ANSI_ESCAPE = /\u001b\[[0-9;]*m/gu;
+
 const originOf = (value: string): string | null => {
   const url = URL.parse(value);
   return url !== null && url.protocol === "https:" ? url.origin : null;
@@ -202,8 +202,12 @@ export function parseTunnelUrl(
     }
     case "zrok": {
       // zrok may log the endpoint on the line after its sentence, or inside a JSON message.
-      const match = HTTPS_URL.exec(line.replace(/\\n/gu, "\n"));
-      return match === null ? null : originOf(match[0]);
+      // zrok 2 prints a bare host (`abc123.shares.zrok.io`) with no scheme.
+      const text = line.replace(ANSI_ESCAPE, "").replace(/\\n/gu, "\n");
+      const match = HTTPS_URL.exec(text);
+      if (match !== null) return originOf(match[0]);
+      const bare = BARE_HOST.exec(text);
+      return bare === null ? null : originOf(`https://${bare[1] ?? bare[2]}`);
     }
   }
 }
@@ -237,7 +241,11 @@ export function funnelUrlFor(magicDnsName: string, port: number): string {
  * provider's name, so it does not repeat it.
  */
 export function describeTunnelExit(tunnel: PublicAccessTunnelSettings, code: number): string {
-  return tunnel.provider === "cloudflared"
-    ? `Stopped (exit code ${code}). Check this machine's internet connection, then try again.`
-    : `Stopped (exit code ${code}). Check that you are signed in to the tunnel's CLI, then try again.`;
+  if (tunnel.provider === "cloudflared") {
+    return `Stopped (exit code ${code}). Check this machine's internet connection, then try again.`;
+  }
+  if (tunnel.provider === "zrok" && tunnel.name !== undefined) {
+    return `Stopped (exit code ${code}). A reserved name needs zrok 2 and a name created with \`zrok create name\`. Check both, then try again.`;
+  }
+  return `Stopped (exit code ${code}). Check that you are signed in to the tunnel's CLI, then try again.`;
 }

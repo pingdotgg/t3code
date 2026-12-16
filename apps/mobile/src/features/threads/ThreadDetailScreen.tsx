@@ -202,6 +202,8 @@ import type {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { threadFeedEntryMatchesSource } from "@t3tools/client-runtime/work-log/thread-feed";
 import { PendingApprovalCard } from "./PendingApprovalCard";
+import { LinearAgentBar } from "../../components/LinearAgentIndicator";
+import { useLinearAgentLink } from "../../state/linearAgent";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
@@ -597,6 +599,11 @@ function ThreadDetailBody(
   // A pipeline's parent thread is the coordinator chat; the run panel sits above its feed.
   const threadPipeline = props.selectedThread.pipeline ?? null;
   const pipelineParentRunId = threadPipeline?.stepId === null ? threadPipeline.runId : null;
+  const linearLink = useLinearAgentLink(
+    props.environmentId,
+    props.selectedThread.id,
+    pipelineParentRunId,
+  );
   const pipelineStep =
     threadPipeline !== null && threadPipeline.stepId !== null
       ? { runId: threadPipeline.runId, stepId: threadPipeline.stepId }
@@ -1716,6 +1723,12 @@ function ThreadDetailBody(
               )}
             </RenderErrorBoundary>
           ) : null}
+          {linearLink ? (
+            <LinearAgentBar
+              link={linearLink}
+              topInset={pipelineParentRunId === null ? navigationHeaderHeight : 0}
+            />
+          ) : null}
           <View style={{ flex: 1 }}>
             <RenderErrorBoundary
               key={selectedThreadKey}
@@ -1809,7 +1822,9 @@ function ThreadDetailBody(
                       layoutVariant={layoutVariant}
                       // The run panel above the feed already clears the header.
                       usesAutomaticContentInsets={
-                        pipelineParentRunId === null ? props.usesAutomaticContentInsets : false
+                        pipelineParentRunId === null && linearLink === null
+                          ? props.usesAutomaticContentInsets
+                          : false
                       }
                       onSendFeedback={pipelineStep === null ? undefined : handleSendStepFeedback}
                       onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}

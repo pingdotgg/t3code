@@ -1,0 +1,758 @@
+/**
+ * Turns Linear agent webhook events into J4 work: a session starts a chat or a pipeline,
+ * replies answer what the session waits on, and a stop signal stops the work. Everything it
+ * learns about the work later (progress, answers, results) is the mirror's job.
+ */
+import {
+  LinearAgentApi,
+  type LinearAgentIssue,
+} from "@t3tools/issue-tracker-linear/server/LinearAgentApi";
+import type { LinearAgentTeamRoute } from "@t3tools/contracts";
+import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import { wrapUntrustedWebhookText } from "../scheduledTasks/webhookTemplate.ts";
+import {
+  chooseMode,
+  distinctLabels,
+  errorActivity,
+  matchOption,
+  repeatQuestion,
+  response,
+  selectActivity,
+  thought,
+  type ModeChoice,
+} from "./activityMapping.ts";
+import * as LinearAgentHost from "./LinearAgentHost.ts";
+import * as LinearAgentIngress from "./LinearAgentIngress.ts";
+import * as LinearAgentOAuth from "./LinearAgentOAuth.ts";
+import * as LinearAgentOutbox from "./LinearAgentOutbox.ts";
+import { LinearAgentStore, type PendingElicitation, type SessionRow } from "./LinearAgentStore.ts";
+import { patchTestProgress, readTestProgress } from "./testProgress.ts";
+import type { LinearWebhookPayload } from "./webhookEvent.ts";
+
+const DISABLED_TEXT = "J4 Code isn't enabled for this team. Ask a J4 Code admin to allow it.";
+const ENDED_TEXT = "This session has ended in J4 Code. Mention me again to start new work.";
+const CHAT_INSTEAD = { label: "Chat instead", value: "chat" } as const;
+const MAX_SELECT_OPTIONS = 10;
+const MAX_PROJECT_OPTIONS = 5;
+const CONFIDENT = 0.8;
+const ENABLED_CONFIG = "enabled";
+
+export class LinearAgentSessions extends Context.Service<
+  LinearAgentSessions,
+  {
+    /**
+     * Serializes every read-modify-write of one session's row. The webhook handler and the
+     * mirror both rewrite `pending`, so both take this lock.
+     */
+    readonly withSessionLock: <A, E, R>(
+      sessionId: string,
+      effect: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
+    /** Moves on whenever work starts, so the mirror knows a new thread is worth watching. */
+    readonly revision: Effect.Effect<number>;
+  }
+>()("t3/linearAgent/LinearAgentSessions") {}
+
+const isoNow = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+
+type Override = {
+  readonly projectId?: string | undefined;
+  readonly mode?: ModeChoice | undefined;
+};
+
+/** What a launch needs from the event that started it. */
+interface LaunchContext {
+  readonly comment: string;
+  readonly promptContext: string;
+  readonly guidance: ReadonlyArray<string>;
+  readonly previousComments: ReadonlyArray<string>;
+  /** The session's creator; null when an automation delegated the issue. */
+  readonly creatorId: string | null;
+  /** Who asked for this launch, checked against the team's allowed users. */
+  readonly actorId: string | null;
+}
+
+/** A choice asked before work starts keeps the event that asked for the work, to launch with it. */
+type LaunchPending = PendingElicitation & { readonly launch?: LaunchContext };
+
+const launchContext = (
+  payload: LinearWebhookPayload,
+  comment: string,
+  actorId: string | null,
+): LaunchContext => ({
+  comment,
+  promptContext: payload.promptContext ?? "",
+  guidance: (payload.guidance ?? []).flatMap((rule) => (rule.body ? [rule.body] : [])),
+  previousComments: (payload.previousComments ?? []).flatMap((c) => (c.body ? [c.body] : [])),
+  creatorId: payload.agentSession?.creator?.id ?? null,
+  actorId,
+});
+
+interface Work {
+  readonly kind: "thread" | "pipeline";
+  readonly threadId: string;
+  readonly runId: string | null;
+}
+
+const make = Effect.gen(function* () {
+  const store = yield* LinearAgentStore;
+  const outbox = yield* LinearAgentOutbox.LinearAgentOutbox;
+  const oauth = yield* LinearAgentOAuth.LinearAgentOAuth;
+  const api = yield* LinearAgentApi;
+  const host = yield* LinearAgentHost.LinearAgentHost;
+  const locks = yield* KeyedLock.make<string>();
+  let revision = 0;
+
+  const now = Effect.map(Clock.currentTimeMillis, isoNow);
+
+  const setSession = Effect.fn("LinearAgentSessions.setSession")(function* (
+    sessionId: string,
+    patch: Parameters<LinearAgentStore["Service"]["updateSession"]>[1],
+  ) {
+    yield* store.updateSession(sessionId, patch, yield* now);
+    // The mirror drops sessions that ended; a session that is active again must be watched again.
+    if (patch.state === "working" || patch.state === "awaiting-input") revision += 1;
+  });
+
+  const fail = Effect.fn("LinearAgentSessions.fail")(function* (
+    session: SessionRow,
+    message: string,
+  ) {
+    yield* outbox.activity(session.sessionId, errorActivity(message));
+    yield* setSession(session.sessionId, { state: "error" });
+    yield* patchTestProgress(store, session.sessionId, { error: message });
+  });
+
+  const ask = Effect.fn("LinearAgentSessions.ask")(function* (
+    session: SessionRow,
+    body: string,
+    pending: LaunchPending,
+  ) {
+    yield* outbox.activity(session.sessionId, selectActivity(body, pending.options));
+    yield* setSession(session.sessionId, { state: "awaiting-input", pending: [pending] });
+  });
+
+  const frame = Effect.fn("LinearAgentSessions.frame")(function* (sections: ReadonlyArray<string>) {
+    const id = (yield* randomUuidV4).replaceAll("-", "").slice(0, 12);
+    return wrapUntrustedWebhookText(sections, id);
+  });
+
+  /** The master switch, a connected install, an allowed team and, when listed, an allowed person. */
+  const admission = Effect.fn("LinearAgentSessions.admission")(function* (
+    organizationId: string,
+    teamId: string | null,
+    actorId: string | null,
+  ) {
+    const install = yield* store.getInstall(organizationId);
+    if (install === null || install.status !== "connected") return "not-installed" as const;
+    if ((yield* store.getConfig(ENABLED_CONFIG)) !== "1") return "refused" as const;
+    const route = teamId === null ? null : yield* store.getRoute(organizationId, teamId);
+    const allowed =
+      route !== null &&
+      route.enabled &&
+      !route.accessRemoved &&
+      (route.allowedUserIds === null ||
+        (actorId !== null && route.allowedUserIds.includes(actorId)));
+    if (!allowed) return "refused" as const;
+    return "admitted" as const;
+  });
+
+  const refuse = Effect.fn("LinearAgentSessions.refuse")(function* (
+    sessionId: string,
+    key?: string,
+  ) {
+    yield* outbox.activity(sessionId, response(DISABLED_TEXT), key);
+    yield* setSession(sessionId, { state: "ended", pending: [] });
+  });
+
+  const buildPrompt = Effect.fn("LinearAgentSessions.buildPrompt")(function* (
+    issue: LinearAgentIssue,
+    context: LaunchContext,
+  ) {
+    const body = context.promptContext === "" ? context.comment : context.promptContext;
+    const framed = yield* frame([
+      issue.title,
+      body,
+      ...context.previousComments.map((comment) => `Earlier comment on the issue:\n${comment}`),
+      ...context.guidance.map((rule) => `Guidance for agents in this workspace:\n${rule}`),
+    ]);
+    return [
+      `You were asked to work on the Linear issue ${issue.identifier} (${issue.url}).`,
+      "Your messages and final answer are shown to the person in Linear.",
+      framed,
+    ].join("\n\n");
+  });
+
+  const projectOptions = (projects: ReadonlyArray<LinearAgentHost.HostProject>) =>
+    distinctLabels(
+      projects
+        .slice(0, MAX_PROJECT_OPTIONS)
+        .map((p) => ({ label: p.name, value: p.id, detail: p.folder })),
+    );
+
+  /** The project to run in, or null after the session was told what to do about it. */
+  const resolveProject = Effect.fn("LinearAgentSessions.resolveProject")(function* (
+    session: SessionRow,
+    issue: LinearAgentIssue,
+    route: LinearAgentTeamRoute | null,
+    pipelineId: string | null,
+    context: LaunchContext,
+  ) {
+    if (route?.projectId != null) return route.projectId as string;
+    const bound = yield* host.boundProject(issue.team.key);
+    if (bound !== null) return bound;
+    const projects = yield* host.listProjects;
+    const candidates = projects.flatMap((project) =>
+      project.repository !== null && project.hostname !== null
+        ? [{ hostname: project.hostname, repositoryFullName: project.repository }]
+        : [],
+    );
+    const suggestions =
+      candidates.length === 0
+        ? []
+        : yield* oauth
+            .withAccessToken(session.organizationId, (token) =>
+              api.repositorySuggestions(token, {
+                issueId: issue.id,
+                agentSessionId: session.sessionId,
+                candidates,
+              }),
+            )
+            .pipe(Effect.orElseSucceed(() => []));
+    const suggested = suggestions.flatMap((suggestion) =>
+      projects.filter(
+        (project) =>
+          project.repository?.toLowerCase() === suggestion.repositoryFullName.toLowerCase(),
+      ),
+    );
+    const only = suggestions.length === 1 ? suggestions[0] : undefined;
+    if (only !== undefined && only.confidence >= CONFIDENT && suggested[0] !== undefined) {
+      return suggested[0].id;
+    }
+    const ordered = [...suggested, ...projects.filter((p) => !suggested.includes(p))];
+    if (ordered.length === 0) {
+      yield* fail(
+        session,
+        `I couldn't tell which J4 Code project ${issue.identifier} belongs to. Bind the ${issue.team.key} team to a project in the J4 Code Linear agent settings, then mention me again.`,
+      );
+      return null;
+    }
+    const options = projectOptions(ordered);
+    yield* ask(session, `Which project should I work in for ${issue.identifier}?`, {
+      kind: "project",
+      options,
+      projectIds: options.map((option) => option.value),
+      pipelineIds: pipelineId === null ? [] : [pipelineId],
+      launch: context,
+    });
+    return null;
+  });
+
+  const markStarted = Effect.fn("LinearAgentSessions.markStarted")(function* (
+    session: SessionRow,
+    issue: LinearAgentIssue,
+    context: LaunchContext,
+  ) {
+    // An automation delegated the issue: it owns triage, state and assignment.
+    if (context.creatorId === null) return;
+    const install = yield* store.getInstall(session.organizationId);
+    const started = [...issue.startedStates].toSorted((a, b) => a.position - b.position)[0];
+    const moves =
+      started !== undefined &&
+      !["started", "completed", "canceled"].includes(issue.stateType ?? "");
+    const delegate = issue.delegateId === null && install !== null;
+    if (!moves && !delegate) return;
+    yield* oauth
+      .withAccessToken(session.organizationId, (token) =>
+        api.updateIssue(token, issue.id, {
+          ...(moves ? { stateId: started.id } : {}),
+          ...(delegate ? { delegateId: install.appUserId } : {}),
+        }),
+      )
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not update the Linear issue", { cause: error.message }),
+        ),
+      );
+  });
+
+  const startWork = (
+    mode: ModeChoice,
+    request: LinearAgentHost.HostLaunchRequest,
+  ): Effect.Effect<Work, LinearAgentHost.LinearAgentHostError> =>
+    mode.kind === "pipeline"
+      ? host.startPipeline({ ...request, pipelineId: mode.pipelineId }).pipe(
+          Effect.map((result): Work => ({
+            kind: "pipeline",
+            threadId: result.parentThreadId,
+            runId: result.runId,
+          })),
+        )
+      : host.launchChat(request).pipe(
+          Effect.map((result): Work => ({
+            kind: "thread",
+            threadId: result.threadId,
+            runId: null,
+          })),
+        );
+
+  const launchWork = Effect.fn("LinearAgentSessions.launchWork")(function* (
+    session: SessionRow,
+    context: LaunchContext,
+    override: Override,
+  ) {
+    const fetched = yield* oauth
+      .withAccessToken(session.organizationId, (token) => api.issue(token, session.issueId))
+      .pipe(Effect.result);
+    if (fetched._tag === "Failure") {
+      return yield* fail(session, `Linear did not answer: ${fetched.failure.message}`);
+    }
+    const issue = fetched.success;
+    if (issue === null) {
+      return yield* fail(session, `Linear no longer has the issue ${session.issueIdentifier}.`);
+    }
+    // The issue may have moved to another team since the session started.
+    const admitted = yield* admission(session.organizationId, issue.team.id, context.actorId);
+    if (admitted !== "admitted") return yield* refuse(session.sessionId);
+    const route = yield* store.getRoute(session.organizationId, issue.team.id);
+
+    let mode = override.mode;
+    if (mode === undefined) {
+      const pipelines = yield* host.listPipelines;
+      mode = chooseMode({
+        labels: issue.labels,
+        text: context.comment,
+        pipelines,
+        defaultPipelineId: route?.defaultPipelineId ?? null,
+      });
+      if (mode.kind === "unknown") {
+        const options = [
+          ...distinctLabels(
+            pipelines.slice(0, MAX_SELECT_OPTIONS - 1).map((p) => ({ label: p.name, value: p.id })),
+            [CHAT_INSTEAD.label],
+          ),
+          CHAT_INSTEAD,
+        ];
+        return yield* ask(
+          session,
+          `There is no pipeline named "${mode.name}". What should I run?`,
+          {
+            kind: "pipeline",
+            options,
+            pipelineIds: pipelines.map((p) => p.id),
+            launch: context,
+          },
+        );
+      }
+    }
+
+    const pipelineId = mode.kind === "pipeline" ? mode.pipelineId : null;
+    const projectId =
+      override.projectId ?? (yield* resolveProject(session, issue, route, pipelineId, context));
+    if (projectId === null) return;
+
+    const request = {
+      sessionId: session.sessionId,
+      projectId,
+      issue: {
+        identifier: issue.identifier,
+        url: issue.url,
+        title: issue.title,
+        branchName: issue.branchName,
+        teamKey: issue.team.key,
+      },
+      prompt: yield* buildPrompt(issue, context),
+      runtimeMode: route?.runtimeMode ?? null,
+    } as const;
+
+    const launched = yield* startWork(mode, request).pipe(Effect.result);
+    if (launched._tag === "Failure") {
+      return yield* fail(session, `I couldn't start the work: ${launched.failure.message}`);
+    }
+    const work = launched.success;
+    yield* setSession(session.sessionId, {
+      kind: work.kind,
+      threadId: work.threadId,
+      pipelineRunId: work.runId,
+      state: "working",
+      pending: [],
+    });
+    yield* patchTestProgress(store, session.sessionId, {
+      workLaunched: true,
+      threadId: work.threadId as never,
+      pipelineRunId: work.runId as never,
+    });
+
+    const linked = yield* host
+      .linkThread({
+        threadId: work.threadId,
+        issue: {
+          identifier: issue.identifier,
+          url: issue.url,
+          title: issue.title,
+          teamKey: issue.team.key,
+        },
+      })
+      .pipe(Effect.result);
+    if (linked._tag === "Success") yield* store.markMirrored(session.sessionId, "linked");
+    else yield* Effect.logWarning("Could not link the thread to its Linear issue", linked.failure);
+    // "Open in J4 Code" is the mirror's: it follows the public address while the session runs.
+    yield* markStarted(session, issue, context);
+  });
+
+  // A failed lookup must not leave the session working with only "Looking at…" posted.
+  const launch = Effect.fn("LinearAgentSessions.launch")(function* (
+    session: SessionRow,
+    context: LaunchContext,
+    override: Override,
+  ) {
+    yield* launchWork(session, context, override).pipe(
+      Effect.catch((error) => fail(session, `I couldn't start the work: ${error.message}`)),
+    );
+  });
+
+  /** `prompter` is set when a prompt arrives for a session this host never saw created. */
+  const created = Effect.fn("LinearAgentSessions.created")(function* (
+    payload: LinearWebhookPayload,
+    prompter?: { readonly actorId: string | null; readonly body: string },
+  ) {
+    if ((yield* host.policyDenied) !== undefined) return;
+    const linear = payload.agentSession;
+    const organizationId = payload.organizationId;
+    const issue = linear?.issue;
+    if (!linear || !organizationId || !issue) return;
+    const stamp = yield* now;
+    const progress = yield* readTestProgress(store);
+    const armed =
+      (yield* store.getConfig("test_progress")) !== null &&
+      (progress.sessionId === null || progress.sessionId === linear.id);
+    yield* store.insertSession({
+      sessionId: linear.id,
+      organizationId,
+      issueId: issue.id,
+      issueIdentifier: issue.identifier,
+      issueUrl: issue.url ?? "",
+      teamId: issue.team?.id ?? issue.teamId ?? null,
+      kind: "thread",
+      threadId: null,
+      pipelineRunId: null,
+      state: "working",
+      origin: armed ? "test" : "mention",
+      pending: [],
+      prUrls: [],
+      lastActivityAt: stamp,
+      createdAt: stamp,
+      updatedAt: stamp,
+    });
+    const session = yield* store.getSession(linear.id);
+    // Linear wants a first activity within ten seconds, so this goes before any slow work.
+    yield* outbox.activity(
+      linear.id,
+      thought(`Looking at ${issue.identifier}…`),
+      "created:thought",
+    );
+    yield* patchTestProgress(store, linear.id, { webhookReceived: true, signatureOk: true }, true);
+    // A redelivery after a crash resumes only sessions that never started.
+    if (
+      session === null ||
+      session.state !== "working" ||
+      session.threadId !== null ||
+      session.pipelineRunId !== null ||
+      session.pending.length > 0
+    ) {
+      return;
+    }
+
+    // The person who asked is admitted: the creator, or whoever prompted an unknown session.
+    const actorId = prompter === undefined ? (linear.creator?.id ?? null) : prompter.actorId;
+    const admitted = yield* admission(organizationId, session.teamId, actorId);
+    if (admitted === "not-installed") {
+      // "Looking at…" would otherwise post long after, once the workspace is reconnected.
+      yield* store.dropOutbox(linear.id);
+      return yield* setSession(linear.id, { state: "ended" });
+    }
+    if (admitted === "refused") return yield* refuse(linear.id, "created:disabled");
+    const comment = prompter?.body ?? linear.comment?.body ?? "";
+    yield* launch(session, launchContext(payload, comment, actorId), {});
+  });
+
+  const act = (effect: Effect.Effect<void, LinearAgentHost.LinearAgentHostError>) =>
+    effect.pipe(Effect.result);
+
+  /** Applies the reply to the pending choice. Returns false when the reply was no answer. */
+  const resolvePending = Effect.fn("LinearAgentSessions.resolvePending")(function* (
+    session: SessionRow,
+    pending: LaunchPending,
+    reply: string,
+    context: LaunchContext,
+  ) {
+    const choice = matchOption(pending, reply);
+    const clear = setSession(session.sessionId, {
+      state: "working",
+      pending: session.pending.filter((entry) => entry !== pending),
+    });
+    if (choice === null && pending.kind !== "input") {
+      yield* outbox.activity(
+        session.sessionId,
+        selectActivity(repeatQuestion(pending.options), pending.options),
+      );
+      return;
+    }
+    const answer = choice ?? reply.trim();
+    // A typed answer reaches the agent like any other Linear text: framed as untrusted.
+    const typed = choice === null && pending.kind === "input" ? yield* frame([answer]) : null;
+    const delivered = (() => {
+      switch (pending.kind) {
+        case "approval":
+          return act(
+            host.respondApproval({
+              threadId: pending.threadId ?? "",
+              requestId: pending.requestId ?? "",
+              decision: answer,
+            }),
+          );
+        case "input":
+          return act(
+            host.respondInput({
+              threadId: pending.threadId ?? "",
+              requestId: pending.requestId ?? "",
+              questionId: pending.questionId,
+              answer: typed ?? answer,
+            }),
+          );
+        case "gate":
+        case "escalation": {
+          const runId = pending.runId ?? session.pipelineRunId ?? "";
+          if (answer === "cancel") return stop(session).pipe(Effect.result);
+          return act(
+            host.pipelineAction({
+              runId,
+              stepIndex: pending.stepIndex ?? 0,
+              action: answer === "continue" ? "continue" : answer === "retry" ? "retry" : "skip",
+            }),
+          );
+        }
+        default:
+          return null;
+      }
+    })();
+    yield* clear;
+    if (delivered === null) {
+      const override: Override =
+        pending.kind === "project"
+          ? {
+              projectId: answer,
+              mode:
+                (pending.pipelineIds?.[0] ?? null) === null
+                  ? { kind: "chat" }
+                  : { kind: "pipeline", pipelineId: pending.pipelineIds![0]! },
+            }
+          : {
+              mode: answer === "chat" ? { kind: "chat" } : { kind: "pipeline", pipelineId: answer },
+            };
+      // Launch with the event that asked for the work, not with the reply that picked an option.
+      const asked = pending.launch ?? context;
+      yield* launch({ ...session, pending: [] }, { ...asked, actorId: context.actorId }, override);
+      return;
+    }
+    const result = yield* delivered;
+    if (result._tag === "Failure") {
+      yield* outbox.activity(
+        session.sessionId,
+        thought(`I couldn't deliver your answer: ${result.failure.message}`),
+      );
+    }
+  });
+
+  const stop = Effect.fn("LinearAgentSessions.stop")(function* (session: SessionRow) {
+    // A refused or unlinked session stays ended, so a later prompt cannot reach its thread.
+    if (session.state === "ended") {
+      yield* outbox.activity(session.sessionId, response("Stopped. Nothing was running."));
+      return;
+    }
+    // Marking the session first keeps the mirror from reporting this stop a second time.
+    yield* setSession(session.sessionId, { state: "stopped", pending: [] });
+    let summary = "Nothing was running.";
+    if (session.kind === "pipeline" && session.pipelineRunId !== null) {
+      const run = yield* host.readRun(session.pipelineRunId).pipe(Effect.option);
+      if (
+        run._tag === "Some" &&
+        (run.value.status === "running" || run.value.status === "paused")
+      ) {
+        const step = run.value.definition.steps[run.value.currentStepIndex]?.name;
+        yield* store.markMirrored(session.sessionId, `stopped:run:${session.pipelineRunId}`);
+        yield* act(host.cancelPipeline(session.pipelineRunId));
+        summary = `The pipeline run was cancelled${step === undefined ? "" : ` at "${step}"`}.`;
+      }
+    } else if (session.threadId !== null) {
+      const stopped = yield* host.interrupt(session.threadId).pipe(Effect.result);
+      if (stopped._tag === "Success" && stopped.success.runId !== null) {
+        yield* store.markMirrored(session.sessionId, `stopped:${stopped.success.runId}`);
+        summary = "The run was interrupted.";
+      }
+    }
+    yield* outbox.activity(session.sessionId, response(`Stopped. ${summary}`));
+  });
+
+  const prompted = Effect.fn("LinearAgentSessions.prompted")(function* (
+    payload: LinearWebhookPayload,
+  ) {
+    if ((yield* host.policyDenied) !== undefined) return;
+    const id = payload.agentSession?.id;
+    if (!id) return;
+    const activity = payload.agentActivity;
+    const actorId = activity?.user?.id ?? activity?.userId ?? null;
+    const reply = activity?.body ?? activity?.content?.body ?? "";
+    const session = yield* store.getSession(id);
+    if (activity?.signal === "stop") return session === null ? undefined : yield* stop(session);
+    if (session === null) return yield* created(payload, { actorId, body: reply });
+    // Every prompt is a fresh request: follow-ups and answers are held to the same rules, for
+    // the team the issue is in now.
+    const issue = payload.agentSession?.issue;
+    const teamId = issue?.team?.id ?? issue?.teamId ?? session.teamId;
+    if (teamId !== null && teamId !== session.teamId) {
+      yield* store.updateSession(session.sessionId, { teamId }, yield* now);
+    }
+    const admitted = yield* admission(session.organizationId, teamId, actorId);
+    if (admitted === "not-installed") return;
+    if (admitted === "refused") {
+      yield* outbox.activity(session.sessionId, response(DISABLED_TEXT));
+      return;
+    }
+    // A finished session whose mirror keys were pruned would mirror its whole thread again.
+    const pruned =
+      (session.state === "done" || session.state === "stopped" || session.state === "error") &&
+      !(yield* store.isMirrored(session.sessionId, "created:thought"));
+    if (session.state === "ended" || pruned) {
+      yield* outbox.activity(session.sessionId, response(ENDED_TEXT));
+      return;
+    }
+    const context = launchContext(payload, reply, actorId);
+    const pending = session.pending.at(-1);
+    if (pending !== undefined) return yield* resolvePending(session, pending, reply, context);
+    if (session.threadId === null) return yield* launch(session, context, {});
+    yield* setSession(session.sessionId, { state: "working" });
+    const text = yield* frame([reply]);
+    const sent = yield* act(
+      host.sendMessage({
+        threadId: session.threadId,
+        text: `Follow-up from Linear on ${session.issueIdentifier}:\n\n${text}`,
+      }),
+    );
+    if (sent._tag === "Failure") {
+      yield* outbox.activity(
+        session.sessionId,
+        thought(`I couldn't pass your message on: ${sent.failure.message}`),
+      );
+    }
+  });
+
+  const revoked = Effect.fn("LinearAgentSessions.revoked")(function* (organizationId: string) {
+    yield* store.setInstallStatus(organizationId, "revoked", yield* now);
+    const active = yield* store.listSessions({ activeOnly: true, organizationId });
+    for (const session of active) {
+      yield* store.dropOutbox(session.sessionId);
+      yield* setSession(session.sessionId, { state: "ended", pending: [] });
+    }
+  });
+
+  const permissionChange = Effect.fn("LinearAgentSessions.permissionChange")(function* (
+    payload: LinearWebhookPayload,
+  ) {
+    const organizationId = payload.organizationId;
+    if (!organizationId) return;
+    const removed = new Set(payload.removedTeamIds ?? []);
+    const routes = (yield* store.listRoutes).filter((r) => r.organizationId === organizationId);
+    for (const route of routes) {
+      if (removed.has(route.teamId)) {
+        yield* store.upsertRoute({ ...route, enabled: false, accessRemoved: true });
+      }
+    }
+    const teams = yield* oauth
+      .withAccessToken(organizationId, (token) => api.teams(token))
+      .pipe(Effect.orElseSucceed(() => null));
+    if (teams === null) return;
+    const known = new Map(routes.map((route) => [route.teamId, route]));
+    for (const team of teams) {
+      const route = known.get(team.id);
+      if (route === undefined) {
+        yield* store.upsertRoute({
+          organizationId,
+          teamId: team.id,
+          teamKey: team.key,
+          teamName: team.name,
+          enabled: false,
+          projectId: null,
+          defaultPipelineId: null,
+          runtimeMode: null,
+          allowedUserIds: null,
+          accessRemoved: false,
+        } as LinearAgentTeamRoute);
+      } else if (route.accessRemoved && !removed.has(team.id)) {
+        yield* store.upsertRoute({ ...route, accessRemoved: false });
+      }
+    }
+    const present = new Set(teams.map((team) => team.id));
+    for (const route of routes) {
+      if (!present.has(route.teamId) && !route.accessRemoved) {
+        yield* store.upsertRoute({ ...route, enabled: false, accessRemoved: true });
+      }
+    }
+  });
+
+  const handle: LinearAgentIngress.LinearAgentEventSink["Service"]["handle"] = (payload) => {
+    const run = (() => {
+      switch (payload.type) {
+        case "AgentSessionEvent":
+          return payload.action === "created"
+            ? created(payload)
+            : payload.action === "prompted"
+              ? prompted(payload)
+              : Effect.void;
+        case "OAuthApp":
+          return payload.action === "revoked" && payload.organizationId
+            ? revoked(payload.organizationId)
+            : Effect.void;
+        case "PermissionChange":
+          return permissionChange(payload);
+        case "AppUserNotification":
+          return Effect.logDebug("Linear app user notification", { action: payload.action });
+        default:
+          return Effect.void;
+      }
+    })();
+    const sessionId = payload.agentSession?.id;
+    return (sessionId ? locks.withLock(sessionId, run) : run).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Linear agent event failed", { type: payload.type, cause }),
+      ),
+    );
+  };
+
+  return {
+    sink: LinearAgentIngress.LinearAgentEventSink.of({ handle }),
+    sessions: LinearAgentSessions.of({
+      withSessionLock: locks.withLock,
+      revision: Effect.sync(() => revision),
+    }),
+  };
+});
+
+/**
+ * Provides the event sink and the sessions service. Needs LinearAgentStore, LinearAgentOutbox,
+ * LinearAgentOAuth, LinearAgentApi and LinearAgentHost.
+ */
+export const layer = Layer.effectContext(
+  Effect.map(make, ({ sink, sessions }) =>
+    Context.make(LinearAgentIngress.LinearAgentEventSink, sink).pipe(
+      Context.add(LinearAgentSessions, sessions),
+    ),
+  ),
+);

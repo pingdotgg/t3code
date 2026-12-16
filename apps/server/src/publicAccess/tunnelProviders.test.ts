@@ -65,6 +65,21 @@ describe("tunnel output parsers", () => {
         '{"msg":"access your zrok share at the following endpoints:\\n https://x.share.zrok.io"}',
       ),
     ).toBe("https://x.share.zrok.io");
+    // zrok 2.0 prints the host with no scheme (checked against 2.0.12).
+    const bare = { armed: false };
+    expect(
+      readZrokUrl(
+        bare,
+        '{"level":"INFO","msg":"access your zrok share at the following endpoints:\\n tqa5u0qtjwbv.shares.zrok.io"}',
+      ),
+    ).toBe("https://tqa5u0qtjwbv.shares.zrok.io");
+    // The host alone on the following line, maybe coloured; a version number is not a host.
+    const nextLine = { armed: false };
+    readZrokUrl(nextLine, "INFO access your zrok share at the following endpoints:");
+    expect(readZrokUrl(nextLine, "2.0.12")).toBeNull();
+    expect(readZrokUrl(nextLine, "\u001b[32m tqa5u0qtjwbv.shares.zrok.io\u001b[0m")).toBe(
+      "https://tqa5u0qtjwbv.shares.zrok.io",
+    );
   });
 
   it("reads the Funnel URL", () => {
@@ -91,24 +106,23 @@ describe("tunnel commands", () => {
     const zrok = (name?: string) =>
       foregroundTunnelCommand({ provider: "zrok", ...(name === undefined ? {} : { name }) }, local)
         .candidates;
+    // `zrok2` first: installed beside it, `zrok` is usually zrok 1.
     expect(zrok()).toEqual([
-      { executable: "zrok", args: ["share", "public", "http://127.0.0.1:3773", "--headless"] },
       { executable: "zrok2", args: ["share", "public", "http://127.0.0.1:3773", "--headless"] },
+      { executable: "zrok", args: ["share", "public", "http://127.0.0.1:3773", "--headless"] },
     ]);
-    // zrok 2 has no `share reserved`: a name made with `zrok2 create name` is shared with -n.
+    // zrok 2 has no `share reserved`: a name made with `zrok create name` is shared with --name-selection.
+    const named = [
+      "share",
+      "public",
+      "http://127.0.0.1:3773",
+      "--name-selection",
+      "public:hooks",
+      "--headless",
+    ];
     expect(zrok("hooks")).toEqual([
-      { executable: "zrok", args: ["share", "reserved", "hooks", "--headless"] },
-      {
-        executable: "zrok2",
-        args: [
-          "share",
-          "public",
-          "http://127.0.0.1:3773",
-          "--name-selection",
-          "public:hooks",
-          "--headless",
-        ],
-      },
+      { executable: "zrok2", args: named },
+      { executable: "zrok", args: named },
     ]);
     expect(
       foregroundTunnelCommand(

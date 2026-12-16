@@ -52,6 +52,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { chooseOption, promptSecret, showAlert } from "../../ui/uikit.ts";
 import { Note, SettingsPage, Switch, TextBlock } from "./controls.tsx";
+import { LinearAgentSection } from "./LinearAgentSection.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 import { sourceControlMarks } from "./sourceControlIcons/index.ts";
 
@@ -287,6 +288,7 @@ export function SourceControlSections(props: {
       {props.target.serverConfig.environment.capabilities.issues === true ? (
         <EnvironmentTrackers target={props.target} />
       ) : null}
+      <LinearAgentSection target={props.target} />
     </View>
   );
 }

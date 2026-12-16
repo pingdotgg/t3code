@@ -204,7 +204,7 @@ const unstableUrlWarning = Effect.fn("cli.publicAccess.unstableUrlWarning")(func
   const lost = "so webhooks registered with it stop working";
   switch (tunnel.provider) {
     case "zrok":
-      return `Warning: this URL changes every time the tunnel starts, ${lost}. Reserve a zrok share and pass its name with --name for a stable URL.\n`;
+      return `Warning: this URL changes every time the tunnel starts, ${lost}. For a stable URL, pass a zrok 2 name with --name (create it with \`zrok create name <name>\`; \`namespace:name\` optional).\n`;
     case "ngrok":
       return `Warning: this URL changes every time the tunnel starts, ${lost}. Claim a static domain in your ngrok dashboard and pass it with --name for a stable URL.\n`;
     case "cloudflared": {
@@ -293,7 +293,7 @@ const tunnelCommand = Command.make("tunnel", {
   ),
   name: Flag.String("name").pipe(
     Flag.withDescription(
-      "zrok and ngrok only: a reserved zrok share (zrok 2: namespace:name) or an ngrok static domain, for a stable URL.",
+      "zrok and ngrok only, for a stable URL: a zrok 2 name (create it with `zrok create name <name>`; `namespace:name` optional) or an ngrok static domain.",
     ),
     Flag.optional,
   ),

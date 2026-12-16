@@ -77,6 +77,8 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentServerConfigsAtom, useNowAfter } from "../../state/threadList.ts";
+import { LinearAgentBadge } from "../linearAgent/LinearAgentIndicator.tsx";
+import { useLinearAgentLink } from "../../state/linearAgent.ts";
 import { environmentThreadShells, warmThread } from "../../state/threads.ts";
 import { type MenuEntry, ContextMenu } from "../../ui/ContextMenu.tsx";
 import { Icon, preloadIcons } from "../../ui/Icon.tsx";
@@ -782,6 +784,7 @@ type ThreadPrBadge = NonNullable<ReturnType<typeof threadPrBadge>>;
 /** What a listed card reads and does beyond drawing its thread. */
 interface ThreadCardLive {
   readonly hostPressure: ThreadHostPressureNote | null;
+  readonly linearLink: ReturnType<typeof useLinearAgentLink>;
   readonly onOpenPullRequest: (pr: ThreadPrBadge) => void;
   readonly onOpenIssues: (() => void) | undefined;
   readonly onAcknowledgeWoke: () => void;
@@ -893,6 +896,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
   const hostPressure = live?.hostPressure ?? null;
+  const linearLink = live?.linearLink ?? null;
   const project = context.project;
   const tone = props.tone ?? themeRowStyles(theme).screenTone;
   const statusColor =
@@ -979,8 +983,9 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         ) : undefined
       }
       topTrailing={
-        props.hasQueuedMessages || props.pinned || hostPressure !== null ? (
+        props.hasQueuedMessages || props.pinned || hostPressure !== null || linearLink !== null ? (
           <>
+            {linearLink === null ? null : <LinearAgentBadge link={linearLink} />}
             {props.hasQueuedMessages ? (
               <Icon name="tray.and.arrow.up" size={12} color={tone.muted} opacity={fadeOpacity} />
             ) : null}
@@ -1224,6 +1229,7 @@ function defaultThreadCard(
           {thread.title}
         </Text>
         <View layout={STATUS_CLUSTER_LAYOUT}>
+          {live.linearLink === null ? null : <LinearAgentBadge link={live.linearLink} />}
           {props.hasQueuedMessages ? (
             <Icon name="tray.and.arrow.up" size={12} color={tone.muted} opacity={fadeOpacity} />
           ) : null}
@@ -1714,6 +1720,11 @@ function ThreadListRowView(props: ThreadRowData) {
   ) : null;
 
   const hostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
+  const linearLink = useLinearAgentLink(
+    thread.environmentId,
+    thread.id,
+    thread.pipeline?.stepId === null ? (thread.pipeline?.runId ?? null) : null,
+  );
   const projectTitle = project?.title ?? "";
   const openThreadShell = (target: EnvironmentThreadShell) => {
     rememberActiveThreadSearch();
@@ -1747,6 +1758,7 @@ function ThreadListRowView(props: ThreadRowData) {
         };
   const live: ThreadCardLive = {
     hostPressure,
+    linearLink,
     onOpenPullRequest: (pr) => {
       if (selectionMode) return;
       if (pr.opensList) {

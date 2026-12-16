@@ -25,6 +25,7 @@ import { type ReactNode, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
+import { LinearAgentThreadBar } from "../linearAgent/LinearAgentIndicator.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
@@ -129,6 +130,11 @@ export function PipelineRunSheet() {
           text: run?.definition.name ?? m(msg("Pipeline")),
           ...(run === null ? {} : { subtitle: pipelineRunProgressLabel(run, m) }),
         }}
+      />
+      <LinearAgentThreadBar
+        environmentId={environmentId}
+        threadId={null}
+        runId={PipelineRunId.make(params.runId)}
       />
       {run === null ? (
         <ScrollPage paddingTop={16} paddingHorizontal={20} background={theme.sheet}>

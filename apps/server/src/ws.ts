@@ -48,8 +48,10 @@ import {
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
+  AuthSettingsWriteScope,
   type AuthEnvironmentScope,
   ProviderDriverKind,
+  type LinearAgentStatus,
   type ScheduledTaskListResult,
   WorkflowRequestError,
   AuthSessionId,
@@ -166,6 +168,7 @@ import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts"
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as PipelineService from "./pipelines/PipelineService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import * as LinearAgentService from "./linearAgent/LinearAgentService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -2142,6 +2145,7 @@ export const layerWsRpc = (
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
+      const linearAgent = yield* LinearAgentService.LinearAgentService;
       // The service's messages are built from its own attributes, so they are safe to send.
       const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
         new WorkflowRequestError({ message: error.message });
@@ -2280,6 +2284,11 @@ export const layerWsRpc = (
               ...result,
               tasks: result.tasks.map(({ webhook: _webhook, ...task }) => task),
             };
+      // The webhook URL carries its secret path token; secrets are hinted only to those who set them.
+      const withVisibleLinearAgentSecrets = (status: LinearAgentStatus): LinearAgentStatus =>
+        currentSession.scopes.includes(AuthSettingsWriteScope)
+          ? status
+          : { ...status, webhookUrl: null, clientSecretHint: null, webhookSecretHint: null };
       // A project's layout command is its owner's code: only a session that may already run
       // commands on the host has it run from a worktree request.
       const projectCommands: TaskFolders.ProjectCommands =
@@ -3292,6 +3301,19 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsSaveDefinition]: (input) =>
           workflowDefinitions.save(input.name, input.source),
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
+        [WS_METHODS.linearAgentSubscribeStatus]: (_input) =>
+          linearAgent.watchStatus.pipe(Stream.map(withVisibleLinearAgentSecrets)),
+        [WS_METHODS.linearAgentSubscribeSessions]: (_input) => linearAgent.watchSessions,
+        [WS_METHODS.linearAgentSaveApp]: (input) => linearAgent.saveApp(input),
+        [WS_METHODS.linearAgentCheckPublicUrl]: (input) => linearAgent.checkPublicUrl(input),
+        [WS_METHODS.linearAgentStartInstall]: (input) => linearAgent.startInstall(input),
+        [WS_METHODS.linearAgentDisconnectWorkspace]: (input) =>
+          linearAgent.disconnectWorkspace(input.organizationId),
+        [WS_METHODS.linearAgentRemove]: (_input) => linearAgent.remove,
+        [WS_METHODS.linearAgentSetEnabled]: (input) => linearAgent.setEnabled(input.enabled),
+        [WS_METHODS.linearAgentListTeams]: (input) => linearAgent.listTeams(input.organizationId),
+        [WS_METHODS.linearAgentSaveRoute]: (input) => linearAgent.saveRoute(input),
+        [WS_METHODS.linearAgentStartTest]: (input) => linearAgent.startTest(input),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
@@ -4908,6 +4930,7 @@ export const layer = Layer.unwrap(
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const peerLinks = yield* PeerLinks.PeerLinks;
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
+    const linearAgentService = yield* LinearAgentService.LinearAgentService;
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
@@ -5030,6 +5053,9 @@ export const layer = Layer.unwrap(
               ),
               Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
               Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
+              Layer.provide(
+                Layer.succeed(LinearAgentService.LinearAgentService, linearAgentService),
+              ),
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),

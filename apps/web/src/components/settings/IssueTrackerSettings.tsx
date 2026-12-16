@@ -27,6 +27,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { JiraIcon, LinearIcon } from "../Icons";
 import { cn } from "~/lib/utils";
 
+import { LinearAgentSettings } from "../linearAgent/LinearAgentSettings";
 import { Badge } from "../ui/badge";
 import { CheckboxMark } from "../ui/checkbox";
 import { Button, InlineButton } from "../ui/button";
@@ -36,7 +37,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Skeleton } from "../ui/skeleton";
 import { SecretInput } from "./SecretInput";
 import { Switch } from "../ui/switch";
-import { SettingsRow, SettingsSection } from "./settingsLayout";
+import { SettingsRow, SettingsSection, useSettingsSearchTargetId } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import {
   useScopedSettings,
@@ -176,6 +177,14 @@ function TrackerRow({
     readonly text: string;
   } | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
+  // The Linear agent lives inside the Linear row, so a search jump to it opens the row first.
+  const searchTargetId = useSettingsSearchTargetId();
+  const [seenSearchTargetId, setSeenSearchTargetId] = useState<string | null>(null);
+  if (seenSearchTargetId !== searchTargetId) {
+    setSeenSearchTargetId(searchTargetId);
+    const hostsAgent = tracker.tracker === "linear" && tracker.accountId === undefined;
+    if (searchTargetId === "linear-agent" && hostsAgent) setIsExpanded(true);
+  }
   const fields = tracker.credential.fields ?? [];
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>(tracker.fields ?? {});
 
@@ -333,6 +342,9 @@ function TrackerRow({
                   refreshing={refreshing}
                   refreshFailed={refreshFailed}
                 />
+              ) : null}
+              {tracker.tracker === "linear" && tracker.accountId === undefined ? (
+                <LinearAgentSettings environmentId={environmentId} />
               ) : null}
               {canAddAccount ? (
                 <AddAccountRow

@@ -114,6 +114,12 @@ const policies = (): ReadonlyArray<Policy> => [
     toggle: "WebhookTasks",
   },
   {
+    id: "LinearAgent",
+    title: "Allow the Linear agent",
+    help: "Disabled stops Linear from starting chats and pipelines here. Its webhook answers 403 and its settings are locked.",
+    toggle: "LinearAgent",
+  },
+  {
     id: "BrowserCookieImport",
     title: "Allow importing browser cookies",
     help: "Disabled stops users from importing cookies from another browser into T3 Code's browser.",

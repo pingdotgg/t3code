@@ -1,0 +1,304 @@
+import { assert, it } from "@effect/vitest";
+import type { PipelineRun } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
+
+import {
+  activities,
+  makeLayers,
+  makeState,
+  seedOrganization,
+  type FakeState,
+} from "../../testkit/LinearAgentFakes.ts";
+import type { HostThreadSnapshot } from "./LinearAgentHost.ts";
+import * as LinearAgentMirror from "./LinearAgentMirror.ts";
+import * as LinearAgentSessions from "./LinearAgentSessions.ts";
+import { LinearAgentStore } from "./LinearAgentStore.ts";
+
+const EPOCH = "1970-01-01T00:00:00.000Z";
+
+const asSnapshot = (value: unknown) => value as HostThreadSnapshot;
+const asRun = (value: unknown) => value as PipelineRun;
+
+const snapshot = (over: Record<string, unknown> = {}) =>
+  asSnapshot({
+    projectId: "project-1",
+    runs: [{ id: "run-a", ordinal: 1, status: "waiting" }],
+    items: [
+      { id: "item-r", ordinal: 1, type: "reasoning", text: "Thinking it over", streaming: false },
+      {
+        id: "item-c",
+        ordinal: 2,
+        type: "command_execution",
+        status: "completed",
+        title: "Listing files",
+        input: "ls",
+        output: "a.ts",
+      },
+      {
+        id: "item-a",
+        ordinal: 3,
+        type: "approval_request",
+        status: "pending",
+        requestId: "req-1",
+        prompt: "Run the migration?",
+        options: [],
+      },
+    ],
+    requests: [{ id: "req-1", status: "pending" }],
+    pullRequestUrls: [],
+    issueLinked: true,
+    ...over,
+  });
+
+const seedSession = Effect.fn("seedSession")(function* (
+  over: Partial<Parameters<LinearAgentStore["Service"]["insertSession"]>[0]> = {},
+) {
+  const store = yield* LinearAgentStore;
+  yield* seedOrganization("org-1");
+  yield* store.insertSession({
+    sessionId: "s1",
+    organizationId: "org-1",
+    issueId: "issue-1",
+    issueIdentifier: "ENG-1",
+    issueUrl: "https://linear.app/acme/issue/ENG-1",
+    teamId: "team-1",
+    kind: "thread",
+    threadId: "thread-1",
+    pipelineRunId: null,
+    state: "working",
+    origin: "mention",
+    pending: [],
+    prUrls: [],
+    lastActivityAt: EPOCH,
+    createdAt: EPOCH,
+    updatedAt: EPOCH,
+    ...over,
+  });
+  return store;
+});
+
+/** A server restart: a new mirror with no memory over the same database. */
+const reconcileAfterRestart = (sessionId: string) =>
+  Effect.gen(function* () {
+    const mirror = yield* LinearAgentMirror.LinearAgentMirror;
+    yield* mirror.reconcileSession(sessionId);
+  }).pipe(Effect.provide(LinearAgentMirror.layer.pipe(Layer.provide(LinearAgentSessions.layer))));
+
+const inEnvironment = (state: FakeState) => makeLayers(state).base;
+
+it.effect("writes each thread activity once, also across a restart", () => {
+  const state = makeState();
+  state.threads.set("thread-1", snapshot({ pullRequestUrls: ["https://github.com/a/b/pull/7"] }));
+  return Effect.gen(function* () {
+    const store = yield* seedSession();
+    yield* store.markMirrored("s1", "linked");
+
+    yield* reconcileAfterRestart("s1");
+    const first = state.sent.length;
+    assert.deepStrictEqual(
+      activities(state).map((a) => a.content["type"]),
+      ["thought", "action", "elicitation"],
+    );
+    const links = () =>
+      state.sent.flatMap((row) =>
+        row.payload.kind === "externalUrls" ? [row.payload.set ?? row.payload.added] : [],
+      );
+    assert.deepStrictEqual(links(), [
+      [{ label: "Open in J4 Code", url: "https://j4.example.com/env-1/thread-1" }],
+      [{ label: "Pull request", url: "https://github.com/a/b/pull/7" }],
+    ]);
+    const afterFirst = yield* store.getSession("s1");
+    assert.strictEqual(afterFirst?.state, "awaiting-input");
+    assert.strictEqual(afterFirst?.pending[0]?.requestId, "req-1");
+    assert.deepStrictEqual(afterFirst?.prUrls, ["https://github.com/a/b/pull/7"]);
+
+    yield* reconcileAfterRestart("s1");
+    yield* reconcileAfterRestart("s1");
+    assert.strictEqual(state.sent.length, first);
+
+    // A new public address replaces the dead link once, keeping the pull request.
+    state.publicUrl = "https://two.example.com";
+    yield* reconcileAfterRestart("s1");
+    yield* reconcileAfterRestart("s1");
+    assert.deepStrictEqual(links().slice(2), [
+      [
+        { label: "Open in J4 Code", url: "https://two.example.com/env-1/thread-1" },
+        { label: "Pull request", url: "https://github.com/a/b/pull/7" },
+      ],
+    ]);
+    // Back to the first address: sent again, since the live link is the second one.
+    state.publicUrl = "https://j4.example.com";
+    yield* reconcileAfterRestart("s1");
+    yield* reconcileAfterRestart("s1");
+    assert.deepStrictEqual(links().slice(3), [
+      [
+        { label: "Open in J4 Code", url: "https://j4.example.com/env-1/thread-1" },
+        { label: "Pull request", url: "https://github.com/a/b/pull/7" },
+      ],
+    ]);
+
+    // Answered in J4 first: Linear's question is withdrawn once.
+    const answered = snapshot({
+      requests: [{ id: "req-1", status: "approved" }],
+      pullRequestUrls: ["https://github.com/a/b/pull/7"],
+    });
+    state.threads.set("thread-1", answered);
+    yield* reconcileAfterRestart("s1");
+    yield* reconcileAfterRestart("s1");
+    const notes = activities(state)
+      .filter((a) => a.content["type"] === "thought")
+      .map((a) => a.content["body"]);
+    assert.deepStrictEqual(notes, ["Thinking it over", "Answered in J4 Code"]);
+    const cleared = yield* store.getSession("s1");
+    assert.strictEqual(cleared?.pending.length, 0);
+    assert.strictEqual(cleared?.state, "working");
+
+    // Unlinking the issue in J4 ends the session once, and nothing is mirrored after it.
+    state.threads.set(
+      "thread-1",
+      asSnapshot({
+        ...answered,
+        issueLinked: false,
+        items: [
+          ...answered.items,
+          { id: "item-late", ordinal: 4, type: "reasoning", text: "Later", streaming: false },
+        ],
+      }),
+    );
+    yield* reconcileAfterRestart("s1");
+    yield* reconcileAfterRestart("s1");
+    assert.deepStrictEqual(
+      activities(state)
+        .filter((a) => a.content["type"] === "response")
+        .map((a) => a.content["body"]),
+      ["Unlinked in J4 Code"],
+    );
+    assert.notInclude(
+      activities(state).map((a) => a.content["body"]),
+      "Later",
+    );
+    assert.strictEqual((yield* store.getSession("s1"))?.state, "ended");
+  }).pipe(Effect.provide(inEnvironment(state)));
+});
+
+it.effect("mirrors a pipeline's plan, steps, gate and result once, also across a restart", () => {
+  const state = makeState();
+  const definition = { name: "Review", steps: [{ name: "Plan" }, { name: "Build" }] };
+  const step = (index: number, over: Record<string, unknown>) => ({
+    index,
+    stepId: `step-${index}`,
+    status: "pending",
+    attempt: 0,
+    childThreadId: null,
+    outputPreview: null,
+    error: null,
+    ...over,
+  });
+  const runWith = (over: Record<string, unknown>) =>
+    asRun({
+      id: "run-1",
+      definition,
+      status: "paused",
+      pauseReason: "awaiting_continue",
+      currentStepIndex: 1,
+      steps: [
+        step(0, {
+          status: "completed",
+          attempt: 1,
+          childThreadId: "step-thread-0",
+          outputPreview: "A plan",
+        }),
+        step(1, { status: "pending" }),
+      ],
+      ...over,
+    });
+  state.runs.set("run-1", runWith({}));
+  state.threads.set(
+    "step-thread-0",
+    snapshot({
+      runs: [{ id: "run-s0", ordinal: 1, status: "completed" }],
+      items: [{ id: "step-r", ordinal: 1, type: "reasoning", text: "Planning", streaming: false }],
+      requests: [],
+    }),
+  );
+  return Effect.gen(function* () {
+    const store = yield* seedSession({
+      kind: "pipeline",
+      threadId: "parent-1",
+      pipelineRunId: "run-1",
+    });
+    yield* reconcileAfterRestart("s1");
+    const first = state.sent.length;
+    const kinds = state.sent.map((row) =>
+      row.payload.kind === "activity" ? String(row.payload.content["type"]) : row.kind,
+    );
+    assert.deepStrictEqual(kinds, ["externalUrls", "plan", "thought", "thought", "elicitation"]);
+    assert.include(
+      activities(state).map((a) => a.content["body"]),
+      "▶ Step 1/2: Plan",
+    );
+    assert.strictEqual((yield* store.getSession("s1"))?.pending[0]?.kind, "gate");
+    assert.strictEqual(state.calls.filter((c) => c.name === "host.linkThread").length, 1);
+
+    yield* reconcileAfterRestart("s1");
+    assert.strictEqual(state.sent.length, first);
+
+    state.runs.set(
+      "run-1",
+      runWith({
+        status: "completed",
+        pauseReason: null,
+        steps: [
+          step(0, { status: "completed", attempt: 1, outputPreview: "A plan" }),
+          step(1, { status: "completed", attempt: 1, outputPreview: "Built it" }),
+        ],
+      }),
+    );
+    yield* reconcileAfterRestart("s1");
+    yield* reconcileAfterRestart("s1");
+    const finals = activities(state).filter((a) => a.content["type"] === "response");
+    assert.strictEqual(finals.length, 1);
+    assert.include(String(finals[0]?.content["body"]), "Pipeline **Review** finished.");
+    assert.include(String(finals[0]?.content["body"]), "Built it");
+    assert.strictEqual((yield* store.getSession("s1"))?.state, "done");
+  }).pipe(Effect.provide(inEnvironment(state)));
+});
+
+it.effect("notes a long silence on active work once, naming what runs", () => {
+  const state = makeState();
+  state.threads.set(
+    "thread-1",
+    snapshot({
+      runs: [{ id: "run-a", ordinal: 1, status: "running" }],
+      items: [
+        {
+          id: "item-run",
+          ordinal: 1,
+          type: "command_execution",
+          status: "running",
+          title: "Running tests",
+          input: "vp test",
+        },
+      ],
+      requests: [],
+    }),
+  );
+  const staleNotes = () =>
+    activities(state).filter((a) => a.ephemeral === true && a.content["type"] === "thought");
+  return Effect.gen(function* () {
+    yield* seedSession();
+    yield* TestClock.adjust("19 minutes");
+    yield* reconcileAfterRestart("s1");
+    assert.strictEqual(staleNotes().length, 0);
+
+    yield* TestClock.adjust("2 minutes");
+    yield* reconcileAfterRestart("s1");
+    yield* reconcileAfterRestart("s1");
+    assert.deepStrictEqual(
+      staleNotes().map((a) => a.content["body"]),
+      ["Still working: Running tests"],
+    );
+  }).pipe(Effect.provide(inEnvironment(state)));
+});

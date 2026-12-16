@@ -166,6 +166,7 @@ import {
   useThreadHostPressureNote,
 } from "./ThreadHostPressureIcon.tsx";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
+import { LinearAgentThreadBar } from "../linearAgent/LinearAgentIndicator.tsx";
 import {
   PipelineEscalationWatcher,
   PipelineRunBar,
@@ -1810,6 +1811,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 }}
                 accessory={
                   <>
+                    <LinearAgentThreadBar
+                      environmentId={environmentId}
+                      threadId={threadId}
+                      runId={pipelineParentRunId}
+                    />
                     {pipelineParentRunId !== null ? (
                       <PipelineRunBar environmentId={environmentId} runId={pipelineParentRunId} />
                     ) : null}
