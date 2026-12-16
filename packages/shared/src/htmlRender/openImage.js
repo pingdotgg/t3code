@@ -3,11 +3,33 @@ import { OPEN_IMAGE_METHOD } from "./protocol.ts";
 const zoomProperty =
   /^(?:transform|scale|(?:(?:min|max)-)?(?:width|height|inline-size|block-size))$/;
 
+function* imageLayers(element) {
+  for (
+    let node = element;
+    node;
+    node = node.assignedSlot ?? node.parentElement ?? node.getRootNode().host
+  ) {
+    yield node;
+  }
+}
+
 function transparent(element) {
-  for (let node = element; node; node = node.parentElement ?? node.getRootNode().host) {
+  for (const node of imageLayers(element)) {
     if (Number.parseFloat(getComputedStyle(node).opacity) === 0) return true;
   }
   return false;
+}
+
+// A fluid image can zoom when its container changes size. During a transition delay
+// the image's bounds still match the original size.
+function* zoomTransitions(image) {
+  for (const node of imageLayers(image)) {
+    for (const animation of node.getAnimations()) {
+      if (zoomProperty.test(animation.transitionProperty) && !animation.effect?.pseudoElement) {
+        yield animation;
+      }
+    }
+  }
 }
 
 // An opacity-zero slide can still receive the click. Hit test before the page changes slides.
@@ -50,7 +72,7 @@ export function listenForImages(post) {
       const clicked = describe(image);
       if (!clicked.src) return;
       const before = image.getBoundingClientRect();
-      const active = image.getAnimations();
+      const active = new Set(zoomTransitions(image));
 
       const open = (bubbled) => {
         if (bubbled !== event) return;
@@ -59,10 +81,8 @@ export function listenForImages(post) {
         // Pages can zoom the image in place without cancelling the click.
         const after = image.getBoundingClientRect();
         if (before.width !== after.width || before.height !== after.height) return;
-        // During a transition delay the box still has its original dimensions.
-        for (const animation of image.getAnimations()) {
-          if (!active.includes(animation) && zoomProperty.test(animation.transitionProperty))
-            return;
+        for (const transition of zoomTransitions(image)) {
+          if (!active.has(transition)) return;
         }
 
         const images = [];
