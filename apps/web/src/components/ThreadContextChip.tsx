@@ -8,7 +8,7 @@ import { MessagesSquareIcon } from "lucide-react";
 import { useGT } from "gt-react";
 
 import { useClientSettings } from "~/hooks/useSettings";
-import { projectIconFallbacksByKeyAtom } from "~/state/projects";
+import { useProjectIconFallbacks } from "~/state/projects";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { textDirection } from "~/textDirection";
@@ -23,7 +23,6 @@ import { ThreadChipHoverCard } from "./ThreadChipHoverCard";
 import { ThreadHoverCardPopup } from "./ThreadHoverCard";
 import { Tooltip, TooltipTrigger } from "./ui/tooltip";
 
-const EMPTY_ICON_FALLBACKS = [] as const;
 const selectShellTitle = (shell: EnvironmentThreadShell | null) =>
   shell === null ? null : shell.title.trim();
 const selectShellProjectId = (shell: EnvironmentThreadShell | null) =>
@@ -53,10 +52,7 @@ export function ThreadContextChip(props: {
   const projectId = shellProjectId ?? props.projectId ?? metadata?.projectId;
   const project = useProject(projectId ? scopeProjectRef(environmentId, projectId) : null);
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
-  const matchedFallbacks = useAtomValue(projectIconFallbacksByKeyAtom(groupingSettings), (byKey) =>
-    projectId ? byKey.get(`${environmentId}:${projectId}`) : undefined,
-  );
-  const iconFallbacks = matchedFallbacks ?? EMPTY_ICON_FALLBACKS;
+  const iconFallbacks = useProjectIconFallbacks(project, groupingSettings);
   const title = shellTitle || metadata?.title.trim() || props.record.title;
   const navigate = useNavigate();
   const view = useOwnerWindow();

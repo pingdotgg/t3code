@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
 import { createProjectEnvironmentAtoms } from "@t3tools/client-runtime/state/projects";
 import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
@@ -23,7 +25,7 @@ export const environmentProjects = createEnvironmentProjectAtoms({
   serverConfigValueAtom: serverEnvironment.configValueAtom,
 });
 
-// Share one lookup across sidebar rows and thread chips without rebuilding it on thread updates.
+// Share one lookup across sidebar rows, thread chips and headers without rebuilding it on thread updates.
 export const projectIconFallbacksByKeyAtom = Atom.family((settings: ProjectGroupingSettings) =>
   Atom.make(
     (get) =>
@@ -45,6 +47,19 @@ export const projectIconFallbacksByKeyAtom = Atom.family((settings: ProjectGroup
       ),
   ).pipe(Atom.withLabel("web-project-icon-fallbacks")),
 );
+
+const EMPTY_ICON_FALLBACKS = [] as const;
+
+export function useProjectIconFallbacks(
+  project: EnvironmentProject | null,
+  settings: ProjectGroupingSettings,
+) {
+  const key = project ? (`${project.environmentId}:${project.id}` as const) : null;
+  const matches = useAtomValue(projectIconFallbacksByKeyAtom(settings), (byKey) =>
+    key === null ? undefined : byKey.get(key),
+  );
+  return matches ?? EMPTY_ICON_FALLBACKS;
+}
 
 export const projectEnvironment = createProjectEnvironmentAtoms(connectionAtomRuntime, {
   projectAtom: environmentProjects.projectAtom,
