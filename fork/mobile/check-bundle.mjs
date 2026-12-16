@@ -5,12 +5,12 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 /**
- * T3's app icons, splashes and notification icon as upstream names them (apps/mobile/app.config.ts), its brand mark
- * (brandAssets.ts: once the 1024 icons, now the smaller 180 touch icons), and as Android names a resource made from one
- * (dashes dropped).
+ * T3's app icons, splashes and notification icon as upstream names them (apps/mobile/app.config.ts; the iPhone's splash,
+ * T3's mark, is splash/welcome-light and -dark), its brand mark (brandAssets.ts: once the 1024 icons, now the smaller 180
+ * touch icons), and as Android names a resource made from one (dashes dropped, folders joined by `_`).
  */
 export const BRAND_IMAGES =
-  /(?:black|blueprint|nightly)-?(?:ios-?1024|web-?apple-?touch-?180)|android-?(?:icon-?(?:foreground|mark|background)|splash-?icon|notification-?icon)/gi;
+  /(?:black|blueprint|nightly)-?(?:ios-?1024|web-?apple-?touch-?180)|android-?(?:icon-?(?:foreground|mark|background)|splash-?icon|notification-?icon)|splash[/_]welcome-?(?:light|dark)/gi;
 // Hermes keeps strings one after another, unseparated, so no rule asks for a word's boundary.
 export const RULES = [
   ["name", /T3(?: |%20)(?:Code|Connect|Chat)/g],

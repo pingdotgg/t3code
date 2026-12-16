@@ -92,7 +92,7 @@ export const RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/(?<![A-Za-z0-9])t3-code(?![a-z])/g, "invincible"],
   // Named one by one: `t3_write_pty` is an import of the compiled terminal, and must stay.
   [
-    /(?<![A-Za-z0-9])t3_(?=(?:attachment|background|code|environment|feedback|mcp|pending|preview|project|queue|submit|theme|thread|workflow|worktree)(?:_|\b))/g,
+    /(?<![A-Za-z0-9])t3_(?=(?:attachment|background|code|environment|feedback|mcp|pending|preview|project|queue|submit|theme|thread|widget|workflow|worktree)(?:_|\b))/g,
     "inv_",
   ],
   [/(?<![A-Za-z0-9.])t3\.json\b/g, "invincible.json"],
