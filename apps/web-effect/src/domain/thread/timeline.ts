@@ -156,6 +156,7 @@ import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSumm
 import { HTML_RENDER_COLUMN_WIDTH, htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import {
   compactDynamicToolOutput,
+  homeWidgetIdFromToolItem,
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   sentMessageFromToolItem,
@@ -716,6 +717,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
     appJson: Schema.String,
   },
   SentMessage: { id: Schema.String, foldId: FoldId, text: Schema.String },
+  /** apps/web's HomeWidgetTimelineRow: a phone Home Screen widget an agent saved. */
+  HomeWidget: { id: Schema.String, foldId: FoldId, widgetId: Schema.String },
   SecretRequest: {
     id: TurnItemId,
     threadId: ThreadId,
@@ -2112,6 +2115,7 @@ function staysOutOfAttemptFold(entry: Entry): boolean {
     case "HtmlRender":
     case "McpApp":
     case "SentMessage":
+    case "HomeWidget":
     case "SecretRequest":
     case "FeedbackRequest":
     case "LinkRequest":
@@ -3440,6 +3444,13 @@ export function projectThreadSnapshot(
               title: htmlRender.title,
               height: htmlRenderFrameHeight(htmlRender, HTML_RENDER_COLUMN_WIDTH),
             }),
+          );
+          continue;
+        }
+        const homeWidgetId = homeWidgetIdFromToolItem(item);
+        if (homeWidgetId !== undefined) {
+          card("card", "", () =>
+            ThreadRow.HomeWidget({ id: item.id, foldId: null, widgetId: homeWidgetId }),
           );
           continue;
         }

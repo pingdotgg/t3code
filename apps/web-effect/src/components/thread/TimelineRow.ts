@@ -83,6 +83,7 @@ import {
   GitFork,
   GitPullRequest,
   Hammer,
+  LayoutGrid,
   Link,
   Lock,
   Minus,
@@ -4853,6 +4854,32 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
           // Sent messages have no message id; citations name their turn item instead.
           .children(citationSource(h, row.id, markdown(h, row.text, props, { findText: true })))
       );
+    case "HomeWidget":
+      // apps/web HomeWidgetTimelineRow: only the phone app can place the widget.
+      return h.div
+        .attr("data-timeline-row", "home-widget")
+        .class(
+          "mx-1 flex items-center gap-3 rounded-xl border border-border bg-card px-3 py-2.5 text-sm",
+        )
+        .children(
+          h.span
+            .class("flex shrink-0 text-muted-foreground")
+            .children(LucideIcon(h, LayoutGrid, { size: 16 })),
+          h.div
+            .class("min-w-0")
+            .children(
+              h.p.class("font-medium").children(m(msg("Home Screen widget"))),
+              h.p
+                .class("text-xs text-muted-foreground")
+                .children(
+                  m(
+                    msg(
+                      "Home Screen widgets aren't supported on this platform. The next version of the T3 Code phone app can add this widget.",
+                    ),
+                  ),
+                ),
+            ),
+        );
     case "WorkGroup":
       return renderWorkGroup(h, m, row, props, model, locale);
     case "ProposedPlan":
