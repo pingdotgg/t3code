@@ -942,19 +942,20 @@ describe("AcpRegistryAdapter", () => {
   );
 
   // Current agents honor promptRequired. Simulate a legacy agent ignoring it at the turn boundary.
-  it.effect.each(["completion", "process exit", "question", "permission"] as const)(
+  it.effect.each(["completion", "process exit", "question", "permission", "overlap"] as const)(
     "settles a late v1 steering continuation without another prompt: %s",
     (end) =>
       Effect.gen(function* () {
         const finish = yield* Deferred.make<void>();
         const reply = yield* Deferred.make<void>();
+        const overlap = end === "overlap";
         const reg = yield* openRegistryHarness({
           settings: "example-agent",
           runtime: {
             initializeResult: STEERING_INIT,
             onPrompt: () => Deferred.await(finish).pipe(Effect.as(END_TURN)),
             onRequest: () =>
-              Deferred.succeed(finish, undefined).pipe(
+              (overlap ? Effect.void : Deferred.succeed(finish, undefined)).pipe(
                 Effect.andThen(Deferred.await(reply)),
                 Effect.as({ outcome: "startedNewTurn" }),
               ),
@@ -962,10 +963,10 @@ describe("AcpRegistryAdapter", () => {
         });
         const turn = yield* reg.thread.startTurn("First prompt");
         const steer = yield* turn.steer("What changed?").pipe(Effect.forkScoped);
-        yield* turn.awaitTerminal();
+        if (!overlap) yield* turn.awaitTerminal();
         yield* Deferred.succeed(reply, undefined);
         yield* Fiber.join(steer);
-        if (end === "question" || end === "permission") {
+        if (overlap || end === "question" || end === "permission") {
           // The request itself is the first sign of the new turn, before any text or tool.
           const pending =
             end === "permission"
@@ -990,12 +991,20 @@ describe("AcpRegistryAdapter", () => {
                   },
                 });
           const answer = yield* pending.pipe(Effect.forkScoped);
-          yield* Queue.take(reg.offered);
-          yield* reg.offers[0]!.dispatchIfCurrent!(Effect.void);
-          const cont = yield* reg.thread.startTurn("continue", reg.continuation);
+          let cont = turn;
+          if (!overlap) {
+            yield* Queue.take(reg.offered);
+            yield* reg.offers[0]!.dispatchIfCurrent!(Effect.void);
+            cont = yield* reg.thread.startTurn("continue", reg.continuation);
+          }
           const request = yield* cont.awaitRequest();
+          if (overlap) yield* Deferred.succeed(finish, undefined);
           yield* TestClock.adjust("4 seconds");
-          assert.lengthOf(reg.harness.terminals(), 1, "the agent is waiting for an answer");
+          assert.lengthOf(
+            reg.harness.terminals(),
+            overlap ? 0 : 1,
+            "the agent is waiting for an answer",
+          );
           yield* cont.respond({
             requestId: request.id,
             ...(end === "permission"
@@ -1013,7 +1022,7 @@ describe("AcpRegistryAdapter", () => {
           );
           yield* TestClock.adjust("3 seconds");
           assert.equal((yield* cont.awaitTerminal()).status, "completed");
-          assert.lengthOf(reg.offers, 1);
+          assert.lengthOf(reg.offers, overlap ? 0 : 1);
           assert.lengthOf(reg.controller().prompts(), 1);
           return;
         }

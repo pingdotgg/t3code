@@ -2975,10 +2975,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         let followsAgentWorkState = false;
         let steersWithPrompt = false;
         let activeSteering: AcpAdapterFlavor["steering"];
+        const usesV1Steering = () => activeSteering !== undefined && !followsAgentWorkState;
         const isSteeringContinuation = (context: ActiveAcpTurn) =>
-          activeSteering !== undefined &&
-          !followsAgentWorkState &&
-          acpIsProviderContinuationMessage(context.input.message);
+          usesV1Steering() && acpIsProviderContinuationMessage(context.input.message);
         let refreshSteeringCapability: Effect.Effect<void> = Effect.void;
         const supportsActiveSteering = () =>
           flavor.capabilities.turns.supportsActiveSteering ||
@@ -3411,15 +3410,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         } | null>(null);
         // A v1 agent can ask a question before sending any output. Only wait for
         // attachment if a previous turn supplied a route for the continuation.
-        const holdsAgentRequests = (context: ActiveAcpTurn | null) =>
-          flavor.wakeOnDetachedRequest ||
-          (context === null
-            ? activeSteering !== undefined &&
-              !followsAgentWorkState &&
-              Ref.getUnsafe(lastTurnRoute) !== null
-            : isSteeringContinuation(context));
-        const wakeOnDetachedRequest = () =>
-          postSettleContinuationEnabled && holdsAgentRequests(Ref.getUnsafe(activeTurn));
+        const holdsAgentRequests = () =>
+          postSettleContinuationEnabled &&
+          (flavor.wakeOnDetachedRequest ||
+            (usesV1Steering() && Ref.getUnsafe(lastTurnRoute) !== null));
+        // Hold requests overlapping the original prompt without applying the
+        // continuation's root-session checks to that prompt's child requests.
+        const wakeOnDetachedRequest = () => {
+          const context = Ref.getUnsafe(activeTurn);
+          return (
+            holdsAgentRequests() &&
+            (flavor.wakeOnDetachedRequest || context === null || isSteeringContinuation(context))
+          );
+        };
         const wakeBuffer = yield* Ref.make<Array<EffectAcpSchema.SessionNotification>>([]);
         const noWakeReports = {
           reports: new Map<string, BackgroundWorkReport>(),
@@ -3913,7 +3916,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   held.promptSettled &&
                   !held.finalized &&
                   ((held.promptSettledStatus === "cancelled" && !held.interrupted) ||
-                    ((flavor.toolOutlivesPrompt !== undefined || isSteeringContinuation(held)) &&
+                    ((flavor.toolOutlivesPrompt !== undefined || usesV1Steering()) &&
                       (hasDeferredBackgroundWork(held) || held.replyOpen)));
                 if (failHeldTurn) {
                   // Releasing the request hold below would let a sleeping deferred finalize
@@ -6307,7 +6310,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context: ActiveAcpTurn,
           ignoreTool?: (tool: AcpToolCallState) => boolean,
         ): boolean => {
-          if (agentRequests.size > 0 && holdsAgentRequests(context)) return true;
+          if (agentRequests.size > 0 && holdsAgentRequests()) return true;
           // A v1 steering continuation has no prompt response to signal completion.
           // Silence while a foreground tool runs is not the end of the reply.
           const steeringContinuation = isSteeringContinuation(context);
@@ -8123,7 +8126,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           (generation: number) =>
           <A, E, R>(effect: Effect.Effect<A, E, R>) =>
             Effect.suspend(() =>
-              !followsAgentWorkState && !wakeOnDetachedRequest()
+              !followsAgentWorkState && !holdsAgentRequests()
                 ? effect
                 : Effect.acquireUseRelease(
                     runRuntimeCallbackAtGeneration(
@@ -8142,7 +8145,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           if (Option.isSome(token)) agentRequests.delete(token.value);
                           const context = yield* Ref.get(activeTurn);
                           if (context !== null) yield* settleIdleWork(context);
-                          if (context !== null && holdsAgentRequests(context)) {
+                          if (context !== null && holdsAgentRequests()) {
                             // The agent goes on with its reply once the request is answered.
                             if (flavor.replyEndsWithUsageUpdate === true) {
                               context.replyOpen = true;
