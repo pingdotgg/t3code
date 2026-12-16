@@ -17,6 +17,7 @@ import {
   type SubagentsSummary,
 } from "../domain/thread/subagentsOverview.ts";
 import { type WorktreeSetupState } from "../domain/thread/worktreeSetup.ts";
+import { type BackgroundWork } from "../domain/thread/backgroundWork.ts";
 import * as Environments from "./Environments.ts";
 import {
   type MintedAsset,
@@ -59,6 +60,8 @@ export const makeMemory = (options?: {
   readonly handoffOptions?: ReadonlyArray<ThreadHandoffOption>;
   /** Threads that open beside the thread (subagents, side chats) or are gone; others open in place. */
   readonly relatedThreads?: Readonly<Record<string, "side" | "gone">>;
+  /** Each thread's pending background work; without it a thread has none. */
+  readonly backgroundWork?: Readonly<Record<string, BackgroundWork>>;
 }) =>
   Layer.effect(
     ThreadApi,
@@ -241,7 +244,12 @@ export const makeMemory = (options?: {
         threadFacts: () => Stream.never,
         threadTaskList: () => Stream.never,
         threadSubagents: () => Stream.never,
-        backgroundWork: () => Stream.never,
+        backgroundWork: (threadId) => {
+          const work = options?.backgroundWork?.[threadId];
+          return work === undefined
+            ? Stream.never
+            : Stream.concat(Stream.succeed(work), Stream.never);
+        },
         stopBackgroundWork: () => Effect.void,
         runStop: () => Stream.never,
         forceStop: () => Effect.succeed({ outcome: "killed" as const, sharedWithThreadIds: [] }),

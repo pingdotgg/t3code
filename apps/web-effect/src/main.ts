@@ -86,13 +86,16 @@ const launch = (): void => {
     Effect.runFork,
   );
 };
-// Development only: `?fixture=pull-requests` shows the pull request page over in-memory data.
-if (
-  import.meta.env.DEV &&
-  new URLSearchParams(location.search).get("fixture") === "pull-requests"
-) {
+// Development only: `?fixture=pull-requests` shows the pull request page over in-memory data,
+// `?fixture=background-work` the Background work line and its Details with subagent rows.
+const fixture = import.meta.env.DEV ? new URLSearchParams(location.search).get("fixture") : null;
+if (import.meta.env.DEV && fixture === "pull-requests") {
   void import("./dev/pullRequestFixture.ts").then(({ mountPullRequestFixture }) =>
     Effect.runFork(Layer.launch(mountPullRequestFixture(root))),
+  );
+} else if (import.meta.env.DEV && fixture === "background-work") {
+  void import("./dev/backgroundWorkFixture.ts").then(({ mountBackgroundWorkFixture }) =>
+    Effect.runFork(Layer.launch(mountBackgroundWorkFixture(root))),
   );
 } else {
   launch();
