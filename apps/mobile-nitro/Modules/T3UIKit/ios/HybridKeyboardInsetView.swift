@@ -28,6 +28,7 @@ final class KeyboardInsetHostView: UIView {
   private var appliedIndicatorInset: CGFloat = 0
   private weak var insetScrollView: UIScrollView?
   private weak var observedComposer: UIView?
+  private var hasChatEditor = false
   private var composerBoundsObservation: NSKeyValueObservation?
   private var composerPositionObservation: NSKeyValueObservation?
   /// apps/mobile's scroll-to-end control: a glass chevron above the composer, shown once a chat
@@ -72,6 +73,9 @@ final class KeyboardInsetHostView: UIView {
       tracker.topAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor),
       tracker.bottomAnchor.constraint(equalTo: bottomAnchor),
     ])
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(sidebarTabBottomChanged),
+      name: ComposeTab.sidebarTabBottomChanged, object: nil)
     #if canImport(UIKit, _version: 9127.0.85)
     if #available(iOS 27.1, *) {
       // Folding the Duo moves its rail in or out; the composer follows the new bar line.
@@ -84,6 +88,10 @@ final class KeyboardInsetHostView: UIView {
 
   required init?(coder: NSCoder) {
     fatalError("init(coder:) has not been implemented")
+  }
+
+  @objc private func sidebarTabBottomChanged() {
+    if hasChatEditor { setNeedsLayout() }
   }
 
   private var lastSafeAreaLeft: CGFloat = -1
@@ -114,8 +122,9 @@ final class KeyboardInsetHostView: UIView {
     let overlap = max(0, tracker.frame.height - safeAreaInsets.bottom)
     let children = subviews.filter { $0 !== tracker && $0 !== scrollToEnd }
     let composer = children.last
+    observeComposer(composer)
     let targetTransform = CGAffineTransform(
-      translationX: 0, y: railDrop(of: composer, overlap: overlap) - overlap)
+      translationX: 0, y: restingDrop(of: composer, overlap: overlap) - overlap)
     if let composer, composer.transform != targetTransform {
       composer.transform = targetTransform
     }
@@ -124,11 +133,6 @@ final class KeyboardInsetHostView: UIView {
     let contentTransform = CGAffineTransform(translationX: 0, y: -rise)
     for child in children.dropLast() where child.transform != contentTransform {
       child.transform = contentTransform
-    }
-    let composerChanged = composer !== observedComposer
-    observeComposer(composer)
-    if composerChanged {
-      disableNestedScrollInsets(in: composer)
     }
     let side = KeyboardInsetHostView.scrollToEndSize
     let composerTop = composer?.frame.minY ?? bounds.maxY - safeAreaInsets.bottom
@@ -143,7 +147,7 @@ final class KeyboardInsetHostView: UIView {
       bringSubviewToFront(scrollToEnd)
     }
     // Measure exact coverage from the composer's actual top edge (including its bottom margin,
-    // any Duo railDrop, and keyboard overlap) above the scroll view's automatic bottom safe area.
+    // any resting drop, and keyboard overlap) above the scroll view's automatic bottom safe area.
     let totalInset: CGFloat
     if let composer,
       composer.bounds.height > 0,
@@ -160,18 +164,20 @@ final class KeyboardInsetHostView: UIView {
     applyInset(totalInset, indicator: overlap, searching: children.dropLast())
   }
 
-  /// How far to lower the composer so it ends level with the iPhone Duo's rail tab platter, where
-  /// UIKit floats a bottom bar, like apps/mobile's useDuoBottomBarInset. Zero with the keyboard up
-  /// or without the rail.
-  private func railDrop(of composer: UIView?, overlap: CGFloat) -> CGFloat {
+  /// Align the bottom edge so taller drafts and accessories grow up from the same baseline.
+  private func restingDrop(of composer: UIView?, overlap: CGFloat) -> CGFloat {
     guard let composer, overlap == 0 else { return 0 }
+    // Use the untransformed frame so the adjustment never feeds back into the next layout.
+    let gap = bounds.height - (composer.center.y + composer.bounds.height / 2)
+    if hasChatEditor, let bottom = ComposeTab.sidebarTabBottom(in: self) {
+      // Give back the drop as the keyboard crosses the safe area, before the normal lift starts.
+      return min(gap - bottom, safeAreaInsets.bottom - tracker.frame.height)
+    }
     #if canImport(UIKit, _version: 9127.0.85)
     if #available(iOS 27.1, *) {
       switch traitCollection.verticalBarEdge {
       case .leading, .trailing:
         let barBottom = edgeInsets(for: .bar(onEdge: UIRectEdge.bottom, extent: 48)).bottom
-        // The composer's resting gap to the bottom edge, from its untransformed frame.
-        let gap = bounds.height - (composer.center.y + composer.bounds.height / 2)
         return max(0, gap - barBottom)
       default:
         break
@@ -185,6 +191,8 @@ final class KeyboardInsetHostView: UIView {
   private func observeComposer(_ composer: UIView?) {
     guard composer !== observedComposer else { return }
     observedComposer = composer
+    hasChatEditor = false
+    prepareComposer(in: composer)
     composerBoundsObservation = composer?.layer.observe(\.bounds, options: [.old, .new]) { [weak self] _, change in
       guard change.oldValue?.height != change.newValue?.height else { return }
       self?.setNeedsLayout()
@@ -197,15 +205,16 @@ final class KeyboardInsetHostView: UIView {
 
   /// Floating scroll views inside the composer (attachment strip, command menu, usage limits) must
   /// not pick up screen safe-area insets from UIKit.
-  private func disableNestedScrollInsets(in view: UIView?) {
+  private func prepareComposer(in view: UIView?) {
     guard let view else { return }
     for subview in view.subviews {
+      if subview is ComposerEditorHostView { hasChatEditor = true }
       if let scrollView = subview as? UIScrollView, !(scrollView is UITextView) {
         if scrollView.contentInsetAdjustmentBehavior != .never {
           scrollView.contentInsetAdjustmentBehavior = .never
         }
       }
-      disableNestedScrollInsets(in: subview)
+      prepareComposer(in: subview)
     }
   }
 
