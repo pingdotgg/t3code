@@ -4,6 +4,7 @@ import {
   type EnvironmentId,
   type TeamRelayChatEvent,
   type TeamRelayChatMessage,
+  type TeamRelayPersonStatus,
   type TeamRelayPresenceStatus,
   type TeamRelayReadReceipt,
   type TeamRelayThreadActivityEntry,
@@ -141,6 +142,14 @@ export interface TeamRelayLiveState {
   readonly typing?: Readonly<Record<string, number>>;
   /** Key → their newest receipt in the conversation on screen, since the subscription opened. */
   readonly receipts?: Readonly<Record<string, TeamRelayReadReceipt>>;
+  /** Key → their newest custom status from the relay; `status: null` means they cleared it. */
+  readonly statuses?: Readonly<Record<string, TeamRelayLiveStatus>>;
+}
+
+export interface TeamRelayLiveStatus {
+  readonly status: TeamRelayPersonStatus | null;
+  /** When it was set (unix seconds), to pick the newest across a person's keys. */
+  readonly at: number;
 }
 
 export interface TeamRelayLivePresence {
@@ -156,6 +165,7 @@ export const EMPTY_TEAM_RELAY_LIVE: TeamRelayLiveState = {
   presence: {},
   typing: {},
   receipts: {},
+  statuses: {},
 };
 const LIVE_LIMIT = 500;
 
@@ -182,6 +192,14 @@ export function applyTeamRelayChatEvent(
           [event.pubkey]: { status: event.status, until: now + event.expiresIn * 1000 },
         },
       };
+    case "status": {
+      const held = state.statuses?.[event.pubkey];
+      if (held && held.at > event.at) return state;
+      return {
+        ...state,
+        statuses: { ...state.statuses, [event.pubkey]: { status: event.status, at: event.at } },
+      };
+    }
     case "typing":
       return {
         ...state,
@@ -249,6 +267,11 @@ function createTeamRelayChatAtoms<R, E>(
     label: "environment-data:team-relay:thread-sharing",
     tag: WS_METHODS.teamRelayThreadSharing,
   });
+  const myProfile = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:team-relay:my-profile",
+    tag: WS_METHODS.teamRelayMyProfile,
+    staleTimeMs: 5 * 60_000,
+  });
   return {
     chatOverview,
     /** People who can be named in a team bot's access list, by relay person id. */
@@ -299,6 +322,30 @@ function createTeamRelayChatAtoms<R, E>(
           : Effect.void,
     }),
     threadSharing,
+    /** TruSphere cards for the people on screen; the server caches them about an hour. */
+    personCards: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:team-relay:person-cards",
+      tag: WS_METHODS.teamRelayPersonCards,
+      staleTimeMs: 5 * 60_000,
+    }),
+    personProfile: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:team-relay:person-profile",
+      tag: WS_METHODS.teamRelayPersonProfile,
+      staleTimeMs: 60_000,
+    }),
+    myProfile,
+    /** Saves own profile fields; a status change is published on the relay too. */
+    updateMyProfile: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team-relay:update-my-profile",
+      tag: WS_METHODS.teamRelayUpdateMyProfile,
+      scheduler: commandScheduler,
+      concurrency: {
+        mode: "serial" as const,
+        key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
+      },
+      onSuccess: ({ environmentId }, registry) =>
+        Effect.sync(() => registry.refresh(myProfile({ environmentId, input: {} }))),
+    }),
     threadShareAction: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team-relay:thread-share-action",
       tag: WS_METHODS.teamRelayThreadShareAction,

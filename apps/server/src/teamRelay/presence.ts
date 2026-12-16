@@ -2,10 +2,12 @@
  * Presence, typing and read receipts on the wire, with no I/O. The kinds, timings and privacy
  * rules are in docs/operations/messaging-presence-and-receipts.md.
  */
-import type {
-  TeamRelayPresenceStatus,
-  TeamRelayReadCursor,
-  TeamRelayReadReceipt,
+import {
+  TEAM_RELAY_STATUS_TEXT_MAX,
+  type TeamRelayPersonStatus,
+  type TeamRelayPresenceStatus,
+  type TeamRelayReadCursor,
+  type TeamRelayReadReceipt,
 } from "@t3tools/contracts";
 
 import { KIND, tagValue, type NostrDraft, type NostrEvent } from "./nostr.ts";
@@ -120,4 +122,44 @@ export const makeThrottle = (seconds: number) => {
     last.set(key, now);
     return true;
   };
+};
+
+const STATUS_D = "general";
+
+/** A NIP-38 status: text in content, emoji and Do Not Disturb as tags, expiry as NIP-40. */
+export const statusDraft = (status: TeamRelayPersonStatus | null): Draft => {
+  if (status === null) return { kind: KIND.userStatus, tags: [["d", STATUS_D]], content: "" };
+  const expires = status.expiresAt === null ? Number.NaN : Date.parse(status.expiresAt);
+  return {
+    kind: KIND.userStatus,
+    tags: [
+      ["d", STATUS_D],
+      ...(status.emoji ? [["emoji", status.emoji]] : []),
+      ...(status.dnd ? [["dnd", "1"]] : []),
+      ...(Number.isFinite(expires) ? [["expiration", String(Math.floor(expires / 1000))]] : []),
+    ],
+    content: status.text,
+  };
+};
+
+/** `status: null` is a cleared or lapsed status; anything not a general status is `null`. */
+export const parseStatus = (event: NostrEvent, now: number) => {
+  if (event.kind !== KIND.userStatus || tagValue(event, "d") !== STATUS_D) return null;
+  const emoji = tagValue(event, "emoji")?.slice(0, 32) || null;
+  const expiration = Number(tagValue(event, "expiration"));
+  const lapsed = Number.isFinite(expiration) && expiration <= now;
+  const text = event.content.slice(0, TEAM_RELAY_STATUS_TEXT_MAX);
+  const status: TeamRelayPersonStatus | null =
+    lapsed || (text === "" && emoji === null)
+      ? null
+      : {
+          emoji,
+          text,
+          expiresAt: Number.isFinite(expiration)
+            ? // oxlint-disable-next-line effecttsgo/global-date -- a pure parser: the wire carries unix seconds, the contract an ISO time.
+              new Date(expiration * 1000).toISOString()
+            : null,
+          dnd: tagValue(event, "dnd") === "1",
+        };
+  return { pubkey: event.pubkey, status, at: event.created_at };
 };

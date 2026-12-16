@@ -69,6 +69,11 @@ export const KIND = {
   typing: 20316,
   /** A person's read position in one channel, replaceable per channel (`d` = group id). */
   readReceipt: 31013,
+  /**
+   * NIP-38 user status (`d` = "general"): a person's custom status, replaced on every change and
+   * cleared by empty content. Emoji and Do Not Disturb ride in fork tags.
+   */
+  userStatus: 30315,
 } as const;
 
 const encoder = new TextEncoder();

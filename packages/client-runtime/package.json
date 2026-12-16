@@ -472,6 +472,10 @@
       "types": "./src/state/teamRelayPresence.ts",
       "default": "./src/state/teamRelayPresence.ts"
     },
+    "./state/team-relay-people": {
+      "types": "./src/state/teamRelayPeople.ts",
+      "default": "./src/state/teamRelayPeople.ts"
+    },
     "./state/source-control": {
       "types": "./src/state/sourceControl.ts",
       "default": "./src/state/sourceControl.ts"

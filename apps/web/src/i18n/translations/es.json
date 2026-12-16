@@ -24266,6 +24266,7 @@
   "c518f3861b5fe57d": "Inicio del canal",
   "d9f6c06120f5f3c7": "Solo las personas añadidas a este canal pueden verlo.",
   "ed42ffbfa582def7": "Cualquiera de tu organización puede encontrar este canal y unirse.",
+  "0d058cb9a05dd9f7": "View profile",
   "85f346e9bee577b8": "Añadir personas",
   "b14eb83f4f7aa041": "Editar detalles",
   "c60de310b3db4c73": "Canales",
@@ -24346,9 +24347,6 @@
   "8cda83eb67ebde32": "El MD está completo",
   "2c99a798cb952de3": "En 1 de tus canales",
   "4ad47697612aad04": ["En ", ["count"], " de tus canales"],
-  "a3033a8cf3b28727": "Activo",
-  "2a754fa13d4950d5": "Ausente",
-  "08e529dc80ba6a85": "Desconectado",
   "285f9d500fe29eaf": [["name"], " está escribiendo…"],
   "38e584e75e56cfe7": [["first"], " y ", ["second"], " están escribiendo…"],
   "9f11ef31138eb770": [
@@ -24374,7 +24372,115 @@
     ]
   ],
   "41aa3c53f34fa679": ["Perfil de ", ["name"]],
+  "9b7eab0f1e1934da": "Profile",
+  "a3033a8cf3b28727": "Activo",
+  "2a754fa13d4950d5": "Ausente",
+  "08e529dc80ba6a85": "Desconectado",
   "640455579b2de655": "Enviar mensaje",
+  "6e63e48d59455091": "Couldn't copy",
+  "27154032180ad6f5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " year"],
+        "other": [["count"], " years"]
+      }
+    ]
+  ],
+  "6697daa2ea2fcb57": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " month"],
+        "other": [["count"], " months"]
+      }
+    ]
+  ],
+  "0524c6f320e2dff8": "this month",
+  "0bd5856284d612e4": [["span"], " ago"],
+  "3d7bbc303ccd2dd1": "More actions",
+  "5a61d2e3049f88ed": "Email address",
+  "e46c6b86957aa700": "Work phone",
+  "3b2b4dc8312878e3": "Mobile phone",
+  "51cce27ad2b14e30": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " direct report"],
+        "other": [["count"], " direct reports"]
+      }
+    ]
+  ],
+  "100983f56eca598c": "e.g. she/her",
+  "79a9f1dc91f0a58f": "e.g. BRAY-den",
+  "d84353507eb4987b": "Use a time zone name like America/Detroit.",
+  "75421d9c9ef26fac": "Link label",
+  "26c2b3f1a0eb84d8": "Zoom",
+  "4ab997bb72055edd": "Link address",
+  "b4ad44e0fd81b5b8": "Remove link",
+  "4e325266e8b38de7": "In a meeting",
+  "b60ff80341fab0ca": "Commuting",
+  "32a2ad129f127617": "Out sick",
+  "5e6a1fd893818253": "Vacationing",
+  "965e566000118145": "Working remotely",
+  "40eb267f079ffd5e": "30 minutes",
+  "67a3ce4fde4e03a4": "This week",
+  "d18cfc4002a7255b": "Don't clear",
+  "08922359fc79e6e6": "Status emoji",
+  "b795a60c3c66cd3e": "What's your status?",
+  "43a6c71a9278bfeb": "Do Not Disturb",
+  "8836ee921a3931ac": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " local time"
+  ],
+  "eed6e0906b71324d": "View full profile",
+  "474d317344e5d041": "A bot in Messaging",
+  "ea9fed0028721408": "Your team bot",
+  "aee6713be275b29d": "Your personal bot",
+  "19c6310ef114cd1e": "A team bot anyone can ask",
+  "a66369785e0963bc": "A teammate's personal bot",
+  "1e752453fedf76b2": "Edit",
+  "325e62390af52cc3": "This is how your profile looks to a coworker.",
+  "9992b25ec9bb9f2b": "Add name pronunciation",
+  "d71640a657eaf949": "Set a status",
+  "876111d3b44eb3fe": "View as",
+  "587daf60e95a228b": "Yourself",
+  "54df16ae51395266": "A coworker",
+  "8e20d99c1607f2bb": "Copy email address",
+  "652f1635a247ead2": "Copy Messaging key",
+  "f34af37b142d3e64": "Contact information",
+  "7797db36a8881090": "About me",
+  "2775ef1917eb8d8f": "Start date",
+  "3af2ade82accd529": "Location",
+  "0c66be22365ace69": "Organization",
+  "6948c952ed73ed5c": "Department",
+  "b29677cc65608038": "Reports to",
+  "e46b95e4b79f597b": "Direct reports",
+  "ac6cf0952af4f0b8": "Work",
+  "fd62bfc4f842c78b": "Assigned assets",
+  "a1fc9d7c79d4202a": "Open tickets they requested",
+  "c0c989e08e18481b": "More about this person shows here when TruHub is connected to TruSphere.",
+  "6e1a616627ff3af9": "Edit your profile",
+  "76c8dcbb6c5cdf56": "Pronouns",
+  "5318d34c4e68d5e8": "Name pronunciation",
+  "fece6da0e7bd4192": "Time zone",
+  "b8985025326381b4": "Use this device's time zone",
+  "0b054de69d7c2b0f": "Links",
+  "25dc309c7423fe2a": "Each link needs a label and an https address.",
+  "44a51ccf5e99b73d": "Add a link",
+  "3a5f4dbe9cfc3dc9": "Show my mobile number",
+  "201e48f35229b5f7": "Coworkers see it on your profile. Off by default.",
+  "3b3b5410c6e1b8cd": "Use a single emoji.",
+  "5506eda91a439e49": "Clear after",
+  "18a492033d775ebc": "Show as Do Not Disturb",
+  "7f02d4f894932f57": "Coworkers see you'd rather not be interrupted while this status lasts.",
+  "892a7867bad364da": "Clear status",
   "353896a3e1940ac9": "Añadir reacción",
   "e33d833421eaad1d": "Buscar mensajes",
   "6b730bcc60dbc71f": ["Solo en ", ["channel"]],

@@ -282,6 +282,15 @@ import {
   TeamRelayPeopleCandidates,
 } from "./teamRelayChat.ts";
 import {
+  TeamRelayMyProfile,
+  TeamRelayMyProfilePatch,
+  TeamRelayMyProfileResult,
+  TeamRelayPersonCards,
+  TeamRelayPersonCardsInput,
+  TeamRelayPersonProfileInput,
+  TeamRelayPersonProfileResult,
+} from "./teamRelayPeople.ts";
+import {
   PullRequestActionInput,
   PullRequestActivity,
   PullRequestChangeBreakdown,
@@ -913,6 +922,10 @@ export const WS_METHODS = {
   teamRelayThreadSharing: "teamRelay.threadSharing",
   teamRelayPeopleCandidates: "teamRelay.peopleCandidates",
   teamRelayThreadShareAction: "teamRelay.threadShareAction",
+  teamRelayPersonCards: "teamRelay.personCards",
+  teamRelayPersonProfile: "teamRelay.personProfile",
+  teamRelayMyProfile: "teamRelay.myProfile",
+  teamRelayUpdateMyProfile: "teamRelay.updateMyProfile",
 
   sourceControlLookupRepository: "sourceControl.lookupRepository",
   sourceControlCloneRepository: "sourceControl.cloneRepository",
@@ -1963,6 +1976,34 @@ const WsTeamRelayPeopleCandidatesRpc = Rpc.make(WS_METHODS.teamRelayPeopleCandid
 const WsTeamRelayThreadShareActionRpc = Rpc.make(WS_METHODS.teamRelayThreadShareAction, {
   payload: TeamRelayThreadShareAction,
   success: Schema.Void,
+  error: TeamRelayRpcError,
+});
+
+/** TruSphere cards for people on screen, cached on the server; `relay-only` when unavailable. */
+const WsTeamRelayPersonCardsRpc = Rpc.make(WS_METHODS.teamRelayPersonCards, {
+  payload: TeamRelayPersonCardsInput,
+  success: TeamRelayPersonCards,
+  error: TeamRelayRpcError,
+});
+
+/** One person's full profile from TruSphere, for the profile panel. */
+const WsTeamRelayPersonProfileRpc = Rpc.make(WS_METHODS.teamRelayPersonProfile, {
+  payload: TeamRelayPersonProfileInput,
+  success: TeamRelayPersonProfileResult,
+  error: TeamRelayRpcError,
+});
+
+/** This person's own editable profile fields and status. */
+const WsTeamRelayMyProfileRpc = Rpc.make(WS_METHODS.teamRelayMyProfile, {
+  payload: Schema.Struct({}),
+  success: TeamRelayMyProfileResult,
+  error: TeamRelayRpcError,
+});
+
+/** Saves own profile fields in TruSphere; a status change is also published on the relay. */
+const WsTeamRelayUpdateMyProfileRpc = Rpc.make(WS_METHODS.teamRelayUpdateMyProfile, {
+  payload: TeamRelayMyProfilePatch,
+  success: TeamRelayMyProfile,
   error: TeamRelayRpcError,
 });
 
@@ -3245,6 +3286,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayThreadSharingRpc,
   WsTeamRelayPeopleCandidatesRpc,
   WsTeamRelayThreadShareActionRpc,
+  WsTeamRelayPersonCardsRpc,
+  WsTeamRelayPersonProfileRpc,
+  WsTeamRelayMyProfileRpc,
+  WsTeamRelayUpdateMyProfileRpc,
   WsGuestShareCreateRpc,
   WsServerProbeRpc,
   WsServerGetConfigRpc,

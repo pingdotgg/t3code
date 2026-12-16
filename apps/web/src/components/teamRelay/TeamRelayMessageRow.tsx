@@ -47,6 +47,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import { TeamRelayAttachments, type TeamRelayImagePreviewSource } from "./TeamRelayAttachments";
 import { TeamRelayAvatar } from "./TeamRelayAvatar";
+import { useOpenTeamRelayProfile } from "./TeamRelayProfile";
 import {
   RELAY_MESSAGE_TEXT,
   TeamRelayReactions,
@@ -241,6 +242,9 @@ export function TeamRelayMessageRow({
   const name = displayName(message.author, overview.people);
   const person = (children: ReactElement) =>
     handlers.renderPerson ? handlers.renderPerson(message.author, children) : children;
+  const openProfile = useOpenTeamRelayProfile();
+  const mentionedBy = (text: string) =>
+    message.mentions?.find((key) => `@${displayName(key, overview.people)}` === text);
   const botThread = message.botThread;
   const canOpenBotThread =
     botThread !== undefined && overview.channels.some((c) => c.groupId === botThread);
@@ -436,24 +440,37 @@ export function TeamRelayMessageRow({
               : gt`This message was removed.`}
           </p>
         ) : (
-          <ChatMarkdown
-            text={message.content}
-            cwd={undefined}
-            lineBreaks
-            parseRawHtml={false}
-            renderInsights={false}
-            extensions={
-              message.mentions?.length
-                ? {
-                    userMessage: true,
-                    githubEmoji: true,
-                    splitMentions: (text) =>
-                      splitMentions(text, message.mentions, overview.people, overview.me),
+          <div
+            className="contents"
+            onClick={
+              openProfile && message.mentions?.length
+                ? (event) => {
+                    const mark = (event.target as Element).closest?.("mark");
+                    const mentioned = mark ? mentionedBy(mark.textContent ?? "") : undefined;
+                    if (mentioned) openProfile(mentioned);
                   }
-                : RELAY_MARKDOWN
+                : undefined
             }
-            className={MARKDOWN_CLASSES}
-          />
+          >
+            <ChatMarkdown
+              text={message.content}
+              cwd={undefined}
+              lineBreaks
+              parseRawHtml={false}
+              renderInsights={false}
+              extensions={
+                message.mentions?.length
+                  ? {
+                      userMessage: true,
+                      githubEmoji: true,
+                      splitMentions: (text) =>
+                        splitMentions(text, message.mentions, overview.people, overview.me),
+                    }
+                  : RELAY_MARKDOWN
+              }
+              className={MARKDOWN_CLASSES}
+            />
+          </div>
         )}
         {compact && (message.edited || message.pinned) && !item.removed ? (
           <div className="flex items-center gap-2">{meta}</div>

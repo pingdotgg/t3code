@@ -132,6 +132,7 @@ const inMemoryChat = (
         return Effect.succeed({ messages: [], activity: [], hasMore: false });
       },
       subscribe: () => Stream.empty,
+      publishStatus: () => Effect.succeed(false),
       ...overrides,
     }),
   );

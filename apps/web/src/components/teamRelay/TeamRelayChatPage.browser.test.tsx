@@ -47,14 +47,30 @@ vi.mock("~/state/teamRelay", () => ({
     chatHistory: () => "history",
     chatLive: () => "live",
     threadSharing: () => "sharing",
+    personCards: () => "cards",
+    personProfile: () => "profile",
+    myProfile: () => "mine",
+    bots: () => "bots",
+    updateMyProfile: {},
     chatAction: {},
     chatHistoryPage: {},
     threadShareAction: { permissionAtom: () => Atom.make(true) },
   },
 }));
 vi.mock("~/state/query", () => ({
-  useEnvironmentQuery: (atom: "overview" | "history" | "live" | "sharing" | "status") => ({
-    data: state[atom],
+  useEnvironmentQuery: (
+    atom:
+      | "overview"
+      | "history"
+      | "live"
+      | "sharing"
+      | "status"
+      | "cards"
+      | "profile"
+      | "mine"
+      | "bots",
+  ) => ({
+    data: atom in state ? state[atom as keyof typeof state] : null,
     isPending: false,
     error: null,
     failure: null,

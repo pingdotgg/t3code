@@ -17,7 +17,8 @@ import { MessagingHeader } from "./MessagingHeader";
 import { MessagingNotifyMenu } from "./MessagingNotifyMenu";
 import { TeamRelayAvatar, TeamRelayAvatarStack, TeamRelayGroupAvatar } from "./TeamRelayAvatar";
 import { presenceOf } from "./teamRelayAvatar.logic";
-import { TeamRelayPersonPopover, usePresenceClock } from "./TeamRelayPresence";
+import { TeamRelayPersonPopover } from "./TeamRelayProfile";
+import { usePresenceClock } from "./TeamRelayPresence";
 import { displayName, type TeamRelayMessageItem } from "./teamRelayChat.logic";
 
 /** The open conversation's title bar: who or what it is, and its tools on the right. */

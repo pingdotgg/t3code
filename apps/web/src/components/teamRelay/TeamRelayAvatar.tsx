@@ -50,6 +50,7 @@ export function TeamRelayAvatar({
   presence,
   ring = false,
   surface = "background",
+  picture: pictureOverride,
   className,
 }: {
   readonly pubkey: string;
@@ -60,6 +61,8 @@ export function TeamRelayAvatar({
   readonly ring?: boolean;
   /** The surface behind the avatar, so rings and the presence dot cut out cleanly. */
   readonly surface?: "background" | "sidebar" | "elevated" | undefined;
+  /** A photo from the org directory, used before the relay profile's. */
+  readonly picture?: string | null | undefined;
   readonly className?: string | undefined;
 }) {
   const ringColor =
@@ -69,7 +72,7 @@ export function TeamRelayAvatar({
         ? "ring-messaging-elevated"
         : "ring-background";
   const person = personOf(pubkey, people);
-  const picture = personPicture(pubkey, people);
+  const picture = pictureOverride ?? personPicture(pubkey, people);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const showPicture =
     picture !== undefined && failedUrl !== picture && !failedPictures.has(picture);

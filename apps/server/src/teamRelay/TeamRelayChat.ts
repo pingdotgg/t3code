@@ -33,6 +33,7 @@ import {
   type TeamRelayChatMessage,
   type TeamRelayChatOverview,
   type TeamRelayChatSubscribeInput,
+  type TeamRelayPersonStatus,
   type TeamRelayPresenceStatus,
   type TeamRelayThreadActivityEntry,
   type TeamRelayThreadShareLevel,
@@ -68,11 +69,13 @@ import {
   newestReceipts,
   parsePresence,
   parseReceipt,
+  parseStatus,
   parseTyping,
   PRESENCE_HEARTBEAT_SECONDS,
   presenceDraft,
   presenceStatus,
   receiptDraft,
+  statusDraft,
   TYPING_THROTTLE_SECONDS,
   typingDraft,
 } from "./presence.ts";
@@ -107,6 +110,11 @@ export class TeamRelayChat extends Context.Service<
     readonly postAsAgent: (
       post: AgentPost,
     ) => Effect.Effect<{ readonly eventId: string; readonly createdAt: number }, TeamRelayError>;
+    /**
+     * Publishes this person's custom status (`null` clears it) so others' cards change live.
+     * False when the relay doesn't take status events yet; TruSphere still has it.
+     */
+    readonly publishStatus: (status: TeamRelayPersonStatus | null) => Effect.Effect<boolean>;
   }
 >()("t3/teamRelay/TeamRelayChat") {}
 
@@ -123,6 +131,7 @@ const FILTERS_PER_REQUEST = 10;
 /** NIP-59 backdates wraps up to two days, so a live wrap filter has to reach that far back. */
 const WRAP_LOOKBACK_SECONDS = 2 * 24 * 60 * 60 + 60;
 const CONFIDENTIAL_LOAD_LIMIT = 500;
+const STATUS_LOAD_LIMIT = 1000;
 const LIVE_KINDS = [
   KIND.chat,
   KIND.reaction,
@@ -218,6 +227,8 @@ interface Session {
   directory: ReadonlyArray<DirectoryPerson>;
   /** Live statuses by key, until each one's `expiresAt` (this server's clock, seconds). */
   readonly presence: Map<string, Presence>;
+  /** Each key's newest custom status (kind 30315), `null` once cleared. */
+  readonly statuses: Map<string, HeldStatus>;
   /** Kinds the relay refused as unknown: sent no more this session. */
   readonly unsupported: Set<number>;
   /** The message each channel's last receipt named. */
@@ -227,6 +238,16 @@ interface Session {
 interface Presence {
   readonly status: TeamRelayPresenceStatus;
   readonly expiresAt: number;
+}
+
+interface StatusEntry {
+  readonly status: TeamRelayPersonStatus | null;
+  readonly at: number;
+}
+
+interface HeldStatus extends StatusEntry {
+  /** The event it came from, so the relay echoing one back isn't news. */
+  readonly eventId: string;
 }
 
 const sameAsFrom = (members: Iterable<NostrEvent>, me: string) => {
@@ -265,6 +286,8 @@ interface LiveUpdate {
   readonly confidential?: { readonly entry: ConfidentialEntry; readonly isNew: boolean } | null;
   /** A presence event as parsed on arrival. */
   readonly presence?: { readonly pubkey: string } & Presence;
+  /** A custom status event as parsed on arrival. */
+  readonly status?: { readonly pubkey: string } & StatusEntry;
   /** When a typing or receipt event arrived, in seconds. */
   readonly receivedAt?: number;
 }
@@ -386,6 +409,7 @@ const make = Effect.gen(function* () {
           sameAs: new Map(),
           directory: [],
           presence: new Map(),
+          statuses: new Map(),
           unsupported: new Set(),
           receiptsSent: new Map(),
         };
@@ -406,8 +430,25 @@ const make = Effect.gen(function* () {
               since: now - WRAP_LOOKBACK_SECONDS,
               limit: CONFIDENTIAL_LOAD_LIMIT,
             },
+            // Stored and live: everyone's current status, then each change.
+            { kinds: [KIND.userStatus], "#d": ["general"], limit: STATUS_LOAD_LIMIT },
           ],
           (event) => {
+            if (event.kind === KIND.userStatus)
+              return nowSeconds.pipe(
+                Effect.flatMap((receivedAt) => {
+                  const update = parseStatus(event, receivedAt);
+                  const held = update && created.statuses.get(update.pubkey);
+                  if (
+                    update === null ||
+                    (held && (held.at > update.at || held.eventId === event.id))
+                  )
+                    return Effect.void;
+                  created.statuses.set(update.pubkey, { ...update, eventId: event.id });
+                  return PubSub.publish(live, { connection, event, status: update });
+                }),
+                Effect.asVoid,
+              );
             if (event.kind === KIND.presence)
               return nowSeconds.pipe(
                 Effect.flatMap((receivedAt) => {
@@ -717,11 +758,12 @@ const make = Effect.gen(function* () {
   const toEvents = (
     input: TeamRelayChatSubscribeInput,
     s: Session,
-    { event, ping, messages, confidential, presence, receivedAt }: LiveUpdate,
+    { event, ping, messages, confidential, presence, status, receivedAt }: LiveUpdate,
     now: number,
     receiptsOn: boolean,
   ): ReadonlyArray<TeamRelayChatEvent> => {
     if (!event) return [{ _tag: "overviewChanged" }];
+    if (status) return [{ _tag: "status", ...status }];
     if (presence)
       return [
         {
@@ -854,6 +896,20 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  /** Current custom statuses; lapsed ones are left out (the relay may still hold them). */
+  const statusSnapshot = (s: Session) =>
+    Stream.fromEffect(nowSeconds).pipe(
+      Stream.flatMap((now) =>
+        Stream.fromIterable(
+          [...s.statuses].flatMap(([pubkey, entry]): ReadonlyArray<TeamRelayChatEvent> => {
+            const expires = entry.status?.expiresAt ? Date.parse(entry.status.expiresAt) : null;
+            if (entry.status === null || (expires !== null && expires <= now * 1000)) return [];
+            return [{ _tag: "status", pubkey, status: entry.status, at: entry.at }];
+          }),
+        ),
+      ),
+    );
+
   const clientJoined = Effect.fn("TeamRelayChat.clientJoined")(function* (s: Session) {
     present++;
     lastActiveAt = yield* nowSeconds;
@@ -877,7 +933,7 @@ const make = Effect.gen(function* () {
       session.pipe(
         Effect.map((s) =>
           Stream.concat(
-            presenceSnapshot(s),
+            Stream.concat(presenceSnapshot(s), statusSnapshot(s)),
             Stream.fromPubSub(live).pipe(
               Stream.filter((item) => item.connection === s.connection),
               Stream.mapEffect((item) =>
@@ -1211,7 +1267,37 @@ const make = Effect.gen(function* () {
     return { eventId: event.id, createdAt: event.created_at };
   });
 
-  return TeamRelayChat.of({ overview, history, subscribe, act, postAsAgent });
+  const publishStatus = Effect.fn("TeamRelayChat.publishStatus")(
+    function* (status: TeamRelayPersonStatus | null) {
+      const s = yield* session;
+      const draft = statusDraft(status);
+      if (s.unsupported.has(draft.kind)) return false;
+      const published = yield* publishAs(s, draft).pipe(
+        Effect.map((event) => ({ event })),
+        Effect.catch((error) =>
+          Effect.sync(() => {
+            if (error.reason === "refused" && /not accepted/.test(error.detail))
+              s.unsupported.add(draft.kind);
+            return null;
+          }),
+        ),
+      );
+      if (published === null) return false;
+      // The relay may have echoed it back already.
+      if (s.statuses.get(s.me)?.eventId === published.event.id) return true;
+      const update = { pubkey: s.me, status, at: published.event.created_at };
+      s.statuses.set(s.me, { ...update, eventId: published.event.id });
+      yield* PubSub.publish(live, {
+        connection: s.connection,
+        event: published.event,
+        status: update,
+      });
+      return true;
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
+  return TeamRelayChat.of({ overview, history, subscribe, act, postAsAgent, publishStatus });
 });
 
 export const layer = Layer.effect(TeamRelayChat, make);

@@ -93,6 +93,7 @@ import * as BotSecretUse from "./bots/BotSecretUse.ts";
 import * as BotBundles from "./bots/BotBundles.ts";
 import * as RoutineEventRouter from "./routineTriggers/RoutineEventRouter.ts";
 import * as TeamRelayChat from "./teamRelay/TeamRelayChat.ts";
+import * as TeamRelayPeople from "./teamRelay/TeamRelayPeople.ts";
 import * as TeamRelayHost from "./teamRelay/TeamRelayHost.ts";
 import * as TeamRelaySocket from "./teamRelay/TeamRelaySocket.ts";
 import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
@@ -1119,7 +1120,12 @@ const layerMakeRoutes = Layer.mergeAll(
       ),
       Layer.provideMerge(
         TeamRelayBots.layer.pipe(
-          Layer.provideMerge(Layer.mergeAll(TeamRelayChat.layer, TeamRelayHost.layer)),
+          Layer.provideMerge(
+            Layer.mergeAll(
+              TeamRelayPeople.layerLive.pipe(Layer.provideMerge(TeamRelayChat.layer)),
+              TeamRelayHost.layer,
+            ),
+          ),
           Layer.provide(TeamRelaySocket.layer),
           // Sign-in also binds this server for Kev through TruSphere.
           Layer.provideMerge(layerTeamRelay),

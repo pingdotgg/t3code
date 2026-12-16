@@ -321,6 +321,7 @@ import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as TeamRelay from "./teamRelay/TeamRelay.ts";
 import * as TeamRelayChat from "./teamRelay/TeamRelayChat.ts";
+import * as TeamRelayPeople from "./teamRelay/TeamRelayPeople.ts";
 import * as TeamRelayHost from "./teamRelay/TeamRelayHost.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import { listLinkedPullRequestThreads } from "./pullRequest/linkedThreads.ts";
@@ -1228,6 +1229,7 @@ const SPLIT_WS_RPC_PREFIXES = [
   "issueTrackers",
   "provider",
   "orchestration",
+  "peerLinks",
 ] as const;
 type SplitWsRpc = Extract<
   ServerWsRpc,
@@ -2106,6 +2108,7 @@ export const layerWsRpc = (
       const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
       const teamRelay = yield* TeamRelay.TeamRelay;
       const teamRelayChat = yield* TeamRelayChat.TeamRelayChat;
+      const teamRelayPeople = yield* TeamRelayPeople.TeamRelayPeople;
       const teamRelayHost = yield* TeamRelayHost.TeamRelayHost;
       const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
       const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
@@ -2748,6 +2751,10 @@ export const layerWsRpc = (
         [WS_METHODS.teamRelayThreadSharing]: (input) => teamRelayHost.sharing(input.threadId),
         [WS_METHODS.teamRelayPeopleCandidates]: () => teamRelayHost.peopleCandidates,
         [WS_METHODS.teamRelayThreadShareAction]: (action) => teamRelayHost.shareAction(action),
+        [WS_METHODS.teamRelayPersonCards]: (input) => teamRelayPeople.cards(input.pubkeys),
+        [WS_METHODS.teamRelayPersonProfile]: (input) => teamRelayPeople.profile(input.pubkey),
+        [WS_METHODS.teamRelayMyProfile]: () => teamRelayPeople.myProfile,
+        [WS_METHODS.teamRelayUpdateMyProfile]: (patch) => teamRelayPeople.updateMyProfile(patch),
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>
           Effect.annotateCurrentSpan({
             "orchestration_v2.command_id": command.commandId,
@@ -4849,6 +4856,7 @@ export const layer = Layer.unwrap(
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
     const teamRelay = yield* TeamRelay.TeamRelay;
     const teamRelayChat = yield* TeamRelayChat.TeamRelayChat;
+    const teamRelayPeople = yield* TeamRelayPeople.TeamRelayPeople;
     const teamRelayHost = yield* TeamRelayHost.TeamRelayHost;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const peerLinks = yield* PeerLinks.PeerLinks;
@@ -4976,6 +4984,7 @@ export const layer = Layer.unwrap(
                 Layer.mergeAll(
                   Layer.succeed(TeamRelay.TeamRelay, teamRelay),
                   Layer.succeed(TeamRelayChat.TeamRelayChat, teamRelayChat),
+                  Layer.succeed(TeamRelayPeople.TeamRelayPeople, teamRelayPeople),
                   Layer.succeed(TeamRelayHost.TeamRelayHost, teamRelayHost),
                   Layer.succeed(RoutineImportService.RoutineImportService, routineImport),
                   Layer.succeed(BotSafety.BotSafety, botSafety),

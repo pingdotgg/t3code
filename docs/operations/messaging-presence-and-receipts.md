@@ -27,6 +27,7 @@ new systems; keep it in step when a decision below changes.
 | 20315 | ephemeral   | Presence heartbeat         | `status` (`online`, `away`, `dnd`, `offline`), NIP-40 `expiration`                          | Never                        |
 | 20316 | ephemeral   | Typing in one channel      | `h` (group id), NIP-40 `expiration`                                                         | Never                        |
 | 31013 | addressable | Read receipt (per channel) | `d` = group id, `h` = group id, `e` = last read message, `at` = that message's `created_at` | Yes, newest per author + `d` |
+| 30315 | addressable | Custom status (NIP-38)     | `d` = `general`, optional `emoji`, `dnd` = `1`, NIP-40 `expiration`; content is the text    | Yes, newest per author       |
 
 - 20315 echoes NIP-38's 30315 (user status) but is ephemeral: a status that outlives its
   heartbeat is wrong, so nothing keeps it.
@@ -110,35 +111,30 @@ session and sends nothing more. The relay needs:
    search, holds and export.
 5. Add 20315, 20316 and 31013 to `docs/kinds.md`.
 
-## Org info (blocked on TruSphere)
+## Org info (profile cards)
 
-TruSphere has the directory (title, department, manager, photo), but nothing a TruHub server can
-call for another person:
+Profile cards follow the shared contract with TruSphere (`trucode.people.cards`): TruSphere owns
+the directory and each person's self-edited extras; TruHub only reads them through the server's
+TruSphere binding and never gives clients a TruSphere credential.
 
-- Every people route (`/api/v1/users/:id/profile-card`, `/users/:id/avatar`, `/orgchart/*`) uses
-  session auth (`requireAuth` / `requirePermission`). TruHub servers authenticate with NIP-98
-  plus a Kev binding (`requireNip98` + `requireKevPerson`), which only the Kev, connectors, bot
-  broker and bot Slack routes accept.
-- Nothing maps a Nostr pubkey to a TruSphere user except `kev_key_bindings`, which is internal and
-  only covers devices that bound through Kev.
-- The `User` model has no timezone. `bambooHrLocation` is free text, not an IANA zone, so local
-  time can't be derived.
+- **Server** (`apps/server/src/teamRelay/TeamRelayPeople.ts`): one batched card lookup for
+  everyone the relay lets this person see, at most 100 keys per call, cached about an hour and
+  served stale while it refreshes. A card is refreshed a minute before its signed photo link
+  (10 minutes) lapses. When TruSphere answers 404 (flag off), isn't connected or isn't reachable
+  with nothing cached, the answer is `relay-only` and clients show today's card; after a 404 or a
+  missing binding the server waits five minutes before asking again.
+- **Custom status** is stored in TruSphere and also published as NIP-38 kind 30315 (`d` =
+  `general`, text in content, `emoji` and `dnd` tags, NIP-40 `expiration`; empty content clears
+  it). Every subscription gets current statuses first, then changes, and the newest across a
+  person's keys beats the status on a cached card. Expiry is checked on each client too.
+- **Time zone**: nothing fills `User.timeZone`, so a person's client writes its own device's zone
+  once when TruSphere has none; it can be changed in the profile editor.
+- Bots never get a TruSphere lookup; their card comes from the relay's bot registry.
 
-What TruSphere would need to add, so TruHub can enrich people without holding a token in the
-client:
-
-- `POST /api/v1/trucode/people/cards`, NIP-98 + `requireKevPerson`, body `{ "pubkeys": [...] }`
-  (at most 100). For each pubkey with an active binding whose user is in the caller's
-  organization: `{ pubkey, name, title, department: { name }, manager: { name, title } | null,
-  timeZone | null, avatarUrl | null }`. Unknown pubkeys are left out, not errors.
-- An IANA `timeZone` on `User` (synced from BambooHR or set by the person).
-- An avatar URL a TruHub server can fetch with the same NIP-98 auth (or a short-lived signed URL
-  in the card), since `/users/:id/avatar` needs a session.
-
-Once those exist, the TruHub server adds a cached lookup (TTL about 1 hour, fail soft to
-relay-only names when TruSphere is down or the binding is missing) and the profile popover and DM
-header show the extra lines. This change ships the popover with what the relay already knows
-(name, picture, presence, bot) so the org fields have a place to land.
+The relay refuses kind 30315 until it adds it next to 20315/20316/31013 (stored, replaced per
+author and `d`, readable by whoever may read the author's profile, left out of compliance export).
+Until then TruHub treats the refusal like the other kinds above: statuses still show from
+TruSphere, they just don't change live.
 
 ## How we'll know it's right
 
@@ -158,7 +154,6 @@ header show the extra lines. This change ships the popover with what the relay a
 ## Follow-ups
 
 - Relay work above (separate repo and deploy).
-- TruSphere endpoint and timezone above, then the cached server lookup and the extra popover
-  lines.
+- Relay acceptance of kind 30315 (above).
 - Mobile UI: the contracts, reducer and receipt summary are in `packages/client-runtime`; the
   React Native screens don't render presence, typing or receipts yet.
