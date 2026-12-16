@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { isMacPlatform } from "../../lib/utils";
 import { Switch } from "../ui/switch";
@@ -13,6 +13,7 @@ export function CloseToTraySetting() {
   const bridge = window.desktopBridge;
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [pendingSave, setPendingSave] = useState(false);
+  const saveGenerationRef = useRef(0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the persisted value from the desktop main process once on mount
   useEffect(() => {
@@ -33,12 +34,17 @@ export function CloseToTraySetting() {
   const update = (next: boolean) => {
     if (pendingSave) return;
     const previous = enabled;
+    const generation = ++saveGenerationRef.current;
     setEnabled(next);
     setPendingSave(true);
     void bridge
       .setCloseToTray?.(next)
-      .catch(() => setEnabled(previous))
-      .finally(() => setPendingSave(false));
+      .catch(() => {
+        if (saveGenerationRef.current === generation) setEnabled(previous);
+      })
+      .finally(() => {
+        if (saveGenerationRef.current === generation) setPendingSave(false);
+      });
   };
 
   return (
