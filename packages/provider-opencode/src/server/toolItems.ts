@@ -94,12 +94,16 @@ function recordText(input: Record<string, unknown>, ...keys: ReadonlyArray<strin
   return undefined;
 }
 
-// Native apply_patch takes only patch text; the changed paths arrive in completed metadata.
-function applyPatchChanges(metadata: unknown) {
+function metadataFiles(metadata: unknown): ReadonlyArray<unknown> {
   const files = (metadata as { readonly files?: unknown } | null | undefined)?.files;
-  return (Array.isArray(files) ? files : []).flatMap((file: unknown) => {
-    const operation = recordString(file, "type")?.trim();
-    const path = recordString(file, "filePath")?.trim();
+  return Array.isArray(files) ? files : [];
+}
+
+// OpenCode 1's apply_patch and OpenCode 2's patch take only patch text, not paths.
+function patchChanges(files: ReadonlyArray<unknown>) {
+  return files.flatMap((file) => {
+    const operation = recordString(file, "type", "status")?.trim();
+    const path = recordString(file, "filePath", "file")?.trim();
     if (operation === undefined || path === undefined) return [];
     const movePath = recordString(file, "movePath")?.trim();
     return [movePath ? { operation, path: movePath, oldPath: path } : { operation, path }];
@@ -113,6 +117,16 @@ function recordNumber(input: unknown, ...keys: ReadonlyArray<string>): number | 
     if (typeof value === "number" && Number.isFinite(value)) return value;
   }
   return undefined;
+}
+
+function lineCount(files: ReadonlyArray<unknown>, key: "additions" | "deletions") {
+  let total = 0;
+  for (const file of files) {
+    const count = recordNumber(file, key);
+    if (count === undefined || count < 0 || !Number.isSafeInteger(count)) return undefined;
+    total += count;
+  }
+  return files.length > 0 && Number.isSafeInteger(total) ? total : undefined;
 }
 
 function stableJson(value: unknown): string {
@@ -312,10 +326,16 @@ export function openCodeToolTurnItem(
     case "file_change": {
       const oldStr = recordText(input, "oldString", "oldText");
       const newStr = recordText(input, "newString", "content", "newText");
+      const entries = metadataFiles(tool.completedMetadata);
+      const patches = entries.flatMap((file) => recordString(file, "patch") ?? []);
       const diffStr =
         recordString(tool.completedMetadata, "diff", "patch") ??
+        (patches.length > 0 ? patches.join("\n") : undefined) ??
         (base.status === "failed" && output?.trim() ? output : undefined);
-      const files = tool.name === "apply_patch" ? applyPatchChanges(tool.completedMetadata) : [];
+      const additions = lineCount(entries, "additions");
+      const deletions = lineCount(entries, "deletions");
+      const files =
+        tool.name === "apply_patch" || tool.name === "patch" ? patchChanges(entries) : [];
       // Clients read the diff of a lone add or delete change as raw file contents.
       const lone = files.length === 1 && ["add", "delete"].includes(files[0]?.operation ?? "");
       const changes = lone ? [] : files;
@@ -326,6 +346,8 @@ export function openCodeToolTurnItem(
         ...(oldStr === undefined ? {} : { oldStr }),
         ...(newStr === undefined ? {} : { newStr }),
         ...(diffStr === undefined ? {} : { diffStr }),
+        ...(additions === undefined ? {} : { additions }),
+        ...(deletions === undefined ? {} : { deletions }),
         ...(changes.length === 0 ? {} : { changes }),
       };
     }

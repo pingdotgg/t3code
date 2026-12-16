@@ -45,14 +45,32 @@ describe("openCodeToolOutput", () => {
 });
 
 describe("openCodeToolTurnItem", () => {
+  const editPatch = `Index: src/index.ts\n${"=".repeat(67)}\n--- src/index.ts\n+++ src/index.ts\n@@ -8,2 +8,1 @@\n keep\n-old\n`;
   it.each([
     {
       name: "deletion",
       toolName: "edit",
-      input: { oldString: "old\n", newString: "", newText: "fallback" },
+      input: { filePath: "src/index.ts", oldString: "old\n", newString: "", newText: "fallback" },
       expected: { oldStr: "old\n", newStr: "" },
     },
-  ])("preserves exact file content for $name", ({ toolName, input, expected }) => {
+    {
+      name: "OpenCode 2 edit",
+      toolName: "edit",
+      input: { path: "src/index.ts", oldString: "old\n", newString: "" },
+      metadata: {
+        files: [
+          {
+            file: "src/index.ts",
+            status: "modified",
+            patch: editPatch,
+            additions: 0,
+            deletions: 1,
+          },
+        ],
+      },
+      expected: { diffStr: editPatch, additions: 0, deletions: 1 },
+    },
+  ])("preserves exact file content for $name", ({ toolName, input, metadata, expected }) => {
     const item = openCodeToolTurnItem(
       {
         id: TurnItemId.make("tool-item"),
@@ -72,9 +90,9 @@ describe("openCodeToolTurnItem", () => {
       },
       {
         name: toolName,
-        input: { filePath: "src/index.ts", ...input },
+        input,
         output: undefined,
-        completedMetadata: undefined,
+        completedMetadata: metadata,
       },
     );
     expect(item).toMatchObject({ type: "file_change", fileName: "src/index.ts", ...expected });
