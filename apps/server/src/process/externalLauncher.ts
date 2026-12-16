@@ -1,6 +1,7 @@
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as NodePath from "@effect/platform-node/NodePath";
 import {
+  configuredCustomEditorCommand,
   EDITORS,
   ExternalLauncherError,
   ExternalLauncherBrowserSpawnError,
@@ -529,18 +530,6 @@ const resolveFileManagerRevealKind = Effect.fn("externalLauncher.resolveFileMana
 );
 
 const CUSTOM_EDITOR_PLACEHOLDER_PATTERN = /\{(path|line|column|projectRoot)\}/g;
-
-/** Trimmed non-empty args, or undefined when the template could execute a placeholder value. */
-function configuredCustomEditorCommand(
-  template: ReadonlyArray<string>,
-): ReadonlyArray<string> | undefined {
-  const args = template.map((arg) => arg.trim()).filter((arg) => arg.length > 0);
-  const command = args[0];
-  if (command === undefined || command.match(CUSTOM_EDITOR_PLACEHOLDER_PATTERN) !== null) {
-    return undefined;
-  }
-  return args;
-}
 
 // A lone placeholder without a value is dropped; inside a larger argument it becomes "".
 function buildCustomEditorLaunch(

@@ -10,6 +10,12 @@
 
 Clear the setting to remove **Custom command** from the picker.
 
+The setting is stored as `customEditorCommand` in the server's `settings.json`, as a list of strings:
+
+```json
+{ "customEditorCommand": ["ghostty", "-e", "nvim", "{path}"] }
+```
+
 The command runs on the machine that runs the T3 Code server, including when you connect from another computer or your phone. It runs without a shell, so paths with spaces, quotes, or `$` are passed as-is. To open a terminal editor, put your terminal emulator (ghostty, kitty, alacritty, wezterm…) in the command yourself.
 
 ## Placeholders

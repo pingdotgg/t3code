@@ -154,6 +154,22 @@ export const EDITORS = [
 export const EditorId = Schema.Literals(EDITORS.map((e) => e.id));
 export type EditorId = typeof EditorId.Type;
 
+const CUSTOM_EDITOR_PLACEHOLDER = /\{(path|line|column|projectRoot)\}/;
+
+/** Trims each argument and drops empty ones, as the server reads the custom editor template. */
+export function normalizeCustomEditorCommand(template: ReadonlyArray<string>): string[] {
+  return template.map((arg) => arg.trim()).filter((arg) => arg.length > 0);
+}
+
+/** Normalized args, or undefined when the first one is missing or could execute a placeholder value. */
+export function configuredCustomEditorCommand(
+  template: ReadonlyArray<string>,
+): ReadonlyArray<string> | undefined {
+  const args = normalizeCustomEditorCommand(template);
+  const command = args[0];
+  return command === undefined || CUSTOM_EDITOR_PLACEHOLDER.test(command) ? undefined : args;
+}
+
 export const FileManagerRevealKind = Schema.Literals(["finder", "file-explorer", "files"]);
 export type FileManagerRevealKind = typeof FileManagerRevealKind.Type;
 

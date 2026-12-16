@@ -45,6 +45,7 @@ import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
+import { CustomEditorCommandSettingsRow } from "./CustomEditorCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
 import {
   canCheckForUpdate,
@@ -1267,6 +1268,10 @@ export function GeneralSettingsPanel() {
             </Select>
           }
         />
+      </SettingsSection>
+
+      <SettingsSection id="open-in-editor" title={gt`Open in editor`}>
+        <CustomEditorCommandSettingsRow />
       </SettingsSection>
     </SettingsPageContainer>
   );

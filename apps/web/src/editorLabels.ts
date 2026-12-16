@@ -7,6 +7,16 @@ import type { MessageResolver } from "./i18n/messages";
 
 const editorLabels = new Map<EditorId, string>(EDITORS.map((editor) => [editor.id, editor.label]));
 
+/** Label for any editor but File Manager, whose name depends on the platform. */
+export function editorLabel(editorId: EditorId, resolve: MessageResolver = mSource): string {
+  if (editorId === "custom") {
+    return resolve(
+      msg({ context: "an editor entry that runs the user's own command" })`Custom command`,
+    );
+  }
+  return editorLabels.get(editorId) ?? resolve(msg({ context: "noun, a code editor app" })`Editor`);
+}
+
 export function editorLabelForPlatform(
   editorId: EditorId,
   platform: string,
@@ -16,7 +26,7 @@ export function editorLabelForPlatform(
     return getLocalFileManagerName(platform, resolve);
   }
 
-  return editorLabels.get(editorId) ?? resolve(msg({ context: "noun, a code editor app" })`Editor`);
+  return editorLabel(editorId, resolve);
 }
 
 export function openInEditorMenuLabel(
@@ -25,11 +35,5 @@ export function openInEditorMenuLabel(
 ): string {
   return editorId === null || editorId === "file-manager"
     ? resolve(msg("Open in editor"))
-    : resolve(
-        msg`Open in ${{
-          editor:
-            editorLabels.get(editorId) ??
-            resolve(msg({ context: "noun, a code editor app" })`Editor`),
-        }}`,
-      );
+    : resolve(msg`Open in ${{ editor: editorLabel(editorId, resolve) }}`);
 }

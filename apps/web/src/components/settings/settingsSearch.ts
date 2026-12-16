@@ -1084,6 +1084,15 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("Confirmations"), "ask before delete stop process shell console history"],
   },
   {
+    id: "custom-editor-command",
+    title: msg("Custom editor command"),
+    to: "/settings/general",
+    searchTerms: [
+      msg("Open in editor"),
+      msg("custom command terminal neovim vim helix emacs tmux script placeholder"),
+    ],
+  },
+  {
     id: "quit-confirmation",
     title: msg("Quit shortcut"),
     to: "/settings/general",
