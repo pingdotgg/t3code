@@ -8,8 +8,7 @@ import {
 import { flattenThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg, plural, part } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
-import { TapGestureRecognizer, Text, View } from "nitro-ui-renderer";
-import { useMemo } from "react";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -151,18 +150,12 @@ export function ThreadGroupHeader(props: {
     if (id === GROUP_MENU_ACTION_IDS.rename) void renameThreadGroup(heading.group);
     if (id === GROUP_MENU_ACTION_IDS.ungroup) void ungroupThreadGroup(heading.group);
   };
-  // Keep the gutters inert like apps/mobile. Without a recognizer UIKit selects the whole cell.
-  const gutterGestures = useMemo(
-    () => (Platform.OS === "ios" ? [new TapGestureRecognizer()] : []),
-    [],
-  );
   return (
     <View
-      gestureRecognizers={gutterGestures}
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        paddingTop: 4,
+        marginTop: 4,
         paddingLeft: 20,
         paddingRight: sidebarPane ? 12 : 4,
       }}
