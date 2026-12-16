@@ -171,6 +171,10 @@ export function detectComposerTrigger(
   const cursor = clampCursor(text, cursorInput);
   const wsCheck = isWhitespaceChar ?? isWhitespace;
   let tokenIdx = cursor - 1;
+  if (!isWhitespaceChar && cursor > 1024 && !/\s/.test(text.slice(cursor - 32, cursor))) {
+    while (tokenIdx >= 1023 && !/\s/.test(text.slice(tokenIdx - 1023, tokenIdx + 1)))
+      tokenIdx -= 1024;
+  }
   while (tokenIdx >= 0 && !wsCheck(text[tokenIdx] ?? "")) {
     tokenIdx -= 1;
   }
