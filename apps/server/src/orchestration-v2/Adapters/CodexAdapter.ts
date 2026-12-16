@@ -3567,7 +3567,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           string,
           { readonly nativeThreadId: string; readonly task: OrchestrationV2PendingBackgroundTask }
         >();
+        // A starting turn carries the thread's new run ownership; a record published before the
+        // turn records it would roll that back, so publishes wait for the start to finish.
+        const startingRootTurns = new Set<string>();
+        const deferredAwaitedPublishes = new Set<string>();
         const publishAwaitedCommands = Effect.fnUntraced(function* (nativeThreadId: string) {
+          if (startingRootTurns.has(nativeThreadId)) {
+            deferredAwaitedPublishes.add(nativeThreadId);
+            return;
+          }
           const providerThread = rootProviderThreads.get(nativeThreadId);
           if (providerThread === undefined) return;
           const updated: OrchestrationV2ProviderThread = {
@@ -3598,6 +3606,30 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             sessionScoped: true,
           });
         });
+        const whileRootTurnStarts = <A, E, R>(
+          providerThread: OrchestrationV2ProviderThread,
+          effect: Effect.Effect<A, E, R>,
+        ) =>
+          Effect.suspend(() => {
+            const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
+            if (nativeThreadId == null) return effect;
+            const recordBeforeStart = rootProviderThreads.get(nativeThreadId);
+            startingRootTurns.add(nativeThreadId);
+            return effect.pipe(
+              Effect.ensuring(
+                Effect.suspend(() => {
+                  startingRootTurns.delete(nativeThreadId);
+                  // A start that failed before recording its turn leaves the older run's record.
+                  if (rootProviderThreads.get(nativeThreadId) === recordBeforeStart) {
+                    rootProviderThreads.set(nativeThreadId, providerThread);
+                  }
+                  return deferredAwaitedPublishes.delete(nativeThreadId)
+                    ? publishAwaitedCommands(nativeThreadId)
+                    : Effect.void;
+                }),
+              ),
+            );
+          });
         const releaseAwaitedCommands = Effect.fnUntraced(function* (itemIds: Iterable<string>) {
           const nativeThreadIds = new Set<string>();
           for (const itemId of itemIds) {
@@ -10116,6 +10148,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   if (nativeThreadId != null) restartLoads.delete(nativeThreadId);
                 }),
               ),
+              (effect) => whileRootTurnStarts(turnInput.providerThread, effect),
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterTurnStartError({

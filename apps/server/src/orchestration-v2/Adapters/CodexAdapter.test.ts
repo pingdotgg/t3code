@@ -4761,6 +4761,82 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("publishes an awaited command's end only once a starting turn has recorded", () =>
+    Effect.gen(function* () {
+      let firstTurnId: string | undefined;
+      let commandEnded: Effect.Effect<unknown> = Effect.void;
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "codex-bg-await-starting-turn",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              if (firstTurnId === undefined) {
+                firstTurnId = turnId;
+                yield* controller.emitCommand({
+                  threadId,
+                  turnId,
+                  id: "bg-cmd",
+                  command: BG_COMMAND,
+                  processId: "4242",
+                  status: "inProgress",
+                });
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+          onRequest: (method, params, controller, fallback) =>
+            Effect.gen(function* () {
+              if (method === "thread/backgroundTerminals/list") {
+                return { data: [{ processId: "4242" }], nextCursor: null };
+              }
+              // The first turn's command ends while the next turn is still starting.
+              if (method === "turn/start" && firstTurnId !== undefined) {
+                yield* controller.emitCommand({
+                  threadId: String(Reflect.get(params as object, "threadId")),
+                  turnId: firstTurnId,
+                  id: "bg-cmd",
+                  command: BG_COMMAND,
+                  processId: "4242",
+                  status: "completed",
+                });
+                yield* commandEnded;
+              }
+              return yield* fallback();
+            }),
+        },
+      });
+      commandEnded = harness
+        .awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "completed",
+        )
+        .pipe(Effect.orDie);
+      yield* thread.turn("Run the tests in the background.");
+      yield* harness.session.awaitBackgroundTasks!({
+        providerThread: thread.currentProviderThread(),
+        taskIds: ["bg-cmd"],
+        awaited: true,
+      });
+      const second = yield* thread.turn("Anything else?");
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.pendingBackgroundTasks?.length === 0,
+      );
+      const events = harness.events();
+      const secondStarted = events.findIndex(
+        (e) =>
+          e.type === "provider_turn.updated" &&
+          e.providerTurn.id === second.terminal.providerTurnId,
+      );
+      const cleared = events.findIndex(
+        (e) =>
+          e.type === "provider_thread.updated" &&
+          e.providerThread.pendingBackgroundTasks?.length === 0,
+      );
+      assert.isAbove(secondStarted, -1);
+      assert.isAbove(cleared, secondStarted);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { stop: "onStop" as const, woken: ["CODEX_BG_OTHER_DONE"] },
     { stop: "onStopAbandoned" as const, woken: ["CODEX_BG_OTHER_DONE", "CODEX_BG_WAKE_DONE"] },
