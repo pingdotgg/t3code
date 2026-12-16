@@ -108,8 +108,8 @@ export function foregroundTunnelCommand(
         ],
       };
     case "zrok": {
-      // zrok 2 ships as `zrok` (Homebrew, the installer script) or `zrok2` and has no `share reserved`:
-      // both take the same arguments, so one argument list serves whichever is installed.
+      // zrok 2 ships as `zrok2` or `zrok` (Homebrew, the installer script). `zrok2` goes first:
+      // beside it, `zrok` is usually zrok 1, which has no `--name-selection`.
       const args = [
         "share",
         "public",
@@ -124,8 +124,8 @@ export function foregroundTunnelCommand(
       ];
       return {
         candidates: [
-          { executable: "zrok", args },
           { executable: "zrok2", args },
+          { executable: "zrok", args },
         ],
       };
     }
@@ -165,8 +165,11 @@ export function tunnelUrlIsStable(tunnel: PublicAccessTunnelSettings): boolean {
 
 const HTTPS_URL = /https:\/\/[A-Za-z0-9][A-Za-z0-9.-]*(?::\d+)?/u;
 
-const BARE_HOST =
-  /endpoints:\s*([A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)+)|^\s*([A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)+)\s*$/u;
+// The last label needs a letter, so a version number like `2.0.12` is not a host.
+const HOST = String.raw`[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)*\.[A-Za-z0-9-]*[A-Za-z][A-Za-z0-9-]*`;
+const BARE_HOST = new RegExp(String.raw`endpoints:\s*(${HOST})(?![\w.-])|^\s*(${HOST})\s*$`, "u");
+// zrok colours its log lines when it thinks it has a terminal.
+const ANSI_ESCAPE = /\u001b\[[0-9;]*m/gu;
 
 const originOf = (value: string): string | null => {
   const url = URL.parse(value);
@@ -200,7 +203,7 @@ export function parseTunnelUrl(
     case "zrok": {
       // zrok may log the endpoint on the line after its sentence, or inside a JSON message.
       // zrok 2 prints a bare host (`abc123.shares.zrok.io`) with no scheme.
-      const text = line.replace(/\\n/gu, "\n");
+      const text = line.replace(ANSI_ESCAPE, "").replace(/\\n/gu, "\n");
       const match = HTTPS_URL.exec(text);
       if (match !== null) return originOf(match[0]);
       const bare = BARE_HOST.exec(text);
@@ -238,7 +241,11 @@ export function funnelUrlFor(magicDnsName: string, port: number): string {
  * provider's name, so it does not repeat it.
  */
 export function describeTunnelExit(tunnel: PublicAccessTunnelSettings, code: number): string {
-  return tunnel.provider === "cloudflared"
-    ? `Stopped (exit code ${code}). Check this machine's internet connection, then try again.`
-    : `Stopped (exit code ${code}). Check that you are signed in to the tunnel's CLI, then try again.`;
+  if (tunnel.provider === "cloudflared") {
+    return `Stopped (exit code ${code}). Check this machine's internet connection, then try again.`;
+  }
+  if (tunnel.provider === "zrok" && tunnel.name !== undefined) {
+    return `Stopped (exit code ${code}). A reserved name needs zrok 2 and a name created with \`zrok create name\`. Check both, then try again.`;
+  }
+  return `Stopped (exit code ${code}). Check that you are signed in to the tunnel's CLI, then try again.`;
 }
