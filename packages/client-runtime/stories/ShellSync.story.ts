@@ -1,16 +1,28 @@
 import {
+  ORCHESTRATION_V2_WS_METHODS,
   ThreadId,
   type OrchestrationV2ThreadShell,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 
 import {
   v2Project,
   v2ShellSnapshot,
   v2ThreadShell,
 } from "../src/state/orchestrationV2TestFixtures.ts";
+import * as EnvironmentShells from "../src/state/environmentShells.ts";
+import {
+  recordRpcStream,
+  type ClientStoryState,
+  type RpcStreamRecorder,
+} from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Shell } = Story;
@@ -1044,6 +1056,72 @@ describe("Spec: Environment Shell Synchronization", () => {
         }),
         Shell.push(relay, Shell.synced()),
         Shell.expectLive(relay, { sequence: 12_000 }),
+      );
+    },
+  );
+
+  it.effect(
+    "a quiet read never starts an environment's shell sync, and follows one running",
+    () => {
+      const box = Shell.box("env-quiet-read");
+      let subs: RpcStreamRecorder | undefined;
+      let seen: Queue.Queue<EnvironmentShells.EnvironmentShellState> | undefined;
+      let reader: Fiber.Fiber<void> | undefined;
+      const withShells = <A, R>(
+        state: ClientStoryState,
+        use: (shells: EnvironmentShells.EnvironmentShells["Service"]) => Effect.Effect<A, never, R>,
+      ) =>
+        Effect.flatMap(EnvironmentShells.EnvironmentShells, use).pipe(
+          Effect.provide(state.runtimeContext()),
+        );
+      const awaitSeen = (predicate: (next: EnvironmentShells.EnvironmentShellState) => boolean) =>
+        Stream.fromQueue(seen!).pipe(Stream.filter(predicate), Stream.runHead);
+
+      return Story.make({ name: "shell-quiet-read", hosts: [box] })(
+        Story.do("record shell subscriptions", (state) =>
+          Effect.gen(function* () {
+            subs = yield* recordRpcStream(
+              state.host(box),
+              ORCHESTRATION_V2_WS_METHODS.subscribeShell,
+            );
+          }),
+        ),
+        Story.Client.registerBearer(box),
+        Story.do("await connected", (state) =>
+          state.awaitState(box.environmentId, (s) => s.phase === "connected"),
+        ),
+        Story.do("a quiet read sees the empty state and starts no sync", (state) =>
+          Effect.gen(function* () {
+            const quiet = yield* Queue.unbounded<EnvironmentShells.EnvironmentShellState>();
+            seen = quiet;
+            yield* withShells(state, (shells) =>
+              shells.quietChanges(box.environmentId).pipe(
+                Stream.runForEach((next) => Queue.offer(quiet, next)),
+                Effect.forkScoped,
+              ),
+            );
+            expect(yield* Queue.take(quiet)).toBe(EnvironmentShells.EMPTY_SHELL_STATE);
+            expect(subs!.all.length).toBe(0);
+          }),
+        ),
+        Story.do("another reader starts the sync, and the quiet read follows it", (state) =>
+          Effect.gen(function* () {
+            reader = yield* withShells(state, (shells) =>
+              shells.changes(box.environmentId).pipe(Stream.runDrain, Effect.forkScoped),
+            );
+            yield* subs!.take();
+            yield* awaitSeen((next) => next !== EnvironmentShells.EMPTY_SHELL_STATE);
+          }),
+        ),
+        Story.do("the reader leaves", () => Fiber.interrupt(reader!)),
+        Story.advance("31 seconds"),
+        Story.do("once the sync idles out, the quiet read holds nothing alive", () =>
+          Effect.gen(function* () {
+            yield* awaitSeen((next) => next === EnvironmentShells.EMPTY_SHELL_STATE);
+            yield* Deferred.await(subs!.all[0]!.closed);
+            expect(subs!.all.length).toBe(1);
+          }),
+        ),
       );
     },
   );
