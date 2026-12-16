@@ -138,7 +138,9 @@ function classifyFlowLines(source: string) {
       // an indented block's first line is already code.
       const start = (position.start.offset ?? 0) + bomOffset;
       const text = source.slice(start, (position.end.offset ?? 0) + bomOffset).trimEnd();
-      const last = position.start.line + text.split(/\r\n?|\n/u).length - 1;
+      let last = position.start.line;
+      const breaks = /\r\n?|\n/g;
+      while (breaks.test(text)) last++;
       const first = position.start.line + (source[start] === " " || source[start] === "\t" ? 0 : 1);
       for (let at = first; at < last; at++) kinds.set(at, "indented-code");
       kinds.set(last, "code-end");
