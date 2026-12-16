@@ -164,6 +164,9 @@ export const RelayAgentActivityAggregateState = Schema.Struct({
   activeCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   updatedAt: TrimmedNonEmptyString,
   activities: Schema.Array(RelayAgentActivityAggregateRow),
+  // Relay bookkeeping for alerts: threads that just finished but did not fit in `activities`.
+  // Kept in the delivered baseline and stripped before anything is sent to a device.
+  unlistedFinished: Schema.optional(Schema.Array(RelayAgentActivityAggregateRow)),
 });
 export type RelayAgentActivityAggregateState = typeof RelayAgentActivityAggregateState.Type;
 

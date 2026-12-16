@@ -578,14 +578,16 @@ const make = Effect.gen(function* () {
             current,
           ]),
         );
-        return input.aggregate.activities.every((row) => {
-          const current = currentByThread.get(`${row.environmentId}\u0000${row.threadId}`);
-          return (
-            current !== undefined &&
-            current.phase === row.phase &&
-            current.updatedAt === row.updatedAt
-          );
-        });
+        return [...input.aggregate.activities, ...(input.aggregate.unlistedFinished ?? [])].every(
+          (row) => {
+            const current = currentByThread.get(`${row.environmentId}\u0000${row.threadId}`);
+            return (
+              current !== undefined &&
+              current.phase === row.phase &&
+              current.updatedAt === row.updatedAt
+            );
+          },
+        );
       }),
       Effect.catchCause((cause) =>
         Effect.logWarning("agent-activity aggregate recheck failed; skipping queued delivery", {

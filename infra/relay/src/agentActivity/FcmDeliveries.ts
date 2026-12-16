@@ -74,7 +74,10 @@ export function androidAlertForState(
 }
 
 export function androidAlertForAggregate(input: {
-  readonly previousAggregate: Pick<RelayAgentActivityAggregateState, "activities">;
+  readonly previousAggregate: Pick<
+    RelayAgentActivityAggregateState,
+    "activities" | "unlistedFinished"
+  >;
   readonly nextAggregate: RelayAgentActivityAggregateState;
   readonly preferences: RelayAgentAwarenessPreferences;
   readonly nowMs: number;
@@ -264,7 +267,12 @@ const make = Effect.gen(function* () {
           previousAggregate &&
           aggregate
         ) {
-          const environmentIds = [...new Set(aggregate.activities.map((row) => row.environmentId))];
+          const unlistedFinished = aggregate.unlistedFinished ?? [];
+          const environmentIds = [
+            ...new Set(
+              [...aggregate.activities, ...unlistedFinished].map((row) => row.environmentId),
+            ),
+          ];
           const allowedEnvironments = new Set<string>();
           for (const environmentId of environmentIds) {
             const environmentLink = yield* links.getForUser({
@@ -285,6 +293,9 @@ const make = Effect.gen(function* () {
             nextAggregate: {
               ...aggregate,
               activities: aggregate.activities.filter((row) =>
+                allowedEnvironments.has(row.environmentId),
+              ),
+              unlistedFinished: unlistedFinished.filter((row) =>
                 allowedEnvironments.has(row.environmentId),
               ),
             },

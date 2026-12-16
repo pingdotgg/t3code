@@ -95,6 +95,9 @@ export function sanitizeAgentActivityAggregateState(
     activities: aggregate.activities
       .slice(0, MAX_ACTIVITY_ROWS)
       .map(sanitizeAgentActivityAggregateRow),
+    ...(aggregate.unlistedFinished
+      ? { unlistedFinished: aggregate.unlistedFinished.map(sanitizeAgentActivityAggregateRow) }
+      : {}),
   };
 }
 

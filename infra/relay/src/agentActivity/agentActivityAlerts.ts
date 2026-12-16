@@ -13,7 +13,7 @@ export interface AgentActivityAlert {
 
 const TERMINAL_NOTIFICATION_FRESHNESS_MS = 2 * 60 * 1_000;
 
-function isFreshTerminalNotification(updatedAt: string, nowMs: number): boolean {
+export function isFreshTerminalNotification(updatedAt: string, nowMs: number): boolean {
   const timestamp = Option.getOrNull(DateTime.make(updatedAt));
   return (
     timestamp !== null && nowMs - timestamp.epochMilliseconds <= TERMINAL_NOTIFICATION_FRESHNESS_MS
@@ -21,7 +21,10 @@ function isFreshTerminalNotification(updatedAt: string, nowMs: number): boolean 
 }
 
 type TransitionInput = {
-  readonly previousAggregate: Pick<RelayAgentActivityAggregateState, "activities"> | null;
+  readonly previousAggregate: Pick<
+    RelayAgentActivityAggregateState,
+    "activities" | "unlistedFinished"
+  > | null;
   readonly nextAggregate: RelayAgentActivityAggregateState;
   readonly preferences: RelayAgentAwarenessPreferences | null;
 };
@@ -85,9 +88,12 @@ function newlyTerminalRows(
 ): ReadonlyArray<RelayAgentActivityAggregateRow> {
   if (previousAggregate === null) return [];
   const previousPhases = new Map(
-    previousAggregate.activities.map((row) => [rowKey(row), row.phase]),
+    [...previousAggregate.activities, ...(previousAggregate.unlistedFinished ?? [])].map((row) => [
+      rowKey(row),
+      row.phase,
+    ]),
   );
-  return nextAggregate.activities.filter((row) => {
+  return [...nextAggregate.activities, ...(nextAggregate.unlistedFinished ?? [])].filter((row) => {
     if (row.phase !== "completed" && row.phase !== "failed") return false;
     const previousPhase = previousPhases.get(rowKey(row));
     return (

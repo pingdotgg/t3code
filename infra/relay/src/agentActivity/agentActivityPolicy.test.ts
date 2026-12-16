@@ -74,6 +74,42 @@ describe("shared agent activity policy", () => {
     },
   );
 
+  it("alerts on a finished thread the card never showed, once, whatever its peers are doing", () => {
+    const at = (seconds: number) => `1970-01-01T00:00:${String(seconds).padStart(2, "0")}.000Z`;
+    const make = (states: RelayAgentActivityState[], nowMs: number) =>
+      makeAggregateState({ activeStates: states, terminalState: null, nowMs })!;
+    const finishing = { ...state, threadId: ThreadId.make("finishing"), updatedAt: at(5) };
+    const waiting = Array.from({ length: 5 }, (_, i) => ({
+      ...state,
+      threadId: ThreadId.make(`waiting-${i}`),
+      phase: "waiting_for_approval" as const,
+      updatedAt: at(40),
+    }));
+    const previousAggregate = make([...waiting, finishing], 50_000);
+    // The completion is older than its peers' last update: the server holds it before publishing.
+    const finished = { ...finishing, phase: "completed" as const, updatedAt: at(30) };
+    const nextAggregate = make([...waiting, finished], 60_000);
+    expect(nextAggregate.activities.map((row) => row.phase)).not.toContain("completed");
+    const input = { previousAggregate, nextAggregate, preferences, nowMs: 60_000 };
+    expect(terminalTransitionRows({ ...input, includeUnobserved: true })).toMatchObject([
+      { threadId: "finishing", phase: "completed" },
+    ]);
+    expect(androidAlertForAggregate(input)).toMatchObject({ alert_title: "Thread" });
+
+    const repeat = { ...input, previousAggregate: nextAggregate, includeUnobserved: true };
+    expect(terminalTransitionRows(repeat)).toEqual([]);
+    // A slot opens and the finished thread reaches the card: still the same completion.
+    const shown = make([...waiting.slice(1), finished], 70_000);
+    expect(shown.activities.map((row) => row.threadId)).toContain("finishing");
+    expect(terminalTransitionRows({ ...repeat, nextAggregate: shown, nowMs: 70_000 })).toEqual([]);
+    // Past the freshness window the relay stops tracking it and it cannot alert again.
+    const later = make([...waiting, finished], 30_000 + 121_000);
+    expect(later.unlistedFinished).toBeUndefined();
+    expect(
+      terminalTransitionRows({ ...repeat, previousAggregate: later, nowMs: 30_000 + 121_000 }),
+    ).toEqual([]);
+  });
+
   it("allows fresh unobserved completions for events, but not reconciliation or repeats", () => {
     const previousAggregate = aggregate([
       { ...state, threadId: ThreadId.make("old"), phase: "completed" },
