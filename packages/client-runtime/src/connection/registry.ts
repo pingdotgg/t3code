@@ -227,6 +227,13 @@ export class EnvironmentRegistry extends Context.Service<
     readonly followStream: <A, E, R>(
       environmentId: EnvironmentId,
       stream: Stream.Stream<A, E, R>,
+      options?: {
+        readonly onRemoved?: Stream.Stream<
+          A,
+          E,
+          Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>
+        >;
+      },
     ) => Stream.Stream<A, E, Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>>;
   }
 >()("@t3tools/client-runtime/connection/registry/EnvironmentRegistry") {}
@@ -512,6 +519,13 @@ export const make = Effect.gen(function* () {
   const followStream: EnvironmentRegistry["Service"]["followStream"] = <A, E, R>(
     environmentId: EnvironmentId,
     stream: Stream.Stream<A, E, R>,
+    options?: {
+      readonly onRemoved?: Stream.Stream<
+        A,
+        E,
+        Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>
+      >;
+    },
   ) =>
     Stream.concat(
       Stream.fromEffect(SubscriptionRef.get(entries)),
@@ -530,11 +544,24 @@ export const make = Effect.gen(function* () {
       Stream.changesWith(
         (previous, current) => Option.getOrNull(previous) === Option.getOrNull(current),
       ),
-      Stream.switchMap(
-        Option.match({
-          onNone: () => Stream.empty,
-          onSome: (supervisor) =>
-            Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      Stream.mapAccum(
+        () => false,
+        (hadSupervisor, current) => [Option.isSome(current), [{ hadSupervisor, current }]] as const,
+      ),
+      Stream.switchMap(({ hadSupervisor, current }) =>
+        Option.match(current, {
+          onNone: () =>
+            hadSupervisor && options?.onRemoved !== undefined ? options.onRemoved : Stream.empty,
+          onSome: (supervisor) => {
+            const provided = Stream.provideService(
+              stream,
+              EnvironmentSupervisor.EnvironmentSupervisor,
+              supervisor,
+            );
+            return hadSupervisor && options?.onRemoved !== undefined
+              ? Stream.concat(options.onRemoved, provided)
+              : provided;
+          },
         }),
       ),
     );

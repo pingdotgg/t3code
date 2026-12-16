@@ -101,6 +101,8 @@ const make = Effect.gen(function* () {
       reconcileScheduled: false,
       mode: yield* SubscriptionRef.make<StatusMode>("local:slim"),
     };
+    const published = checkouts.get(key);
+    if (published !== undefined) return published;
     checkouts.set(key, state);
     return state;
   });

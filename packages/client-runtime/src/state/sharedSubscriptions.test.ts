@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -51,8 +50,7 @@ describe("SharedSubscriptions", () => {
           idleTimeToLive: "5 minutes",
         });
 
-        const failed = yield* Effect.exit(Stream.runHead(follow({ id: "a" })));
-        expect(Exit.isFailure(failed)).toBe(true);
+        expect(yield* Effect.flip(Stream.runHead(follow({ id: "a" })))).toBe("boom");
 
         expect(yield* Stream.runHead(follow({ id: "a" }))).toEqual(Option.some(42));
         expect(attempt).toBe(2);

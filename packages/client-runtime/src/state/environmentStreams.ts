@@ -23,6 +23,13 @@ export function runStreamInEnvironment<A, E, R>(
 export function followStreamInEnvironment<A, E, R>(
   environmentId: EnvironmentIdType,
   stream: Stream.Stream<A, E, R>,
+  options?: {
+    readonly onRemoved?: Stream.Stream<
+      A,
+      E,
+      Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>
+    >;
+  },
 ): Stream.Stream<
   A,
   E,
@@ -30,7 +37,7 @@ export function followStreamInEnvironment<A, E, R>(
 > {
   return Stream.unwrap(
     EnvironmentRegistry.EnvironmentRegistry.pipe(
-      Effect.map((registry) => registry.followStream(environmentId, stream)),
+      Effect.map((registry) => registry.followStream(environmentId, stream, options)),
     ),
   );
 }
@@ -52,24 +59,6 @@ export function removedEnvironmentIds(
         }
         return [current, removed] as const;
       },
-    ),
-  );
-}
-
-/** Emits whenever `environmentId` transitions from registered to removed in `registry.entries`. */
-export function environmentRemovals(
-  environmentId: EnvironmentIdType,
-): Stream.Stream<boolean, never, EnvironmentRegistry.EnvironmentRegistry> {
-  return Stream.unwrap(
-    EnvironmentRegistry.EnvironmentRegistry.pipe(
-      Effect.map((registry) =>
-        SubscriptionRef.changes(registry.entries).pipe(
-          Stream.map((entries) => entries.has(environmentId)),
-          Stream.changes,
-          Stream.dropWhile((registered) => !registered),
-          Stream.filter((registered) => !registered),
-        ),
-      ),
     ),
   );
 }

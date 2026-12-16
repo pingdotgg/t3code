@@ -631,28 +631,25 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const sessions = yield* EnvironmentSessions.EnvironmentSessions;
   const registrationTokens = new Map<EnvironmentId, number>();
-  const activeConfigs = new Set<EnvironmentId>();
-  const activeFetched = new Map<
-    EnvironmentId,
-    {
-      readonly machineCatalogs: SubscriptionRef.SubscriptionRef<
-        ReadonlyArray<FetchedMachineCatalog>
-      >;
-      readonly workspaceSnapshots: SubscriptionRef.SubscriptionRef<
-        ReadonlyArray<FetchedWorkspaceSnapshot>
-      >;
-    }
-  >();
+  interface FetchedLists {
+    readonly machineCatalogs: SubscriptionRef.SubscriptionRef<ReadonlyArray<FetchedMachineCatalog>>;
+    readonly workspaceSnapshots: SubscriptionRef.SubscriptionRef<
+      ReadonlyArray<FetchedWorkspaceSnapshot>
+    >;
+    holders: number;
+  }
+  const activeFetched = new Map<EnvironmentId, FetchedLists>();
   // Lists and snapshots outlive readers across disconnects, but clear on explicit removal.
   const fetched = yield* RcMap.make({
     lookup: (environmentId: EnvironmentId) =>
       Effect.acquireRelease(
         Effect.gen(function* () {
-          const lists = {
+          const lists: FetchedLists = {
             machineCatalogs: yield* SubscriptionRef.make<ReadonlyArray<FetchedMachineCatalog>>([]),
             workspaceSnapshots: yield* SubscriptionRef.make<
               ReadonlyArray<FetchedWorkspaceSnapshot>
             >([]),
+            holders: 0,
           };
           activeFetched.set(environmentId, lists);
           return lists;
@@ -664,6 +661,22 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
       ),
     idleTimeToLive: Duration.infinity,
   });
+  const acquireFetched = (environmentId: EnvironmentId) =>
+    Effect.acquireRelease(
+      Effect.map(RcMap.get(fetched, environmentId), (lists) => {
+        lists.holders += 1;
+        return lists;
+      }),
+      (lists) =>
+        Effect.gen(function* () {
+          lists.holders -= 1;
+          if (lists.holders > 0 || activeFetched.get(environmentId) !== lists) return;
+          const entries = yield* SubscriptionRef.get(registry.entries);
+          if (!entries.has(environmentId)) {
+            yield* RcMap.invalidate(fetched, environmentId);
+          }
+        }),
+    );
   yield* removedEnvironmentIds(registry).pipe(
     Stream.runForEach((environmentId) =>
       Effect.gen(function* () {
@@ -672,11 +685,11 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
         if (lists !== undefined) {
           yield* SubscriptionRef.set(lists.machineCatalogs, []);
           yield* SubscriptionRef.set(lists.workspaceSnapshots, []);
-        }
-        // Keep the cleared refs shared while a cached config entry still references them;
-        // once that config entry leaves, its finalizer evicts `fetched` if still unregistered.
-        if (!activeConfigs.has(environmentId)) {
-          yield* RcMap.invalidate(fetched, environmentId);
+          // Keep the cleared refs shared while any config or snapshot reader still holds them;
+          // the last holder evicts `fetched` on release if the environment is still unregistered.
+          if (lists.holders === 0) {
+            yield* RcMap.invalidate(fetched, environmentId);
+          }
         }
       }),
     ),
@@ -684,17 +697,7 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
   );
   const configs = yield* RcMap.make({
     lookup: Effect.fn("EnvironmentServers.syncConfig")(function* (environmentId: EnvironmentId) {
-      activeConfigs.add(environmentId);
-      yield* Effect.addFinalizer(() =>
-        Effect.gen(function* () {
-          activeConfigs.delete(environmentId);
-          const entries = yield* SubscriptionRef.get(registry.entries);
-          if (!entries.has(environmentId)) {
-            yield* RcMap.invalidate(fetched, environmentId);
-          }
-        }),
-      );
-      const lists = yield* RcMap.get(fetched, environmentId);
+      const lists = yield* acquireFetched(environmentId);
       const projection = yield* SubscriptionRef.make(Option.none<ServerConfigProjection>());
       yield* followStreamInEnvironment(
         environmentId,
@@ -704,6 +707,7 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
             SubscriptionRef.changes(lists.machineCatalogs),
           ).pipe(Effect.map(SubscriptionRef.changes)),
         ),
+        { onRemoved: Stream.make(Option.none<ServerConfigProjection>()) },
       ).pipe(
         Stream.runForEach((next) => SubscriptionRef.set(projection, next)),
         Effect.forkScoped,
@@ -734,6 +738,7 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
         Stream.unwrap(
           makeEnvironmentServerWelcomeState().pipe(Effect.map(SubscriptionRef.changes)),
         ),
+        { onRemoved: Stream.make(EMPTY_SERVER_LIFECYCLE_STATE) },
       ).pipe(
         Stream.changesWith((a, b) => a === b),
         Stream.runForEach((next) => SubscriptionRef.set(lifecycle, next)),
@@ -801,7 +806,7 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
       Stream.unwrap(Effect.map(RcMap.get(lifecycles, environmentId), SubscriptionRef.changes)),
     workspaceSnapshots: (environmentId) =>
       Stream.unwrap(
-        Effect.map(RcMap.get(fetched, environmentId), (lists) =>
+        Effect.map(acquireFetched(environmentId), (lists) =>
           SubscriptionRef.changes(lists.workspaceSnapshots),
         ),
       ),

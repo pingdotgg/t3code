@@ -63,7 +63,7 @@ import {
   restoreCachedProjectionVisibility,
 } from "./orchestrationV2Projection.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
-import { environmentRemovals, removedEnvironmentIds } from "./environmentStreams.ts";
+import { removedEnvironmentIds } from "./environmentStreams.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import { fetchEnvironmentThreadHistoryPage } from "./threadHistoryHttp.ts";
@@ -1796,7 +1796,8 @@ const make = Effect.gen(function* () {
   const historyController = yield* Effect.serviceOption(
     ThreadHistoryController.ThreadHistoryController,
   );
-  const activeResumes = new Map<EnvironmentIdType, Set<ThreadResumeCache>>();
+  const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
+  const activeStateKeys = new Set<string>();
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
   const resumes = yield* RcMap.make({
     lookup: (key: string) =>
@@ -1806,28 +1807,30 @@ const make = Effect.gen(function* () {
           const cache: ThreadResumeCache = { snapshot: undefined, owner: undefined };
           let entries = activeResumes.get(environmentId);
           if (entries === undefined) {
-            entries = new Set();
+            entries = new Map();
             activeResumes.set(environmentId, entries);
           }
-          entries.add(cache);
+          entries.set(key, cache);
           return cache;
         }),
         (cache) =>
           Effect.sync(() => {
             const { environmentId } = parseThreadKey(key);
             const entries = activeResumes.get(environmentId);
-            if (entries === undefined) return;
-            entries.delete(cache);
+            if (entries === undefined || entries.get(key) !== cache) return;
+            entries.delete(key);
             if (entries.size === 0) activeResumes.delete(environmentId);
           }),
       ),
     idleTimeToLive: THREAD_SNAPSHOT_IDLE_TTL_MS,
   });
-  // Clear retained resume snapshots on explicit removal even when no thread reader is mounted.
+  // Clear idle resume snapshots on explicit removal when no live thread sync owns them;
+  // mounted thread syncs clear their own resume after stopping inside `onRemoved`.
   yield* removedEnvironmentIds(registry).pipe(
     Stream.runForEach((environmentId) =>
       Effect.sync(() => {
-        for (const cache of activeResumes.get(environmentId) ?? []) {
+        for (const [key, cache] of activeResumes.get(environmentId) ?? []) {
+          if (activeStateKeys.has(key)) continue;
           cache.snapshot = undefined;
           cache.owner = undefined;
         }
@@ -1839,27 +1842,31 @@ const make = Effect.gen(function* () {
     lookup: Effect.fn("EnvironmentThreads.sync")(function* (key: string) {
       const { environmentId, threadId } = parseThreadKey(key);
       const resume = yield* RcMap.get(resumes, key);
+      activeStateKeys.add(key);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          activeStateKeys.delete(key);
+        }),
+      );
       const state = yield* SubscriptionRef.make(
         resume.snapshot === undefined
           ? EMPTY_ENVIRONMENT_THREAD_STATE
           : cachedThreadState(resume.snapshot.state),
       );
-      yield* Stream.merge(
-        followStreamInEnvironment(
-          environmentId,
-          Stream.unwrap(
-            makeEnvironmentThreadState(threadId, resume).pipe(Effect.map(SubscriptionRef.changes)),
-          ),
+      yield* followStreamInEnvironment(
+        environmentId,
+        Stream.unwrap(
+          makeEnvironmentThreadState(threadId, resume).pipe(Effect.map(SubscriptionRef.changes)),
         ),
-        environmentRemovals(environmentId).pipe(
-          Stream.tap(() =>
+        {
+          onRemoved: Stream.fromEffect(
             Effect.sync(() => {
               resume.snapshot = undefined;
               resume.owner = undefined;
+              return EMPTY_ENVIRONMENT_THREAD_STATE;
             }),
           ),
-          Stream.as(EMPTY_ENVIRONMENT_THREAD_STATE),
-        ),
+        },
       ).pipe(
         Stream.runForEach((next) => SubscriptionRef.set(state, next)),
         Effect.forkScoped,

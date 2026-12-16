@@ -7,6 +7,7 @@ import {
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -271,7 +272,7 @@ effectIt.effect(
             const visits = Context.get(services, ThreadVisits);
             const shells = Context.get(state.runtimeContext(), EnvironmentShells.EnvironmentShells);
 
-            // 1. Viewing gate WITH live transport: while hidden, receiving a fresh live shell must not send a visit.
+            // 1. Viewing gate WITH live transport: while hidden, fresh live shells must not send visits.
             yield* visits
               .track({ environmentId: box.environmentId, threadId })
               .pipe(Effect.forkScoped);
@@ -279,7 +280,17 @@ effectIt.effect(
             sub1.send(
               {
                 kind: "snapshot",
-                snapshot: { ...v2ShellSnapshot, snapshotSequence: 1, threads: [thread] },
+                snapshot: {
+                  ...v2ShellSnapshot,
+                  snapshotSequence: 1,
+                  threads: [
+                    {
+                      ...thread,
+                      updatedAt: DateTime.makeUnsafe(at(10)),
+                      lastVisitedAt: DateTime.makeUnsafe(at(0)),
+                    },
+                  ],
+                },
               },
               { kind: "synchronized" },
             );
@@ -289,24 +300,21 @@ effectIt.effect(
               ),
               Stream.runHead,
             );
+            yield* TestClock.adjust("1 second");
             expect(yield* Queue.size(commands)).toBe(0);
 
-            // 2. Becoming visible while connected immediately sends thread.visit with opened: true.
-            rejectNextVisit = true;
-            yield* SubscriptionRef.set(viewing, true);
-            expect(yield* Queue.take(commands)).toMatchObject({
-              type: "thread.visit",
-              threadId,
-              opened: true,
-            });
-
-            // 3. A rejected visit waits for a newer session generation rather than retrying on the same session.
             sub1.send({
               kind: "snapshot",
               snapshot: {
                 ...v2ShellSnapshot,
                 snapshotSequence: 2,
-                threads: [{ ...thread, title: "Still on session 1" }],
+                threads: [
+                  {
+                    ...thread,
+                    updatedAt: DateTime.makeUnsafe(at(20)),
+                    lastVisitedAt: DateTime.makeUnsafe(at(0)),
+                  },
+                ],
               },
             });
             yield* shells.changes(box.environmentId).pipe(
@@ -315,11 +323,46 @@ effectIt.effect(
               ),
               Stream.runHead,
             );
+            yield* TestClock.adjust("1 second");
             expect(yield* Queue.size(commands)).toBe(0);
 
-            // 4. Reconnecting starts generation 2 and retries once the retry throttle elapses.
-            yield* Story.Client.reconnect(box, { minGeneration: 2 }).run(state);
+            // 2. Becoming visible sends only the current watermark (never the earlier hidden at(10)).
+            rejectNextVisit = true;
+            yield* SubscriptionRef.set(viewing, true);
+            expect(yield* Queue.take(commands)).toMatchObject({
+              type: "thread.visit",
+              threadId,
+              visitedAt: at(20),
+              opened: true,
+            });
+
+            // 3. A rejected visit waits for a newer session generation even after the retry throttle expires.
+            sub1.send({
+              kind: "snapshot",
+              snapshot: {
+                ...v2ShellSnapshot,
+                snapshotSequence: 3,
+                threads: [
+                  {
+                    ...thread,
+                    updatedAt: DateTime.makeUnsafe(at(20)),
+                    lastVisitedAt: DateTime.makeUnsafe(at(0)),
+                    title: "Still on session 1",
+                  },
+                ],
+              },
+            });
+            yield* shells.changes(box.environmentId).pipe(
+              Stream.filter((current) =>
+                Option.exists(current.snapshot, (snap) => snap.snapshotSequence >= 3),
+              ),
+              Stream.runHead,
+            );
             yield* TestClock.adjust(`${VISIT_RETRY_THROTTLE_MS} millis`);
+            expect(yield* Queue.size(commands)).toBe(0);
+
+            // 4. Reconnecting starts generation 2 and retries now that the throttle has already elapsed.
+            yield* Story.Client.reconnect(box, { minGeneration: 2 }).run(state);
             expect(yield* Queue.take(commands)).toMatchObject({
               type: "thread.visit",
               threadId,

@@ -41,7 +41,6 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -1047,23 +1046,25 @@ export function createServerEnvironmentAtoms<R, E>(
     (subscription) =>
       subscription.omitKeybindings !== true && subscription.keybindingsOverridesOnly === true,
   );
-  const configProjectionFamily = Atom.family((environmentId: EnvironmentId) =>
-    runtime
-      .atom(
-        Stream.unwrap(
-          Effect.map(EnvironmentServers.EnvironmentServers, (servers) =>
-            servers.projection(environmentId).pipe(
-              Stream.filterMap((projection) =>
-                Option.match(projection, {
-                  onNone: () => Result.failVoid,
-                  onSome: (value) => Result.succeed(value),
-                }),
-              ),
-            ),
-          ),
+  const configProjectionStreamFamily = Atom.family((environmentId: EnvironmentId) =>
+    runtime.atom(
+      Stream.unwrap(
+        Effect.map(EnvironmentServers.EnvironmentServers, (servers) =>
+          servers.projection(environmentId),
         ),
-      )
-      .pipe(Atom.withLabel(`environment-data:server:config-projection:${environmentId}`)),
+      ),
+    ),
+  );
+  const configProjectionFamily = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const current = get(configProjectionStreamFamily(environmentId));
+      return AsyncResult.flatMap(current, (projection) =>
+        Option.match(projection, {
+          onNone: () => AsyncResult.initial(current.waiting),
+          onSome: (value) => AsyncResult.success(value, { waiting: current.waiting }),
+        }),
+      );
+    }).pipe(Atom.withLabel(`environment-data:server:config-projection:${environmentId}`)),
   );
   const configProjection = (target: {
     readonly environmentId: EnvironmentId;
@@ -1825,6 +1826,7 @@ export function createServerEnvironmentAtoms<R, E>(
     refreshProviders: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:refresh-providers",
       tag: WS_METHODS.serverRefreshProviders,
+      // Untraced: the RPC command wrapper and `EnvironmentServers.recordProviderRefresh` own the spans.
       execute: Effect.fnUntraced(function* (input, registry, environmentId) {
         const { instanceId, cwd } = input;
         const currentConfig: ServerConfig | null = registry.get(configValueAtom(environmentId));

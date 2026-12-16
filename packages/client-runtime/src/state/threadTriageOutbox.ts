@@ -152,8 +152,6 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
             ? stored.filter((entry) => entry.commandId !== commandId)
             : stored,
         ).pipe(Effect.ignore);
-  const forgetPending = (thread: ScopedThreadRef) =>
-    pendingFor(thread).pipe(Effect.flatMap((entry) => forget(entry?.commandId)));
 
   // What the current live replay read first; a change stored after that needs a new replay.
   const replayed = new Map<EnvironmentId, ReadonlySet<CommandId>>();
@@ -315,9 +313,10 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     // Read before sending: the change is judged against what the user saw when acting.
     const snapshot = Option.getOrNull((yield* shellState(thread.environmentId)).snapshot);
     const row = snapshot?.threads.find((candidate) => candidate.id === thread.threadId);
+    const priorCommandId = (yield* pendingFor(thread))?.commandId;
     return yield* send.pipe(
-      // The server now has a newer decision than the queued one.
-      Effect.tap(() => forgetPending(thread)),
+      // The server now has a newer decision than the action queued before this send.
+      Effect.tap(() => forget(priorCommandId)),
       Effect.catchIf(
         (error): error is E & EnvironmentRpcUnavailableError => isUnavailable(error),
         (unavailable) =>
@@ -336,7 +335,7 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
             const restarts = replayRestarts.get(thread.environmentId);
             if (
               restarts !== undefined &&
-              replayed.get(thread.environmentId)?.has(queued.value) === false
+              replayed.get(thread.environmentId)?.has(queued.value) !== true
             ) {
               yield* SubscriptionRef.update(restarts, (count) => count + 1);
             }
@@ -374,8 +373,9 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
       return removed ? kept : stored;
     });
     if (removed && !live) return CANCELLED_ON_DEVICE;
+    const priorCommandId = (yield* pendingFor(thread))?.commandId;
     return yield* send.pipe(
-      Effect.tap(() => forgetPending(thread)),
+      Effect.tap(() => forget(priorCommandId)),
       // The connection dropped before the shell noticed, so nothing was sent.
       Effect.catchIf(
         (error): error is E & EnvironmentRpcUnavailableError => isUnavailable(error),

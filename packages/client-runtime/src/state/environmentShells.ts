@@ -52,7 +52,6 @@ import {
   reuseUnchangedThreadShells,
   sameThreadPullRequests,
 } from "./shellReducer.ts";
-import { environmentRemovals } from "./environmentStreams.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 
 export type EnvironmentShellStatus = "empty" | "cached" | "synchronizing" | "live";
@@ -137,7 +136,9 @@ function withoutDeferredPullRequests(value: DeferredShellSnapshot): Orchestratio
 const SHELL_SYNCHRONIZATION_ERROR_MESSAGE = msg("Could not synchronize environment data.");
 
 /** The shell stream failed; the rows it already holds stay on screen. */
-export class ShellSyncError extends Schema.TaggedError<ShellSyncError>()("ShellSyncError", {}) {
+export class ShellSyncError extends Schema.TaggedError<ShellSyncError>()("ShellSyncError", {
+  cause: Schema.Defect(),
+}) {
   override get message(): string {
     return SHELL_SYNCHRONIZATION_ERROR_MESSAGE;
   }
@@ -435,7 +436,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         SubscriptionRef.update(state, (current) => ({
           ...current,
           status: shellStatusForSnapshot(current.snapshot),
-          error: Option.some(new ShellSyncError()),
+          error: Option.some(new ShellSyncError({ cause: error })),
         })),
       ),
     );
@@ -1348,12 +1349,10 @@ const make = Effect.gen(function* () {
   const states = yield* RcMap.make({
     lookup: Effect.fn("EnvironmentShells.sync")(function* (environmentId: EnvironmentId) {
       const state = yield* SubscriptionRef.make(EMPTY_SHELL_STATE);
-      yield* Stream.merge(
-        followStreamInEnvironment(
-          environmentId,
-          Stream.unwrap(makeEnvironmentShellState().pipe(Effect.map(SubscriptionRef.changes))),
-        ),
-        environmentRemovals(environmentId).pipe(Stream.as(EMPTY_SHELL_STATE)),
+      yield* followStreamInEnvironment(
+        environmentId,
+        Stream.unwrap(makeEnvironmentShellState().pipe(Effect.map(SubscriptionRef.changes))),
+        { onRemoved: Stream.make(EMPTY_SHELL_STATE) },
       ).pipe(
         Stream.runForEach((next) => SubscriptionRef.set(state, next)),
         Effect.forkScoped,

@@ -124,10 +124,12 @@ function initialConfigOption<E>(
 const supervisorChanges = <A>(
   environmentId: EnvironmentId,
   select: (supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"]) => Stream.Stream<A>,
+  onRemoved?: Stream.Stream<A>,
 ) =>
   followStreamInEnvironment(
     environmentId,
     Stream.unwrap(EnvironmentSupervisor.EnvironmentSupervisor.pipe(Effect.map(select))),
+    onRemoved === undefined ? undefined : { onRemoved },
   );
 
 /**
@@ -135,22 +137,33 @@ const supervisorChanges = <A>(
  * the server config, not this.
  */
 export const initialConfigChanges = (environmentId: EnvironmentId) =>
-  supervisorChanges(environmentId, (supervisor) =>
-    SubscriptionRef.changes(supervisor.session).pipe(
-      Stream.mapEffect(
-        Option.match({
-          onNone: () => Effect.succeed(Option.none<ServerConfig>()),
-          onSome: (session) => initialConfigOption(session.initialConfig),
-        }),
+  supervisorChanges(
+    environmentId,
+    (supervisor) =>
+      SubscriptionRef.changes(supervisor.session).pipe(
+        Stream.mapEffect(
+          Option.match({
+            onNone: () => Effect.succeed(Option.none<ServerConfig>()),
+            onSome: (session) => initialConfigOption(session.initialConfig),
+          }),
+        ),
       ),
-    ),
+    Stream.make(Option.none<ServerConfig>()),
   );
 
 export const preparedConnectionChanges = (environmentId: EnvironmentId) =>
-  supervisorChanges(environmentId, (supervisor) => SubscriptionRef.changes(supervisor.prepared));
+  supervisorChanges(
+    environmentId,
+    (supervisor) => SubscriptionRef.changes(supervisor.prepared),
+    Stream.make(Option.none<PreparedConnection>()),
+  );
 
 export const transportSessionChanges = (environmentId: EnvironmentId) =>
-  supervisorChanges(environmentId, (supervisor) => SubscriptionRef.changes(supervisor.session));
+  supervisorChanges(
+    environmentId,
+    (supervisor) => SubscriptionRef.changes(supervisor.session),
+    Stream.make(Option.none<RpcSession>()),
+  );
 
 export type EnvironmentConnection = readonly [SupervisorConnectionState, Option.Option<RpcSession>];
 
@@ -262,12 +275,36 @@ const make = Effect.gen(function* () {
     lookup: Effect.fn("EnvironmentSessions.sync")(function* (environmentId: EnvironmentId) {
       const session = yield* SubscriptionRef.make(Option.none<RpcSession>());
       const generation = yield* SubscriptionRef.make(0);
+      const sessionStateCache = yield* Ref.make(Option.none<CachedSessionState>());
       let seenGeneration = INITIAL_SESSION_GENERATION;
       // Update generation before session from the same connection stream so readers waiting on
       // transportSession observe the established session's generation without racing.
-      yield* connectionChanges(environmentId).pipe(
+      yield* followStreamInEnvironment(
+        environmentId,
+        Stream.unwrap(
+          EnvironmentSupervisor.EnvironmentSupervisor.pipe(
+            Effect.map((supervisor) =>
+              SubscriptionRef.changes(supervisor.state).pipe(
+                Stream.zipLatest(SubscriptionRef.changes(supervisor.session)),
+              ),
+            ),
+          ),
+        ),
+        {
+          onRemoved: Stream.fromEffect(
+            Ref.set(sessionStateCache, Option.none()).pipe(
+              Effect.as(null as EnvironmentConnection | null),
+            ),
+          ),
+        },
+      ).pipe(
         Stream.runForEach((connection) =>
           Effect.gen(function* () {
+            if (connection === null) {
+              seenGeneration = { ...seenGeneration, session: null };
+              yield* SubscriptionRef.set(session, Option.none());
+              return;
+            }
             const next = nextSessionGeneration(seenGeneration, connection);
             if (next.count !== seenGeneration.count) {
               seenGeneration = next;
@@ -293,7 +330,7 @@ const make = Effect.gen(function* () {
         ),
         session,
         generation,
-        sessionState: yield* Ref.make(Option.none<CachedSessionState>()),
+        sessionState: sessionStateCache,
         sessionStateLock: yield* Semaphore.make(1),
       };
       return entry;
@@ -314,40 +351,65 @@ const make = Effect.gen(function* () {
     Effect.scoped(
       Effect.gen(function* () {
         const entry = yield* RcMap.get(entries, environmentId);
-        const [prepared, session] = yield* SubscriptionRef.changes(entry.prepared).pipe(
-          Stream.zipLatest(SubscriptionRef.changes(entry.session)),
-          Stream.filterMap(([prepared, session]) =>
-            Option.isSome(prepared) && Option.isSome(session)
-              ? Result.succeed([prepared.value, session.value] as const)
-              : Result.failVoid,
-          ),
-          Stream.runHead,
-          Effect.flatMap(Option.match({ onNone: () => Effect.never, onSome: Effect.succeed })),
-        );
-        return yield* entry.sessionStateLock.withPermits(1)(
-          Effect.gen(function* () {
-            const now = yield* Clock.currentTimeMillis;
-            const cached = Option.getOrUndefined(yield* Ref.get(entry.sessionState));
-            if (
-              cached?.session === session &&
-              sameHttpAuthorization(cached.httpAuthorization, prepared.httpAuthorization) &&
-              now - cached.at < SESSION_STATE_STALE_MS
-            ) {
-              return cached.state;
-            }
-            const state = yield* fetchSessionStateWith(prepared, services);
-            yield* Ref.set(
-              entry.sessionState,
-              Option.some({
-                session,
-                httpAuthorization: prepared.httpAuthorization,
-                at: now,
-                state,
-              }),
-            );
-            return state;
-          }),
-        );
+        const awaitLive = () =>
+          SubscriptionRef.changes(entry.prepared).pipe(
+            Stream.zipLatest(SubscriptionRef.changes(entry.session)),
+            Stream.filterMap(([prepared, session]) =>
+              Option.isSome(prepared) && Option.isSome(session)
+                ? Result.succeed([prepared.value, session.value] as const)
+                : Result.failVoid,
+            ),
+            Stream.runHead,
+            Effect.flatMap(Option.match({ onNone: () => Effect.never, onSome: Effect.succeed })),
+          );
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          yield* awaitLive();
+          const result = yield* entry.sessionStateLock.withPermits(1)(
+            Effect.gen(function* () {
+              const currentPrepared = yield* SubscriptionRef.get(entry.prepared);
+              const currentSession = yield* SubscriptionRef.get(entry.session);
+              if (Option.isNone(currentPrepared) || Option.isNone(currentSession)) {
+                return Option.none<AuthSessionState>();
+              }
+              const prepared = currentPrepared.value;
+              const session = currentSession.value;
+              const now = yield* Clock.currentTimeMillis;
+              const cached = Option.getOrUndefined(yield* Ref.get(entry.sessionState));
+              if (
+                cached?.session === session &&
+                sameHttpAuthorization(cached.httpAuthorization, prepared.httpAuthorization) &&
+                now - cached.at < SESSION_STATE_STALE_MS
+              ) {
+                return Option.some(cached.state);
+              }
+              const state = yield* fetchSessionStateWith(prepared, services);
+              const afterPrepared = yield* SubscriptionRef.get(entry.prepared);
+              const afterSession = yield* SubscriptionRef.get(entry.session);
+              const stillMatches =
+                Option.getOrNull(afterSession) === session &&
+                Option.isSome(afterPrepared) &&
+                sameHttpAuthorization(
+                  afterPrepared.value.httpAuthorization,
+                  prepared.httpAuthorization,
+                );
+              if (stillMatches) {
+                yield* Ref.set(
+                  entry.sessionState,
+                  Option.some({
+                    session,
+                    httpAuthorization: prepared.httpAuthorization,
+                    at: yield* Clock.currentTimeMillis,
+                    state,
+                  }),
+                );
+                return Option.some(state);
+              }
+              return attempt === 2 ? Option.some(state) : Option.none<AuthSessionState>();
+            }),
+          );
+          if (Option.isSome(result)) return result.value;
+        }
+        return yield* Effect.die("unreachable");
       }),
     );
 

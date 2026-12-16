@@ -1086,10 +1086,21 @@ describe("Spec: Environment Shell Synchronization", () => {
                 ThreadCommandQueue.ThreadCommandQueue,
               );
 
-              // Subscribe to EnvironmentShells to drive the real host shell stream.
-              const watchShell = yield* shells
-                .changes(box.environmentId)
-                .pipe(Stream.runDrain, Effect.forkScoped);
+              // Subscribe to EnvironmentShells to drive the real host shell stream and observe removal.
+              let sawPopulated = false;
+              const clearedAfterRemoval = yield* Deferred.make<void>();
+              const watchShell = yield* shells.changes(box.environmentId).pipe(
+                Stream.runForEach((current) => {
+                  if (Option.isSome(current.snapshot)) {
+                    sawPopulated = true;
+                    return Effect.void;
+                  }
+                  return sawPopulated
+                    ? Deferred.succeed(clearedAfterRemoval, undefined)
+                    : Effect.void;
+                }),
+                Effect.forkScoped,
+              );
               const sub = yield* stream.take();
               sub.send(
                 { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 1 } },
@@ -1130,13 +1141,9 @@ describe("Spec: Environment Shell Synchronization", () => {
               // The shell at the receipt sequence is authoritative, even when it disagrees.
               yield* awaitTitle(v2ThreadShell.title);
 
-              // Explicit environment removal resets the shared shell ref back to empty.
+              // Explicit environment removal resets the active shell reader back to empty.
               yield* state.registry().remove(box.environmentId);
-              const afterRemoval = yield* shells.changes(box.environmentId).pipe(
-                Stream.filter((current) => Option.isNone(current.snapshot)),
-                Stream.runHead,
-              );
-              expect(Option.isSome(afterRemoval)).toBe(true);
+              yield* Deferred.await(clearedAfterRemoval);
               yield* Fiber.interrupt(watchShell);
             }),
         ),

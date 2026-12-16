@@ -392,6 +392,9 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
               expect(sessionFetches).toBe(1);
 
               // Replacing the bearer credential on the same connected session must bust the 30s cache.
+              const sessionBefore = yield* sessions
+                .transportSession(target.environmentId)
+                .pipe(Stream.filter(Option.isSome), Stream.runHead);
               yield* state.platform.setPlatformRegistrations([registration(host, "token-v2")]);
               yield* sessions.preparedConnection(target.environmentId).pipe(
                 Stream.filter((prepared) =>
@@ -404,6 +407,10 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
                 ),
                 Stream.runHead,
               );
+              const sessionAfter = yield* sessions
+                .transportSession(target.environmentId)
+                .pipe(Stream.filter(Option.isSome), Stream.runHead);
+              expect(Option.getOrNull(sessionAfter)).toBe(Option.getOrNull(sessionBefore));
               yield* sessions.authorize(target.environmentId, WS_METHODS.scheduledTasksDelete);
               expect(sessionFetches).toBe(2);
             }),
