@@ -9,7 +9,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
-  type OrchestratorMcpThreadReadResult,
+  OrchestratorMcpThreadReadResult,
   ProjectId,
   ProviderInstanceId,
   RunAttemptId,
@@ -24,6 +24,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -35,6 +36,7 @@ import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 
+const encodeThreadRead = Schema.encodeEffect(OrchestratorMcpThreadReadResult);
 const environmentId = EnvironmentId.make("environment-mcp-orchestrator-detail");
 const environmentDescriptor = descriptorOf(environmentId, "MCP activity test");
 const projectId = ProjectId.make("project-mcp-orchestrator-detail");
@@ -361,14 +363,17 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           activeRunId,
           activityRunStatus: "running",
         };
+        const earlierRunId = RunId.make("run-mcp-earlier");
         let pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"] = [
           {
             taskId: "task-subagent",
+            runId: earlierRunId,
             kind: "subagent",
             parentTaskId: "task-parent",
             providerInstanceId: parentInstanceId,
             childThreadId,
           },
+          { taskId: "legacy", kind: "command" },
         ];
         const pullRequestLink = (
           number: number,
@@ -466,8 +471,10 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           expect(result.recentRuns.map((run) => run.ordinal)).toEqual([2]);
           expect(result.thread.pinned).toBe(true);
           expect(result.thread.blockedOnThreadWait).toBe(true);
-          expect(result.thread.pendingBackgroundTasks).toEqual([
-            { taskId: "task-subagent", kind: "subagent", childThreadId },
+          const encoded = yield* encodeThreadRead(result);
+          expect(encoded.thread.pendingBackgroundTasks).toEqual([
+            { taskId: "task-subagent", runId: earlierRunId, kind: "subagent", childThreadId },
+            { taskId: "legacy", kind: "command" },
           ]);
           // Every page read must not repeat each linked PR, and an open PR shows whether it is watched.
           // A thread with many open PRs previews a few, watched first, then newest.
@@ -623,6 +630,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           toolOutput: {
             webhookUrl: `https://relay.test/v1/hooks/0123456789abcdef/task-1/${webhookToken}`,
             path: `/api/hooks/task-1/${webhookToken}`,
+            escaped: "/api/hooks/task-2/example".replaceAll("/", "\\/"),
+            encoded: "/api/hooks/task-3/%41bc%44?test=1",
           },
         }),
       ];
@@ -740,6 +749,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         const webhookToolText = webhookTool.items[0]?.text ?? "";
         expect(webhookToolText).toContain("/v1/hooks/0123456789abcdef/task-1/[withheld]");
         expect(webhookToolText).toContain("/api/hooks/task-1/[withheld]");
+        expect(webhookToolText).toContain("task-2\\\\/[withheld]");
+        expect(webhookToolText).toContain("/api/hooks/task-3/[withheld]?test=1");
         expect(webhookToolText).not.toContain(webhookToken);
         expect(webhookToolText).not.toContain('"s3"');
         expect(webhookToolText).not.toContain('\n  "');
