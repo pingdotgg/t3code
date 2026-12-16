@@ -39,13 +39,14 @@ export function offerablePromptSuggestion(
   suggestion: string,
 ): string | null {
   const text = suggestion.trim();
-  // Delegated threads have no one typing. Delegated completion wakes and PR watch updates
-  // arrive as user input, so a prediction can imitate one even after a human turn.
+  // Delegated threads have no one typing. Task and thread completion notices and PR watch
+  // updates arrive as user input, so a prediction can imitate one even after a human turn.
   // Models asked to "reply with nothing" sometimes send a lone dash or ellipsis instead.
   if (
     !/[\p{L}\p{N}]/u.test(text) ||
     isDelegatedAppThread(turn.appThread) ||
     text.startsWith("Delegated task") ||
+    /^The thread you launched, .+, ended:/is.test(text) ||
     /^Update on pull request #\d+(?: \(|[,:])/i.test(text) ||
     repeatsAttachmentPrompt(turn, text)
   ) {
