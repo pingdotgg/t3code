@@ -153,6 +153,9 @@ function pdfFindText(runs: readonly string[]) {
 export function pdfFindIncludes(text: string, query: string) {
   const needle = foldPdfFindCharacters(query).replace(/\s+/g, " ");
   if (!needle.trim()) return false;
+  if (!needle.includes(" ") && !/[^\x00-\x7f]/.test(text) && !text.includes("-\n")) {
+    return text.toLowerCase().includes(needle);
+  }
   return foldPdfFindCharacters(text)
     .replace(/(\p{L})-\n(?=\p{L})/gu, "$1")
     .replace(CJK_WRAP, "$1")
