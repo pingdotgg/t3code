@@ -46,6 +46,7 @@ import type { PdfViewState } from "./PdfViewer";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
+import { useHtmlRenderContentHeight } from "~/hooks/useHtmlRenderContentHeight";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { shortcutConflictKey } from "~/keybindings";
 import { useOpenIssueLink } from "~/lib/openIssueLink";
@@ -365,7 +366,8 @@ export function HtmlRenderDocument(props: {
     () =>
       `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}`,
   );
-  const [loaded, setLoaded] = useState(false);
+  const contentHeight = useHtmlRenderContentHeight(frameRef, props.onContentHeight);
+  const { loaded } = contentHeight;
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
   const postTheme = () => {
     frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
@@ -464,7 +466,7 @@ export function HtmlRenderDocument(props: {
   const onFrameMessage = useEffectEvent((frame: HTMLIFrameElement, event: MessageEvent) => {
     const height = readHtmlRenderContentHeight(event.data);
     if (height !== undefined) {
-      props.onContentHeight?.(height);
+      contentHeight.report(frame, height);
       return;
     }
     if (frame.ownerDocument.activeElement !== frame) return;
@@ -520,7 +522,7 @@ export function HtmlRenderDocument(props: {
         allow="fullscreen"
         loading={props.onUnhandledEscape === undefined ? "lazy" : "eager"}
         onLoad={(event) => {
-          setLoaded(true);
+          contentHeight.onLoad();
           const frame = event.currentTarget;
           // A navigation can leave the frame element focused while keys still go to the old document.
           if (
