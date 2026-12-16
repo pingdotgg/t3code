@@ -1,7 +1,4 @@
-import {
-  type ActiveTurnComposerAction,
-  resolveComposerDispatchMode,
-} from "@t3tools/client-runtime/state/composer-dispatch";
+import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
@@ -32,7 +29,6 @@ import {
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
-import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -362,7 +358,7 @@ const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
  * Sends `text` into an existing thread with the composer's picks, else the thread's own; a busy
  * thread gets the follow-up setting (queue or steer).
  */
-export function sendMessage(
+export async function sendMessage(
   input: ThreadRef & {
     readonly text: string;
     /** Uploaded attachment references, in composer order. */
@@ -381,12 +377,18 @@ export function sendMessage(
   },
 ) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
-  if (thread === null) return Promise.resolve(null);
+  if (thread === null) return null;
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
   const pick = input.modelSelection ?? settings.modelSelection;
   const modelSelection =
     pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
   const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
+  // Loaded on first send: they pull the composer's markdown parsing, which launch never needs.
+  const [{ resolveComposerDispatchMode }, { restoreAttachmentOnlyBootstrapPrompt }] =
+    await Promise.all([
+      import("@t3tools/client-runtime/state/composer-dispatch"),
+      import("@t3tools/shared/composerContextReferences"),
+    ]);
   // Queued, since steering a running turn with a compaction is rejected.
   const dispatchMode = input.compactFirst
     ? ("queue" as const)

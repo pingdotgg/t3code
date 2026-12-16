@@ -12,9 +12,9 @@ import {
 } from "nitro-ui-renderer";
 import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
-import { sourceControlMarks } from "../features/settings/sourceControlIcons/index.ts";
-import { fileIcons, glyphIcons } from "./icons/index.ts";
-import { PIERRE_ICON_PAD, pierreSymbolIcons } from "./icons/pierreSymbols.ts";
+import { glyphIcons } from "./icons/index.ts";
+import { getPierreSymbolIcon, PIERRE_ICON_PAD } from "./icons/pierreSymbols.ts";
+import { lazyComponent } from "./lazyComponent.tsx";
 import { preloadSymbols } from "./uikit.ts";
 
 interface NativeSymbolIconProps extends SharedViewProps {
@@ -41,6 +41,8 @@ const NativeSymbolIcon = registerView("SymbolIconView", () => new SymbolIconView
     view.color = value ?? "";
   },
 });
+
+const AssetIcon = lazyComponent(() => import("./AssetIcon.tsx").then((module) => module.AssetIcon));
 
 const layoutByKey = new Map<
   string,
@@ -146,33 +148,33 @@ function IconView(props: {
   const size = props.size ?? 18;
   const layout = iconLayout(size, props.marginLeft);
   const alphaStyle = opacityStyle(props.opacity);
-  if (props.name.startsWith(FILE_ICON_PREFIX)) {
-    const file = fileIcons[props.name.slice(FILE_ICON_PREFIX.length)] ?? fileIcons.default!;
+  const assetKind = props.name.startsWith(FILE_ICON_PREFIX)
+    ? "file"
+    : props.name.startsWith(MARK_PREFIX)
+      ? "mark"
+      : undefined;
+  if (assetKind !== undefined) {
     return (
-      <Image
-        image={file}
-        resizeMode="contain"
+      <AssetIcon
+        kind={assetKind}
+        token={props.name.slice((assetKind === "file" ? FILE_ICON_PREFIX : MARK_PREFIX).length)}
         layout={layout}
-        {...(alphaStyle === undefined ? {} : { style: alphaStyle })}
-      />
-    );
-  }
-  const mark = props.name.startsWith(MARK_PREFIX)
-    ? sourceControlMarks[props.name.slice(MARK_PREFIX.length)]
-    : undefined;
-  if (mark !== undefined && !mark.tinted) {
-    return (
-      <Image
-        image={mark.image}
-        resizeMode="contain"
-        layout={layout}
-        {...(alphaStyle === undefined ? {} : { style: alphaStyle })}
+        alphaStyle={alphaStyle}
+        tintStyle={tintedImageStyle(props.color, props.opacity)}
+        fallback={
+          <NativeSymbolIcon
+            name={props.name}
+            size={size}
+            color={toCssColor(props.color)}
+            layout={layout}
+            {...(alphaStyle === undefined ? {} : { style: alphaStyle })}
+          />
+        }
       />
     );
   }
   const name = ALIASES[props.name] ?? props.name;
-  const pierre =
-    Platform.OS === "android" && mark === undefined ? pierreSymbolIcons[name] : undefined;
+  const pierre = Platform.OS === "android" ? getPierreSymbolIcon(name) : undefined;
   if (pierre !== undefined) {
     return (
       <Image
@@ -183,7 +185,7 @@ function IconView(props: {
       />
     );
   }
-  const customImage: ImageLoader | undefined = mark?.image ?? glyphIcons[name];
+  const customImage: ImageLoader | undefined = glyphIcons[name];
   if (customImage === undefined) {
     return (
       <NativeSymbolIcon

@@ -1,12 +1,8 @@
-import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { msg, type Msg } from "gt-i18n";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { IssuesScreen } from "../issues/IssuesScreen.tsx";
-import { PullRequestsScreen } from "../pull-requests/PullRequestsScreen.tsx";
-import { WorkflowsScreen } from "../workflows/WorkflowsScreen.tsx";
 
 export type ForgeList = "pulls" | "issues" | "workflows";
 
@@ -37,11 +33,4 @@ export function useForgeListTitle(list: ForgeList) {
       onSelect: (id: string) => selectForgeList(id as ForgeList),
     },
   };
-}
-
-/** The forge tab root: pull requests, issues, or workflows, switched from the title menu. */
-export function ForgeListScreen() {
-  const list = useAtomValue(forgeListAtom);
-  if (list === "workflows") return <WorkflowsScreen />;
-  return list === "pulls" ? <PullRequestsScreen /> : <IssuesScreen />;
 }

@@ -63,7 +63,6 @@ import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
 import {
   memo,
-  type RefObject,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -172,6 +171,12 @@ import { ComposerUsageLimits } from "./ComposerUsageLimits.tsx";
 import { useDictation } from "./dictation.ts";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
 import {
+  citationInserters,
+  type ComposerSelection,
+  draftKeyOf,
+  draftLoaders,
+} from "./composerDraftTargets.ts";
+import {
   type ComposerSendPresentation,
   FOLLOW_UP_ACTION_LABEL,
   FOLLOW_UP_ACTION_SUBTITLE,
@@ -195,9 +200,7 @@ const MIN_MEASURABLE_WIDTH = 3 * FONT_SIZE;
 const EXPANDED_TEXT_INSET = 14;
 const EDITOR_FILL_LAYOUT = { flex: 1 } as const;
 
-type Selection = { readonly start: number; readonly end: number };
-
-function triggerAt(text: string, selection: Selection | null): ComposerTrigger | null {
+function triggerAt(text: string, selection: ComposerSelection | null): ComposerTrigger | null {
   if (selection === null || selection.start !== selection.end) return null;
   const trigger = detectComposerTrigger(text, selection.end);
   return trigger !== null && !isInsideMarkdownCode(text, selection.end) ? trigger : null;
@@ -501,19 +504,6 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
   );
 }
 
-// Dictation can outlive the composer that started it and finish in a reopened thread.
-const draftLoaders = new Map<
-  string,
-  {
-    readonly replace: (text: string, start?: number, end?: number) => void;
-    readonly selection: RefObject<Selection | null>;
-    readonly editor: RefObject<ComposerEditorHandle | null>;
-  }
->();
-const citationInserters = new Map<string, (citation: AssistantCitation) => void>();
-
-const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
-
 function hasQueuedDictationSend(key: string) {
   return globalVoiceSession.getSnapshot().pendingSend?.ownerKey === key;
 }
@@ -521,26 +511,6 @@ function hasQueuedDictationSend(key: string) {
 export function useComposerQuoteLocked(ref: ScopedThreadRef) {
   const key = draftKeyOf(ref);
   return useSyncExternalStore(globalVoiceSession.subscribe, () => hasQueuedDictationSend(key));
-}
-
-/** Puts `text` in the thread's composer, if it is on screen. */
-export function loadComposerDraft(ref: ScopedThreadRef, text: string): void {
-  const key = draftKeyOf(ref);
-  globalVoiceSession.cancel(key);
-  draftLoaders.get(key)?.replace(text);
-}
-
-/** Puts `text` in the thread's composer now if it is on screen, else its saved draft. */
-export function queueComposerDraft(
-  ref: ScopedThreadRef,
-  text: string,
-  mode: "replace" | "append" = "replace",
-): void {
-  const key = draftKeyOf(ref);
-  if (mode === "replace") globalVoiceSession.cancel(key);
-  const loader = draftLoaders.get(key);
-  if (loader) loader.replace(text);
-  else setComposerDraftText(key, text);
 }
 
 /** Inserts an assistant citation chip into the thread's composer and focuses it. */
@@ -623,7 +593,7 @@ export const Composer = memo(function Composer(props: {
   const composerKey = draftKeyOf(props.threadRef);
   const [draft, setDraft] = useState(() => readComposerDraft(composerKey).text);
   const draftRef = useRef(draft);
-  const selection = useRef<Selection | null>(null);
+  const selection = useRef<ComposerSelection | null>(null);
   // Changes only when the `/`, `$` or `@` word under the caret does, not on every keystroke.
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -711,7 +681,7 @@ export const Composer = memo(function Composer(props: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- re-chips only when those change
   }, [chipInputsKey, theme, m, locale]);
 
-  const track = (text: string, range: Selection | null) => {
+  const track = (text: string, range: ComposerSelection | null) => {
     selection.current = range;
     const next = triggerAt(text, range);
     setTrigger((current) => (sameTrigger(current, next) ? current : next));

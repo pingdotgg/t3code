@@ -3,7 +3,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
-import { useEffect, useRef } from "react";
+import { useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
 
 import { useLocale, useMessages, type MessageResolver } from "../i18n/messages.ts";
@@ -131,6 +131,35 @@ function widgetTheme(preferences: typeof preferencesAtom extends Atom.Atom<infer
  * Home Screen widgets (iOS WidgetKit & Android AppWidgetProvider).
  */
 export function WidgetSyncCoordinator() {
+  const resolve = useMessages();
+  // The first publish waits past cold launch, so the snapshots are not built until then either.
+  const [publishing, setPublishing] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setPublishing(true), INITIAL_WIDGET_PUBLISH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // Quota refresher for the usage widget: only while one is installed, after thread shells settle.
+  useEffect(() => installSubscriptionUsageRefresh(), []);
+
+  // Taps on interactive widgets wait on the phone until the app is back in front.
+  useEffect(
+    () =>
+      onAppStateChange((state) => {
+        if (state === "active") void syncHomeWidgetEdits();
+      }),
+    [],
+  );
+
+  useEffect(() => {
+    republishAgentActivityWidget(resolve);
+    republishAppShortcuts();
+  }, [resolve]);
+
+  return publishing ? <WidgetPublisher /> : null;
+}
+
+function WidgetPublisher() {
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const preferences = useAtomValue(preferencesAtom);
@@ -138,18 +167,10 @@ export function WidgetSyncCoordinator() {
   const locale = useLocale();
   const snapshot = useAtomValue(snapshotAtom(locale, resolve));
   const homeWidgetSources = useAtomValue(homeWidgetSourcesAtom);
-  const hasPublishedOnceRef = useRef(false);
-
-  // Quota refresher for the usage widget: only while one is installed, after thread shells settle.
-  useEffect(() => installSubscriptionUsageRefresh(), []);
 
   useEffect(() => {
     if (!catalog.isReady || !preferencesLoaded) return;
-    const delay = hasPublishedOnceRef.current
-      ? WIDGET_PUBLISH_DEBOUNCE_MS
-      : INITIAL_WIDGET_PUBLISH_DELAY_MS;
     const timer = setTimeout(() => {
-      hasPublishedOnceRef.current = true;
       try {
         const theme = widgetTheme(preferences);
         const deadlines = subscriptionUsageDeadlines(snapshot, Date.now());
@@ -161,7 +182,7 @@ export function WidgetSyncCoordinator() {
       } catch {
         // Non-fatal if widget host is unavailable.
       }
-    }, delay);
+    }, WIDGET_PUBLISH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [catalog.isReady, preferencesLoaded, snapshot, preferences]);
 
@@ -177,20 +198,6 @@ export function WidgetSyncCoordinator() {
     }, INITIAL_WIDGET_PUBLISH_DELAY_MS);
     return () => clearTimeout(timer);
   }, [catalog.isReady, preferencesLoaded, homeWidgetSources, preferences, resolve]);
-
-  // Taps on interactive widgets wait on the phone until the app is back in front.
-  useEffect(
-    () =>
-      onAppStateChange((state) => {
-        if (state === "active") void syncHomeWidgetEdits();
-      }),
-    [],
-  );
-
-  useEffect(() => {
-    republishAgentActivityWidget(resolve);
-    republishAppShortcuts();
-  }, [resolve]);
 
   return null;
 }

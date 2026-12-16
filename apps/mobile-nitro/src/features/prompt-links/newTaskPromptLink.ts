@@ -46,7 +46,7 @@ import {
   selectThreadModel,
 } from "../../state/threads.ts";
 import { alert, showAlert } from "../../ui/uikit.ts";
-import { queueComposerDraft } from "../thread/Composer.tsx";
+import { queueComposerDraft } from "../thread/composerDraftTargets.ts";
 import { applyLinkedPromptToThreadDraft, showPromptLinkNotice } from "./prompt-link-actions.ts";
 import {
   latestThreadEnvironmentIds,

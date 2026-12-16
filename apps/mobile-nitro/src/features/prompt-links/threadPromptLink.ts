@@ -17,6 +17,7 @@ type PendingThreadLink = { readonly ref: ScopedThreadRef; readonly prompt: Linke
 let pendingLink: PendingThreadLink | null = null;
 let stopWaitingForShell: (() => void) | null = null;
 let stopWaitingForDetail: (() => void) | null = null;
+let lastIsThreadOnStack: ((ref: ScopedThreadRef) => boolean) | null = null;
 
 function detailLoaded(
   result: AsyncResult.AsyncResult<{ readonly data: Option.Option<unknown> }, unknown>,
@@ -26,6 +27,7 @@ function detailLoaded(
 
 function dropPendingLink(): void {
   pendingLink = null;
+  lastIsThreadOnStack = null;
   stopWaitingForShell?.();
   stopWaitingForShell = null;
   stopWaitingForDetail?.();
@@ -52,6 +54,7 @@ export function resolvePendingThreadPromptLink(
   isThreadOnStack: (ref: ScopedThreadRef) => boolean,
 ): void {
   if (pendingLink === null) return;
+  lastIsThreadOnStack = isThreadOnStack;
   const { ref } = pendingLink;
   const shellAtom = environmentThreadShells.threadShellAtom(ref);
   const detailAtom = environmentThreads.stateAtom(ref.environmentId, ref.threadId);
@@ -80,4 +83,9 @@ export function resolvePendingThreadPromptLink(
       });
     }
   }
+}
+
+/** A lazily loaded thread screen mounts its detail after the first resolve; wait on it now. */
+export function recheckPendingThreadPromptLink(): void {
+  if (lastIsThreadOnStack !== null) resolvePendingThreadPromptLink(lastIsThreadOnStack);
 }

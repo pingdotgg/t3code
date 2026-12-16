@@ -37,8 +37,8 @@ import {
   peerLinkEnvironment,
   threadHandoffEnvironment,
   useCanMoveThreads,
-  useLinkableMachines,
 } from "../../state/peerLinks.ts";
+import { useLinkableMachines } from "../../state/linkableMachines.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { threadOutboxAtom } from "../../state/threadOutbox.ts";

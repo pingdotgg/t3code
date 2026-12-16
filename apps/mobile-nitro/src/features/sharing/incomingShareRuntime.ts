@@ -15,7 +15,7 @@ import { beginNewChat, newChatDraftAtom } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { chooseOption, showAlert } from "../../ui/uikit.ts";
-import { queueComposerDraft } from "../thread/Composer.tsx";
+import { queueComposerDraft } from "../thread/composerDraftTargets.ts";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
 import {
   mergeSharedText,
@@ -164,7 +164,9 @@ function triggerIngest(): void {
  * Installs app-lifetime incoming share ingestion for iOS Share Extension and Android Share Intent.
  * Defers initial check past cold launch so startup stays under 500ms.
  */
-export function installIncomingShareRuntime(): () => void {
+export function installIncomingShareRuntime(options?: {
+  readonly immediate?: boolean;
+}): () => void {
   if (installed) return () => {};
   installed = true;
 
@@ -184,7 +186,10 @@ export function installIncomingShareRuntime(): () => void {
     }
   });
 
-  const initialTimer = setTimeout(() => triggerIngest(), INITIAL_SHARE_CHECK_DELAY_MS);
+  const initialTimer = setTimeout(
+    () => triggerIngest(),
+    options?.immediate ? 0 : INITIAL_SHARE_CHECK_DELAY_MS,
+  );
 
   return () => {
     clearTimeout(initialTimer);
