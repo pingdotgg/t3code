@@ -100,12 +100,29 @@ const makeHarness = Effect.fn("TestSessionState.makeHarness")(function* (
       if (!result.waiting && result._tag !== "Initial") return result;
     }
   });
-  return { transport, originChecks, nextSettled };
+  const current = createEnvironmentSessionAtoms(runtime).localPasswordConnectionAtom(
+    TARGET.environmentId,
+  );
+  return { transport, originChecks, nextSettled, readConnection: () => registry.get(current) };
 });
 
 const unreachable = () => Promise.reject(new TypeError("Network request failed"));
 
 describe("environment session state", () => {
+  it.effect("a new socket invalidates local consent even if authentication is unchanged", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(() => Promise.resolve(Response.json(SESSION)));
+      yield* harness.nextSettled();
+      const generation = harness.readConnection()?.generation;
+      expect(generation).toBeDefined();
+      yield* SubscriptionRef.set(harness.transport, Option.some(rpcSession()));
+      yield* harness.nextSettled();
+      const after = harness.readConnection()?.generation;
+      expect(after).toBeDefined();
+      expect(after).not.toBe(generation);
+    }),
+  );
+
   it.effect("fetches permissions again when the connection is re-established", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness((requestNumber) =>

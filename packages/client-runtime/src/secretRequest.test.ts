@@ -1,3 +1,5 @@
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import {
   SecretProviderId,
   SecretProviderKind,
@@ -10,6 +12,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   secretRequestAnswerInput,
   localPasswordError,
+  localPasswordPending,
   localPasswordDestination,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -303,6 +306,24 @@ describe("local password answers", () => {
     ]) {
       expect(destination({}, {}, session)).toBeNull();
     }
+  });
+  it("discards a selection if another client answered or only a cached card is left", () => {
+    const pending = (status: string, secretStatus: string) =>
+      localPasswordPending(
+        request as never,
+        AsyncResult.success({
+          status,
+          data: Option.some({
+            visibleTurnItems: [
+              { visibility: "local", item: { ...request, type: "secret_request", secretStatus } },
+            ],
+          }),
+        } as never),
+      );
+    expect(pending("live", "pending")).toBe(true);
+    expect(pending("cached", "pending")).toBe(false);
+    expect(pending("live", "declined")).toBe(false);
+    expect(pending("live", "saved")).toBe(false);
   });
   it("never normalizes a locally filled password", () => {
     for (const value of ["", " leading", "trailing\n"])

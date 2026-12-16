@@ -1,3 +1,5 @@
+import type { EnvironmentThreadState } from "./state/threadState.ts";
+import type { AsyncResult } from "effect/reactivity";
 import type { PreparedConnection } from "./connection/model.ts";
 import type { EnvironmentThreadShell } from "./state/models.ts";
 import * as DateTime from "effect/DateTime";
@@ -398,17 +400,18 @@ export function localPasswordDestination(
     return null;
   }
   if (
-    !socket ||
-    !http ||
     socket.protocol !== "wss:" ||
     http.protocol !== "https:" ||
     socket.host !== http.host ||
+    http.username ||
+    http.password ||
     socket.username ||
     socket.password ||
     (target._tag !== "RelayConnectionTarget" && target._tag !== "BearerConnectionTarget")
   )
     return null;
-  const route = target._tag === "RelayConnectionTarget" ? "T3 Connect" : "HTTPS";
+  const route: "T3 Connect" | "HTTPS" =
+    target._tag === "RelayConnectionTarget" ? "T3 Connect" : "HTTPS";
   const host = socket.host;
   const projectId = thread.projectId;
   return {
@@ -437,4 +440,28 @@ export function localPasswordError(value: string, resolve: M = mSource): string 
   if (value !== value.trim())
     return resolve(msg("T3 can’t preserve spaces at the beginning or end of this password."));
   return null;
+}
+
+// Re-read the live projection after a picker returns, even if React has not committed the new row.
+export function localPasswordPending(
+  item: SecretRequestItem,
+  result: AsyncResult.AsyncResult<EnvironmentThreadState, unknown>,
+): boolean {
+  if (
+    result._tag !== "Success" ||
+    result.value.status !== "live" ||
+    Option.isNone(result.value.data)
+  )
+    return false;
+  return result.value.data.value.visibleTurnItems.some(
+    ({ item: candidate, visibility }) =>
+      visibility === "local" &&
+      candidate.id === item.id &&
+      candidate.threadId === item.threadId &&
+      candidate.runId === item.runId &&
+      candidate.type === "secret_request" &&
+      candidate.secretStatus === "pending" &&
+      candidate.fields === undefined &&
+      candidate.delivery === undefined,
+  );
 }
