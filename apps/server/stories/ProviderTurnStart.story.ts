@@ -363,6 +363,11 @@ describe("Regressions: Provider turn startup", () => {
       message:
         "The audio input is too long. Please remove or replace the affected audio attachment and try again.",
     },
+    {
+      name: "[#57196] too many images",
+      code: "badRequest",
+      message: "Exceeded maximum number of images (50) allowed in the request.",
+    },
   ])("leaves the native thread after Codex rejects its stored input ($name)", (row) => {
     const thread = Thread.ref("rejected-native-input");
     return Story.make({ name: "rejected-native-input" })(
