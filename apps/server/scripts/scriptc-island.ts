@@ -477,7 +477,7 @@ try {
   }
 
   const runtime = yield* collectClosure(RUNTIME_PACKAGES);
-  const runtimeOut = path.join(distDir, "island-deps", "modules");
+  const runtimeOut = path.join(runtimeDir, "island-deps", "modules");
   yield* fs.remove(runtimeOut, { recursive: true, force: true });
   for (const [name, src] of runtime.dirs) {
     if (embedded.seen.has(name)) continue;
