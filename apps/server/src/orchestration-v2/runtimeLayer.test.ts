@@ -5174,6 +5174,18 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         }
         assert.isTrue(claimedCapture);
 
+        const captureAwaited = yield* Deferred.make<void>();
+        const originalAwaitSettled = outbox.awaitSettled;
+        const awaitSpy = vi.spyOn(outbox, "awaitSettled").mockImplementation((effectId) =>
+          Effect.gen(function* () {
+            if (effectId === captureEffectId) {
+              yield* Deferred.succeed(captureAwaited, undefined);
+            }
+            return yield* originalAwaitSettled(effectId);
+          }),
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(() => awaitSpy.mockRestore()));
+
         const checkpointSequence = yield* orchestrator.getThreadEventSequence(threadId);
         const checkpointMoved = yield* orchestrator
           .streamStoredEventsFrom({
@@ -5202,7 +5214,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
           ],
           effects: [],
         });
-        yield* Effect.yieldNow;
+        yield* Deferred.await(captureAwaited);
         assert.equal((yield* shellOf(threadId))?.projectId, projC);
 
         assert.isTrue(

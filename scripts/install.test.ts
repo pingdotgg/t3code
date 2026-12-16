@@ -228,11 +228,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
         launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t3")),
       );
 
-      // Fresh install when t3 is missing while an owned mncode alias symlink already exists must not hit unbound real_versions_dir under set -u.
+      // Fresh install when t3 is missing while an owned mncode alias symlink points through a symlinked home to an existing version directory must not hit unbound real_versions_dir under set -u.
+      const existingVersionTarget = NodePath.join(home, "runtime/versions/1.2.3/t3");
+      await NodeFSP.writeFile(existingVersionTarget, "#!/bin/sh\n", { mode: 0o755 });
       const freshAliasDir = NodePath.join(root, "fresh-alias-bin");
       await NodeFSP.mkdir(freshAliasDir, { recursive: true });
       await NodeFSP.symlink(
-        NodePath.join(home, "runtime/versions/1.0.0/t3"),
+        NodePath.join(root, "alias/runtime/versions/1.2.3/t3"),
         NodePath.join(freshAliasDir, "mncode"),
       );
       const freshWithAlias = await installOver({
@@ -242,13 +244,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
       });
       expect(freshWithAlias.code, freshWithAlias.output).toBe(0);
       expect(await NodeFSP.readFile(NodePath.join(freshAliasDir, "t3"), "utf8")).toBe(
-        launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t3")),
+        launcherScript(existingVersionTarget),
       );
       expect(await NodeFSP.readFile(NodePath.join(freshAliasDir, "mncode"), "utf8")).toBe(
-        launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t3")),
+        launcherScript(existingVersionTarget),
       );
       expect(await NodeFSP.readFile(NodePath.join(freshAliasDir, "mn"), "utf8")).toBe(
-        launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t3")),
+        launcherScript(existingVersionTarget),
       );
     } finally {
       await NodeFSP.rm(root, { recursive: true, force: true });
@@ -293,9 +295,20 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t3
       expect(await NodeFSP.readFile(shim, "utf8")).toContain(
         NodePath.join(upgrade.target, "t3.exe"),
       );
+      for (const aliasCmd of ["mncode.cmd", "mn.cmd"]) {
+        expect(await NodeFSP.readFile(NodePath.join(binDir, aliasCmd), "utf8")).toContain(
+          NodePath.join(upgrade.target, "t3.exe"),
+        );
+      }
 
+      // A foreign alias shim is preserved without breaking t3.cmd upgrades.
+      const foreignAlias = NodePath.join(binDir, "mncode.cmd");
+      await NodeFSP.writeFile(foreignAlias, "@echo off\r\necho custom-mncode\r\n", "utf8");
       const again = await installOver({ script: "install.ps1", home, binDir });
       expect(again.code, again.output).toBe(0);
+      expect(await NodeFSP.readFile(foreignAlias, "utf8")).toBe(
+        "@echo off\r\necho custom-mncode\r\n",
+      );
 
       // Another t3 first on PATH still runs, so the installer names this one in full.
       const otherBin = NodePath.join(root, "other");

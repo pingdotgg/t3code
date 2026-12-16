@@ -240,16 +240,23 @@ $ownedPrefix = [System.IO.Path]::GetFullPath($versionsDir).TrimEnd('\', '/') + [
 function Write-CommandShim([string]$cmdName, [bool]$required) {
   $path = Join-Path $binDir "$cmdName.cmd"
   if (Test-Path -LiteralPath $path) {
-    $existingTarget = ""
-    # The shim is UTF-8 without a BOM; Windows PowerShell 5.1 reads files as ANSI by default.
-    # Only a shim exactly as written here counts; a user's wrapper that also runs t3.exe does not.
-    $existing = [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8)
-    if ($existing -match '^@echo off\r?\n"([^"]+)" %\*\s*$') { $existingTarget = $Matches[1] }
-    # Full paths, so a target like versions\..\other cannot pass as ours.
-    if ($existingTarget) { $existingTarget = [System.IO.Path]::GetFullPath($existingTarget) }
-    # Exactly <version>\t3.exe, never another program inside a version.
-    $owned = $existingTarget.StartsWith($ownedPrefix, [System.StringComparison]::OrdinalIgnoreCase) -and
-      ($existingTarget.Substring($ownedPrefix.Length) -match '^[^\\/]+\\t3\.exe$')
+    $owned = $false
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+      try {
+        $existingTarget = ""
+        # The shim is UTF-8 without a BOM; Windows PowerShell 5.1 reads files as ANSI by default.
+        # Only a shim exactly as written here counts; a user's wrapper that also runs t3.exe does not.
+        $existing = [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8)
+        if ($existing -match '^@echo off\r?\n"([^"]+)" %\*\s*$') { $existingTarget = $Matches[1] }
+        # Full paths, so a target like versions\..\other cannot pass as ours.
+        if ($existingTarget) { $existingTarget = [System.IO.Path]::GetFullPath($existingTarget) }
+        # Exactly <version>\t3.exe, never another program inside a version.
+        $owned = $existingTarget.StartsWith($ownedPrefix, [System.StringComparison]::OrdinalIgnoreCase) -and
+          ($existingTarget.Substring($ownedPrefix.Length) -match '^[^\\/]+\\t3\.exe$')
+      } catch {
+        $owned = $false
+      }
+    }
     if (-not $owned) {
       if ($required) {
         Fail "another t3 is already at $path. Remove it and run this again, or run $(Join-Path $targetDir 't3.exe') directly."

@@ -570,7 +570,9 @@ export interface OrchestratorV2Shape {
   readonly hasUnsettledCheckpointCapture: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, OrchestratorProjectionError>;
-  readonly awaitUnsettledCheckpointCaptures: (threadId: ThreadId) => Effect.Effect<void>;
+  readonly awaitUnsettledCheckpointCaptures: (
+    threadId: ThreadId,
+  ) => Effect.Effect<void, OrchestratorProjectionError>;
   readonly hasUnreadSteer: (
     threadId: ThreadId,
     messageId: MessageId,
@@ -3946,7 +3948,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const effectIds = yield* effectOutbox.listUnsettledCheckpointCaptureEffectIds(threadId);
       yield* Effect.forEach(effectIds, effectOutbox.awaitSettled, { discard: true });
     },
-    (effect) => Effect.ignore(effect),
+    (effect, threadId) =>
+      effect.pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
   );
 
   const getWorkspaceMoveBlocker: OrchestratorV2Shape["getWorkspaceMoveBlocker"] = Effect.fn(

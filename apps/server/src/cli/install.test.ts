@@ -202,6 +202,15 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       );
       const windowsInstalled = yield* windows(installCli());
       assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${executable}" %*`);
+      const mncodeCmd = path.join(root, "bin", "mncode.cmd");
+      const mnCmd = path.join(root, "bin", "mn.cmd");
+      assert.equal(yield* fs.readFileString(mncodeCmd), `@echo off\r\n"${executable}" %*`);
+      assert.equal(yield* fs.readFileString(mnCmd), `@echo off\r\n"${executable}" %*`);
+      // A foreign alias shim is left untouched without blocking t3.cmd installation.
+      yield* fs.writeFileString(mncodeCmd, "@echo off\r\necho custom-mncode\r\n");
+      yield* windows(installCli());
+      assert.equal(yield* fs.readFileString(mncodeCmd), "@echo off\r\necho custom-mncode\r\n");
+      assert.equal(yield* fs.readFileString(mnCmd), `@echo off\r\n"${executable}" %*`);
       // A PowerShell command for this window; the saved PATH is left to the user.
       assert.equal(windowsInstalled.pathCommand, `$env:Path += ';${path.join(root, "bin")}'`);
       // A shim written through a junctioned T3 home is still ours.

@@ -599,8 +599,15 @@ const make = Effect.gen(function* () {
       let blocker = yield* readWorkspaceMoveBlocker(threadId);
       while (blocker === "checkpoint-capture") {
         // Checkpoint capture settles in the outbox after events commit without emitting a later thread event.
-        yield* threads.awaitUnsettledCheckpointCaptures(threadId);
-        if (!isCurrentDeferredToken(threadId, token)) return true;
+        const settled = yield* threads.awaitUnsettledCheckpointCaptures(threadId).pipe(
+          Effect.as(true),
+          Effect.catch((cause) =>
+            Effect.logWarning("thread-workspace.deferred-move-failed", { threadId, cause }).pipe(
+              Effect.as(false),
+            ),
+          ),
+        );
+        if (!settled || !isCurrentDeferredToken(threadId, token)) return true;
         blocker = yield* readWorkspaceMoveBlocker(threadId);
       }
       if (blocker === "unfinished-work") {
