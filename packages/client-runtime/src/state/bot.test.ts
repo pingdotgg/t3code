@@ -1,7 +1,13 @@
-import { botThreadId, EnvironmentId } from "@t3tools/contracts";
+import { botThreadId, EnvironmentId, TurnItemId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveBotTarget } from "./bot.ts";
+import {
+  findLatestActiveBotAssistantItemId,
+  formatBotAgentTextSnippet,
+  resolveBotAgentText,
+  resolveBotTarget,
+  type BotTurnItemRow,
+} from "./bot.ts";
 
 describe("resolveBotTarget", () => {
   const laptop = EnvironmentId.make("environment-laptop");
@@ -37,5 +43,113 @@ describe("resolveBotTarget", () => {
       resolve({ chosen: EnvironmentId.make("environment-forgotten"), withBot: [desktop] }),
     ).toEqual(target(desktop));
     expect(resolve({ chosen: null, withBot: [] })).toBeNull();
+  });
+});
+
+function userMessage(
+  id: string,
+  inputIntent: "turn_start" | "steer" = "turn_start",
+): BotTurnItemRow {
+  return { item: { id: TurnItemId.make(id), type: "user_message", inputIntent } };
+}
+
+function assistantMessage(id: string, text: string): BotTurnItemRow {
+  return { item: { id: TurnItemId.make(id), type: "assistant_message", text } };
+}
+
+function reasoningItem(id: string, text: string): BotTurnItemRow {
+  return { item: { id: TurnItemId.make(id), type: "reasoning", text } };
+}
+
+function commandItem(id: string): BotTurnItemRow {
+  return { item: { id: TurnItemId.make(id), type: "command_execution" } };
+}
+
+describe("resolveBotAgentText", () => {
+  it("strips markdown and skips fenced code blocks when extracting agent prose", () => {
+    expect(
+      formatBotAgentTextSnippet(
+        "단축키 저장 코드를 확인했습니다.\n```bash\nvp test run apps/server/src/keybindings.test.ts\n```\n이제 [KeybindingsSettings.tsx](file:///tmp/a)를 수정하고 있습니다.",
+        "assistant",
+      ),
+    ).toBe("이제 KeybindingsSettings.tsx를 수정하고 있습니다.");
+
+    expect(
+      formatBotAgentTextSnippet(
+        "설정을 반영합니다:\n```sh\ngit status && vp run check",
+        "assistant",
+      ),
+    ).toBe("설정을 반영합니다:");
+
+    expect(formatBotAgentTextSnippet("원인을 찾았습니다.\n-", "assistant")).toBe(
+      "원인을 찾았습니다.",
+    );
+
+    expect(
+      formatBotAgentTextSnippet(
+        "**Inspecting keybindings**\nLooking at line 1604\n**Checking mixed servers**\nComparing digests",
+        "reasoning",
+      ),
+    ).toBe("Checking mixed servers");
+  });
+
+  it("ignores CLI commands and reads live streaming assistant text within the active turn", () => {
+    const items = [
+      userMessage("u1"),
+      assistantMessage("a1", "이전 턴의 답변입니다."),
+      userMessage("u2"),
+      reasoningItem("r1", ""),
+      assistantMessage("a2", "설정 파일을 확인하고 있습니다."),
+      commandItem("c1"),
+    ];
+
+    const liveId = findLatestActiveBotAssistantItemId(items);
+    expect(liveId).toBe("a2");
+    expect(resolveBotAgentText(items, liveId, null)).toEqual({
+      text: "설정 파일을 확인하고 있습니다.",
+      hasReasoning: true,
+    });
+
+    expect(
+      resolveBotAgentText(items, liveId, "설정 파일을 확인하고 있습니다.\n수정 후 검증 중입니다."),
+    ).toEqual({
+      text: "수정 후 검증 중입니다.",
+      hasReasoning: true,
+    });
+  });
+
+  it("falls back to earlier turn text while a new assistant message is blank and stops at turn boundaries", () => {
+    const withBlankStream = [
+      userMessage("u1"),
+      reasoningItem("r1", "**단축키 마이그레이션 검토**\n세부 확인 중"),
+      assistantMessage("a1", "   "),
+    ];
+    expect(resolveBotAgentText(withBlankStream, "a1", "   ")).toEqual({
+      text: "단축키 마이그레이션 검토",
+      hasReasoning: true,
+    });
+
+    const freshTurnOnlyCli = [
+      userMessage("u1"),
+      assistantMessage("a1", "이전 답변은 새 턴에 나오면 안 됩니다."),
+      userMessage("u2"),
+      commandItem("c1"),
+    ];
+    expect(findLatestActiveBotAssistantItemId(freshTurnOnlyCli)).toBeUndefined();
+    expect(resolveBotAgentText(freshTurnOnlyCli, undefined, null)).toEqual({
+      text: null,
+      hasReasoning: false,
+    });
+
+    const steerKeepsTurn = [
+      userMessage("u1"),
+      assistantMessage("a1", "첫 분석 결과입니다."),
+      userMessage("u2", "steer"),
+      commandItem("c1"),
+    ];
+    expect(resolveBotAgentText(steerKeepsTurn, "a1", null)).toEqual({
+      text: "첫 분석 결과입니다.",
+      hasReasoning: false,
+    });
   });
 });
