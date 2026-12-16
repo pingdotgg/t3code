@@ -7,7 +7,18 @@ import { AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 vi.mock("../platform/native.ts", () => ({
-  t3Platform: () => ({ readCacheFile: async () => undefined, writeCacheFile: async () => {} }),
+  t3Platform: () => ({
+    readCacheFile: async () =>
+      JSON.stringify({
+        version: 1,
+        drafts: {
+          "env:idle~queued-edit~run-1": { text: "Unsaved edit" },
+          "env:typing": { text: "Unsent draft" },
+          "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
+        },
+      }),
+    writeCacheFile: async () => {},
+  }),
 }));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
@@ -18,6 +29,7 @@ const {
   readComposerDraft,
   restoreComposerDraft,
   setComposerDraftText,
+  waitForComposerDraftsLoaded,
 } = await import("./composerDrafts.ts");
 
 const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
@@ -49,4 +61,13 @@ it("keeps the follow-up typed while a failed send was pending", () => {
   restoreComposerDraft("pending", "Check the build", []);
 
   expect(readComposerDraft("pending").text).toBe("Check the build\n\nAlso check the logs");
+});
+
+it("returns an edit left open at quit to its thread's composer only when that is empty", async () => {
+  await waitForComposerDraftsLoaded();
+
+  expect(readComposerDraft("env:idle").text).toBe("Unsaved edit");
+  expect(readComposerDraft("env:idle~queued-edit~run-1").text).toBe("");
+  expect(readComposerDraft("env:typing").text).toBe("Unsent draft");
+  expect(readComposerDraft("env:typing~queued-edit~run-2").text).toBe("");
 });

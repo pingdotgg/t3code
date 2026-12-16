@@ -274,6 +274,56 @@ describe("HtmlRenderDocument", () => {
     await frame.getByAltText("Top").click();
     await expect.element(page.getByRole("dialog").getByRole("img", { name: "Top" })).toBeVisible();
   });
+
+  it("leaves images the page zooms in place to the page", async () => {
+    const swatch = (color: string) =>
+      `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="${color}"/></svg>`)}`;
+    const html = injectHtmlRenderBootstrap(`<!doctype html><html><head><style>
+      img { display: block; width: 40px; height: 40px; }
+      #eased { transition: transform 1s 200ms; }
+      #eased.zoomed { transform: scale(2); }
+      #faded { transition: filter 1s; }
+      #faded.selected { filter: brightness(0.5); }
+    </style></head><body>
+      <img id="resized" alt="Resized" src="${swatch("#1b7a8c")}">
+      <img id="eased" alt="Eased" src="${swatch("#d97706")}">
+      <img id="faded" alt="Faded" src="${swatch("#2d6a4f")}">
+      <script>
+        document.getElementById("resized").addEventListener("click", (event) => {
+          event.currentTarget.style.width = "80px";
+          parent.postMessage("zoomed resized", "*");
+        });
+        document.getElementById("eased").addEventListener("click", (event) => {
+          event.currentTarget.classList.add("zoomed");
+          parent.postMessage("zoomed eased", "*");
+        });
+        document.getElementById("faded").addEventListener("click", (event) => {
+          event.currentTarget.classList.add("selected");
+        });
+      </script>
+    </body></html>`);
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const reported = vi.fn();
+    const listener = new AbortController();
+    using _listener = { [Symbol.dispose]: () => listener.abort() };
+    window.addEventListener("message", (event) => reported(event.data), {
+      signal: listener.signal,
+    });
+    await using screen = await render(
+      <HtmlRenderDocument src={src} title="Zoom" className="h-72 w-60" />,
+    );
+
+    const frame = page.frameLocator(screen.getByTitle("Zoom"));
+    await frame.getByAltText("Resized").click();
+    await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("zoomed resized"));
+    await frame.getByAltText("Eased").click();
+    await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("zoomed eased"));
+    await frame.getByAltText("Faded").click();
+    await expect
+      .element(page.getByRole("dialog").getByRole("img", { name: "Faded" }))
+      .toBeVisible();
+  });
 });
 
 const scrollIntoViewPage = injectHtmlRenderBootstrap(`<!doctype html><html><head><style>

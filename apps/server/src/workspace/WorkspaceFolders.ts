@@ -1,3 +1,5 @@
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+
 import {
   PROJECT_TRACKED_FOLDERS_MAX,
   type ProjectId,
@@ -80,7 +82,6 @@ export class WorkspaceFolders extends Context.Service<
 >()("t3/workspace/WorkspaceFolders") {}
 
 const DETECTION_CONCURRENCY = 8;
-const nameGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 // What `ProjectTrackedFolder.name` allows.
 const FOLDER_NAME_MAX = 128;
 const boundedName = (name: string) => {
@@ -88,7 +89,7 @@ const boundedName = (name: string) => {
   if (trimmed.length <= FOLDER_NAME_MAX) return trimmed;
   // Cut between grapheme clusters so a flag, joined emoji, or combining mark is never split.
   let end = 0;
-  for (const { segment } of nameGraphemes.segment(trimmed)) {
+  for (const { segment } of graphemeSegmenter().segment(trimmed)) {
     if (end + segment.length > FOLDER_NAME_MAX) break;
     end += segment.length;
   }
@@ -177,9 +178,17 @@ const readRegularFile = Effect.fnUntraced(function* (filePath: string) {
   );
 });
 
-const folderNames = (entries: ReadonlyArray<FileSystem.DirectoryEntry>) =>
+// Dot-folders (`.venv`, `.cache`) are never looked inside. `includeHidden` keeps them as candidates
+// so the caller can offer one that owns its own `.git` (`.github`, `.docs`).
+const folderNames = (
+  entries: ReadonlyArray<FileSystem.DirectoryEntry>,
+  includeHidden: boolean = false,
+) =>
   directoryCandidateNames(entries)
-    .filter((name) => !name.startsWith(".") && name !== "node_modules")
+    .filter(
+      (name) =>
+        name !== ".git" && name !== "node_modules" && (includeHidden || !name.startsWith(".")),
+    )
     .toSorted();
 
 // Built once per operation: the probes share the caller's file system and path services.
@@ -300,13 +309,13 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   // folders such as `src` or `packages`. Mix clones git dependencies into `deps`.
   const isMixProject = entries.some(({ name }) => name === "mix.exs");
   const children = yield* Effect.forEach(
-    folderNames(entries).filter((name) => !isMixProject || name !== "deps"),
+    folderNames(entries, true).filter((name) => !isMixProject || name !== "deps"),
     (name) => {
       const folderPath = path.join(root, name);
       return Effect.gen(function* () {
         const gitType = yield* gitEntryType(folderPath);
         if (gitType === "Directory") return [{ path: folderPath, name: boundedName(name) }];
-        if (gitType !== undefined) return [];
+        if (gitType !== undefined || name.startsWith(".")) return [];
         const nested = yield* Effect.filter(yield* childFolders(folderPath), ownsHistory, {
           concurrency: DETECTION_CONCURRENCY,
         });
