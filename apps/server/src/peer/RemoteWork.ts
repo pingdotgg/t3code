@@ -23,6 +23,7 @@ import * as Stream from "effect/Stream";
 
 import { unavailable } from "../mcp/threadAccess.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -103,6 +104,7 @@ const changed = new OrchestratorMcpFailure({
 
 export const make = Effect.gen(function* () {
   const threads = yield* Threads.ThreadManagementService;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectService.ProjectService;
   const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const links = yield* PeerLinks.PeerLinks;
@@ -319,7 +321,14 @@ export const make = Effect.gen(function* () {
         return yield* changed;
     }
     const live = yield* threads.getThreadShell(caller.id).pipe(Effect.mapError(unavailable));
+    // The run stays active until Stop finishes, so a Stop after Allow once shows only as a request.
+    const stopRequested =
+      caller.activeRunId !== null &&
+      (yield* projections
+        .hasRunInterruptRequest(caller.id, caller.activeRunId)
+        .pipe(Effect.mapError(unavailable)));
     if (
+      stopRequested ||
       !live ||
       live.activeRunId !== caller.activeRunId ||
       live.projectId !== caller.projectId ||

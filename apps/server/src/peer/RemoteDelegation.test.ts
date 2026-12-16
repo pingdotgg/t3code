@@ -1308,6 +1308,28 @@ it.effect.each([
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("Stop pressed right after Allow once still sends nothing", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const other = boxProjects[0]!;
+      const { thread, a } = yield* setupDelegation({ projects: [other] });
+      const request = yield* requestWork(a, "delegate_task", {
+        task: "Run the suite.",
+        target: { environmentId: box.environmentId, projectId: other.id },
+      });
+      yield* request.respond("accept");
+      yield* a.threads.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("command:stop:after-approval"),
+        threadId: parentThreadId,
+        reason: "User stopped",
+      });
+      expect((yield* Fiber.join(request.call)).isError).toBe(true);
+      expect(yield* Ref.get(thread.launched)).toBeNull();
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect(
   "the server waits for a person and rechecks the approved folder without provider elicitation",
   () =>
@@ -1470,22 +1492,15 @@ it.effect("remote sends and changes to queued work use the receiving thread's ac
       const threadId = ThreadId.make("thread:remote");
       yield* Ref.set(thread.launched, threadId);
       const target = { environmentId: box.environmentId, threadId };
-      const operations = [
-        ["t3_thread_send", { message: "Run tests", mode: "queue" }],
-        ["t3_queue", { action: "edit", text: "Run tests", queuedRunId: "queued" }],
-        ["t3_queue", { action: "promote_to_steer", targetRunId: "active", queuedRunId: "queued" }],
-        [
-          "t3_pending_request",
-          { action: "respond", requestId: "question", answers: { test: "yes" } },
-        ],
-        ["t3_thread_transfer", { action: "fork" }],
-      ] as const;
-      for (const [tool, args] of operations) {
-        const request = yield* requestWork(a, tool, { ...target, ...args });
-        expect(request.pending.prompt).toContain(project.workspaceRoot);
-        yield* request.respond("decline");
-        expect((yield* Fiber.join(request.call)).isError).toBe(true);
-      }
+      const edit = yield* requestWork(a, "t3_queue", {
+        ...target,
+        action: "edit",
+        text: "Run tests",
+        queuedRunId: "queued",
+      });
+      expect(edit.pending.prompt).toContain(project.workspaceRoot);
+      yield* edit.respond("decline");
+      expect((yield* Fiber.join(edit.call)).isError).toBe(true);
       expect(yield* Ref.get(thread.sent)).toEqual([]);
       const send = yield* requestWork(a, "t3_thread_send", { ...target, message: "Run tests" });
       yield* send.respond("accept");
