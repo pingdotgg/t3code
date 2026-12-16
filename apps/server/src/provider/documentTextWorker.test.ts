@@ -360,3 +360,24 @@ it("preserves MathML fractions in EPUB attachments", async () => {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
 });
+
+it("keeps RTF table headers aligned when the first cell is empty", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-rtf-empty-cell-"));
+  try {
+    const emptyLead = NodePath.join(folder, "leading-empty-cell.rtf");
+    await NodeFSP.writeFile(
+      emptyLead,
+      String.raw`{\rtf1\ansi\trowd\cellx2000\cellx4000\cellx6000\pard\intbl\cell Q1\cell Q2\cell\row\trowd\cellx2000\cellx4000\cellx6000\pard\intbl Revenue\cell 100\cell 200\cell\row}`,
+    );
+    expect(await extractDocumentText(emptyLead, ".rtf")).toBe("\tQ1\tQ2\t\nRevenue\t100\t200");
+
+    const nested = NodePath.join(folder, "nested-table.rtf");
+    await NodeFSP.writeFile(
+      nested,
+      String.raw`{\rtf1\ansi\trowd\cellx4000\cellx8000\pard\intbl\itap2 A\nestcell B\nestcell{\*\nesttableprops\trowd\cellx2000\cellx4000\nestrow}\cell Outer\cell\row\pard Done\par}`,
+    );
+    expect(await extractDocumentText(nested, ".rtf")).toBe("A B\tOuter\t\nDone");
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+});
