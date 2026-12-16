@@ -2341,20 +2341,17 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     </View>
   );
 
-  const fadedCardContent = props.outline ? (
-    <View>
-      <View className="pl-2" style={{ marginLeft: metrics.projectIconSize }}>
+  const fadedCardContent =
+    grouped && snoozedRow && snoozeWakeLabelText ? (
+      <>
         {dimmedCardContent}
-        {snoozedRow && snoozeWakeLabelText ? (
-          <Text className={cn("text-xs", rowItemContent.tone.text)}>{snoozeWakeLabelText}</Text>
-        ) : null}
-      </View>
-    </View>
-  ) : (
-    dimmedCardContent
-  );
+        <Text className={cn("text-xs", rowItemContent.tone.text)}>{snoozeWakeLabelText}</Text>
+      </>
+    ) : (
+      dimmedCardContent
+    );
 
-  const selectableCardContent =
+  const contentWithCheckbox =
     selectionMode && !replacesProjectIcon ? (
       <View className="flex-row items-start gap-3">
         {selectionCheckbox}
@@ -2363,6 +2360,14 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     ) : (
       fadedCardContent
     );
+
+  const selectableCardContent = grouped ? (
+    <View className="pl-2" style={{ marginLeft: metrics.projectIconSize }}>
+      {contentWithCheckbox}
+    </View>
+  ) : (
+    contentWithCheckbox
+  );
 
   const showsSlimIssues =
     Boolean(firstIssue) && !rowLayout.hidden.some((token) => token.id === "issues");
