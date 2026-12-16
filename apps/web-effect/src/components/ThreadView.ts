@@ -7,6 +7,7 @@ import {
   EnvironmentMachineKind,
   GuestMessageId,
   isProviderDriverKind,
+  ModelSelection,
   type OrchestrationV2Subagent,
   ProviderInstanceId,
   RunId,
@@ -866,6 +867,7 @@ export class RespondUserInput extends Command.Service<RespondUserInput>()("t3/Re
     requestId: RuntimeRequestId,
     answers: QuestionAnswers,
     attachmentsByQuestionId: QuestionAttachments,
+    modelSelection: Schema.optionalKey(ModelSelection),
   },
   success: Schema.Union([ThreadViewMessage, Component.Noop]),
 }) {
@@ -3031,15 +3033,37 @@ const ThreadViewBase = Html.component({
         $.evolve({ actionError: null }).run(
           RespondApproval.make({ threadId: $.props.threadId, requestId, decision }),
         ),
-      SubmittedQuestionAnswers: ($, { requestId, answers, attachments }) =>
-        $.evolve({ actionError: null }).run(
+      SubmittedQuestionAnswers: ($, { requestId, answers, attachments }) => {
+        const snapshot = snapshotOf($.queries.thread);
+        const question = snapshot?.meta.pendingQuestions.find(
+          (pending) => pending.requestId === requestId,
+        );
+        // apps/web's questionAnswerModel: an answer that starts a turn runs on the composer's
+        // explicit pick when it names another provider instance than the thread's.
+        const pick = $.model.heldModel;
+        const saved = snapshot?.detail.provider;
+        const modelSelection =
+          question?.answersByMessage === true &&
+          pick !== null &&
+          pick.seeded !== true &&
+          saved !== undefined &&
+          pick.provider !== saved
+            ? {
+                instanceId: pick.provider,
+                model: pick.model,
+                ...(pick.options === undefined ? {} : { options: pick.options }),
+              }
+            : undefined;
+        return $.evolve({ actionError: null }).run(
           RespondUserInput.make({
             threadId: $.props.threadId,
             requestId,
             answers,
             attachmentsByQuestionId: attachments,
+            ...(modelSelection === undefined ? {} : { modelSelection }),
           }),
-        ),
+        );
+      },
       DismissedQuestion: ($, { requestId }) =>
         $.evolve({ actionError: null }).run(
           DismissUserInput.make({ threadId: $.props.threadId, requestId }),

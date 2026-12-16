@@ -333,6 +333,8 @@ export const PendingQuestion = Schema.Struct({
   dismissible: Schema.Boolean,
   /** False once the provider that asked can no longer take the answer. */
   canRespond: Schema.Boolean,
+  /** The answer goes as a message, which starts a turn when the thread is idle. */
+  answersByMessage: Schema.optionalKey(Schema.Boolean),
 });
 export type PendingQuestion = typeof PendingQuestion.Type;
 

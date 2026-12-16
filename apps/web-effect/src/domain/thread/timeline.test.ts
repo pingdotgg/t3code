@@ -394,17 +394,21 @@ it("asks an open question in the composer and notes it in the timeline", () => {
     visibleTurnItems: [...projection.visibleTurnItems, asked],
   });
   assert.deepStrictEqual(
-    snapshot.meta.pendingQuestions.map(({ requestId, dismissible, canRespond, questions }) => ({
-      requestId,
-      dismissible,
-      canRespond,
-      options: questions[0]?.options.map((option) => option.value),
-    })),
+    snapshot.meta.pendingQuestions.map(
+      ({ requestId, dismissible, canRespond, answersByMessage, questions }) => ({
+        requestId,
+        dismissible,
+        canRespond,
+        answersByMessage,
+        options: questions[0]?.options.map((option) => option.value),
+      }),
+    ),
     [
       {
         requestId: RuntimeRequestId.make("req-1"),
         dismissible: true,
         canRespond: true,
+        answersByMessage: true,
         options: ["SQLite"],
       },
     ],

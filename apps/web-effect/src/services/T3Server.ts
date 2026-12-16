@@ -13,6 +13,7 @@ import {
   RuntimeRequestId,
   ThreadId,
   WS_METHODS,
+  type ModelSelection,
   type ProviderApprovalDecision,
   type RuntimeMode,
   type ScopedThreadRef,
@@ -272,6 +273,8 @@ export class T3Server extends Context.Service<
       readonly answers: QuestionAnswers;
       /** Files given with each answer, by question id. */
       readonly attachmentsByQuestionId?: QuestionAttachments | undefined;
+      /** The model a message-mode answer starts its turn on, when not the thread's. */
+      readonly modelSelection?: ModelSelection | undefined;
     }) => Effect.Effect<void, T3ServerError>;
     readonly dismissUserInput: (input: {
       readonly threadId: ThreadId;
@@ -750,6 +753,7 @@ const make = Effect.gen(function* () {
     readonly requestId: RuntimeRequestId;
     readonly answers: QuestionAnswers;
     readonly attachmentsByQuestionId?: QuestionAttachments | undefined;
+    readonly modelSelection?: ModelSelection | undefined;
   }) => {
     const attachments = Object.entries(input.attachmentsByQuestionId ?? {}).filter(
       ([, list]) => list.length > 0,
@@ -762,6 +766,7 @@ const make = Effect.gen(function* () {
         threadId: input.threadId,
         requestId: input.requestId,
         answers: input.answers,
+        ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
         // apps/web sends the field only when some answer has files.
         ...(attachments.length === 0
           ? {}

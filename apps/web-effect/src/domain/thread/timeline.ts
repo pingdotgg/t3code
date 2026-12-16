@@ -4173,6 +4173,7 @@ function pendingQuestionsOf(
       questions: input.questions.map(userInputQuestionOf),
       dismissible: input.dismissible,
       canRespond: input.responseCapability !== "not_resumable",
+      ...(input.responseCapability === "message" ? { answersByMessage: true } : {}),
     }));
 }
 
