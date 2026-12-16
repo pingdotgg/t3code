@@ -925,7 +925,16 @@ describe("rendered Markdown selection", () => {
     }
     list.scrollTop = (list.scrollHeight - list.clientHeight) / 2;
     await vi.waitFor(() => expect(list.textContent).toContain("Guide"));
-    expect(copy().text).toBe(selected("[Guide](https://example.com/guide)"));
+    const { text, html } = copy();
+    expect(text).toBe(selected("[Guide](https://example.com/guide)"));
+    // Rich editors get the offscreen rows formatted too, not just the mounted endpoints.
+    const pasted = document.createElement("template");
+    pasted.innerHTML = html;
+    expect(pasted.content.querySelector('a[href="https://example.com/guide"]')?.textContent).toBe(
+      "Guide",
+    );
+    expect(pasted.content.textContent).toContain("Paragraph 50.");
+    expect(pasted.content.textContent).toContain("To here");
   });
 
   it("copies only a word selected inside the preview", async () => {

@@ -646,19 +646,17 @@ export function ChunkedMarkdown(props: {
     });
     return null;
   };
-  const copyAll = (clipboard: DataTransfer) => {
-    const text = getSource();
-    if (text === null) return;
-    clipboard.setData("text/plain", text);
-    if (text.length > MAX_RICH_COPY_CHARS) return;
+  // Rich HTML for source pieces [from, to), built without mounting their rows; null over budget.
+  const renderHtml = (from: number, to: number, withNotes: boolean) => {
     // A later HTML anchor takes precedence over a generated heading ID. Only
     // parse pieces that could contain an authored ID before numbering headings.
     const targets = new Set<string>();
     const notes =
+      withNotes &&
       footnotesSection &&
       chunkHast({ text: footnotesSection.text, footnotesMode: "only" }, math, true);
     if (notes) collectMarkdownIds(notes, targets);
-    for (const { text: source } of chunks) {
+    for (const { text: source } of chunks.slice(from, to)) {
       if (source.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) continue;
       if (!source.includes("<") || !/\bid\s*=/i.test(source)) continue;
       collectMarkdownIds(copyTree(source), targets);
@@ -669,22 +667,21 @@ export function ChunkedMarkdown(props: {
     });
     const { renderRange } = markdownCopyRenderer({
       chunks,
-      end: chunks.length,
+      end: to,
       definitions: props.definitions,
       footnotes: props.footnotes,
       render: (text, numbers) => serializeMarkdownHtml(copyTree(text), numbers),
     });
-    const meta = '<meta charset="utf-8">';
     const pieces: ReturnType<typeof serializeMarkdownHtml>[] = [];
-    let length = meta.length;
-    for (let i = 0; i < chunks.length;) {
+    let length = 0;
+    for (let i = from; i < to;) {
       const start = i;
       const chunk = chunks[i++]!;
       let size = chunk.text.length;
       // Amortize the shared definitions over a bounded batch instead of parsing them per row.
       while (
         props.definitions &&
-        i < chunks.length &&
+        i < to &&
         size + 1 + chunks[i]!.text.length <= LARGE_MARKDOWN_CHUNK_MAX_CHARS
       ) {
         size += 1 + chunks[i++]!.text.length;
@@ -694,31 +691,40 @@ export function ChunkedMarkdown(props: {
           ? `<pre>${toHtml({ type: "text", value: chunk.text })}</pre>`
           : renderRange(start, i);
       length += piece.length;
-      if (length > MAX_RICH_COPY_CHARS) return;
+      if (length > MAX_RICH_COPY_CHARS) return null;
       pieces.push(piece);
     }
     if (notes) {
       const piece = serializeMarkdownHtml(notes);
       length += piece.length;
-      if (length > MAX_RICH_COPY_CHARS) return;
+      if (length > MAX_RICH_COPY_CHARS) return null;
       pieces.push(piece);
     }
-    if (length > meta.length) {
-      clipboard.setData(
-        "text/html",
-        meta + pieces.map((piece) => (typeof piece === "string" ? piece : piece.render())).join(""),
-      );
-    }
+    return pieces.map((piece) => (typeof piece === "string" ? piece : piece.render())).join("");
   };
-  const copyGap = (start: number, end: number) =>
-    copyMarkdownGap({
+  const copyAll = (clipboard: DataTransfer) => {
+    const text = getSource();
+    if (text === null) return;
+    clipboard.setData("text/plain", text);
+    if (text.length > MAX_RICH_COPY_CHARS) return;
+    const html = renderHtml(0, chunks.length, true);
+    if (html) clipboard.setData("text/html", `<meta charset="utf-8">${html}`);
+  };
+  const copyGap = (start: number, end: number) => ({
+    text: copyMarkdownGap({
       chunks,
       start,
       end,
       definitions: props.definitions,
       footnotes: props.footnotes,
       render: (text, numbers) => copyMarkdownTree(copyTree(text), theme, numbers),
-    });
+    }),
+    html:
+      chunks.slice(start, end).reduce((n, chunk) => n + chunk.text.length + 1, 0) >
+      MAX_RICH_COPY_CHARS
+        ? null
+        : renderHtml(start, end, false),
+  });
   const { attach, containerRef, pinnedIndices, copySelection } = useMarkdownSelection(
     copyAll,
     copyGap,

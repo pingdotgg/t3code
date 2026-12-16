@@ -1,7 +1,7 @@
 import { useRef, useState, type ClipboardEvent } from "react";
 
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
-import { serializeRenderedMarkdownRange } from "~/markdown-clipboard";
+import { renderedMarkdownRangeHtml, serializeRenderedMarkdownRange } from "~/markdown-clipboard";
 
 function selectionRow(container: HTMLElement, node: Node) {
   if (!container.contains(node)) return null;
@@ -66,7 +66,7 @@ function extendDrag(selection: Selection, origin: StaticRange, node: Node, offse
   return true;
 }
 
-type CopyGap = (start: number, end: number) => string;
+type CopyGap = (start: number, end: number) => { text: string; html: string | null };
 
 export function useMarkdownSelection(copyAll: (clipboard: DataTransfer) => void, copyGap: CopyGap) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -235,10 +235,11 @@ export function useMarkdownSelection(copyAll: (clipboard: DataTransfer) => void,
       copyAll(event.clipboardData);
       return;
     }
-    const text = selectedMarkdown(container, range, copyGap);
-    if (text === undefined) return;
+    const copied = selectedMarkdown(container, range, copyGap);
+    if (copied === undefined) return;
     event.preventDefault();
-    event.clipboardData.setData("text/plain", text);
+    event.clipboardData.setData("text/plain", copied.text);
+    if (copied.html !== null) event.clipboardData.setData("text/html", copied.html);
   };
   return { attach, containerRef, pinnedIndices: indices, copySelection };
 }
@@ -259,11 +260,18 @@ function selectedMarkdown(container: HTMLElement, range: Range, copyGap: CopyGap
   head.setEnd(first, first.childNodes.length);
   const tail = range.cloneRange();
   tail.setStart(last, 0);
-  return [
+  const gap = copyGap(start + 1, end);
+  const text = [
     serializeRenderedMarkdownRange(head),
-    copyGap(start + 1, end),
+    gap.text,
     serializeRenderedMarkdownRange(tail),
   ]
     .filter(Boolean)
     .join("\n\n");
+  // The endpoint rows are mounted; the gap between them renders from source like Select All.
+  const html =
+    gap.html === null
+      ? null
+      : `<meta charset="utf-8">${renderedMarkdownRangeHtml(head)}${gap.html}${renderedMarkdownRangeHtml(tail)}`;
+  return { text, html };
 }

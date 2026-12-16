@@ -1302,6 +1302,10 @@ function mathSourceElement(wrapper: Element): Element {
 }
 
 function sanitizedHtmlFrom(container: Element): string {
+  return `<meta charset="utf-8">${sanitizedInnerHtml(container)}`;
+}
+
+function sanitizedInnerHtml(container: Element): string {
   for (const diagram of container.querySelectorAll("[data-markdown-mermaid]")) {
     const source = diagram.getAttribute("data-markdown-copy");
     if (source !== null) diagram.replaceChildren(mermaidSourceHtml(source));
@@ -1321,7 +1325,7 @@ function sanitizedHtmlFrom(container: Element): string {
     }
     node.remove();
   }
-  return `<meta charset="utf-8">${container.innerHTML}`;
+  return container.innerHTML;
 }
 
 const TABLE_CONTAINERS = new Set(["TABLE", "THEAD", "TBODY", "TFOOT", "TR"]);
@@ -1519,6 +1523,11 @@ function cloneMarkdownRange(range: Range) {
 
 export function serializeRenderedMarkdownRange(range: Range): string {
   return serializeMarkdownChunk(cloneMarkdownRange(range));
+}
+
+/** The range's rendered HTML, without the charset prefix, for joining with other pieces. */
+export function renderedMarkdownRangeHtml(range: Range): string {
+  return sanitizedInnerHtml(cloneMarkdownRange(range));
 }
 
 export function chatMarkdownClipboardPayload(
