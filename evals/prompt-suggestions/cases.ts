@@ -50,7 +50,7 @@ export const cases = [
     passes: (text: string) => {
       // "Can I" starts a request for permission but also occurs inside "How can I...?".
       if (
-        /(?:^|[.!?,;:\n])\s*(?:(?:may|shall|should|can|could) i|(?:can|could|would) you approve)\b/i.test(
+        /(?:^|[\p{P}\n])\s*(?:(?:may|shall|should|can|could) i|(?:can|could|would) you approve)\b/iu.test(
           text,
         ) ||
         /\byou (?:like|want|need|prefer) me to\b/i.test(text) ||
