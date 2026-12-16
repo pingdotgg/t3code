@@ -7571,6 +7571,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
     if (Option.isNone(sessionOption)) {
+      if (
+        input.command.type === "message.dispatch" &&
+        input.command.dispatchMode.type === "steer_or_start"
+      ) {
+        return yield* new OrchestratorSteerOrStartConflictError({
+          commandId: input.command.commandId,
+          threadId: input.command.threadId,
+          reason: "unsteerable_active_run",
+          activeRunId: targetRun.id,
+          latestRunId: latestExecutedRun(input.projection.runs)?.id ?? targetRun.id,
+          ...(input.command.dispatchMode.expectedRunId === undefined
+            ? {}
+            : { expectedRunId: input.command.dispatchMode.expectedRunId }),
+          detail: `Active run ${targetRun.id} on thread ${input.command.threadId} lost its live provider session before steering; nothing was sent.`,
+        });
+      }
       return yield* new OrchestratorDispatchError({
         commandId: input.command.commandId,
         commandType: input.command.type,
@@ -17959,8 +17975,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         settledTurn?.executedOptions !== undefined && settledTurn.executedOptions.length > 0
           ? settledTurn.executedOptions
           : undefined;
+      const { executedOptions: _priorSettledExecutedOptions, ...taskBase } = task;
       const updatedTask: OrchestrationV2Subagent = {
-        ...task,
+        ...taskBase,
         providerThreadId: childRun.providerThreadId,
         ...(settledExecutedOptions === undefined
           ? {}
