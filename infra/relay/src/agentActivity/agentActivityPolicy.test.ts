@@ -63,6 +63,13 @@ describe("shared agent activity policy", () => {
     const input = { previousAggregate, nextAggregate, preferences, nowMs: 0 };
     expect(terminalTransitionRows(input)).toEqual([]);
     expect(terminalTransitionRows({ ...input, includeUnobserved: true })).toHaveLength(1);
+    const failed = aggregate([
+      { ...state, phase: "failed", updatedAt: "1969-12-31T23:59:59.000Z" },
+    ]);
+    expect(terminalTransitionRows({ ...input, previousAggregate: failed })).toHaveLength(1);
+    expect(
+      terminalTransitionRows({ ...input, previousAggregate: nextAggregate, nextAggregate: failed }),
+    ).toEqual([]);
     expect(
       terminalTransitionRows({
         ...input,

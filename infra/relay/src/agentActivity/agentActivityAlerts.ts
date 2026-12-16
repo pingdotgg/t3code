@@ -84,16 +84,15 @@ function newlyTerminalRows(
   includeUnobserved = false,
 ): ReadonlyArray<RelayAgentActivityAggregateRow> {
   if (previousAggregate === null) return [];
-  const previousPhases = new Map(
-    previousAggregate.activities.map((row) => [rowKey(row), row.phase]),
-  );
+  const previousRows = new Map(previousAggregate.activities.map((row) => [rowKey(row), row]));
   return nextAggregate.activities.filter((row) => {
     if (row.phase !== "completed" && row.phase !== "failed") return false;
-    const previousPhase = previousPhases.get(rowKey(row));
+    const previous = previousRows.get(rowKey(row));
+    if (!previous) return includeUnobserved;
+    if (previous.phase !== "completed" && previous.phase !== "failed") return true;
+    // A batch can hide the intervening run. A rename can change the time alone.
     return (
-      (includeUnobserved || previousPhase !== undefined) &&
-      previousPhase !== "completed" &&
-      previousPhase !== "failed"
+      previous.phase !== row.phase && Date.parse(row.updatedAt) > Date.parse(previous.updatedAt)
     );
   });
 }
