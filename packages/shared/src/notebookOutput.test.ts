@@ -9,6 +9,8 @@ it.each([
   ["10%\b\b\b20%\b\b\b30%", "30%"],
   ["10%\u001b[3D20%", "20%"],
   ["a\tBAD\u001b[ZOK!", "a       OK!"],
+  ["task: ready\r\u001b[6C\u001b[2@✓ ", "task: ✓ ready"],
+  ["ready\r\u001b[2@✓ ", "✓ ready"],
   ["\u001b[1mbold\u001b(B\u001b[m text\n", "bold text\n"],
   ["\u001b8\ra\n", "a\n"],
 ])(
