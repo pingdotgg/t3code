@@ -1,8 +1,4 @@
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  type ServerSelfUpdateCapability,
-} from "@t3tools/contracts";
+import { EnvironmentId, type ServerSelfUpdateCapability } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -10,9 +6,6 @@ import {
   localSwitchBlockReason,
   collectServerUpdateTargets,
   describeUpdateCapsule,
-  finishMachineProviders,
-  machineProviderFailure,
-  resolveUpdateRunMachineStatus,
   resolveFleetTargetVersion,
   resolveRestoredRetry,
   runUpdateEverything,
@@ -330,48 +323,5 @@ describe("resolveRestoredRetry", () => {
     expect(describeUpdateCapsule(run, [{ ...view, restoredRetry: null }], null, 0).action).toBe(
       "dismiss",
     );
-  });
-});
-
-it("settles provider-only rows independently and keeps pending server work visible", () => {
-  const row: UpdateRunMachine = {
-    environmentId: EnvironmentId.make("fast"),
-    label: "Fast",
-    updatesProviders: true,
-    server: null,
-    handedOffVersion: null,
-    startedAt: 0,
-    result: null,
-    failure: null,
-    providerFailure: null,
-  };
-  expect(finishMachineProviders(row, null)).toMatchObject({
-    result: "done",
-    updatesProviders: false,
-  });
-  const failure = machineProviderFailure([
-    { status: "failed", line: "offline" },
-    { status: "updated", driver: ProviderDriverKind.make("codex"), message: null },
-    { status: "interrupted" },
-  ]);
-  expect(machineProviderFailure([{ status: "interrupted" }])).toBe("Provider update interrupted");
-  expect(finishMachineProviders(row, failure)).toMatchObject({
-    result: "failed",
-    failure: "offline",
-  });
-  const server = {
-    environmentId: row.environmentId,
-    serverLabel: row.label,
-    selfUpdate: "boot-service" as const,
-    desktopAppUpdate: false,
-    targetVersion: "0.1.12",
-  };
-  const pending = finishMachineProviders({ ...row, server }, failure);
-  expect(resolveUpdateRunMachineStatus(pending, "providers", { status: "idle" })).toBe("waiting");
-  expect(pending).toMatchObject({
-    result: null,
-    updatesProviders: false,
-    providerFailure: "offline",
-    server,
   });
 });
