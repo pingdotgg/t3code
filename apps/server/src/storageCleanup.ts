@@ -2168,7 +2168,8 @@ const make = Effect.gen(function* () {
             if (eligible) removalReason = "pull request was merged";
           }
           // A pull request can live in a tracked repository; each lookup reads its checkout's
-          // remotes. The project checkout's own commits must already be integrated.
+          // remotes. Every checkout's commits must be merged through its pull request or already
+          // be on its repository's default branch, so one merged pull request never takes another.
           const trackedThreadBranch = thread.branch;
           if (
             !eligible &&
@@ -2179,22 +2180,23 @@ const make = Effect.gen(function* () {
             trackedThreadBranch !== null
           ) {
             let merged = false;
-            let open = false;
+            let shipped = true;
             for (const checkout of taskFolder.repositories) {
+              shipped = false;
               if ((yield* branchChanged(checkout.worktreePath, trackedThreadBranch)) !== false)
-                continue;
+                break;
               const checkoutRemotes = yield* git.execute({
                 operation: "StorageCleanup.listRemotes",
                 cwd: checkout.worktreePath,
                 args: ["remote"],
               });
-              if (checkoutRemotes.stdout.trim() === "") continue;
+              if (checkoutRemotes.stdout.trim() === "") break;
               const checkoutRemote = yield* git.resolvePrimaryRemoteName(checkout.worktreePath);
               const checkoutDefault = yield* defaultBranchName(
                 path.resolve(checkout.repositoryPath),
                 checkoutRemote,
               );
-              if (checkoutDefault === null) continue;
+              if (checkoutDefault === null) break;
               const checkoutHead = yield* git.resolveCommit({
                 cwd: checkout.worktreePath,
                 revision: "HEAD",
@@ -2203,7 +2205,6 @@ const make = Effect.gen(function* () {
                 { cwd: checkout.worktreePath, branch: trackedThreadBranch },
                 { refresh: true, retryFailure: trigger === "manual", includeHeadRepository: true },
               );
-              if (pullRequest?.state === "open") open = true;
               if (
                 storageCleanupPullRequestMerged(pullRequest, {
                   branch: trackedThreadBranch,
@@ -2211,10 +2212,26 @@ const make = Effect.gen(function* () {
                   headSha: checkoutHead.commitSha,
                   integrated: false,
                 })
-              )
+              ) {
                 merged = true;
+                shipped = true;
+                continue;
+              }
+              const onDefault = yield* git.execute({
+                operation: "StorageCleanup.trackedIntegrated",
+                cwd: checkout.worktreePath,
+                args: [
+                  "merge-base",
+                  "--is-ancestor",
+                  checkoutHead.commitSha,
+                  `refs/remotes/${checkoutRemote}/${checkoutDefault}`,
+                ],
+                allowNonZeroExit: true,
+              });
+              shipped = onDefault.exitCode === 0;
+              if (!shipped) break;
             }
-            eligible = merged && !open;
+            eligible = merged && shipped;
             if (eligible) removalReason = "pull request was merged";
           }
           // Squash and rebase merges leave a subagent's commits off the default branch, so

@@ -1285,20 +1285,14 @@ it.live.each([
   ),
 );
 
-it.live(
-  "removes a task folder whose thread's pull request was merged in a tracked repository",
-  () =>
-    runCleanupTest(
-      Effect.gen(function* () {
-        const {
-          service,
-          fs,
-          repo,
-          command,
-          setTaskFolders,
-          setThreads,
-          setBranchPullRequestLookup,
-        } = yield* cleanupFixture({
+it.live.each([
+  ["removes a task folder whose thread's pull request was merged in a tracked repository", false],
+  ["keeps a task folder when another tracked repository's pull request closed unmerged", true],
+] as const)("%s", ([, unmergedSibling]) =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, command, setTaskFolders, setThreads, setBranchPullRequestLookup } =
+        yield* cleanupFixture({
           ...DEFAULT_SERVER_SETTINGS.storageCleanup,
           worktreeOnMerge: true,
           worktreeUnchanged: false,
@@ -1306,86 +1300,132 @@ it.live(
           worktreeAfterDays: null,
           worktreeSettledAfterDays: null,
         });
-        const projectRemote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
-        yield* command(projectRemote, ["init", "--bare", "-b", "main"]);
-        yield* command(repo, ["remote", "add", "origin", projectRemote]);
-        yield* command(repo, ["push", "origin", "main"]);
-        const trackedRemote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
-        yield* command(trackedRemote, ["init", "--bare", "-b", "main"]);
-        const folder = `${repo}/dist/api`;
-        yield* fs.makeDirectory(folder, { recursive: true });
-        yield* command(folder, ["init", "-b", "main"]);
-        yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
-        yield* command(folder, ["config", "user.name", "Cleanup test"]);
-        yield* fs.writeFileString(`${folder}/tracked.txt`, "original\n");
-        yield* command(folder, ["add", "."]);
-        yield* command(folder, ["commit", "-m", "initial"]);
-        yield* command(folder, ["remote", "add", "origin", trackedRemote]);
-        yield* command(folder, ["push", "origin", "main"]);
-        const context = yield* Layer.build(
-          layerTaskFoldersWithGit({
-            workspaceRoot: repo,
-            trackedFolders: [{ name: "api", path: folder }],
-            thread: null,
-          }).pipe(Layer.provide(NodeCrypto.layer)),
-        );
-        const taskFolders = Context.get(context, TaskFolders.TaskFolders);
-        const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });
-        const { taskFolder } = yield* taskFolders.create({
-          plan: plan!,
-          branch: "task",
-          projectStart: { refName: "main", baseRefName: "main" },
-          startFromOrigin: false,
-          projectCommands: "permitted",
-        });
-        const root = taskFolder.root;
-        const trackedCheckout = taskFolder.repositories[0]!.worktreePath;
-        // The pull request lives in the tracked repository; the project checkout has no commits.
-        yield* fs.writeFileString(`${trackedCheckout}/tracked.txt`, "shipped\n");
-        yield* command(trackedCheckout, ["commit", "-am", "ship"]);
-        yield* command(trackedCheckout, ["push", "origin", "task"]);
-        const headSha = (yield* command(trackedCheckout, ["rev-parse", "HEAD"])).stdout.trim();
-        yield* command(folder, ["merge", "--no-ff", "-m", "merge pull request", "task"]);
-        yield* command(folder, ["push", "origin", "main"]);
-        const trackedRealPath = yield* fs.realPath(trackedCheckout);
-        setBranchPullRequestLookup((input) =>
-          Effect.gen(function* () {
-            // Like the real lookup, the repository comes from the checkout's remotes.
-            if ((yield* fs.realPath(input.cwd)) !== trackedRealPath || input.branch !== "task")
-              return null;
+      const projectRemote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+      yield* command(projectRemote, ["init", "--bare", "-b", "main"]);
+      yield* command(repo, ["remote", "add", "origin", projectRemote]);
+      yield* command(repo, ["push", "origin", "main"]);
+      const trackedRemote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+      yield* command(trackedRemote, ["init", "--bare", "-b", "main"]);
+      const folder = `${repo}/dist/api`;
+      yield* fs.makeDirectory(folder, { recursive: true });
+      yield* command(folder, ["init", "-b", "main"]);
+      yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
+      yield* command(folder, ["config", "user.name", "Cleanup test"]);
+      yield* fs.writeFileString(`${folder}/tracked.txt`, "original\n");
+      yield* command(folder, ["add", "."]);
+      yield* command(folder, ["commit", "-m", "initial"]);
+      yield* command(folder, ["remote", "add", "origin", trackedRemote]);
+      yield* command(folder, ["push", "origin", "main"]);
+      const siblingRemote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+      yield* command(siblingRemote, ["init", "--bare", "-b", "main"]);
+      const sibling = `${repo}/dist/web`;
+      yield* fs.makeDirectory(sibling, { recursive: true });
+      yield* command(sibling, ["init", "-b", "main"]);
+      yield* command(sibling, ["config", "user.email", "cleanup@example.test"]);
+      yield* command(sibling, ["config", "user.name", "Cleanup test"]);
+      yield* fs.writeFileString(`${sibling}/web.txt`, "original\n");
+      yield* command(sibling, ["add", "."]);
+      yield* command(sibling, ["commit", "-m", "initial"]);
+      yield* command(sibling, ["remote", "add", "origin", siblingRemote]);
+      yield* command(sibling, ["push", "origin", "main"]);
+      const context = yield* Layer.build(
+        layerTaskFoldersWithGit({
+          workspaceRoot: repo,
+          trackedFolders: [
+            { name: "api", path: folder },
+            { name: "web", path: sibling },
+          ],
+          thread: null,
+        }).pipe(Layer.provide(NodeCrypto.layer)),
+      );
+      const taskFolders = Context.get(context, TaskFolders.TaskFolders);
+      const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });
+      const { taskFolder } = yield* taskFolders.create({
+        plan: plan!,
+        branch: "task",
+        projectStart: { refName: "main", baseRefName: "main" },
+        startFromOrigin: false,
+        projectCommands: "permitted",
+      });
+      const root = taskFolder.root;
+      const trackedCheckout = taskFolder.repositories.find(
+        (checkout) => checkout.name === "api",
+      )!.worktreePath;
+      const siblingCheckout = taskFolder.repositories.find(
+        (checkout) => checkout.name === "web",
+      )!.worktreePath;
+      if (unmergedSibling) {
+        // Pushed, but its pull request was closed without merging.
+        yield* fs.writeFileString(`${siblingCheckout}/web.txt`, "abandoned\n");
+        yield* command(siblingCheckout, ["commit", "-am", "abandon"]);
+        yield* command(siblingCheckout, ["push", "origin", "task"]);
+      }
+      const siblingHeadSha = (yield* command(siblingCheckout, ["rev-parse", "HEAD"])).stdout.trim();
+      const siblingRealPath = yield* fs.realPath(siblingCheckout);
+      // The pull request lives in the tracked repository; the project checkout has no commits.
+      yield* fs.writeFileString(`${trackedCheckout}/tracked.txt`, "shipped\n");
+      yield* command(trackedCheckout, ["commit", "-am", "ship"]);
+      yield* command(trackedCheckout, ["push", "origin", "task"]);
+      const headSha = (yield* command(trackedCheckout, ["rev-parse", "HEAD"])).stdout.trim();
+      yield* command(folder, ["merge", "--no-ff", "-m", "merge pull request", "task"]);
+      yield* command(folder, ["push", "origin", "main"]);
+      const trackedRealPath = yield* fs.realPath(trackedCheckout);
+      setBranchPullRequestLookup((input) =>
+        Effect.gen(function* () {
+          // Like the real lookup, the repository comes from the checkout's remotes.
+          const cwd = yield* fs.realPath(input.cwd);
+          if (input.branch !== "task") return null;
+          if (cwd === siblingRealPath && unmergedSibling)
             return {
-              number: 7,
-              title: "Task",
-              url: "https://github.com/example/api/pull/7",
+              number: 8,
+              title: "Abandoned",
+              url: "https://github.com/example/web/pull/8",
               baseRef: "main",
               headRef: "task",
-              headSha,
-              state: "merged",
+              headSha: siblingHeadSha,
+              state: "closed",
               repositoryKey: null,
               updatedAt: "2026-06-08T12:00:00.000Z",
             } as GitManager.GitBranchPullRequest;
-          }),
-        );
-        setTaskFolders(taskFolders);
-        setThreads([
-          shell({
-            branch: "task",
-            worktreePath: taskFolder.projectPath,
-            status: "completed",
-            createdAt: at(-3 * DAY_MS),
-            latestRunCompletedAt: at(-2 * DAY_MS),
-            updatedAt: at(-2 * DAY_MS),
-          }),
-        ]);
+          if (cwd !== trackedRealPath) return null;
+          return {
+            number: 7,
+            title: "Task",
+            url: "https://github.com/example/api/pull/7",
+            baseRef: "main",
+            headRef: "task",
+            headSha,
+            state: "merged",
+            repositoryKey: null,
+            updatedAt: "2026-06-08T12:00:00.000Z",
+          } as GitManager.GitBranchPullRequest;
+        }),
+      );
+      setTaskFolders(taskFolders);
+      setThreads([
+        shell({
+          branch: "task",
+          worktreePath: taskFolder.projectPath,
+          status: "completed",
+          createdAt: at(-3 * DAY_MS),
+          latestRunCompletedAt: at(-2 * DAY_MS),
+          updatedAt: at(-2 * DAY_MS),
+        }),
+      ]);
 
-        const report = yield* service.runNow;
+      const report = yield* service.runNow;
 
+      if (unmergedSibling) {
+        expect(report.entries.filter((entry) => entry.outcome === "removed")).toEqual([]);
+        expect(yield* fs.exists(siblingCheckout)).toBe(true);
+      } else {
         expect(report.entries.find((entry) => entry.path === root)).toMatchObject({
           outcome: "removed",
         });
         expect(yield* fs.exists(root)).toBe(false);
-      }),
-    ),
+      }
+    }),
+  ),
 );
 
 const mergedTaskFolderWithNestedCheckout = (
