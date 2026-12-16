@@ -3,7 +3,11 @@ import * as NodePath from "node:path";
 
 export function hasVersionedText(extension: string) {
   return (
-    extension === ".rtf" || extension === ".odp" || extension === ".ipynb" || extension === ".xlsx"
+    extension === ".rtf" ||
+    extension === ".odp" ||
+    extension === ".ipynb" ||
+    extension === ".xlsx" ||
+    extension === ".epub"
   );
 }
 
