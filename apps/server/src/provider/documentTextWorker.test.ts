@@ -155,12 +155,22 @@ it("extracts notebook Markdown instead of the IPython object label", async () =>
                 data: { "text/plain": placeholder, "text/markdown": " \0" },
                 metadata: {},
               },
+              {
+                output_type: "display_data",
+                data: {
+                  "text/plain": ["<IPython.core.display.Math object>"],
+                  "text/latex": ["$x=42$"],
+                },
+                metadata: {},
+              },
             ],
           },
         ],
       }),
     );
-    expect(await extractDocumentText(path, ".ipynb")).toContain(`**Total: 120**\n${placeholder}`);
+    expect(await extractDocumentText(path, ".ipynb")).toContain(
+      `**Total: 120**\n${placeholder}\n$x=42$`,
+    );
   } finally {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
