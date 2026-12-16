@@ -285,6 +285,15 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["scanner.l:2: unrecognized rule", "scanner.l:2"],
+    ["lexer.ll:3: undefined definition {nodef}", "lexer.ll:3"],
+  ])("opens the flex scanner in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
   it("opens the Java file in a javac diagnostic at its line", () => {
     expect(
       extractTerminalLinks(
