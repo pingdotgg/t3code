@@ -1,6 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -366,6 +368,55 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
 
           yield* fileSystem.remove(path.join(shadowHome, ".t3-owned-links.json.tmp"));
           yield* materializeCodexShadowHome(layout);
+          expect(
+            JSON.parse(
+              yield* fileSystem.readFileString(path.join(shadowHome, ".t3-owned-links.json")),
+            ),
+          ).toMatchObject({ "config.toml": path.join(sharedHome, "config.toml") });
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "records a link whose creation is interrupted while symlink is in flight",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-interrupt-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-interrupt-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), "x\n");
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+          );
+
+          const started = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          // The symlink call pauses after the link exists, so the interruption lands mid-flight.
+          const pausedFileSystem: FileSystem.FileSystem = {
+            ...fileSystem,
+            symlink: (target, link) =>
+              path.basename(link) === "config.toml"
+                ? fileSystem
+                    .symlink(target, link)
+                    .pipe(
+                      Effect.andThen(Deferred.succeed(started, undefined)),
+                      Effect.andThen(Deferred.await(release)),
+                    )
+                : fileSystem.symlink(target, link),
+          };
+
+          const fiber = yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, pausedFileSystem),
+            Effect.forkChild,
+          );
+          yield* Deferred.await(started);
+          const interrupting = yield* Effect.forkChild(Fiber.interrupt(fiber));
+          // Let the interruption reach the paused symlink call before it is allowed to finish.
+          for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(interrupting);
+
           expect(
             JSON.parse(
               yield* fileSystem.readFileString(path.join(shadowHome, ".t3-owned-links.json")),

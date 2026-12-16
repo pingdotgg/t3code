@@ -622,6 +622,9 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
               createdNow.push(entryName);
             }
           }),
+          // Creating the link and recording it must not be split by an interruption, or the
+          // finalizer would see a link on disk that it has no record of.
+          Effect.uninterruptible,
         );
       },
       { discard: true },
