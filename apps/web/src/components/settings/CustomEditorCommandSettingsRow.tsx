@@ -6,10 +6,8 @@ import {
 import { T, useGT } from "gt-react";
 import { useRef, useState } from "react";
 
-import { useEnvironmentsWithScope } from "../../state/session";
 import { Textarea } from "../ui/textarea";
 import { SettingResetButton, SettingsRow, useSettingsControlLock } from "./settingsLayout";
-import { useSettingsScope } from "./SettingsScopeContext";
 import { useSearchableSetting } from "./settingsSearch";
 import {
   useScopedSettings,
@@ -25,22 +23,10 @@ export function CustomEditorCommandSettingsRow() {
   const saved = useScopedSettings((settings) => settings.customEditorCommand);
   const mixed = useScopedSettingsMixed(SETTING_KEYS);
   const updateSettings = useUpdateScopedSettings();
-  const { connectedEnvironments } = useSettingsScope();
-  // The command runs on the host, so the server asks for the providers permission to change it.
-  const providerManagers = useEnvironmentsWithScope(
-    connectedEnvironments,
-    AuthProvidersManageScope,
-  );
-  const canManageProviders = connectedEnvironments.every((environment) =>
-    providerManagers.has(environment.environmentId),
-  );
-  const managed = canManageProviders
-    ? undefined
-    : gt`This connection lacks permission to change these settings.`;
   const { reason, writable } = useSettingsControlLock({
     serverScoped: true,
     settingKeys: SETTING_KEYS,
-    managed,
+    writeScope: AuthProvidersManageScope,
   });
   const [draft, setDraft] = useState<string | null>(null);
   // Bumped on every edit, commit and reset so a stale failed save can't clobber newer input.
@@ -70,7 +56,7 @@ export function CustomEditorCommandSettingsRow() {
       {...setting("custom-editor-command")}
       serverScoped
       settingKeys={SETTING_KEYS}
-      managed={managed}
+      writeScope={AuthProvidersManageScope}
       description={
         <T>
           Adds Custom command to Open in editor. One argument per line; the first line is the
