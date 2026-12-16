@@ -970,12 +970,20 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
   if (
     input.editor === "file-manager" &&
     input.reveal !== true &&
-    (yield* HostProcess.Platform) === "win32" &&
-    // Windows lets a background process open a new Explorer window but not raise one that
-    // already shows the folder; the desktop app, in the foreground, can.
-    (yield* openInDesktopApp(normalizeWindowsFileManagerPath(launch.target)))
+    (yield* HostProcess.Platform) === "win32"
   ) {
-    return;
+    // Windows lets a background process open a new Explorer window but not raise one that
+    // already shows the folder; the desktop app, in the foreground, can. Electron opens folders
+    // with Explorer's explore verb, so a replacement manager keeps the Invoke-Item launch.
+    const target = normalizeWindowsFileManagerPath(launch.target);
+    const handlers = yield* folderHandlers;
+    if (
+      handlers.get("Folder") === "stock" &&
+      handlers.get(windowsFolderClass(target)) === "stock" &&
+      (yield* openInDesktopApp(target))
+    ) {
+      return;
+    }
   }
   yield* launchEditorProcess(launch);
 });

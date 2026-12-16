@@ -661,36 +661,6 @@ it.live.skipIf(!windowsHost)("opens Windows folders through the default shell ha
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("opens Windows folders through the desktop app that hosts the server", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-editors-" });
-    yield* fileSystem.writeFileString(path.join(binDir, "explorer.EXE"), "");
-    const spawned: ChildProcess.StandardCommand[] = [];
-    const desktopOpens: string[] = [];
-    yield* Effect.gen(function* () {
-      const launcher = yield* ExternalLauncher.ExternalLauncher;
-      yield* launcher.launchEditor({ editor: "file-manager", cwd: "C:/Users/t3/my project" });
-    }).pipe(
-      Effect.provide(
-        layerTest({
-          platform: "win32",
-          env: { PATH: binDir, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
-          existingPaths: ["C:/Users/t3/my project"],
-          onSpawn: (command) => spawned.push(command),
-          openInDesktopApp: (path) => {
-            desktopOpens.push(path);
-            return true;
-          },
-        }),
-      ),
-    );
-    assert.deepEqual(desktopOpens, ["C:\\Users\\t3\\my project"]);
-    assert.deepEqual(spawned, []);
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
 it.effect.skipIf(windowsHost)(
   "reveals a WSL file in Windows File Explorer through its UNC path",
   () =>
@@ -818,6 +788,49 @@ const stockShellVerb = (command: ChildProcess.StandardCommand) => ({
 });
 
 const REPLACED_FOLDER_VERB = { stdout: "    (Default)    REG_SZ    open\r\n" };
+
+it.effect.each([
+  { name: "opens Windows folders through the desktop app that hosts the server", stock: true },
+  { name: "keeps the Invoke-Item open for a replacement file manager", stock: false },
+])("$name", ({ stock }) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-editors-" });
+    yield* fileSystem.writeFileString(path.join(binDir, "explorer.EXE"), "");
+    const spawned: ChildProcess.StandardCommand[] = [];
+    const desktopOpens: string[] = [];
+    const exit = yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      return yield* launcher
+        .launchEditor({ editor: "file-manager", cwd: "C:/Users/t3/my project" })
+        .pipe(Effect.exit);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "win32",
+          env: { PATH: binDir, PATHEXT: ".COM;.EXE;.BAT;.CMD", SYSTEMROOT: "C:\\Windows" },
+          existingPaths: ["C:/Users/t3/my project"],
+          onSpawn: (command) => spawned.push(command),
+          openInDesktopApp: (path) => {
+            desktopOpens.push(path);
+            return true;
+          },
+          spawnResult: (command) =>
+            command.command.endsWith("reg.exe")
+              ? stock
+                ? stockShellVerb(command)
+                : REPLACED_FOLDER_VERB
+              : undefined,
+        }),
+      ),
+    );
+    assert.isTrue(spawned.every((command) => command.command.endsWith("reg.exe")));
+    assert.deepEqual(desktopOpens, stock ? ["C:\\Users\\t3\\my project"] : []);
+    // Otherwise the PowerShell launch is reached; this host has no powershell.exe to run it.
+    assert.equal(Exit.isSuccess(exit), stock);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 it.effect.each([
   { name: "selects the file with Explorer on stock Windows", reveal: "explorer" },
