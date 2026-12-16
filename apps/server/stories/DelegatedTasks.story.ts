@@ -125,6 +125,44 @@ describe("Spec: Delegated Completion Delivery", () => {
     },
   );
 
+  it.effect("[#53893] keeps the clock across overlapping updates from an active child", () => {
+    const parent = Thread.ref("update-parent");
+    const child = Thread.ref("update-child");
+    const update = (text: string) =>
+      Thread.queue(parent, text, {
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: child,
+      });
+    let originalStart: DateTime.Utc | null = null;
+    return story(
+      Story.runningTurn(parent, "delegate a review"),
+      Story.shell(parent, (shell) => {
+        originalStart = shell.activityRunStartedAt ?? null;
+      }),
+      Story.when(Thread.delegate(parent, "review diff", { as: child })),
+      Story.turnStarts(child, /review diff/),
+      Story.advance("1 second"),
+      Story.when(update("first update")),
+      Story.advance("1 second"),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.turnStarts(parent, /first update/),
+      Story.advance("1 second"),
+      Story.when(update("second update")),
+      Story.advance("1 second"),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.turnStarts(parent, /second update/),
+      Story.shell(parent, (shell) => {
+        assert.ok(shell.activityRunStartedAt && originalStart);
+        assert.equal(
+          DateTime.formatIso(shell.activityRunStartedAt),
+          DateTime.formatIso(originalStart),
+        );
+      }),
+      Story.emit(Provider.turnCompleted(parent)),
+    );
+  });
+
   it.effect(
     "batches sibling completions into one queued wake, rewrites on partial ack, and cancels once all are acked",
     () => {
