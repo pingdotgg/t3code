@@ -2,6 +2,13 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.16-pr.16076.64] - 2026-12-16
+
+- Added native automatic assignment of completed **No project** threads to their matching local Git repository project (`ScratchThreadAutoAssignService`, `ScratchThreadRepoDetector`), creating missing projects with symlinked-`$HOME`-preserving paths using local Git metadata and zero model calls.
+- Added the server-scoped `ServerSettings.autoAssignScratchThreads` toggle across web, desktop, mobile (`apps/mobile`), and `apps/mobile-nitro` (`Settings → Threads → Auto-assign No project threads`), defaulting `true` on new servers, defaulting `false` when older servers omit the field on full-wire reads, and translated across all 11 locales.
+- Enhanced `ProjectFaviconResolver` with bounded, symlink-confined brand-directory and `README.md` project logo fallback, and added conditional `ThreadWorkspaceService.moveWorkspace` locking so automatic moves never overwrite concurrent manual or deferred workspace moves.
+- Bumped workspace, server, desktop, web, and contracts release versions to `0.1.16-pr.16076.64`.
+
 ## [0.1.16-pr.16076.63] - 2026-12-15
 
 - Merged `pingdotgg/t3code` (`upstream/main` `c6ee9f783c3`) and bumped workspace, server, desktop, and CLI release versions to `0.1.16-pr.16076.63` (mobile `2.6.2`).

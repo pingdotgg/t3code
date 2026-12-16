@@ -14,6 +14,7 @@ Threads don't require a project. Pick **No project** (or press `mod+alt+n` on we
 
 - Deleting a scratch thread leaves its folder on disk.
 - Git branch, worktree, and diff controls are hidden (and scratch threads are unavailable if your T3 data directory itself is inside a Git repo).
+- When a top-level turn in **No project** finishes work unambiguously inside a durable local Git repository with a hosted `origin`, the server automatically moves the thread into that project (creating it and resolving any repository logo from brand folders or `README.md` when missing) using local Git metadata only and no model calls. Choose **Move to project…** to move a thread elsewhere or back, or toggle **Settings → Threads → Auto-assign No project threads** per environment.
 - Choose **Turn into project** from the thread menu to promote the folder into a real project in place, then **Initialize Git** if needed.
 
 ### Start in the background and multi-model runs
