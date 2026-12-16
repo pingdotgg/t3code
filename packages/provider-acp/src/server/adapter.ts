@@ -1624,13 +1624,12 @@ function structuredFileChanges(toolCall: AcpToolCallState) {
 // Bound diff search to protect the event loop; empty-sided diffs need no search.
 const ACP_V1_DIFF_MAX_EDITS = 1_000;
 
-function acpSingleDiff(content: unknown) {
-  if (!Array.isArray(content)) return undefined;
-  const diffs = content.flatMap((entry) => {
+function acpToolCallDiffs(content: unknown) {
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((entry) => {
     const diff = unknownRecord(entry);
     return diff?.type === "diff" ? [diff] : [];
   });
-  return diffs.length === 1 ? diffs[0] : undefined;
 }
 
 function acpDiffOperation(diff: Record<string, unknown> | undefined) {
@@ -1666,10 +1665,7 @@ export function acpToolCallDiffPatch(content: unknown): string | undefined {
   if (!Array.isArray(content) || acpToolCallDiffUnpreviewable(content)) {
     return undefined;
   }
-  const diffs = content.flatMap((entry) => {
-    const diff = unknownRecord(entry);
-    return diff?.type === "diff" ? [diff] : [];
-  });
+  const diffs = acpToolCallDiffs(content);
   const patches = diffs.flatMap((diff): ReadonlyArray<{ text: string; path?: string }> => {
     const patch = unknownRecord(diff.patch);
     if (typeof patch?.text === "string") {
@@ -2545,14 +2541,24 @@ function buildAcpStandardToolTurnItem(input: {
     case "edit":
     case "delete":
     case "move": {
-      const diff = acpSingleDiff(toolCall.data.content);
+      const diffs = acpToolCallDiffs(toolCall.data.content);
+      const diff = diffs.length === 1 ? diffs[0] : undefined;
       const snippet = acpToolCallSnippetEdit(diff);
-      const operation = toolCall.kind === "edit" ? acpDiffOperation(diff) : toolCall.kind;
+      const singleTarget =
+        diffs.length <= 1 &&
+        Array.isArray(toolCall.changedPaths) &&
+        toolCall.changedPaths.length === 1;
+      const operation =
+        toolCall.kind === "edit"
+          ? acpDiffOperation(diff)
+          : singleTarget
+            ? toolCall.kind
+            : undefined;
       const unpreviewable = acpToolCallDiffUnpreviewable(toolCall.data.content);
       return {
         ...base,
         type: "file_change",
-        fileName: path ?? toolCall.title ?? "File change",
+        fileName: path ?? nonEmptyText(diff?.path, toolCall.title ?? "File change"),
         ...(operation === undefined ? {} : { operation }),
         ...(snippet ?? (unpreviewable || diffText === undefined ? {} : { diffStr: diffText })),
       };
