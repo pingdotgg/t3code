@@ -875,59 +875,111 @@ effectIt.effect.each(["linux", "darwin"] as const)(
 );
 
 // https://github.com/pingdotgg/t3code/issues/57211
-effectIt.effect.each(["linux", "darwin"] as const)(
-  "does not pin a session on a stdio MCP server Codex runs in its own process group on %s",
-  (platform) => {
+effectIt.effect.each(
+  (["linux", "darwin", "win32"] as const).flatMap((platform) =>
+    (["binary", "npm launcher"] as const).map((cli) => ({ platform, cli })),
+  ),
+)(
+  "does not pin a session on a stdio MCP server Codex starts outside its group ($platform, $cli)",
+  ({ platform, cli }) => {
     // `codex app-server` starts each stdio MCP server as the leader of a new process group, with
     // the thread id T3 Code passes in its env. The server opens a loopback port for itself.
     const thread = ThreadId.make("thread-agent");
     const missing = FileSystem.makeNoop({});
+    // From npm, `codex` is a Node launcher that runs the binary in its own group.
+    const codexParent = cli === "binary" ? process.pid : 4200;
     // A dev server an MCP tool starts detached inherits the MCP server's whole environment.
-    const mcpEnvironment = [
-      `${PortScanner.AGENT_THREAD_ENV}=${thread}`,
-      `${PortScanner.AGENT_MCP_SERVER_ENV}=1`,
-    ];
-    const procFiles: Record<string, string> = {
-      "/proc/4300/environ": "PATH=/usr/bin\0",
-      "/proc/4300/stat": `4300 (codex) S ${process.pid} 4300 4300 0`,
-      "/proc/4500/environ": `${mcpEnvironment.join("\0")}\0`,
-      "/proc/4500/stat": "4500 (node) S 4300 4500 4500 0",
-      "/proc/4600/environ": `${mcpEnvironment.join("\0")}\0`,
-      "/proc/4600/stat": "4600 (node) S 4500 4600 4600 0",
-    };
-    const parents: Record<string, number> = { "4300": process.pid, "4500": 4300, "4600": 4500 };
-    const psRows: Record<string, string> = {
-      "4500": `4500 4300 4500 node firecrawl-local mcp ${mcpEnvironment.join(" ")}`,
-      "4600": `4600 4500 4600 node vite ${mcpEnvironment.join(" ")}`,
-    };
-    const mcpListener = "p4500\ncnode\nn127.0.0.1:56858\n";
-    let lsofStdout = mcpListener;
+    const processes = new Map([
+      [4200, { parent: process.pid, group: 4200, command: "node codex.js", marked: false }],
+      [4300, { parent: codexParent, group: codexParent, command: "codex", marked: false }],
+      [4500, { parent: 4300, group: 4500, command: "node firecrawl-local mcp", marked: true }],
+      [4600, { parent: 4500, group: 4600, command: "node vite", marked: true }],
+    ]);
+    const environment = (pid: number) =>
+      processes.get(pid)?.marked
+        ? [`${PortScanner.AGENT_THREAD_ENV}=${thread}`, `${PortScanner.AGENT_MCP_SERVER_ENV}=1`]
+        : ["PATH=/usr/bin"];
+    const requestedRows = (
+      pids: string | undefined,
+      row: (pid: number, found: NonNullable<ReturnType<typeof processes.get>>) => string,
+    ) =>
+      (pids ?? "")
+        .split(",")
+        .map(Number)
+        .flatMap((pid) => {
+          const found = processes.get(pid);
+          return found === undefined ? [] : [row(pid, found)];
+        })
+        .join("\n");
+    let listeners = [4500];
     const layer = layerScanner.pipe(
       Layer.provide(
         Layer.mergeAll(
           FileSystem.layerNoop({
             readFileString: (path) => {
-              const content = procFiles[path];
-              return content === undefined ? missing.readFileString(path) : Effect.succeed(content);
+              const [, pid, file] = /^\/proc\/(\d+)\/(environ|stat)$/.exec(path) ?? [];
+              const found = processes.get(Number(pid));
+              if (found === undefined) return missing.readFileString(path);
+              return Effect.succeed(
+                file === "environ"
+                  ? `${environment(Number(pid)).join("\0")}\0`
+                  : `${pid} (${found.command}) S ${found.parent} ${found.group} ${found.group} 0`,
+              );
             },
           }),
           Layer.succeed(ProcessRunner.ProcessRunner, {
             run: (input) => {
-              const requested = (input.args.at(-1) ?? "").split(",");
+              if (input.command === "netstat.exe") {
+                return Effect.succeed(
+                  processOutput(
+                    input.args.includes("tcpv6")
+                      ? ""
+                      : listeners
+                          .map((pid) => `  TCP    127.0.0.1:${pid}  0.0.0.0:0  LISTENING  ${pid}`)
+                          .join("\r\n"),
+                  ),
+                );
+              }
+              if (input.command.endsWith("powershell.exe")) {
+                const forMark = Buffer.from(input.args.at(-1) ?? "", "base64")
+                  .toString("utf16le")
+                  .includes(PortScanner.AGENT_MCP_SERVER_ENV);
+                return Effect.succeed(
+                  processOutput(
+                    requestedRows(input.stdin, (pid, found) =>
+                      [
+                        pid,
+                        found.parent,
+                        ...(found.marked ? [1, forMark ? "1" : thread] : [0, ""]),
+                        found.command,
+                      ].join("\t"),
+                    ),
+                  ),
+                );
+              }
+              if (input.command === "lsof") {
+                return Effect.succeed(
+                  processOutput(
+                    listeners.map((pid) => `p${pid}\ncnode\nn127.0.0.1:${pid}\n`).join(""),
+                  ),
+                );
+              }
+              const columns = input.args[input.args.indexOf("-o") + 1];
               return Effect.succeed(
                 processOutput(
-                  input.command === "lsof"
-                    ? lsofStdout
-                    : input.args.includes("-E")
-                      ? requested.flatMap((pid) => psRows[pid] ?? []).join("\n")
-                      : input.args.includes("pid=,ppid=")
-                        ? requested.map((pid) => `${pid} ${parents[pid]}`).join("\n")
-                        : `4300 ${process.pid} 4300\n4500 4300 4500\n4600 4500 4600\n`,
+                  requestedRows(input.args.at(-1), (pid, found) =>
+                    input.args.includes("-E")
+                      ? `${pid} ${found.parent} ${found.group} ${found.command} ${environment(pid).join(" ")}`
+                      : columns === "pid=,ppid="
+                        ? `${pid} ${found.parent}`
+                        : `${pid} ${found.parent} ${found.group}`,
+                  ),
                 ),
               );
             },
           }),
           Layer.succeed(HostProcess.Platform, platform),
+          Layer.succeed(HostProcess.Environment, {}),
           FetchHttpClient.layer.pipe(
             Layer.provide(
               Layer.succeed(FetchHttpClient.Fetch, () =>
@@ -944,21 +996,28 @@ effectIt.effect.each(["linux", "darwin"] as const)(
       scanner.trackAgent();
       // A pinned session is never closed, so a pending provider update waits on it forever.
       expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(false);
-      expect(yield* scanner.scan()).toEqual([]);
+      // Windows scans list terminal servers only.
+      if (platform !== "win32") expect(yield* scanner.scan()).toEqual([]);
 
-      lsofStdout = `${mcpListener}p4600\ncnode\nn127.0.0.1:5173\n`;
-      expect(yield* scanner.scan()).toMatchObject([{ pid: 4600, agent: { threadId: thread } }]);
+      listeners = [4500, 4600];
+      if (platform !== "win32") {
+        expect(yield* scanner.scan()).toMatchObject([{ pid: 4600, agent: { threadId: thread } }]);
+      }
       expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
 
-      // The MCP server exits and its dev server is reparented, here to a user service manager.
-      lsofStdout = "p4600\ncnode\nn127.0.0.1:5173\n";
-      parents["4600"] = 900;
-      parents["900"] = 1;
-      procFiles["/proc/4600/stat"] = "4600 (node) S 900 4600 4600 0";
-      procFiles["/proc/900/stat"] = "900 (systemd) S 1 900 900 0";
-      procFiles["/proc/900/environ"] = "PATH=/usr/bin\0";
+      // The MCP server exits. Unix reparents its dev server, here to a user service manager.
+      listeners = [4600];
+      processes.delete(4500);
+      if (platform !== "win32") {
+        processes.set(4600, { ...processes.get(4600)!, parent: 900 });
+        processes.set(900, { parent: 1, group: 900, command: "systemd", marked: false });
+      }
       expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
-    }).pipe(Effect.provide(layer));
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(WindowsProcessEnvironment.NativeBinding, null),
+      Effect.provideService(WindowsTcpListeners.NativeBinding, null),
+    );
   },
 );
 
