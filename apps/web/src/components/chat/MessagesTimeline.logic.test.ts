@@ -560,7 +560,11 @@ describe("deriveMessagesTimelineRows", () => {
       createdAt: time(second),
       entry: { id, createdAt: time(second), runId, label: "Ran command", tone: "tool" },
     });
-    const rows = (expandedRunIds: ReadonlySet<RunId>, foldAfterLastSteer = true) =>
+    const rows = (
+      expandedRunIds: ReadonlySet<RunId>,
+      foldAfterLastSteer = true,
+      stoppedAt?: number,
+    ) =>
       deriveMessagesTimelineRows({
         timelineEntries: [
           message("prompt", 0, "user", "turn_start"),
@@ -570,6 +574,16 @@ describe("deriveMessagesTimelineRows", () => {
           message("second-steer", 18, "user", "steer"),
           ...(foldAfterLastSteer ? [work("work-after-second-steer", 21)] : []),
           message("final", 30, "assistant"),
+          ...(stoppedAt === undefined
+            ? []
+            : [
+                {
+                  kind: "event" as const,
+                  id: "interrupt",
+                  createdAt: time(stoppedAt),
+                  projectedItem: { item: { type: "run_interrupt_result", runId } } as never,
+                },
+              ]),
           {
             kind: "event",
             id: "late-subagent",
@@ -611,6 +625,15 @@ describe("deriveMessagesTimelineRows", () => {
     expect(withoutTrailingFold.map((row) => row.label)).toEqual([
       "Worked for 10s",
       "Continued for 20s",
+    ]);
+    expect(
+      rows(new Set(), true, 34)
+        .filter((row) => row.kind === "turn-fold")
+        .map((row) => row.label),
+    ).toEqual([
+      "Worked for 10s",
+      "Continued for 8s",
+      "Continued for 16s · You stopped this response",
     ]);
 
     expect(rows(new Set([segmentKey])).map((row) => row.id)).toEqual([

@@ -1366,6 +1366,31 @@ describe("buildThreadFeed", () => {
     expect(
       continuationRows.filter((entry) => entry.type === "run-fold").map((fold) => fold.label),
     ).toEqual(["Continued for 5s"]);
+    const interruptedFeed = buildThreadFeed(
+      [
+        userMessage(),
+        command(),
+        steer,
+        after,
+        {
+          ...base("interrupt-result", "2026-06-20T00:00:09.000Z", 4),
+          type: "run_interrupt_result" as const,
+          status: "interrupted" as const,
+          message: "Stopped by user",
+        },
+      ].map((item, position) => projected(item, position)),
+    );
+    const newerRun = {
+      runId: RunId.make("run-2"),
+      status: "completed" as const,
+      startedAt: "2026-06-20T00:00:10.000Z",
+      completedAt: "2026-06-20T00:00:13.000Z",
+    };
+    expect(
+      deriveThreadFeedPresentation(interruptedFeed, newerRun, new Set())
+        .filter((entry) => entry.type === "run-fold")
+        .map((fold) => fold.label),
+    ).toEqual(["Worked for 3s", "Continued for 5s · You stopped this response"]);
     const foldRunId = messageFoldRunId(feed, "message-progress", presented);
     expect(
       deriveThreadFeedPresentation(feed, null, new Set([foldRunId!])).map((entry) =>

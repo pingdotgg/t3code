@@ -1771,14 +1771,16 @@ function deriveThreadFeedRunFolds(
       if (!firstHiddenEntry) continue;
       const { steer } = segment;
       const startsTurn = steer === null;
+      const nextSegment = segments[index + 1];
+      const showsStop = interrupted && nextSegment === undefined;
       // A fold covers any following intervals without their own timing row.
       const elapsedMs = computeElapsedMs(
         steer?.createdAt ?? turnStart,
-        startsTurn && interrupted ? turnEnd : (segments[index + 1]?.steer?.createdAt ?? turnEnd),
+        nextSegment?.steer?.createdAt ?? turnEnd,
       );
       const duration = elapsedMs === null ? null : formatDuration(elapsedMs, resolve);
       const label = startsTurn
-        ? interrupted
+        ? showsStop
           ? duration
             ? resolve(msg`You stopped after ${{ duration }}`)
             : resolve(msg("You stopped this response"))
@@ -1806,7 +1808,10 @@ function deriveThreadFeedRunFolds(
         hiddenEntryIds: new Set(
           segment.entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])),
         ),
-        label,
+        label:
+          showsStop && !startsTurn
+            ? `${label} · ${resolve(msg("You stopped this response"))}`
+            : label,
       });
     }
   }

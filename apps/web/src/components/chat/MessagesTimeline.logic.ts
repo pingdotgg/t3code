@@ -1511,19 +1511,17 @@ function deriveTurnFolds(input: {
         : [];
     });
     // Time without a continuation fold stays under the preceding visible fold.
-    const elapsedMs = computeElapsedMs(
-      turnStart,
-      isStoppedTurn ? turnEnd : (continuedSegments[0]?.steer.createdAt ?? turnEnd),
-    );
+    const elapsedMs = computeElapsedMs(turnStart, continuedSegments[0]?.steer.createdAt ?? turnEnd);
     const { resolve } = input;
     const duration = elapsedMs !== null ? formatDuration(elapsedMs, resolve) : null;
-    const label = isStoppedTurn
-      ? duration
-        ? resolve(msg`You stopped after ${{ duration }}`)
-        : resolve(msg("You stopped this response"))
-      : duration
-        ? resolve(msg`Worked for ${{ duration }}`)
-        : resolve(msg("Worked"));
+    const label =
+      isStoppedTurn && continuedSegments.length === 0
+        ? duration
+          ? resolve(msg`You stopped after ${{ duration }}`)
+          : resolve(msg("You stopped this response"))
+        : duration
+          ? resolve(msg`Worked for ${{ duration }}`)
+          : resolve(msg("Worked"));
 
     const segmentHiddenIds = (entries: ReadonlyArray<TimelineEntry>) =>
       new Set(entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])));
@@ -1539,6 +1537,10 @@ function deriveTurnFolds(input: {
     for (const [index, { steer, entries, anchorEntry }] of continuedSegments.entries()) {
       const nextSegment = continuedSegments[index + 1];
       const segmentMs = computeElapsedMs(steer.createdAt, nextSegment?.steer.createdAt ?? turnEnd);
+      const continuationLabel =
+        segmentMs !== null
+          ? resolve(msg`Continued for ${{ duration: formatDuration(segmentMs, resolve) }}`)
+          : resolve(msg("Continued"));
       foldsByAnchorEntryId.set(anchorEntry.id, {
         runId: RunId.make(`${runId}:steer:${steer.id}`),
         anchorEntryId: anchorEntry.id,
@@ -1546,9 +1548,9 @@ function deriveTurnFolds(input: {
         hiddenEntryIds: segmentHiddenIds(entries),
         entryIds: new Set(entries.map((entry) => entry.id)),
         label:
-          segmentMs !== null
-            ? resolve(msg`Continued for ${{ duration: formatDuration(segmentMs, resolve) }}`)
-            : resolve(msg("Continued")),
+          isStoppedTurn && nextSegment === undefined
+            ? `${continuationLabel} · ${resolve(msg("You stopped this response"))}`
+            : continuationLabel,
       });
     }
   }
