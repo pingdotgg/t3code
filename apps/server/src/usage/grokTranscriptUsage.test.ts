@@ -143,13 +143,57 @@ describe("parseGrokLine", () => {
   });
 
   it("keeps later turns that reuse a prompt id after the session resumes in a new process", () => {
-    const first = parseGrokLine(turnCompleted({ promptId: "t3-xai-prompt-1" }))[0];
+    const first = parseGrokLine(turnCompleted({ promptId: "t2-xai-prompt-1" }))[0];
     const resumed = parseGrokLine(
-      turnCompleted({ promptId: "t3-xai-prompt-1", agentTimestampMs: 1_786_459_000_000 }),
+      turnCompleted({ promptId: "t2-xai-prompt-1", agentTimestampMs: 1_786_459_000_000 }),
     )[0];
-    const copied = parseGrokLine(turnCompleted({ promptId: "t3-xai-prompt-1" }))[0];
+    const copied = parseGrokLine(turnCompleted({ promptId: "t2-xai-prompt-1" }))[0];
 
     expect(resumed?.dedupeKey).not.toBe(first?.dedupeKey);
     expect(copied?.dedupeKey).toBe(first?.dedupeKey);
+  });
+
+  it("ignores non-turn lines and empty usage", () => {
+    expect(parseGrokLine(JSON.stringify({ method: "session/update", params: {} }))).toEqual([]);
+    expect(parseGrokLine("not json")).toEqual([]);
+    expect(
+      parseGrokLine(
+        turnCompleted({
+          modelUsage: {
+            "grok-4.5-build": {
+              inputTokens: 0,
+              outputTokens: 0,
+              cachedReadTokens: 0,
+              reasoningTokens: 0,
+              costUsdTicks: 0,
+            },
+          },
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("falls back to the outer unix-seconds timestamp when agent meta is missing", () => {
+    const line = JSON.stringify({
+      timestamp: 1_786_372_566,
+      method: "_x.ai/session/update",
+      params: {
+        sessionId: "s1",
+        update: {
+          sessionUpdate: "turn_completed",
+          prompt_id: "p1",
+          usage: {
+            inputTokens: 10,
+            outputTokens: 2,
+            modelUsage: {
+              "grok-4.5": { inputTokens: 10, outputTokens: 2 },
+            },
+          },
+        },
+      },
+    });
+
+    const records = parseGrokLine(line);
+    expect(records[0]?.timestampMs).toBe(1_786_372_566_000);
   });
 });

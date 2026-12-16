@@ -1,6 +1,6 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./t2.ts";
 
 const notebook = JSON.stringify({
   nbformat: 4,
@@ -27,9 +27,9 @@ const notebook = JSON.stringify({
 test(
   "A notebook preview shows saved display text without terminal title controls",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    await t3.project("demo", { "analysis.ipynb": notebook });
-    await t3.open();
+  async ({ t2, app, browser, screen }) => {
+    await t2.project("demo", { "analysis.ipynb": notebook });
+    await t2.open();
     await screen.getByRole("button", "New thread in demo", { exact: true }).tap();
 
     await browser.keyboard.press("Control+p");

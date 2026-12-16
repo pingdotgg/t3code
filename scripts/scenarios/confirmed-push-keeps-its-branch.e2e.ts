@@ -4,13 +4,13 @@ import * as Stream from "effect/Stream";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./t2.ts";
 
 test(
   "Confirming a push to main does not push a different checkout",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo");
+  async ({ t2, app, screen }) => {
+    const project = await t2.project("demo");
     const remote = `${project}/../remote.git`;
     const git = (...args: string[]) => runPromise(run("git", args, { cwd: project }));
     const commit = (subject: string) =>
@@ -57,8 +57,8 @@ test(
         );
       }).pipe(Effect.scoped),
     );
-    const thread = await t3.thread({ project, title: "Push work", messages: ["Start"] });
-    await t3.open(thread, { threadDetailsItems: { gitActions: true } });
+    const thread = await t2.thread({ project, title: "Push work", messages: ["Start"] });
+    await t2.open(thread, { threadDetailsItems: { gitActions: true } });
     await screen.getByRole("button", "Git action options").tap();
     await screen.getByRole("menuitem", "Push", { exact: true }).tap();
     const confirm = screen.getByRole("button", "Push to main", { exact: true });

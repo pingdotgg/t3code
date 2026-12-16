@@ -1,28 +1,28 @@
 /// <reference lib="dom" />
-import { CommandId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestActivity, PullRequestDetail } from "@t3tools/contracts/pullRequest";
+import { CommandId, ThreadId, type ProjectId } from "@t2code/contracts/baseSchemas";
+import type { PullRequestActivity, PullRequestDetail } from "@t2code/contracts/pullRequest";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { T2_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./t2.ts";
 
 test(
   "A linked pull request tab shows the merged state from its detail",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
+  async ({ t2, app, browser, screen }) => {
+    const project = await t2.project("demo");
     const input = {
       project,
       title: "Linked changes",
       messages: ["Start"],
     };
     // Replay advertises only its default until discovery publishes the named recordings.
-    const thread = await t3.thread({ ...input, model: "default" }).catch((error: unknown) => {
+    const thread = await t2.thread({ ...input, model: "default" }).catch((error: unknown) => {
       if (!String(error).includes("Model default is not advertised by provider devReplay.")) {
         throw error;
       }
-      return t3.thread(input);
+      return t2.thread(input);
     });
     const key = {
       threadId: ThreadId.make(thread.threadId),
@@ -36,7 +36,7 @@ test(
     const mergedAt = "2026-01-02T00:00:00.000Z";
     await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+        const client = yield* rpcClient(T2_HOME, app.baseUrl ?? "");
         yield* client["orchestration.dispatchCommand"]({
           type: "thread.pull-request.link",
           commandId: CommandId.make(`${thread.threadId}-link`),
@@ -154,7 +154,7 @@ test(
       { project, url, title, openAt, mergedAt },
     );
     await browser.setViewport({ width: 1440, height: 900 });
-    await t3.open(thread);
+    await t2.open(thread);
     await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
     await screen.getByRole("button", "Linked items L", { exact: true }).tap();
     await screen.getByRole("link", new RegExp(`^#42 ${title}`)).tap();

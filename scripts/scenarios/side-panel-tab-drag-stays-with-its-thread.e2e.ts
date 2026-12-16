@@ -1,17 +1,17 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./t2.ts";
 
 test(
   "Dragging a side-panel tab cannot reorder the tabs in another thread",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    const first = await t3.thread({ project, title: "First panel thread", messages: ["Start"] });
-    const second = await t3.thread({ project, title: "Second panel thread", messages: ["Start"] });
+  async ({ t2, app, browser, screen }) => {
+    const project = await t2.project("demo");
+    const first = await t2.thread({ project, title: "First panel thread", messages: ["Start"] });
+    const second = await t2.thread({ project, title: "Second panel thread", messages: ["Start"] });
     await browser.setViewport({ width: 1440, height: 900 });
-    await t3.open(first);
+    await t2.open(first);
     const openTabs = async () => {
       await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
       await screen.getByRole("button", "Files F", { exact: true }).tap();

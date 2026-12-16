@@ -21,7 +21,7 @@ test(
     await app.screenshot("no-matches");
     await expect(title).toHaveText(`Nothing matches “${KEPT}…”`);
 
-    await t3.open(`/pull-requests?${new URLSearchParams({ q: FLAG_QUERY })}`);
+    await t2.open(`/pull-requests?${new URLSearchParams({ q: FLAG_QUERY })}`);
     const flagTitle = screen.getByText(/^Nothing matches “b/);
     await flagTitle.waitFor({ timeout: 60_000 });
     await app.screenshot("flag");

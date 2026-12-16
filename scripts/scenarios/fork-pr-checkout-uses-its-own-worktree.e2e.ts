@@ -3,14 +3,14 @@ import { expect } from "e2e";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./t2.ts";
 
 test(
   "A fork merge request checks out its head even when another worktree holds the bare branch name",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo", {
-      "t3.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
+  async ({ t2, app, browser, screen }) => {
+    const project = await t2.project("demo", {
+      "t2.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
     });
     const git = (...args: string[]) => runPromise(run("git", args, { cwd: project }));
     const upstream = `${project}-upstream.git`;
@@ -78,7 +78,7 @@ test(
       `,
     });
 
-    await t3.open("/");
+    await t2.open("/");
     await browser
       .locator('[data-slot="combobox-trigger"][aria-label^="Branch:"]:visible')
       .first()

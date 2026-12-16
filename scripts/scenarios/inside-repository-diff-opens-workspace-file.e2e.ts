@@ -8,13 +8,13 @@ import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./t2.ts";
 
 test(
   "A file inside the workspace opens in the right panel from a tracked repository diff",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo", { ".gitignore": "/api/\n" });
+  async ({ t2, app, browser, screen }) => {
+    const project = await t2.project("demo", { ".gitignore": "/api/\n" });
     const repository = `${project}/api`;
     const file = "api-notes.txt";
     await runPromise(
@@ -37,7 +37,7 @@ test(
         yield* fs.writeFileString(`${repository}/${file}`, "Updated API notes\n");
       }),
     );
-    await t3.open("/");
+    await t2.open("/");
     await screen.getByRole("textbox").waitFor();
     await runPromise(
       Effect.gen(function* () {
@@ -63,8 +63,8 @@ test(
         });
       }).pipe(Effect.provide(FetchHttpClient.layer)),
     );
-    const thread = await t3.thread({ project, title: "Inspect API changes", messages: ["first"] });
-    await t3.open(thread);
+    const thread = await t2.thread({ project, title: "Inspect API changes", messages: ["first"] });
+    await t2.open(thread);
 
     await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
     await screen.getByText("Diff", { exact: true }).tap();

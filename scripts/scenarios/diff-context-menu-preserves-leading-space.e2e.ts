@@ -5,22 +5,22 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { runPromise, test, WEB } from "./t3.ts";
+import { T2_HOME } from "../e2e.config.ts";
+import { runPromise, test, WEB } from "./t2.ts";
 
 test(
   "Opening a diff file from its context menu keeps its leading space",
   WEB,
-  async ({ t3, app, browser, screen }) => {
+  async ({ t2, app, browser, screen }) => {
     const file = " notes.txt";
-    const editorArgs = `${T3_HOME}/editor-args.txt`;
-    const project = await t3.project("demo", {
+    const editorArgs = `${T2_HOME}/editor-args.txt`;
+    const project = await t2.project("demo", {
       [file]: "Notes being edited\n",
       "notes.txt": "A different file\n",
     });
-    await t3.open("/");
+    await t2.open("/");
     await screen.getByRole("textbox").waitFor();
-    const thread = await t3.thread({
+    const thread = await t2.thread({
       project,
       title: "Open the changed notes",
       messages: ["first"],
@@ -33,7 +33,7 @@ test(
       }),
     );
 
-    await t3.open(thread);
+    await t2.open(thread);
     await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
     await screen.getByText("Diff", { exact: true }).tap();
     const title = browser.locator("[data-title]").filter({ hasText: "notes.txt" });
@@ -64,7 +64,7 @@ test(
     const openedPath = runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        return yield* fs.watch(T3_HOME, { onReady: watching.resolve }).pipe(
+        return yield* fs.watch(T2_HOME, { onReady: watching.resolve }).pipe(
           Stream.filter((event) => event._tag === "Create" && event.path === "editor-args.txt"),
           Stream.mapEffect(() => fs.readFileString(editorArgs)),
           Stream.map((args) => args.split("\n").at(-2)),

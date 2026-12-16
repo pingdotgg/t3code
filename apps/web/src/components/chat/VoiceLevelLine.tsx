@@ -17,13 +17,12 @@ const SYMMETRIC_STILL_HEIGHT = 7;
 
 /**
  * One row of thin bars that scrolls the microphone level across its full width, in the
- * text color it inherits. It draws `history` (newest last) when it mounts and each time
- * `subscribe` notifies, outside React and never on a timer; the history lives with the recording,
- * so a remounted row shows the same bars.
+ * text color it inherits. It draws `history` (newest last) when `revision` changes, never on a
+ * timer; the history lives with the recording, so a remounted row shows the same bars.
  */
 export function VoiceLevelLine(props: {
-  /** Notifies whenever `history`, which is mutated in place, gains a level. Absent, the bars hold still. */
-  subscribe?: ((listener: () => void) => () => void) | undefined;
+  /** Changes whenever `history`, which is mutated in place, gains a level. */
+  revision: number;
   history: Float32Array;
   /**
    * Bars dissolve toward both ends, the older end more slowly, so a full-width row has no hard
@@ -37,7 +36,7 @@ export function VoiceLevelLine(props: {
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- draws each microphone level on the canvas as it arrives, without a React render
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- draws each microphone level on the canvas as it arrives
   useEffect(() => {
     const canvas = canvasRef.current;
     const context = canvas?.getContext("2d");

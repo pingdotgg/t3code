@@ -1,16 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  DeviceId,
-  DeviceOperationError,
-  LOCAL_DEVICE_HOST_ID,
-  type DeviceSummary,
-  type SshDeviceHostConfig,
-} from "@t3tools/contracts/device";
-import type { ServerSettings as Settings } from "@t3tools/contracts/settings";
+import { ThreadId } from "@t2code/contracts/baseSchemas";
+import { DeviceId, DeviceOperationError, LOCAL_DEVICE_HOST_ID, type DeviceSummary, type SshDeviceHostConfig } from "@t2code/contracts/device";
+import type { ServerSettings as Settings } from "@t2code/contracts/settings";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as NetService from "@t3tools/shared/Net";
+import * as NetService from "@t2code/shared/Net";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -36,7 +30,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
-import { NodeRuntimeUnavailableError } from "@t3tools/shared/nodeRuntime";
+import { NodeRuntimeUnavailableError } from "@t2code/shared/nodeRuntime";
 
 import * as DeviceService from "./DeviceService.ts";
 import { agentDeviceSession, releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
@@ -1514,7 +1508,7 @@ it.effect.each(["exit"] as const)("a failed tool update reports a safe %s failur
     expect(error.message).toBe(
       failure === "exit"
         ? "Device update device tool failed: The device command failed (exit code 243)."
-        : "Device update device tool failed: Device support needs npm, which is not on the T3 server's PATH. Install npm (it comes with Node.js from nodejs.org), restart T3 Code, then retry.",
+        : "Device update device tool failed: Device support needs npm, which is not on the T3 server's PATH. Install npm (it comes with Node.js from nodejs.org), restart T2 Code, then retry.",
     );
   }).pipe(
     Effect.provide(

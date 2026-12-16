@@ -1,19 +1,19 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./t2.ts";
 
 test(
   "Settings closed on a directly opened thread stays closed through Back and Forward",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    const first = await t3.thread({ project, title: "First work", messages: ["First start"] });
-    const second = await t3.thread({ project, title: "Second work", messages: ["Second start"] });
+  async ({ t2, app, browser, screen }) => {
+    const project = await t2.project("demo");
+    const first = await t2.thread({ project, title: "First work", messages: ["First start"] });
+    const second = await t2.thread({ project, title: "Second work", messages: ["Second start"] });
 
-    await t3.open(first);
+    await t2.open(first);
     await screen.getByText("First start", { exact: true }).waitFor({ timeout: 30_000 });
-    await t3.open(second);
+    await t2.open(second);
     await screen.getByText("Second start", { exact: true }).waitFor({ timeout: 30_000 });
     const secondPath = await browser.evaluate(() => location.pathname);
 

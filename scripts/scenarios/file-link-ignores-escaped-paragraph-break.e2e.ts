@@ -13,7 +13,7 @@ test(
       "old/a.ts": "export const old = 1;\n",
       "new/a.ts": "export const current = 2;\n",
     });
-    // t3.thread starts a replay turn, so wait for its model to be available.
+    // t2.thread starts a replay turn, so wait for its model to be available.
     await runPromise(
       Effect.gen(function* () {
         const client = yield* rpcClient(T3_HOME, app.baseUrl!);

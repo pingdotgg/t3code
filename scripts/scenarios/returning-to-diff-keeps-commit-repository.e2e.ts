@@ -8,13 +8,13 @@ import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./t2.ts";
 
 test(
   "Returning to Diff keeps the selected commit in its repository",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo");
+  async ({ t2, app, screen }) => {
+    const project = await t2.project("demo");
     const repository = `${project}/../api`;
     const git = (...args: string[]) => run("git", args, { cwd: repository });
     await runPromise(
@@ -44,7 +44,7 @@ test(
         yield* commit("Add API notes");
       }),
     );
-    await t3.open("/");
+    await t2.open("/");
     await screen.getByRole("textbox").waitFor();
     await runPromise(
       Effect.gen(function* () {
@@ -70,9 +70,9 @@ test(
         });
       }).pipe(Effect.provide(FetchHttpClient.layer)),
     );
-    const thread = await t3.thread({ project, title: "Inspect API history", messages: ["first"] });
+    const thread = await t2.thread({ project, title: "Inspect API history", messages: ["first"] });
 
-    await t3.open(thread);
+    await t2.open(thread);
 
     await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
     await screen.getByRole("button", "Files F", { exact: true }).tap();

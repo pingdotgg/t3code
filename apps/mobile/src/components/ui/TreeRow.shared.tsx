@@ -22,7 +22,7 @@ const CORNER = 6;
 /** Offsets a 1pt line so its center, not its edge, lands on the mark's center. */
 const HALF_STROKE = 0.5;
 const MARK_CENTER = MARK / 2 - HALF_STROKE;
-const TITLE_CLASS = "font-t3-medium";
+const TITLE_CLASS = "font-t2-medium";
 const ZERO_WIDTH_SPACE = String.fromCharCode(0x200b);
 
 export const TREE_PAD_X = PAD_X;

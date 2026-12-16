@@ -3,15 +3,15 @@ import { expect } from "e2e";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./t2.ts";
 
 test(
   "Worktree checkout from a nested project leaves the shared checkout alone",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("monorepo", {
+  async ({ t2, app, browser, screen }) => {
+    const project = await t2.project("monorepo", {
       "package/README.md": "The package is a project inside the monorepo.\n",
-      "package/t3.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
+      "package/t2.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
     });
     const nested = `${project}/package`;
     const upstream = `${project}-upstream.git`;
@@ -67,16 +67,16 @@ test(
     );
     const nestedProjectId = /Added project (\S+) /.exec(added.stdout)?.[1];
     if (!nestedProjectId) throw new Error("The nested project was not added.");
-    t3.trackProject(nestedProjectId);
+    t2.trackProject(nestedProjectId);
 
     // Repository grouping folds the nested project into the monorepo's picker row.
     await browser.addInitScript(() => {
       localStorage.setItem(
-        "t3code:client-settings:v1",
+        "t2code:client-settings:v1",
         JSON.stringify({ sidebarProjectGroupingMode: "separate" }),
       );
     });
-    await t3.open("/");
+    await t2.open("/");
     const projectPicker = browser.locator("[data-draft-project-trigger]");
     await projectPicker.tap();
     await screen.getByRole("option", "Nested package", { exact: true }).tap();

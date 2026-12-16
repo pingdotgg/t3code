@@ -882,6 +882,51 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
   ),
 );
 
+it.effect("a worktree launch that omits startFromOrigin follows the new-worktree setting", () =>
+  Effect.gen(function* () {
+    const cases = [
+      { setting: true, given: undefined, expected: true },
+      { setting: false, given: undefined, expected: false },
+      { setting: true, given: false, expected: false },
+    ];
+    for (const { setting, given, expected } of cases) {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const checked: Array<ThreadLaunch.ThreadLaunchInput["workspaceStrategy"]> = [];
+      const { projectId, dependencies } = clientLaunchHarness({
+        runtimeModeCeiling: "auto",
+        launched,
+        newWorktreesStartFromOrigin: setting,
+        checkWorktreeBase: ({ workspaceStrategy }) =>
+          Effect.sync(() => {
+            checked.push(workspaceStrategy);
+          }),
+      });
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(dependencies),
+          ),
+        ),
+      );
+      yield* toolkit
+        .handle("t2_thread_launch", {
+          title: "Fix",
+          projectId,
+          workspaceStrategy: {
+            type: "worktree",
+            baseRef: "main",
+            ...(given === undefined ? {} : { startFromOrigin: given }),
+          },
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+      const strategy = { type: "worktree", baseRef: "main", startFromOrigin: expected };
+      expect(checked).toEqual([strategy]);
+      expect(launched.map((launch) => launch.workspaceStrategy)).toEqual([strategy]);
+    }
+  }),
+);
+
 it.effect("a launch that omits its workspace follows the new-threads-in-a-worktree default", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

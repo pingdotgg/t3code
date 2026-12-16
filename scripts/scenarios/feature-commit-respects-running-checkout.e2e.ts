@@ -5,13 +5,13 @@ import * as Stream from "effect/Stream";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./t2.ts";
 
 test(
   "Committing on a new branch leaves a running thread's checkout alone",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo");
+  async ({ t2, app, screen }) => {
+    const project = await t2.project("demo");
     const git = (...args: string[]) => runPromise(run("git", args, { cwd: project }));
     await git("config", "user.name", "Scenario");
     await git("config", "user.email", "scenario@example.invalid");
@@ -37,18 +37,18 @@ test(
       }).pipe(Effect.scoped, Effect.timeout("30 seconds")),
     );
 
-    const idle = await t3.thread({
+    const idle = await t2.thread({
       project,
       title: "Commit here",
       messages: ["Start"],
     });
-    const running = await t3.thread({
+    const running = await t2.thread({
       project,
       title: "Waiting for input",
       messages: ["Ask me a question"],
       model: "question",
     });
-    await t3.open(running);
+    await t2.open(running);
     await screen.getByRole("button", "Stop generation").waitFor();
     await runPromise(
       Effect.flatMap(FileSystem.FileSystem, (fs) =>
@@ -56,7 +56,7 @@ test(
       ),
     );
 
-    await t3.open(idle, { threadDetailsItems: { gitActions: true } });
+    await t2.open(idle, { threadDetailsItems: { gitActions: true } });
     await screen.getByRole("button", "Git action options").tap();
     await screen.getByRole("menuitem", "Commit", { exact: true }).tap();
     await screen.getByPlaceholder("Leave empty to auto-generate").fill("Add local notes");

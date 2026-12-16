@@ -15,13 +15,13 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { environmentId, makeState, runPromise, test, WEB } from "./t3.ts";
+import { environmentId, makeState, runPromise, test, WEB } from "./t2.ts";
 
 test(
   "An earlier pull request lookup leaves the newer link selected",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const workspace = await t3.project("Release");
+  async ({ t2, app, browser, screen }) => {
+    const workspace = await t2.project("Release");
     await runPromise(
       run("git", ["remote", "add", "origin", "https://github.com/scenario/release.git"], {
         cwd: workspace,
@@ -160,7 +160,7 @@ test(
       selectedEnvironmentId: environment,
       selectedHost: new URL(detail.url).host,
     });
-    await t3.open(`/pull-requests?${query}`);
+    await t2.open(`/pull-requests?${query}`);
     await screen.getByRole("link", "#41", { exact: true }).tap();
     await browser.locator('html[data-first-pull-request-lookup="pending"]').waitFor();
     await screen.getByRole("link", "#42", { exact: true }).tap();

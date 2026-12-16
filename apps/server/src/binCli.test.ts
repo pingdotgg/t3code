@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercises the CLI's real stdout and stderr through a subprocess and an HTTP fixture.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises the CLI's real stdout and stderr through a subprocess and an HTTP fixture.
 import * as NodeHttp from "node:http";
 import * as NodeURL from "node:url";
 
@@ -17,22 +17,20 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestConsole from "effect/testing/TestConsole";
 
-import { migrationManifest, runMigrations } from "./persistence/Migrations.ts";
+import { runMigrations } from "./persistence/Migrations.ts";
 import { makePersistedServerRuntimeState, persistServerRuntimeState } from "./serverRuntimeState.ts";
 
 it.live("keeps migration warnings out of JSON thread output", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-json-" });
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-cli-json-" });
     const stateDir = `${root}/userdata`;
     yield* fs.makeDirectory(stateDir);
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations();
-      const futureId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
       yield* sql`
-        INSERT INTO effect_sql_migrations (migration_id, name)
-        VALUES (${futureId}, 'FutureMigration')
+        UPDATE effect_sql_migrations SET name = 'SiteLocalMigration' WHERE migration_id = 54
       `;
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: `${stateDir}/statev2.sqlite` })));
 
@@ -59,7 +57,7 @@ it.live("keeps migration warnings out of JSON thread output", () =>
               ? { protocolVersion: "2025-06-18" }
               : {
                   structuredContent:
-                    message.params?.name === "t3_project_list"
+                    message.params?.name === "t2_project_list"
                       ? {
                           projects: [{ id: "project-1", title: "Test", workspaceRoot: root }],
                           nextCursor: null,

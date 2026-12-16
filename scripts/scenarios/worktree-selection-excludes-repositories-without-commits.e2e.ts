@@ -5,12 +5,12 @@ import * as Path from "effect/Path";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./t2.ts";
 
 test(
   "The worktree checklist excludes a repository that has no commits",
   WEB,
-  async ({ t3, app, browser, screen }) => {
+  async ({ t2, app, browser, screen }) => {
     const folder = await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -23,7 +23,7 @@ test(
         yield* fs.makeDirectory(api);
         yield* fs.makeDirectory(scratch);
         yield* fs.writeFileString(
-          path.join(folder, "t3.json"),
+          path.join(folder, "t2.json"),
           '{"defaultThreadEnvMode":"worktree"}',
         );
         yield* run("git", ["init", "--quiet", "--initial-branch=main"], { cwd: api });
@@ -49,9 +49,9 @@ test(
     const added = await runPromise(makeState(T3_HOME).cli(["project", "add", folder]));
     const projectId = /Added project (\S+) /.exec(added.stdout)?.[1];
     if (!projectId) throw new Error("The fixture project was not added.");
-    t3.trackProject(projectId);
+    t2.trackProject(projectId);
 
-    await t3.open();
+    await t2.open();
     await screen.getByRole("button", /^Repositories in the new worktree/).click();
     await screen.getByRole("menuitemcheckbox", "api").waitFor();
     await app.screenshot("default-repositories");

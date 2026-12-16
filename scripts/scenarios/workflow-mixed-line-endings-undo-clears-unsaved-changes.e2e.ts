@@ -3,24 +3,24 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { T2_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./t2.ts";
 
-const FILE = `${T3_HOME}/workflows/notes.ts`;
+const FILE = `${T2_HOME}/workflows/notes.ts`;
 const DEFINITION =
-  '// Original notes\r\nexport default T3.workflow("notes", { version: 1, payload: Schema.Struct({}) },\n' +
+  '// Original notes\r\nexport default T2.workflow("notes", { version: 1, payload: Schema.Struct({}) },\n' +
   '  Effect.fn(function* () { return "Done"; }));\r\n';
 
 test(
   "Undoing the only edit leaves a workflow definition with mixed line endings clean",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    await t3.project("demo");
+  async ({ t2, app, browser, screen }) => {
+    await t2.project("demo");
     let previous: boolean | undefined;
     const setWorkflows = (enabled: boolean) =>
       runPromise(
         Effect.gen(function* () {
-          const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+          const client = yield* rpcClient(T2_HOME, app.baseUrl ?? "");
           previous ??= (yield* client["server.getSettings"]({})).workflowsEnabled;
           yield* client["server.updateSettings"]({ patch: { workflowsEnabled: enabled } });
         }).pipe(Effect.scoped),
@@ -32,13 +32,13 @@ test(
     await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        yield* fs.makeDirectory(`${T3_HOME}/workflows`, { recursive: true });
+        yield* fs.makeDirectory(`${T2_HOME}/workflows`, { recursive: true });
         yield* fs.writeFileString(FILE, DEFINITION);
       }),
     );
     try {
       await setWorkflows(true);
-      await t3.open("/workflows?definitions=true&file=notes.ts");
+      await t2.open("/workflows?definitions=true&file=notes.ts");
       const save = screen.getByRole("button", "Save", { exact: true });
       await save.waitFor();
       const editor = browser.locator('[contenteditable="true"]');

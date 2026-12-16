@@ -404,6 +404,7 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
 describe("AcpRegistryAdapter", () => {
   it.effect.each([
     { commandPath: "/root/.local/bin/agy", offers: 1 },
+    { commandPath: "C:\\tools\\agy.exe", offers: 1 },
     { commandPath: "/opt/bin/other-agent", offers: 0 },
   ])("continues late output only for agy ($commandPath)", ({ commandPath, offers }) =>
     Effect.gen(function* () {
@@ -463,6 +464,34 @@ describe("AcpRegistryAdapter", () => {
       assert.equal((yield* cont.awaitTerminal()).status, "completed");
     }).pipe(Effect.provide(layerTest)),
   );
+
+  it("preserves and sanitizes structured ACP errors without exposing arbitrary defects", () => {
+    const limit = new EffectAcpErrors.AcpRequestError({
+      code: -31001,
+      errorMessage: "Rate limit exceeded for mistral (model: mistral-vibe-cli-latest).",
+    });
+    assert.deepEqual(acpRegistryPromptFailure("mistral-vibe", limit), {
+      class: "usage_limit",
+      message: limit.errorMessage,
+      code: "-31001",
+      retryable: null,
+    });
+    assert.equal(acpRegistryPromptFailure("other-agent", limit).class, "provider_error");
+    assert.equal(
+      acpRegistryPromptFailure("mistral-vibe", new Error("private defect")).message,
+      "Provider turn failed.",
+    );
+    const rejected = acpRegistryPromptFailure(
+      "any-agent",
+      new EffectAcpErrors.AcpRequestError({
+        code: -32603,
+        errorMessage: "Request rejected. api_key=private-key https://example.test/?token=secret",
+      }),
+    );
+    assert.include(rejected.message, "Request rejected.");
+    assert.notInclude(rejected.message, "private-key");
+    assert.notInclude(rejected.message, "token=secret");
+  });
 
   describe("the agent's own pickers", () => {
     const modelOpt = (
@@ -823,6 +852,138 @@ describe("AcpRegistryAdapter", () => {
           ["hermes", "hermes", "hermes", "other", "other", "other", "other", "other"],
         );
         assert.deepEqual(modelChanges, []);
+      }).pipe(Effect.provide(layerTest)),
+    );
+    it.effect(
+      "fails configuration when an option write errors for a reason other than refusal",
+      () => {
+        const sessionModel = (currentValue: string) => ({
+          ...modelOption("model", currentValue),
+          options: ["default", "named"].map((value) => ({ value, name: value })),
+        });
+        const thinking = {
+          id: "thinking",
+          name: "Thinking",
+          category: "thought_level",
+          type: "select",
+          currentValue: "low",
+          options: ["low", "high"].map((value) => ({ value, name: value })),
+        };
+        return openWithStoredPicks({
+          setup: { configOptions: [sessionModel("default")] },
+          storedModel: "named",
+          storedOptions: [
+            { id: "thinking", value: "high" },
+            { id: "unavailable", value: "x" },
+          ],
+          failsConfiguration: true,
+          pickFrames: [
+            outbound("session/set_config_option", {
+              sessionId: "agent-session",
+              configId: "model",
+              value: "named",
+            }),
+            answer("session/set_config_option", {
+              configOptions: [sessionModel("named"), thinking],
+            }),
+            outbound("session/set_config_option", {
+              sessionId: "agent-session",
+              configId: "thinking",
+              value: "high",
+            }),
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/set_config_option",
+                error: { code: -32603, message: "Internal error" },
+              },
+            },
+          ],
+        }).pipe(Effect.provide(layerTest));
+      },
+    );
+    const modelOptions = [
+      { id: "fast", name: "Fast", category: "model", type: "boolean", currentValue: false },
+      {
+        id: " ",
+        name: "Unnamed",
+        category: "model",
+        type: "select",
+        currentValue: "unaddressable",
+        options: [{ value: "unaddressable", name: "Unaddressable" }],
+      },
+      {
+        id: "provider",
+        name: "Provider",
+        category: "model",
+        type: "select",
+        currentValue: "gateway",
+        options: [
+          {
+            group: "hosted",
+            name: "Hosted",
+            options: [
+              { value: "gateway", name: "Gateway" },
+              { value: "codex", name: "Codex" },
+            ],
+          },
+        ],
+      },
+      {
+        id: "model",
+        name: "Model",
+        category: "model",
+        type: "select",
+        currentValue: "later-model",
+        options: [{ value: "later-model", name: "Later model" }],
+      },
+    ] as const;
+
+    it.effect("opens a model from the catalog by writing the first usable model select", () =>
+      Effect.gen(function* () {
+        const setup = { sessionId: "agent-session", configOptions: modelOptions };
+        const catalog = acpRegistryProbeResult(ProviderInstanceId.make("acp-registry-mode-pick"), {
+          sessionId: setup.sessionId,
+          initializeResult: { protocolVersion: 1 },
+          sessionSetupResult: {
+            ...setup,
+            // The catalog uses the normalized groupId; ACP v1 sends group on the wire.
+            configOptions: modelOptions.map((option) =>
+              option.id === "provider"
+                ? {
+                    ...option,
+                    options: [{ ...option.options[0], groupId: option.options[0].group }],
+                  }
+                : option,
+            ),
+          },
+          modelConfigId: "provider",
+        });
+        assert.deepEqual(catalog.models, [
+          { id: "gateway", name: "Gateway", description: null },
+          { id: "codex", name: "Codex", description: null },
+        ]);
+        assert.equal(catalog.currentModelId, "gateway");
+        const model = catalog.models[1]?.id;
+        assert.isDefined(model);
+        const opened = yield* openWithStoredPicks({
+          setup,
+          pickFrames: [
+            outbound("session/set_config_option", {
+              sessionId: "agent-session",
+              configId: "provider",
+              value: "codex",
+            }),
+            answer("session/set_config_option", {
+              configOptions: modelOptions.map((option) =>
+                option.id === "provider" ? { ...option, currentValue: "codex" } : option,
+              ),
+            }),
+          ],
+          storedModel: model,
+        });
+        assert.equal(opened.configurations.at(-1)?.currentModelId, "codex");
       }).pipe(Effect.provide(layerTest)),
     );
   });
@@ -2392,11 +2553,44 @@ describe("AcpRegistryAdapter", () => {
 
   it.effect.each([
     {
+      failure: "a lost session",
+      error: {
+        code: -32603,
+        message: "Internal error",
+        data: {
+          details:
+            "Request session.send failed with message: session event delivery failed: session not found: copilot-session",
+        },
+      },
+      restarts: true,
+    },
+    {
       failure: "a lost session reported in the message",
       error: {
         code: -32603,
         message:
           "Request session.send failed with message: session event delivery failed: session not found: copilot-session",
+      },
+      restarts: true,
+    },
+    {
+      failure: "a session-lock timeout",
+      error: {
+        code: -32603,
+        message: "Internal error",
+        data: {
+          details:
+            "session lock unavailable during is_session_generation_current: acquisition timed out",
+        },
+      },
+      restarts: true,
+    },
+    {
+      failure: "a session-lock timeout reported in the message",
+      error: {
+        code: -32603,
+        message:
+          "Request session.send failed with message: session lock unavailable during is_session_generation_current: acquisition timed out",
       },
       restarts: true,
     },

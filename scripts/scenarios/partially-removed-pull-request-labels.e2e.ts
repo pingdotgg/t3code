@@ -3,7 +3,7 @@ import { expect } from "e2e";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./t2.ts";
 
 const HOST = "forgejo.scenario.invalid";
 
@@ -61,8 +61,8 @@ switch (url.pathname) {
 test(
   "A partially successful label removal shows the labels still on the pull request",
   WEB,
-  async ({ t3, app, screen }) => {
-    const seed = await t3.project("Label fixture");
+  async ({ t2, app, screen }) => {
+    const seed = await t2.project("Label fixture");
     // The server and its home outlive one attempt, so this attempt's files sit by its seed.
     const repository = `${seed}/../labels`;
     writeFakeCli({
@@ -80,8 +80,8 @@ test(
     const added = await runPromise(makeState(T3_HOME).cli(["project", "add", repository]));
     const id = /Added project (\S+) /.exec(added.stdout)?.[1];
     if (!id) throw new Error("The fixture project was not added.");
-    t3.trackProject(id);
-    await t3.open("/pull-requests");
+    t2.trackProject(id);
+    await t2.open("/pull-requests");
     await screen.getByText("Document the release", { exact: true }).tap();
     const picker = screen.getByRole("combobox", "Change labels");
     await picker.tap();

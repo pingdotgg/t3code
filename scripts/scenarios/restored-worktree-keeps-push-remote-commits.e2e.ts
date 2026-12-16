@@ -7,7 +7,7 @@ import * as Stream from "effect/Stream";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./t2.ts";
 
 const decodeThread = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ threadId: ThreadId })),
@@ -16,8 +16,8 @@ const decodeThread = Schema.decodeUnknownSync(
 test(
   "Restoring a deleted thread branch keeps commits published to its push remote",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo");
+  async ({ t2, app, screen }) => {
+    const project = await t2.project("demo");
     const git = async (cwd: string, ...args: string[]) =>
       (await runPromise(run("git", args, { cwd }))).stdout.trim();
     for (const remote of ["origin", "publish"]) {
@@ -111,7 +111,7 @@ test(
     await git(project, "worktree", "remove", worktreePath);
     await git(project, "branch", "-D", branch);
 
-    await t3.open(thread);
+    await t2.open(thread);
     await runPromise(cli(["thread", "send", thread.threadId, "Continue here", "--wait", "--json"]));
     await screen.getByText("Continue here", { exact: true }).waitFor();
     await app.screenshot("restored-published-branch");

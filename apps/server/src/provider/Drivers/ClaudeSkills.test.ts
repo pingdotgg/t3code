@@ -747,7 +747,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-claude-skills-" });
       const configDir = path.join(tempDir, "config");
       const plugin = path.join(configDir, "plugins", "cache", "shop", "work", "1.0.0");
       yield* writeSkill(path.join(plugin, "skills"), "deploy", "# Deploy");

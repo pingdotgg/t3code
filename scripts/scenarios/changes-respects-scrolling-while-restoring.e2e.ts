@@ -3,7 +3,7 @@ import type { ReviewDiffPreviewInput } from "@t3tools/contracts/review";
 import { expect } from "e2e";
 import * as FileSystem from "effect/FileSystem";
 
-import { runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./t2.ts";
 
 declare global {
   interface Window {
@@ -14,7 +14,7 @@ declare global {
 test(
   "Changes keeps the position the user scrolls to while patches load",
   WEB,
-  async ({ t3, app, browser, screen }) => {
+  async ({ t2, app, browser, screen }) => {
     const lines = (label: string, count: number) =>
       Array.from({ length: count }, (_, index) => `${label} line ${index + 1}\n`).join("");
     const sizes = new Map([
@@ -25,16 +25,16 @@ test(
       ),
       ["zz-end.txt", 200],
     ]);
-    const project = await t3.project(
+    const project = await t2.project(
       "demo",
       Object.fromEntries([...sizes].map(([path, count]) => [path, lines("Original", count)])),
     );
     const input = { project, title: "Read a large comparison", messages: ["Start"] };
-    const thread = await t3.thread({ ...input, model: "default" }).catch((error: unknown) => {
+    const thread = await t2.thread({ ...input, model: "default" }).catch((error: unknown) => {
       if (!String(error).includes("Model default is not advertised by provider devReplay.")) {
         throw error;
       }
-      return t3.thread(input);
+      return t2.thread(input);
     });
     const write = (path: string, label: string, count: number) =>
       runPromise(
@@ -73,7 +73,7 @@ test(
       };
     });
 
-    await t3.open(thread);
+    await t2.open(thread);
     await screen.getByRole("button", "Toggle right panel").tap();
     await screen.getByText("Diff", { exact: true }).tap();
     await expect

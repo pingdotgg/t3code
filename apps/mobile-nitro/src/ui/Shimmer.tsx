@@ -1,4 +1,4 @@
-import { ShimmerView } from "app-t3uikit";
+import { ShimmerView } from "app-t2uikit";
 import type { ReactNode } from "react";
 import { registerView, type SharedViewProps, View, viewPropsSetters } from "nitro-ui-renderer";
 

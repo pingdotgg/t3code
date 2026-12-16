@@ -5,12 +5,12 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./t2.ts";
 
 test(
   "A gzip-compressed TAR still lists its files after being renamed to .gz",
   WEB,
-  async ({ t3, app, browser, screen }) => {
+  async ({ t2, app, browser, screen }) => {
     const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "gzip-tar-"));
     const bytes = (() => {
       try {
@@ -20,8 +20,8 @@ test(
         NodeFS.rmSync(temp, { recursive: true, force: true });
       }
     })();
-    await t3.project("demo", { "backup.gz": bytes });
-    await t3.open();
+    await t2.project("demo", { "backup.gz": bytes });
+    await t2.open();
     await screen.getByRole("button", "New thread in demo", { exact: true }).tap();
 
     await browser.keyboard.press("Control+p");

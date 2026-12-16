@@ -6,12 +6,12 @@ import * as Path from "effect/Path";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./t2.ts";
 
 test(
   "The worktree draft can include a tracked repository after its first commit",
   WEB,
-  async ({ t3, app, browser, screen }) => {
+  async ({ t2, app, browser, screen }) => {
     const repository = await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -19,12 +19,12 @@ test(
         const folder = yield* fs.makeTempDirectory({ directory: T3_HOME, prefix: "services-" });
         const repository = path.join(folder, "api");
         yield* fs.makeDirectory(repository);
-        yield* fs.writeFileString(path.join(folder, "t3.json"), '{"defaultThreadEnvMode":"local"}');
+        yield* fs.writeFileString(path.join(folder, "t2.json"), '{"defaultThreadEnvMode":"local"}');
         yield* run("git", ["init", "--initial-branch=main"], { cwd: repository });
         const { stdout } = yield* makeState(T3_HOME).cli(["project", "add", folder]);
         const projectId = /Added project (\S+) /.exec(stdout)?.[1];
         if (!projectId) throw new Error("The fixture project was not added");
-        t3.trackProject(projectId);
+        t2.trackProject(projectId);
         return repository;
       }),
     );
@@ -56,7 +56,7 @@ test(
       };
     });
 
-    await t3.open();
+    await t2.open();
     await browser.locator('html[data-worktree-folders-read="true"]').waitFor();
     const workspace = screen.getByRole("combobox", "Workspace", { exact: true });
     await workspace.waitFor();
