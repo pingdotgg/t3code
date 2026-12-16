@@ -78,12 +78,20 @@ const ROUTE_CHECK_TIMEOUT_MS = 2_500;
 // that misses it connects over relay, then upgrades with a second reconnect.
 const ROUTE_CHECK_HEAD_START_MS = 500;
 
+export interface ConnectionConnectOptions {
+  /** Cooled-down routes attempted only after every non-cooled route fails. */
+  readonly cooledDownRouteIds?: ReadonlySet<string>;
+  /** Zero-based retry offset rotating silent fallback attempts so no silent route starves. */
+  readonly silentRouteOffset?: number;
+}
+
 export class ConnectionDriver extends Context.Service<
   ConnectionDriver,
   {
     readonly connect: (
       entry: ConnectionCatalogEntry,
       reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
+      options?: ConnectionConnectOptions,
     ) => Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope>;
     readonly preflight: (
       entry: ConnectionCatalogEntry,
@@ -101,8 +109,9 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     route: ConnectionRoute,
   ) => Effect.Effect<RouteConnection, ConnectionAttemptError, R | Scope.Scope>,
   routeOrder: RouteOrder = "responsive",
+  options?: ConnectionConnectOptions,
 ) {
-  const routes = usableRoutes(entry);
+  const allRoutes = usableRoutes(entry);
   const attemptScope = yield* Scope.Scope;
   let transient: ConnectionAttemptError | undefined;
   // Kept when `transient` is set aside below, so a relay refusal never ends retries.
@@ -132,101 +141,132 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     }
     return result;
   });
-  if (routes.length === 1) {
-    const result = yield* attempt(routes[0]!);
-    if (result._tag === "Failure") return yield* result.failure;
-    return { ...result.success, refusedRouteIds };
-  }
-  const checks = yield* Effect.forEach(routes, (route) => Effect.forkChild(checkRoute(route)));
-  const headStart =
-    routeOrder === "responsive"
-      ? yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_HEAD_START_MS))
-      : undefined;
-  const silent: Array<{ readonly route: ConnectionRoute; readonly index: number }> = [];
-  const stillSilent: typeof silent = [];
-  for (let start = 0; start < routes.length;) {
-    const kind = connectionRouteKind(routes[start]!);
-    let end = start + 1;
-    if (headStart !== undefined) {
-      while (end < routes.length && connectionRouteKind(routes[end]!) === kind) {
-        end += 1;
-      }
+
+  const tryTier = Effect.fnUntraced(function* (
+    routes: ReadonlyArray<ConnectionRoute>,
+  ): Effect.fn.Return<EnvironmentConnectionLease | undefined, ConnectionAttemptError, R> {
+    if (routes.length === 1) {
+      const result = yield* attempt(routes[0]!);
+      if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+      if (result.failure.reason === "unsupported") return yield* result.failure;
+      return undefined;
     }
-    if (end - start === 1) {
-      const route = routes[start]!;
-      const checked = Fiber.join(checks[start]!);
-      const check = yield* headStart === undefined
-        ? checked
-        : Effect.raceFirst(checked, Fiber.join(headStart).pipe(Effect.as<RouteCheck>("silent")));
-      if (check === "silent") {
-        (headStart === undefined ? stillSilent : silent).push({ route, index: start });
+    const checks = yield* Effect.forEach(routes, (route) => Effect.forkChild(checkRoute(route)));
+    const headStart =
+      routeOrder === "responsive"
+        ? yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_HEAD_START_MS))
+        : undefined;
+    const silent: Array<{ readonly route: ConnectionRoute; readonly index: number }> = [];
+    const stillSilent: typeof silent = [];
+    for (let start = 0; start < routes.length;) {
+      const kind = connectionRouteKind(routes[start]!);
+      let end = start + 1;
+      if (headStart !== undefined) {
+        while (end < routes.length && connectionRouteKind(routes[end]!) === kind) {
+          end += 1;
+        }
+      }
+      if (end - start === 1) {
+        const route = routes[start]!;
+        const checked = Fiber.join(checks[start]!);
+        const check = yield* headStart === undefined
+          ? checked
+          : Effect.raceFirst(checked, Fiber.join(headStart).pipe(Effect.as<RouteCheck>("silent")));
+        if (check === "silent") {
+          (headStart === undefined ? stillSilent : silent).push({ route, index: start });
+        } else {
+          const result = yield* attempt(route);
+          if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+          // An incompatible server is the same server on every route.
+          if (result.failure.reason === "unsupported") return yield* result.failure;
+        }
       } else {
-        const result = yield* attempt(route);
-        if (result._tag === "Success") return { ...result.success, refusedRouteIds };
-        // An incompatible server is the same server on every route.
-        if (result.failure.reason === "unsupported") return yield* result.failure;
-      }
-    } else {
-      // Multiple routes share the same tier (e.g. work LAN and home LAN): race their checks so a
-      // reachable peer connects immediately instead of waiting out a silent peer's head start.
-      const pending = Array.from({ length: end - start }, (_, offset) => ({
-        route: routes[start + offset]!,
-        index: start + offset,
-      }));
-      while (pending.length > 0) {
-        const raced = yield* Effect.raceAllFirst([
-          ...pending.map((candidate, position) =>
-            Fiber.join(checks[candidate.index]!).pipe(
-              Effect.map((check) => ({ _tag: "Checked" as const, candidate, position, check })),
+        // Multiple routes share the same tier (e.g. work LAN and home LAN): race their checks so a
+        // reachable peer connects immediately instead of waiting out a silent peer's head start.
+        const pending = Array.from({ length: end - start }, (_, offset) => ({
+          route: routes[start + offset]!,
+          index: start + offset,
+        }));
+        while (pending.length > 0) {
+          const raced = yield* Effect.raceAllFirst([
+            ...pending.map((candidate, position) =>
+              Fiber.join(checks[candidate.index]!).pipe(
+                Effect.map((check) => ({ _tag: "Checked" as const, candidate, position, check })),
+              ),
             ),
-          ),
-          Fiber.join(headStart!).pipe(Effect.as({ _tag: "HeadStartExpired" as const })),
-        ]);
-        if (raced._tag === "HeadStartExpired") {
-          silent.push(...pending);
-          break;
+            Fiber.join(headStart!).pipe(Effect.as({ _tag: "HeadStartExpired" as const })),
+          ]);
+          if (raced._tag === "HeadStartExpired") {
+            silent.push(...pending);
+            break;
+          }
+          pending.splice(raced.position, 1);
+          if (raced.check === "silent") {
+            silent.push(raced.candidate);
+            continue;
+          }
+          const result = yield* attempt(raced.candidate.route);
+          if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+          if (result.failure.reason === "unsupported") return yield* result.failure;
         }
-        pending.splice(raced.position, 1);
-        if (raced.check === "silent") {
-          silent.push(raced.candidate);
-          continue;
-        }
-        const result = yield* attempt(raced.candidate.route);
-        if (result._tag === "Success") return { ...result.success, refusedRouteIds };
-        if (result.failure.reason === "unsupported") return yield* result.failure;
       }
+      start = end;
     }
-    start = end;
-  }
-  while (silent.length > 0) {
-    const { candidate, position, check } = yield* Effect.raceAllFirst(
-      silent.map((candidate, position) =>
-        Fiber.join(checks[candidate.index]!).pipe(
-          Effect.map((check) => ({ candidate, position, check })),
+    while (silent.length > 0) {
+      const { candidate, position, check } = yield* Effect.raceAllFirst(
+        silent.map((candidate, position) =>
+          Fiber.join(checks[candidate.index]!).pipe(
+            Effect.map((check) => ({ candidate, position, check })),
+          ),
         ),
-      ),
-    );
-    silent.splice(position, 1);
-    if (check === "silent") {
-      stillSilent.push(candidate);
-      continue;
+      );
+      silent.splice(position, 1);
+      if (check === "silent") {
+        stillSilent.push(candidate);
+        continue;
+      }
+      const result = yield* attempt(candidate.route);
+      if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+      if (result.failure.reason === "unsupported") return yield* result.failure;
     }
-    const result = yield* attempt(candidate.route);
-    if (result._tag === "Success") return { ...result.success, refusedRouteIds };
-    if (result.failure.reason === "unsupported") return yield* result.failure;
+    stillSilent.sort((left, right) => left.index - right.index);
+    const offset =
+      stillSilent.length > 1 ? (options?.silentRouteOffset ?? 0) % stillSilent.length : 0;
+    const orderedSilent =
+      offset === 0 ? stillSilent : [...stillSilent.slice(offset), ...stillSilent.slice(0, offset)];
+    for (const { route } of orderedSilent) {
+      // A route still silent after its whole check can hold the attempt open far
+      // longer than the check did. Once another route failed in a way that
+      // retries, the retry reaches the next rotated silent route sooner than waiting here.
+      if ((transient ?? firstTransient) !== undefined) break;
+      const result = yield* attempt(route);
+      if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+      if (result.failure.reason === "unsupported") return yield* result.failure;
+      // A route that never answered cannot explain why a host that answered refused.
+      if ((blocked ?? relayRefused) !== undefined) transient = undefined;
+    }
+    return undefined;
+  });
+
+  const cooledIds = options?.cooledDownRouteIds;
+  const tiers: ReadonlyArray<ReadonlyArray<ConnectionRoute>> =
+    cooledIds === undefined || cooledIds.size === 0 || allRoutes.length <= 1
+      ? [allRoutes]
+      : (() => {
+          const ready = allRoutes.filter(
+            (route) => !cooledIds.has(connectionRouteId(route.target)),
+          );
+          const cooled = allRoutes.filter((route) =>
+            cooledIds.has(connectionRouteId(route.target)),
+          );
+          return ready.length === 0 || cooled.length === 0 ? [allRoutes] : [ready, cooled];
+        })();
+
+  for (const tier of tiers) {
+    const connected = yield* tryTier(tier);
+    if (connected !== undefined) return connected;
   }
-  stillSilent.sort((left, right) => left.index - right.index);
-  for (const { route } of stillSilent) {
-    // A route still silent after its whole check can hold the attempt open far
-    // longer than the check did. Once another route failed in a way that
-    // retries, the retry reaches it sooner than waiting here would.
-    if ((transient ?? firstTransient) !== undefined) break;
-    const result = yield* attempt(route);
-    if (result._tag === "Success") return { ...result.success, refusedRouteIds };
-    if (result.failure.reason === "unsupported") return yield* result.failure;
-    // A route that never answered cannot explain why a host that answered refused.
-    if ((blocked ?? relayRefused) !== undefined) transient = undefined;
-  }
+
   return yield* (
     transient ??
     blocked ??
@@ -349,6 +389,7 @@ export const make = Effect.gen(function* () {
   const connect = Effect.fn("ConnectionDriver.connect")(function* (
     entry: ConnectionCatalogEntry,
     reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
+    options?: ConnectionConnectOptions,
   ) {
     const target = entry.target;
     yield* Effect.annotateCurrentSpan({
@@ -403,6 +444,7 @@ export const make = Effect.gen(function* () {
         return { prepared, session } satisfies RouteConnection;
       }),
       routeOrder,
+      options,
     );
   });
 

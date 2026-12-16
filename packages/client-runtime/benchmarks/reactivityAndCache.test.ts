@@ -433,18 +433,19 @@ const measureShellReactivityAndCacheWrites = Effect.fn("reactivityBenchmark.shel
             Effect.forkScoped({ startImmediately: true }),
           );
 
-          sub2.send(
-            ...Array.from({ length: 50 }, (_, index) => ({
-              kind: "thread.updated" as const,
-              sequence: 2 + index,
-              location: "active" as const,
-              thread: {
-                ...v2ThreadShell,
-                id: ThreadId.make(`bench-thread-${index}`),
-                title: "Updated",
-              },
-            })),
-          );
+          const deltaItems = Array.from({ length: 50 }, (_, index) => ({
+            kind: "thread.updated" as const,
+            sequence: 2 + index,
+            location: "active" as const,
+            thread: {
+              ...v2ThreadShell,
+              id: ThreadId.make(`bench-thread-${index}`),
+              title: "Updated",
+            },
+          }));
+          for (let offset = 0; offset < deltaItems.length; offset += 16) {
+            sub2.send(...deltaItems.slice(offset, offset + 16));
+          }
           const emissions = yield* Fiber.join(emissionsFiber);
           shellEmissionsFor50Deltas = Array.from(emissions).length;
 

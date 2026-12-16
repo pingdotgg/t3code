@@ -598,15 +598,21 @@ const measureColdStartRouteMemory = Effect.fn("routingBenchmark.coldStartRouteMe
             dualHost.endpointBehavior(dualWorkLan).httpSilent = true;
             dualHost.endpointBehavior(dualWorkLan).socketSilent = true;
 
-            yield* Story.Client.registerBearer(dualLanBox, {
-              httpBaseUrl: dualWorkLan,
-              connectionId: "bearer:dual-work-lan",
-            }).run(state);
+            // Register home LAN before work LAN: upsertRoute inserts newer same-kind routes ahead
+            // of earlier ones, placing the silent work LAN at index 0 ahead of the fast home LAN.
             yield* Story.Client.registerBearer(dualLanBox, {
               httpBaseUrl: dualHomeLan,
               connectionId: "bearer:dual-home-lan",
             }).run(state);
+            yield* Story.Client.registerBearer(dualLanBox, {
+              httpBaseUrl: dualWorkLan,
+              connectionId: "bearer:dual-work-lan",
+            }).run(state);
             yield* Story.Client.registerRelay(dualLanBox).run(state);
+            expect(state.storage.targetsByEnv.get(dualLanBox.environmentId)?.[0]).toMatchObject({
+              _tag: "BearerConnectionTarget",
+              connectionId: "bearer:dual-work-lan",
+            });
             // Clear any remembered route so this measures a true first-time dual-LAN cold start.
             state.storage.lastConnectedRoutes.delete(dualLanBox.environmentId);
             yield* state.restart();

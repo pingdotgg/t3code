@@ -442,7 +442,18 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       ),
     );
 
-  const attemptEntry = Effect.gen(function* () {
+  const activeCooldownIds = Effect.gen(function* () {
+    const cooldowns = yield* Ref.get(routeCooldowns);
+    if (cooldowns.size === 0) return undefined;
+    const now = yield* Clock.monotonicTimeNanos;
+    const active = new Set<string>();
+    for (const [id, until] of cooldowns) {
+      if (until > now) active.add(id);
+    }
+    return active.size === 0 ? undefined : active;
+  });
+
+  const attemptPlan = Effect.gen(function* () {
     const latest = yield* Ref.get(currentEntry);
     const routes = connectionRoutes(latest);
     const preferred = yield* Ref.getAndSet(preferredRouteId, Option.none());
@@ -451,38 +462,34 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         (candidate) => connectionRouteId(candidate.target) === preferred.value,
       );
       if (route !== undefined) {
-        return entryWithRoutes(latest, [
-          route,
-          ...routes.filter((candidate) => candidate !== route),
-        ]);
+        return {
+          entry: entryWithRoutes(latest, [
+            route,
+            ...routes.filter((candidate) => candidate !== route),
+          ]),
+          cooledDownRouteIds: undefined,
+        };
       }
     }
-    const now = yield* Clock.monotonicTimeNanos;
-    const cooldowns = yield* Ref.get(routeCooldowns);
+    const cooledDownRouteIds = yield* activeCooldownIds;
     const startup = yield* Ref.getAndSet(startupRouteId, Option.none());
     if (Option.isSome(startup)) {
       const route = routes.find(
         (candidate) =>
           connectionRouteId(candidate.target) === startup.value &&
-          (cooldowns.get(startup.value) ?? 0n) <= now,
+          !(cooledDownRouteIds?.has(startup.value) ?? false),
       );
       if (route !== undefined && route !== routes[0]) {
-        return entryWithRoutes(latest, [
-          route,
-          ...routes.filter((candidate) => candidate !== route),
-        ]);
+        return {
+          entry: entryWithRoutes(latest, [
+            route,
+            ...routes.filter((candidate) => candidate !== route),
+          ]),
+          cooledDownRouteIds,
+        };
       }
     }
-    if (routes.length <= 1 || cooldowns.size === 0) return latest;
-    const ready: Array<ConnectionRoute> = [];
-    const cooledDown: Array<ConnectionRoute> = [];
-    for (const route of routes) {
-      if ((cooldowns.get(connectionRouteId(route.target)) ?? 0n) > now) cooledDown.push(route);
-      else ready.push(route);
-    }
-    return cooledDown.length === 0 || ready.length === 0
-      ? latest
-      : entryWithRoutes(latest, [...ready, ...cooledDown]);
+    return { entry: latest, cooledDownRouteIds };
   });
 
   const makeRouteLearner = Effect.fnUntraced(function* (
@@ -883,11 +890,20 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     lastFailure: ConnectionAttemptError | null,
     synchronizedRoutes: Ref.Ref<number>,
   ) {
-    return yield* driver.connect(yield* attemptEntry, (progress) =>
-      (progress.stage === "synchronizing"
-        ? Ref.update(synchronizedRoutes, (count) => count + 1)
-        : Effect.void
-      ).pipe(Effect.andThen(reportProgress(attempt, nextGeneration, lastFailure, progress))),
+    const plan = yield* attemptPlan;
+    return yield* driver.connect(
+      plan.entry,
+      (progress) =>
+        (progress.stage === "synchronizing"
+          ? Ref.update(synchronizedRoutes, (count) => count + 1)
+          : Effect.void
+        ).pipe(Effect.andThen(reportProgress(attempt, nextGeneration, lastFailure, progress))),
+      {
+        ...(plan.cooledDownRouteIds === undefined
+          ? {}
+          : { cooledDownRouteIds: plan.cooledDownRouteIds }),
+        silentRouteOffset: Math.max(0, attempt - 1),
+      },
     );
   });
 
@@ -1023,11 +1039,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       ),
     ).pipe(Effect.ignore, Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT));
     const scope = yield* Scope.make();
+    const cooledDownRouteIds = yield* activeCooldownIds;
     // Progress is not published, so the live session stays the one on screen.
-    const dial = driver.connect(yield* Ref.get(currentEntry), (progress) =>
-      progress.stage === "synchronizing"
-        ? Ref.update(replacementSynchronizedRoutes, (count) => count + 1)
-        : Effect.void,
+    const dial = driver.connect(
+      yield* Ref.get(currentEntry),
+      (progress) =>
+        progress.stage === "synchronizing"
+          ? Ref.update(replacementSynchronizedRoutes, (count) => count + 1)
+          : Effect.void,
+      cooledDownRouteIds === undefined ? undefined : { cooledDownRouteIds },
     );
     return yield* traceEstablishment(dial, 1, lease.generation + 1, Option.none()).pipe(
       Scope.provide(scope),
