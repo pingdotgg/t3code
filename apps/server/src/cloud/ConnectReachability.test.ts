@@ -6,6 +6,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -237,7 +238,26 @@ const lookupFailed = (code: string) =>
     }),
   );
 
+const isPublicDnsQuery = (url: string) => url.startsWith("https://1.1.1.1/dns-query");
+
 describe("ConnectReachability DNS failures", () => {
+  // Public DNS answers `status` and tells the test each time it is asked, so the test moves
+  // the clock only once the check is waiting on it.
+  const publicDns = Effect.fnUntraced(function* (status: number) {
+    const asked = yield* Queue.unbounded<void>();
+    const answer = Queue.offer(asked, undefined).pipe(
+      Effect.as({ status: 200, body: JSON.stringify({ Status: status }) }),
+    );
+    // A new connector's address gets ten seconds, asked once a second, to appear.
+    const waitOut = (seconds: number) =>
+      Effect.forEach(
+        Array.from({ length: seconds }),
+        () => Queue.take(asked).pipe(Effect.andThen(TestClock.adjust(Duration.seconds(1)))),
+        { discard: true },
+      );
+    return { asked, answer, waitOut };
+  });
+
   // A local "not found" cached before the relay published the record looks like a missing
   // record. Public DNS tells them apart.
   it.effect("says whether the name exists in public DNS", () =>
@@ -248,17 +268,16 @@ describe("ConnectReachability DNS failures", () => {
         // The local resolver did not answer, so nothing it cached is to blame.
         ["EAI_AGAIN", 0, "does not resolve from this machine"],
       ] as const) {
+        const { answer, waitOut } = yield* publicDns(dnsStatus);
         const layer = reachabilityLayer(
-          (request) =>
-            request.url.startsWith("https://1.1.1.1/dns-query")
-              ? Effect.succeed({ status: 200, body: JSON.stringify({ Status: dnsStatus }) })
-              : lookupFailed(lookupCode),
+          (request) => (isPublicDnsQuery(request.url) ? answer : lookupFailed(lookupCode)),
           () => Effect.succeed(false),
         );
-        const result = yield* ConnectReachability.ConnectReachability.use(
+        const check = yield* ConnectReachability.ConnectReachability.use(
           (reachability) => reachability.check,
-        ).pipe(Effect.provide(layer));
-        expect(result).toMatchObject({
+        ).pipe(Effect.provide(layer), Effect.forkChild);
+        if (dnsStatus === 3) yield* waitOut(10);
+        expect(yield* Fiber.join(check)).toMatchObject({
           cause: "dns_failed",
           reason: expect.stringContaining(reason),
         });
@@ -271,21 +290,49 @@ describe("ConnectReachability DNS failures", () => {
   it.effect("does not look up the address locally before public DNS has it", () =>
     Effect.gen(function* () {
       const requested: Array<string> = [];
+      const { answer, waitOut } = yield* publicDns(3);
       const layer = reachabilityLayer(
         (request) => {
           requested.push(request.url);
-          return request.url.startsWith("https://1.1.1.1/dns-query")
-            ? Effect.succeed({ status: 200, body: JSON.stringify({ Status: 3 }) })
-            : lookupFailed("ENOTFOUND");
+          return isPublicDnsQuery(request.url) ? answer : lookupFailed("ENOTFOUND");
         },
         () => Effect.succeed(false),
       );
-      yield* ConnectReachability.ConnectReachability.use((reachability) => reachability.check).pipe(
-        Effect.provide(layer),
-      );
+      const check = yield* ConnectReachability.ConnectReachability.use(
+        (reachability) => reachability.check,
+      ).pipe(Effect.provide(layer), Effect.forkChild);
+      yield* waitOut(9);
       expect(requested.filter((url) => url.startsWith(`https://${connected.hostname}/`))).toEqual(
         [],
       );
+      yield* waitOut(1);
+      expect(yield* Fiber.join(check)).toMatchObject({ cause: "dns_failed" });
+    }),
+  );
+
+  // 1.1.1.1 can keep its own "not found" from before publication while the address works.
+  it.effect("looks the address up once the wait for public DNS ends", () =>
+    Effect.gen(function* () {
+      const { asked, answer, waitOut } = yield* publicDns(3);
+      const layer = reachabilityLayer(
+        (request) =>
+          isPublicDnsQuery(request.url) ? answer : Effect.succeed({ status: 200, body: "" }),
+        () => Effect.succeed(false),
+      );
+      yield* Effect.gen(function* () {
+        const reachability = yield* ConnectReachability.ConnectReachability;
+        const first = yield* reachability.check.pipe(Effect.forkChild);
+        yield* waitOut(9);
+        // A check that starts late in the wait shares its end. Both have asked by then.
+        const second = yield* reachability.check.pipe(Effect.forkChild);
+        yield* Queue.take(asked);
+        yield* waitOut(1);
+        expect(yield* Fiber.join(first)).toMatchObject({ status: "reachable" });
+        expect(yield* Fiber.join(second)).toMatchObject({ status: "reachable" });
+        // The wait belongs to the connector, so later checks do not repeat it.
+        expect(yield* reachability.check).toMatchObject({ status: "reachable" });
+        expect(yield* Queue.size(asked)).toBe(0);
+      }).pipe(Effect.provide(layer));
     }),
   );
 });
@@ -334,7 +381,8 @@ describe("ConnectReachability endpoint probe", () => {
     Effect.gen(function* () {
       const redirectModes: Array<RequestInit["redirect"]> = [];
       // Following the redirect would reach a host that answers 200.
-      const fetch: typeof globalThis.fetch = async (_url, init) => {
+      const fetch: typeof globalThis.fetch = async (url, init) => {
+        if (isPublicDnsQuery(String(url))) return new Response(JSON.stringify({ Status: 0 }));
         redirectModes.push(init?.redirect);
         return init?.redirect === "manual"
           ? new Response(null, { status: 302, headers: { location: "https://elsewhere.test/" } })
