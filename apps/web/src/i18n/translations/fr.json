@@ -24405,5 +24405,10 @@
     " ",
     { "i": 1, "v": "v" }
   ],
-  "d7a973bd7ad555e8": "ticket branche nom modèle start chat run pipeline linear jira github"
+  "d7a973bd7ad555e8": "ticket branche nom modèle start chat run pipeline linear jira github",
+  "2177f6ff8c459cc7": "Prompt par défaut",
+  "c13627d3e48f5169": ["Utilisé comme ", ["input"], " quand vous démarrez sans prompt"],
+  "48903c003c93a135": "Démarrer sans prompt",
+  "d332899b8b5aa4c2": "Vous pouvez lancer une exécution avec un message vide.",
+  "06c6b470a57638f1": "Facultatif : envoyez tel quel pour lancer le pipeline"
 }

@@ -446,6 +446,8 @@ function pipelineView(pipeline: PipelineDefinition): OrchestratorMcpPipeline {
     pipelineId: pipeline.id,
     name: pipeline.name,
     updatedAt: pipeline.updatedAt,
+    promptOptional: pipeline.promptOptional,
+    defaultPrompt: pipeline.defaultPrompt,
     steps: pipeline.steps.map((step, index) => ({
       stepId: step.id,
       name: step.name,
@@ -3274,6 +3276,7 @@ const make = Effect.gen(function* () {
         pipelines: all.map((pipeline) => ({
           pipelineId: pipeline.id,
           name: pipeline.name,
+          promptOptional: pipeline.promptOptional,
           steps: pipeline.steps.map((step, index) => ({
             stepId: step.id,
             name: step.name,
@@ -3315,9 +3318,14 @@ const make = Effect.gen(function* () {
       } else if (
         input.name === undefined &&
         input.steps === undefined &&
-        input.stepEdits === undefined
+        input.stepEdits === undefined &&
+        input.promptOptional === undefined &&
+        input.defaultPrompt === undefined
       ) {
-        return yield* failure("invalid_request", "Pass `name`, `steps` or `stepEdits` to change.");
+        return yield* failure(
+          "invalid_request",
+          "Pass `name`, `steps`, `stepEdits`, `promptOptional` or `defaultPrompt` to change.",
+        );
       }
       const commandId =
         existing === undefined && input.clientRequestId !== undefined
@@ -3586,6 +3594,8 @@ const make = Effect.gen(function* () {
             : { commandId }),
         name,
         steps,
+        ...(input.promptOptional === undefined ? {} : { promptOptional: input.promptOptional }),
+        ...(input.defaultPrompt === undefined ? {} : { defaultPrompt: input.defaultPrompt.trim() }),
       };
       const { pipeline } = yield* pipelines.upsert(upsert).pipe(Effect.mapError(pipelineFailure));
       return pipelineView(pipeline);

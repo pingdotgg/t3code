@@ -283,6 +283,8 @@ it.effect("an unedited copy of an older starter version is upgraded; an edited o
       id,
       name: "Feature delivery",
       steps: withStarterRuntimeMode(older, "approval-required"),
+      promptOptional: false,
+      defaultPrompt: "",
       createdAt: now,
       updatedAt: now,
     });
@@ -292,6 +294,8 @@ it.effect("an unedited copy of an older starter version is upgraded; an edited o
       id: copyId,
       name: "Feature delivery",
       steps: withStarterRuntimeMode(older, "full-access"),
+      promptOptional: false,
+      defaultPrompt: "",
       createdAt: now,
       updatedAt: now,
     });
@@ -312,6 +316,8 @@ it.effect("an unedited copy of an older starter version is upgraded; an edited o
       id,
       name: "Feature delivery",
       steps: edited,
+      promptOptional: false,
+      defaultPrompt: "",
       createdAt: now,
       updatedAt: now,
     });

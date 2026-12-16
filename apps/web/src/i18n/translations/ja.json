@@ -23240,5 +23240,10 @@
     " ",
     { "i": 1, "v": "v" }
   ],
-  "d7a973bd7ad555e8": "issue ブランチ 名前 テンプレート start chat run pipeline linear jira github"
+  "d7a973bd7ad555e8": "issue ブランチ 名前 テンプレート start chat run pipeline linear jira github",
+  "2177f6ff8c459cc7": "デフォルトのプロンプト",
+  "c13627d3e48f5169": ["プロンプトなしで開始したときに ", ["input"], " として使われます"],
+  "48903c003c93a135": "プロンプトなしで開始",
+  "d332899b8b5aa4c2": "空のメッセージで実行を開始できます。",
+  "06c6b470a57638f1": "任意：このまま送信するとパイプラインを開始します"
 }

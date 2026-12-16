@@ -587,6 +587,42 @@ function PipelineEditorDialog({
               />
             </Field>
 
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0 space-y-1">
+                <Label htmlFor="pipeline-prompt-optional">
+                  <T>Start without a prompt</T>
+                </Label>
+                <p className="text-sm text-muted-foreground">
+                  <T>You can start a run with an empty message.</T>
+                </p>
+              </div>
+              <Switch
+                id="pipeline-prompt-optional"
+                checked={draft.promptOptional}
+                onCheckedChange={(promptOptional) =>
+                  setDraft((current) => ({ ...current, promptOptional }))
+                }
+              />
+            </div>
+            {draft.promptOptional ? (
+              <Field
+                label={gt`Default prompt`}
+                hint={gt`optional`}
+                htmlFor="pipeline-default-prompt"
+              >
+                <Textarea
+                  id="pipeline-default-prompt"
+                  className="max-h-40 overflow-y-auto"
+                  placeholder={gt`Used as ${{ input: "{{input}}" }} when you start without a prompt`}
+                  value={draft.defaultPrompt}
+                  onChange={(event) => {
+                    const defaultPrompt = event.target.value;
+                    setDraft((current) => ({ ...current, defaultPrompt }));
+                  }}
+                />
+              </Field>
+            ) : null}
+
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <Label>

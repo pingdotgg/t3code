@@ -181,6 +181,8 @@ interface PipelineRow {
   readonly pipeline_id: string;
   readonly name: string;
   readonly steps_json: string;
+  readonly prompt_optional: number;
+  readonly default_prompt: string;
   readonly created_at: string;
   readonly updated_at: string;
 }
@@ -275,6 +277,8 @@ const decodeDefinitionRow = Effect.fnUntraced(function* (row: PipelineRow) {
     id: row.pipeline_id,
     name: row.name,
     steps,
+    promptOptional: row.prompt_optional === 1,
+    defaultPrompt: row.default_prompt,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   });
@@ -412,11 +416,15 @@ export const layer: Layer.Layer<PipelineStore, never, SqlClient.SqlClient> = Lay
       "PipelineStore.insertDefinition",
     )(function* (definition) {
       yield* sql`
-        INSERT INTO pipelines (pipeline_id, name, steps_json, created_at, updated_at)
+        INSERT INTO pipelines (
+          pipeline_id, name, steps_json, prompt_optional, default_prompt, created_at, updated_at
+        )
         VALUES (
           ${definition.id},
           ${definition.name},
           ${encodeStepsJson(definition.steps)},
+          ${definition.promptOptional ? 1 : 0},
+          ${definition.defaultPrompt},
           ${definition.createdAt},
           ${definition.updatedAt}
         )
@@ -430,6 +438,8 @@ export const layer: Layer.Layer<PipelineStore, never, SqlClient.SqlClient> = Lay
         UPDATE pipelines
         SET name = ${definition.name},
             steps_json = ${encodeStepsJson(definition.steps)},
+            prompt_optional = ${definition.promptOptional ? 1 : 0},
+            default_prompt = ${definition.defaultPrompt},
             updated_at = ${definition.updatedAt}
         WHERE pipeline_id = ${definition.id}
         RETURNING pipeline_id
@@ -457,11 +467,16 @@ export const layer: Layer.Layer<PipelineStore, never, SqlClient.SqlClient> = Lay
               `;
             if (seeds.length > 0) return false;
             const inserted = yield* sql<{ readonly pipeline_id: string }>`
-                INSERT INTO pipelines (pipeline_id, name, steps_json, created_at, updated_at)
+                INSERT INTO pipelines (
+                  pipeline_id, name, steps_json, prompt_optional, default_prompt, created_at,
+                  updated_at
+                )
                 VALUES (
                   ${definition.id},
                   ${definition.name},
                   ${encodeStepsJson(definition.steps)},
+                  ${definition.promptOptional ? 1 : 0},
+                  ${definition.defaultPrompt},
                   ${definition.createdAt},
                   ${definition.updatedAt}
                 )

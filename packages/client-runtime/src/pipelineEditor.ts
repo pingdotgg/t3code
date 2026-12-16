@@ -48,6 +48,10 @@ export interface PipelineDraft {
   readonly commandId: string;
   readonly name: string;
   readonly steps: ReadonlyArray<PipelineStepDraft>;
+  /** A run may start without a prompt. */
+  readonly promptOptional: boolean;
+  /** What `{{input}}` becomes when a run starts without a prompt. */
+  readonly defaultPrompt: string;
 }
 
 export interface PipelineStepDefaults {
@@ -99,6 +103,8 @@ export function emptyPipelineDraft(
     commandId: newId(),
     name: "",
     steps: [newStepDraft([], defaults, newId)],
+    promptOptional: false,
+    defaultPrompt: "",
   };
 }
 
@@ -129,6 +135,8 @@ export function pipelineToDraft(pipeline: PipelineDefinition, newId: () => strin
     commandId: newId(),
     name: pipeline.name,
     steps: stepsToDrafts(pipeline.steps, newId),
+    promptOptional: pipeline.promptOptional,
+    defaultPrompt: pipeline.defaultPrompt,
   };
 }
 
@@ -142,6 +150,8 @@ export function starterToDraft(
   starter: {
     readonly name: string;
     readonly steps: ReadonlyArray<Omit<PipelineStep, "runtimeMode">>;
+    readonly promptOptional?: boolean;
+    readonly defaultPrompt?: string;
   },
   newId: () => string,
   defaults: PipelineStepDefaults,
@@ -163,6 +173,8 @@ export function starterToDraft(
       })),
       newId,
     ),
+    promptOptional: starter.promptOptional ?? false,
+    defaultPrompt: starter.defaultPrompt ?? "",
   };
 }
 
@@ -296,6 +308,8 @@ export function draftToUpsertInput(draft: PipelineDraft): PipelineUpsertInput | 
       : { commandId: CommandId.make(draft.commandId) }),
     name: draft.name.trim(),
     steps,
+    promptOptional: draft.promptOptional,
+    defaultPrompt: draft.promptOptional ? draft.defaultPrompt.trim() : "",
   };
 }
 
@@ -303,6 +317,8 @@ function draftSignature(draft: PipelineDraft): string {
   return JSON.stringify([
     draft.editingId,
     draft.name,
+    draft.promptOptional,
+    draft.promptOptional ? draft.defaultPrompt.trim() : "",
     draft.steps.map((step) => [
       step.lockedId,
       step.name,

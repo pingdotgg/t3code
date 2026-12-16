@@ -1043,6 +1043,7 @@ export const OrchestratorMcpListPipelinesResult = Schema.Struct({
     Schema.Struct({
       pipelineId: PipelineId,
       name: Schema.String,
+      promptOptional: Schema.Boolean,
       steps: Schema.Array(
         Schema.Struct({
           stepId: PipelineStepId,
@@ -1078,6 +1079,8 @@ export const OrchestratorMcpPipeline = Schema.Struct({
   pipelineId: PipelineId,
   name: Schema.String,
   updatedAt: IsoDateTime,
+  promptOptional: Schema.Boolean,
+  defaultPrompt: Schema.String,
   steps: Schema.Array(
     Schema.Struct({
       stepId: PipelineStepId,
@@ -1115,6 +1118,14 @@ export const OrchestratorMcpSavePipelineInput = Schema.Struct({
     }),
   ),
   name: Schema.optional(Schema.String),
+  promptOptional: Schema.optional(
+    Schema.Boolean.annotate({ description: "True: a run may start without a prompt." }),
+  ),
+  defaultPrompt: Schema.optional(
+    Schema.String.annotate({
+      description: 'What {{input}} becomes when a run starts without a prompt. "" clears it.',
+    }),
+  ),
   steps: Schema.optional(
     Schema.Array(
       Schema.Struct({

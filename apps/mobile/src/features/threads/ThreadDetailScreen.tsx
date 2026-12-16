@@ -271,6 +271,8 @@ export interface ThreadDetailScreenProps {
     readonly interactionLocked: boolean;
     /** Starting a pipeline: no model or mode controls. */
     readonly pipelineSelected?: boolean;
+    /** The selected pipeline may start with an empty message. */
+    readonly pipelinePromptOptional?: boolean;
     /** The server keeps attachments and context on a pipeline start. */
     readonly pipelineAttachments?: boolean;
   };
@@ -2193,6 +2195,7 @@ function ThreadDetailBody(
                       <ThreadComposer
                         isDraft={Boolean(props.draftMode)}
                         pipelineDraft={props.draftMode?.pipelineSelected === true}
+                        allowsEmptySend={props.draftMode?.pipelinePromptOptional === true}
                         pipelineAttachments={props.draftMode?.pipelineAttachments === true}
                         canOperateThread={props.canOperateThread}
                         reportedModelSelection={reportedModelSelection}
@@ -2210,7 +2213,9 @@ function ThreadDetailBody(
                             ? props.activePendingApproval.supportsFeedback
                               ? gt`Send feedback to decline this request`
                               : gt`Send a message to decline and redirect the agent`
-                            : gt`Ask anything`
+                            : props.draftMode?.pipelinePromptOptional === true
+                              ? gt`Optional: send as is to start the pipeline`
+                              : gt`Ask anything`
                         }
                         contentMaxWidth={contentMaxWidth}
                         draftControls={props.draftMode?.controls(draftViewportHeight)}

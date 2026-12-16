@@ -181,11 +181,24 @@ const PipelineSteps = Schema.Array(PipelineStep)
   .check(Schema.isMinLength(1), Schema.isMaxLength(PIPELINE_MAX_STEPS))
   .check(Schema.makeFilter((steps) => pipelineDefinitionIssues(steps)[0]?.message ?? true));
 
+const PipelineDefaultPrompt = TrimmedString.check(
+  Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_INPUT_CHARS),
+);
+
+/** Absent in definitions from older servers: they always require a starting prompt. */
+const PipelineStartOptions = Schema.Struct({
+  /** A run may start without a prompt, file or context. */
+  promptOptional: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** What `{{input}}` becomes when a run starts without a prompt; "" for nothing. */
+  defaultPrompt: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+});
+
 /** Without the steps filter: a saved definition must keep decoding after the rules change. */
 export const PipelineDefinition = Schema.Struct({
   id: PipelineId,
   name: PipelineName,
   steps: Schema.Array(PipelineStep),
+  ...PipelineStartOptions.fields,
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -195,6 +208,7 @@ export type PipelineDefinition = typeof PipelineDefinition.Type;
 export const PipelineSnapshot = Schema.Struct({
   name: PipelineName,
   steps: Schema.Array(PipelineStep),
+  defaultPrompt: PipelineStartOptions.fields.defaultPrompt,
 });
 export type PipelineSnapshot = typeof PipelineSnapshot.Type;
 
@@ -214,6 +228,10 @@ export const PipelineUpsertInput = Schema.Struct({
   commandId: Schema.optional(CommandId),
   name: PipelineName,
   steps: PipelineSteps,
+  /** Absent keeps the saved value, so a client that predates it cannot clear it. */
+  promptOptional: Schema.optional(Schema.Boolean),
+  /** Absent keeps the saved value; "" clears it. */
+  defaultPrompt: Schema.optional(PipelineDefaultPrompt),
 });
 export type PipelineUpsertInput = typeof PipelineUpsertInput.Type;
 
@@ -346,7 +364,7 @@ export const PipelineRunStartInput = Schema.Struct({
   commandId: Schema.optional(CommandId),
   pipelineId: PipelineId,
   projectId: ProjectId,
-  /** May be empty when `attachments` or `context` carries something, as in a chat message. */
+  /** May be empty with `attachments` or `context`, or when the pipeline's prompt is optional. */
   input: TrimmedString.check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_INPUT_CHARS)),
   attachments: Schema.optional(Schema.Array(ChatAttachment)),
   context: Schema.optional(OrchestrationMessageContext),
@@ -354,15 +372,7 @@ export const PipelineRunStartInput = Schema.Struct({
   creationSource: Schema.optional(OrchestrationV2CreationSource),
   /** Only to servers that advertise `issueLaunch`. */
   issue: Schema.optional(PipelineRunIssue),
-}).check(
-  Schema.makeFilter((start) =>
-    start.input.length > 0 ||
-    (start.attachments?.length ?? 0) > 0 ||
-    (start.context?.records.length ?? 0) > 0
-      ? true
-      : "Enter a prompt, or attach a file or context.",
-  ),
-);
+});
 export type PipelineRunStartInput = typeof PipelineRunStartInput.Type;
 
 export const PipelineRunSubscribeInput = Schema.Struct({ runId: PipelineRunId });

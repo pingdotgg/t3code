@@ -54,7 +54,14 @@ function step(overrides: Partial<PipelineStepDraft> & { name: string }): Pipelin
 }
 
 function draftOf(steps: ReadonlyArray<PipelineStepDraft>, name = "Ship it"): PipelineDraft {
-  return { editingId: null, commandId: "command-1", name, steps };
+  return {
+    editingId: null,
+    commandId: "command-1",
+    name,
+    steps,
+    promptOptional: false,
+    defaultPrompt: "",
+  };
 }
 
 describe("default steps", () => {
@@ -126,6 +133,8 @@ describe("form and input conversion", () => {
     const pipeline: PipelineDefinition = {
       id: PipelineId.make("pipeline-1"),
       name: "Ship it",
+      promptOptional: true,
+      defaultPrompt: "all",
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:00:00.000Z",
       steps: [
@@ -155,6 +164,8 @@ describe("form and input conversion", () => {
       requireExisting: true,
       name: pipeline.name,
       steps: pipeline.steps,
+      promptOptional: true,
+      defaultPrompt: "all",
     });
   });
 

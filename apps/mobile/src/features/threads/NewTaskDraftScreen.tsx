@@ -1398,6 +1398,7 @@ export function NewTaskDraftScreen(props: {
           sendBlockedReason: setupBlockReason,
           interactionLocked: isComposerInteractionLocked,
           pipelineSelected: pipelineId !== null,
+          pipelinePromptOptional: selectedPipeline?.promptOptional === true,
           pipelineAttachments:
             selectedEnvironmentServerConfig?.environment.capabilities.pipelineAttachments === true,
         }}

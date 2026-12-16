@@ -24293,5 +24293,10 @@
     " ",
     { "i": 1, "v": "v" }
   ],
-  "d7a973bd7ad555e8": "issue rama nombre plantilla start chat run pipeline linear jira github"
+  "d7a973bd7ad555e8": "issue rama nombre plantilla start chat run pipeline linear jira github",
+  "2177f6ff8c459cc7": "Prompt predeterminado",
+  "c13627d3e48f5169": ["Se usa como ", ["input"], " cuando inicias sin prompt"],
+  "48903c003c93a135": "Iniciar sin prompt",
+  "d332899b8b5aa4c2": "Puedes iniciar una ejecución con un mensaje vacío.",
+  "06c6b470a57638f1": "Opcional: envía tal cual para iniciar la pipeline"
 }

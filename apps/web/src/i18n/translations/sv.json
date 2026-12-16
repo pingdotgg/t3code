@@ -24127,5 +24127,10 @@
     " ",
     { "i": 1, "v": "v" }
   ],
-  "d7a973bd7ad555e8": "ärende gren namn mall start chat run pipeline linear jira github"
+  "d7a973bd7ad555e8": "ärende gren namn mall start chat run pipeline linear jira github",
+  "2177f6ff8c459cc7": "Standardprompt",
+  "c13627d3e48f5169": ["Används som ", ["input"], " när du startar utan prompt"],
+  "48903c003c93a135": "Starta utan prompt",
+  "d332899b8b5aa4c2": "Du kan starta en körning med ett tomt meddelande.",
+  "06c6b470a57638f1": "Valfritt: skicka som det är för att starta pipelinen"
 }

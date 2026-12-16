@@ -202,6 +202,8 @@ export const layerWithStarters = (
             id,
             name: input.name,
             steps: input.steps,
+            promptOptional: input.promptOptional ?? existing?.promptOptional ?? false,
+            defaultPrompt: input.defaultPrompt ?? existing?.defaultPrompt ?? "",
             createdAt: existing?.createdAt ?? now,
             updatedAt: now,
           };
@@ -357,6 +359,8 @@ export const layerWithStarters = (
               id: PipelineId.make(`pipeline:starter:${starter.key}`),
               name: starter.name,
               steps: withStarterRuntimeMode(starter.steps, defaultRuntimeMode),
+              promptOptional: starter.promptOptional ?? false,
+              defaultPrompt: starter.defaultPrompt ?? "",
               createdAt: now,
               updatedAt: now,
             },

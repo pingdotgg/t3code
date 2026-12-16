@@ -1288,6 +1288,16 @@ export const makePipelineRunner = Effect.fn("PipelineRunner.make")(function* (
         { pipelineId: input.pipelineId },
       );
     }
+    if (
+      !definition.promptOptional &&
+      input.input.length === 0 &&
+      (input.attachments?.length ?? 0) === 0 &&
+      (input.context?.records.length ?? 0) === 0
+    ) {
+      return yield* pipelineError("Enter a prompt, or attach a file or context.", {
+        pipelineId: input.pipelineId,
+      });
+    }
     const limit = options?.modeLimit;
     const steps = definition.steps.map((step) =>
       limit === undefined ? step : clampRuntimeMode(limit, step),
@@ -1339,7 +1349,11 @@ export const makePipelineRunner = Effect.fn("PipelineRunner.make")(function* (
             {
               id: runId,
               pipelineId: definition.id,
-              definition: { name: definition.name, steps },
+              definition: {
+                name: definition.name,
+                steps,
+                defaultPrompt: definition.defaultPrompt,
+              },
               projectId: input.projectId,
               parentThreadId,
               input: input.input,

@@ -264,13 +264,15 @@ const featureDelivery: PipelineDefinition = {
       pauseBefore: false,
     },
   ],
+  promptOptional: false,
+  defaultPrompt: "",
   createdAt: "2026-10-18T00:00:00.000Z",
   updatedAt: "2026-10-18T00:00:00.000Z",
 };
 const pipelineRunOf = (status: PipelineRun["status"]): PipelineRun => ({
   id: boxPipelineRun,
   pipelineId: featureDelivery.id,
-  definition: { name: featureDelivery.name, steps: featureDelivery.steps },
+  definition: { name: featureDelivery.name, steps: featureDelivery.steps, defaultPrompt: "" },
   projectId: boxProject,
   parentThreadId: boxCoordinator,
   input: "Add dark mode",

@@ -290,7 +290,7 @@ const DeletePipelineTool = Tool.make("delete_pipeline", {
 
 const StartPipelineTool = Tool.make("start_pipeline", {
   description:
-    "Run a saved pipeline on `prompt` or a tracker `issue` when the user asks for one by name or purpose. Not for ordinary delegation. Steps share your checkout (in another project or environment, its root), or one new worktree with `worktree=true`. They run at your runtime mode or narrower. Plan mode cannot start one. Returns `runId`: poll `pipeline_status`. In your reply, name the run as its `link` verbatim.",
+    "Run a saved pipeline on `prompt` or a tracker `issue` (neither when its `promptOptional` is true) when the user asks for one by name or purpose. Not for ordinary delegation. Steps share your checkout (in another project or environment, its root), or one new worktree with `worktree=true`. They run at your runtime mode or narrower. Plan mode cannot start one. Returns `runId`: poll `pipeline_status`. In your reply, name the run as its `link` verbatim.",
   parameters: Schema.Struct({
     ...OrchestratorMcpStartPipelineInput.fields,
     prompt: Schema.optional(

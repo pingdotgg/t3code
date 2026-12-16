@@ -25,8 +25,8 @@ from a template:
   when you start it so your own branch isn't switched.
 - **Backlog triage**: for going through your backlog with an agent. It works with whatever issue
   tracker tools your agent has, such as Linear, GitHub, GitLab or Jira. Start it with a team or
-  project, optionally with the milestone, cycle or label you are focusing on, or with "all" for
-  everything you can see. It collects the open triage, backlog and todo tickets that are unassigned
+  project, optionally with the milestone, cycle or label you are focusing on, or send an empty
+  message to go through everything you can see. It collects the open triage, backlog and todo tickets that are unassigned
   or assigned to you, skips what is out of scope for this pass, checks each one against the latest
   code, and ranks the ten most valuable. Then it asks you about them one ticket at a time, assigns
   each to you as it asks, and records your decisions on the tickets. Its last step waits until you
@@ -53,15 +53,25 @@ much cheaper, whether to give it feedback or to chat in its thread. Steps with u
 of context, or on providers that cannot compact, are left alone. A compacted step keeps working
 from its summary, and the compaction appears in its thread like automatic compaction.
 
+### Start without a prompt
+
+Some pipelines need no prompt, or always start from the same one. Switch on **Start without a
+prompt** in the pipeline's settings, and you can start it by sending an empty message. Fill in
+**Default prompt** to have `{{input}}` use that text whenever you start without a prompt. A prompt
+you do type always wins. Pipelines without the switch still need a prompt, a file or added context
+to start, so you can't start one empty by accident.
+
+Older T3 Code servers don't keep this setting: after you save, the switch turns itself off again.
+
 ### Template variables
 
 Use these variables in a prompt template:
 
-| Variable                             | Value                                                                        |
-| ------------------------------------ | ---------------------------------------------------------------------------- |
-| `{{input}}`                          | The prompt you started the run with, plus its attachments and added context. |
-| `{{previous.output}}`                | The output of the nearest earlier step that completed.                       |
-| `{{steps.<step id or name>.output}}` | The output of that step.                                                     |
+| Variable                             | Value                                                                                                                         |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `{{input}}`                          | The prompt you started the run with, plus its attachments and added context. Without a prompt, the pipeline's default prompt. |
+| `{{previous.output}}`                | The output of the nearest earlier step that completed.                                                                        |
+| `{{steps.<step id or name>.output}}` | The output of that step.                                                                                                      |
 
 `{{previous.output}}` is not always the step directly above, for example after you skip one.
 

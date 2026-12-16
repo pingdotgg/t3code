@@ -23075,5 +23075,10 @@
     " ",
     { "i": 1, "v": "v" }
   ],
-  "d7a973bd7ad555e8": "이슈 브랜치 이름 템플릿 start chat run pipeline linear jira github"
+  "d7a973bd7ad555e8": "이슈 브랜치 이름 템플릿 start chat run pipeline linear jira github",
+  "2177f6ff8c459cc7": "기본 프롬프트",
+  "c13627d3e48f5169": ["프롬프트 없이 시작할 때 ", ["input"], "(으)로 사용됩니다"],
+  "48903c003c93a135": "프롬프트 없이 시작",
+  "d332899b8b5aa4c2": "빈 메시지로 실행을 시작할 수 있습니다.",
+  "06c6b470a57638f1": "선택 사항: 그대로 보내면 파이프라인이 시작됩니다"
 }

@@ -467,6 +467,8 @@ export interface ChatComposerHandle {
     shownPendingApprovalIds: ReadonlyArray<RuntimeRequestId>;
     /** The pipeline this draft would start, as the composer shows it; null when none applies. */
     selectedPipelineId: PipelineId | null;
+    /** The selected pipeline may start with an empty message. */
+    selectedPipelinePromptOptional: boolean;
   };
   validateProviderInput: (providerInput: string) => boolean;
   setMultipleModelSelections: (selections: ReadonlyArray<ModelSelection>) => void;
@@ -1212,10 +1214,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     pipelinesEnabled,
   );
   const pipelineActive = selectedPipelineId !== null;
+  const selectedPipeline = pipelineActive
+    ? draftPipelines.pipelines.find((pipeline) => pipeline.id === selectedPipelineId)
+    : undefined;
   const selectedPipelineMissing =
-    pipelineActive &&
-    draftPipelines.loaded &&
-    !draftPipelines.pipelines.some((pipeline) => pipeline.id === selectedPipelineId);
+    pipelineActive && draftPipelines.loaded && selectedPipeline === undefined;
+  const selectedPipelinePromptOptional = selectedPipeline?.promptOptional === true;
   const selectDraftPipeline = useStableCallback((pipelineId: PipelineId | null) => {
     appAtomRegistry.set(
       pipelineSelectionAtom,
@@ -1592,7 +1596,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     hiddenBlockCount: expandedControlsHiddenBlockCount,
     iconOnlyBlockCount: expandedControlsIconOnlyBlockCount,
   } = useRestingComposerControlsLayout(null, true);
-  const hasMessageToSend = composerSendState.hasSendableContent || messageHasPreparingImages;
+  const hasMessageToSend =
+    composerSendState.hasSendableContent ||
+    messageHasPreparingImages ||
+    selectedPipelinePromptOptional;
   const showResumeAction =
     canResume &&
     !composerDraftHasUserContent(composerDraft) &&
@@ -4405,6 +4412,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         selectedModel,
         selectedProviderModels,
         selectedPipelineId,
+        selectedPipelinePromptOptional,
       }),
       setMultipleModelSelections,
       validateProviderInput: (providerInput: string) => {
@@ -4488,6 +4496,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       noProviderAvailable,
       pipelineActive,
       selectedPipelineId,
+      selectedPipelinePromptOptional,
       providerSendBlockReason,
       selectedPromptEffort,
       selectedProvider,
@@ -4940,7 +4949,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                                 ? gt`Enable a provider in Settings to send a message`
                                 : activeThread?.pipeline?.stepId === null
                                   ? gt`Ask the coordinator to check, fix or steer this run…`
-                                  : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
+                                  : selectedPipelinePromptOptional
+                                    ? gt`Optional: send as is to start the pipeline`
+                                    : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
                       }
                       placeholderSuffix={
                         offeredPromptSuggestion !== null ? (

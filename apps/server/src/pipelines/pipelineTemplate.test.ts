@@ -18,7 +18,8 @@ const state = (status: PipelineRunStepStatus, output: string | null = null) => (
   output,
 });
 
-const snapshot = (...steps: PipelineStep[]) => ({ name: "Pipeline", steps }) as PipelineSnapshot;
+const snapshot = (...steps: PipelineStep[]) =>
+  ({ name: "Pipeline", steps, defaultPrompt: "" }) as PipelineSnapshot;
 
 const plan = step("plan", "Plan", "plan {{input}}");
 const build = step("build", "Build Feature", "build");

@@ -229,5 +229,12 @@ export function useNewChatPipeline(
     };
   };
 
-  return { pipelineId, attachmentsSupported, menu, start };
+  return {
+    pipelineId,
+    /** The selected pipeline may start with an empty message. */
+    promptOptional: selected?.promptOptional === true,
+    attachmentsSupported,
+    menu,
+    start,
+  };
 }

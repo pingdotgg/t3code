@@ -15023,5 +15023,12 @@
   "7974314a8f53c841": "Fil parent",
   "027aed91f4bf7e21": "Sous-issues",
   "9a6712f830b49d1e": "Bloque",
-  "a4627c1533e29c7d": "Priorité"
+  "a4627c1533e29c7d": "Priorité",
+  "8cc22ee37b1cb3e7": "Démarrer sans prompt",
+  "53a9933364e2f1ff": "Prompt par défaut (facultatif)",
+  "c13627d3e48f5169": ["Utilisé comme ", ["input"], " quand vous démarrez sans prompt"],
+  "2177f6ff8c459cc7": "Prompt par défaut",
+  "48903c003c93a135": "Démarrer sans prompt",
+  "916a4e82af2a0227": "Prompt par défaut (facultatif)",
+  "06c6b470a57638f1": "Facultatif : envoyez tel quel pour lancer le pipeline"
 }

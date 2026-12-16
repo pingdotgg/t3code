@@ -1171,6 +1171,25 @@ it.effect("start refuses a saved definition that today's rules would reject", ()
   ),
 );
 
+it.effect("an empty start needs an optional prompt, and {{input}} becomes the default prompt", () =>
+  withService(
+    Effect.fn(function* (harness, service, store) {
+      const refused = yield* Effect.flip(service.start(startInput("cmd-empty-1", "")));
+      assert.include(refused.message, "Enter a prompt");
+
+      yield* store.updateDefinition({
+        ...definition(twoSteps()),
+        promptOptional: true,
+        defaultPrompt: "all",
+      });
+      const { run } = yield* service.start(startInput("cmd-empty-2", ""));
+      assert.strictEqual(run.input, "");
+      const launched = yield* Queue.take(harness.launches);
+      assert.strictEqual(promptBody(launched.input.initialMessage?.text), "$plan-skill\n\nall");
+    }),
+  ),
+);
+
 it.effect("a start replay resumes a run that has no driver and repeats a failed start", () =>
   withService(
     Effect.fn(function* (harness, service, store) {
@@ -2804,10 +2823,4 @@ it.effect("start rejects content over the attachment limit and creates no run", 
       assert.strictEqual(commandOfType(harness.commands, "thread.create").length, 0);
     }),
   ),
-);
-
-it.effect("start rejects an empty prompt with nothing attached", () =>
-  Effect.sync(() => {
-    assert.throws(() => startWithContent("cmd-att-4", {}));
-  }),
 );

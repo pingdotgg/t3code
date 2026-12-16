@@ -14824,5 +14824,12 @@
   "7974314a8f53c841": "Överordnad",
   "027aed91f4bf7e21": "Underärenden",
   "9a6712f830b49d1e": "Blockerar",
-  "a4627c1533e29c7d": "Prioritet"
+  "a4627c1533e29c7d": "Prioritet",
+  "8cc22ee37b1cb3e7": "Starta utan prompt",
+  "53a9933364e2f1ff": "Standardprompt (valfritt)",
+  "c13627d3e48f5169": ["Används som ", ["input"], " när du startar utan prompt"],
+  "2177f6ff8c459cc7": "Standardprompt",
+  "48903c003c93a135": "Starta utan prompt",
+  "916a4e82af2a0227": "Standardprompt (valfritt)",
+  "06c6b470a57638f1": "Valfritt: skicka som det är för att starta pipelinen"
 }

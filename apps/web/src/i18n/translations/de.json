@@ -24353,5 +24353,10 @@
     " ",
     { "i": 1, "v": "v" }
   ],
-  "d7a973bd7ad555e8": "issue branch name namensvorlage vorlage start chat run pipeline linear jira github"
+  "d7a973bd7ad555e8": "issue branch name namensvorlage vorlage start chat run pipeline linear jira github",
+  "2177f6ff8c459cc7": "Standard-Prompt",
+  "c13627d3e48f5169": ["Wird als ", ["input"], " verwendet, wenn du ohne Prompt startest"],
+  "48903c003c93a135": "Ohne Prompt starten",
+  "d332899b8b5aa4c2": "Du kannst einen Lauf mit einer leeren Nachricht starten.",
+  "06c6b470a57638f1": "Optional: so senden, um die Pipeline zu starten"
 }

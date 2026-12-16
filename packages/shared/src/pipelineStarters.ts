@@ -17,6 +17,9 @@ export interface PipelineStarter {
   /** One line shown next to the name when offering the starter as a template. */
   readonly description: string;
   readonly steps: ReadonlyArray<PipelineStarterStep>;
+  /** Seeded only: an upgrade replaces the steps and leaves these as the user set them. */
+  readonly promptOptional?: boolean;
+  readonly defaultPrompt?: string;
   /**
    * `pipelineStarterFingerprint` of each step list this starter shipped with before. A saved copy
    * that still matches one was never edited, so the server upgrades it to the current steps.
@@ -381,6 +384,8 @@ const BACKLOG_TRIAGE_PIPELINE: PipelineStarter = {
   key: "backlog-triage",
   name: "Backlog triage",
   description: "Triage → Refine with me → Launch delivery",
+  promptOptional: true,
+  defaultPrompt: "all",
   steps: [
     step({
       id: "triage",

@@ -803,6 +803,8 @@ export function useComposerSend(input: ComposerSendInput) {
     const multipleModelSelections = sendCtx.multipleModelSelections;
     // The composer resolves the pipeline (new threads only, no multiple models, server support).
     const selectedPipelineId = isLocalDraftThread ? sendCtx.selectedPipelineId : null;
+    const startsPipelineWithoutPrompt =
+      selectedPipelineId !== null && sendCtx.selectedPipelinePromptOptional;
     const approvalFeedbackTarget = pendingApprovalsRef.current.find(
       (approval) =>
         approval.supportsFeedback && approval.requestId === sendCtx.shownPendingApprovalIds[0],
@@ -1015,7 +1017,7 @@ export function useComposerSend(input: ComposerSendInput) {
     }
     // Read once: an arm made while this send is in flight belongs to the next message.
     const freshArm = freshSessionAvailable ? readFreshSessionArm(routeThreadKey) : undefined;
-    if (!hasSendableContent) {
+    if (!hasSendableContent && !startsPipelineWithoutPrompt) {
       if (expiredTerminalContextCount > 0) {
         const toastCopy = buildExpiredTerminalContextToastCopy(
           expiredTerminalContextCount,
