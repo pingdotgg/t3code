@@ -480,7 +480,8 @@ async function odfHtml(
       if (max > 1 && Number.isSafeInteger(span) && span > 1)
         attributes += ` ${name}="${Math.min(span, max)}"`;
     }
-  const markup = `<${tag}${attributes}>${content}</${tag}>`;
+  // Writer shows an empty paragraph as a blank line; an empty <p> collapses into the margins around it.
+  const markup = `<${tag}${attributes}>${paragraph && !node.children.length ? "<br>" : content}</${tag}>`;
   reserveMarkup(count * markup.length - children.length);
   return markup.repeat(count);
 }
