@@ -57,6 +57,7 @@ describe("inlineCodeFilePathCandidate", () => {
     ["~/src/C#/Program.cs", null],
     ["/Users/me/What?.md", null],
     ["/home/u/a.ts#L12", "/home/u/a.ts#L12"],
+    ["src/a.ts#L12C5-L14C2", "src/a.ts#L12C5-L14C2"],
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });
@@ -336,6 +337,14 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     const text = `${"[[a=b]]".repeat(30)}/x=`;
     expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(false);
     expect(parseMarkdownFileLink(text)).toBeNull();
+  });
+
+  it("matches nested dotfiles and positioned dotfiles or build files in inline code", () => {
+    expect(
+      ["apps/web/.env", "config/.gitignore", ".gitignore:3", "Makefile:3", "Pipfile:3"].filter(
+        (span) => !INLINE_CODE_FILE_LINK_REGEX.test(span),
+      ),
+    ).toEqual([]);
   });
 });
 

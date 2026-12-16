@@ -482,8 +482,11 @@ export function useThreadComposerState(input: {
       : null,
   );
   // A fresh session cannot see what the suggestion refers to; a queued edit owns the composer.
+  // A sent message is not yet a run, so the last run's suggestion would return until it starts.
   const promptSuggestion =
     activeThreadBusy ||
+    selectedThreadQueuedMessages.length > 0 ||
+    selectedThreadPendingAcknowledgedMessages.length > 0 ||
     isCompacting ||
     queuedRunEdit !== null ||
     selectedDraft.freshContext === true

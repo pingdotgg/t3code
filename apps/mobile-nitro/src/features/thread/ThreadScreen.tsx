@@ -1817,7 +1817,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
             : null;
         const nextEntries = new Map<string, string>();
         let prewarmed = 0;
-        for (let index = presented.length - 1; index >= 0 && prewarmed < 80; index -= 1) {
+        for (let index = presented.length - 1; index >= 0 && prewarmed < 32; index -= 1) {
           const entry = presented[index]!;
           const text =
             entry.type === "message" &&
@@ -1848,7 +1848,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           windowsDrivePaths,
           entries: nextEntries,
         };
-      }, 250);
+      }, 450);
     };
     if (
       rows.itemCount !== listed.length ||
