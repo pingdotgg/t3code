@@ -27,13 +27,16 @@ change applies from the next turn. To apply it sooner, stop the turn first.
 When Copilot offers choices, you can pick one or type your own answer, unless Copilot requires one
 of the listed choices.
 
+An MCP server can ask you to fill in a form while a turn runs. The question names the server.
+Requests to open a web page are declined.
+
 ## Approvals
 
 Choose **Auto** in the thread's **Permissions** menu to use Copilot's Assisted review.
 Copilot can approve routine actions. T3 Code asks you when Copilot needs a decision or
 cannot complete the review. The **Auto** model picker controls model routing separately.
 
-An approval shows the exact command, file, address or tool call Copilot wants to run. **Always allow**
+An approval shows the exact command, file change, address or tool call Copilot wants to run. **Always allow**
 says what it covers and for how long: in **Supervised** until the session is reopened, in **Auto**
 until the turn ends. Send `/reset-allowed-tools` to clear those answers sooner. It is not offered for
 commands that write to a file with `>` or run several things at once.

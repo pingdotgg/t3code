@@ -197,6 +197,75 @@ const MAX_LIVE_OUTPUT = 16_000;
 const withoutExitMarker = (text: string, exitCode: number) =>
   text.replace(new RegExp(`\\n?<shellId: [^>\\n]* completed with exit code ${exitCode}>\\s*$`), "");
 
+interface FileDiff {
+  readonly change: Extract<
+    AcpSchema.ToolCallContent,
+    { readonly changes: unknown }
+  >["changes"][number];
+  /** The hunks alone; undefined when the file only moved. */
+  readonly hunks: string | undefined;
+}
+
+const slashed = (path: string) => path.replaceAll("\\", "/");
+
+/**
+ * Reads Copilot's own diff format: one `diff --git` section per file, with `/`-separated paths, a
+ * missing side written as `a/dev/null`, and at times a private line ahead of the hunks.
+ */
+function copilotFileDiffs(diff: string, paths: ReadonlyArray<string>): ReadonlyArray<FileDiff> {
+  const nativePath = (path: string) => paths.find((known) => slashed(known) === path) ?? path;
+  return diff.split(/^(?=diff --git )/m).flatMap((section) => {
+    const firstHunk = section.search(/^@@ /m);
+    const header = firstHunk < 0 ? section : section.slice(0, firstHunk);
+    const side = (pattern: RegExp) => {
+      const path = pattern.exec(header)?.[1];
+      return path === undefined || path === "dev/null" ? undefined : nativePath(path);
+    };
+    const before = side(/^--- a\/(.*)$/m);
+    const after = side(/^\+\+\+ b\/(.*)$/m);
+    const path = after ?? before;
+    if (path === undefined) return [];
+    const hunks = firstHunk < 0 ? "" : section.slice(firstHunk);
+    return [
+      {
+        change:
+          before === undefined
+            ? { operation: "add", path }
+            : after === undefined
+              ? { operation: "delete", path }
+              : before === after
+                ? { operation: "modify", path }
+                : { operation: "move", path, oldPath: before },
+        // Blank lines pad the sections; a line of the file always carries its own prefix.
+        hunks: /^[+-]/m.test(hunks) ? hunks.replace(/\n+$/, "\n") : undefined,
+      },
+    ];
+  });
+}
+
+// Larger than the review panel's own limit for one diff; the checkpoint diff still shows the rest.
+const MAX_EDIT_DIFF = 64_000;
+
+function copilotEditContent(
+  detailedContent: string | undefined,
+  fileEdits: ReadonlyArray<{ readonly path: string }> | undefined,
+): ReadonlyArray<AcpSchema.ToolCallContent> {
+  if (detailedContent === undefined || !fileEdits?.length) return [];
+  const omitted = detailedContent.length > MAX_EDIT_DIFF;
+  return copilotFileDiffs(
+    detailedContent,
+    fileEdits.map(({ path }) => path),
+  ).map(({ change, hunks }) => ({
+    type: "diff",
+    changes: [change],
+    ...(omitted
+      ? { patch: { format: "omitted", text: "" } }
+      : hunks === undefined
+        ? {}
+        : { patch: { format: "git_patch", text: hunks } }),
+  }));
+}
+
 /** Remembers each tool's input so a completed edit can report the same diff ACP does. */
 export function makeCopilotSdkEventTranslator() {
   const toolInputs = new Map<string, Record<string, unknown>>();
@@ -291,19 +360,26 @@ export function makeCopilotSdkEventTranslator() {
                 exitCode,
               };
         const text = event.data.result === undefined ? event.data.error?.message : output.content;
+        const editContent = event.data.success
+          ? copilotEditContent(output.detailedContent, event.data.fileEdits)
+          : [];
+        const { detailedContent: _shownAsDiff, ...withoutDiff } = output;
+        const rawOutput = editContent.length > 0 ? withoutDiff : output;
         const content: ReadonlyArray<AcpSchema.ToolCallContent> =
-          event.data.success && path !== undefined && newText !== undefined
-            ? [
-                {
-                  type: "diff",
-                  path,
-                  oldText: stringField(input, "old_str") ?? null,
-                  newText,
-                },
-              ]
-            : text === undefined
-              ? []
-              : [{ type: "content", content: { type: "text", text } }];
+          editContent.length > 0
+            ? editContent
+            : event.data.success && path !== undefined && newText !== undefined
+              ? [
+                  {
+                    type: "diff",
+                    path,
+                    oldText: stringField(input, "old_str") ?? null,
+                    newText,
+                  },
+                ]
+              : text === undefined
+                ? []
+                : [{ type: "content", content: { type: "text", text } }];
         return [
           {
             sessionUpdate: "tool_call_update",
@@ -313,7 +389,7 @@ export function makeCopilotSdkEventTranslator() {
               ? { locations: event.data.fileEdits.map(({ path }) => ({ path })) }
               : {}),
             ...(content.length === 0 ? {} : { content: [...content] }),
-            rawOutput: event.data.result === undefined ? (event.data.error ?? null) : output,
+            rawOutput: event.data.result === undefined ? (event.data.error ?? null) : rawOutput,
             ...toolMeta(event.agentId, identity, uiResource),
           },
         ];
@@ -573,6 +649,26 @@ export function copilotPermissionToolCall(
 
 type PermissionPromptRequest = NonNullable<Parameters<PermissionHandler>[1]["promptRequest"]>;
 
+/** The files a write touches and the change itself, which the request's title does not show. */
+function writeApproval(request: PermissionRequest): ApprovalPresentation {
+  if (request.kind !== "write") return {};
+  const paths = (request.fileEdits ?? []).flatMap(({ before, after }) =>
+    [before?.path, after?.path].filter((path) => path !== undefined),
+  );
+  const diffs = copilotFileDiffs(request.diff ?? "", paths);
+  if (diffs.length === 0) return {};
+  return {
+    prompt: diffs
+      .map(({ change, hunks }) => {
+        const title =
+          change.operation === "move" ? `${change.oldPath}\n→ ${change.path}` : change.path;
+        const verb = change.operation === "delete" ? "Delete " : "";
+        return `${verb}${title}${hunks === undefined ? "" : `\n\n${shortened(hunks.trimEnd())}`}`;
+      })
+      .join("\n\n"),
+  };
+}
+
 const SECRET_KEY =
   /token|secret|passw|passphrase|authorization|cookie|credential|(?:api|private|access)key/i;
 const MAX_SHOWN_ARGUMENTS = 4_000;
@@ -592,11 +688,13 @@ const withoutSecrets = (value: unknown): unknown => {
 
 function shownArguments(args: unknown): string {
   const text = args === undefined ? undefined : JSON.stringify(withoutSecrets(args), null, 2);
-  if (text === undefined) return "";
-  return text.length <= MAX_SHOWN_ARGUMENTS
-    ? `\n${text}`
-    : `\n${text.slice(0, MAX_SHOWN_ARGUMENTS)}\n… ${text.length - MAX_SHOWN_ARGUMENTS} more characters`;
+  return text === undefined ? "" : `\n${shortened(text)}`;
 }
+
+const shortened = (text: string) =>
+  text.length <= MAX_SHOWN_ARGUMENTS
+    ? text
+    : `${text.slice(0, MAX_SHOWN_ARGUMENTS)}\n… ${text.length - MAX_SHOWN_ARGUMENTS} more characters`;
 
 /**
  * What an approval card shows: the action itself, because Copilot's `intention` is the model's own
@@ -652,8 +750,9 @@ function approvalAction(
       );
     // The shared adapter already names the file.
     case "read":
-    case "write":
       return {};
+    case "write":
+      return writeApproval(request);
     case "url":
       return permission(
         asked.redirectedFrom === undefined

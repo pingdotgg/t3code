@@ -1709,6 +1709,40 @@ it.effect.each([
   }).pipe(Effect.scoped),
 );
 
+it.effect("puts an MCP server's question to the user, but only while a turn runs", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const messages: Array<string> = [];
+    yield* runtime.handleElicitation((request) =>
+      Effect.sync(() => {
+        messages.push(request.message);
+        return { action: "accept", content: { count: 2, env: "dev" } };
+      }),
+    );
+    const ask = (mode?: "url") =>
+      Effect.promise(async () =>
+        fakes.sessionConfig().interaction!.onElicitationRequest!({
+          sessionId: "session-1",
+          message: "Deploy where?",
+          elicitationSource: "fx",
+          requestedSchema: { type: "object", properties: { env: { type: "string" } } },
+          ...(mode === undefined ? {} : { mode }),
+        }),
+      );
+    yield* runtime.start();
+    assert.deepEqual(yield* ask(), { action: "decline" });
+
+    const prompt = yield* startPrompt(runtime);
+    assert.deepEqual(yield* ask("url"), { action: "decline" });
+    assert.deepEqual(messages, []);
+    assert.deepEqual(yield* ask(), { action: "accept", content: { count: 2, env: "dev" } });
+    assert.deepEqual(messages, ["fx: Deploy where?"]);
+    fakes.emit(event("session.idle"));
+    yield* Fiber.join(prompt);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("rewinds to just after a turn, keeping that turn", () =>
   Effect.gen(function* () {
     const fakes = makeFakes();

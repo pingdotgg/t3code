@@ -114,6 +114,74 @@ it("translates tool events into the ACP updates Copilot's native layer sends", (
   );
 });
 
+it("shows the files a patch changed, created, moved and deleted", () => {
+  const edits = [
+    { path: "C:\\repo\\a.txt", kind: "edit" },
+    { path: "C:\\repo\\my dir\\new.txt", kind: "create" },
+    { path: "C:\\repo\\to.txt", kind: "create" },
+    { path: "C:\\repo\\from.txt", kind: "delete" },
+    { path: "C:\\repo\\gone.txt", kind: "delete" },
+  ];
+  // As Copilot CLI 1.0.125 writes it.
+  const detailedContent = [
+    "\ndiff --git a/C:/repo/a.txt b/C:/repo/a.txt\nindex 0000000..0000000 100644\n--- a/C:/repo/a.txt\n+++ b/C:/repo/a.txt\n@@ -1,2 +1,2 @@\n one\n--- two\n+++ TWO\n\n",
+    "\ndiff --git a/C:/repo/my dir/new.txt b/C:/repo/my dir/new.txt\ncreate file mode 100644\nindex 0000000..0000000\n--- a/dev/null\n+++ b/C:/repo/my dir/new.txt\ncopilot:whole-file-v1\n@@ -1,0 +1,1 @@\n+hi\n\n",
+    "\ndiff --git a/C:/repo/from.txt b/C:/repo/to.txt\nindex 0000000..0000000 100644\n--- a/C:/repo/from.txt\n+++ b/C:/repo/to.txt\n@@ -0,0 +0,0 @@\n\n",
+    "\ndiff --git a/C:/repo/gone.txt b/dev/null\nindex 0000000..0000000 100644\n--- a/C:/repo/gone.txt\n+++ b/dev/null\ncopilot:whole-file-v1\n@@ -1,1 +0,0 @@\n-bye\n\n",
+  ].join("");
+  const patched = (detailed: string) => {
+    const translate = makeCopilotSdkEventTranslator();
+    translate(event("tool.execution_start", { toolCallId: "p", toolName: "apply_patch" }));
+    const [done] = translate(
+      event("tool.execution_complete", {
+        toolCallId: "p",
+        success: true,
+        fileEdits: edits,
+        result: { content: "Modified", detailedContent: detailed },
+      }),
+    );
+    return done;
+  };
+  assert.deepInclude(patched(detailedContent), {
+    content: [
+      {
+        type: "diff",
+        changes: [{ operation: "modify", path: "C:\\repo\\a.txt" }],
+        patch: { format: "git_patch", text: "@@ -1,2 +1,2 @@\n one\n--- two\n+++ TWO\n" },
+      },
+      {
+        type: "diff",
+        changes: [{ operation: "add", path: "C:\\repo\\my dir\\new.txt" }],
+        patch: { format: "git_patch", text: "@@ -1,0 +1,1 @@\n+hi\n" },
+      },
+      {
+        type: "diff",
+        changes: [{ operation: "move", path: "C:\\repo\\to.txt", oldPath: "C:\\repo\\from.txt" }],
+      },
+      {
+        type: "diff",
+        changes: [{ operation: "delete", path: "C:\\repo\\gone.txt" }],
+        patch: { format: "git_patch", text: "@@ -1,1 +0,0 @@\n-bye\n" },
+      },
+    ],
+    rawOutput: { content: "Modified" },
+  });
+
+  const { prompt = "" } = copilotApprovalPresentation(
+    {
+      kind: "write",
+      fileName: "C:\\repo\\my dir\\new.txt",
+      intention: "Create file",
+      canOfferSessionApproval: true,
+      diff: detailedContent.replace("+hi", `+hi${"x".repeat(9_000)}`),
+    },
+    undefined,
+  );
+  assert.include(prompt, "+++ TWO");
+  assert.include(prompt, "more characters");
+  assert.isBelow(prompt.length, 6_000);
+});
+
 it("shows a command's whole output while it runs, then its exit code", () => {
   const translate = makeCopilotSdkEventTranslator();
   const output = (toolCallId: string, text: string) =>

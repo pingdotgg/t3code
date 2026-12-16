@@ -1,4 +1,5 @@
 import type {
+  ElicitationResult,
   Model,
   PermissionRequestResult,
   SessionEvent,
@@ -208,6 +209,8 @@ export const copilotSdkMcpAppControls = (
   runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
 ): Effect.Effect<CopilotSdkControls["mcpApps"], AcpErrors.AcpError> =>
   requireControls(runtime, "copilot/mcp-app").pipe(Effect.map((controls) => controls.mcpApps));
+
+type ElicitationContent = NonNullable<ElicitationResult["content"]>;
 
 type CopilotSdkSavedSandbox = Awaited<ReturnType<CopilotSdkClient["savedSandbox"]>>;
 
@@ -697,6 +700,53 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     });
   };
 
+  /** A form an MCP server asks the user to fill in. Copilot's own questions come in above. */
+  const onElicitationRequest: NonNullable<
+    NonNullable<SessionOptionsBase["interaction"]>["onElicitationRequest"]
+  > = (request) => {
+    const handler = elicitationHandler;
+    const { requestedSchema } = request;
+    // Outside a turn nobody sees the question, and the server would wait on it for good.
+    if (
+      handler === undefined ||
+      requestedSchema === undefined ||
+      (request.mode !== undefined && request.mode !== "form") ||
+      request.sessionId !== session?.sessionId ||
+      activePrompt === undefined ||
+      activePrompt.userCancelled
+    ) {
+      return { action: "decline" };
+    }
+    const source = request.elicitationSource;
+    const named = (text: string) => (source === undefined ? text : `${source}: ${text}`);
+    // A field's description is shown in place of the message, so both say which server asks.
+    const properties = Object.fromEntries(
+      Object.entries(requestedSchema.properties).map(([id, field]) => [
+        id,
+        field.description === undefined
+          ? field
+          : { ...field, description: named(field.description) },
+      ]),
+    );
+    return runPromise(
+      answered("session/elicitation", (context) =>
+        handler(
+          {
+            mode: "form",
+            sessionId: request.sessionId,
+            message: named(request.message),
+            requestedSchema: { ...requestedSchema, properties },
+          } as AcpSchema.CreateElicitationRequest,
+          context,
+        ),
+      ),
+    ).then((response) =>
+      response.action === "accept"
+        ? { action: "accept", content: (response.content ?? {}) as ElicitationContent }
+        : { action: response.action === "cancel" ? "cancel" : "decline" },
+    );
+  };
+
   // Copilot refuses a turn whose instructions and tool definitions alone exceed the window.
   const staticContextHint = (error: { readonly message: string }) => {
     if (!error.message.includes("static system messages")) return undefined;
@@ -751,6 +801,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       },
       interaction: {
         onUserInputRequest,
+        onElicitationRequest,
         // T3 owns plan approval: the plan is shown as a proposal and a later turn implements it.
         onExitPlanModeRequest: () => ({ approved: false, feedback: PLAN_DECLINED_FEEDBACK }),
       },
@@ -1209,15 +1260,17 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     return { kind: "text" as const, text: diagnostics.join("\n") || "Reloaded skills." };
   });
 
-  /** Copilot saves `/sandbox enable` without changing the open session, yet reports it as on. */
+  /**
+   * Copilot saves `/sandbox enable` without changing the open session, yet reports it as on. Says
+   * what the sandbox really is, as managed policy or another thread's change can decide otherwise.
+   */
   const applySavedSandbox = Effect.fnUntraced(
     function* (active: CopilotSdkSession) {
       const saved = yield* boundedRpc("sandbox", () => client.savedSandbox());
-      const wanted = saved ?? { enabled: false };
-      const { enabled } = yield* boundedRpc("sandbox", () => active.applySandbox(wanted));
-      return enabled === wanted.enabled
-        ? undefined
-        : `Copilot saved the setting, but the sandbox stays ${enabled ? "on" : "off"} in this thread.`;
+      const { enabled } = yield* boundedRpc("sandbox", () =>
+        active.applySandbox(saved ?? { enabled: false }),
+      );
+      return `Copilot's sandbox is ${enabled ? "on" : "off"} in this thread.`;
     },
     Effect.mapError((error) =>
       requestError(
@@ -1336,6 +1389,11 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
                 Effect.catchIf(isNothingToCompact, () =>
                   Effect.succeed({ kind: "text" as const, text: NOTHING_TO_COMPACT }),
                 ),
+                // Stopping a compaction makes the command fail.
+                Effect.catchIf(
+                  () => cancelCount !== cancelsAtStart,
+                  () => Effect.undefined,
+                ),
               );
           yield* ensurePermissionMode(active);
           return result;
@@ -1350,7 +1408,10 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
           result.runtimeSettingsChanged === true
             ? yield* applySavedSandbox(active)
             : undefined;
-        return yield* answer(sandboxNotice ?? copilotCommandResultText(result));
+        return yield* answer(
+          [copilotCommandResultText(result), sandboxNotice].filter(Boolean).join("\n\n") ||
+            undefined,
+        );
       }
       outgoing = { ...message, prompt: result.prompt };
     }
@@ -1497,12 +1558,13 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       Effect.flatMap((active) =>
         Effect.all(
           [
-            sdk("session/cancel", () => active.abort()),
+            sdk("session/cancel", () => active.abort()).pipe(Effect.exit),
             sdk("session/cancel", () => active.abortCompaction()).pipe(Effect.ignore),
           ],
-          { concurrency: "unbounded", discard: true },
+          { concurrency: "unbounded" },
         ),
       ),
+      Effect.flatMap(([aborted]) => aborted),
     ),
     setMode: (nextModeId) => setConfigOption("mode", nextModeId).pipe(Effect.as({})),
     setSessionModel: (nextModelId) => setConfigOption("model", nextModelId).pipe(Effect.as({})),
