@@ -9,7 +9,6 @@ import { noneSelectedLabel } from "@t3tools/client-runtime/work-log/user-input";
 import { useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useStore } from "zustand";
-import { useOwnerWindow } from "~/lib/ownerWindow";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { useThreadProjection } from "~/state/entities";
@@ -26,7 +25,7 @@ import {
   CLOSED_THREAD_FIND,
   closeThreadFindIn,
   setThreadFindQuery,
-  threadFindStoreOf,
+  useThreadFindWindowStore,
   useThreadFindOpen,
   type ThreadFindLocalSelection,
   type ThreadFindState,
@@ -54,7 +53,7 @@ export function useThreadFind({
     : "";
   const threadKey = thread ? scopedThreadKey(thread) : null;
   const isOpen = useThreadFindOpen(thread, enabled);
-  const store = threadFindStoreOf(useOwnerWindow());
+  const store = useThreadFindWindowStore();
   const stored = useStore(store);
   const state = isOpen ? stored : CLOSED_THREAD_FIND;
   const trackLiveContent = isOpen && state.query.trim().length > 0;

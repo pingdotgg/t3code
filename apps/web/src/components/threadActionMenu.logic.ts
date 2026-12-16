@@ -6,6 +6,7 @@ import type { MessageResolver } from "../i18n/messages";
 
 export type ThreadActionMenuId =
   | "find"
+  | "open-to-side"
   | "popout"
   | "new-thread-on-branch"
   | "turn-into-project"
@@ -155,6 +156,7 @@ export type SidebarThreadMenuState = Omit<
   readonly supports: Omit<ThreadActionMenuState["supports"], "autoSettleOptOut">;
   /** Delete asks first only while the confirm setting is on, so only then does it read Delete…. */
   readonly confirmsDelete: boolean;
+  readonly canOpenToSide?: boolean;
 };
 
 /**
@@ -167,6 +169,7 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "organize",
     "hand-off",
     "popout",
+    "open-to-side",
     "new-thread-on-branch",
     "project-settings",
     "mark-unread",
@@ -463,6 +466,7 @@ export function buildSidebarThreadMenuItems(
       : []),
   ];
   const groupedItems = joinMenuGroups([
+    state.canOpenToSide ? [{ id: "open-to-side", label: resolve(msg("Open to the side")) }] : [],
     status,
     [
       {

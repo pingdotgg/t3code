@@ -1,3 +1,4 @@
+import { SplitPaneContext } from "./splitPaneContext";
 import { useMessages, msg } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -17,7 +18,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { readThreadShell } from "../../state/entities";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { useEffect } from "react";
+import { use, useEffect } from "react";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -91,6 +92,7 @@ export function needsDeviceSetup(
  */
 export function useRightPanelActions(input: RightPanelActionsInput) {
   const m = useMessages();
+  const ownsPreviewActions = use(SplitPaneContext)?.active ?? true;
   const {
     activeThreadRef,
     activeProject,
@@ -342,12 +344,12 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the preview action bus to toggle the preview panel
   useEffect(
     () =>
-      embedded
+      embedded || !ownsPreviewActions
         ? undefined
         : subscribePreviewAction((action) => {
             if (action === "toggle-panel") togglePreviewPanelStable();
           }, view),
-    [embedded, togglePreviewPanelStable, view],
+    [embedded, ownsPreviewActions, togglePreviewPanelStable, view],
   );
 
   const shortcuts = {

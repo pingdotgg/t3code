@@ -10,6 +10,8 @@ import type { ComposerAttachmentInsertion } from "@t3tools/client-runtime/compos
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { isPreviewFocused } from "../../lib/previewFocus";
+import { assignComposerHandle } from "../../composerHandleContext";
+import { SplitPaneContext } from "./splitPaneContext";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import {
   draftRuntimeModeLimitsInstance,
@@ -4552,8 +4554,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerBelongsToThread = (threadRef: ScopedThreadRef) =>
     threadRef.environmentId === environmentId && threadRef.threadId === activeThreadId;
 
+  const workspacePane = use(SplitPaneContext);
+  const globalComposerRef =
+    workspacePane?.active && !backgroundThread ? workspacePane.globalComposerRef : null;
+  const setComposerHandle = (handle: ChatComposerHandle | null) => {
+    composerRef.current = handle;
+    assignComposerHandle(globalComposerRef, handle);
+  };
   useImperativeHandle(
-    composerRef,
+    globalComposerRef ? setComposerHandle : composerRef,
     () => ({
       focusAtEnd: () => {
         composerEditorRef.current?.focusAtEnd();

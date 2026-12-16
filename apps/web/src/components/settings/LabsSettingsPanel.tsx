@@ -120,6 +120,7 @@ function LabsSettings() {
         <ThreadGroupsRow />
         <ThreadGroupTintRow />
         <BroadcastModeRow />
+        <SplitWorkspaceRow />
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
@@ -246,6 +247,27 @@ function BroadcastModeRow() {
           checked={settings.broadcastMode}
           onCheckedChange={(broadcastMode) => updateSettings({ broadcastMode })}
           aria-label={searchableSetting("broadcast-mode").title}
+        />
+      }
+    />
+  );
+}
+
+function SplitWorkspaceRow() {
+  const searchableSetting = useSearchableSetting();
+  const enabled = useScopedSettings((settings) => settings.splitWorkspaceEnabled);
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("split-workspace")}
+      devicePreference
+      description={gt`Use up to four main threads in one workspace on wide screens.`}
+      control={
+        <Switch
+          checked={enabled}
+          onCheckedChange={(checked) => updateSettings({ splitWorkspaceEnabled: Boolean(checked) })}
+          aria-label={gt`Split Workspace`}
         />
       }
     />

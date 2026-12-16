@@ -8,6 +8,14 @@ On web and desktop, open **Projects** beside Search. If you have multiple enviro
 
 The app remembers your choices on this device. New environments appear by default. If you hide the last environment that contains your selected project, the filter switches to **All projects**. If you uncheck every environment, the app remembers the project and restores it when you select an environment that contains it.
 
+## Work in multiple threads on one screen
+
+In the web or desktop app, enable **Settings → Labs → Split Workspace**. On wide screens, right-click a sidebar thread and choose **Open to the side**, or drag the sidebar thread toward the edge of a conversation. The highlighted rectangle shows where the new panel will open. Dropping a thread directly onto a composer still attaches it as context. Use **New thread in a split panel** in the chat header to open a separate draft.
+
+You can view up to four conversations, including threads from different projects or worktrees. Choose an arrangement from **Choose panel layout** when three or four panels are open. You can line them up, stack them, or place one beside or above the others. Resize each split with its divider. Drag a panel by its grip toward an edge to split there, or toward the center of another panel to swap the two. You can also use arrow keys on the divider or grip. Click inside a panel to direct keyboard shortcuts to that conversation.
+
+Maximizing a panel temporarily hides the other conversations. Closing a panel leaves the conversation and any running turn available in the sidebar. The app remembers the layout across reloads. On narrow screens, it shows the active conversation until the window is wide enough for the layout again.
+
 ## Start a thread
 
 - **Web and desktop**: **New thread** opens the project picker when you have multiple open projects (unless the sidebar is filtered to one project). `Shift`-click to start in the current project. To reuse an existing worktree, choose **New thread in this worktree** from the branch toolbar.

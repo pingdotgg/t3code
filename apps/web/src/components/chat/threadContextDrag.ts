@@ -1,6 +1,12 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { type RefObject, useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
+import {
+  SPLIT_DROP_ATTRIBUTE,
+  SPLIT_DROP_EVENT,
+  SPLIT_PREVIEW_EVENT,
+  type SplitThreadDrop,
+} from "../../splitWorkspace";
 import type { ThreadContextDropRef } from "./threadContextDrop.logic";
 
 export const THREAD_CONTEXT_DROP_EVENT = "t3-thread-context-drop";
@@ -63,6 +69,15 @@ export function useThreadContextDragGhost(): ThreadContextDragGhost | null {
 }
 
 let overTarget: HTMLElement | null = null;
+let overPane: HTMLElement | null = null;
+
+function findSplitDropTarget(point: { x: number; y: number }): HTMLElement | null {
+  return (
+    document
+      .elementFromPoint(point.x, point.y)
+      ?.closest<HTMLElement>(`[${SPLIT_DROP_ATTRIBUTE}]`) ?? null
+  );
+}
 
 function findDropTarget(point: { x: number; y: number }): HTMLElement | null {
   return (
@@ -75,6 +90,7 @@ function findDropTarget(point: { x: number; y: number }): HTMLElement | null {
 export function moveThreadContextDrag(
   point: { x: number; y: number },
   label: { title: string; count: number },
+  thread?: ThreadContextDropRef,
 ) {
   const target = findDropTarget(point);
   if (target !== overTarget) {
@@ -82,12 +98,22 @@ export function moveThreadContextDrag(
     target?.setAttribute(DROP_OVER_ATTRIBUTE, "true");
     overTarget = target;
   }
+  const pane = !target && thread ? findSplitDropTarget(point) : null;
+  if (!pane) overPane?.dispatchEvent(new CustomEvent(SPLIT_PREVIEW_EVENT, { bubbles: true }));
+  overPane = pane;
+  if (pane && thread) {
+    pane.dispatchEvent(
+      new CustomEvent(SPLIT_PREVIEW_EVENT, { bubbles: true, detail: splitDrop(thread, point) }),
+    );
+  }
   setGhost({ x: point.x, y: point.y, ...label });
 }
 
 export function endThreadContextDrag() {
   overTarget?.removeAttribute(DROP_OVER_ATTRIBUTE);
   overTarget = null;
+  overPane?.dispatchEvent(new CustomEvent(SPLIT_PREVIEW_EVENT, { bubbles: true }));
+  overPane = null;
   setGhost(null);
 }
 
@@ -96,9 +122,31 @@ export function dropThreadContext(
   threads: ReadonlyArray<ThreadContextDropRef>,
 ): boolean {
   const target = findDropTarget(point);
-  if (!target || threads.length === 0) return false;
-  target.dispatchEvent(new CustomEvent(THREAD_CONTEXT_DROP_EVENT, { detail: threads }));
-  return true;
+  if (threads.length === 0) return false;
+  if (target) {
+    target.dispatchEvent(new CustomEvent(THREAD_CONTEXT_DROP_EVENT, { detail: threads }));
+    return true;
+  }
+  const thread = threads.length === 1 ? threads[0] : undefined;
+  const pane = thread ? findSplitDropTarget(point) : null;
+  if (!pane || !thread) return false;
+  return !pane.dispatchEvent(
+    new CustomEvent(SPLIT_DROP_EVENT, {
+      cancelable: true,
+      bubbles: true,
+      detail: splitDrop(thread, point),
+    }),
+  );
+}
+
+function splitDrop(thread: ThreadContextDropRef, point: SplitThreadDrop["point"]): SplitThreadDrop {
+  return {
+    target: {
+      kind: "server",
+      threadRef: { environmentId: thread.environmentId, threadId: thread.threadId },
+    },
+    point,
+  };
 }
 
 export function threadContextDropTargetProps() {
