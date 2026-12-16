@@ -1,9 +1,6 @@
 import { LINEAR_AGENT_SLOW_LATENCY_MS } from "@t3tools/client-runtime/linear-agent/presentation";
-import {
-  normalizePublicUrl,
-  type LinearAgentPublicUrlCheckResult,
-  type LinearAgentStatus,
-} from "@t3tools/contracts";
+import { type LinearAgentPublicUrlCheckResult, type LinearAgentStatus } from "@t3tools/contracts";
+import { useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
@@ -11,10 +8,9 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { linearAgentEnvironment } from "../../state/linearAgent";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
 import { Spinner } from "../ui/spinner";
-import { PublicUrlInstructions } from "./PublicUrlInstructions";
 import { Field, linearAgentFailureText } from "./linearAgentShared";
+import { useLinearAgentWizardStore } from "./linearAgentWizardStore";
 
 export function WizardPublicUrlStep({
   environmentId,
@@ -24,29 +20,19 @@ export function WizardPublicUrlStep({
   readonly status: LinearAgentStatus;
 }) {
   const gt = useGT();
-  const saveApp = useAtomCommand(linearAgentEnvironment.saveApp, { reportFailure: false });
+  const router = useRouter();
+  const closeWizard = useLinearAgentWizardStore((state) => state.closeWizard);
   const checkUrl = useAtomCommand(linearAgentEnvironment.checkPublicUrl, { reportFailure: false });
-  const [draft, setDraft] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<LinearAgentPublicUrlCheckResult | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const value = draft ?? status.publicUrl ?? "";
-  const parsed = normalizePublicUrl(value);
-  const inlineError = value.trim() !== "" && !parsed.ok ? parsed.error : null;
   const shown = result ?? status.publicUrlCheck;
-  const shownMatches = shown !== null && parsed.ok && shown.url === parsed.url;
+  const shownMatches = shown !== null && shown.url === status.publicUrl;
 
   const check = async () => {
-    if (!parsed.ok) return;
     setChecking(true);
     setFailure(null);
-    const saved = await saveApp({ environmentId, input: { publicUrl: parsed.url } });
-    if (saved._tag !== "Success") {
-      setFailure(linearAgentFailureText(saved, gt`Could not save the URL.`));
-      setChecking(false);
-      return;
-    }
-    const checked = await checkUrl({ environmentId, input: { url: parsed.url } });
+    const checked = await checkUrl({ environmentId, input: {} });
     if (checked._tag === "Success") setResult(checked.value);
     else setFailure(linearAgentFailureText(checked, gt`The check failed.`));
     setChecking(false);
@@ -56,46 +42,74 @@ export function WizardPublicUrlStep({
     <div className="space-y-4 text-sm">
       <p className="text-muted-foreground">
         <T>
-          Linear sends events to this host, so it needs an https address Linear can reach. Pick a
-          way to publish it, then enter the address and check it.
+          Linear sends events to this host, so it needs an https address Linear can reach. This is
+          the same public address pairing links use. Set it, or start a tunnel, in Public access
+          settings.
         </T>
       </p>
-      <PublicUrlInstructions listenPort={status.listenPort} />
-      <Field label={gt`Public URL`} htmlFor="linear-agent-public-url">
-        <div className="flex items-start gap-2">
-          <Input
-            id="linear-agent-public-url"
-            className="min-w-0 flex-1"
-            size="sm"
-            value={value}
-            placeholder="https://j4.example.com"
-            aria-invalid={inlineError !== null}
-            onChange={(event) => {
-              setDraft(event.target.value);
-              setResult(null);
-            }}
-            spellCheck={false}
-            autoCapitalize="off"
-          />
+      <Field label={gt`Public URL`}>
+        <div className="flex items-center gap-2">
+          <code className="min-w-0 flex-1 truncate font-mono text-xs">
+            {status.publicUrl ?? gt`Not set`}
+          </code>
           <Button
             size="sm"
             variant="outline"
-            disabled={!parsed.ok || checking}
+            onClick={() => {
+              closeWizard();
+              void router.navigate({ to: "/settings/connections" });
+            }}
+          >
+            <T>Open Public access settings</T>
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={status.publicUrl === null || checking}
             onClick={() => void check()}
           >
             {checking ? <Spinner className="size-3.5" /> : null}
             <T>Check</T>
           </Button>
         </div>
-        {inlineError ? <p className="text-xs text-destructive">{inlineError}</p> : null}
-        {parsed.ok && parsed.warning && !(shownMatches && shown?.ok) ? (
-          <p className="text-xs text-warning-foreground">{parsed.warning}</p>
-        ) : null}
       </Field>
+      <TunnelNote tunnel={status.tunnel} publicUrl={status.publicUrl} />
       {failure ? <p className="text-xs text-destructive">{failure}</p> : null}
       {shownMatches && shown ? <CheckOutcome check={shown} /> : null}
     </div>
   );
+}
+
+/** The tunnel's state, so a stopped or restarting tunnel is not mistaken for a bad address. */
+function TunnelNote({
+  tunnel,
+  publicUrl,
+}: {
+  readonly tunnel: LinearAgentStatus["tunnel"];
+  readonly publicUrl: string | null;
+}) {
+  const gt = useGT();
+  if (tunnel.state === "off") {
+    return publicUrl === null ? (
+      <p className="text-xs text-muted-foreground">
+        <T>No public URL is set and no tunnel is running.</T>
+      </p>
+    ) : null;
+  }
+  if (tunnel.state === "running") {
+    return (
+      <p className="text-xs text-muted-foreground">
+        <T>A tunnel provides this address. It can change when the tunnel restarts.</T>
+      </p>
+    );
+  }
+  const text =
+    tunnel.state === "starting"
+      ? gt`The tunnel is starting. The address appears here when it is up.`
+      : tunnel.state === "cli-missing"
+        ? gt`The tunnel command is not installed on this machine.`
+        : gt`The tunnel stopped: ${{ error: tunnel.error }}`;
+  return <p className="text-xs text-warning-foreground">{text}</p>;
 }
 
 function CheckOutcome({ check }: { readonly check: LinearAgentPublicUrlCheckResult }) {

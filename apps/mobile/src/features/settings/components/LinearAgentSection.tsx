@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   linearAgentBlockedText,
+  linearAgentPublicUrlWarning,
   linearAgentStateLabel,
 } from "@t3tools/client-runtime/linear-agent/presentation";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -131,6 +132,7 @@ function LinearAgentBlock(props: {
       ? linearAgentBlockedText(status, messages)
       : gt`Mention or assign J4 in Linear to start a chat or pipeline here and follow it in the issue.`,
     status.state === "setup-needed" ? gt`Finish setup on desktop or with t3 linear setup.` : null,
+    linearAgentPublicUrlWarning(status, messages),
     failure,
   ]
     .filter((line): line is string => line !== null)

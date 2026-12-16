@@ -5,12 +5,15 @@ import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { LinearAgentApi } from "@t3tools/issue-tracker-linear/server/LinearAgentApi";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as PublicAccess from "../publicAccess/PublicAccess.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as LinearAgentOAuth from "./LinearAgentOAuth.ts";
 import * as LinearAgentStore from "./LinearAgentStore.ts";
@@ -118,3 +121,23 @@ export const fakeOAuth = (overrides: Partial<LinearAgentOAuth.LinearAgentOAuth["
       ...overrides,
     }),
   );
+
+/** A `PublicAccess` whose URL a test sets; `null` is a stopped tunnel. */
+export function fakePublicAccess(initial: string | null = "https://j4.example.com") {
+  const url = Ref.makeUnsafe<string | null>(initial);
+  const status = Effect.map(Ref.get(url), (value) => ({
+    ...(value === null ? {} : { effectiveUrl: value }),
+    tunnel: { state: "off" as const },
+  }));
+  const layer = Layer.succeed(
+    PublicAccess.PublicAccess,
+    PublicAccess.PublicAccess.of({
+      resolveUrl: Effect.map(Ref.get(url), Option.fromNullishOr),
+      status,
+      changes: Stream.fromEffect(status),
+      set: () => Effect.die("not used"),
+      supervise: () => Effect.void,
+    }),
+  );
+  return { layer, set: (value: string | null) => Ref.set(url, value) };
+}

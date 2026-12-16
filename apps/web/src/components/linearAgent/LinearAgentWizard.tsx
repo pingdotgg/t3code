@@ -22,7 +22,7 @@ import { WizardInstallStep } from "./WizardInstallStep";
 import { WizardPublicUrlStep } from "./WizardPublicUrlStep";
 import { WizardRouteStep } from "./WizardRouteStep";
 import { WizardTestStep } from "./WizardTestStep";
-import { LINEAR_AGENT_INSTALL_ENV_KEY } from "./linearAgentShared";
+import { LINEAR_AGENT_INSTALL_ENV_KEY, PublicUrlNotice } from "./linearAgentShared";
 import { useLinearAgentWizardStore } from "./linearAgentWizardStore";
 
 // Read before the router can rewrite the address: the install callback returns with this param.
@@ -134,7 +134,8 @@ function LinearAgentWizard({
                 </p>
               )}
               {/* Read-only for clients without settings access; the server checks again. */}
-              <fieldset disabled={!canEdit} className="m-0 min-w-0 border-0 p-0">
+              <fieldset disabled={!canEdit} className="m-0 min-w-0 space-y-3 border-0 p-0">
+                <PublicUrlNotice environmentId={environmentId} status={status} />
                 <StepBody
                   step={step}
                   environmentId={environmentId}

@@ -16,6 +16,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
+import { PublicAccessStatus } from "./publicAccess.ts";
 
 /** Path (under the public base URL) a Linear webhook is delivered to; a secret token follows. */
 export const LINEAR_AGENT_HOOK_PREFIX = "linear-agent";
@@ -36,39 +37,6 @@ export const LINEAR_AGENT_WEBHOOK_CATEGORIES = [
   "OAuth app revoked",
 ] as const;
 export const LINEAR_AGENT_NEW_APP_URL = "https://linear.app/settings/api/applications/new";
-
-/** What Linear and the host see for the three public-URL rules shared with the Connect work. */
-export type PublicUrlCheck =
-  | { readonly ok: true; readonly url: string; readonly warning?: string }
-  | { readonly ok: false; readonly error: string };
-
-/**
- * An absolute `http(s)://` origin with no path, query or fragment; the trailing slash is
- * stripped. `http` is allowed with a warning. Also used by the server's public-URL resolver.
- */
-export function normalizePublicUrl(input: string): PublicUrlCheck {
-  const text = input.trim();
-  if (text === "") return { ok: false, error: "Enter the public URL of this host." };
-  let url: URL;
-  try {
-    url = new URL(text);
-  } catch {
-    return { ok: false, error: "That is not a valid URL. Start with https://." };
-  }
-  if (url.protocol !== "https:" && url.protocol !== "http:") {
-    return { ok: false, error: "The URL must start with https:// (or http://)." };
-  }
-  if (url.username !== "" || url.password !== "") {
-    return { ok: false, error: "The URL must not contain credentials." };
-  }
-  if (url.search !== "" || url.hash !== "" || (url.pathname !== "/" && url.pathname !== "")) {
-    return { ok: false, error: "Use only the origin, without a path, query or fragment." };
-  }
-  const origin = url.origin;
-  return url.protocol === "http:"
-    ? { ok: true, url: origin, warning: "http is not encrypted. Linear may refuse it." }
-    : { ok: true, url: origin };
-}
 
 export const LinearAgentInstallStatus = Schema.Literals([
   "connected",
@@ -191,9 +159,16 @@ export const LinearAgentStatus = Schema.Struct({
   blockedBy: Schema.NullOr(Schema.String),
   blockedReason: Schema.NullOr(Schema.String),
   /** Which policy limit blocks it, for clients to word the reason themselves. */
-  blockedReasonCode: Schema.NullOr(Schema.Literals(["linear-agent", "connect", "webhook-tasks"])),
+  blockedReasonCode: Schema.NullOr(
+    Schema.Literals(["linear-agent", "public-access", "webhook-tasks"]),
+  ),
   enabled: Schema.Boolean,
+  /** `PublicAccess.effectiveUrl`: the one public address, edited in Public access settings. */
   publicUrl: Schema.NullOr(Schema.String),
+  tunnel: PublicAccessStatus,
+  /** The URL the Linear app was last set up with; differs from `publicUrl` after a tunnel restart. */
+  appUrl: Schema.NullOr(Schema.String),
+  publicUrlChanged: Schema.Boolean,
   publicUrlCheck: Schema.NullOr(LinearAgentPublicUrlCheckResult),
   appName: Schema.String,
   clientId: Schema.NullOr(Schema.String),
@@ -213,8 +188,6 @@ export const LinearAgentStatus = Schema.Struct({
   webhookCategories: Schema.Array(Schema.String),
   newAppUrl: Schema.String,
   test: LinearAgentTestProgress,
-  /** The port this server listens on, for the tunnel recipes. */
-  listenPort: Schema.NullOr(Schema.Number),
 });
 export type LinearAgentStatus = typeof LinearAgentStatus.Type;
 
@@ -230,8 +203,9 @@ export type LinearAgentStatusInput = typeof LinearAgentStatusInput.Type;
 
 /** Secrets are written, never read back. Omitted fields stay as they are. */
 export const LinearAgentSaveAppInput = Schema.Struct({
-  publicUrl: Schema.optional(Schema.String),
   appName: Schema.optional(Schema.String),
+  /** The user copied the current URLs into the Linear app. Clears `publicUrlChanged`. */
+  appUrlUpdated: Schema.optional(Schema.Boolean),
   clientId: Schema.optional(Schema.String),
   clientSecret: Schema.optional(Schema.String),
   webhookSecret: Schema.optional(Schema.String),

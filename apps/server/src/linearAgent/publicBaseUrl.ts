@@ -1,20 +1,12 @@
-import { normalizePublicUrl } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 
-import * as ServerSettings from "../serverSettings.ts";
+import * as PublicAccess from "../publicAccess/PublicAccess.ts";
 
 /**
- * The origin other machines reach this host at, from the `publicAccess.url` server setting.
- * Every Linear agent read goes through here, so the public-access work can swap this one call
- * for its `PublicAccess.effectiveUrl`.
+ * The one public base URL, `PublicAccess.effectiveUrl`. Read it when a layer builds so no
+ * per-request effect carries the service requirement.
  */
-export const resolvePublicBaseUrl = Effect.fn("LinearAgent.resolvePublicBaseUrl")(function* () {
-  const settings = yield* ServerSettings.ServerSettingsService;
-  const current = yield* settings.getSettings.pipe(Effect.option);
-  if (Option.isNone(current)) return Option.none<string>();
-  const url = current.value.publicAccess.url;
-  if (url === undefined) return Option.none<string>();
-  const checked = normalizePublicUrl(url);
-  return checked.ok ? Option.some(checked.url) : Option.none<string>();
+export const makePublicBaseUrl = Effect.gen(function* () {
+  const access = yield* PublicAccess.PublicAccess;
+  return access.resolveUrl;
 });

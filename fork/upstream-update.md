@@ -154,7 +154,6 @@ only commits. `main` stays as it was.
   - contracts `issue.ts`: the `linear-agent` `ThreadIssueLinkSource` literal.
   - `managedPolicy.ts`, `ManagedPolicy.ts`, `policyTemplates.ts`, shared `managedPolicyFile.ts` and
     `managed-policy.md`: the `linearAgent` limit.
-  - `settings.ts`: `publicAccess`.
   - `rpc.ts` and `clientRpcPermissions.ts`: the `linearAgent.*` methods and scopes; `index.ts`: the
     export.
   - client-runtime `contractLabels.ts` and `rpc/client.ts`: the `linearAgent` labels and
@@ -175,11 +174,9 @@ only commits. `main` stays as it was.
   limit. The schema rule below applies: `LinearAgentSchema.ts` is never a numbered migration and
   runs from `Migrations.ts` after the others.
 
-  `publicAccess` is shared with the T3 Connect removal work:
-  `publicAccess: { url?, tunnel?: { provider: 'tailscale-funnel' | 'zrok' | 'ngrok' | 'cloudflared', name?, port? } }`
-  in `settings.ts`. The Linear agent reads it in `apps/server/src/linearAgent/publicBaseUrl.ts`.
-  Whichever of the two pull requests merges second reconciles it: keep the identical text, and swap
-  the resolver's one read for `PublicAccess.effectiveUrl`.
+  The Linear agent has no public-URL setting of its own: `linearAgent/publicBaseUrl.ts` reads
+  `PublicAccess.resolveUrl` (the fork's public access). Setting the URL is done only in Public
+  access.
 
 - **J4 Code releases.** `fork/` and `.github/workflows/fork-*.yml`. See [README.md](README.md).
 - **J4 Code Nitro.** `rebrand.ts source` rebrands `apps/mobile-nitro` and strips T3 Connect from it

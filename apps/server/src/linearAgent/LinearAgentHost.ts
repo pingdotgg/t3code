@@ -40,11 +40,12 @@ import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as PipelineService from "../pipelines/PipelineService.ts";
+import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { resolvePublicBaseUrl } from "./publicBaseUrl.ts";
+import { makePublicBaseUrl } from "./publicBaseUrl.ts";
 
 export class LinearAgentHostError extends Schema.TaggedError<LinearAgentHostError>()(
   "LinearAgentHostError",
@@ -191,6 +192,7 @@ const make = Effect.gen(function* () {
   const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
   const policy = yield* ManagedPolicy.ManagedPolicy;
   const settingsService = yield* ServerSettings.ServerSettingsService;
+  const resolveBase = yield* makePublicBaseUrl;
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
 
@@ -198,7 +200,7 @@ const make = Effect.gen(function* () {
     () =>
       ManagedPolicy.deniedBy(policy, "linearAgent") ??
       ManagedPolicy.deniedBy(policy, "webhookTasks") ??
-      (policy.document?.limits?.connect === false ? policy.document.organization : undefined),
+      (ManagedLimits.allowsPublicAccess(policy) ? undefined : policy.document?.organization),
   );
 
   const listPipelines = pipelines.list().pipe(
@@ -519,9 +521,7 @@ const make = Effect.gen(function* () {
 
   const openUrl: LinearAgentHost["Service"]["openUrl"] = Effect.fn("LinearAgentHost.openUrl")(
     function* (threadId) {
-      const base = yield* resolvePublicBaseUrl().pipe(
-        Effect.provideService(ServerSettings.ServerSettingsService, settingsService),
-      );
+      const base = yield* resolveBase;
       if (Option.isNone(base)) return null;
       return `${base.value}/${yield* environment.getEnvironmentId}/${threadId}`;
     },

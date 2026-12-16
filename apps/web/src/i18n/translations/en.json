@@ -24116,34 +24116,6 @@
   "830f5c6fa494a8a2": "Set up the Linear agent",
   "cc4217184335904b": "Let people mention or assign J4 in Linear and watch it work there.",
   "8d7a2877c3100bf7": "This connection can't change settings, so the setup is read-only.",
-  "410606d028e88bde": "Port forwarding",
-  "e48fe66af3d40b54": "Reserve once",
-  "132399e511a44200": "Start sharing",
-  "c3cbfc8cc3fec6b0": "Create once",
-  "cec7873be538e88c": "Route a hostname",
-  "79b0864aa8274031": "Run",
-  "3b25e5c395d6dc9f": "Ways to publish this host",
-  "e2ccb447146796ba": "Funnel publishes this host at a stable https address under your tailnet. Enable Funnel for your tailnet first.",
-  "9ebcc348e3bf8e04": "Use the address it prints, such as https://machine.tailnet.ts.net, as the public URL.",
-  "91a85e3e5e66cf6e": "A reserved share keeps its address across restarts. Reserve it once, then share it.",
-  "ac852d8aa2454640": "Use the reserved https address as the public URL.",
-  "2cc4859d88a86aaa": "A static domain keeps its address across restarts. Claim one in the ngrok dashboard first.",
-  "2218dccdb6ac99c3": "Use https://your-name.ngrok-free.app as the public URL.",
-  "5b61ef2b0ff7e0cb": "Quick tunnels (trycloudflare.com) are not suitable: their address changes on every start and would break the Linear app. Use a named tunnel on your own domain.",
-  "40e6e56dc4fcff7b": "Use https://j4.example.com as the public URL.",
-  "6f276e3425c9231c": [
-    "Forward a public port on your router to this machine's port",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    ", and put a domain with a valid TLS certificate in front of it, for example through a reverse proxy. Linear only delivers webhooks to https addresses it can verify."
-  ],
   "33a2b84d08be3775": "Could not save the app.",
   "f2b0930d0a0ba74f": "Application name",
   "901cd115db93fa15": "Callback URL",
@@ -24174,7 +24146,6 @@
   "09c274209b54cfa1": "Install in Linear",
   "9421e406812f8de9": "Install the app into a Linear workspace. Linear asks an admin to approve it, then returns here.",
   "55f3cbf04d9e67e4": "Save the app's client ID and secrets first.",
-  "91ca87355ef66f0d": "Could not save the URL.",
   "ad86686cd6c91f31": "The check failed.",
   "9d7fdc7ba31bcae7": "The address is not valid.",
   "5e8e1d6455f0a5a4": "The name does not resolve.",
@@ -24190,7 +24161,6 @@
     ],
     " ms"
   ],
-  "8da4aca981822641": "Linear sends events to this host, so it needs an https address Linear can reach. Pick a way to publish it, then enter the address and check it.",
   "4ecbe85f7c82f1e3": "Check",
   "d725d9a18aada6ad": "This is slow. Linear expects an answer within a few seconds and may retry or disable the webhook.",
   "f08345b98fd4b90d": "Could not load the teams from Linear.",
@@ -24246,5 +24216,33 @@
   "d0af690fb0910d26": "Revoked: reconnect",
   "167614ad79ff12c7": "Disconnect workspace",
   "c8447ddb001f6116": "Linear agent",
-  "77ec40033e65ed11": "linear agent mention assign webhook public url oauth app workspace install team route set up wizard"
+  "77ec40033e65ed11": "linear agent mention assign webhook public url oauth app workspace install team route set up wizard",
+  "ac9a20afcf7d07e3": "This host has no public address, so Linear cannot reach it. Restart the tunnel or set a URL in Public access settings.",
+  "a27b508f5242066c": "The public address changed. Update the webhook and callback URLs in the Linear app on desktop.",
+  "d0ac3f88fbe8709d": "The tunnel is starting. The address appears here when it is up.",
+  "9bcef831b326837e": "The tunnel command is not installed on this machine.",
+  "0c63cb51388b20d9": ["The tunnel stopped: ", ["error"]],
+  "93bdc5ee170feb73": "Linear sends events to this host, so it needs an https address Linear can reach. This is the same public address pairing links use. Set it, or start a tunnel, in Public access settings.",
+  "d18112c4282b2ff7": "Open Public access settings",
+  "3c8b0cbdacf1cb70": "No public URL is set and no tunnel is running.",
+  "3cb75ef4d233cdd1": "A tunnel provides this address. It can change when the tunnel restarts.",
+  "99f33291874abb5f": "This host has no public address right now.",
+  "1fe67a4ecb2ade88": [
+    "Linear cannot reach it, so the agent is not receiving events. Restart the tunnel or set a URL in Public access settings. If the address differs from ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", update the Linear app."
+  ],
+  "305f37addefb40af": "The public address changed.",
+  "0cb49b6d10a30ce2": [
+    "The Linear app still points at ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". In Linear, replace the webhook URL and the callback URLs with the ones shown here, then confirm."
+  ],
+  "ebd6b71d8c252f84": "I updated the Linear app"
 }

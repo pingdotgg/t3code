@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   linearAgentBlockedText,
+  linearAgentPublicUrlWarning,
   linearAgentStateLabel,
 } from "@t3tools/client-runtime/linear-agent/presentation";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -117,6 +118,7 @@ function LinearAgentBlock(props: {
     status.state === "setup-needed"
       ? m(msg("Finish setup on desktop or with t3 linear setup."))
       : null,
+    linearAgentPublicUrlWarning(status, m),
   ]
     .filter((line): line is string => line !== null)
     .join("\n\n");

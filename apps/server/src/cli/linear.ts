@@ -9,7 +9,6 @@ import {
   AuthSettingsWriteScope,
   AuthStandardClientScopes,
   LinearAgentError,
-  normalizePublicUrl,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
   RuntimeMode,
@@ -60,7 +59,7 @@ type BlockedFields = Pick<Status, "state" | "blockedBy" | "blockedReasonCode">;
 
 const BLOCKED_LIMITS: Record<NonNullable<Status["blockedReasonCode"]>, string> = {
   "linear-agent": "turns off the Linear agent",
-  connect: "turns off public access, which the Linear agent needs",
+  "public-access": "turns off public access, which the Linear agent needs",
   "webhook-tasks": "turns off webhook tasks, which the Linear agent needs",
 };
 
@@ -105,14 +104,6 @@ const INSTALL_LABELS: Record<Install["status"], string> = {
   "needs-reconnect": "Needs reconnect",
   revoked: "Revoked: reconnect",
 };
-
-/** The wizard's validator: one error line, or the normalized origin. */
-function validatePublicUrlInput(
-  input: string,
-): { ok: true; url: string } | { ok: false; error: string } {
-  const result = normalizePublicUrl(input);
-  return result.ok ? { ok: true, url: result.url } : { ok: false, error: result.error };
-}
 
 function formatPublicUrlCheck(check: LinearAgentPublicUrlCheckResult): string {
   if (check.ok) {
@@ -184,6 +175,15 @@ export function formatStatus(status: Status, names: StatusNames = {}): ReadonlyA
       status.clientSecretHint ?? "not set"
     }, webhook secret ${status.webhookSecretHint ?? "not set"}`,
   );
+  if (status.appUrl !== null && status.publicUrl === null) {
+    lines.push(
+      "This host has no public address, so Linear cannot reach it. Restart the tunnel or set a URL.",
+    );
+  } else if (status.publicUrlChanged) {
+    lines.push(
+      `The public address changed (the Linear app uses ${status.appUrl}). Update its webhook and callback URLs, then re-run \`t3 linear setup\`.`,
+    );
+  }
   if (status.webhookMaybeDisabled) {
     lines.push("No webhook delivery arrived after the last test. Linear may have disabled it.");
   }
@@ -432,20 +432,29 @@ const publicUrlStep = Effect.fn("cli.linear.publicUrlStep")(function* (
 ) {
   let current = status;
   while (true) {
-    const entered = yield* askText("Public URL of this host (https://…)", {
-      ...(current.publicUrl === null ? {} : { default: current.publicUrl }),
-      validate: (value) => {
-        const result = validatePublicUrlInput(value);
-        return result.ok ? Effect.succeed(result.url) : Effect.fail(result.error);
-      },
-    });
-    current = yield* api.saveApp({ publicUrl: entered });
+    if (current.publicUrl === null) {
+      yield* Console.log(
+        "This host has no public URL yet. Linear needs one. In another terminal, run\n" +
+          "  t3 environment public-url <https://your-host>   (a URL you already have)\n" +
+          "  t3 environment tunnel <provider>                (a tunnel the server starts)\n" +
+          "or set it in Settings > Connections > Public access.",
+      );
+      if (!(yield* askYesNo("Check again?", true))) {
+        return yield* new LinearCliError({
+          detail: "Set a public URL, then re-run `t3 linear setup`.",
+        });
+      }
+      current = yield* api.status;
+      continue;
+    }
+    yield* Console.log(`Public URL: ${current.publicUrl}`);
     yield* Console.log("Checking that Linear could reach this host…");
     const check = yield* api.checkPublicUrl;
     yield* Console.log(formatPublicUrlCheck(check));
     if (check.ok || (yield* askYesNo("The check failed. Continue with this URL anyway?", false))) {
       return current;
     }
+    current = yield* api.status;
   }
 });
 

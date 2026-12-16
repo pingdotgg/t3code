@@ -6,12 +6,15 @@ import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as LinearAgentOutbox from "./LinearAgentOutbox.ts";
 import * as LinearAgentService from "./LinearAgentService.ts";
-import { fakeApi, fakeHttp, fakeOAuth, memoryStore } from "./testKit.ts";
+import { fakeApi, fakeHttp, fakeOAuth, memoryStore, fakePublicAccess } from "./testKit.ts";
 
-const harness = (policy?: ManagedPolicyDocument, ping?: (nonce: string) => Response) => {
+const harness = (
+  policy?: ManagedPolicyDocument,
+  ping?: (nonce: string) => Response,
+  publicAccess = fakePublicAccess(),
+) => {
   const http = fakeHttp(({ form, path }) =>
     path === "/api/linear-agent/ping" && ping !== undefined
       ? ping(form.get("nonce") ?? "")
@@ -26,7 +29,7 @@ const harness = (policy?: ManagedPolicyDocument, ping?: (nonce: string) => Respo
       fakeOAuth({ revoke: () => Effect.succeed(true), removeSecret: () => Effect.void }),
     ),
     Layer.provide(ManagedPolicy.layerTest(policy)),
-    Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+    Layer.provide(publicAccess.layer),
     Layer.provide(
       ServerConfig.layerTest(process.cwd(), { prefix: "t3-linear-agent-" }).pipe(
         Layer.provide(NodeServices.layer),
@@ -38,7 +41,7 @@ const harness = (policy?: ManagedPolicyDocument, ping?: (nonce: string) => Respo
 describe("LinearAgentService policy", () => {
   it.effect.each([
     { limits: { linearAgent: false }, code: "linear-agent" },
-    { limits: { connect: false }, code: "connect" },
+    { limits: { connect: false }, code: "public-access" },
     { limits: { webhookTasks: false }, code: "webhook-tasks" },
   ] as const)("refuses every setup mutation when the policy denies $code", ({ limits, code }) =>
     Effect.gen(function* () {
@@ -102,4 +105,25 @@ describe("LinearAgentService policy", () => {
       assert.strictEqual(result.failure, "other-host");
     }).pipe(Effect.provide(harness(undefined, () => new Response("some-other-host")))),
   );
+
+  it.effect("flags a public address that changed or went away after the app was set up", () => {
+    const publicAccess = fakePublicAccess("https://one.example.com");
+    return Effect.gen(function* () {
+      const service = yield* LinearAgentService.LinearAgentService;
+      const first = yield* service.saveApp({ clientId: "client-1" });
+      assert.strictEqual(first.appUrl, "https://one.example.com");
+      assert.isFalse(first.publicUrlChanged);
+      yield* publicAccess.set("https://two.example.com");
+      const moved = yield* service.status;
+      assert.isTrue(moved.publicUrlChanged);
+      assert.strictEqual(moved.publicUrl, "https://two.example.com");
+      assert.strictEqual(moved.webhookUrl?.startsWith("https://two.example.com/"), true);
+      yield* publicAccess.set(null);
+      assert.strictEqual((yield* service.status).publicUrl, null);
+      yield* publicAccess.set("https://two.example.com");
+      const confirmed = yield* service.saveApp({ appUrlUpdated: true });
+      assert.isFalse(confirmed.publicUrlChanged);
+      assert.strictEqual(confirmed.appUrl, "https://two.example.com");
+    }).pipe(Effect.provide(harness(undefined, undefined, publicAccess)));
+  });
 });

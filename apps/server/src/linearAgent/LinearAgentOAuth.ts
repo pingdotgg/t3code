@@ -28,9 +28,8 @@ import { HttpClient, HttpClientRequest } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as LinearAgentStore from "./LinearAgentStore.ts";
-import { resolvePublicBaseUrl } from "./publicBaseUrl.ts";
+import { makePublicBaseUrl } from "./publicBaseUrl.ts";
 
 export const CLIENT_SECRET = "linear-agent-client-secret";
 export const WEBHOOK_SECRET = "linear-agent-webhook-secret";
@@ -130,10 +129,7 @@ const make = Effect.gen(function* () {
   const api = yield* LinearAgentApi;
   const httpClient = yield* HttpClient.HttpClient;
   const serverConfig = yield* ServerConfig.ServerConfig;
-  const settings = yield* ServerSettings.ServerSettingsService;
-  const resolveBase = resolvePublicBaseUrl().pipe(
-    Effect.provideService(ServerSettings.ServerSettingsService, settings),
-  );
+  const resolveBase = yield* makePublicBaseUrl;
   const oauth = yield* OAuthConfig.pipe(Effect.orDie);
   const locks = new Map<string, Semaphore.Semaphore>();
 

@@ -24480,34 +24480,6 @@
   "830f5c6fa494a8a2": "Linear-Agent einrichten",
   "cc4217184335904b": "Erlaube es, J4 in Linear zu erwähnen oder zuzuweisen, und sieh zu, wie es dort arbeitet.",
   "8d7a2877c3100bf7": "Diese Verbindung kann keine Einstellungen ändern, deshalb ist die Einrichtung schreibgeschützt.",
-  "410606d028e88bde": "Portweiterleitung",
-  "e48fe66af3d40b54": "Einmal reservieren",
-  "132399e511a44200": "Freigabe starten",
-  "c3cbfc8cc3fec6b0": "Einmal erstellen",
-  "cec7873be538e88c": "Hostnamen routen",
-  "79b0864aa8274031": "Ausführen",
-  "3b25e5c395d6dc9f": "Möglichkeiten, diesen Host zu veröffentlichen",
-  "e2ccb447146796ba": "Funnel veröffentlicht diesen Host unter einer stabilen https-Adresse in deinem Tailnet. Aktiviere Funnel zuerst für dein Tailnet.",
-  "9ebcc348e3bf8e04": "Verwende die ausgegebene Adresse, z. B. https://machine.tailnet.ts.net, als öffentliche URL.",
-  "91a85e3e5e66cf6e": "Eine reservierte Freigabe behält ihre Adresse über Neustarts hinweg. Reserviere sie einmal und gib sie dann frei.",
-  "ac852d8aa2454640": "Verwende die reservierte https-Adresse als öffentliche URL.",
-  "2cc4859d88a86aaa": "Eine statische Domain behält ihre Adresse über Neustarts hinweg. Beanspruche zuerst eine im ngrok-Dashboard.",
-  "2218dccdb6ac99c3": "Verwende https://your-name.ngrok-free.app als öffentliche URL.",
-  "5b61ef2b0ff7e0cb": "Quick Tunnels (trycloudflare.com) sind ungeeignet: Ihre Adresse ändert sich bei jedem Start und würde die Linear-App unbrauchbar machen. Verwende einen benannten Tunnel auf deiner eigenen Domain.",
-  "40e6e56dc4fcff7b": "Verwende https://j4.example.com als öffentliche URL.",
-  "6f276e3425c9231c": [
-    "Leite einen öffentlichen Port deines Routers an Port",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " dieses Rechners weiter und setze eine Domain mit gültigem TLS-Zertifikat davor, z. B. über einen Reverse Proxy. Linear liefert Webhooks nur an https-Adressen aus, die es verifizieren kann."
-  ],
   "33a2b84d08be3775": "Die App konnte nicht gespeichert werden.",
   "f2b0930d0a0ba74f": "Anwendungsname",
   "901cd115db93fa15": "Callback-URL",
@@ -24538,7 +24510,6 @@
   "09c274209b54cfa1": "In Linear installieren",
   "9421e406812f8de9": "Installiere die App in einem Linear-Workspace. Linear bittet einen Admin um Freigabe und führt dich dann hierher zurück.",
   "55f3cbf04d9e67e4": "Speichere zuerst die Client-ID und die Geheimnisse der App.",
-  "91ca87355ef66f0d": "Die URL konnte nicht gespeichert werden.",
   "ad86686cd6c91f31": "Die Prüfung ist fehlgeschlagen.",
   "9d7fdc7ba31bcae7": "Die Adresse ist ungültig.",
   "5e8e1d6455f0a5a4": "Der Name lässt sich nicht auflösen.",
@@ -24554,7 +24525,6 @@
     ],
     " ms"
   ],
-  "8da4aca981822641": "Linear sendet Ereignisse an diesen Host, daher braucht er eine https-Adresse, die Linear erreichen kann. Wähle einen Veröffentlichungsweg, gib dann die Adresse ein und prüfe sie.",
   "4ecbe85f7c82f1e3": "Prüfen",
   "d725d9a18aada6ad": "Das ist langsam. Linear erwartet innerhalb weniger Sekunden eine Antwort und versucht es eventuell erneut oder deaktiviert den Webhook.",
   "f08345b98fd4b90d": "Die Teams konnten nicht aus Linear geladen werden.",
@@ -24610,5 +24580,33 @@
   "d0af690fb0910d26": "Widerrufen: neu verbinden",
   "167614ad79ff12c7": "Workspace trennen",
   "c8447ddb001f6116": "Linear-Agent",
-  "77ec40033e65ed11": "linear agent erwähnung zuweisen webhook öffentliche url oauth app workspace installieren team route einrichten assistent linear agent mention assign public url set up wizard"
+  "77ec40033e65ed11": "linear agent erwähnung zuweisen webhook öffentliche url oauth app workspace installieren team route einrichten assistent linear agent mention assign public url set up wizard",
+  "ac9a20afcf7d07e3": "Dieser Host hat keine öffentliche Adresse, daher erreicht Linear ihn nicht. Starte den Tunnel neu oder lege in den Einstellungen für öffentlichen Zugriff eine URL fest.",
+  "a27b508f5242066c": "Die öffentliche Adresse hat sich geändert. Aktualisiere die Webhook- und Callback-URLs in der Linear-App auf dem Desktop.",
+  "d0ac3f88fbe8709d": "Der Tunnel startet. Die Adresse erscheint hier, sobald er läuft.",
+  "9bcef831b326837e": "Der Tunnelbefehl ist auf diesem Rechner nicht installiert.",
+  "0c63cb51388b20d9": ["Der Tunnel wurde beendet: ", ["error"]],
+  "93bdc5ee170feb73": "Linear sendet Ereignisse an diesen Host und braucht daher eine https-Adresse, die Linear erreichen kann. Es ist dieselbe öffentliche Adresse, die auch Kopplungslinks verwenden. Lege sie in den Einstellungen für öffentlichen Zugriff fest oder starte dort einen Tunnel.",
+  "d18112c4282b2ff7": "Einstellungen für öffentlichen Zugriff öffnen",
+  "3c8b0cbdacf1cb70": "Es ist keine öffentliche URL festgelegt und kein Tunnel läuft.",
+  "3cb75ef4d233cdd1": "Ein Tunnel stellt diese Adresse bereit. Sie kann sich ändern, wenn der Tunnel neu startet.",
+  "99f33291874abb5f": "Dieser Host hat gerade keine öffentliche Adresse.",
+  "1fe67a4ecb2ade88": [
+    "Linear erreicht ihn nicht, daher kommen beim Agenten keine Ereignisse an. Starte den Tunnel neu oder lege in den Einstellungen für öffentlichen Zugriff eine URL fest. Weicht die Adresse von ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ab, aktualisiere die Linear-App."
+  ],
+  "305f37addefb40af": "Die öffentliche Adresse hat sich geändert.",
+  "0cb49b6d10a30ce2": [
+    "Die Linear-App verweist noch auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Ersetze in Linear die Webhook-URL und die Callback-URLs durch die hier gezeigten und bestätige dann."
+  ],
+  "ebd6b71d8c252f84": "Ich habe die Linear-App aktualisiert"
 }

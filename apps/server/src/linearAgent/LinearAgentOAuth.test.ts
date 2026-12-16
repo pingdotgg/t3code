@@ -8,11 +8,10 @@ import { TestClock } from "effect/testing";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ServerConfig from "../config.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as LinearAgentOAuth from "./LinearAgentOAuth.ts";
 import * as LinearAgentStore from "./LinearAgentStore.ts";
-import { fakeApi, fakeHttp, memorySecrets, memoryStore } from "./testKit.ts";
+import { fakeApi, fakeHttp, memorySecrets, memoryStore, fakePublicAccess } from "./testKit.ts";
 
 const ORG = "org-1";
 const NOW = "2026-10-01T10:00:00.000Z";
@@ -47,7 +46,7 @@ const harness = (answer: Parameters<typeof fakeHttp>[0]) => {
         Layer.provide(NodeServices.layer),
       ),
     ),
-    Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+    Layer.provide(fakePublicAccess().layer),
   );
   return { layer, seen: http.seen };
 };

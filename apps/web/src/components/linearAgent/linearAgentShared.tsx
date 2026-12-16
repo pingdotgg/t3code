@@ -4,8 +4,8 @@ import {
   linearAgentInstallCallback,
 } from "@t3tools/client-runtime/linear-agent/presentation";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, LinearAgentInstall } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import type { EnvironmentId, LinearAgentInstall, LinearAgentStatus } from "@t3tools/contracts";
+import { T, useGT, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -203,5 +203,69 @@ export function WorkspaceActions({
         <T>Disconnect workspace</T>
       </Button>
     </span>
+  );
+}
+
+/**
+ * Shown when the public address the Linear app was set up with is no longer the one in use (a
+ * tunnel restarted) or is gone. Linear keeps posting to the old address until it is updated.
+ */
+export function PublicUrlNotice({
+  environmentId,
+  status,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly status: LinearAgentStatus;
+}) {
+  const gt = useGT();
+  const saveApp = useAtomCommand(linearAgentEnvironment.saveApp, { reportFailure: false });
+  const [saving, setSaving] = useState(false);
+  if (status.appUrl === null) return null;
+  if (status.publicUrl === null) {
+    return (
+      <div role="alert" className="space-y-1 rounded-lg border border-warning/40 p-3 text-xs">
+        <p className="font-medium">
+          <T>This host has no public address right now.</T>
+        </p>
+        <p className="text-muted-foreground">
+          <T>
+            Linear cannot reach it, so the agent is not receiving events. Restart the tunnel or set
+            a URL in Public access settings. If the address differs from <Var>{status.appUrl}</Var>,
+            update the Linear app.
+          </T>
+        </p>
+      </div>
+    );
+  }
+  if (!status.publicUrlChanged) return null;
+  return (
+    <div role="alert" className="space-y-2 rounded-lg border border-warning/40 p-3 text-xs">
+      <p className="font-medium">
+        <T>The public address changed.</T>
+      </p>
+      <p className="text-muted-foreground">
+        <T>
+          The Linear app still points at <Var>{status.appUrl}</Var>. In Linear, replace the webhook
+          URL and the callback URLs with the ones shown here, then confirm.
+        </T>
+      </p>
+      {status.webhookUrl ? <CopyRow label={gt`Webhook URL`} value={status.webhookUrl} /> : null}
+      {status.callbackUrls.map((url) => (
+        <CopyRow key={url} label={gt`Callback URL`} value={url} />
+      ))}
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={saving}
+        onClick={() => {
+          setSaving(true);
+          void saveApp({ environmentId, input: { appUrlUpdated: true } }).finally(() =>
+            setSaving(false),
+          );
+        }}
+      >
+        <T>I updated the Linear app</T>
+      </Button>
+    </div>
   );
 }

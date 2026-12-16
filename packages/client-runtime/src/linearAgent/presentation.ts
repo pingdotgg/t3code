@@ -49,7 +49,7 @@ export function linearAgentBlockedText(
       return organization === null
         ? resolve(msg("An administrator's policy turns off the Linear agent."))
         : resolve(msg`${{ organization }}'s policy turns off the Linear agent.`);
-    case "connect":
+    case "public-access":
       return organization === null
         ? resolve(
             msg("An administrator's policy turns off public access, which the Linear agent needs."),
@@ -197,3 +197,25 @@ export function linearAgentInstallCallback(hostname: string): "public" | "loopba
 
 /** Slow answers still work but make Linear's webhook retries likelier. */
 export const LINEAR_AGENT_SLOW_LATENCY_MS = 2_000;
+
+/** Set when the address the Linear app was set up with is gone or no longer the one in use. */
+export function linearAgentPublicUrlWarning(
+  status: Pick<LinearAgentStatus, "appUrl" | "publicUrl" | "publicUrlChanged">,
+  resolve: M = mFallback,
+): string | null {
+  if (status.appUrl === null) return null;
+  if (status.publicUrl === null) {
+    return resolve(
+      msg(
+        "This host has no public address, so Linear cannot reach it. Restart the tunnel or set a URL in Public access settings.",
+      ),
+    );
+  }
+  return status.publicUrlChanged
+    ? resolve(
+        msg(
+          "The public address changed. Update the webhook and callback URLs in the Linear app on desktop.",
+        ),
+      )
+    : null;
+}

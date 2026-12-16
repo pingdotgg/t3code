@@ -19,21 +19,20 @@ project. The first setup and reconnecting a workspace happen on web, desktop or 
 ## 1. Make the host reachable
 
 Linear sends events to your host, so it needs a public `https://` address that reaches this
-server. Enter it as the public URL (the origin only, with no path). It is stored as
-`publicAccess.url` in the server settings. J4 Code checks that the address answers and that it
-reaches this host, and shows the latency or the reason it failed.
+server. J4 Code uses the host's one public address, the same one pairing links and other webhooks
+use. Set it, or start a tunnel, in **Settings → Sharing & access → Public access** or with
+`t3 environment public-url` and `t3 environment tunnel`; see [Expose this host](./expose-host.md)
+for the options. The setup shows the current address and a button that opens those settings. **Check**
+tests that the address answers and reaches this host, and shows the latency or why it failed.
 
-Ways to get a stable address:
+A tunnel started with `cloudflared` quick mode or `ngrok` without a static domain gets a new address
+on every start. Prefer a reserved zrok name, an ngrok static domain, Tailscale Funnel, or your own
+domain.
 
-- **Tailscale Funnel**: publishes the host on your tailnet name.
-- **zrok**: use a reserved share, so the address stays the same.
-- **ngrok**: use a static domain.
-- **cloudflared**: use a named tunnel. Quick tunnels change their address on every start, so they
-  don't work.
-- **Port forwarding** on your router or firewall, with your own domain and certificate.
-
-See [Remote access](remote-access.md) for reaching the host from your own devices. The Linear agent
-needs the host reachable from the internet.
+If the address changes later, for example after a tunnel restart, or goes away, the Linear settings
+and the setup show a notice. Linear keeps posting to the old address until you replace the webhook
+URL and the callback URLs in the Linear app with the new ones shown there. Then click **I updated
+the Linear app**. While the host has no address, `t3 linear status` says so.
 
 ## 2. Create the Linear app
 
@@ -143,7 +142,7 @@ work has started, open the thread or the pipeline run from there.
 - **No session starts.** Linear disables a webhook after repeated failures. Re-enable it in the
   app's settings in Linear, then run the test again.
 - **The URL check failed.** The address does not answer, the certificate is wrong, or it reaches
-  another host. Check the tunnel or forwarding, and that it points to this host and port.
+  another host. Check the tunnel or forwarding in Public access settings, and that it points to this host and port.
 - **Needs reconnect** or **Revoked: reconnect.** The workspace revoked the app or its tokens
   stopped working. Click **Reconnect** next to the workspace.
 - **Queued.** The host is busy. The session starts when capacity frees up.

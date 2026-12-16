@@ -24,12 +24,12 @@ import {
   type LinearAgentStartTestInput,
   type LinearAgentTeamRoute,
   type LinearAgentWizardStep,
-  normalizePublicUrl,
 } from "@t3tools/contracts";
 import {
   LinearAgentApi,
   type LinearAgentApiError,
 } from "@t3tools/issue-tracker-linear/server/LinearAgentApi";
+import { normalizePublicUrl } from "@t3tools/shared/publicUrl";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -42,14 +42,14 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
-import * as ServerConfig from "../config.ts";
+import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import * as ServerSettings from "../serverSettings.ts";
+import * as PublicAccess from "../publicAccess/PublicAccess.ts";
 import { response as responseActivity, thought as thoughtActivity } from "./activityMapping.ts";
 import * as LinearAgentOAuth from "./LinearAgentOAuth.ts";
 import * as LinearAgentOutbox from "./LinearAgentOutbox.ts";
 import * as LinearAgentStore from "./LinearAgentStore.ts";
-import { resolvePublicBaseUrl } from "./publicBaseUrl.ts";
+import { makePublicBaseUrl } from "./publicBaseUrl.ts";
 import { armTestProgress, patchTestProgress, readTestProgress } from "./testProgress.ts";
 
 const DEFAULT_APP_NAME = "J4 Code";
@@ -66,6 +66,7 @@ const CONFIG = {
   clientId: "client_id",
   appName: "app_name",
   publicUrlCheck: "public_url_check",
+  appUrl: "app_url",
   lastDeliveryAt: "last_delivery_at",
   testStartedAt: "test_started_at",
 } as const;
@@ -96,7 +97,7 @@ export interface PolicyBlock {
   readonly code: NonNullable<LinearAgentStatus["blockedReasonCode"]>;
 }
 
-/** Why the managed policy forbids the Linear agent, or null. `connect` and webhooks both matter. */
+/** Why the managed policy forbids the Linear agent, or null. public access and webhooks both matter. */
 export function policyBlock(
   policy: Pick<ManagedPolicy.ManagedPolicy["Service"], "document">,
 ): PolicyBlock | null {
@@ -105,8 +106,8 @@ export function policyBlock(
     return { organization: linear, reason: "the Linear agent is off", code: "linear-agent" };
   }
   const organization = policy.document?.organization;
-  if (organization !== undefined && policy.document?.limits?.connect === false) {
-    return { organization, reason: "T3 Connect is off", code: "connect" };
+  if (organization !== undefined && !ManagedLimits.allowsPublicAccess(policy)) {
+    return { organization, reason: "public access is off", code: "public-access" };
   }
   const webhooks = ManagedPolicy.deniedBy(policy, "webhookTasks");
   if (webhooks !== undefined) {
@@ -237,11 +238,8 @@ const make = Effect.gen(function* () {
   const api = yield* LinearAgentApi;
   const httpClient = yield* HttpClient.HttpClient;
   const policy = yield* ManagedPolicy.ManagedPolicy;
-  const settings = yield* ServerSettings.ServerSettingsService;
-  const serverConfig = yield* ServerConfig.ServerConfig;
-  const resolveBase = resolvePublicBaseUrl().pipe(
-    Effect.provideService(ServerSettings.ServerSettingsService, settings),
-  );
+  const publicAccess = yield* PublicAccess.PublicAccess;
+  const resolveBase = yield* makePublicBaseUrl;
 
   const notifyChanged = store.notifyChanged;
   const blocked = Effect.sync(() => policyBlock(policy));
@@ -289,6 +287,9 @@ const make = Effect.gen(function* () {
     const enabled = yield* readEnabled();
     const base = yield* resolveBase;
     const publicUrl = Option.getOrNull(base);
+    const tunnel = (yield* publicAccess.status).tunnel;
+    const appUrl = yield* store.getConfig(CONFIG.appUrl);
+    const publicUrlChanged = appUrl !== null && appUrl !== publicUrl;
     const check = decodeCheck(yield* store.getConfig(CONFIG.publicUrlCheck));
     const publicUrlCheck =
       Option.isSome(check) && check.value.url === publicUrl ? check.value : null;
@@ -364,6 +365,9 @@ const make = Effect.gen(function* () {
       blockedReasonCode: block?.code ?? null,
       enabled,
       publicUrl,
+      tunnel,
+      appUrl,
+      publicUrlChanged,
       publicUrlCheck,
       appName,
       clientId,
@@ -383,7 +387,6 @@ const make = Effect.gen(function* () {
       webhookCategories: LINEAR_AGENT_WEBHOOK_CATEGORIES,
       newAppUrl: LINEAR_AGENT_NEW_APP_URL,
       test,
-      listenPort: serverConfig.port > 0 ? serverConfig.port : null,
     };
     return { status, wakeAt };
   });
@@ -454,32 +457,21 @@ const make = Effect.gen(function* () {
     function* (input) {
       return yield* mutateStatus(
         Effect.gen(function* () {
-          if (input.publicUrl !== undefined) {
-            const trimmed = input.publicUrl.trim();
-            let next = "";
-            if (trimmed !== "") {
-              const checked = normalizePublicUrl(trimmed);
-              if (!checked.ok) return yield* fail("invalid-input", checked.error);
-              next = checked.url;
-            }
-            const current = yield* settings.getSettings.pipe(
-              Effect.mapError(() => fail("unavailable", "Settings could not be read.")),
-            );
-            if ((current.publicAccess.url ?? "") !== next) {
-              yield* settings
-                .updateSettings({ publicAccess: { ...current.publicAccess, url: next } })
-                .pipe(
-                  Effect.mapError(() => fail("unavailable", "The public URL could not be saved.")),
-                );
-              yield* store.setConfig(CONFIG.publicUrlCheck, null);
-            }
-          }
           const appName = input.appName?.trim();
           if (appName !== undefined)
             yield* store.setConfig(CONFIG.appName, appName === "" ? null : appName);
           const clientId = input.clientId?.trim();
           if (clientId !== undefined)
             yield* store.setConfig(CONFIG.clientId, clientId === "" ? null : clientId);
+          const base = yield* resolveBase;
+          const appUrl = yield* store.getConfig(CONFIG.appUrl);
+          // The first save records the URL the Linear app is set up with; after that the user confirms.
+          if (
+            Option.isSome(base) &&
+            (input.appUrlUpdated === true || (appUrl === null && clientId))
+          ) {
+            yield* store.setConfig(CONFIG.appUrl, base.value);
+          }
           const clientSecret = input.clientSecret?.trim();
           if (clientSecret !== undefined && clientSecret !== "") {
             yield* oauth.writeSecret(LinearAgentOAuth.CLIENT_SECRET, clientSecret);
@@ -526,10 +518,10 @@ const make = Effect.gen(function* () {
     if (!normalized.ok) {
       return {
         ...result({ url: target, ok: false, failure: "invalid", warning: null, latencyMs: null }),
-        message: normalized.error,
+        message: normalized.reason,
       };
     }
-    const warning = normalized.warning ?? null;
+    const warning = normalized.insecure ? "http is not encrypted. Linear may refuse it." : null;
     const nonce = NodeCrypto.randomBytes(12).toString("hex");
     const response = yield* HttpClientRequest.get(
       `${normalized.url}${LINEAR_AGENT_PING_PATH}`,

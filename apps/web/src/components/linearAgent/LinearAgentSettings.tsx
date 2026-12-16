@@ -23,6 +23,7 @@ import { SettingsSearchTarget } from "../settings/settingsLayout";
 import { useSearchableSetting } from "../settings/settingsSearch";
 import {
   linearAgentFailureText,
+  PublicUrlNotice,
   useLinearAgentWorkspaceActions,
   WorkspaceActions,
 } from "./linearAgentShared";
@@ -175,6 +176,7 @@ function LinearAgentBlock({
               }
             />
           </label>
+          <PublicUrlNotice environmentId={environmentId} status={status} />
           {status.publicUrl ? (
             <div className="text-xs">
               <span className="text-muted-foreground">
