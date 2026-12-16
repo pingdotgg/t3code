@@ -38,7 +38,7 @@ import {
 import { useUiStateStore } from "../../uiStateStore";
 import { useProjectLookups } from "../CommandPaletteLookups";
 import { ProjectFavicon } from "../ProjectFavicon";
-import { sidebarProviderEntriesAtom } from "../Sidebar";
+import { sidebarProviderEntriesAtom, threadProviderEntries } from "../Sidebar";
 import { resolveThreadLastVisitedAt, threadShortcutContext } from "../Sidebar.logic";
 import {
   RelativeTimeLabel,
@@ -67,7 +67,6 @@ import {
 } from "./recentThreadVisitsStore";
 
 const SHOW_DELAY_MS = 200;
-const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 
 interface SwitcherView {
   readonly open: SwitcherOpen;
@@ -428,10 +427,10 @@ function RecentThreadRow(props: {
           <span className="inline-flex shrink-0 items-center gap-1">
             <SidebarProviderStack
               thread={thread}
-              providerEntryByInstanceId={
-                props.providerEntriesByEnvironment.get(thread.environmentId) ??
-                EMPTY_PROVIDER_ENTRIES
-              }
+              providerEntryByInstanceId={threadProviderEntries(
+                props.providerEntriesByEnvironment,
+                thread,
+              )}
             />
           </span>
         </span>

@@ -4,7 +4,7 @@ import {
   defaultInstanceIdForDriver,
   resolveReportedProviderEnabled,
   type ModelSelection,
-  type ProjectId,
+  ProjectId,
   type ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
@@ -114,7 +114,14 @@ export function deriveProviderInstanceEntries(
   });
 }
 
-/** Instance ids repeat across environments; lookups must stay scoped. */
+/** Key of a project's own entries in deriveProviderEntriesByEnvironment's map. */
+export const projectProviderEntriesKey = (environmentId: string, projectId: string) =>
+  `${environmentId}:${projectId}`;
+
+/**
+ * Instance ids repeat across environments; lookups must stay scoped. A project that enables or
+ * disables instances for itself also gets its own entries, under projectProviderEntriesKey.
+ */
 export function deriveProviderEntriesByEnvironment(
   providersByEnvironment: Iterable<
     readonly [
@@ -132,6 +139,20 @@ export function deriveProviderEntriesByEnvironment(
       environmentId,
       new Map(entries.map((entry) => [entry.instanceId as string, entry] as const)),
     );
+    if (!settings) continue;
+    for (const [projectId, overrides] of Object.entries(settings.projectSettingsOverrides)) {
+      const instanceOverrides = Object.values(overrides.providerInstances ?? {});
+      if (instanceOverrides.every((override) => override?.enabled === undefined)) continue;
+      const projectEntries = applyProviderInstanceSettings(
+        derived,
+        settings,
+        ProjectId.make(projectId),
+      );
+      byEnvironment.set(
+        projectProviderEntriesKey(environmentId, projectId),
+        new Map(projectEntries.map((entry) => [entry.instanceId as string, entry] as const)),
+      );
+    }
   }
   return byEnvironment;
 }
