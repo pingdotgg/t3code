@@ -126,3 +126,22 @@ export const changeState = Effect.fn("RunningServer.changeState")(function* <A, 
     ),
   );
 });
+
+/** Reads through the running server, the only process that knows its open connections. None when no server runs. */
+export const readState = Effect.fn("RunningServer.readState")(function* <A, E, R>({
+  scopes,
+  viaServer,
+}: {
+  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+  readonly viaServer: (client: ServerClient) => Effect.Effect<A, E, R>;
+}) {
+  const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
+  const running = yield* readLiveServerRuntimeState(serverRuntimeStatePath);
+  if (Option.isNone(running)) return Option.none<A>();
+  return yield* serverClient(running.value.origin, scopes).pipe(
+    Effect.flatMap(viaServer),
+    Effect.timeout(REQUEST_TIMEOUT),
+    Effect.asSome,
+    Effect.scoped,
+  );
+});

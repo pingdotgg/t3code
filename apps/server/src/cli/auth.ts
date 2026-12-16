@@ -1,5 +1,7 @@
 import {
+  AuthAccessReadScope,
   AuthAccessWriteScope,
+  type AuthClientSession,
   AuthRevokePairingLinkInput,
   AuthSessionId,
   AuthStandardClientScopes,
@@ -336,7 +338,34 @@ const sessionListCommand = Command.make("list", {
       (environmentAuth) =>
         Effect.gen(function* () {
           const sessions = yield* environmentAuth.listSessions();
-          yield* Console.log(formatSessionList(sessions, { json: flags.json }));
+          // This process holds no connections; only the running server knows which are open.
+          const connected = yield* RunningServer.readState({
+            scopes: [AuthAccessReadScope],
+            viaServer: (client) => client.auth.clients({ headers: {} }),
+          }).pipe(
+            Effect.map(
+              Option.match({
+                onNone: () => () => false,
+                onSome: (clients) => {
+                  const ids = new Set(
+                    clients.flatMap((client) => (client.connected ? [client.sessionId] : [])),
+                  );
+                  return (session: AuthClientSession) => ids.has(session.sessionId);
+                },
+              }),
+            ),
+            Effect.catch((error) =>
+              Console.error(
+                `Could not ask the running T3 Code server which sessions are connected, so that is shown as unknown: ${error.message}`,
+              ).pipe(Effect.as(() => null)),
+            ),
+          );
+          yield* Console.log(
+            formatSessionList(
+              sessions.map((session) => ({ ...session, connected: connected(session) })),
+              { json: flags.json },
+            ),
+          );
         }),
       {
         quietLogs: flags.json,
