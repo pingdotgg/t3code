@@ -1,6 +1,6 @@
 import { VibeSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as SecureRandom from "effect/crypto/SecureRandom";
+import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
@@ -15,7 +15,10 @@ import type { VibeAppServerClient } from "@t3tools/vibe-app-server/client";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { makeVibeTextGeneration } from "./textGeneration.ts";
-import { makeVibeAdapter, type VibeAdapterEnv } from "./adapter.ts";
+import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
+import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+import type { VibeAdapterEnv } from "./adapter.ts";
+import { VibeProviderCapabilities } from "./capabilities.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
   buildInitialVibeProviderSnapshot,
@@ -74,7 +77,6 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
     enabled,
     config,
   }) {
-    const random = yield* SecureRandom.SecureRandom;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
     const httpClient = yield* HttpClient.HttpClient;
@@ -200,47 +202,41 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
       if (latest && !Equal.equals(latest.auth, current.auth)) yield* snapshot.refresh;
     });
 
-    const orchestrationAdapter = yield* makeVibeAdapter({
+    const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
-      settings: effectiveConfig,
-      environment: processEnv,
-      onSessionAuthenticationRequired: Ref.set(account, {
-        auth: { status: "unauthenticated", type: "vibe", label: "Vibe" },
-        usageLimits: undefined,
-      }).pipe(
-        accountReadLock.withPermits(1),
-        Effect.andThen(snapshot.refresh.pipe(Effect.forkIn(providerScope))),
-        Effect.asVoid,
-      ),
-      onSessionAttached: Effect.fn("VibeDriver.onSessionAttached")(
-        function* (client, getSessionId) {
-          if (attachedSessions.has(client)) {
-            attachedSessions.delete(client);
-            attachedSessions.set(client, getSessionId);
-          } else {
-            yield* Effect.acquireRelease(
-              Effect.sync(() => attachedSessions.set(client, getSessionId)),
-              () => Effect.sync(() => void attachedSessions.delete(client)),
-            );
-          }
-          yield* refreshAttachedAccount.pipe(Effect.forkScoped);
-        },
-      ),
-    }).pipe(
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      Effect.provideService(SecureRandom.SecureRandom, random),
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-      Effect.mapError(
-        (cause) =>
-          new ProviderDriverError({
-            driver: DRIVER_KIND,
-            instanceId,
-            detail: "Failed to build Mistral Vibe orchestration adapter.",
-            cause,
-          }),
-      ),
-    );
+      driver: DRIVER_KIND,
+      getCapabilities: () => Effect.succeed(VibeProviderCapabilities),
+      planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+      loadModule: () => import("./adapter.ts"),
+      create: ({ makeVibeAdapter }) =>
+        makeVibeAdapter({
+          instanceId,
+          settings: effectiveConfig,
+          environment: processEnv,
+          onSessionAuthenticationRequired: Ref.set(account, {
+            auth: { status: "unauthenticated", type: "vibe", label: "Vibe" },
+            usageLimits: undefined,
+          }).pipe(
+            accountReadLock.withPermits(1),
+            Effect.andThen(snapshot.refresh.pipe(Effect.forkIn(providerScope))),
+            Effect.asVoid,
+          ),
+          onSessionAttached: Effect.fn("VibeDriver.onSessionAttached")(
+            function* (client, getSessionId) {
+              if (attachedSessions.has(client)) {
+                attachedSessions.delete(client);
+                attachedSessions.set(client, getSessionId);
+              } else {
+                yield* Effect.acquireRelease(
+                  Effect.sync(() => attachedSessions.set(client, getSessionId)),
+                  () => Effect.sync(() => void attachedSessions.delete(client)),
+                );
+              }
+              yield* refreshAttachedAccount.pipe(Effect.forkScoped);
+            },
+          ),
+        }),
+    });
 
     return {
       instanceId,
