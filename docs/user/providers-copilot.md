@@ -52,7 +52,7 @@ run without asking. Stored **Auto-accept edits** selections fall back to **Super
 If you turned on Copilot's sandbox, threads use it with the rules you saved. `/sandbox enable` and
 `/sandbox disable` save the choice for all your Copilot sessions and apply it to the open thread
 right away; other open threads follow when they are reopened. Add `session` to change only the
-current thread. When Copilot wants to run something outside the sandbox, the approval says so, and
+current thread, until T3 Code restarts. When Copilot wants to run something outside the sandbox, the approval says so, and
 you are asked even with **Full access**.
 
 ## Plans

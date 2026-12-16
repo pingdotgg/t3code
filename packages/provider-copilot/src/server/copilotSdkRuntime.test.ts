@@ -271,6 +271,9 @@ function makeFakes() {
     chooseSandboxForSession: (enabled: boolean) => {
       sandbox = { enabled, sessionChoice: true };
     },
+    forgetSandbox: () => {
+      sandbox = { enabled: false, sessionChoice: false };
+    },
     setCommandResult: (result: CopilotSdkCommandResult) => {
       commandResult = result;
     },
@@ -1513,6 +1516,47 @@ it.effect("runs threads in the sandbox the user saved, with their own rules", ()
       fakes.calls.filter((call) => call.startsWith("sandbox:")),
       before,
     );
+
+    // Copilot forgets that choice once the session was closed, and a fork starts without it.
+    fakes.emit(event("session.sandbox_state_changed", { sessionOverride: false }));
+    fakes.forgetSandbox();
+    yield* runtime.loadSession("session-2");
+    assert.include(fakes.calls, "invoke:sandbox:disable session");
+    fakes.emit(event("session.sandbox_state_changed", { sessionOverride: true }));
+    fakes.forgetSandbox();
+    const failure = yield* Effect.flip(runtime.forkSession("session-2"));
+    assert.include(failure.message, "could not turn this thread's sandbox back on");
+    assert.strictEqual(fakes.calls.at(-1), "invoke:sandbox:enable session");
+    fakes.emit(event("session.sandbox_state_changed", { sessionOverride: null }));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("stops the turn when the user cancels an approval, but not when they decline", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    let cancels = false;
+    yield* runtime.handleRequestPermission(() =>
+      Effect.succeed({
+        outcome: cancels
+          ? { outcome: "cancelled" }
+          : { outcome: "selected", optionId: "reject_once" },
+      }),
+    );
+    const turn = yield* startPrompt(runtime);
+    const ask = Effect.promise(async () =>
+      fakes.sessionConfig().permissions!.onRequest!(
+        { kind: "shell", toolCallId: "t1", requestSandboxBypass: true } as PermissionRequest,
+        { sessionId: "session-1" },
+      ),
+    );
+    yield* ask;
+    assert.notInclude(fakes.calls, "abort");
+    cancels = true;
+    yield* ask;
+    assert.include(fakes.calls, "abort");
+    fakes.emit(event("session.idle", { aborted: true }));
+    assert.strictEqual((yield* Fiber.join(turn)).stopReason, "cancelled");
   }).pipe(Effect.scoped),
 );
 
@@ -1730,7 +1774,10 @@ it.effect("puts an MCP server's question to the user, but only while a turn runs
           sessionId: "session-1",
           message: "Deploy where?",
           elicitationSource: "fx",
-          requestedSchema: { type: "object", properties: { env: { type: "string" } } },
+          requestedSchema: {
+            type: "object",
+            properties: { env: { type: "string", description: "Target" } },
+          },
           ...(url === undefined ? {} : { mode: "url" as const, url }),
         }),
       );
@@ -1743,7 +1790,7 @@ it.effect("puts an MCP server's question to the user, but only while a turn runs
     assert.deepEqual(yield* ask("https://fx.test/pay"), { action: "accept" });
     assert.deepEqual(messages.splice(0), ["fx: Deploy where?\nhttps://fx.test/pay"]);
     assert.deepEqual(yield* ask(), { action: "accept", content: { count: 2, env: "dev" } });
-    assert.deepEqual(messages, ["fx: Deploy where?"]);
+    assert.deepEqual(messages, ["fx: Deploy where?\nTarget"]);
     fakes.emit(event("session.idle"));
     yield* Fiber.join(prompt);
   }).pipe(Effect.scoped),

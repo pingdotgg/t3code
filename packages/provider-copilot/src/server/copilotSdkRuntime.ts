@@ -214,14 +214,14 @@ export const copilotSdkMcpAppControls = (
 type ElicitationContent = NonNullable<ElicitationResult["content"]>;
 
 /** The shared question card shows forms only, so a link becomes a question with one answer. */
-function openLinkForm(request: { readonly message: string; readonly url?: string }) {
+function openLinkForm(request: { readonly url?: string }) {
   if (!/^https?:\/\//i.test(request.url ?? "")) return undefined;
   return {
     type: "object" as const,
     properties: {
       link: {
         type: "string" as const,
-        description: `${request.message}\n${request.url}`,
+        description: request.url,
         enum: ["I opened the link"],
       },
     },
@@ -269,6 +269,12 @@ export type CopilotSdkRuntimeOptions = Pick<
   readonly onCommands?: (sessionId: string, commands: ReadonlyArray<CopilotSdkCommand>) => void;
   readonly onTermination?: (error: AcpErrors.AcpError) => Effect.Effect<void>;
 };
+
+/**
+ * Each session's last `/sandbox … session` choice. Copilot forgets it when the session is reopened,
+ * which T3 Code does for a changed access mode, an idle thread or a rewind.
+ */
+const sandboxChoices = new Map<string, "enable" | "disable">();
 
 export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function* (
   options: CopilotSdkRuntimeOptions,
@@ -593,6 +599,11 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
   // Runs on the SDK's delivery callback so a steer always sees the current turn state.
   const observe = (source: CopilotSdkSession, event: SessionEvent) => {
     if (source !== session) return;
+    if (event.type === "session.sandbox_state_changed") {
+      const { sessionOverride } = event.data;
+      if (sessionOverride === null) sandboxChoices.delete(source.sessionId);
+      else sandboxChoices.set(source.sessionId, sessionOverride ? "enable" : "disable");
+    }
     // Capture steered at arrival so a subsequent turn_start in the same tick cannot clobber it.
     const steered = activePrompt?.steered === true;
     // Subagent events carry agentId; only the root agent drives interrupt/steer state.
@@ -644,6 +655,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     }
     const handler = permissionHandler;
     if (handler === undefined) return { kind: "reject" };
+    const asking = activePrompt;
     const sessionApproval = requiresApproval
       ? undefined
       : copilotSessionApproval(request, invocation.promptRequest);
@@ -668,6 +680,15 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
           context,
         ),
       ).pipe(
+        // Copilot carries on after some refusals, such as one to leave the sandbox.
+        Effect.tap(({ outcome }) =>
+          outcome.outcome === "cancelled" &&
+          asking !== undefined &&
+          asking === activePrompt &&
+          !asking.userCancelled
+            ? cancel.pipe(Effect.ignore)
+            : Effect.void,
+        ),
         Effect.map((response) => copilotPermissionDecision(response, sessionApproval?.decision)),
         Effect.orElseSucceed((): PermissionRequestResult => ({ kind: "reject" })),
       ),
@@ -736,13 +757,18 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     }
     const source = request.elicitationSource;
     const named = (text: string) => (source === undefined ? text : `${source}: ${text}`);
-    // A field's description is shown in place of the message, so both say which server asks.
+    // A field's description is shown in place of the message, so the first one carries both.
     const properties = Object.fromEntries(
-      Object.entries(requestedSchema.properties).map(([id, field]) => [
+      Object.entries(requestedSchema.properties).map(([id, field], index) => [
         id,
         field.description === undefined
           ? field
-          : { ...field, description: named(field.description) },
+          : {
+              ...field,
+              description: named(
+                index === 0 ? `${request.message}\n${field.description}` : field.description,
+              ),
+            },
       ]),
     );
     return runPromise(
@@ -832,16 +858,24 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     method: string,
     activation: AcpSessionRuntime.AcpSessionActivationOptions | undefined,
     open: (config: CopilotSdkSessionConfig) => Promise<CopilotSdkSession>,
+    inheritFrom?: string,
   ) {
     const sandbox = yield* boundedRpc(method, () => client.savedSandbox());
     const opened = yield* boundedRpc(method, () => open(sessionConfig(activation, sandbox)));
+    const { sessionChoice } = yield* boundedRpc(method, () => opened.sandboxState());
     // Opening with a disabled policy fails where an organization requires the sandbox. Applied
     // afterwards it yields to that policy, and its rules still serve `/sandbox enable session`.
-    if (
-      sandbox?.enabled === false &&
-      !(yield* boundedRpc(method, () => opened.sandboxState())).sessionChoice
-    ) {
+    if (sandbox?.enabled === false && !sessionChoice) {
       yield* boundedRpc(method, () => opened.applySandbox(sandbox));
+    }
+    const choice = sandboxChoices.get(inheritFrom ?? opened.sessionId);
+    if (choice !== undefined && !sessionChoice) {
+      yield* boundedRpc(method, () => opened.invokeCommand("sandbox", `${choice} session`));
+      const { enabled } = yield* boundedRpc(method, () => opened.sandboxState());
+      if (choice === "enable" && !enabled) {
+        return yield* requestError(method, "Copilot could not turn this thread's sandbox back on.");
+      }
+      sandboxChoices.set(opened.sessionId, choice);
     }
     return opened;
   });
@@ -957,9 +991,13 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
   const resume = Effect.fnUntraced(function* (
     sessionId: string,
     activation?: AcpSessionRuntime.AcpSessionActivationOptions,
+    forkedFrom?: string,
   ) {
-    const next = yield* openSession("session/load", activation, (config) =>
-      client.resumeSession(sessionId, config),
+    const next = yield* openSession(
+      "session/load",
+      activation,
+      (config) => client.resumeSession(sessionId, config),
+      forkedFrom,
     );
     // Changing Permissions resumes the session. Copilot documents "Always allow" answers as lasting
     // through a resume, and those given under Auto must not go on approving in Supervised.
@@ -995,6 +1033,28 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
           }),
         )
       : Effect.succeed(session),
+  );
+
+  const cancel = requireSession.pipe(
+    Effect.tap(() =>
+      Effect.sync(() => {
+        cancelCount += 1;
+        if (activePrompt !== undefined) {
+          activePrompt.userCancelled = true;
+          activePrompt.steered = false;
+        }
+      }),
+    ),
+    Effect.flatMap((active) =>
+      Effect.all(
+        [
+          sdk("session/cancel", () => active.abort()).pipe(Effect.exit),
+          sdk("session/cancel", () => active.abortCompaction()).pipe(Effect.ignore),
+        ],
+        { concurrency: "unbounded" },
+      ),
+    ),
+    Effect.flatMap(([aborted]) => aborted),
   );
 
   const switchModel = Effect.fnUntraced(function* (
@@ -1123,7 +1183,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       boundary = copilotSdkForkBoundary(history, turnEventId);
     }
     const forked = yield* sdk("session/fork", () => client.fork(sessionId, boundary));
-    return yield* resume(forked, activation);
+    return yield* resume(forked, activation, sessionId);
   });
 
   const controls: CopilotSdkControls = {
@@ -1566,27 +1626,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
           }),
         ),
       ),
-    cancel: requireSession.pipe(
-      Effect.tap(() =>
-        Effect.sync(() => {
-          cancelCount += 1;
-          if (activePrompt !== undefined) {
-            activePrompt.userCancelled = true;
-            activePrompt.steered = false;
-          }
-        }),
-      ),
-      Effect.flatMap((active) =>
-        Effect.all(
-          [
-            sdk("session/cancel", () => active.abort()).pipe(Effect.exit),
-            sdk("session/cancel", () => active.abortCompaction()).pipe(Effect.ignore),
-          ],
-          { concurrency: "unbounded" },
-        ),
-      ),
-      Effect.flatMap(([aborted]) => aborted),
-    ),
+    cancel,
     setMode: (nextModeId) => setConfigOption("mode", nextModeId).pipe(Effect.as({})),
     setSessionModel: (nextModelId) => setConfigOption("model", nextModelId).pipe(Effect.as({})),
     setConfigOption,

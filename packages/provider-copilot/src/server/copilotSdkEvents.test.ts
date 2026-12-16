@@ -240,6 +240,35 @@ it("streams a command's output as it comes, then its exit code", () => {
   assert.deepInclude(done, { rawOutput: { content: marker, exitCode: 3 } });
   assert.deepEqual(output("a", "late"), []);
 
+  translate(event("tool.execution_start", { toolCallId: "long", toolName: "bash" }));
+  output("long", `${"line\n".repeat(5_000)}FINAL ERROR\n`);
+  const note = "Output too large to read at once (24 KB). Saved to: /tmp/out.txt";
+  const [long] = translate(
+    event("tool.execution_complete", {
+      toolCallId: "long",
+      success: true,
+      shellExecution: { exitCode: 3 },
+      result: { content: `${note}\nConsider grep.\n\nPreview (first 500 chars):\nline` },
+    }),
+  );
+  const longOutput = (long as { rawOutput: { content: string } }).rawOutput.content;
+  assert.isTrue(longOutput.startsWith(`${note}\n`));
+  assert.isTrue(longOutput.endsWith("line\nFINAL ERROR\n"));
+  assert.isBelow(longOutput.length, 9_000);
+
+  const sandboxNote = "<this failure may be caused by the active sandbox policy.>";
+  const [noted] = translate(
+    event("tool.execution_complete", {
+      toolCallId: "noted",
+      success: true,
+      shellExecution: { exitCode: 3 },
+      result: { content: `denied\n${marker}\n${sandboxNote}` },
+    }),
+  );
+  assert.deepInclude(noted, {
+    rawOutput: { content: `denied\n${sandboxNote}`, exitCode: 3 },
+  });
+
   const [failed] = translate(
     event("tool.execution_complete", {
       toolCallId: "b",
