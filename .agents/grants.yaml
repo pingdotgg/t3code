@@ -1,0 +1,12 @@
+git:
+  push: true
+  create_pr: true
+  merge: true
+release:
+  publish: true
+  deploy: [pro, mini, air]
+issues:
+  create: true
+  close: true
+autonomy:
+  backlog: true
