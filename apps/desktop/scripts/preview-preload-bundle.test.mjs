@@ -8,8 +8,8 @@ import { assert, it } from "vite-plus/test";
 
 import desktopConfig from "../vite.config.ts";
 
-/** Builds one preload and returns what it hands to `contextBridge.executeInMainWorld`. */
-const pageWorldExecution = async (name) => {
+/** Builds one preload and returns everything it hands to `contextBridge.executeInMainWorld`. */
+const pageWorldExecutions = async (name) => {
   const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-preview-preload-"));
   try {
     assert.ok(Array.isArray(desktopConfig.pack));
@@ -48,15 +48,16 @@ const pageWorldExecution = async (name) => {
         },
       }),
     );
-    assert.equal(executions.length, 1);
-    return executions[0];
+    return executions;
   } finally {
     await NodeFSP.rm(directory, { recursive: true, force: true });
   }
 };
 
 it("gives the page's world a function that runs without the preload's scope", async () => {
-  const execution = await pageWorldExecution("preview-pick-preload");
+  const executions = await pageWorldExecutions("preview-pick-preload");
+  assert.equal(executions.length, 1);
+  const [execution] = executions;
 
   // Electron compiles the function's source text in the page, where nothing of the preload exists.
   const page = new JSDOM('<!doctype html><button id="target">Pay</button>', {
@@ -71,12 +72,39 @@ it("gives the page's world a function that runs without the preload's scope", as
   assert.equal(context.selector, "#target");
 });
 
-it("gives the page's world the chrome object Google's sign-in expects of Chrome", async () => {
-  const execution = await pageWorldExecution("preview-session-preload");
+it("gives every preview page Chrome's chrome object and holds passkey requests nobody asked for", async () => {
+  const executions = await pageWorldExecutions("preview-session-preload");
 
   const page = new JSDOM("<!doctype html>", { runScripts: "outside-only" });
-  NodeVM.runInContext(`(${execution.func})()`, page.getInternalVMContext());
+  const context = page.getInternalVMContext();
+  // Stands in for the browser's credential API; each call records what reached the security key.
+  NodeVM.runInContext(
+    `globalThis.reachedKey = [];
+    globalThis.CredentialsContainer = class { get(options) { reachedKey.push(options.mediation ?? "modal"); return Promise.resolve("assertion"); } create() {} };
+    globalThis.PublicKeyCredential = class { static isConditionalMediationAvailable() { return Promise.resolve(true); } };`,
+    context,
+  );
+  for (const execution of executions) NodeVM.runInContext(`(${execution.func})()`, context);
+
+  // Google refuses sign-in when a Chrome User-Agent comes with an empty `chrome`.
   const { chrome } = page.window;
   assert.deepEqual(Object.keys(chrome), ["loadTimes", "csi", "app"]);
   assert.equal(chrome.app.runningState(), "cannot_run");
+
+  // A page that loads must not reach the key; a person's click still does.
+  const credentials = NodeVM.runInContext("new CredentialsContainer()", context);
+  const controller = new page.window.AbortController();
+  const conditional = credentials.get({
+    publicKey: {},
+    mediation: "conditional",
+    signal: controller.signal,
+  });
+  assert.equal(await credentials.get({ publicKey: {} }), "assertion");
+  controller.abort();
+  await conditional.then(
+    () => assert.fail("a conditional request resolved"),
+    (error) => assert.equal(error.name, "AbortError"),
+  );
+  assert.deepEqual([...NodeVM.runInContext("reachedKey", context)], ["modal"]);
+  assert.equal(await page.window.PublicKeyCredential.isConditionalMediationAvailable(), false);
 });
