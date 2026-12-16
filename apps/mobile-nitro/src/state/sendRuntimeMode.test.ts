@@ -9,11 +9,17 @@ async function deliver(
     readonly picked: RuntimeMode | undefined;
   },
   saveTag = "Success",
+  busy = false,
 ) {
   const steps: Array<string> = [];
   const result = await sendWithRuntimeMode({
     ...modes,
     saved: "full-access",
+    busy,
+    refuse: () => {
+      steps.push("refuse");
+      return { _tag: "Failure" };
+    },
     save: async (mode) => {
       steps.push(`save ${mode}`);
       return { _tag: saveTag };
@@ -46,4 +52,12 @@ it.each<[RuntimeMode | null, ReadonlyArray<string>]>([
   ["auto-accept-edits", ["save auto-accept-edits", "send auto-accept-edits"]],
 ])("sends under the pick at the Send press (%s), not a later one", async (pressed, steps) => {
   expect((await deliver({ pressed, picked: "approval-required" })).steps).toEqual(steps);
+});
+
+// Saving a mode can replace the provider session, which would end the run the message waits on.
+it.each<[RuntimeMode | null, ReadonlyArray<string>]>([
+  ["approval-required", ["refuse"]],
+  [null, ["send full-access"]],
+])("leaves a running thread's mode alone (%s)", async (pressed, steps) => {
+  expect((await deliver({ pressed, picked: undefined }, "Success", true)).steps).toEqual(steps);
 });

@@ -116,6 +116,7 @@
   "370aa14a5261f671": "El worktree de la PR tiene cambios locales y no se pudo actualizar al head de la PR. Resuélvelos antes de volver a intentarlo.",
   "bbc3826324ee9807": "Un mensaje en cola no puede quedar vacío.",
   "38e12614234123c2": "Puede que ya haya empezado. Tu edición sigue en el cuadro de mensaje.",
+  "09b507d54ad3e143": "Los permisos no se pueden cambiar mientras este hilo está trabajando. Vuelve a enviar cuando termine o restablécelos antes.",
   "49413c094f376c9d": "Este entorno no pudo informar del uso.",
   "048e5d07e2ae001e": "Tu elección de transcripción cambió.",
   "a10ccb794f8ad2a5": "Instala un modelo de transcripción para este entorno en Ajustes → Voz e inténtalo de nuevo.",

@@ -34,17 +34,20 @@ import {
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shared/model";
+import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { msg } from "gt-i18n";
 
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
+import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
-import { sendWithRuntimeMode } from "./sendRuntimeMode.logic.ts";
+import { runtimeModeChangeWaits, sendWithRuntimeMode } from "./sendRuntimeMode.logic.ts";
 import { serverEnvironment } from "./server.ts";
 
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
@@ -360,6 +363,30 @@ const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Why a send to `ref` cannot go out now, else null: it would change the permissions of a thread
+ * that is working. `pressed` is the pick at the Send press, as `sendMessage` takes it.
+ */
+export function runtimeModeChangeRefusal(
+  ref: ThreadRef,
+  pressed: RuntimeMode | null | undefined,
+): string | null {
+  const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
+  if (thread === null) return null;
+  return runtimeModeChangeWaits({
+    pressed,
+    picked: appAtomRegistry.get(composerSettingsAtom(ref)).runtimeMode,
+    saved: thread.projection.thread.runtimeMode,
+    busy: thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status)),
+  })
+    ? mNow(
+        msg(
+          "Permissions can't change while this thread is working. Send again when it finishes, or switch them back first.",
+        ),
+      )
+    : null;
+}
+
+/**
  * Sends `text` into an existing thread with the composer's picks, else the thread's own; a busy
  * thread gets the follow-up setting (queue or steer).
  */
@@ -449,6 +476,11 @@ export function sendMessage(
     pressed: input.runtimeMode,
     picked: settings.runtimeMode,
     saved: thread.projection.thread.runtimeMode,
+    busy: running,
+    refuse: () =>
+      AsyncResult.failure(
+        Cause.fail(new Error(runtimeModeChangeRefusal(input, input.runtimeMode) ?? "")),
+      ),
     save: (runtimeMode) =>
       runAtomCommand(appAtomRegistry, threadEnvironment.setRuntimeMode, {
         environmentId: input.environmentId,

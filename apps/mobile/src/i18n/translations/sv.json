@@ -116,6 +116,7 @@
   "370aa14a5261f671": "PR:ens worktree har lokala ändringar och kunde inte uppdateras till PR:ens head. Lös dem innan du försöker igen.",
   "bbc3826324ee9807": "Ett köat meddelande får inte vara tomt.",
   "38e12614234123c2": "Det kan redan ha startat. Din redigering finns kvar i inmatningsfältet.",
+  "09b507d54ad3e143": "Behörigheter kan inte ändras medan den här tråden arbetar. Skicka igen när den är klar, eller ställ tillbaka dem först.",
   "49413c094f376c9d": "Den här miljön kunde inte rapportera användning.",
   "048e5d07e2ae001e": "Ditt transkriberingsval har ändrats.",
   "a10ccb794f8ad2a5": "Installera en transkriberingsmodell för den här miljön under Inställningar → Röst och försök sedan igen.",

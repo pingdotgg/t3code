@@ -123,6 +123,7 @@
   "370aa14a5261f671": "Der PR-Worktree hat lokale Änderungen und konnte nicht auf den PR-Head aktualisiert werden. Löse sie, bevor du es erneut versuchst.",
   "bbc3826324ee9807": "Eine eingereihte Nachricht darf nicht leer sein.",
   "38e12614234123c2": "Sie wurde möglicherweise bereits gestartet. Deine Bearbeitung ist noch im Eingabefeld.",
+  "09b507d54ad3e143": "Berechtigungen können nicht geändert werden, während dieser Thread arbeitet. Sende erneut, wenn er fertig ist, oder stelle sie vorher zurück.",
   "49413c094f376c9d": "Diese Umgebung konnte keine Nutzung melden.",
   "048e5d07e2ae001e": "Deine Transkriptionswahl hat sich geändert.",
   "a10ccb794f8ad2a5": "Installiere in Einstellungen → Spracheingabe ein Transkriptionsmodell für diese Umgebung und versuch es dann erneut.",

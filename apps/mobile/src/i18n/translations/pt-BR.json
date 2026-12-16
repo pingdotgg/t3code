@@ -116,6 +116,7 @@
   "370aa14a5261f671": "O worktree do PR tem alterações locais e não pôde ser atualizado para o head do PR. Resolva-as antes de tentar novamente.",
   "bbc3826324ee9807": "Uma mensagem da fila não pode ficar vazia.",
   "38e12614234123c2": "Ela pode já ter começado. Sua edição continua no editor de mensagens.",
+  "09b507d54ad3e143": "As permissões não podem mudar enquanto esta thread está trabalhando. Envie novamente quando ela terminar ou restaure-as antes.",
   "49413c094f376c9d": "Este ambiente não conseguiu informar o uso.",
   "048e5d07e2ae001e": "Sua escolha de transcrição mudou.",
   "a10ccb794f8ad2a5": "Instale um modelo de transcrição para este ambiente em Configurações → Voz e tente novamente.",

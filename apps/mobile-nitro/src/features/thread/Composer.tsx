@@ -141,7 +141,11 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { composerSettingsAtom, sendMessage } from "../../state/threads.ts";
+import {
+  composerSettingsAtom,
+  runtimeModeChangeRefusal,
+  sendMessage,
+} from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -1101,6 +1105,15 @@ export const Composer = memo(function Composer(props: {
         reason: feedbackCommand,
         clearDraft,
       });
+      return;
+    }
+    // Refused before the upload and before an approval is declined for a message that stays here.
+    const refusal =
+      props.onSend === undefined && queuedEdit === null && !sideChat
+        ? runtimeModeChangeRefusal(props.threadRef, runtimeMode)
+        : null;
+    if (refusal !== null) {
+      setError(refusal);
       return;
     }
     let references: ReadonlyArray<ChatAttachment> = [];

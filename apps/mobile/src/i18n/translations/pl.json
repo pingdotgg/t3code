@@ -116,6 +116,7 @@
   "370aa14a5261f671": "The PR worktree has local changes and could not update to the PR head. Resolve them before trying again.",
   "bbc3826324ee9807": "Wiadomość w kolejce nie może zostać pusta.",
   "38e12614234123c2": "Mogła już się rozpocząć. Twoja edycja jest nadal w kompozytorze.",
+  "09b507d54ad3e143": "Uprawnień nie można zmienić, gdy ten wątek pracuje. Wyślij ponownie, gdy skończy, albo najpierw je przywróć.",
   "49413c094f376c9d": "To środowisko nie mogło zgłosić użycia.",
   "048e5d07e2ae001e": "Twój wybór transkrypcji się zmienił.",
   "a10ccb794f8ad2a5": "Zainstaluj model transkrypcji dla tego środowiska w Ustawienia → Głos, a następnie spróbuj ponownie.",
