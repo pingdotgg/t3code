@@ -2713,6 +2713,8 @@
   "af6b4f3907152a1f": "Mantén juntos en la lista de hilos los hilos relacionados de una máquina, con hilos de otros proyectos y máquinas. Sus agentes pueden leer y cambiar los grupos. Actívalo en cada máquina. Crea y edita los grupos en la web o en el escritorio.",
   "eaa192350a5a77de": "Checkout rápido de worktrees",
   "852caba091be79ab": "En un Mac, clona los nuevos worktrees desde un checkout en caché en la carpeta de inicio de T3 en lugar de escribir cada archivo. Usa el checkout normal de Git cuando no puede. Al desactivarlo se elimina la caché.",
+  "c873e51e3965beb2": "Desktop control",
+  "e171d62c14dfd4eb": "Your agents can see this Mac's screen and click, type and open apps on it, without asking first. Screenshots go to the thread's model provider. Press Escape on the Mac to stop an agent. Agents never act on TruHub's own windows, and bots never get this.",
   "6bcab932555ed08c": "Los informes se envían al equipo de T3. Los que solicitas se te muestran primero en una tarjeta, con un resumen de los turnos recientes. Activa «Incluir la conversación» ahí para añadir los mensajes de los turnos de los que trata el informe.",
   "e16a9dad2a2b646f": "Conecta un entorno para probar sus betas.",
   "115808deb6cce3ae": "Beta: Comentarios de agentes",

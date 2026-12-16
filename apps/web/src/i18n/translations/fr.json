@@ -19186,6 +19186,8 @@
   "a9a30551ce8c448f": "Hôtes d’appareils Simlock",
   "852caba091be79ab": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier T3 home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
   "eaa192350a5a77de": "Checkout rapide des worktrees",
+  "9c11bba1fabf2e57": "Your agents can see this Mac's screen and click, type and open apps on it, without asking first. Screenshots go to the thread's model provider. Press Escape to stop an agent. Agents never act on TruHub's own windows, and bots never get this.",
+  "c873e51e3965beb2": "Desktop control",
   "c883c4e2a030429c": "Les machines sélectionnées utilisent des modes de retour des agents différents.",
   "81db114dcfa23e26": "Retours des agents",
   "ec7623deed751c05": [
@@ -23352,6 +23354,7 @@
   "6c09c8eca7fa5da8": "Hôtes d’appareils Simlock (alpha)",
   "f64cfb78d6194173": "bêta alpha simlock callstack simulateur émulateur ios android pool bail passerelle",
   "53893f6abff70b43": "bêta rapide worktree extraction clone apfs copie sur écriture cache macos vitesse",
+  "3694b29d688f4f17": "computer use screen mouse keyboard click type agents control mac desktop screenshot",
   "7980d0b2268783f3": "envoyer microphone audio dictée destination parole voix stt transcription environnement machine consentement confidentialité cloud OpenAI Grok OpenRouter",
   "e7099a2abf7a2773": "tts synthèse vocale parler lecture à voix haute voix lecture Grok OpenRouter ElevenLabs",
   "3645943f4c91d7ff": "micro entrée audio appareil ordre priorité préféré",

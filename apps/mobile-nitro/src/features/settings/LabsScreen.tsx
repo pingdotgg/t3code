@@ -24,7 +24,7 @@ interface LabsEnvironment {
   readonly config: EnvironmentServerConfig;
 }
 
-type MachineBetaSetting = "fastWorktreeCheckout" | "threadGroupsEnabled";
+type MachineBetaSetting = "fastWorktreeCheckout" | "threadGroupsEnabled" | "enableDesktopControl";
 
 const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly mode: AgentFeedbackMode;
@@ -79,6 +79,9 @@ export function LabsScreen() {
   );
   const feedback = environments.filter(
     (entry) => entry.config.environment.capabilities.agentFeedback === true,
+  );
+  const desktopControl = environments.filter(
+    (entry) => entry.config.featureFlags?.desktopControl === true,
   );
   return (
     <SettingsPage>
@@ -135,6 +138,25 @@ export function LabsScreen() {
           ))}
         </GroupedSection>
       )}
+      {desktopControl.length === 0 ? null : (
+        <GroupedSection
+          key="desktop-control"
+          title={m(msg`Beta: ${{ feature: m(msg("Desktop control")) }}`)}
+          footer={m(
+            msg(
+              "Your agents can see this Mac's screen and click, type and open apps on it, without asking first. Screenshots go to the thread's model provider. Press Escape on the Mac to stop an agent. Agents never act on TruHub's own windows, and bots never get this.",
+            ),
+          )}
+        >
+          {desktopControl.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="enableDesktopControl"
+            />
+          ))}
+        </GroupedSection>
+      )}
       {feedback.map((entry) => (
         <AgentFeedbackSection
           key={`feedback:${entry.environmentId}`}
@@ -151,7 +173,7 @@ export function LabsScreen() {
           )}
         </Note>
       )}
-      {threadGroups.length + fastCheckout.length + feedback.length === 0 ? (
+      {threadGroups.length + fastCheckout.length + feedback.length + desktopControl.length === 0 ? (
         <Note key="empty">{m(msg("Connect an environment to try its betas."))}</Note>
       ) : null}
     </SettingsPage>

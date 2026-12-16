@@ -2586,6 +2586,8 @@
   "af6b4f3907152a1f": "マシンの関連するスレッドを、ほかのプロジェクトやマシンのスレッドと一緒にスレッド一覧でまとめます。そのマシンのエージェントはグループを読み取り、変更できます。マシンごとにオンにしてください。グループの作成と編集は Web またはデスクトップで行います。",
   "eaa192350a5a77de": "高速ワークツリーチェックアウト",
   "852caba091be79ab": "Mac では、すべてのファイルを書き込む代わりに、T3 ホームフォルダーにキャッシュしたチェックアウトから新しいワークツリーを複製します。できない場合は Git の通常のチェックアウトを使います。オフにするとキャッシュは削除されます。",
+  "c873e51e3965beb2": "Desktop control",
+  "e171d62c14dfd4eb": "Your agents can see this Mac's screen and click, type and open apps on it, without asking first. Screenshots go to the thread's model provider. Press Escape on the Mac to stop an agent. Agents never act on TruHub's own windows, and bots never get this.",
   "6bcab932555ed08c": "レポートは T3 チームに送信されます。依頼したレポートは、最近のターンの概要とともに、まずカードで表示されます。レポートの対象となるターンのメッセージ本文を加えるには、そこで「会話を含める」をオンにします。",
   "e16a9dad2a2b646f": "ベータ機能を試すには環境を接続してください。",
   "115808deb6cce3ae": "ベータ: エージェントのフィードバック",

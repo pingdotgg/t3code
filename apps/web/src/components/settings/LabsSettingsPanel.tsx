@@ -63,6 +63,7 @@ export function LabsSettingsPanel() {
         <McpGatewayRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
+        <DesktopControlRow />
         <AgentFeedbackRow />
       </SettingsSection>
       {settings.botsEnabled && !commsManagesBots ? <BotsSection /> : null}
@@ -441,6 +442,40 @@ function FastWorktreeCheckoutRow() {
           checked={settings.fastWorktreeCheckout}
           onCheckedChange={(checked) => updateSettings({ fastWorktreeCheckout: Boolean(checked) })}
           aria-label={gt`Fast worktree checkout`}
+        />
+      }
+    />
+  );
+}
+
+/** Only servers started with the `desktop_control` feature flag offer it. */
+function DesktopControlRow() {
+  const searchableSetting = useSearchableSetting();
+  const { scope, connectedEnvironments } = useSettingsScope();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  if (
+    scope.kind === "project" ||
+    scope.kind === "checkout" ||
+    connectedEnvironments.length === 0 ||
+    connectedEnvironments.some(
+      (environment) => environment.serverConfig?.featureFlags?.desktopControl !== true,
+    )
+  )
+    return null;
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("desktop-control")}
+      settingKeys={["enableDesktopControl"]}
+      description={gt`Your agents can see this Mac's screen and click, type and open apps on it, without asking first. Screenshots go to the thread's model provider. Press Escape to stop an agent. Agents never act on TruHub's own windows, and bots never get this.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["enableDesktopControl"]}
+          checked={settings.enableDesktopControl}
+          onCheckedChange={(checked) => updateSettings({ enableDesktopControl: Boolean(checked) })}
+          aria-label={gt`Desktop control`}
         />
       }
     />
