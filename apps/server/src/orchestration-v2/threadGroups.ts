@@ -6,6 +6,7 @@ import {
   type OrchestrationV2ThreadShell,
   type ThreadGroup,
 } from "@t3tools/contracts";
+import { pinOrderKeyBetween } from "@t3tools/shared/pinOrderKey";
 
 const NAME_MAX_LENGTH = 80;
 
@@ -38,8 +39,71 @@ const groupName = (title: string) => {
 export const newGroupFor = (
   thread: Pick<OrchestrationV2ThreadShell, "title" | "lineage" | "delegatedFrom" | "workflowRun">,
 ): ThreadGroup | undefined =>
-  isListedThreadLineage(thread.lineage) &&
-  thread.delegatedFrom == null &&
-  thread.workflowRun == null
+  listedOnItsOwn(thread)
     ? { id: NodeCrypto.randomUUID(), name: groupName(thread.title) }
     : undefined;
+
+/** Whether thread lists show the thread as its own row, not under another thread or run. */
+export const listedOnItsOwn = (
+  thread: Pick<OrchestrationV2ThreadShell, "lineage" | "delegatedFrom" | "workflowRun">,
+) =>
+  isListedThreadLineage(thread.lineage) &&
+  thread.delegatedFrom == null &&
+  thread.workflowRun == null;
+
+/**
+ * The pin key for a thread joining a group, or undefined when the group is not pinned: no member
+ * is, and not every member settled remembering its key. Null when no key fits before the next of
+ * `takenKeys` or a listed member has none; the thread then lists below the group's others.
+ */
+export function joinedGroupPinKey(
+  members: ReadonlyArray<
+    Pick<
+      OrchestrationV2ThreadShell,
+      | "lineage"
+      | "delegatedFrom"
+      | "workflowRun"
+      | "archivedAt"
+      | "pinnedAt"
+      | "pinOrderKey"
+      | "settledOverride"
+    >
+  >,
+  takenKeys: ReadonlyArray<string | null | undefined>,
+): string | null | undefined {
+  const listed = members.filter((member) => member.archivedAt === null && listedOnItsOwn(member));
+  const pinned = listed.filter((member) => member.pinnedAt != null);
+  const keyed =
+    pinned.length > 0
+      ? pinned
+      : listed.length > 0 &&
+          listed.every(
+            (member) => member.settledOverride === "settled" && member.pinOrderKey != null,
+          )
+        ? listed
+        : undefined;
+  if (keyed === undefined) return undefined;
+  // Clients list a keyless member after the keys of members older than it, and a keyless
+  // newcomer after it. Any key here could sort the newcomer above it.
+  if (
+    pinned.length > 0 &&
+    listed.some((member) => member.settledOverride !== "settled" && member.pinOrderKey == null)
+  )
+    return null;
+  // Clients list a group at its first key. A pinned group already holds it, so the thread joins
+  // after its last; a settled one is listed by the joining thread alone, so it takes the first.
+  let base: string | null = null;
+  for (const { pinOrderKey } of keyed) {
+    if (
+      pinOrderKey != null &&
+      (base === null || (pinned.length > 0 ? pinOrderKey > base : pinOrderKey < base))
+    )
+      base = pinOrderKey;
+  }
+  if (base === null) return null;
+  let next: string | null = null;
+  for (const key of [...takenKeys, ...keyed.map((member) => member.pinOrderKey)]) {
+    if (key != null && key > base && (next === null || key < next)) next = key;
+  }
+  return pinOrderKeyBetween(base, next);
+}
