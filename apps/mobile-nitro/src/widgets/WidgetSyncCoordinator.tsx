@@ -40,12 +40,17 @@ import { createWidgetTheme } from "./widgetTheme.ts";
 const INITIAL_WIDGET_PUBLISH_DELAY_MS = 750;
 const WIDGET_PUBLISH_DEBOUNCE_MS = 300;
 
+// Provider presentations change on every limits reply; rebuild the widget once they settle.
+const settledPresentationsAtom = environmentPresentations.presentationsWithProvidersAtom.pipe(
+  Atom.debounce(`${WIDGET_PUBLISH_DEBOUNCE_MS} millis`),
+);
+
 const snapshotAtoms = new Map<string, ReturnType<typeof makeSnapshotAtom>>();
 
 function makeSnapshotAtom(resolve: MessageResolver) {
   return Atom.make((get) =>
     buildSubscriptionUsageSnapshot(
-      get(environmentPresentations.presentationsWithProvidersAtom),
+      get(settledPresentationsAtom),
       "t3nitro://settings/usage?tab=limits",
       Platform.OS === "android" ? Infinity : 6,
       resolve,
