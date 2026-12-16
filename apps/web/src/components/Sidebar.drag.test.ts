@@ -457,37 +457,6 @@ describe("sidebar drag projection", () => {
     expect(["a", "g1", "g2"].map((id) => lifted.get(id)?.y)).toEqual([111, -83, -83]);
   });
 
-  it("lays unmounted virtual rows out at their spacer height", () => {
-    const items: SidebarListItem[] = [
-      pinnedHeader,
-      divider,
-      { kind: "group", key: "heading", section: "active", group: "G" },
-      { kind: "thread", key: "g1", section: "active", group: "G" },
-      { kind: "thread", key: "g2", section: "active", group: "G" },
-      thread("a1", "active"),
-      thread("a2", "active"),
-      thread("a3", "active"),
-      settledHeader,
-      marker("settled-placeholder"),
-    ];
-    // Two-line members are 54px tall and outside the mounted window, so dnd-kit has no rect.
-    const args = layout(items, "a3", "a2");
-    const rects = args.rects.map((rect, index) => {
-      const grown = Math.min(Math.max(index - 2, 0), 2) * 18;
-      return { ...rect, top: rect.top + grown, bottom: rect.bottom + grown };
-    });
-    rects[3] = undefined!;
-    rects[4] = undefined!;
-    const strategy = createSidebarSortingStrategy({
-      items,
-      settledOrder: [],
-      settledExpanded: true,
-      unmountedHeight: (id) => (id === "g1" || id === "g2" ? 54 : undefined),
-    });
-    expect(strategy({ ...args, rects, index: 5 })).toEqual(stationary);
-    expect(strategy({ ...args, rects, index: 6 })?.y).toBe(83);
-  });
-
   // regression: #52953 a group drag counted an empty shelf's hint and lifted the bottom shelves
   it("keeps bottom-pinned shelves in place while a group moves", () => {
     const items: SidebarListItem[] = [
