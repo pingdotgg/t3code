@@ -715,12 +715,25 @@ function isSubagentChild(thread: OrchestrationV2ThreadShell): boolean {
 const shellKey = (thread: EnvironmentThreadShell) =>
   threadKey({ environmentId: thread.environmentId, threadId: thread.id });
 
+const sameQuietThreadShellAndOpens = (
+  previous: EnvironmentThreadShell,
+  next: EnvironmentThreadShell,
+) => sameData(previous.source.opens, next.source.opens) && sameQuietThreadShell(previous, next);
+
 /**
  * A quiet list of its own over `source`. It starts from live rows each time a reader mounts it,
  * so a picker that opens mid-run sorts by current timestamps rather than ones the shared list held.
+ * `followOpens` is for a list that ranks by recorded opens, so a pick on another client moves it.
  */
-export function quietThreadShellList(source: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>) {
-  return quietRows(source, shellKey, sameQuietThreadShell);
+export function quietThreadShellList(
+  source: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>,
+  options?: { readonly followOpens?: boolean },
+) {
+  return quietRows(
+    source,
+    shellKey,
+    options?.followOpens === true ? sameQuietThreadShellAndOpens : sameQuietThreadShell,
+  );
 }
 
 /** The server's side of `sameQuietThreadShell`. `running`: the run of `after` is active. */
@@ -751,6 +764,44 @@ export function sameQuietThread(
     before.visibleItemCount > 0 === after.visibleItemCount > 0 &&
     sameDataIgnoring(before, after, QUIET_RUNNING_IGNORED_KEYS)
   );
+}
+
+const threadShellIndexes = new WeakMap<
+  ReadonlyArray<OrchestrationV2ThreadShell>,
+  ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>
+>();
+const presentedThreadShells = new WeakMap<
+  OrchestrationV2ThreadShell,
+  Map<EnvironmentId, EnvironmentThreadShell>
+>();
+
+/**
+ * One thread's presented shell row from its environment's snapshot, or null while the snapshot
+ * lacks it. The row keeps its identity while the source row is unchanged, whoever reads it.
+ */
+export function selectThreadShell(
+  snapshot: OrchestrationV2ShellSnapshot | null,
+  ref: ScopedThreadRef,
+): EnvironmentThreadShell | null {
+  if (snapshot === null) return null;
+  let index = threadShellIndexes.get(snapshot.threads);
+  if (index === undefined) {
+    index = new Map(snapshot.threads.map((thread) => [thread.id, thread] as const));
+    threadShellIndexes.set(snapshot.threads, index);
+  }
+  const source = index.get(ref.threadId);
+  if (source === undefined) return null;
+  let byEnvironment = presentedThreadShells.get(source);
+  if (byEnvironment === undefined) {
+    byEnvironment = new Map();
+    presentedThreadShells.set(source, byEnvironment);
+  }
+  let row = byEnvironment.get(ref.environmentId);
+  if (row === undefined) {
+    row = presentThreadShell(ref.environmentId, source);
+    byEnvironment.set(ref.environmentId, row);
+  }
+  return row;
 }
 
 export function createEnvironmentThreadShellAtoms(input: {
