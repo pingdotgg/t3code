@@ -13,8 +13,6 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.os.Build
-import android.os.Looper
-import android.os.Handler
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -189,7 +187,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
 
   fun resetSnap() {
     gone = false
-    gapClose?.release(restore = false)
+    // The rows below keep sliding: this view may be reused for another row as the list updates.
     gapClose = null
     springAnim?.cancel()
     springAnim = null
@@ -226,7 +224,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     private val height = cell.height.toFloat()
     private var progress = 0f
     private var slide: ValueAnimator? = null
-    private val giveUp = Runnable { closeAnimated() }
+    private val giveUp = Runnable { if (gapClose === this) closeAnimated() else release(restore = false) }
 
     init {
       for (i in 0 until list.childCount) {
@@ -236,7 +234,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
       slide = animateProgress(1f) { if (rows.all { (row, top) -> row.top != top }) release(restore = false) }
       list.viewTreeObserver.addOnGlobalLayoutListener(this)
       // An action that never removes the row (the list kept it) shows it again.
-      postDelayed(giveUp, GAP_GIVE_UP_MS)
+      list.postDelayed(giveUp, GAP_GIVE_UP_MS)
     }
 
     private fun animateProgress(to: Float, onEnd: () -> Unit): ValueAnimator =
@@ -258,7 +256,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     private fun place() {
       rows.removeAll { (row, _) -> row.parent !== list }
       for ((row, top) in rows) row.translationY = top - height * progress - row.top
-      rows.firstOrNull()?.let { (row, top) -> android.util.Log.d("T3Swipe", "p=%.3f layoutTop=%d drawnTop=%.1f".format(progress, row.top, row.top + row.translationY)) }
+      rows.firstOrNull()?.let { (row, _) -> android.util.Log.d("T3Swipe", "p=%.3f layoutTop=%d drawnTop=%.1f".format(progress, row.top, row.top + row.translationY)) }
     }
 
     override fun onGlobalLayout() {
@@ -267,7 +265,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     }
 
     fun release(restore: Boolean) {
-      removeCallbacks(giveUp)
+      list.removeCallbacks(giveUp)
       if (list.viewTreeObserver.isAlive) list.viewTreeObserver.removeOnGlobalLayoutListener(this)
       slide?.cancel()
       slide = null
@@ -387,8 +385,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
 
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
-    // Not during the detach pass: the list may be removing this very row.
-    gapClose?.let { gap -> Handler(Looper.getMainLooper()).post { gap.release(restore = false) } }
+    gapClose = null
     springAnim?.cancel()
     flyAnim?.cancel()
     iconAnim?.cancel()
