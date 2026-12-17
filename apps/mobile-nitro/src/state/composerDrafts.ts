@@ -5,7 +5,6 @@ import {
   EnvironmentId,
   ModelSelection,
   OrchestrationMessageContext,
-  PastedTextAttachmentSource,
   ProjectId,
   type RunId,
   RuntimeMode,
@@ -19,6 +18,7 @@ import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
 import { t3Platform } from "../platform/native.ts";
+import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 
@@ -47,20 +47,7 @@ const NewChat = Schema.Struct({
 const NewChatPicks = Schema.Struct({
   modelSelection: Schema.optionalKey(ModelSelection),
   runtimeMode: Schema.optionalKey(RuntimeMode),
-  attachments: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      path: Schema.String,
-      name: Schema.String,
-      mimeType: Schema.String,
-      sizeBytes: Schema.Number,
-      kind: Schema.Literals(["image", "video", "file"]),
-      width: Schema.Number,
-      height: Schema.Number,
-      thumbnailPath: Schema.String,
-      source: Schema.optionalKey(PastedTextAttachmentSource),
-    }),
-  ),
+  attachments: Schema.Array(SavedDraftAttachment),
 });
 
 export interface ComposerDraft {
@@ -288,12 +275,14 @@ export function moveComposerDraft(from: string, to: string): void {
 clearWhenEnvironmentRemoved(async (environmentId) => {
   await load();
   const current = appAtomRegistry.get(state);
-  appAtomRegistry.set(state, {
-    ...current,
-    drafts: Object.fromEntries(
-      Object.entries(current.drafts).filter(([key]) => !key.startsWith(`${environmentId}:`)),
-    ),
-  });
+  const drafts = { ...current.drafts };
+  for (const [key, draft] of Object.entries(drafts)) {
+    if (!key.startsWith(`${environmentId}:`)) continue;
+    // A failed outbox read can leave cached files outside the live attachment map.
+    if (draft.newChatPicks) discardAttachmentFiles(draft.newChatPicks.attachments);
+    delete drafts[key];
+  }
+  appAtomRegistry.set(state, { ...current, drafts });
   scheduleSave();
 });
 

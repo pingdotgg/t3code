@@ -43,6 +43,7 @@ import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
 import { showAlert, showCameraError } from "../ui/uikit.ts";
+import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
 import { readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
 import { environmentPresentations } from "./environments.ts";
@@ -361,20 +362,6 @@ function setDraft(
 
 export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment> {
   return appAtomRegistry.get(draftsAtom)[key]?.attachments ?? EMPTY;
-}
-
-/** Deletes the attachments' cached copies. */
-export function discardAttachmentFiles(attachments: ReadonlyArray<PickedAttachment>): void {
-  for (const attachment of attachments) {
-    void t3Platform()
-      .removeCacheFiles(attachment.path)
-      .catch(() => undefined);
-    if (attachment.thumbnailPath !== "") {
-      void t3Platform()
-        .removeCacheFiles(attachment.thumbnailPath)
-        .catch(() => undefined);
-    }
-  }
 }
 
 export function removeDraftAttachment(key: string, environmentId: EnvironmentId, id: string): void {
