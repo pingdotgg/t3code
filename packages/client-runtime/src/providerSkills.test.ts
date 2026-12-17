@@ -14,6 +14,7 @@ import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   providerSkillInstructions,
+  resolveProviderMentionSkillsForCwd,
   isProviderWorkspaceSnapshotScanning,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
@@ -122,6 +123,45 @@ describe("workspace provider snapshots", () => {
     expect(resolveProviderSlashCommandsForCwd(provider, "/workspace/project-a")).toEqual([
       { name: "project" },
     ]);
+  });
+
+  it("links another folder's newest personal skills in an unscanned folder, but never offers them", () => {
+    const land = {
+      name: "land",
+      path: "/home/.claude/skills/land/SKILL.md",
+      enabled: true,
+      scope: "user",
+    };
+    const deploy = {
+      name: "deploy",
+      path: "/a/.claude/skills/deploy/SKILL.md",
+      enabled: true,
+      scope: "project",
+    };
+    const scan = (cwd: string, checkedAt: string, skills: ServerProvider["skills"]) => ({
+      cwd,
+      checkedAt,
+      slashCommands: [],
+      skills,
+    });
+    const claude = {
+      ...provider,
+      skills: [],
+      workspaceSnapshots: [scan("/a", "2026-01-01T00:01:00.000Z", [land, deploy])],
+    } satisfies ServerProvider;
+
+    expect(resolveProviderMentionSkillsForCwd(claude, "/b")).toEqual([land]);
+    expect(resolveProviderSkillsForCwd(claude, "/b")).toEqual([]);
+
+    // A newer scan without the skill wins over an older one that still had it, in any order.
+    const deleted = {
+      ...claude,
+      workspaceSnapshots: [
+        scan("/b", "2026-01-01T00:02:00.000Z", []),
+        ...claude.workspaceSnapshots,
+      ],
+    } satisfies ServerProvider;
+    expect(resolveProviderMentionSkillsForCwd(deleted, "/c")).toEqual([]);
   });
 
   it("keeps the machine snapshot before this cwd has a provider snapshot", () => {

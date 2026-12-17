@@ -8,7 +8,6 @@ import {
   type ServerLifecycleReadyPayload,
   type ServerLifecycleWelcomePayload,
   type ServerSelfUpdateOutcome,
-  type ServerProviderSkill,
   type ServerProviderWorkspaceSnapshot,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -31,7 +30,6 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
-import { resolveProviderSkillSourceKind } from "../providerSkills.ts";
 import { subscribe, subscribeDynamicWithSession } from "../rpc/client.ts";
 import { type RpcSession, ServerConfigSubscription } from "../rpc/session.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
@@ -74,38 +72,6 @@ export interface FetchedMachineCatalog {
   readonly skills: ServerProviderEntry["skills"];
 }
 
-const isPersonalSkill = (skill: ServerProviderSkill) => {
-  const kind = resolveProviderSkillSourceKind(skill);
-  return kind === "personal" || kind === "system";
-};
-
-/**
- * The machine lists after a cwd reply. Claude's carry no skills, since the server reads those only
- * for a folder a composer asked about. Its personal skills apply in every folder, so keep them:
- * skill chips then render before another folder's scan answers.
- */
-function machineCatalogFromReply(reply: ProviderRefreshReply): FetchedMachineCatalog | undefined {
-  const { instanceId, startedProvider: held } = reply;
-  const refreshed = reply.providers.find((provider) => provider.instanceId === instanceId);
-  // A reply leaves the lists out when the held ones are current.
-  const lists =
-    refreshed?.catalogDigest === undefined && held?.loadedCatalogDigest === held?.catalogDigest
-      ? held
-      : refreshed;
-  if (lists?.catalogDigest === undefined) return undefined;
-  const scanned = refreshed?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === reply.cwd);
-  return {
-    instanceId,
-    digest: lists.catalogDigest,
-    slashCommands: lists.slashCommands,
-    // A scan with no personal skills clears ones removed since the last scan.
-    skills:
-      scanned !== undefined && lists.skills.every(isPersonalSkill)
-        ? reuseUnchanged(lists.skills, scanned.skills.filter(isPersonalSkill))
-        : lists.skills,
-  };
-}
-
 function withFetchedMachineCatalogs(
   projection: ServerConfigProjection,
   catalogs: ReadonlyArray<FetchedMachineCatalog>,
@@ -118,7 +84,7 @@ function withFetchedMachineCatalogs(
     if (
       catalog === undefined ||
       catalog.digest !== provider.catalogDigest ||
-      (provider.loadedCatalogDigest === catalog.digest && provider.skills === catalog.skills)
+      provider.loadedCatalogDigest === catalog.digest
     ) {
       return provider;
     }
@@ -799,8 +765,14 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
       return;
     }
     const lists = yield* RcMap.get(fetched, environmentId);
-    const catalog = machineCatalogFromReply(reply);
-    if (catalog !== undefined) {
+    const refreshed = reply.providers.find((provider) => provider.instanceId === reply.instanceId);
+    if (refreshed?.catalogDigest !== undefined) {
+      const catalog: FetchedMachineCatalog = {
+        instanceId: reply.instanceId,
+        digest: refreshed.catalogDigest,
+        slashCommands: refreshed.slashCommands,
+        skills: refreshed.skills,
+      };
       yield* SubscriptionRef.update(lists.machineCatalogs, (current) => [
         ...current.filter((entry) => entry.instanceId !== reply.instanceId),
         catalog,

@@ -8,6 +8,7 @@ import {
   type ServerProvider,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
+  type ServerProviderWorkspaceSnapshot,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
@@ -176,6 +177,38 @@ export function resolveProviderSkillsForCwd(
   cwd: string | null | undefined,
 ): ServerProvider["skills"] {
   return resolveProviderWorkspaceSnapshot(provider, cwd)?.skills ?? provider.skills;
+}
+
+const personalSkillsBySnapshot = new WeakMap<object, ServerProvider["skills"]>();
+
+/**
+ * Skills that sent messages may render as chips. Until a folder's own scan answers, the personal
+ * skills of the most recent scan of another folder stand in, since they apply in every folder.
+ * Never offer these as commands: the folder's own overrides and plugins are not known yet.
+ */
+export function resolveProviderMentionSkillsForCwd(
+  provider: ServerProvider,
+  cwd: string | null | undefined,
+): ServerProvider["skills"] {
+  const own = resolveProviderWorkspaceSnapshot(provider, cwd);
+  if (own !== undefined || provider.skills.length > 0) return own?.skills ?? provider.skills;
+  const latest = provider.workspaceSnapshots?.reduce<ServerProviderWorkspaceSnapshot | undefined>(
+    (newest, snapshot) =>
+      newest === undefined || Date.parse(snapshot.checkedAt) > Date.parse(newest.checkedAt)
+        ? snapshot
+        : newest,
+    undefined,
+  );
+  if (latest === undefined) return provider.skills;
+  let personal = personalSkillsBySnapshot.get(latest);
+  if (personal === undefined) {
+    personal = latest.skills.filter((skill) => {
+      const kind = resolveProviderSkillSourceKind(skill);
+      return kind === "personal" || kind === "system";
+    });
+    personalSkillsBySnapshot.set(latest, personal);
+  }
+  return personal;
 }
 
 export function resolveProviderSlashCommandsForCwd(
