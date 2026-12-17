@@ -909,13 +909,14 @@ type WatchAttempt = PromiseWithResolvers<
 const makeIndexWithPendingWatches = Effect.fn(function* (scope: Scope.Scope) {
   const fs = yield* FileSystem.FileSystem;
   const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-watch-" });
-  const attempts: Array<WatchAttempt> = [];
-  let attemptStarted = Promise.withResolvers<WatchAttempt>();
+  // Only an attempt the test asked for stays pending; any extra one fails at once, so a
+  // duplicate registration shows up in the call count instead of hanging the test.
+  let awaited: PromiseWithResolvers<WatchAttempt> | undefined;
   const watchAsync = vi.fn(() => {
+    if (!awaited) return Promise.resolve({ ok: false as const, error: "unexpected" });
     const attempt: WatchAttempt = Promise.withResolvers();
-    attempts.push(attempt);
-    attemptStarted.resolve(attempt);
-    attemptStarted = Promise.withResolvers();
+    awaited.resolve(attempt);
+    awaited = undefined;
     return attempt.promise;
   });
   const finder = {
@@ -953,7 +954,11 @@ const makeIndexWithPendingWatches = Effect.fn(function* (scope: Scope.Scope) {
       wholeWord: false,
       limit: 10,
     });
-  const nextAttempt = () => Effect.promise(() => attemptStarted.promise);
+  const nextAttempt = () => {
+    const next = Promise.withResolvers<WatchAttempt>();
+    awaited = next;
+    return Effect.promise(() => next.promise);
+  };
   return { watchAsync, search, nextAttempt };
 });
 
