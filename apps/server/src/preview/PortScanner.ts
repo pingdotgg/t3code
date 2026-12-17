@@ -776,9 +776,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       const leaderParent = (group: number) =>
         rows.get(group)?.parent ?? leaderParents.get(group) ?? null;
       for (const [pid, group] of helperGroups) {
-        const parent = leaderParent(group);
-        if (parent === null) rows.delete(pid);
-        else if (isServerSpawnedChild(parent, process.pid, launcherPid)) {
+        if (isServerSpawnedChild(leaderParent(group), process.pid, launcherPid)) {
           rows.set(pid, { ...rows.get(pid)!, threadId: null });
         }
       }

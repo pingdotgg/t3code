@@ -1181,8 +1181,9 @@ effectIt.effect(
       scanner.trackAgent()();
       yield* scanner.retain;
       const first = yield* scanner.scan();
+      // Backgrounded with `nohup … &`: the shell that led its process group (4299) has exited.
       rows["4300"] =
-        `4300 4200 4200 node next dev PATH=/usr/bin ${PortScanner.AGENT_THREAD_ENV}=thread-a`;
+        `4300 4200 4299 node next dev PATH=/usr/bin ${PortScanner.AGENT_THREAD_ENV}=thread-a`;
       expect.soft(first).toEqual([]);
       expect(yield* scanner.scan()).toMatchObject([{ pid: 4242, agent: { threadId: "thread-a" } }]);
     }).pipe(Effect.scoped, Effect.provide(layer));
