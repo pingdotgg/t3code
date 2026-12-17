@@ -9,6 +9,7 @@ import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts"
 import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
 import {
+  commandDescription,
   dynamicToolTitle,
   formatReadToolLabel,
   formatSearchToolLabel,
@@ -3741,7 +3742,10 @@ const withClaudeAppContext = (
   reservation: Effect.Success<ReturnType<typeof reserveClaudePdfBudget>>,
 ): SDKUserMessage => {
   const content = message.message.content;
-  if (appContext.length === 0 || (typeof content === "string" && content.startsWith("/"))) {
+  if (
+    appContext.length === 0 ||
+    (!message.client_composed && typeof content === "string" && content.startsWith("/"))
+  ) {
     return message;
   }
   const contextBlocks = appContext.map((entry) => {
@@ -4649,6 +4653,13 @@ const decodeClaudeFileEditResult = Schema.decodeUnknownOption(
   }),
 );
 
+function claudeFileOperation(tool: string, output: ClaudeNativeToolOutput) {
+  if (tool === "edit" || tool === "multiedit" || tool === "notebookedit") return "edit";
+  if (tool !== "write" || output.type !== "structured_tool_use_result") return undefined;
+  const type = field(output.value, "type");
+  return type === "create" ? "create" : type === "update" ? "edit" : undefined;
+}
+
 function claudeFileChangeText(output: ClaudeNativeToolOutput): string {
   const result =
     output.type === "structured_tool_use_result"
@@ -4665,16 +4676,22 @@ function claudeFileChangeText(output: ClaudeNativeToolOutput): string {
           newHeader: undefined,
           hunks: result.structuredPatch,
         };
+  // Diff parsers read `new file mode` only after a `diff --git` line.
+  const header =
+    patch.oldFileName === "/dev/null"
+      ? `diff --git ${quoteGitPatchPath(`a/${result.filePath}`)} ${quoteGitPatchPath(`b/${result.filePath}`)}\nnew file mode 100644\n`
+      : "";
   return patch.hunks.length === 0
     ? ""
-    : formatPatch(
-        {
-          ...patch,
-          oldFileName: quoteGitPatchPath(patch.oldFileName),
-          newFileName: quoteGitPatchPath(patch.newFileName),
-        },
-        FILE_HEADERS_ONLY,
-      );
+    : header +
+        formatPatch(
+          {
+            ...patch,
+            oldFileName: quoteGitPatchPath(patch.oldFileName),
+            newFileName: quoteGitPatchPath(patch.newFileName),
+          },
+          FILE_HEADERS_ONLY,
+        );
 }
 
 function claudeCommandOutputText(output: ClaudeNativeToolOutput): string {
@@ -4695,6 +4712,19 @@ function claudeCommandOutputText(output: ClaudeNativeToolOutput): string {
     }
   }
   return claudeNativeToolOutputText(output);
+}
+
+// WebFetch's structured result carries the fetched summary in `result` beside HTTP metadata.
+function claudeWebFetchOutputText(output: ClaudeNativeToolOutput): string {
+  const value = claudeNativeToolOutputValue(output);
+  if (output.type !== "structured_tool_use_result" || typeof value !== "object" || value === null) {
+    return claudeNativeToolOutputText(output);
+  }
+  const result = Reflect.get(value, "result");
+  if (typeof result === "string") return result;
+  return output.fallbackValue === undefined
+    ? claudeNativeToolOutputText(output)
+    : claudeSubagentRawResultText({ type: "content_block", value: output.fallbackValue });
 }
 
 // Claude Code wraps a foreground Agent result in notes for the parent model, not the report: the
@@ -8598,13 +8628,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? claudeCommandOutputText(input.output)
               : itemType === "file_change"
                 ? claudeFileChangeText(input.output)
-                : claudeNativeToolOutputText(input.output);
+                : input.classification.normalizedName === "webfetch"
+                  ? claudeWebFetchOutputText(input.output)
+                  : claudeNativeToolOutputText(input.output);
           const turnItem: OrchestrationV2TurnItem =
             itemType === "command_execution"
               ? {
                   ...itemBase,
                   type: "command_execution",
                   input: commandInputFromClaudeTool(input.toolName, input.toolInput),
+                  ...commandDescription(nativeToolInput),
                   ...(outputText.length === 0 ? {} : { output: outputText }),
                 }
               : itemType === "file_change"
@@ -8612,6 +8645,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     ...itemBase,
                     type: "file_change",
                     fileName: fileNameFromClaudeTool(input.toolName, input.toolInput),
+                    operation: claudeFileOperation(
+                      input.classification.normalizedName,
+                      input.output,
+                    ),
                     ...(outputText.length === 0 ? {} : { diffStr: outputText }),
                   }
                 : itemType === "web_search"
@@ -11094,6 +11131,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly failure?: OrchestrationV2ProviderFailure;
           readonly threadDisposition?: "reusable" | "broken";
           readonly result?: SDKResultMessage;
+          readonly modelCooldown?: {
+            readonly resetAt: string | null;
+            readonly windowId?: string | undefined;
+            readonly accountResetAt?: string | null | undefined;
+          };
           readonly promptDropped?: boolean;
         }) {
           // A turn stopped by the retry budget settles as failed with the retry's error.
@@ -11327,6 +11369,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ),
                   status: input.status,
                   failure: input.failure ?? makeProviderFailure({ class: "provider_error" }),
+                  ...(input.modelCooldown && { modelCooldown: input.modelCooldown }),
                   ...(providerRetry === undefined
                     ? {}
                     : {
@@ -14063,25 +14106,43 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const resultResetAt =
               resultFailure?.class === "usage_limit" ? resultFailure.resetAt : null;
             // An untyped rejection without a reset is the gateway's own 429; its text names the reset.
-            const resetTimes = Array.from(context.rateLimitResetTimes)
-              .filter(
-                ([type, time]) => !(type === "unknown" && time === null && resultResetAt != null),
-              )
-              .map(([, time]) => time);
+            const limits = Array.from(context.rateLimitResetTimes).filter(
+              ([type, time]) => !(type === "unknown" && time === null && resultResetAt != null),
+            );
             const assistantLimit = context.latestAssistantRateLimit;
             if (
               assistantLimit?.type != null &&
               !context.rateLimitResetTimes.has(assistantLimit.type)
             ) {
-              resetTimes.push(assistantLimit.resetAt);
+              limits.push([assistantLimit.type, assistantLimit.resetAt]);
             }
             if (resultResetAt != null) {
-              resetTimes.push(resultResetAt);
+              const scoped =
+                message.subtype === "success" &&
+                message.result.startsWith(
+                  "API Error: Request rejected (429) · All credentials for model ",
+                );
+              limits.push([scoped ? "model" : "unknown", resultResetAt]);
             }
-            const resetAt =
-              resetTimes.length > 0 && resetTimes.every((time) => time !== null)
-                ? resetTimes.reduce((latest, time) => (time! > latest ? time! : latest), "")
-                : null;
+            // Keep the turn's latest reset for resumption, but don't park other
+            // models behind a gateway or model-specific weekly cooldown.
+            let modelResetAt: string | null = null;
+            let windowId: string | undefined;
+            let accountResetAt: string | null | undefined;
+            for (const [type, time] of limits) {
+              if (type === "model" || type.startsWith("seven_day_")) {
+                if (time && (!modelResetAt || time > modelResetAt)) {
+                  modelResetAt = time;
+                  windowId =
+                    type === "seven_day_opus" || type === "seven_day_sonnet" ? type : undefined;
+                }
+              } else if (!accountResetAt || (time && time > accountResetAt)) accountResetAt = time;
+            }
+            const resetAt = limits.some(([, time]) => time === null)
+              ? null
+              : modelResetAt && (!accountResetAt || modelResetAt > accountResetAt)
+                ? modelResetAt
+                : (accountResetAt ?? null);
             const terminalFailure =
               resultFailure?.class === "usage_limit"
                 ? { ...resultFailure, resetAt }
@@ -14129,6 +14190,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               completedAt,
               result: message,
               ...(terminalFailure === null ? {} : { failure: terminalFailure }),
+              ...((modelResetAt || (accountResetAt && !resetAt)) && {
+                modelCooldown: { resetAt: modelResetAt, windowId, accountResetAt },
+              }),
               ...(preInitFailure ? { promptDropped: true as const } : {}),
             });
           }
@@ -16465,14 +16529,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 existing.openedPermissionMode === currentTurn.queryPolicy.permissionMode)
                 ? steerSelection
                 : undefined;
-            const steerMessage = yield* makeClaudeUserMessageWithAttachments({
-              text: applyClaudePromptEffortPrefix(
-                turnInput.message.text,
-                (
-                  liveSteerSelection ??
-                  compileClaudeModelSelection(currentTurn.input.modelSelection, modelCatalog)
-                ).promptEffort,
-              ),
+            const promptText = applyClaudePromptEffortPrefix(
+              turnInput.message.text,
+              (
+                liveSteerSelection ??
+                compileClaudeModelSelection(currentTurn.input.modelSelection, modelCatalog)
+              ).promptEffort,
+            );
+            const prompt = yield* makeClaudeUserMessageWithAttachments({
+              text: promptText,
               attachments: turnInput.message.attachments,
               // "now" can interrupt a reply or a tool that cannot move to the background.
               priority: "next",
@@ -16484,6 +16549,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
               Effect.provideService(Path.Path, path),
             );
+            // Claude holds slash-prefixed prompts for a separate turn even at "next" priority.
+            // A second slash in the first word identifies a path, so send it literally.
+            const steerMessage: SDKUserMessage = /^\/[^\s/]*\//u.test(promptText)
+              ? { ...prompt, client_composed: true }
+              : prompt;
             // Notes this turn's prompt or an earlier steer already carried are not sent again.
             const appContext = turnInput.appContext ?? [];
             const seenAppContext =
