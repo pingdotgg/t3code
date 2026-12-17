@@ -71,6 +71,7 @@ import {
   toolGroupSummaryKind,
   workEntriesViewedImages,
   workEntryDisplayIndicatesToolFailure,
+  workEntryFileLabel,
   workEntryIndicatesToolFailure,
   workEntryHiddenByToolCallVisibility,
   workEntryIsFoldableTrailingActivity,
@@ -1423,8 +1424,9 @@ function displayLabel(
   if (firstPath) {
     const path = formatWorkspaceRelativePath(firstPath, workspaceRoot);
     const count = entry.changedFiles!.length - 1;
+    // apps/web: one created or edited file reads "Created …" or "Edited …".
     return count === 0
-      ? path
+      ? (workEntryFileLabel(entry, resolve, path) ?? path)
       : resolve(
           msg`${plural({ count }, { one: gtPart`${{ path }} +${{ count }} more`, other: gtPart`${{ path }} +${{ count }} more` })}`,
         );
