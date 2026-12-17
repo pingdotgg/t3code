@@ -1,11 +1,16 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   MessageId,
+  ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
   RunId,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
@@ -13,6 +18,7 @@ import * as DateTime from "effect/DateTime";
 
 import {
   contextBoundaryOrdinal,
+  providerThreadsRetiredByCompaction,
   scheduledRunTaskId,
   turnItemsSinceContextBoundary,
 } from "./contextBoundary.ts";
@@ -104,5 +110,104 @@ describe("scheduledRunTaskId", () => {
       scheduledRunTaskId(run(2, "running"), [prompt(1, null, "message-2", "task-by-message")]),
       "task-by-message",
     );
+  });
+});
+
+describe("providerThreadsRetiredByCompaction", () => {
+  const threadId = ThreadId.make("thread-1");
+  const codexInstance = ProviderInstanceId.make("codex");
+  const thread: OrchestrationV2AppThread = {
+    createdBy: "user",
+    creationSource: "web",
+    id: threadId,
+    projectId: ProjectId.make("project-1"),
+    title: "Switch compaction",
+    providerInstanceId: instanceId,
+    modelSelection: { instanceId, model: "claude-haiku-5-5" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    activeProviderThreadId: null,
+    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+    forkedFrom: null,
+    createdAt: now,
+    updatedAt: now,
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    lastVisitedAt: null,
+    deletedAt: null,
+  };
+  const makeProviderThread = (
+    id: string,
+    provider: ProviderInstanceId,
+    lastRunOrdinal: number,
+  ): OrchestrationV2ProviderThread => ({
+    id: ProviderThreadId.make(id),
+    driver: ProviderDriverKind.make(provider === codexInstance ? "codex" : "claudeAgent"),
+    providerInstanceId: provider,
+    providerSessionId: null,
+    appThreadId: threadId,
+    ownerNodeId: null,
+    nativeThreadRef: null,
+    nativeConversationHeadRef: null,
+    status: "idle",
+    firstRunOrdinal: 1,
+    lastRunOrdinal,
+    handoffIds: [],
+    forkedFrom: null,
+    createdAt: now,
+    updatedAt: now,
+  });
+  const compaction = (
+    id: string,
+    runOrdinal: number,
+    providerThreadId: string,
+  ): OrchestrationV2TurnItem => ({
+    id: TurnItemId.make(id),
+    threadId,
+    runId: RunId.make(`run-${runOrdinal}`),
+    nodeId: null,
+    providerThreadId: ProviderThreadId.make(providerThreadId),
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: runOrdinal,
+    status: "completed",
+    title: "Context compacted",
+    startedAt: now,
+    completedAt: now,
+    updatedAt: now,
+    type: "compaction",
+    direction: "compacted",
+    trigger: "manual",
+  });
+
+  it("retires an older root provider thread once another provider compacts past it", () => {
+    const codexThread = makeProviderThread("pt-codex", codexInstance, 1);
+    const claudeThread = makeProviderThread("pt-claude", instanceId, 2);
+    const retired = providerThreadsRetiredByCompaction(
+      {
+        thread,
+        providerThreads: [codexThread, claudeThread],
+        runs: [run(1, "completed"), run(2, "completed")],
+        turnItems: [],
+      },
+      [compaction("compact-2", 2, "pt-claude")],
+    );
+    assert.deepEqual([...retired], [codexThread.id]);
+
+    // Scheduled fresh-context runs compact their own side conversation, not the thread's.
+    const scheduled = providerThreadsRetiredByCompaction(
+      {
+        thread,
+        providerThreads: [codexThread, claudeThread],
+        runs: [run(1, "completed"), run(2, "completed", true)],
+        turnItems: [prompt(2, "run-2", "message-2", "task-1")],
+      },
+      [compaction("compact-2", 2, "pt-claude")],
+    );
+    assert.deepEqual([...scheduled], []);
   });
 });
