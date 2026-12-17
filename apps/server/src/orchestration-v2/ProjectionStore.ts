@@ -920,7 +920,7 @@ export interface ProjectionStoreV2Shape {
   ) => Effect.Effect<ReadonlyArray<ProjectionSettlementCandidate>, ProjectionStoreV2Error>;
   readonly getThreadsWithPullRequests: (
     threadId?: ThreadId,
-    options?: { readonly includeArchived?: boolean },
+    options?: { readonly includeArchived?: boolean; readonly watchedOnly?: boolean },
   ) => Effect.Effect<ReadonlyArray<ProjectionThreadPullRequests>, ProjectionStoreV2Error>;
   /** Titles of the given threads that exist, archived ones included. */
   readonly getThreadLinkMetadata: (
@@ -12281,6 +12281,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND thread_id = ${threadId}`}
             ${options?.includeArchived === true ? sql`` : sql`AND archived_at IS NULL`}
             AND (CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.pullRequests[0]') END) IS NOT NULL
+            ${
+              options?.watchedOnly === true
+                ? sql`AND EXISTS (
+                    SELECT 1 FROM json_each(
+                      CASE WHEN json_valid(payload_json) THEN payload_json ELSE '{}' END,
+                      '$.pullRequests'
+                    ) AS link
+                    WHERE json_type(link.value, '$.watch') = 'object'
+                      AND json_extract(link.value, '$.source') IS NOT 'stack-dismissed'
+                  )`
+                : sql``
+            }
           ORDER BY updated_at ASC, thread_id ASC
         `;
           const threads = new Array<ProjectionThreadPullRequests>(rows.length);
@@ -12338,7 +12350,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             "orchestration_v2.decode_cache_hit_count": cacheHits,
             "orchestration_v2.decode_cache_miss_count": rows.length - cacheHits,
           });
-          if (threadId === undefined) {
+          if (threadId === undefined && options?.watchedOnly !== true) {
             pullRequestSweepIds[options?.includeArchived === true ? "includeArchived" : "active"] =
               new Set(rows.map((row) => row.thread_id));
             for (const id of decodedPullRequestThreads.keys()) {

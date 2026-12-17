@@ -12,6 +12,8 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  type ThreadPullRequestLink,
+  type ThreadPullRequestWatch,
   TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -296,15 +298,30 @@ it.effect(
     }).pipe(Effect.provide(layerSql)),
 );
 
-const pullRequestLink = (number: number) => ({
+const pullRequestWatch: ThreadPullRequestWatch = {
+  startedAt: DateTime.formatIso(old),
+  headSha: null,
+  failedChecks: [],
+  passed: false,
+  passedChecks: [],
+  remarksThrough: DateTime.formatIso(old),
+  remarkIds: [],
+  conflicting: false,
+  wakes: 0,
+};
+const pullRequestLink = (
+  number: number,
+  overrides: Partial<ThreadPullRequestLink> = {},
+): ThreadPullRequestLink => ({
   host: "github.com",
   repository: "owner/repository",
   number,
   url: `https://github.com/owner/repository/pull/${number}`,
-  source: "manual" as const,
+  source: "manual",
   linkedAt: DateTime.formatIso(old),
   snapshot: null,
   stack: null,
+  ...overrides,
 });
 
 it.effect("sql: lists only active threads with pull request links, oldest first", () =>
@@ -314,7 +331,7 @@ it.effect("sql: lists only active threads with pull request links, oldest first"
     yield* createThread("empty-links", { pullRequests: [] });
     const archived = yield* createThread("archived-link", {
       archivedAt: old,
-      pullRequests: [pullRequestLink(1)],
+      pullRequests: [pullRequestLink(1, { watch: pullRequestWatch })],
     });
     const settled = yield* createThread("settled-link", {
       settledOverride: "settled",
@@ -322,8 +339,11 @@ it.effect("sql: lists only active threads with pull request links, oldest first"
       updatedAt: DateTime.subtract(now, { days: 12 }),
       pullRequests: [pullRequestLink(2)],
     });
+    const dismissedWatched = yield* createThread("dismissed-watched", {
+      pullRequests: [pullRequestLink(5, { source: "stack-dismissed", watch: pullRequestWatch })],
+    });
     const open = yield* createThread("open-link", {
-      pullRequests: [pullRequestLink(3), pullRequestLink(4)],
+      pullRequests: [pullRequestLink(3), pullRequestLink(4, { watch: pullRequestWatch })],
     });
 
     const statements: Array<string> = [];
@@ -343,12 +363,15 @@ it.effect("sql: lists only active threads with pull request links, oldest first"
     const withArchived = yield* store
       .getThreadsWithPullRequests(undefined, { includeArchived: true })
       .pipe(Effect.withTracer(tracer));
+    const watchedOnly = yield* store
+      .getThreadsWithPullRequests(undefined, { watchedOnly: true })
+      .pipe(Effect.withTracer(tracer));
     const sweepQueries = statements.filter((statement) =>
       statement.includes("FROM orchestration_v2_projection_threads"),
     );
-    assert.lengthOf(sweepQueries, 2);
+    assert.lengthOf(sweepQueries, 3);
     const sql = yield* SqlClient.SqlClient;
-    // Both sweeps walk the pull request index in order instead of scanning and sorting every thread.
+    // All sweeps walk the pull request index in order instead of scanning and sorting every thread.
     for (const sweepQuery of sweepQueries) {
       const plan = (yield* sql.unsafe<{ readonly detail: string }>(
         `EXPLAIN QUERY PLAN ${sweepQuery}`,
@@ -362,8 +385,19 @@ it.effect("sql: lists only active threads with pull request links, oldest first"
       threads.map((thread) => [thread.id, thread.settledOverride, thread.pullRequests?.length]),
       [
         [settled, "settled", 1],
+        [dismissedWatched, null, 1],
         [open, null, 2],
       ],
+    );
+    assert.deepEqual(
+      watchedOnly.map((thread) => thread.id),
+      [open],
+    );
+    assert.deepEqual(
+      (yield* store.getThreadsWithPullRequests(dismissedWatched, { watchedOnly: true })).map(
+        (thread) => thread.id,
+      ),
+      [],
     );
     assert.deepEqual(
       (yield* store.getThreadsWithPullRequests(open)).map((thread) => thread.id),
@@ -371,7 +405,7 @@ it.effect("sql: lists only active threads with pull request links, oldest first"
     );
     assert.deepEqual(
       withArchived.map((thread) => thread.id),
-      [settled, archived, open],
+      [settled, archived, dismissedWatched, open],
     );
   }).pipe(Effect.provide(layerSql)),
 );
@@ -391,6 +425,11 @@ it.effect("sql: pull request sweeps decode only threads written since the last r
       new Map(threads.map((thread) => [thread.id, thread]));
 
     const first = byId(yield* store.getThreadsWithPullRequests());
+    // Narrow watchedOnly reads must not overwrite pullRequestSweepIds or evict non-watch threads.
+    assert.deepEqual(yield* store.getThreadsWithPullRequests(undefined, { watchedOnly: true }), []);
+    const afterWatchedSweep = byId(yield* store.getThreadsWithPullRequests());
+    assert.strictEqual(afterWatchedSweep.get(unchanged), first.get(unchanged));
+
     const withArchived = byId(
       yield* store.getThreadsWithPullRequests(undefined, { includeArchived: true }),
     );
