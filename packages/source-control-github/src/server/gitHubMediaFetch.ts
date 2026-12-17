@@ -77,10 +77,10 @@ export const make = Effect.gen(function* () {
   const signedUrls = new Map<string, { readonly at: number; readonly url: string }>();
 
   // Read on every fetch, so media loads as soon as the user signs in or switches accounts.
-  const credential = (personal = false) =>
-    Effect.suspend(() =>
-      rest.credential("github.com", personal ? { personal: true } : undefined),
-    ).pipe(Effect.orElseSucceed(() => null));
+  const credential = (options?: { readonly personal: true }) =>
+    Effect.suspend(() => rest.credential("github.com", options)).pipe(
+      Effect.orElseSucceed(() => null),
+    );
 
   const fetchFollowingRedirects = Effect.fnUntraced(function* (
     url: string,
@@ -122,7 +122,8 @@ export const make = Effect.gen(function* () {
 
   // A SAML SSO organization answers a token-authenticated upload request with its sign-in page,
   // and a private repository with 404 (or 401/403) for tokens refused on the web upload endpoint.
-  // Rendering the link as markdown in the repository's context hands back a signed URL.
+  // Rendering the link as markdown in the repository's context hands back a signed URL. The render
+  // is pinned to the credential that was refused, so the signed URL is cached under its owner.
   const renderSignedUrl = Effect.fnUntraced(function* (
     url: string,
     repository: string,
@@ -167,7 +168,6 @@ export const make = Effect.gen(function* () {
   const fetchForCredential = Effect.fnUntraced(function* (
     request: SourceControlMediaRequest,
     signedIn: GitHubRequestPolicy.GitHubHeldCredential | null,
-    personal: boolean,
   ) {
     const repository = signedIn === null ? undefined : uploadRepository(request);
     const cacheKey =
@@ -214,26 +214,22 @@ export const make = Effect.gen(function* () {
       (media?.status === 200 || media?.status === 206) &&
       MEDIA_CONTENT_TYPE_PATTERN.test(contentTypeOf(media))
     ) {
-      // The render can run under another account if the user switched mid-request.
-      const current = yield* credential(personal);
-      if (current?.fingerprint === signedIn.fingerprint) {
-        if (signedUrls.size >= SIGNED_URL_CACHE_MAX_ENTRIES) {
-          const oldest = signedUrls.keys().next().value;
-          if (oldest !== undefined) signedUrls.delete(oldest);
-        }
-        signedUrls.set(cacheKey, { at: now, url: signed });
+      if (signedUrls.size >= SIGNED_URL_CACHE_MAX_ENTRIES) {
+        const oldest = signedUrls.keys().next().value;
+        if (oldest !== undefined) signedUrls.delete(oldest);
       }
+      signedUrls.set(cacheKey, { at: now, url: signed });
     }
     return media;
   });
 
   return Effect.fn("GitHubMediaFetch.fetchMedia")(function* (request: SourceControlMediaRequest) {
     const signedIn = yield* credential();
-    const response = yield* fetchForCredential(request, signedIn, false);
+    const response = yield* fetchForCredential(request, signedIn);
     if (signedIn?.source === "app" && isRefusedMediaResponse(response)) {
-      const personal = yield* credential(true);
+      const personal = yield* credential({ personal: true });
       if (personal !== null && personal.fingerprint !== signedIn.fingerprint) {
-        return yield* fetchForCredential(request, personal, true);
+        return yield* fetchForCredential(request, personal);
       }
     }
     return response;

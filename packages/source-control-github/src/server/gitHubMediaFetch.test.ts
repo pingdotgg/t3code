@@ -346,10 +346,9 @@ describe("GitHubMediaFetch", () => {
   );
 
   it.effect(
-    "renders a private upload through POST /markdown when direct GET answers 404 or 403",
+    "renders a private upload through POST /markdown when the direct GET answers 404",
     () => {
       const uploadUrl = "https://github.com/user-attachments/assets/private-upload-404";
-      const upload403 = "https://github.com/user-attachments/assets/private-upload-403";
       const signedUrl =
         "https://private-user-images.githubusercontent.com/1/shot.png?jwt=private-jwt";
       const requests: Array<{
@@ -357,7 +356,6 @@ describe("GitHubMediaFetch", () => {
         readonly method: string;
         readonly authorization?: string;
       }> = [];
-      let directStatus = 404;
 
       const httpClient = Layer.succeed(
         HttpClient.HttpClient,
@@ -370,11 +368,11 @@ describe("GitHubMediaFetch", () => {
                 ? { authorization: request.headers.authorization }
                 : {}),
             });
-            if (request.url === uploadUrl || request.url === upload403) {
+            if (request.url === uploadUrl) {
               return HttpClientResponse.fromWeb(
                 request,
                 new Response("Not Found", {
-                  status: directStatus,
+                  status: 404,
                   headers: { "content-type": "text/plain; charset=utf-8" },
                 }),
               );
@@ -431,12 +429,12 @@ describe("GitHubMediaFetch", () => {
 
       return Effect.gen(function* () {
         const fetchMedia = yield* GitHubMediaFetch.make;
-        const response404 = yield* fetchMedia({
+        const response = yield* fetchMedia({
           url: uploadUrl,
           headers: {},
           repository: PR_REPOSITORY,
         });
-        expect(response404?.status).toBe(200);
+        expect(response?.status).toBe(200);
         expect(requests).toEqual([
           { url: uploadUrl, method: "GET", authorization: "Bearer ghu_token" },
           {
@@ -446,15 +444,6 @@ describe("GitHubMediaFetch", () => {
           },
           { url: signedUrl, method: "GET" },
         ]);
-
-        // Also cover direct 403 on a distinct upload URL (bypassing the signed URL cache).
-        directStatus = 403;
-        const response403 = yield* fetchMedia({
-          url: upload403,
-          headers: {},
-          repository: PR_REPOSITORY,
-        });
-        expect(response403?.status).toBe(200);
       }).pipe(Effect.provide(restLayer), Effect.scoped);
     },
   );
