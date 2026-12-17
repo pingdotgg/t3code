@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -10,6 +11,8 @@ import { T3_PROJECT_FILE_NAME, type T3ProjectFile } from "@t3tools/contracts";
 import { T3ProjectFileFromJson } from "@t3tools/shared/t3ProjectFile";
 
 const decodeT3ProjectFileJson = Schema.decodeEffect(T3ProjectFileFromJson);
+// A slow or unreachable workspace must not block project loading indefinitely.
+const T3_PROJECT_FILE_LOAD_TIMEOUT = Duration.seconds(5);
 
 export class T3ProjectFileLoadError extends Schema.TaggedError<
   T3ProjectFileLoadError,
@@ -51,39 +54,50 @@ export const make = Effect.gen(function* () {
   const load: T3ProjectFileLoader["Service"]["load"] = Effect.fn("T3ProjectFileLoader.load")(
     function* (workspaceRoot) {
       const filePath = path.join(workspaceRoot, T3_PROJECT_FILE_NAME);
-      const raw = yield* fileSystem.readFileString(filePath).pipe(
-        Effect.asSome,
-        Effect.catchTags({
-          PlatformError: (error) =>
-            error.reason._tag === "NotFound"
-              ? Effect.succeed(Option.none<string>())
-              : logT3ProjectFileLoadError(
-                  new T3ProjectFileLoadError({
-                    operation: "read",
-                    workspaceRoot,
-                    filePath,
-                    cause: error,
-                  }),
-                ).pipe(Effect.as(Option.none<string>())),
-        }),
-      );
-      if (Option.isNone(raw)) {
+      const loaded = yield* Effect.gen(function* () {
+        const raw = yield* fileSystem.readFileString(filePath).pipe(
+          Effect.asSome,
+          Effect.catchTags({
+            PlatformError: (error) =>
+              error.reason._tag === "NotFound"
+                ? Effect.succeed(Option.none<string>())
+                : logT3ProjectFileLoadError(
+                    new T3ProjectFileLoadError({
+                      operation: "read",
+                      workspaceRoot,
+                      filePath,
+                      cause: error,
+                    }),
+                  ).pipe(Effect.as(Option.none<string>())),
+          }),
+        );
+        if (Option.isNone(raw)) {
+          return Option.none<T3ProjectFile>();
+        }
+        return yield* decodeT3ProjectFileJson(raw.value).pipe(
+          Effect.asSome,
+          Effect.catchTags({
+            SchemaError: (error) =>
+              logT3ProjectFileLoadError(
+                new T3ProjectFileLoadError({
+                  operation: "decode",
+                  workspaceRoot,
+                  filePath,
+                  cause: error,
+                }),
+              ).pipe(Effect.as(Option.none<T3ProjectFile>())),
+          }),
+        );
+      }).pipe(Effect.timeoutOption(T3_PROJECT_FILE_LOAD_TIMEOUT));
+      if (Option.isNone(loaded)) {
+        yield* Effect.logWarning("Timed out loading the project file; continuing without it.", {
+          workspaceRoot,
+          filePath,
+          timeout: Duration.format(T3_PROJECT_FILE_LOAD_TIMEOUT),
+        });
         return Option.none<T3ProjectFile>();
       }
-      return yield* decodeT3ProjectFileJson(raw.value).pipe(
-        Effect.asSome,
-        Effect.catchTags({
-          SchemaError: (error) =>
-            logT3ProjectFileLoadError(
-              new T3ProjectFileLoadError({
-                operation: "decode",
-                workspaceRoot,
-                filePath,
-                cause: error,
-              }),
-            ).pipe(Effect.as(Option.none<T3ProjectFile>())),
-        }),
-      );
+      return loaded.value;
     },
   );
 

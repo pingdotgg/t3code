@@ -24,7 +24,9 @@ import { PROJECT_FAVICON_FALLBACK_MARKER } from "@t3tools/shared/projectFavicon"
 import { MCP_APP_MAX_HTML_BYTES } from "@t3tools/shared/mcpApp";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -1037,6 +1039,31 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         projectFaviconPath: icon,
       }).pipe(Effect.flip);
       expect(faviconError._tag).toBe("AssetProjectFaviconNotFoundError");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("serves the fallback favicon when project favicon resolution times out", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-favicon-timeout-" });
+      const started = yield* Deferred.make<void>();
+      const hangingResolver = ProjectFaviconResolver.ProjectFaviconResolver.of({
+        invalidate: () => Effect.void,
+        resolvePath: () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+      });
+      const fiber = yield* issueAssetUrl({
+        resource: { _tag: "project-favicon", cwd: root },
+      }).pipe(
+        Effect.provideService(ProjectFaviconResolver.ProjectFaviconResolver, hangingResolver),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("5 seconds");
+      const result = yield* Fiber.join(fiber);
+      expect(result.sourcePath).toBeUndefined();
+      expect(decodeURIComponent(result.relativeUrl.split("/").at(-1)!)).toBe(
+        PROJECT_FAVICON_FALLBACK_MARKER,
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 

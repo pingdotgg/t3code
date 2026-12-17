@@ -1622,6 +1622,105 @@ it.effect("keeps a folder added while a scan of the project folder waited to com
   }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
 
+it.effect("keeps syncing other projects when one project folder sync hangs", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const base = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-sync-isolation-" }),
+    );
+    const hungRoot = path.join(base, "hung");
+    const okRoot = path.join(base, "ok");
+    yield* fileSystem.makeDirectory(hungRoot, { recursive: true });
+    yield* fileSystem.makeDirectory(okRoot, { recursive: true });
+
+    const hangEnabled = yield* Ref.make(false);
+    const hangStarted = yield* Deferred.make<void>();
+    const initialScanCounts = yield* Ref.make<Record<string, number>>({});
+    const initialScansComplete = yield* Deferred.make<void>();
+    const hungGitPath = path.join(hungRoot, ".git");
+    const okGitPath = path.join(okRoot, ".git");
+    const fsOverride = {
+      ...fileSystem,
+      readDirectoryEntries: (directory: string) =>
+        Effect.gen(function* () {
+          if (directory === hungRoot && (yield* Ref.get(hangEnabled))) {
+            yield* Deferred.succeed(hangStarted, undefined);
+            return yield* Effect.never;
+          }
+          return yield* fileSystem.readDirectoryEntries(directory);
+        }),
+      exists: (target: string) =>
+        fileSystem.exists(target).pipe(
+          Effect.tap(() =>
+            Effect.gen(function* () {
+              if (target !== hungGitPath && target !== okGitPath) return;
+              const counts = yield* Ref.updateAndGet(initialScanCounts, (current) => ({
+                ...current,
+                [target]: (current[target] ?? 0) + 1,
+              }));
+              if ((counts[hungGitPath] ?? 0) >= 2 && (counts[okGitPath] ?? 0) >= 2) {
+                yield* Deferred.succeed(initialScansComplete, undefined);
+              }
+            }),
+          ),
+        ),
+    };
+
+    const eventSink = yield* EventSink.EventSinkV2;
+    const synced = yield* Queue.unbounded<ProjectId>();
+    const gatedSink = EventSink.EventSinkV2.of({
+      ...eventSink,
+      commitProjectCommand: (input) =>
+        eventSink
+          .commitProjectCommand(input)
+          .pipe(
+            Effect.tap(() =>
+              input.commandId.startsWith("project-folders:")
+                ? Queue.offer(synced, input.projectId)
+                : Effect.void,
+            ),
+          ),
+    });
+    const service = yield* ProjectService.make.pipe(
+      Effect.provideService(EventSink.EventSinkV2, gatedSink),
+      Effect.provideService(FileSystem.FileSystem, fsOverride),
+    );
+    const hungId = ProjectId.make("project:sync-isolation:hung");
+    const okId = ProjectId.make("project:sync-isolation:ok");
+    yield* service.create({
+      commandId: CommandId.make("command:sync-isolation:create-hung"),
+      projectId: hungId,
+      title: "Hung",
+      workspaceRoot: hungRoot,
+    });
+    yield* service.create({
+      commandId: CommandId.make("command:sync-isolation:create-ok"),
+      projectId: okId,
+      title: "Ok",
+      workspaceRoot: okRoot,
+    });
+    yield* Deferred.await(initialScansComplete);
+    yield* Effect.yieldNow;
+    yield* Effect.yieldNow;
+
+    yield* Ref.set(hangEnabled, true);
+    yield* TestClock.adjust("31 seconds");
+    yield* service.getById(hungId);
+    yield* Deferred.await(hangStarted);
+
+    yield* fileSystem.makeDirectory(path.join(okRoot, "api", ".git"), { recursive: true });
+    yield* service.getById(okId);
+    assert.equal(yield* Queue.take(synced), okId);
+    assert.deepEqual(Option.getOrThrow(yield* service.getById(okId)).trackedFolders, [
+      { path: path.join(okRoot, "api"), name: "api", discovered: true },
+    ]);
+
+    // Let the hung sync hit its timeout instead of pinning the scan permit.
+    yield* TestClock.adjust("5 seconds");
+  }).pipe(Effect.provide(layerProjectServiceDependencies)),
+);
+
 it.effect("rejects an update that waited on the lock while its project was deleted", () =>
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
