@@ -2738,6 +2738,123 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
+  it.effect("queued turns for another provider after a compaction share one reservation", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const threadId = ThreadId.make("runtime-compaction-queued-switch");
+      const id = (key: string) => `runtime-compaction-queued-switch-${key}`;
+      yield* settings.updateProviderInstance({
+        operation: "upsert",
+        instanceId: alternateInstanceId,
+        instance: { driver, enabled: true },
+      });
+      const alternate = { instanceId: alternateInstanceId, model: "gpt-5.5" };
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(id("create")),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId: ProjectId.make(id("project")),
+        title: "Compaction, then queued switch",
+        modelSelection: alternate,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      const send = (
+        key: string,
+        selection: ModelSelection,
+        dispatchMode: "start_immediately" | "queue_after_active" = "start_immediately",
+      ) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(id(key)),
+          threadId,
+          messageId: MessageId.make(id(key)),
+          text: key,
+          attachments: [],
+          modelSelection: selection,
+          dispatchMode: { type: dispatchMode },
+        });
+      const runOf = Effect.fn(function* (key: string) {
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        return projection.runs.find((run) => run.userMessageId === MessageId.make(id(key)))!;
+      });
+
+      // A compacts the thread, then starts another turn.
+      yield* send("compact", alternate);
+      const run = yield* runOf("compact");
+      const providerThread = (yield* orchestrator.getThreadProjection(
+        threadId,
+      )).providerThreads.find((candidate) => candidate.id === run.providerThreadId)!;
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(id("native")),
+            type: "provider-thread.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              ...providerThread,
+              nativeThreadRef: { driver, nativeId: "native-a", strength: "strong" },
+              status: "idle",
+              firstRunOrdinal: run.ordinal,
+              lastRunOrdinal: run.ordinal,
+            },
+          },
+          {
+            id: EventId.make(id("compaction")),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(id("compaction")),
+              threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId,
+              providerThreadId: providerThread.id,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed",
+              title: "Context compacted",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "compaction",
+              driver,
+            },
+          },
+          {
+            id: EventId.make(id("completed")),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      yield* send("long", alternate);
+
+      // Both queued turns for B continue one B session.
+      yield* send("b-first", modelSelection, "queue_after_active");
+      yield* send("b-second", modelSelection, "queue_after_active");
+      const first = yield* runOf("b-first");
+      const second = yield* runOf("b-second");
+      assert.strictEqual(first.status, "queued");
+      assert.strictEqual(second.providerThreadId, first.providerThreadId);
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect("dismisses message-capable questions directly and while settling", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

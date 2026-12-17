@@ -95,6 +95,7 @@ import {
   TurnItemId,
   TrimmedNonEmptyString,
   managedRuntimeModeCeilingMessage,
+  isQueuedProviderThreadPlaceholder,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
@@ -1879,11 +1880,13 @@ function rootProviderThreadsForProvider(
         providerThread.appThreadId === projection.thread.id &&
         providerThread.ownerNodeId === null &&
         !providerThreadPredatesBoundary(providerThread, boundary) &&
-        // Its native session still holds the context another session compacted since.
+        // Its native session still holds the context another session compacted since. A queued
+        // run's unused reservation holds none.
         !(
           compaction !== undefined &&
           compaction.providerThreadId !== providerThread.id &&
-          compaction.ordinal > (providerThread.lastRunOrdinal ?? 0)
+          compaction.ordinal > (providerThread.lastRunOrdinal ?? 0) &&
+          !isQueuedProviderThreadPlaceholder(providerThread)
         ),
     )
     .toSorted(
