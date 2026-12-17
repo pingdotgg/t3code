@@ -533,6 +533,7 @@ const isPreviewRefreshShortcut = (input: Electron.Input, platform: NodeJS.Platfo
   (platform === "darwin" ? input.meta && !input.control : input.control && !input.meta) &&
   !input.shift &&
   !input.alt &&
+  /^\p{L}$/u.test(input.key) &&
   resolveEventKeys({
     key: input.key,
     code: input.code,

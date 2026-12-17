@@ -626,6 +626,7 @@ describe("PreviewManager", () => {
     ["linux", false, true, "r", "KeyR", true],
     ["linux", false, true, "к", "KeyR", true],
     ["linux", false, true, "p", "KeyR", false],
+    ["linux", false, true, "'", "KeyR", false],
   ] as const)(
     "reloads the preview only on the platform refresh chord: %s meta=%s ctrl=%s key=%s code=%s",
     ([platform, meta, control, key, code, expected]) =>

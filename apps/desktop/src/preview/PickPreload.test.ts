@@ -123,9 +123,11 @@ it("keeps the tool while typing a tool key in the comment", () => {
   expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
 });
 
-it("switches tools by physical key on a non-Latin layout", () => {
+it("switches tools by physical key on a non-Latin layout, but not for punctuation", () => {
   startAnnotation();
 
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: ".", code: "KeyE" }));
+  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "в", code: "KeyD" }));
 
   expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("draw");

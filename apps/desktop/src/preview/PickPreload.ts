@@ -1882,7 +1882,8 @@ function startAnnotation(
       return;
     }
     if (shadowRoot.activeElement?.matches("input, textarea, select")) return;
-    const keys = resolveEventKeys(event);
+    // Only a letter falls back to its physical key; Dvorak's "." on KeyE is not E.
+    const keys = /^\p{L}$/u.test(event.key) ? resolveEventKeys(event) : new Set<string>();
     if (keys.has("v")) tool = "select";
     else if (keys.has("r")) tool = "marquee";
     else if (keys.has("d")) tool = "draw";
