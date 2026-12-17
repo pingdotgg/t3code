@@ -10,9 +10,6 @@ export const RunId = Context.Reference<string>("t3/vcs/worktreeCreationLock/RunI
 });
 
 const UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
-// Releases before the run id wrote only a creation id and released it in the same process, so
-// such a lock names no owner. No current server takes one.
-const UNOWNED_REASON = new RegExp(`^t3-create-${UUID}$`);
 const OWNED_REASON = new RegExp(`^t3-create-(${UUID})-${UUID}$`);
 
 const markerPath = Effect.fn("WorktreeCreationLock.markerPath")(function* (
@@ -56,13 +53,13 @@ export const release = Effect.fn("WorktreeCreationLock.release")(function* (
 
 /**
  * Whether the creation that took this lock can no longer be running: an earlier process of
- * this server took it. Another server's lock, or one of unknown origin, is not abandoned.
+ * this server took it. Another server's lock, or one of unknown origin, is not abandoned: that
+ * includes `t3-create-<uuid>` from releases before the run id, which names no owner.
  */
 export const isAbandoned = Effect.fn("WorktreeCreationLock.isAbandoned")(function* (
   stateDir: string,
   reason: string,
 ) {
-  if (UNOWNED_REASON.test(reason)) return true;
   const runId = OWNED_REASON.exec(reason)?.[1];
   if (runId === undefined || runId === (yield* RunId)) return false;
   const fileSystem = yield* FileSystem.FileSystem;

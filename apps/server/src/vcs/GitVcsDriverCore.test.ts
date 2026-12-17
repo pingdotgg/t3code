@@ -8660,6 +8660,40 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    // An older release's creator paused in post-checkout holds exactly this lock.
+    it.effect("refuses a forced removal under a creation lock that names no owner", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const worktreePath = path.join(yield* makeTmpDir("git-worktrees-"), "in-use");
+        yield* git(cwd, [
+          "worktree",
+          "add",
+          "--lock",
+          "--reason",
+          "t3-create-4598e130-3022-4e68-a0f7-2ac06f873e13",
+          "-b",
+          "feature/in-use",
+          worktreePath,
+          initialBranch,
+        ]);
+
+        const result = yield* Effect.result(
+          driver.removeWorktree({ cwd, path: worktreePath, force: true }),
+        );
+
+        assert.isTrue(Result.isFailure(result));
+        assert.isTrue(yield* fs.exists(path.join(worktreePath, ".git")));
+        assert.include(
+          yield* git(cwd, ["worktree", "list", "--porcelain"]),
+          "locked t3-create-4598e130-3022-4e68-a0f7-2ac06f873e13",
+        );
+      }),
+    );
+
     // A read-only folder stops the delete partway, as a dev server writing into it does.
     it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
       "loses nothing in a worktree whose folder cannot be fully deleted",
