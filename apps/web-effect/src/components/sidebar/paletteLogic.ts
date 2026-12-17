@@ -1936,11 +1936,6 @@ function searchGroups(
     );
   }
   const nowMs = Date.parse(input.now);
-  const ranked = rankSearchGroups(
-    searchable.map((group) => ({ group, items: group.items })),
-    (item, options) => scoreItem(item, query, nowMs, options),
-  );
-  const threadsMatch = ranked.some(({ group }) => group.id === "threads");
   // Message rows are for threads whose titles don't match, as apps/web's `withoutTitleMatches`.
   const candidates = searchesEverything
     ? input.messageMatches.flatMap((match) => {
@@ -1982,6 +1977,22 @@ function searchGroups(
   const phraseThreads = new Set(
     messages.flatMap((entry) => (isMessagePhraseMatch(entry.quality) ? [entry.thread] : [])),
   );
+  // Threads keep only the rows they can show: the limit, plus the secondary rows that sort below
+  // them and the rows a phrase match moves to the messages.
+  const ranked = rankSearchGroups(
+    searchable.map((group) => {
+      if (group.id !== "threads") return { group, items: group.items };
+      let secondaryCount = 0;
+      for (const item of group.items) if (item.secondary) secondaryCount += 1;
+      return {
+        group,
+        items: group.items,
+        limit: THREAD_LIMIT + secondaryCount + phraseThreads.size,
+      };
+    }),
+    (item, options) => scoreItem(item, query, nowMs, options),
+  );
+  const threadsMatch = ranked.some(({ group }) => group.id === "threads");
   const wholeNames: PaletteGroup[] = [];
   const groups: PaletteGroup[] = [];
   for (const { group, ranked: items } of ranked) {
