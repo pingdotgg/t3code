@@ -2133,6 +2133,9 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
           status: "running",
           startedAt,
           completedAt: null,
+          ...(session.model && session.model !== MUSE_DEFAULT_MODEL
+            ? { model: session.model }
+            : {}),
         };
         const turn: ActiveTurn = {
           input: turnInput,
