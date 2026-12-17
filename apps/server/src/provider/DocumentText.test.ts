@@ -460,6 +460,7 @@ describe("DocumentText", () => {
               "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>North</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>12</w:t></w:r></w:p><w:p><w:r><w:t>34</w:t></w:r></w:p></w:tc></w:tr></w:tbl>" +
               "<w:p><w:r><w:t>Fee </w:t></w:r><w:del><w:r><w:delText>$500</w:delText></w:r></w:del><w:ins><w:r><w:t>$700</w:t></w:r></w:ins></w:p>" +
               "<w:p><w:r><w:drawing><wps:wsp><wps:txbx><w:txbxContent><w:p><w:r><w:t>Callout box</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
+              "<w:p><w:r><w:t>Before </w:t><w:drawing><wps:wsp><wps:txbx><w:txbxContent><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Item</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Q1</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
               "<w:p><w:r><w:t>Open</w:t>" +
               picture('<wp:docPr name="Picture" descr="T3 &amp; Co"/>') +
               picture('<wp:docPr descr="./icon.png"/>') +
@@ -496,6 +497,7 @@ describe("DocumentText", () => {
             "North\t12 34",
             "Fee $700",
             "Callout box",
+            "Before \nItem\tQ1",
             "Open T3 & Co first.\n\nLogo",
             "Yield 1/2; scale by (a+b)/(2c)\nAdd 2 1/2 cups\n(1/2)/3; stack (n, k)\n1/x y vs 1/xy\n12",
             "2 sqrt(1/2)",
@@ -571,18 +573,21 @@ describe("DocumentText", () => {
               '<office:document-content xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0">' +
               '<office:automatic-styles><style:style style:name="Raised" style:family="text"><style:text-properties style:text-position="super 58%"/></style:style>' +
               '<style:style style:name="Shift" style:family="text"><style:text-properties style:text-position="33% 80%"/></style:style>' +
+              '<style:style style:name="Lowered" style:family="text"><style:text-properties style:text-position="sub 58%"/></style:style>' +
+              '<style:style style:name="Drop" style:family="text"><style:text-properties style:text-position="-33% 58%"/></style:style>' +
               '<style:style style:name="Hidden" style:family="text"><style:text-properties text:display="none" style:text-position="super"/></style:style></office:automatic-styles>' +
               "<office:body><office:text>" +
               "<text:tracked-changes><text:changed-region><text:deletion><text:p>$500</text:p></text:deletion></text:changed-region></text:tracked-changes>" +
               '<text:p>Fee <office:annotation><text:p>Reviewer note</text:p></office:annotation>$700<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>Includes freight.</text:p></text:note-body></text:note></text:p>' +
               '<text:p>10<text:span text:style-name="Raised">3</text:span><text:span text:style-name="Hidden">4</text:span> L vs 103 L and 10<text:span text:style-name="Shift">−12</text:span> L, ' +
               '10<text:span text:style-name="Raised"><text:a>2</text:a></text:span> m and 10<text:span text:style-name="Raised">−</text:span><text:span text:style-name="Raised">6</text:span> m</text:p>' +
+              '<text:p>log<text:span text:style-name="Lowered">2</text:span>16 = 4; H<text:span text:style-name="Drop">2</text:span>O</text:p>' +
               `<text:p>Before <draw:frame text:anchor-type="as-char"><draw:text-box><text:p>Sales</text:p>${odtSalesTable}<text:p>Net sales.</text:p></draw:text-box></draw:frame> after.</text:p>` +
               "</office:text></office:body></office:document-content>",
           },
           expected: [
             "Fee $700[1: Includes freight.]",
-            "10³ L vs 103 L and 10⁻¹² L, 10² m and 10⁻⁶ m",
+            "10³ L vs 103 L and 10⁻¹² L, 10² m and 10⁻⁶ m\nlog₂16 = 4; H₂O",
             "Before Sales\nItem\tQ1\tQ2\nRevenue\t100\t200\nNet sales. after.",
           ],
           absent: ["$500", "Reviewer note"],
@@ -692,10 +697,12 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v3.txt", "23 1/2");
             NodeFS.writeFileSync(path + "-v4.txt", "103 vs 103");
             NodeFS.writeFileSync(path + "-v5.txt", "log216 = 4; 10-3");
+            NodeFS.writeFileSync(path + "-v6.txt", "Before ItemQ1");
           }
           if (item.ext === "odt") {
             NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
             NodeFS.writeFileSync(path + "-v2.txt", "Revenue100200");
+            NodeFS.writeFileSync(path + "-v3.txt", "log216 = 4; H2O");
           }
           if (item.ext === "odp") NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
           if (item.ext === "xlsx" || item.ext === "ods")
@@ -718,9 +725,13 @@ describe("DocumentText", () => {
           const sidecar =
             item.ext === "epub"
               ? path + "-v5.txt"
-              : item.ext === "pptx" || item.ext === "docx"
+              : item.ext === "pptx"
                 ? path + "-v6.txt"
-                : extractedTextPath(path);
+                : item.ext === "odt"
+                  ? path + "-v4.txt"
+                  : item.ext === "docx"
+                    ? path + "-v7.txt"
+                    : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
         }
