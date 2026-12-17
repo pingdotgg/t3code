@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Local redirect fixture needs a plain Node HTTP server.
+import * as NodeHttp from "node:http";
 import * as NodeHttp2 from "node:http2";
 import * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
@@ -11,6 +13,7 @@ import {
   builtinFetchUsesHttp2,
   ignoreMacosTypeOfServiceEinval,
   installHttp1FetchDispatcher,
+  keepOutboundFetchOnHttp1,
 } from "./outboundHttp.ts";
 
 // Non-secret, self-signed 127.0.0.1 certificate, valid until 2126; ALPN h2 requires TLS.
@@ -90,6 +93,85 @@ describe("installHttp1FetchDispatcher", () => {
         expect(yield* versionViaBuiltinFetch()).toBe("1.1");
       }),
   );
+
+  it.effect.runIf(builtinFetchUsesHttp2(process.versions.undici))(
+    "keepOutboundFetchOnHttp1 keeps loopback HTTP redirects to TLS on HTTP/1.1",
+    () =>
+      Effect.gen(function* () {
+        const plain = yield* Effect.acquireRelease(
+          Effect.promise(
+            () =>
+              new Promise<NodeHttp.Server>((resolve) => {
+                const httpServer = NodeHttp.createServer((_request, response) => {
+                  response.writeHead(307, { Location: origin });
+                  response.end();
+                });
+                httpServer.listen(0, "127.0.0.1", () => resolve(httpServer));
+              }),
+          ),
+          (httpServer) =>
+            Effect.promise(
+              () =>
+                new Promise<void>((resolve) => {
+                  httpServer.closeAllConnections();
+                  httpServer.close(() => resolve());
+                }),
+            ),
+        );
+        const redirectUrl = `http://127.0.0.1:${(plain.address() as NodeNet.AddressInfo).port}/mcp`;
+        const originalFetch = globalThis.fetch;
+        try {
+          keepOutboundFetchOnHttp1();
+          expect(Undici.getGlobalDispatcher()).toBe(defaultDispatcher);
+          const redirectedVersion = yield* HttpClient.get(redirectUrl).pipe(
+            Effect.flatMap((response) => response.text),
+            Effect.provide(FetchHttpClient.layer),
+          );
+          expect(redirectedVersion).toBe("1.1");
+          expect(yield* versionViaBuiltinFetch()).toBe("1.1");
+          expect(globalThis.fetch).toBe(originalFetch);
+        } finally {
+          globalThis.fetch = originalFetch;
+        }
+      }).pipe(Effect.scoped),
+  );
+});
+
+describe("keepOutboundFetchOnHttp1", () => {
+  it("defers installing until the first fetch, restores fetch, and rejects on install failure", async () => {
+    const calls: Array<string> = [];
+    const baseFetch: typeof fetch = async (input) => {
+      calls.push(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      return new Response("ok");
+    };
+    const target = { fetch: baseFetch };
+    let installCount = 0;
+    let shouldFail = false;
+
+    const install = () => {
+      if (shouldFail) throw new Error("undici missing");
+      installCount += 1;
+    };
+    keepOutboundFetchOnHttp1("8.0.0", target, install);
+    // Calling twice stays idempotent.
+    keepOutboundFetchOnHttp1("8.0.0", target, install);
+    expect(installCount).toBe(0);
+
+    const capturedFetch = target.fetch;
+    shouldFail = true;
+    await expect(target.fetch("http://127.0.0.1:3773/mcp")).rejects.toThrow("undici missing");
+    expect(target.fetch).not.toBe(baseFetch);
+
+    shouldFail = false;
+    await target.fetch("http://127.0.0.1:3773/mcp");
+    expect(installCount).toBe(1);
+    expect(target.fetch).toBe(baseFetch);
+
+    // Even a previously captured reference never installs twice.
+    await capturedFetch("https://example.com/");
+    expect(installCount).toBe(1);
+    expect(calls).toEqual(["http://127.0.0.1:3773/mcp", "https://example.com/"]);
+  });
 });
 
 describe("ignoreMacosTypeOfServiceEinval", () => {

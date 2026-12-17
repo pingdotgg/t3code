@@ -41,9 +41,43 @@ export function installHttp1FetchDispatcher(): void {
   undici.setGlobalDispatcher(makeHttp1Dispatcher(undici));
 }
 
-/** Avoids uncaught idle-timeout errors on h2 streams (https://github.com/nodejs/undici/issues/5936). */
-export function keepOutboundFetchOnHttp1(): void {
-  if (builtinFetchUsesHttp2(process.versions.undici)) installHttp1FetchDispatcher();
+const HTTP1_FETCH_WRAPPER = Symbol("t3code.http1FetchWrapper");
+
+/**
+ * Avoids uncaught idle-timeout errors on h2 streams (https://github.com/nodejs/undici/issues/5936).
+ * Defers loading external `undici` until the first `fetch()` call so server boot and no-network
+ * CLI commands skip `require("undici")` at startup while preserving HTTP/1.1 for every fetch,
+ * including auto-followed redirects to HTTPS.
+ */
+export function keepOutboundFetchOnHttp1(
+  bundledUndiciVersion = process.versions.undici,
+  target: { fetch: typeof fetch } = globalThis,
+  install: () => void = installHttp1FetchDispatcher,
+): void {
+  if (!builtinFetchUsesHttp2(bundledUndiciVersion)) return;
+  const originalFetch = target.fetch as typeof fetch & { [HTTP1_FETCH_WRAPPER]?: true };
+  if (originalFetch[HTTP1_FETCH_WRAPPER]) return;
+  let installed = false;
+  const wrappedFetch: typeof fetch & { [HTTP1_FETCH_WRAPPER]?: true } = function fetch(
+    this: unknown,
+    input,
+    init,
+  ) {
+    if (!installed) {
+      try {
+        install();
+      } catch (error) {
+        return Promise.reject(error);
+      }
+      installed = true;
+      if (target.fetch === wrappedFetch) {
+        target.fetch = originalFetch;
+      }
+    }
+    return originalFetch.call(this, input, init);
+  };
+  wrappedFetch[HTTP1_FETCH_WRAPPER] = true;
+  target.fetch = wrappedFetch;
 }
 
 // @types/node does not declare setTypeOfService yet.
