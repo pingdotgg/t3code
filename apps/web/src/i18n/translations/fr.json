@@ -9551,9 +9551,6 @@
   "27462e1470f4846e": "Préparation de la saisie vocale",
   "3711f35d0ee40449": "Ajout du contexte joint à ce message en cours.",
   "1d6c2422201ab3f4": "Renvoyez quand sa puce est résolue.",
-  "72098eda1b60a0b2": "Ouvrir la bande ponytail",
-  "0629817fab80abdd": ["dernier ", ["cost"]],
-  "7fbf580adcdfcb9e": [["reuse"], " réutilisation"],
   "c8fad5135df89f95": "coût",
   "c7b3d403ee0da61f": ["dernier ", ["cost"], " · ⌀ ", ["average"]],
   "4e10c3529d9e6b8a": "jetons",
@@ -9570,7 +9567,10 @@
   "4359663da39882db": "temps de l’agent",
   "385d50910d7bca4f": "réutilisation",
   "a863aef8dd01641e": [["used"], " utilisés, ", ["created"], " nouveaux"],
-  "972334b269bdd611": "Compact",
+  "abe444839a8efe28": ["· dernier ", ["cost"]],
+  "0e97d97253ad9b0f": ["· ", ["reuse"], " réutilisation"],
+  "77cfcdf0c342b880": "Utilisation de la session",
+  "cc4fd64728c4ed27": "Niveau ponytail",
   "62a79f2a27bb1017": ["Réponse à ", ["titles"]],
   "4735b9b3b4d00deb": "En réponse à",
   "10f20fe7ed18a8e2": "Annuler la réponse",
@@ -9730,7 +9730,10 @@
   "366e6c777b0ab795": ["Afficher les détails : ", ["title"]],
   "270f946b0b1a240b": "Afficher les détails de l’avis",
   "6088a58ddd9117da": "Ignorer l’avertissement",
-  "c0f24c7a096224a2": [
+  "c19b9e961fc5eba5": "La vérification de fin a signalé un problème",
+  "6538c8e406f88ab8": "En attente de votre approbation ou de votre réponse",
+  "ccd7ccaa26296eb9": "Depuis votre dernier passage",
+  "2c0675cc4a73fd46": [
     [
       "count",
       "plural",
@@ -9738,16 +9741,8 @@
         "one": [["count"], " fichier modifié"],
         "other": [["count"], " fichiers modifiés"]
       }
-    ],
-    " (+",
-    ["additions"],
-    " −",
-    ["deletions"],
-    ")"
+    ]
   ],
-  "c19b9e961fc5eba5": "La vérification de fin a signalé un problème",
-  "6538c8e406f88ab8": "En attente de votre approbation ou de votre réponse",
-  "ccd7ccaa26296eb9": "Depuis votre dernier passage",
   "d31e91edd94e7cb8": ["Essayer ", ["name"]],
   "8af18b4dc099e213": ["Langage du code : ", ["language"]],
   "62e73a0258ffec13": "Rechercher un langage",

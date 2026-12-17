@@ -9529,9 +9529,6 @@
   "27462e1470f4846e": "Preparando a entrada de voz",
   "3711f35d0ee40449": "Ainda trazendo o contexto anexado para esta mensagem.",
   "1d6c2422201ab3f4": "Envie novamente quando o chip carregar.",
-  "72098eda1b60a0b2": "Abrir a faixa do ponytail",
-  "0629817fab80abdd": ["último ", ["cost"]],
-  "7fbf580adcdfcb9e": [["reuse"], " reuso"],
   "c8fad5135df89f95": "custo",
   "c7b3d403ee0da61f": ["último ", ["cost"], " · ⌀ ", ["average"]],
   "4e10c3529d9e6b8a": "tokens",
@@ -9548,7 +9545,10 @@
   "4359663da39882db": "tempo do agente",
   "385d50910d7bca4f": "reuso",
   "a863aef8dd01641e": [["used"], " usados, ", ["created"], " novos"],
-  "972334b269bdd611": "Compacto",
+  "abe444839a8efe28": ["· último ", ["cost"]],
+  "0e97d97253ad9b0f": ["· ", ["reuse"], " reuso"],
+  "77cfcdf0c342b880": "Uso da sessão",
+  "cc4fd64728c4ed27": "Nível do ponytail",
   "62a79f2a27bb1017": ["Respondendo a ", ["titles"]],
   "4735b9b3b4d00deb": "Respondendo a",
   "10f20fe7ed18a8e2": "Cancelar resposta",
@@ -9708,7 +9708,10 @@
   "366e6c777b0ab795": ["Mostrar detalhes: ", ["title"]],
   "270f946b0b1a240b": "Mostrar detalhes do aviso",
   "6088a58ddd9117da": "Dispensar aviso",
-  "c0f24c7a096224a2": [
+  "c19b9e961fc5eba5": "A verificação de conclusão relatou um problema",
+  "6538c8e406f88ab8": "Aguardando sua aprovação ou resposta",
+  "ccd7ccaa26296eb9": "Desde a sua última visita",
+  "2c0675cc4a73fd46": [
     [
       "count",
       "plural",
@@ -9716,16 +9719,8 @@
         "one": [["count"], " arquivo alterado"],
         "other": [["count"], " arquivos alterados"]
       }
-    ],
-    " (+",
-    ["additions"],
-    " −",
-    ["deletions"],
-    ")"
+    ]
   ],
-  "c19b9e961fc5eba5": "A verificação de conclusão relatou um problema",
-  "6538c8e406f88ab8": "Aguardando sua aprovação ou resposta",
-  "ccd7ccaa26296eb9": "Desde a sua última visita",
   "d31e91edd94e7cb8": ["Experimentar ", ["name"]],
   "8af18b4dc099e213": ["Linguagem do código: ", ["language"]],
   "62e73a0258ffec13": "Pesquisar linguagens",

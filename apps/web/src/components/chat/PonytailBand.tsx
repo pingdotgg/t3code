@@ -6,15 +6,23 @@ import {
   type PonytailBand as PonytailBandSnapshot,
   type ThreadId,
 } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
 import { part, plural, useGT } from "gt-react";
+import { ChevronDownIcon } from "lucide-react";
 
-import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
 import { serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
+import {
+  Menu,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuRadioItemIndicator,
+  MenuTrigger,
+} from "../ui/menu";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 
 const LEVELS = PonytailLevel.literals;
 
@@ -29,8 +37,8 @@ const elapsed = (ms: number) => {
 const usd = (value: number | null) => (value === null ? "–" : `$${value.toFixed(2)}`);
 
 /**
- * The ponytail plugin's band (github.com/DietrichGebert/ponytail) above a Claude thread's composer:
- * its level, and what the session cost, used and reused. One line until opened.
+ * The ponytail plugin's band (github.com/DietrichGebert/ponytail) in a Claude thread's composer
+ * header: what the session cost, used and reused, with details on click, and its level.
  */
 export function PonytailBand(props: {
   readonly environmentId: EnvironmentId;
@@ -41,7 +49,6 @@ export function PonytailBand(props: {
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
-  const [open, setOpen] = useLocalStorage("t3code:ponytail-band:open", false, Schema.Boolean);
   const result = useAtomValue(
     revisionedQuery(
       serverEnvironment.ponytailBand({
@@ -59,37 +66,12 @@ export function PonytailBand(props: {
   const dot = (
     <span
       aria-hidden
-      className={cn(band.level === "off" ? "text-muted-foreground" : "text-primary")}
-    >
-      ●
-    </span>
+      className={cn(
+        "size-1.5 rounded-full",
+        band.level === "off" ? "bg-muted-foreground" : "bg-primary",
+      )}
+    />
   );
-
-  if (!open) {
-    return (
-      <div
-        data-ponytail-band
-        className="flex items-center gap-3 px-2 pb-1 text-xs text-muted-foreground tabular-nums"
-      >
-        <Button
-          variant="ghost"
-          size="micro"
-          aria-label={gt`Open the ponytail band`}
-          onClick={() => setOpen(true)}
-        >
-          {dot}
-          <span className="text-foreground">{band.level}</span>
-        </Button>
-        <span className="text-foreground">{usd(band.costUsd)}</span>
-        {band.lastTurnCostUsd !== null ? (
-          <span>{gt`last ${{ cost: usd(band.lastTurnCostUsd) }}`}</span>
-        ) : null}
-        <span>{elapsed(band.agentMs)}</span>
-        {reuse !== null ? <span className="text-foreground">{gt`${{ reuse }} reuse`}</span> : null}
-      </div>
-    );
-  }
-
   const columns = [
     {
       label: gt`cost`,
@@ -119,36 +101,64 @@ export function PonytailBand(props: {
     },
   ];
   return (
-    <div
+    <span
       data-ponytail-band
-      className="@container mb-1.5 flex flex-col gap-2 rounded-lg border bg-card px-2 py-1.5 text-xs tabular-nums"
+      data-composer-header-item
+      className="flex min-w-0 items-center gap-0.5 tabular-nums"
     >
-      <div className="flex items-center gap-1">
-        {LEVELS.map((level) => (
-          <Button
-            key={level}
-            variant={level === band.level ? "secondary" : "ghost"}
-            size="micro"
-            aria-pressed={level === band.level}
-            onClick={() => props.onLevel(level)}
-          >
-            {level}
-          </Button>
-        ))}
-        <span className="flex-1" />
-        <Button variant="ghost" size="micro" onClick={() => setOpen(false)}>
-          {gt`Compact`}
-        </Button>
-      </div>
-      <div className="grid grid-cols-2 gap-2 border-t pt-1.5 @lg:grid-cols-4">
-        {columns.map((column) => (
-          <div key={column.label} className="min-w-0">
-            <div className="text-muted-foreground">{column.label}</div>
-            <div className="font-medium">{column.value}</div>
-            <div className="truncate text-muted-foreground">{column.sub}</div>
+      <Popover>
+        <PopoverTrigger render={<Button variant="ghost-muted" size="micro" className="min-w-0" />}>
+          <span className="text-foreground">{usd(band.costUsd)}</span>
+          {band.lastTurnCostUsd !== null ? (
+            <span className="hidden @md/composer-surface:inline">
+              {gt`· last ${{ cost: usd(band.lastTurnCostUsd) }}`}
+            </span>
+          ) : null}
+          <span className="hidden @lg/composer-surface:inline">· {elapsed(band.agentMs)}</span>
+          {reuse !== null ? (
+            <span className="hidden @sm/composer-surface:inline">{gt`· ${{ reuse }} reuse`}</span>
+          ) : null}
+        </PopoverTrigger>
+        <PopoverPopup side="top" align="end" aria-label={gt`Session usage`}>
+          <div className="grid grid-cols-2 gap-3 text-xs tabular-nums sm:grid-cols-4">
+            {columns.map((column) => (
+              <div key={column.label} className="min-w-0">
+                <div className="text-muted-foreground">{column.label}</div>
+                <div className="font-medium">{column.value}</div>
+                <div className="truncate text-muted-foreground">{column.sub}</div>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
-    </div>
+        </PopoverPopup>
+      </Popover>
+      <Menu>
+        <MenuTrigger
+          render={<Button variant="ghost" size="micro" aria-label={gt`Ponytail level`} />}
+        >
+          {dot}
+          <span className="font-medium">{band.level}</span>
+          <ChevronDownIcon className="text-muted-foreground" />
+        </MenuTrigger>
+        <MenuPopup side="top" align="end">
+          <MenuRadioGroup
+            aria-label={gt`Ponytail level`}
+            value={band.level}
+            onValueChange={(next: string) => {
+              const level = LEVELS.find((candidate) => candidate === next);
+              if (level !== undefined && level !== band.level) props.onLevel(level);
+            }}
+          >
+            {LEVELS.map((level) => (
+              <MenuRadioItem key={level} value={level} closeOnClick>
+                <span className="flex items-center gap-3">
+                  <span className="flex-1">{level}</span>
+                  <MenuRadioItemIndicator />
+                </span>
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+        </MenuPopup>
+      </Menu>
+    </span>
   );
 }

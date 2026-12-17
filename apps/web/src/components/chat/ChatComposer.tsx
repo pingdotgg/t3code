@@ -99,6 +99,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { createPortal, flushSync } from "react-dom";
@@ -512,6 +513,8 @@ export interface ChatComposerProps {
   isPreparingWorktree: boolean;
   canSteer: boolean;
   bannerItems: readonly ComposerBannerStackItem[];
+  /** Items for the thin row at the top of the card; the row hides while none of them render. */
+  header?: ReactNode;
   /** The Scroll to end button is showing just above the composer, where the level pill floats. */
   scrollToEndShown?: boolean;
   resumeCompactionTokens: number | null;
@@ -4765,6 +4768,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               composerProviderState.composerSurfaceClassName,
             )}
           >
+            {props.header === undefined || showCollapsedMobilePromptRow ? null : (
+              <div className="flex h-9 items-center gap-2 border-b border-border/60 px-2 text-xs whitespace-nowrap text-muted-foreground not-has-data-[composer-header-item]:hidden">
+                {props.header}
+              </div>
+            )}
             {showCollapsedMobilePromptRow ? (
               <div className="flex items-center justify-between gap-2 px-3 py-2">
                 <button

@@ -9575,9 +9575,6 @@
   "27462e1470f4846e": "Spracheingabe wird vorbereitet",
   "3711f35d0ee40449": "Angehängter Kontext wird noch in diese Nachricht übernommen.",
   "1d6c2422201ab3f4": "Sende erneut, sobald der Chip aufgelöst ist.",
-  "72098eda1b60a0b2": "Ponytail-Leiste öffnen",
-  "0629817fab80abdd": ["zuletzt ", ["cost"]],
-  "7fbf580adcdfcb9e": [["reuse"], " Wiederverwendung"],
   "c8fad5135df89f95": "Kosten",
   "c7b3d403ee0da61f": ["zuletzt ", ["cost"], " · ⌀ ", ["average"]],
   "4e10c3529d9e6b8a": "Tokens",
@@ -9594,7 +9591,10 @@
   "4359663da39882db": "Agentenzeit",
   "385d50910d7bca4f": "Wiederverwendung",
   "a863aef8dd01641e": [["used"], " verwendet, ", ["created"], " neu"],
-  "972334b269bdd611": "Kompakt",
+  "abe444839a8efe28": ["· zuletzt ", ["cost"]],
+  "0e97d97253ad9b0f": ["· ", ["reuse"], " Wiederverwendung"],
+  "77cfcdf0c342b880": "Sitzungsnutzung",
+  "cc4fd64728c4ed27": "Ponytail-Stufe",
   "62a79f2a27bb1017": ["Antwort auf ", ["titles"]],
   "4735b9b3b4d00deb": "Antwort auf",
   "10f20fe7ed18a8e2": "Antwort abbrechen",
@@ -9754,7 +9754,10 @@
   "366e6c777b0ab795": ["Details anzeigen: ", ["title"]],
   "270f946b0b1a240b": "Hinweisdetails anzeigen",
   "6088a58ddd9117da": "Warnung schließen",
-  "c0f24c7a096224a2": [
+  "c19b9e961fc5eba5": "Die Abschlussprüfung hat ein Problem gemeldet",
+  "6538c8e406f88ab8": "Wartet auf deine Genehmigung oder Antwort",
+  "ccd7ccaa26296eb9": "Seit deinem letzten Blick",
+  "2c0675cc4a73fd46": [
     [
       "count",
       "plural",
@@ -9762,16 +9765,8 @@
         "one": [["count"], " Datei geändert"],
         "other": [["count"], " Dateien geändert"]
       }
-    ],
-    " (+",
-    ["additions"],
-    " −",
-    ["deletions"],
-    ")"
+    ]
   ],
-  "c19b9e961fc5eba5": "Die Abschlussprüfung hat ein Problem gemeldet",
-  "6538c8e406f88ab8": "Wartet auf deine Genehmigung oder Antwort",
-  "ccd7ccaa26296eb9": "Seit deinem letzten Blick",
   "d31e91edd94e7cb8": ["", ["name"], " ausprobieren"],
   "8af18b4dc099e213": ["Codesprache: ", ["language"]],
   "62e73a0258ffec13": "Sprachen durchsuchen",

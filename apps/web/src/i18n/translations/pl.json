@@ -10475,9 +10475,6 @@
   "27462e1470f4846e": "Przygotowywanie wprowadzania głosowego",
   "3711f35d0ee40449": "Nadal trwa dołączanie załączonego kontekstu do tej wiadomości.",
   "1d6c2422201ab3f4": "Wyślij ponownie, gdy jego kafelek będzie gotowy.",
-  "72098eda1b60a0b2": "Otwórz pasek ponytail",
-  "0629817fab80abdd": ["ostatnio ", ["cost"]],
-  "7fbf580adcdfcb9e": [["reuse"], " ponowne użycie"],
   "c8fad5135df89f95": "koszt",
   "c7b3d403ee0da61f": ["ostatnio ", ["cost"], " · ⌀ ", ["average"]],
   "4e10c3529d9e6b8a": "tokeny",
@@ -10496,7 +10493,10 @@
   "4359663da39882db": "czas agenta",
   "385d50910d7bca4f": "ponowne użycie",
   "a863aef8dd01641e": [["used"], " użytych, ", ["created"], " nowych"],
-  "972334b269bdd611": "Kompaktowo",
+  "abe444839a8efe28": ["· ostatnio ", ["cost"]],
+  "0e97d97253ad9b0f": ["· ", ["reuse"], " ponowne użycie"],
+  "77cfcdf0c342b880": "Użycie sesji",
+  "cc4fd64728c4ed27": "Poziom ponytail",
   "62a79f2a27bb1017": ["Odpowiadanie na ", ["titles"]],
   "4735b9b3b4d00deb": "Odpowiadanie na",
   "10f20fe7ed18a8e2": "Anuluj odpowiedź",
@@ -10662,7 +10662,10 @@
   "366e6c777b0ab795": ["Pokaż szczegóły: ", ["title"]],
   "270f946b0b1a240b": "Pokaż szczegóły informacji",
   "6088a58ddd9117da": "Zamknij ostrzeżenie",
-  "c0f24c7a096224a2": [
+  "c19b9e961fc5eba5": "Kontrola ukończenia zgłosiła problem",
+  "6538c8e406f88ab8": "Oczekiwanie na Twoją akceptację lub odpowiedź",
+  "ccd7ccaa26296eb9": "Od Twojej ostatniej wizyty",
+  "2c0675cc4a73fd46": [
     [
       "count",
       "plural",
@@ -10672,16 +10675,8 @@
         "many": [["count"], " zmienionych plików"],
         "other": [["count"], " zmienionych plików"]
       }
-    ],
-    " (+",
-    ["additions"],
-    " −",
-    ["deletions"],
-    ")"
+    ]
   ],
-  "c19b9e961fc5eba5": "Kontrola ukończenia zgłosiła problem",
-  "6538c8e406f88ab8": "Oczekiwanie na Twoją akceptację lub odpowiedź",
-  "ccd7ccaa26296eb9": "Od Twojej ostatniej wizyty",
   "d31e91edd94e7cb8": ["Wypróbuj ", ["name"]],
   "8af18b4dc099e213": ["Język kodu: ", ["language"]],
   "62e73a0258ffec13": "Szukaj języków",

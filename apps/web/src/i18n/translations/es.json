@@ -9489,9 +9489,6 @@
   "27462e1470f4846e": "Preparando la entrada de voz",
   "3711f35d0ee40449": "Aún se está incorporando el contexto adjunto a este mensaje.",
   "1d6c2422201ab3f4": "Vuelve a enviar cuando se resuelva su chip.",
-  "72098eda1b60a0b2": "Abrir la banda de ponytail",
-  "0629817fab80abdd": ["último ", ["cost"]],
-  "7fbf580adcdfcb9e": [["reuse"], " reutilización"],
   "c8fad5135df89f95": "coste",
   "c7b3d403ee0da61f": ["último ", ["cost"], " · ⌀ ", ["average"]],
   "4e10c3529d9e6b8a": "tokens",
@@ -9508,7 +9505,10 @@
   "4359663da39882db": "tiempo del agente",
   "385d50910d7bca4f": "reutilización",
   "a863aef8dd01641e": [["used"], " usados, ", ["created"], " nuevos"],
-  "972334b269bdd611": "Compacto",
+  "abe444839a8efe28": ["· último ", ["cost"]],
+  "0e97d97253ad9b0f": ["· ", ["reuse"], " reutilización"],
+  "77cfcdf0c342b880": "Uso de la sesión",
+  "cc4fd64728c4ed27": "Nivel de ponytail",
   "62a79f2a27bb1017": ["Respondiendo a ", ["titles"]],
   "4735b9b3b4d00deb": "Respondiendo a",
   "10f20fe7ed18a8e2": "Cancelar respuesta",
@@ -9668,7 +9668,10 @@
   "366e6c777b0ab795": ["Mostrar detalles: ", ["title"]],
   "270f946b0b1a240b": "Mostrar detalles del aviso",
   "6088a58ddd9117da": "Descartar advertencia",
-  "c0f24c7a096224a2": [
+  "c19b9e961fc5eba5": "La comprobación de finalización informó de un problema",
+  "6538c8e406f88ab8": "Esperando tu aprobación o respuesta",
+  "ccd7ccaa26296eb9": "Desde tu última visita",
+  "2c0675cc4a73fd46": [
     [
       "count",
       "plural",
@@ -9676,16 +9679,8 @@
         "one": [["count"], " archivo modificado"],
         "other": [["count"], " archivos modificados"]
       }
-    ],
-    " (+",
-    ["additions"],
-    " −",
-    ["deletions"],
-    ")"
+    ]
   ],
-  "c19b9e961fc5eba5": "La comprobación de finalización informó de un problema",
-  "6538c8e406f88ab8": "Esperando tu aprobación o respuesta",
-  "ccd7ccaa26296eb9": "Desde tu última visita",
   "d31e91edd94e7cb8": ["Probar ", ["name"]],
   "8af18b4dc099e213": ["Lenguaje del código: ", ["language"]],
   "62e73a0258ffec13": "Buscar lenguajes",
