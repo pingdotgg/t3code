@@ -17,6 +17,7 @@ export function SonderMark({
   className?: string;
 }) {
   const clipId = useId();
+  const litCount = Math.min(8, Math.max(0, state.lit));
   const cut = size <= 32 ? "small" : "master";
   const half = SONDER_DIAMOND_HALF_DIAGONAL[cut];
   const diamondPath = `M50 ${50 - half} L${50 + half} 50 L50 ${50 + half} L${50 - half} 50 Z`;
@@ -36,7 +37,8 @@ export function SonderMark({
       data-pulse={state.pulse ? "true" : "false"}
     >
       {sonderSquares(cut).map((square, index) => {
-        const lit = index < state.lit;
+        const lit = index < litCount;
+        const animated = state.pulse && (lit || litCount === 0);
         return (
           <rect
             key={`${square.x}-${square.y}`}
@@ -47,9 +49,9 @@ export function SonderMark({
             className={cn(
               "fill-current",
               !lit && "opacity-20",
-              lit && state.pulse && "motion-safe:animate-status-pulse",
+              animated && "motion-safe:animate-status-pulse",
             )}
-            style={lit && state.pulse ? { animationDelay: `${index * 120}ms` } : undefined}
+            style={animated ? { animationDelay: `${index * 120}ms` } : undefined}
             data-lit={lit ? "true" : "false"}
           />
         );
