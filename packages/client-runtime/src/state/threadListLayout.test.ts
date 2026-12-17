@@ -12,6 +12,7 @@ import {
   resolveThreadSwipeButtons,
   threadTitleActions,
 } from "./threadList.ts";
+import { resolveThreadActivityTimestamp } from "./threadSort.ts";
 
 const NOW = "2026-06-02T00:00:00.000Z";
 const [pinned, active, working, settledOpen, settledOther] = previewThreads({
@@ -49,6 +50,37 @@ it("keeps flat project-folder rows in send order when threads share a hidden gro
     isWorking: () => false,
   });
   expect(activeThreads.map((row) => row.id)).toEqual(["latest", "middle-grouped", "older-grouped"]);
+});
+
+it("keeps project-folder rows in the order of the activity time each row shows", () => {
+  const at = (minute: number) => `2026-06-01T00:0${minute}:00.000Z`;
+  const thread = (id: string, sentAt: string, runAt: string) => ({
+    ...active!,
+    id: ThreadId.make(id),
+    createdAt: at(0),
+    latestUserAuthoredMessageAt: sentAt,
+    latestUserMessageAt: runAt,
+    latestRun: {
+      ...active!.latestRun!,
+      requestedAt: runAt,
+      startedAt: runAt,
+      completedAt: runAt,
+    },
+    group: null,
+  });
+  const { activeThreads } = partitionThreadList({
+    threads: [
+      thread("bravo", at(2), at(2)),
+      thread("charlie", at(3), at(3)),
+      // Another thread handed work to alpha with t3_thread_send: a user-role message the user did not write.
+      thread("alpha", at(1), at(5)),
+    ],
+    now: NOW,
+    sortActiveBySend: true,
+    isWorking: () => false,
+  });
+  const shown = activeThreads.map((row) => Date.parse(resolveThreadActivityTimestamp(row)!));
+  expect(shown).toEqual(shown.toSorted((left, right) => right - left));
 });
 
 it("swaps Snooze into full swipe without promoting the second button when snooze is gated", () => {
