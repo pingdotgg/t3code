@@ -16,7 +16,8 @@ import {
 import { useUiStateStore } from "../../uiStateStore";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { collectMissionThreads, MISSION_GROUPS, type MissionGroup } from "./mission.logic";
+import { collectMissionThreads, MISSION_GROUPS } from "./mission.logic";
+import { MissionMiniStrip } from "./MissionMiniStrip";
 
 interface MiniWindow {
   readonly name: string;
@@ -69,13 +70,6 @@ export async function openMissionMini(): Promise<void> {
   }
 }
 
-const GROUP_DOT: Record<MissionGroup, string> = {
-  needs: "bg-warning",
-  working: "bg-info",
-  failed: "bg-destructive",
-  done: "bg-success",
-};
-
 function MiniAgents() {
   const gt = useGT();
   const navigate = useNavigate();
@@ -90,57 +84,33 @@ function MiniAgents() {
     localLastVisitedAt,
     `${nowMinute}:00.000Z`,
   ).toSorted((a, b) => MISSION_GROUPS.indexOf(a.group) - MISSION_GROUPS.indexOf(b.group));
-  const labels: Record<MissionGroup, string> = {
-    needs: gt`Needs you`,
-    working: gt({ context: "mission control group" })`Working`,
-    done: gt({ context: "mission control group" })`Done`,
-    failed: gt({ context: "mission control group" })`Failed`,
-  };
   return (
     <div className="flex h-dvh min-h-0 flex-col bg-background text-foreground">
       <title>{gt`Agents`}</title>
       {entries.length === 0 ? (
-        <p className="m-auto px-4 text-center text-sm text-muted-foreground">
+        <p className="m-auto px-2 text-center text-xs text-muted-foreground">
           <T>No agents running</T>
         </p>
       ) : (
-        <ul className="min-h-0 flex-1 overflow-y-auto p-1.5">
-          {entries.map(({ thread, group }) => (
-            <li key={`${thread.environmentId}:${thread.id}`}>
-              <button
-                type="button"
-                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                onClick={() => {
-                  void window.desktopBridge?.revealWindow();
-                  void navigate({
-                    to: "/$environmentId/$threadId",
-                    params: buildThreadRouteParams({
-                      environmentId: thread.environmentId,
-                      threadId: thread.id,
-                    }),
-                  });
-                }}
-              >
-                <span
-                  role="img"
-                  aria-label={labels[group]}
-                  className={`size-2 shrink-0 rounded-full ${GROUP_DOT[group]}`}
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium">{thread.title}</span>
-                  <span className="block truncate text-xs text-muted-foreground">
-                    {projects.find(
-                      (project) =>
-                        project.environmentId === thread.environmentId &&
-                        project.id === thread.projectId,
-                    )?.title ?? ""}{" "}
-                    · {labels[group]}
-                  </span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <MissionMiniStrip
+          entries={entries}
+          projectTitle={(thread) =>
+            projects.find(
+              (project) =>
+                project.environmentId === thread.environmentId && project.id === thread.projectId,
+            )?.title ?? ""
+          }
+          onOpen={(thread) => {
+            void window.desktopBridge?.revealWindow();
+            void navigate({
+              to: "/$environmentId/$threadId",
+              params: buildThreadRouteParams({
+                environmentId: thread.environmentId,
+                threadId: thread.id,
+              }),
+            });
+          }}
+        />
       )}
     </div>
   );

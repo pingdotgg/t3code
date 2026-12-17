@@ -106,7 +106,7 @@ const TITLEBAR_LIGHT_SYMBOL_COLOR = "#000000";
 const TITLEBAR_DARK_SYMBOL_COLOR = "#ffffff";
 const MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS = 500;
 // Wide enough for the right panel to sit beside the chat instead of opening as a sheet.
-const MISSION_MINI_SIZE = { width: 320, height: 420 } as const;
+const MISSION_MINI_SIZE = { width: 88, height: 480 } as const;
 const THREAD_POPOUT_SIZE = { width: 1080, height: 800 } as const;
 const DEVELOPMENT_LOAD_RETRY_DELAYS_MS = [100, 250, 500, 1_000, 2_000] as const;
 const RENDERER_RECOVERY_RELOAD_DELAY_MS = 500;
@@ -905,7 +905,7 @@ export const make = Effect.gen(function* () {
               Electron.screen.getDisplayMatching(window.getBounds()).workArea,
               MISSION_MINI_SIZE,
             ),
-            minWidth: 240,
+            minWidth: 72,
             minHeight: 200,
             autoHideMenuBar: true,
             backgroundColor: window.getBackgroundColor(),

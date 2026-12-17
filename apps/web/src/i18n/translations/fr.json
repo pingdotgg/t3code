@@ -21799,7 +21799,10 @@
   "9e36a44713042d0f": "Mini-fenêtre",
   "d336cb55e97b72dc": "Nothing needs your attention",
   "bfbdbaaf30b829d8": "Threads that wait on you, run, finish or fail show up here.",
+  "1247240cc241de8a": ["Contexte ", ["percent"], "%"],
   "a64f5a4f9ebd5d66": "Aucun agent en cours",
+  "2809aeaf6482b9b8": "Votre réponse",
+  "3c1b66a2c683daa3": "Envoyer",
   "915c92ecde05b381": "En attente",
   "231c9f85d96ddef0": ["Ticket ", ["key"], " : ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
