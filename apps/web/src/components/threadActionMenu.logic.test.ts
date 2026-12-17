@@ -141,4 +141,16 @@ describe("buildSidebarThreadMenuItems", () => {
       "delete",
     ]);
   });
+
+  it("includes an enabled Select threads entry when canSelect is true even for read-only clients", () => {
+    const items = buildSidebarThreadMenuItems({
+      ...baseState,
+      canOperate: false,
+      canTriage: false,
+      canSelect: true,
+      confirmsDelete: false,
+    });
+    const selectItem = items.find((item) => item.id === "select");
+    expect(selectItem).toEqual({ id: "select", label: "Select threads" });
+  });
 });

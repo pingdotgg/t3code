@@ -1,11 +1,15 @@
 import { create } from "zustand";
 
 export interface ThreadSelectionState {
+  selectionMode: boolean;
   selectedThreadKeys: ReadonlySet<string>;
   anchorThreadKey: string | null;
 }
 
 interface ThreadSelectionStore extends ThreadSelectionState {
+  enterSelectionMode: (initialThreadKeys?: readonly string[]) => void;
+  selectAll: (threadKeys: readonly string[]) => void;
+  deselectAll: () => void;
   /** The open thread looks selected, so a new selection starts from it. */
   toggleThread: (threadKey: string, openThreadKey?: string | null) => void;
   /** Requires ordered scoped thread keys from the same project. */
@@ -30,13 +34,48 @@ export function getThreadKeysToDeselectAfterDelete(
 }
 
 export const useThreadSelectionStore = create<ThreadSelectionStore>((set, get) => ({
+  selectionMode: false,
   selectedThreadKeys: EMPTY_SET,
   anchorThreadKey: null,
+
+  enterSelectionMode: (initialThreadKeys) => {
+    set((state) => {
+      if (initialThreadKeys !== undefined) {
+        return {
+          selectionMode: true,
+          selectedThreadKeys: new Set(initialThreadKeys),
+          anchorThreadKey: initialThreadKeys.at(-1) ?? null,
+        };
+      }
+      if (state.selectionMode) return state;
+      return { selectionMode: true };
+    });
+  },
+
+  selectAll: (threadKeys) => {
+    set({
+      selectedThreadKeys: new Set(threadKeys),
+      anchorThreadKey: threadKeys.at(-1) ?? null,
+    });
+  },
+
+  deselectAll: () => {
+    set({
+      selectionMode: true,
+      selectedThreadKeys: EMPTY_SET,
+      anchorThreadKey: null,
+    });
+  },
 
   toggleThread: (threadKey, openThreadKey = null) => {
     set((state) => {
       const next = new Set(state.selectedThreadKeys);
-      if (next.size === 0 && openThreadKey !== null && openThreadKey !== threadKey) {
+      if (
+        !state.selectionMode &&
+        next.size === 0 &&
+        openThreadKey !== null &&
+        openThreadKey !== threadKey
+      ) {
         next.add(openThreadKey);
         next.add(threadKey);
       } else if (next.has(threadKey)) {
@@ -54,7 +93,10 @@ export const useThreadSelectionStore = create<ThreadSelectionStore>((set, get) =
 
   rangeSelectTo: (threadKey, orderedThreadKeys, openThreadKey = null) => {
     set((state) => {
-      const anchor = state.selectedThreadKeys.size === 0 ? openThreadKey : state.anchorThreadKey;
+      const anchor =
+        !state.selectionMode && state.selectedThreadKeys.size === 0
+          ? openThreadKey
+          : state.anchorThreadKey;
       if (anchor === null) {
         const next = new Set(state.selectedThreadKeys);
         next.add(threadKey);
@@ -84,8 +126,14 @@ export const useThreadSelectionStore = create<ThreadSelectionStore>((set, get) =
 
   clearSelection: () => {
     const state = get();
-    if (state.selectedThreadKeys.size === 0 && state.anchorThreadKey === null) return;
-    set({ selectedThreadKeys: EMPTY_SET, anchorThreadKey: null });
+    if (
+      !state.selectionMode &&
+      state.selectedThreadKeys.size === 0 &&
+      state.anchorThreadKey === null
+    ) {
+      return;
+    }
+    set({ selectionMode: false, selectedThreadKeys: EMPTY_SET, anchorThreadKey: null });
   },
 
   removeFromSelection: (threadKeys) => {

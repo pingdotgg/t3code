@@ -147,6 +147,7 @@ import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { InlineButton } from "../ui/button";
+import { CheckboxMark } from "../ui/checkbox";
 import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -917,6 +918,7 @@ type SidebarThreadRowProps = {
   timestampFormat: TimestampFormat;
   onThreadClick: (event: ReactMouseEvent, threadRef: ScopedThreadRef) => void;
   onThreadActivate: (threadRef: ScopedThreadRef) => void;
+  onThreadToggleSelect?: ((threadRef: ScopedThreadRef, shiftKey: boolean) => void) | undefined;
   onStartRename: (threadRef: ScopedThreadRef, title: string) => void;
   onRenameTitleChange: (title: string) => void;
   onCommitRename: (threadRef: ScopedThreadRef, title: string) => void;
@@ -1025,6 +1027,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     onStartRename,
     onThreadActivate,
     onThreadClick,
+    onThreadToggleSelect,
     onUnsettle,
     onUnsnooze,
     onUnpin,
@@ -1065,6 +1068,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
   const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
   const isSelected = useThreadSelectionStore((state) => state.selectedThreadKeys.has(threadKey));
+  const selectionMode = useThreadSelectionStore((state) => state.selectionMode);
+  const showSelectionControl = useThreadSelectionStore(
+    (state) => state.selectionMode || state.selectedThreadKeys.size > 0,
+  );
   const openPrLink = useOpenPrLink();
   const runningTerminalIds = useThreadRunningTerminalIds({
     environmentId: thread.environmentId,
@@ -1183,6 +1190,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const handleKeyDown = (event: ReactKeyboardEvent) => {
     if (event.target !== event.currentTarget) return;
     if (
+      !selectionMode &&
       event.key === "F2" &&
       !isRenaming &&
       readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
@@ -1193,10 +1201,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     }
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
+    if (selectionMode && onThreadToggleSelect) {
+      onThreadToggleSelect(threadRef, event.shiftKey);
+      return;
+    }
     onThreadActivate(threadRef);
   };
   const handleDoubleClick = (event: ReactMouseEvent) => {
     if (
+      selectionMode ||
       !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) ||
       isRenaming ||
       event.metaKey ||
@@ -1280,9 +1293,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const showSnoozeButton =
     canTriageThread && props.snoozeSupported && canSnooze(thread, { now: snoozeGateNow });
   // Closing here, not just masking, keeps the menu from reopening when the button returns.
-  if (snoozeMenuOpenRaw && !showSnoozeButton) setSnoozeMenuOpen(false);
-  const snoozeMenuOpen = snoozeMenuOpenRaw && showSnoozeButton;
-  const hasStatusSlotControls = props.settlementSupported || showSnoozeButton || hasUnsentDraft;
+  if (snoozeMenuOpenRaw && (!showSnoozeButton || selectionMode)) setSnoozeMenuOpen(false);
+  const snoozeMenuOpen = snoozeMenuOpenRaw && showSnoozeButton && !selectionMode;
+  const hasStatusSlotControls =
+    !selectionMode && (props.settlementSupported || showSnoozeButton || hasUnsentDraft);
   const jumpHintLabel = snoozeMenuOpen ? null : props.jumpLabel;
   const handlePrClick = (event: ReactMouseEvent<HTMLElement>, targetUrl?: string) => {
     const url = targetUrl ?? pr?.url ?? currentLinkedPr?.url;
@@ -1308,6 +1322,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           : shouldRecede
             ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
             : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
+    isSelected && "ring-1 ring-inset ring-primary/50 light:ring-primary/50",
     shouldRecede &&
       (status === "preparing" || status === "working") &&
       "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
@@ -1862,9 +1877,26 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     const controlsTakeRoom = outline && "group-any-hover/sidebar-row:static";
     // The label only steps aside for a control that takes its place.
     const hoverControlRenders =
-      variantAction === "unsnooze"
+      !selectionMode &&
+      (variantAction === "unsnooze"
         ? props.snoozeSupported
-        : props.settlementSupported || (variantAction !== "unsettle" && showSnoozeButton);
+        : props.settlementSupported || (variantAction !== "unsettle" && showSnoozeButton));
+    const selectionToggleMark =
+      showSelectionControl && !props.preview ? (
+        <span
+          data-selection-toggle
+          className={cn(
+            "inline-flex shrink-0 items-center justify-center",
+            inFolder &&
+              !outline &&
+              (multiline
+                ? "absolute start-2.5 top-2.5 z-10"
+                : "absolute start-2.5 top-1/2 z-10 -translate-y-1/2"),
+          )}
+        >
+          <CheckboxMark checked={isSelected} variant="contrast" />
+        </span>
+      ) : null;
     return (
       <li
         data-thread-item={threadKey}
@@ -1910,7 +1942,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         ) : null}
         <ThreadHoverCardTrigger
           card={detailsTooltip}
-          disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}
+          disabled={
+            isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview || selectionMode
+          }
           render={
             <div
               ref={rowRef}
@@ -1918,8 +1952,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               tabIndex={0}
               data-sidebar-row={threadKey}
               data-sidebar-parent={props.navigationParent}
+              data-selected={isSelected ? "true" : undefined}
               aria-label={accessibility.label}
               aria-current={accessibility.current}
+              aria-pressed={showSelectionControl ? isSelected : undefined}
               data-testid={
                 outline
                   ? "sidebar-row-outline"
@@ -1947,8 +1983,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             />
           }
         >
+          {inFolder && !outline ? selectionToggleMark : null}
           {/* `contents` keeps one-line rows a single flex row. */}
           <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
+            {!inFolder ? selectionToggleMark : null}
             {inFolder ? null : (
               <span
                 className={cn(
@@ -1966,6 +2004,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 ) : null}
               </span>
             )}
+            {outline ? selectionToggleMark : null}
             {outline ? projectFavicon : null}
             {draftIndicator}
             {title}
@@ -2152,7 +2191,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     >
       <ThreadHoverCardTrigger
         card={detailsTooltip}
-        disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}
+        disabled={
+          isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview || selectionMode
+        }
         render={
           <div
             ref={rowRef}
@@ -2160,8 +2201,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             tabIndex={0}
             data-sidebar-row={threadKey}
             data-sidebar-parent={props.navigationParent}
+            data-selected={isSelected ? "true" : undefined}
             aria-label={accessibility.label}
             aria-current={accessibility.current}
+            aria-pressed={showSelectionControl ? isSelected : undefined}
             data-testid="sidebar-row-card"
             aria-busy={isRegeneratingTitle || undefined}
             className={rowSurfaceClassName}
@@ -2190,6 +2233,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               titleWraps && titleLine === "top" ? "h-10 items-start" : "h-5 items-center",
             )}
           >
+            {showSelectionControl && !props.preview ? (
+              <span
+                data-selection-toggle
+                className="inline-flex h-5 shrink-0 items-center justify-center"
+              >
+                <CheckboxMark checked={isSelected} variant="contrast" />
+              </span>
+            ) : null}
             {/* Clipped, so a crowded line cannot push the status slot and its hover controls out of
                 the card. */}
             <div

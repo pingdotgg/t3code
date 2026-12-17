@@ -77,6 +77,12 @@ describe("chat route commands", () => {
 
     navigate(CHAT);
     expect(pressEscape().defaultPrevented).toBe(true);
+    expect(useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(0);
+
+    useThreadSelectionStore.getState().enterSelectionMode();
+    expect(useThreadSelectionStore.getState().selectionMode).toBe(true);
+    expect(pressEscape().defaultPrevented).toBe(true);
+    expect(useThreadSelectionStore.getState().selectionMode).toBe(false);
   });
 
   it("leaves browser shortcuts to the app unless the focused right panel shows a browser", () => {

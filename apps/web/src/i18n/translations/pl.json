@@ -9010,6 +9010,8 @@
   "8df5e79b235d946a": ["Ponowne generowanie… (", ["count"], ")"],
   "d5c00487eb087c4c": ["Wygeneruj ponownie tytuły (", ["count"], ")"],
   "b94750dcbef2bb4d": ["Odepnij (", ["count"], ")"],
+  "cf2eb95127c7b368": ["Przypnij (", ["count"], ")"],
+  "28fac855eaafbc19": ["Obudź (", ["count"], ")"],
   "652b166e9c350086": "Oczekuje na zatwierdzenie",
   "4b4347a583a51a97": "Czeka na ciebie",
   "1fa6718f54a57470": "Oczekuje na dane",
@@ -9021,9 +9023,10 @@
   "1afc6188772d29dd": "Nie udało się uśpić wątku",
   "feb74aaaa671c005": "Ten czas uśpienia już minął. Wybierz inny czas.",
   "9fc9c45ad6a9bd17": "Działanie na wątku niedostępne",
-  "c09ae2eda0c0bdb5": "This connection cannot change one or more selected threads.",
+  "c09ae2eda0c0bdb5": "To połączenie nie może zmienić co najmniej jednego zaznaczonego wątku.",
   "7f1ecb85ce32596b": "Nie udało się skopiować gałęzi",
   "373e4ba119612e4e": "Nie udało się skopiować identyfikatora wątku",
+  "eef86042b35e9374": "Zaznacz wątki",
   "98fc8937fe327596": "Tytuł wątku nie może być pusty",
   "44d341907571bd4f": "Nie udało się zmienić nazwy wątku",
   "19180f7cff28da58": "Nie udało się dokończyć wątku",
@@ -9045,24 +9048,32 @@
       }
     ]
   ],
-  "a775ec2c21165f4b": "Failed to snooze threads",
-  "09c559484f1464e3": ["Snooze (", ["count"], ")"],
+  "a775ec2c21165f4b": "Nie udało się uśpić wątków",
+  "2d56f9ed571c7df3": "Nie udało się przypiąć wątków",
+  "53482c56970e9cbd": "Nie udało się odpiąć wątków",
+  "d24f254e15fd9175": "Nie udało się cofnąć dokończenia wątków",
+  "a3c3910a172ef67f": "Nie udało się obudzić wątków",
+  "09c559484f1464e3": ["Uśpij (", ["count"], ")"],
   "bc5ec5a92e253965": "Niestandardowe…",
-  "4155b76a259950e4": ["Settle (", ["count"], ")"],
-  "0dd9c50df357f591": ["Mark unread (", ["count"], ")"],
-  "fc5b2a4b55f5fcc0": ["Delete (", ["count"], ")"],
+  "4155b76a259950e4": ["Dokończ (", ["count"], ")"],
+  "6b3182e820b112bf": ["Cofnij dokończenie (", ["count"], ")"],
+  "0dd9c50df357f591": ["Oznacz jako nieprzeczytane (", ["count"], ")"],
+  "9880288bddc83b5a": ["Zarchiwizuj (", ["count"], ")"],
+  "fc5b2a4b55f5fcc0": ["Usuń (", ["count"], ")"],
   "67b15904fced4288": [
     [
       "count",
       "plural",
       {
-        "one": ["Delete ", ["count"], " thread?"],
-        "other": ["Delete ", ["count"], " threads?"]
+        "one": ["Usunąć ", ["count"], " wątek?"],
+        "few": ["Usunąć ", ["count"], " wątki?"],
+        "many": ["Usunąć ", ["count"], " wątków?"],
+        "other": ["Usunąć ", ["count"], " wątków?"]
       }
     ]
   ],
   "fda0450ccea561e4": "This permanently clears conversation history for these threads.",
-  "2f1902bea5d4da3c": "Failed to delete threads",
+  "2f1902bea5d4da3c": "Nie udało się usunąć wątków",
   "100a8733de6943c3": "Added to training dataset",
   "db7416ab1ef97da7": "Removed from training dataset",
   "9f1921c2debe2408": "Failed to add thread to training dataset",
@@ -9072,7 +9083,21 @@
   "d496164500ab1b6d": "Ścieżka niedostępna",
   "aed3c03f29d8a756": "Ten wątek nie ma ścieżki obszaru roboczego do skopiowania.",
   "4bc62b1c19ddcfc8": ["Zarchiwizować wątek \\\"", ["title"], "\\\"?"],
+  "09f903630758b13d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zarchiwizować ", ["count"], " wątek?"],
+        "few": ["Zarchiwizować ", ["count"], " wątki?"],
+        "many": ["Zarchiwizować ", ["count"], " wątków?"],
+        "other": ["Zarchiwizować ", ["count"], " wątków?"]
+      }
+    ]
+  ],
   "0b4cbe90b5ec4cd8": "Wątek zarchiwizowany, ale nawigacja nie powiodła się",
+  "3caf9e4dc872bb91": "Wątki zarchiwizowane, ale nawigacja nie powiodła się",
+  "8d8b0e129dd2f920": "Nie udało się zarchiwizować wątków",
   "bce781677dec6069": "Nie udało się zarchiwizować wątku",
   "5e26a7ec14a66804": ["Usunąć wątek \\\"", ["title"], "\\\"?"],
   "58be89b53188dea6": "To trwale czyści historię konwersacji tego wątku.",
@@ -9995,6 +10020,7 @@
   "3e8600bbd366d3b6": "Kopiuj link",
   "dbffeb94bb6f66bb": "Kopiuj inne",
   "232e5d23fb153493": "Archiwizuj",
+  "1d34540075f0ccc2": ["Usuń (", ["count"], ")…"],
   "3929694003d683ca": "Usuń…",
   "22cdd22bba830acc": "Usuń",
   "4764ea56fa675e1b": "Znajdź w wątku",
@@ -10334,6 +10360,19 @@
   "94a54b6af4ff09a7": "Nie udało się cofnąć dokończenia",
   "54604e3f4e62f601": ["Odpiąć grupę \"", ["name"], "\"?"],
   "a7c968e6e1d16e87": "To przeniesie wątki grupy poza sekcję przypiętych.",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Odpiąć ", ["count"], " wątek?"],
+        "few": ["Odpiąć ", ["count"], " wątki?"],
+        "many": ["Odpiąć ", ["count"], " wątków?"],
+        "other": ["Odpiąć ", ["count"], " wątków?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "To przeniesie te wątki poza sekcję przypiętych.",
   "d1b05dce314d9c1e": "Odepnąć wątek \\\"ten wątek\\\"?",
   "d76787f796274a3c": ["Odepnąć wątek \\\"", ["title"], "\\\"?"],
   "6695b76e97426e7a": "To przeniesie wątek poza sekcję przypiętych.",
@@ -11052,7 +11091,7 @@
   "6a86bf7aa781e5a3": "Leave blank for monogram",
   "5fdeec1f0f1b931f": "Reviews PRs, monitors CI, and prepares release notes",
   "5f268a4c935f388d": "Describe this bot's responsibilities, style, and boundaries...",
-  "3d4100a88648be13": [["count"], " selected"],
+  "3d4100a88648be13": ["Zaznaczono: ", ["count"]],
   "367e27a9c03bffbc": "Edit Bot",
   "1c0d9186f4ef5610": "Loading bot details...",
   "35ba446b79347ddf": "New Bot",
@@ -25394,6 +25433,7 @@
   "ec7b0cdfbad3781b": "Ostatnie wyszukiwania",
   "864ca44018ff0359": "Wyczyść historię wyszukiwania",
   "fb3e47fd490abb12": "Wyczyść wyszukiwanie wątków",
+  "db0ba6dfd35ed1db": "Zakończ zaznaczanie",
   "dc86c8aff6df73a3": ["Nowy wątek w bieżącym projekcie: Shift+klik (", ["shortcut"], ")"],
   "632c589328065f7f": "Nowy wątek w bieżącym projekcie: Shift+klik",
   "0470729a34dd357e": [
@@ -25456,6 +25496,12 @@
   "4fca00950ff1db87": "Ponowne generowanie tytułu",
   "467c8192b9726ba6": "Cofnij dokończenie wątku",
   "9e8470dfcf1004d6": "Dokończ wątek",
+  "6f083128b9828423": "Odznacz wszystko",
+  "d16419640330f989": "Wygeneruj tytuły ponownie",
+  "4f227749afded1cc": "Nie można zarchiwizować działających wątków",
+  "9902f6d2b0cff4fc": "Zaznaczone wątki",
+  "80573729671bc914": "Anuluj zaznaczenie",
+  "3d7bbc303ccd2dd1": "Więcej akcji",
   "a50ebf873ed7e8af": [
     [
       "count",

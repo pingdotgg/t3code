@@ -8222,6 +8222,8 @@
   "8df5e79b235d946a": ["Gerando novamente… (", ["count"], ")"],
   "d5c00487eb087c4c": ["Gerar títulos novamente (", ["count"], ")"],
   "b94750dcbef2bb4d": ["Desafixar (", ["count"], ")"],
+  "cf2eb95127c7b368": ["Fixar (", ["count"], ")"],
+  "28fac855eaafbc19": ["Despertar (", ["count"], ")"],
   "652b166e9c350086": "Aprovação pendente",
   "4b4347a583a51a97": "Precisa de você",
   "1fa6718f54a57470": "Aguardando resposta",
@@ -8233,9 +8235,10 @@
   "1afc6188772d29dd": "Não foi possível adiar a thread",
   "feb74aaaa671c005": "Esse horário já passou. Escolha outro horário.",
   "9fc9c45ad6a9bd17": "Ação de thread indisponível",
-  "c09ae2eda0c0bdb5": "This connection cannot change one or more selected threads.",
+  "c09ae2eda0c0bdb5": "Esta conexão não pode alterar uma ou mais threads selecionadas.",
   "7f1ecb85ce32596b": "Falha ao copiar o branch",
   "373e4ba119612e4e": "Falha ao copiar o ID da thread",
+  "eef86042b35e9374": "Selecionar threads",
   "98fc8937fe327596": "O título da thread não pode ficar vazio",
   "44d341907571bd4f": "Falha ao renomear a thread",
   "19180f7cff28da58": "Falha ao concluir a thread",
@@ -8257,24 +8260,30 @@
       }
     ]
   ],
-  "a775ec2c21165f4b": "Failed to snooze threads",
-  "09c559484f1464e3": ["Snooze (", ["count"], ")"],
+  "a775ec2c21165f4b": "Falha ao adiar as threads",
+  "2d56f9ed571c7df3": "Falha ao fixar as threads",
+  "53482c56970e9cbd": "Falha ao desafixar as threads",
+  "d24f254e15fd9175": "Falha ao reabrir as threads",
+  "a3c3910a172ef67f": "Falha ao despertar as threads",
+  "09c559484f1464e3": ["Adiar (", ["count"], ")"],
   "bc5ec5a92e253965": "Personalizado…",
-  "4155b76a259950e4": ["Settle (", ["count"], ")"],
-  "0dd9c50df357f591": ["Mark unread (", ["count"], ")"],
-  "fc5b2a4b55f5fcc0": ["Delete (", ["count"], ")"],
+  "4155b76a259950e4": ["Concluir (", ["count"], ")"],
+  "6b3182e820b112bf": ["Reabrir (", ["count"], ")"],
+  "0dd9c50df357f591": ["Marcar como não lida (", ["count"], ")"],
+  "9880288bddc83b5a": ["Arquivar (", ["count"], ")"],
+  "fc5b2a4b55f5fcc0": ["Excluir (", ["count"], ")"],
   "67b15904fced4288": [
     [
       "count",
       "plural",
       {
-        "one": ["Delete ", ["count"], " thread?"],
-        "other": ["Delete ", ["count"], " threads?"]
+        "one": ["Excluir ", ["count"], " thread?"],
+        "other": ["Excluir ", ["count"], " threads?"]
       }
     ]
   ],
   "fda0450ccea561e4": "This permanently clears conversation history for these threads.",
-  "2f1902bea5d4da3c": "Failed to delete threads",
+  "2f1902bea5d4da3c": "Falha ao excluir as threads",
   "100a8733de6943c3": "Added to training dataset",
   "db7416ab1ef97da7": "Removed from training dataset",
   "9f1921c2debe2408": "Failed to add thread to training dataset",
@@ -8284,7 +8293,19 @@
   "d496164500ab1b6d": "Caminho indisponível",
   "aed3c03f29d8a756": "Esta thread não tem um caminho de workspace para copiar.",
   "4bc62b1c19ddcfc8": ["Arquivar a thread \"", ["title"], "\"?"],
+  "09f903630758b13d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Arquivar ", ["count"], " thread?"],
+        "other": ["Arquivar ", ["count"], " threads?"]
+      }
+    ]
+  ],
   "0b4cbe90b5ec4cd8": "Thread arquivada, mas a navegação falhou",
+  "3caf9e4dc872bb91": "Threads arquivadas, mas a navegação falhou",
+  "8d8b0e129dd2f920": "Falha ao arquivar as threads",
   "bce781677dec6069": "Falha ao arquivar a thread",
   "5e26a7ec14a66804": ["Excluir a thread \"", ["title"], "\"?"],
   "58be89b53188dea6": "Isso apaga permanentemente o histórico de conversa desta thread.",
@@ -9075,6 +9096,7 @@
   "3e8600bbd366d3b6": "Copiar link",
   "dbffeb94bb6f66bb": "Copiar outros",
   "232e5d23fb153493": "Arquivar",
+  "1d34540075f0ccc2": ["Excluir (", ["count"], ")…"],
   "3929694003d683ca": "Excluir…",
   "22cdd22bba830acc": "Excluir",
   "4764ea56fa675e1b": "Localizar na thread",
@@ -9384,6 +9406,17 @@
   "94a54b6af4ff09a7": "Falha ao desfazer a conclusão",
   "54604e3f4e62f601": ["Desafixar o grupo \"", ["name"], "\"?"],
   "a7c968e6e1d16e87": "As threads do grupo sairão da seção de fixadas.",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Desafixar ", ["count"], " thread?"],
+        "other": ["Desafixar ", ["count"], " threads?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "Essas threads sairão da seção de fixadas.",
   "d1b05dce314d9c1e": "Desafixar a thread \"esta thread\"?",
   "d76787f796274a3c": ["Desafixar a thread \"", ["title"], "\"?"],
   "6695b76e97426e7a": "A thread sairá da seção de fixadas.",
@@ -10092,7 +10125,7 @@
   "6a86bf7aa781e5a3": "Leave blank for monogram",
   "5fdeec1f0f1b931f": "Reviews PRs, monitors CI, and prepares release notes",
   "5f268a4c935f388d": "Describe this bot's responsibilities, style, and boundaries...",
-  "3d4100a88648be13": [["count"], " selected"],
+  "3d4100a88648be13": ["Selecionadas: ", ["count"]],
   "367e27a9c03bffbc": "Edit Bot",
   "1c0d9186f4ef5610": "Loading bot details...",
   "35ba446b79347ddf": "New Bot",
@@ -23793,6 +23826,7 @@
   "ec7b0cdfbad3781b": "Pesquisas recentes",
   "864ca44018ff0359": "Limpar histórico de pesquisa",
   "fb3e47fd490abb12": "Limpar pesquisa de threads",
+  "db0ba6dfd35ed1db": "Concluir seleção",
   "dc86c8aff6df73a3": ["Nova thread no projeto atual: Shift+clique (", ["shortcut"], ")"],
   "632c589328065f7f": "Nova thread no projeto atual: Shift+clique",
   "0470729a34dd357e": [
@@ -23851,6 +23885,12 @@
   "4fca00950ff1db87": "Regenerando título",
   "467c8192b9726ba6": "Reabrir thread",
   "9e8470dfcf1004d6": "Concluir thread",
+  "6f083128b9828423": "Desmarcar tudo",
+  "d16419640330f989": "Gerar títulos novamente",
+  "4f227749afded1cc": "Threads em execução não podem ser arquivadas",
+  "9902f6d2b0cff4fc": "Threads selecionadas",
+  "80573729671bc914": "Cancelar seleção",
+  "3d7bbc303ccd2dd1": "Mais ações",
   "a50ebf873ed7e8af": [
     [
       "count",

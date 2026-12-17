@@ -8234,6 +8234,8 @@
   "8df5e79b235d946a": ["Regenerando… (", ["count"], ")"],
   "d5c00487eb087c4c": ["Regenerar títulos (", ["count"], ")"],
   "b94750dcbef2bb4d": ["Desfijar (", ["count"], ")"],
+  "cf2eb95127c7b368": ["Fijar (", ["count"], ")"],
+  "28fac855eaafbc19": ["Reactivar (", ["count"], ")"],
   "652b166e9c350086": "Aprobación pendiente",
   "4b4347a583a51a97": "Te necesita",
   "1fa6718f54a57470": "Esperando respuesta",
@@ -8245,9 +8247,10 @@
   "1afc6188772d29dd": "No se pudo posponer el hilo",
   "feb74aaaa671c005": "Esa hora para posponer ya pasó. Elige otra.",
   "9fc9c45ad6a9bd17": "Acción de hilo no disponible",
-  "c09ae2eda0c0bdb5": "This connection cannot change one or more selected threads.",
+  "c09ae2eda0c0bdb5": "Esta conexión no puede modificar uno o más hilos seleccionados.",
   "7f1ecb85ce32596b": "No se pudo copiar la rama",
   "373e4ba119612e4e": "No se pudo copiar el ID del hilo",
+  "eef86042b35e9374": "Seleccionar hilos",
   "98fc8937fe327596": "El título del hilo no puede estar vacío",
   "44d341907571bd4f": "No se pudo cambiar el nombre del hilo",
   "19180f7cff28da58": "No se pudo resolver el hilo",
@@ -8269,24 +8272,30 @@
       }
     ]
   ],
-  "a775ec2c21165f4b": "Failed to snooze threads",
-  "09c559484f1464e3": ["Snooze (", ["count"], ")"],
+  "a775ec2c21165f4b": "No se pudieron posponer los hilos",
+  "2d56f9ed571c7df3": "No se pudieron fijar los hilos",
+  "53482c56970e9cbd": "No se pudieron desfijar los hilos",
+  "d24f254e15fd9175": "No se pudieron quitar de resueltos los hilos",
+  "a3c3910a172ef67f": "No se pudieron reactivar los hilos",
+  "09c559484f1464e3": ["Posponer (", ["count"], ")"],
   "bc5ec5a92e253965": "Personalizado…",
-  "4155b76a259950e4": ["Settle (", ["count"], ")"],
-  "0dd9c50df357f591": ["Mark unread (", ["count"], ")"],
-  "fc5b2a4b55f5fcc0": ["Delete (", ["count"], ")"],
+  "4155b76a259950e4": ["Resolver (", ["count"], ")"],
+  "6b3182e820b112bf": ["Quitar de resueltos (", ["count"], ")"],
+  "0dd9c50df357f591": ["Marcar como no leído (", ["count"], ")"],
+  "9880288bddc83b5a": ["Archivar (", ["count"], ")"],
+  "fc5b2a4b55f5fcc0": ["Eliminar (", ["count"], ")"],
   "67b15904fced4288": [
     [
       "count",
       "plural",
       {
-        "one": ["Delete ", ["count"], " thread?"],
-        "other": ["Delete ", ["count"], " threads?"]
+        "one": ["¿Eliminar ", ["count"], " hilo?"],
+        "other": ["¿Eliminar ", ["count"], " hilos?"]
       }
     ]
   ],
   "fda0450ccea561e4": "This permanently clears conversation history for these threads.",
-  "2f1902bea5d4da3c": "Failed to delete threads",
+  "2f1902bea5d4da3c": "No se pudieron eliminar los hilos",
   "100a8733de6943c3": "Added to training dataset",
   "db7416ab1ef97da7": "Removed from training dataset",
   "9f1921c2debe2408": "Failed to add thread to training dataset",
@@ -8296,7 +8305,19 @@
   "d496164500ab1b6d": "Ruta no disponible",
   "aed3c03f29d8a756": "Este hilo no tiene una ruta de espacio de trabajo para copiar.",
   "4bc62b1c19ddcfc8": ["¿Archivar el hilo \"", ["title"], "\"?"],
+  "09f903630758b13d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["¿Archivar ", ["count"], " hilo?"],
+        "other": ["¿Archivar ", ["count"], " hilos?"]
+      }
+    ]
+  ],
   "0b4cbe90b5ec4cd8": "Hilo archivado, pero falló la navegación",
+  "3caf9e4dc872bb91": "Hilos archivados, pero falló la navegación",
+  "8d8b0e129dd2f920": "No se pudieron archivar los hilos",
   "bce781677dec6069": "No se pudo archivar el hilo",
   "5e26a7ec14a66804": ["¿Eliminar el hilo \"", ["title"], "\"?"],
   "58be89b53188dea6": "Esto borra de forma permanente el historial de conversación de este hilo.",
@@ -9059,6 +9080,7 @@
   "3e8600bbd366d3b6": "Copiar enlace",
   "dbffeb94bb6f66bb": "Copiar otros",
   "232e5d23fb153493": "Archivar",
+  "1d34540075f0ccc2": ["Eliminar (", ["count"], ")…"],
   "3929694003d683ca": "Eliminar…",
   "22cdd22bba830acc": "Eliminar",
   "4764ea56fa675e1b": "Buscar en el hilo",
@@ -9359,6 +9381,17 @@
   "94a54b6af4ff09a7": "No se pudo deshacer la resolución",
   "54604e3f4e62f601": ["¿Desfijar el grupo \"", ["name"], "\"?"],
   "a7c968e6e1d16e87": "Esto sacará los hilos del grupo de tu sección de fijados.",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["¿Desfijar ", ["count"], " hilo?"],
+        "other": ["¿Desfijar ", ["count"], " hilos?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "Esto sacará estos hilos de tu sección de fijados.",
   "d1b05dce314d9c1e": "¿Desfijar el hilo \"este hilo\"?",
   "d76787f796274a3c": ["¿Desfijar el hilo \"", ["title"], "\"?"],
   "6695b76e97426e7a": "Esto sacará el hilo de tu sección de fijados.",
@@ -10064,7 +10097,7 @@
   "6a86bf7aa781e5a3": "Leave blank for monogram",
   "5fdeec1f0f1b931f": "Reviews PRs, monitors CI, and prepares release notes",
   "5f268a4c935f388d": "Describe this bot's responsibilities, style, and boundaries...",
-  "3d4100a88648be13": [["count"], " selected"],
+  "3d4100a88648be13": ["Seleccionados: ", ["count"]],
   "367e27a9c03bffbc": "Edit Bot",
   "1c0d9186f4ef5610": "Loading bot details...",
   "35ba446b79347ddf": "New Bot",
@@ -23780,6 +23813,7 @@
   "ec7b0cdfbad3781b": "Búsquedas recientes",
   "864ca44018ff0359": "Borrar historial de búsqueda",
   "fb3e47fd490abb12": "Borrar búsqueda de hilos",
+  "db0ba6dfd35ed1db": "Terminar selección",
   "dc86c8aff6df73a3": ["Nuevo hilo en el proyecto actual: Shift+clic (", ["shortcut"], ")"],
   "632c589328065f7f": "Nuevo hilo en el proyecto actual: Shift+clic",
   "0470729a34dd357e": [
@@ -23838,6 +23872,12 @@
   "4fca00950ff1db87": "Regenerando título",
   "467c8192b9726ba6": "Quitar hilo de resueltos",
   "9e8470dfcf1004d6": "Resolver hilo",
+  "6f083128b9828423": "Deseleccionar todo",
+  "d16419640330f989": "Regenerar títulos",
+  "4f227749afded1cc": "Los hilos en ejecución no se pueden archivar",
+  "9902f6d2b0cff4fc": "Hilos seleccionados",
+  "80573729671bc914": "Cancelar selección",
+  "3d7bbc303ccd2dd1": "Más acciones",
   "a50ebf873ed7e8af": [
     [
       "count",

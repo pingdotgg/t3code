@@ -8281,6 +8281,8 @@
   "8df5e79b235d946a": ["Wird neu erzeugt… (", ["count"], ")"],
   "d5c00487eb087c4c": ["Titel neu erzeugen (", ["count"], ")"],
   "b94750dcbef2bb4d": ["Loslösen (", ["count"], ")"],
+  "cf2eb95127c7b368": ["Anheften (", ["count"], ")"],
+  "28fac855eaafbc19": ["Aufwecken (", ["count"], ")"],
   "652b166e9c350086": "Genehmigung ausstehend",
   "4b4347a583a51a97": "Braucht dich",
   "1fa6718f54a57470": "Wartet auf Eingabe",
@@ -8292,9 +8294,10 @@
   "1afc6188772d29dd": "Thread konnte nicht zurückgestellt werden",
   "feb74aaaa671c005": "Dieser Zeitpunkt ist bereits vorbei. Wähle einen anderen.",
   "9fc9c45ad6a9bd17": "Thread-Aktion nicht verfügbar",
-  "c09ae2eda0c0bdb5": "This connection cannot change one or more selected threads.",
+  "c09ae2eda0c0bdb5": "Diese Verbindung kann einen oder mehrere ausgewählte Threads nicht ändern.",
   "7f1ecb85ce32596b": "Branch konnte nicht kopiert werden",
   "373e4ba119612e4e": "Thread-ID konnte nicht kopiert werden",
+  "eef86042b35e9374": "Threads auswählen",
   "98fc8937fe327596": "Der Thread-Titel darf nicht leer sein",
   "44d341907571bd4f": "Thread konnte nicht umbenannt werden",
   "19180f7cff28da58": "Thread konnte nicht erledigt werden",
@@ -8316,24 +8319,30 @@
       }
     ]
   ],
-  "a775ec2c21165f4b": "Failed to snooze threads",
-  "09c559484f1464e3": ["Snooze (", ["count"], ")"],
+  "a775ec2c21165f4b": "Threads konnten nicht zurückgestellt werden",
+  "2d56f9ed571c7df3": "Threads konnten nicht angeheftet werden",
+  "53482c56970e9cbd": "Threads konnten nicht losgelöst werden",
+  "d24f254e15fd9175": "Erledigt-Status der Threads konnte nicht aufgehoben werden",
+  "a3c3910a172ef67f": "Threads konnten nicht aufgeweckt werden",
+  "09c559484f1464e3": ["Zurückstellen (", ["count"], ")"],
   "bc5ec5a92e253965": "Benutzerdefiniert…",
-  "4155b76a259950e4": ["Settle (", ["count"], ")"],
-  "0dd9c50df357f591": ["Mark unread (", ["count"], ")"],
-  "fc5b2a4b55f5fcc0": ["Delete (", ["count"], ")"],
+  "4155b76a259950e4": ["Erledigen (", ["count"], ")"],
+  "6b3182e820b112bf": ["Erledigt aufheben (", ["count"], ")"],
+  "0dd9c50df357f591": ["Als ungelesen markieren (", ["count"], ")"],
+  "9880288bddc83b5a": ["Archivieren (", ["count"], ")"],
+  "fc5b2a4b55f5fcc0": ["Löschen (", ["count"], ")"],
   "67b15904fced4288": [
     [
       "count",
       "plural",
       {
-        "one": ["Delete ", ["count"], " thread?"],
-        "other": ["Delete ", ["count"], " threads?"]
+        "one": [["count"], " Thread löschen?"],
+        "other": [["count"], " Threads löschen?"]
       }
     ]
   ],
   "fda0450ccea561e4": "This permanently clears conversation history for these threads.",
-  "2f1902bea5d4da3c": "Failed to delete threads",
+  "2f1902bea5d4da3c": "Threads konnten nicht gelöscht werden",
   "100a8733de6943c3": "Added to training dataset",
   "db7416ab1ef97da7": "Removed from training dataset",
   "9f1921c2debe2408": "Failed to add thread to training dataset",
@@ -8343,7 +8352,19 @@
   "d496164500ab1b6d": "Pfad nicht verfügbar",
   "aed3c03f29d8a756": "Dieser Thread hat keinen Arbeitsbereichspfad zum Kopieren.",
   "4bc62b1c19ddcfc8": ["Thread „", ["title"], "“ archivieren?"],
+  "09f903630758b13d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread archivieren?"],
+        "other": [["count"], " Threads archivieren?"]
+      }
+    ]
+  ],
   "0b4cbe90b5ec4cd8": "Thread archiviert, aber die Navigation ist fehlgeschlagen",
+  "3caf9e4dc872bb91": "Threads archiviert, aber die Navigation ist fehlgeschlagen",
+  "8d8b0e129dd2f920": "Threads konnten nicht archiviert werden",
   "bce781677dec6069": "Thread konnte nicht archiviert werden",
   "5e26a7ec14a66804": ["Thread „", ["title"], "“ löschen?"],
   "58be89b53188dea6": "Dadurch wird der Gesprächsverlauf dieses Threads dauerhaft gelöscht.",
@@ -9095,6 +9116,7 @@
   "3e8600bbd366d3b6": "Link kopieren",
   "dbffeb94bb6f66bb": "Anderes kopieren",
   "232e5d23fb153493": "Archivieren",
+  "1d34540075f0ccc2": ["Löschen (", ["count"], ")…"],
   "3929694003d683ca": "Löschen…",
   "22cdd22bba830acc": "Löschen",
   "4764ea56fa675e1b": "Im Thread suchen",
@@ -9428,6 +9450,17 @@
   "94a54b6af4ff09a7": "Erledigen konnte nicht rückgängig gemacht werden",
   "54604e3f4e62f601": ["Gruppe „", ["name"], "“ loslösen?"],
   "a7c968e6e1d16e87": "Dadurch werden die Threads der Gruppe aus deinem Bereich „Angeheftet“ entfernt.",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread loslösen?"],
+        "other": [["count"], " Threads loslösen?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "Dadurch werden diese Threads aus deinem Bereich „Angeheftet“ entfernt.",
   "d1b05dce314d9c1e": "Thread „dieser Thread“ loslösen?",
   "d76787f796274a3c": ["Thread „", ["title"], "“ loslösen?"],
   "6695b76e97426e7a": "Dadurch wird der Thread aus deinem Bereich „Angeheftet“ entfernt.",
@@ -10128,7 +10161,7 @@
   "6a86bf7aa781e5a3": "Leave blank for monogram",
   "5fdeec1f0f1b931f": "Reviews PRs, monitors CI, and prepares release notes",
   "5f268a4c935f388d": "Describe this bot's responsibilities, style, and boundaries...",
-  "3d4100a88648be13": [["count"], " selected"],
+  "3d4100a88648be13": [["count"], " ausgewählt"],
   "367e27a9c03bffbc": "Edit Bot",
   "1c0d9186f4ef5610": "Loading bot details...",
   "35ba446b79347ddf": "New Bot",
@@ -23850,6 +23883,7 @@
   "ec7b0cdfbad3781b": "Letzte Suchanfragen",
   "864ca44018ff0359": "Suchverlauf löschen",
   "fb3e47fd490abb12": "Thread-Suche leeren",
+  "db0ba6dfd35ed1db": "Auswahl beenden",
   "dc86c8aff6df73a3": ["Neuer Thread im aktuellen Projekt: Shift+Klick (", ["shortcut"], ")"],
   "632c589328065f7f": "Neuer Thread im aktuellen Projekt: Shift+Klick",
   "0470729a34dd357e": [
@@ -23908,6 +23942,12 @@
   "4fca00950ff1db87": "Titel wird neu generiert",
   "467c8192b9726ba6": "Erledigt aufheben",
   "9e8470dfcf1004d6": "Thread erledigen",
+  "6f083128b9828423": "Alle abwählen",
+  "d16419640330f989": "Titel neu erzeugen",
+  "4f227749afded1cc": "Laufende Threads können nicht archiviert werden",
+  "9902f6d2b0cff4fc": "Ausgewählte Threads",
+  "80573729671bc914": "Auswahl abbrechen",
+  "3d7bbc303ccd2dd1": "Weitere Aktionen",
   "a50ebf873ed7e8af": [
     [
       "count",

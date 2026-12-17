@@ -1,5 +1,12 @@
 import { useGT } from "gt-react";
-import { FolderPlusIcon, HistoryIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
+import {
+  FolderPlusIcon,
+  HistoryIcon,
+  ListChecksIcon,
+  SearchIcon,
+  SquarePenIcon,
+  XIcon,
+} from "lucide-react";
 import {
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -33,6 +40,9 @@ export interface SidebarThreadHeaderProps {
   searchResultCount: number;
   activeSearchResultIndex: number;
   onClearSearch: () => void;
+  selectionMode: boolean;
+  hasSelectableThreads: boolean;
+  onToggleSelectionMode: () => void;
 }
 
 export function SidebarThreadHeader({
@@ -52,6 +62,9 @@ export function SidebarThreadHeader({
   searchResultCount,
   activeSearchResultIndex,
   onClearSearch,
+  selectionMode,
+  hasSelectableThreads,
+  onToggleSelectionMode,
 }: SidebarThreadHeaderProps) {
   const gt = useGT();
   const history = useSearchQueryHistoryStore();
@@ -132,6 +145,16 @@ export function SidebarThreadHeader({
       </div>
       <div className="flex shrink-0 items-center">
         {hasProjects ? projectScope : null}
+        {!isSearching && (hasSelectableThreads || selectionMode) ? (
+          <SidebarHeaderIconButton
+            label={selectionMode ? gt`Done selecting` : gt`Select threads`}
+            isActive={selectionMode}
+            aria-pressed={selectionMode}
+            onClick={onToggleSelectionMode}
+          >
+            <ListChecksIcon />
+          </SidebarHeaderIconButton>
+        ) : null}
         <SidebarHeaderIconButton
           label={gt`New thread`}
           tooltip={
@@ -164,12 +187,14 @@ export function SidebarThreadHeader({
 export function SidebarHeaderIconButton({
   label,
   tooltip = label,
+  isActive,
   className,
   children,
   ...rest
 }: {
   label: string;
   tooltip?: ReactNode;
+  isActive?: boolean | undefined;
   className?: string | undefined;
   children?: ReactNode;
 } & Omit<
@@ -182,6 +207,7 @@ export function SidebarHeaderIconButton({
         <SidebarMenuButton
           size="icon"
           type="button"
+          {...(isActive !== undefined ? { isActive } : {})}
           aria-label={label}
           {...rest}
           className={cn("relative size-7 shrink-0 not-pointer-fine:overflow-visible", className)}

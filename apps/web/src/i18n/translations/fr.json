@@ -8269,6 +8269,8 @@
   "8df5e79b235d946a": ["Régénération… (", ["count"], ")"],
   "d5c00487eb087c4c": ["Régénérer les titres (", ["count"], ")"],
   "b94750dcbef2bb4d": ["Désépingler (", ["count"], ")"],
+  "cf2eb95127c7b368": ["Épingler (", ["count"], ")"],
+  "28fac855eaafbc19": ["Réveiller (", ["count"], ")"],
   "652b166e9c350086": "Approbation en attente",
   "4b4347a583a51a97": "Attend ton action",
   "1fa6718f54a57470": "Réponse attendue",
@@ -8280,9 +8282,10 @@
   "1afc6188772d29dd": "Impossible de reporter le fil",
   "feb74aaaa671c005": "Cette heure de report est passée. Choisissez-en une autre.",
   "9fc9c45ad6a9bd17": "Action sur le fil indisponible",
-  "c09ae2eda0c0bdb5": "This connection cannot change one or more selected threads.",
+  "c09ae2eda0c0bdb5": "Cette connexion ne peut pas modifier un ou plusieurs fils sélectionnés.",
   "7f1ecb85ce32596b": "Échec de la copie de la branche",
   "373e4ba119612e4e": "Échec de la copie de l’ID du fil",
+  "eef86042b35e9374": "Sélectionner des fils",
   "98fc8937fe327596": "Le titre du fil ne peut pas être vide",
   "44d341907571bd4f": "Échec du renommage du fil",
   "19180f7cff28da58": "Échec de la clôture du fil",
@@ -8304,24 +8307,30 @@
       }
     ]
   ],
-  "a775ec2c21165f4b": "Failed to snooze threads",
-  "09c559484f1464e3": ["Snooze (", ["count"], ")"],
+  "a775ec2c21165f4b": "Échec du report des fils",
+  "2d56f9ed571c7df3": "Échec de l’épinglage des fils",
+  "53482c56970e9cbd": "Échec du désépinglage des fils",
+  "d24f254e15fd9175": "Échec de la réouverture des fils",
+  "a3c3910a172ef67f": "Échec du réveil des fils",
+  "09c559484f1464e3": ["Reporter (", ["count"], ")"],
   "bc5ec5a92e253965": "Personnalisé…",
-  "4155b76a259950e4": ["Settle (", ["count"], ")"],
-  "0dd9c50df357f591": ["Mark unread (", ["count"], ")"],
-  "fc5b2a4b55f5fcc0": ["Delete (", ["count"], ")"],
+  "4155b76a259950e4": ["Clore (", ["count"], ")"],
+  "6b3182e820b112bf": ["Rouvrir (", ["count"], ")"],
+  "0dd9c50df357f591": ["Marquer comme non lu (", ["count"], ")"],
+  "9880288bddc83b5a": ["Archiver (", ["count"], ")"],
+  "fc5b2a4b55f5fcc0": ["Supprimer (", ["count"], ")"],
   "67b15904fced4288": [
     [
       "count",
       "plural",
       {
-        "one": ["Delete ", ["count"], " thread?"],
-        "other": ["Delete ", ["count"], " threads?"]
+        "one": ["Supprimer ", ["count"], " fil ?"],
+        "other": ["Supprimer ", ["count"], " fils ?"]
       }
     ]
   ],
   "fda0450ccea561e4": "This permanently clears conversation history for these threads.",
-  "2f1902bea5d4da3c": "Failed to delete threads",
+  "2f1902bea5d4da3c": "Échec de la suppression des fils",
   "100a8733de6943c3": "Added to training dataset",
   "db7416ab1ef97da7": "Removed from training dataset",
   "9f1921c2debe2408": "Failed to add thread to training dataset",
@@ -8331,7 +8340,19 @@
   "d496164500ab1b6d": "Chemin indisponible",
   "aed3c03f29d8a756": "Ce fil n’a pas de chemin d’espace de travail à copier.",
   "4bc62b1c19ddcfc8": ["Archiver le fil « ", ["title"], " » ?"],
+  "09f903630758b13d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Archiver ", ["count"], " fil ?"],
+        "other": ["Archiver ", ["count"], " fils ?"]
+      }
+    ]
+  ],
   "0b4cbe90b5ec4cd8": "Fil archivé, mais la navigation a échoué",
+  "3caf9e4dc872bb91": "Fils archivés, mais la navigation a échoué",
+  "8d8b0e129dd2f920": "Échec de l’archivage des fils",
   "bce781677dec6069": "Échec de l’archivage du fil",
   "5e26a7ec14a66804": ["Supprimer le fil « ", ["title"], " » ?"],
   "58be89b53188dea6": "Cela efface définitivement l’historique de conversation de ce fil.",
@@ -9094,6 +9115,7 @@
   "3e8600bbd366d3b6": "Copier le lien",
   "dbffeb94bb6f66bb": "Copier autre chose",
   "232e5d23fb153493": "Archiver",
+  "1d34540075f0ccc2": ["Supprimer (", ["count"], ")…"],
   "3929694003d683ca": "Supprimer…",
   "22cdd22bba830acc": "Supprimer",
   "4764ea56fa675e1b": "Rechercher dans le fil",
@@ -9403,6 +9425,17 @@
   "94a54b6af4ff09a7": "Échec de l’annulation de la clôture",
   "54604e3f4e62f601": ["Désépingler le groupe « ", ["name"], " » ?"],
   "a7c968e6e1d16e87": "Les fils du groupe seront retirés de votre section des épinglés.",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Désépingler ", ["count"], " fil ?"],
+        "other": ["Désépingler ", ["count"], " fils ?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "Ces fils seront retirés de votre section des épinglés.",
   "d1b05dce314d9c1e": "Désépingler le fil « ce fil » ?",
   "d76787f796274a3c": ["Désépingler le fil « ", ["title"], " » ?"],
   "6695b76e97426e7a": "Le fil sera retiré de votre section des épinglés.",
@@ -10114,7 +10147,7 @@
   "6a86bf7aa781e5a3": "Leave blank for monogram",
   "5fdeec1f0f1b931f": "Reviews PRs, monitors CI, and prepares release notes",
   "5f268a4c935f388d": "Describe this bot's responsibilities, style, and boundaries...",
-  "3d4100a88648be13": [["count"], " selected"],
+  "3d4100a88648be13": ["Sélectionnés : ", ["count"]],
   "367e27a9c03bffbc": "Edit Bot",
   "1c0d9186f4ef5610": "Loading bot details...",
   "35ba446b79347ddf": "New Bot",
@@ -23889,6 +23922,7 @@
   "ec7b0cdfbad3781b": "Recherches récentes",
   "864ca44018ff0359": "Effacer l'historique de recherche",
   "fb3e47fd490abb12": "Effacer la recherche de fils",
+  "db0ba6dfd35ed1db": "Sélection terminée",
   "dc86c8aff6df73a3": ["Nouveau fil dans le projet actuel : Shift+clic (", ["shortcut"], ")"],
   "632c589328065f7f": "Nouveau fil dans le projet actuel : Shift+clic",
   "0470729a34dd357e": [
@@ -23947,6 +23981,12 @@
   "4fca00950ff1db87": "Régénération du titre",
   "467c8192b9726ba6": "Rouvrir le fil",
   "9e8470dfcf1004d6": "Clore le fil",
+  "6f083128b9828423": "Tout désélectionner",
+  "d16419640330f989": "Régénérer les titres",
+  "4f227749afded1cc": "Les fils en cours ne peuvent pas être archivés",
+  "9902f6d2b0cff4fc": "Fils sélectionnés",
+  "80573729671bc914": "Annuler la sélection",
+  "3d7bbc303ccd2dd1": "Plus d’actions",
   "a50ebf873ed7e8af": [
     [
       "count",

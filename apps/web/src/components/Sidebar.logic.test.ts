@@ -13,8 +13,11 @@ import {
   shouldRecedeThreadListRow,
 } from "@t3tools/client-runtime/state/thread-status";
 import {
+  archiveSelectedThreadEntries,
+  buildBulkThreadContextMenuItems,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
+  resolveWebBulkThreadPlan,
   deleteSelectedThreadEntries,
   getFallbackThreadIdAfterDelete,
   pinOrderKeyBetween,
@@ -84,6 +87,165 @@ describe("deleteSelectedThreadEntries", () => {
       deletedThreadKeys: new Set(["one", "two", "three"]),
       firstFailure: null,
     });
+  });
+});
+
+describe("archiveSelectedThreadEntries", () => {
+  const entries = [{ threadKey: "one" }, { threadKey: "two" }, { threadKey: "three" }] as const;
+
+  it("collects archived keys and preserves failed keys on partial failure", async () => {
+    const failure = AsyncResult.fail("archive failed") as AsyncResult.Failure<unknown, unknown>;
+    const outcome = await archiveSelectedThreadEntries({
+      entries,
+      archive: async ({ threadKey }) => {
+        if (threadKey === "two") {
+          return { archived: false, result: failure };
+        }
+        return { archived: true, result: AsyncResult.success(undefined) };
+      },
+    });
+
+    expect(outcome).toEqual({
+      archivedThreadKeys: new Set(["one", "three"]),
+      firstArchiveFailure: failure,
+      firstNavigationFailure: null,
+    });
+  });
+});
+
+describe("resolveWebBulkThreadPlan & buildBulkThreadContextMenuItems", () => {
+  const serverIds = new Set([localEnvironmentId]);
+  const baseShell = (index: number, overrides: ThreadFixtureOverrides = {}) =>
+    makeThreadFixture({
+      environmentId: localEnvironmentId,
+      projectId: ProjectId.make("p1"),
+      id: ThreadId.make(`bulk-thread-${index}`),
+      title: `Bulk thread ${index}`,
+      ...overrides,
+    });
+
+  it("partitions mixed pinned, settled, snoozed, running, and unread threads cleanly", () => {
+    const running = baseShell(0, {
+      runtime: {
+        status: "running",
+        providerName: "Codex",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        activeRunId: RunId.make("run-0"),
+        lastError: null,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+      hasPendingApprovals: true,
+      pinnedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const settled = baseShell(1, {
+      settledOverride: "settled",
+      settledAt: "2026-01-01T00:00:00.000Z",
+      latestRun: makeLatestRun(),
+    });
+    const snoozed = baseShell(2, {
+      snoozedAt: "2026-01-01T00:00:00.000Z",
+      snoozedUntil: "2026-01-02T00:00:00.000Z",
+    });
+    const plan = resolveWebBulkThreadPlan({
+      threads: [running, settled, snoozed],
+      now: "2026-01-01T12:00:00.000Z",
+      serverConfigEnvironmentIds: serverIds,
+      canOperateEnvironment: () => true,
+      isTriageAllowed: () => true,
+    });
+    expect(plan.pin).toHaveLength(2);
+    expect(plan.unpin).toHaveLength(1);
+    expect(plan.settle).toHaveLength(2);
+    expect(plan.unsettle).toHaveLength(1);
+    expect(plan.unsnooze).toHaveLength(1);
+    expect(plan.snooze).toHaveLength(2);
+    expect(plan.markUnread).toHaveLength(1);
+    expect(plan.archive).toHaveLength(2);
+    expect(plan.delete).toHaveLength(3);
+
+    const items = buildBulkThreadContextMenuItems({
+      plan,
+      snoozePresets: [
+        {
+          id: "hour",
+          label: "In 1 hour",
+          whenLabel: "1:00 PM",
+          snoozedUntil: "2026-01-01T13:00:00.000Z",
+        },
+      ],
+      groups: [],
+      confirmsDelete: true,
+    });
+    expect(items.map((item) => [item.id, item.label, item.disabled ?? false])).toEqual([
+      ["pin", "Pin (2)", false],
+      ["unpin", "Unpin (1)", false],
+      ["unsnooze", "Wake (1)", false],
+      ["snooze", "Snooze (2)", false],
+      ["settle", "Settle (2)", false],
+      ["unsettle", "Un-settle (1)", false],
+      ["mark-unread", "Mark unread (1)", false],
+      ["regenerate-title", "Regenerate titles (3)", false],
+      ["group", "Add to group…", false],
+      ["archive", "Archive (2)", false],
+      ["delete", "Delete (3)…", false],
+    ]);
+  });
+
+  it("disables archive when all selected threads are running and enforces read-only vs triage gating", () => {
+    const running = baseShell(0, {
+      runtime: {
+        status: "running",
+        providerName: "Codex",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        activeRunId: RunId.make("run-0"),
+        lastError: null,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+      latestRun: makeLatestRun(),
+    });
+    const idle = baseShell(1, { latestRun: makeLatestRun() });
+
+    const allRunningPlan = resolveWebBulkThreadPlan({
+      threads: [running],
+      now: "2026-01-01T12:00:00.000Z",
+      serverConfigEnvironmentIds: serverIds,
+      canOperateEnvironment: () => true,
+      isTriageAllowed: () => true,
+    });
+    const allRunningItems = buildBulkThreadContextMenuItems({
+      plan: allRunningPlan,
+      snoozePresets: [],
+      groups: null,
+      confirmsDelete: false,
+    });
+    expect(allRunningItems.find((item) => item.id === "archive")).toMatchObject({
+      id: "archive",
+      label: "Archive",
+      disabled: true,
+    });
+
+    const triageOnlyPlan = resolveWebBulkThreadPlan({
+      threads: [idle],
+      now: "2026-01-01T12:00:00.000Z",
+      serverConfigEnvironmentIds: serverIds,
+      canOperateEnvironment: () => false,
+      isTriageAllowed: () => true,
+    });
+    const triageOnlyItems = buildBulkThreadContextMenuItems({
+      plan: triageOnlyPlan,
+      snoozePresets: [],
+      groups: null,
+      confirmsDelete: false,
+    });
+    expect(triageOnlyItems.map((item) => [item.id, Boolean(item.disabled)])).toEqual([
+      ["pin", true],
+      ["snooze", false],
+      ["settle", false],
+      ["mark-unread", false],
+      ["regenerate-title", true],
+      ["archive", true],
+      ["delete", true],
+    ]);
   });
 });
 

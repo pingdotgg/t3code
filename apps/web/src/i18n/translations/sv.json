@@ -8160,6 +8160,8 @@
   "8df5e79b235d946a": ["Genererar om… (", ["count"], ")"],
   "d5c00487eb087c4c": ["Generera om titlar (", ["count"], ")"],
   "b94750dcbef2bb4d": ["Lossa (", ["count"], ")"],
+  "cf2eb95127c7b368": ["Fäst (", ["count"], ")"],
+  "28fac855eaafbc19": ["Väck (", ["count"], ")"],
   "652b166e9c350086": "Väntar på godkännande",
   "4b4347a583a51a97": "Behöver dig",
   "1fa6718f54a57470": "Väntar på input",
@@ -8171,9 +8173,10 @@
   "1afc6188772d29dd": "Kunde inte snooza tråden",
   "feb74aaaa671c005": "Den snooze-tiden har passerat. Välj en annan tid.",
   "9fc9c45ad6a9bd17": "Trådåtgärden är inte tillgänglig",
-  "c09ae2eda0c0bdb5": "This connection cannot change one or more selected threads.",
+  "c09ae2eda0c0bdb5": "Den här anslutningen kan inte ändra en eller flera markerade trådar.",
   "7f1ecb85ce32596b": "Det gick inte att kopiera grenen",
   "373e4ba119612e4e": "Det gick inte att kopiera tråd-ID",
+  "eef86042b35e9374": "Markera trådar",
   "98fc8937fe327596": "Trådens titel får inte vara tom",
   "44d341907571bd4f": "Det gick inte att byta namn på tråden",
   "19180f7cff28da58": "Det gick inte att markera tråden som klar",
@@ -8195,24 +8198,30 @@
       }
     ]
   ],
-  "a775ec2c21165f4b": "Failed to snooze threads",
-  "09c559484f1464e3": ["Snooze (", ["count"], ")"],
+  "a775ec2c21165f4b": "Det gick inte att snooza trådarna",
+  "2d56f9ed571c7df3": "Det gick inte att fästa trådarna",
+  "53482c56970e9cbd": "Det gick inte att lossa trådarna",
+  "d24f254e15fd9175": "Det gick inte att markera trådarna som ej klara",
+  "a3c3910a172ef67f": "Det gick inte att väcka trådarna",
+  "09c559484f1464e3": ["Snooza (", ["count"], ")"],
   "bc5ec5a92e253965": "Anpassat…",
-  "4155b76a259950e4": ["Settle (", ["count"], ")"],
-  "0dd9c50df357f591": ["Mark unread (", ["count"], ")"],
-  "fc5b2a4b55f5fcc0": ["Delete (", ["count"], ")"],
+  "4155b76a259950e4": ["Markera som klar (", ["count"], ")"],
+  "6b3182e820b112bf": ["Markera som ej klar (", ["count"], ")"],
+  "0dd9c50df357f591": ["Markera som oläst (", ["count"], ")"],
+  "9880288bddc83b5a": ["Arkivera (", ["count"], ")"],
+  "fc5b2a4b55f5fcc0": ["Ta bort (", ["count"], ")"],
   "67b15904fced4288": [
     [
       "count",
       "plural",
       {
-        "one": ["Delete ", ["count"], " thread?"],
-        "other": ["Delete ", ["count"], " threads?"]
+        "one": ["Ta bort ", ["count"], " tråd?"],
+        "other": ["Ta bort ", ["count"], " trådar?"]
       }
     ]
   ],
   "fda0450ccea561e4": "This permanently clears conversation history for these threads.",
-  "2f1902bea5d4da3c": "Failed to delete threads",
+  "2f1902bea5d4da3c": "Det gick inte att ta bort trådarna",
   "100a8733de6943c3": "Added to training dataset",
   "db7416ab1ef97da7": "Removed from training dataset",
   "9f1921c2debe2408": "Failed to add thread to training dataset",
@@ -8222,7 +8231,19 @@
   "d496164500ab1b6d": "Sökvägen är inte tillgänglig",
   "aed3c03f29d8a756": "Den här tråden har ingen sökväg till arbetsytan att kopiera.",
   "4bc62b1c19ddcfc8": ["Arkivera tråden ”", ["title"], "”?"],
+  "09f903630758b13d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Arkivera ", ["count"], " tråd?"],
+        "other": ["Arkivera ", ["count"], " trådar?"]
+      }
+    ]
+  ],
   "0b4cbe90b5ec4cd8": "Tråden arkiverades, men navigeringen misslyckades",
+  "3caf9e4dc872bb91": "Trådarna arkiverades, men navigeringen misslyckades",
+  "8d8b0e129dd2f920": "Det gick inte att arkivera trådarna",
   "bce781677dec6069": "Det gick inte att arkivera tråden",
   "5e26a7ec14a66804": ["Ta bort tråden ”", ["title"], "”?"],
   "58be89b53188dea6": "Det här rensar konversationshistoriken för den här tråden permanent.",
@@ -8993,6 +9014,7 @@
   "3e8600bbd366d3b6": "Kopiera länk",
   "dbffeb94bb6f66bb": "Kopiera annat",
   "232e5d23fb153493": "Arkivera",
+  "1d34540075f0ccc2": ["Ta bort (", ["count"], ")…"],
   "3929694003d683ca": "Ta bort…",
   "22cdd22bba830acc": "Ta bort",
   "4764ea56fa675e1b": "Sök i tråden",
@@ -9300,6 +9322,17 @@
   "94a54b6af4ff09a7": "Det gick inte att ångra markeringen som klar",
   "54604e3f4e62f601": ["Lossa gruppen ”", ["name"], "”?"],
   "a7c968e6e1d16e87": "Det här flyttar gruppens trådar från dina fästa trådar.",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Lossa ", ["count"], " tråd?"],
+        "other": ["Lossa ", ["count"], " trådar?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "Det här flyttar de här trådarna från dina fästa trådar.",
   "d1b05dce314d9c1e": "Lossa tråden ”den här tråden”?",
   "d76787f796274a3c": ["Lossa tråden ”", ["title"], "”?"],
   "6695b76e97426e7a": "Det här flyttar tråden från dina fästa trådar.",
@@ -10008,7 +10041,7 @@
   "6a86bf7aa781e5a3": "Leave blank for monogram",
   "5fdeec1f0f1b931f": "Reviews PRs, monitors CI, and prepares release notes",
   "5f268a4c935f388d": "Describe this bot's responsibilities, style, and boundaries...",
-  "3d4100a88648be13": [["count"], " selected"],
+  "3d4100a88648be13": ["Markerade: ", ["count"]],
   "367e27a9c03bffbc": "Edit Bot",
   "1c0d9186f4ef5610": "Loading bot details...",
   "35ba446b79347ddf": "New Bot",
@@ -23664,6 +23697,7 @@
   "ec7b0cdfbad3781b": "Senaste sökningar",
   "864ca44018ff0359": "Rensa sökhistorik",
   "fb3e47fd490abb12": "Rensa trådsökningen",
+  "db0ba6dfd35ed1db": "Klar med markering",
   "dc86c8aff6df73a3": ["Ny tråd i aktuellt projekt: Shift+klick (", ["shortcut"], ")"],
   "632c589328065f7f": "Ny tråd i aktuellt projekt: Shift+klick",
   "0470729a34dd357e": [
@@ -23722,6 +23756,12 @@
   "4fca00950ff1db87": "Genererar om titeln",
   "467c8192b9726ba6": "Markera tråden som ej klar",
   "9e8470dfcf1004d6": "Markera tråden som klar",
+  "6f083128b9828423": "Avmarkera alla",
+  "d16419640330f989": "Generera om titlar",
+  "4f227749afded1cc": "Körande trådar kan inte arkiveras",
+  "9902f6d2b0cff4fc": "Markerade trådar",
+  "80573729671bc914": "Avbryt markering",
+  "3d7bbc303ccd2dd1": "Fler åtgärder",
   "a50ebf873ed7e8af": [
     [
       "count",

@@ -50,6 +50,9 @@ import {
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
 import { useEnvironmentIdentities } from "../state/environments";
+import { readLocalApi } from "../localApi";
+import { readEnvironmentScope, readEnvironmentScopeDenied } from "../state/session";
+import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -1498,5 +1501,256 @@ describe("sidebar thread hover card", () => {
         (element) => element.textContent === machineName,
       );
     await expect.poll(() => cardLine()?.getAttribute("dir")).toBe("rtl");
+  });
+});
+
+describe("sidebar multi-select mode and bulk actions", () => {
+  function setupMultiSelectEnvironment(
+    stack: DisposableStack,
+    threads: EnvironmentThreadShell[],
+    options: {
+      confirmResult?: boolean;
+      contextMenuResult?: string | null;
+    } = {},
+  ) {
+    const previousSettings = getClientSettings();
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarWorkingShelfEnabled: false,
+      confirmThreadArchive: false,
+      confirmThreadDelete: true,
+    });
+    useThreadSelectionStore.getState().clearSelection();
+
+    const activeProject = project("multi");
+    const keys = threads.map((thread) =>
+      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+    );
+    const deletedIds = new Set<ThreadId>();
+    const archiveSpy = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
+    const deleteSpy = vi.fn(async (input: { input: { threadId: ThreadId } }) => {
+      deletedIds.add(input.input.threadId);
+      return AsyncResult.success(undefined);
+    });
+    const noopSpy = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
+    const confirmSpy = vi.fn().mockResolvedValue(options.confirmResult ?? true);
+    const showContextMenuSpy = vi.fn().mockResolvedValue(options.contextMenuResult ?? null);
+
+    vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          activeProject.environmentId,
+          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    vi.mocked(readEnvironmentScopeDenied).mockReturnValue(false);
+    vi.mocked(readThreadShell).mockImplementation((ref) => {
+      if (deletedIds.has(ref.threadId)) return null;
+      return (
+        threads.find(
+          (candidate) =>
+            candidate.environmentId === ref.environmentId && candidate.id === ref.threadId,
+        ) ?? null
+      );
+    });
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: {
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+      },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    vi.mocked(useOrchestrationCommand).mockImplementation((endpoint) =>
+      endpoint === threadEnvironment.archive
+        ? (archiveSpy as never)
+        : endpoint === threadEnvironment.delete
+          ? (deleteSpy as never)
+          : (noopSpy as never),
+    );
+    vi.mocked(readLocalApi).mockReturnValue({
+      contextMenu: { show: showContextMenuSpy },
+      dialogs: { confirm: confirmSpy },
+    } as never);
+
+    stack.defer(() => {
+      for (const key of keys) ThreadUndo.invalidate("archive", key);
+      useThreadSelectionStore.getState().clearSelection();
+      __setClientSettingsForTests(previousSettings);
+      vi.mocked(useNowMinute).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
+      vi.mocked(readEnvironmentScope).mockReset();
+      vi.mocked(readEnvironmentScopeDenied).mockReset();
+      vi.mocked(readThreadShell).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+      vi.mocked(useHandleNewThread).mockReset();
+      vi.mocked(useOrchestrationCommand).mockReset();
+      vi.mocked(readLocalApi).mockReset();
+    });
+
+    return {
+      activeProject,
+      keys,
+      archiveSpy,
+      deleteSpy,
+      confirmSpy,
+      showContextMenuSpy,
+    };
+  }
+
+  it("toggles selection mode from header, supports click and Shift-range without navigating, Select/Deselect all, and exits cleanly", async () => {
+    using stack = new DisposableStack();
+    const projectId = project("multi").id;
+    const threads = [0, 1, 2].map((index) => threadShell(projectId, index));
+    const { keys } = setupMultiSelectEnvironment(stack, threads);
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const initialPath = screen.router!.state.location.pathname;
+    const enterBtn = screen.getByRole("button", { name: "Select threads", exact: true });
+    await expect.element(enterBtn).toBeVisible();
+    await userEvent.click(enterBtn);
+
+    const doneBtn = screen.getByRole("button", { name: "Done selecting", exact: true });
+    await expect.element(doneBtn).toHaveAttribute("aria-pressed", "true");
+    await expect.element(screen.getByTestId("sidebar-selection-bar")).toBeVisible();
+
+    const row = (index: number) =>
+      screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${keys[index]!}"]`)!;
+    expect(row(0).querySelector("[data-selection-toggle]")).not.toBeNull();
+    expect(row(0).getAttribute("aria-pressed")).toBe("false");
+
+    await userEvent.click(screen.getByText("Thread 0", { exact: true }));
+    await expect.poll(() => row(0).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.router!.state.location.pathname).toBe(initialPath);
+
+    await userEvent.click(screen.getByText("Thread 2", { exact: true }), {
+      modifiers: ["Shift"],
+    });
+    await expect
+      .poll(() => [...useThreadSelectionStore.getState().selectedThreadKeys])
+      .toEqual([keys[0], keys[1], keys[2]]);
+
+    const bar = screen.getByTestId("sidebar-selection-bar");
+    await expect
+      .element(bar.getByRole("button", { name: "Deselect all", exact: true }))
+      .toBeVisible();
+    await userEvent.click(bar.getByRole("button", { name: "Deselect all", exact: true }));
+    await expect.poll(() => useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(0);
+    expect(useThreadSelectionStore.getState().selectionMode).toBe(true);
+
+    await userEvent.click(bar.getByRole("button", { name: "Select all", exact: true }));
+    await expect.poll(() => useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(3);
+
+    await userEvent.click(doneBtn);
+    await expect.poll(() => useThreadSelectionStore.getState().selectionMode).toBe(false);
+    await expect
+      .poll(() => screen.container.querySelector('[data-testid="sidebar-selection-bar"]'))
+      .toBeNull();
+  });
+
+  it("archives selected idle threads from the selection bar while skipping running threads", async () => {
+    using stack = new DisposableStack();
+    const proj = project("multi");
+    const idle0 = threadShell(proj.id, 0);
+    const running1 = makeThreadFixture({
+      environmentId: proj.environmentId,
+      id: ThreadId.make("thread-1"),
+      projectId: proj.id,
+      title: "Thread 1",
+      runtime: {
+        status: "running",
+        activeRunId: RunId.make("run-1"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: "Codex",
+        lastError: null,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    });
+    const idle2 = threadShell(proj.id, 2);
+    const { keys, archiveSpy } = setupMultiSelectEnvironment(stack, [idle0, running1, idle2]);
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Select threads", exact: true }));
+    const bar = screen.getByTestId("sidebar-selection-bar");
+    await userEvent.click(bar.getByRole("button", { name: "Select all", exact: true }));
+
+    const archiveButton = bar.getByRole("button", { name: "Archive (2)", exact: true });
+    await expect.element(archiveButton).toBeEnabled();
+    await userEvent.click(archiveButton);
+
+    await expect.poll(() => archiveSpy.mock.calls.length).toBe(2);
+    const archivedIds = archiveSpy.mock.calls.map(
+      (call) => (call[0] as { input: { threadId: ThreadId } }).input.threadId,
+    );
+    expect(archivedIds).toEqual([idle0.id, idle2.id]);
+    expect(archivedIds).not.toContain(running1.id);
+    await expect.poll(() => useThreadSelectionStore.getState().selectionMode).toBe(false);
+    expect(useThreadSelectionStore.getState().selectedThreadKeys.has(keys[1]!)).toBe(false);
+  });
+
+  it("exposes archive and delete in the multi-select context menu and confirms once before bulk deletion", async () => {
+    using stack = new DisposableStack();
+    const projectId = project("multi").id;
+    const threads = [0, 1].map((index) => threadShell(projectId, index));
+    const { keys, deleteSpy, confirmSpy, showContextMenuSpy } = setupMultiSelectEnvironment(
+      stack,
+      threads,
+      { confirmResult: true, contextMenuResult: "delete" },
+    );
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Select threads", exact: true }));
+    await userEvent.click(screen.getByText("Thread 0", { exact: true }));
+    await userEvent.click(screen.getByText("Thread 1", { exact: true }));
+    await expect.poll(() => useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(2);
+
+    const row0 = screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${keys[0]!}"]`)!;
+    row0.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 60 }),
+    );
+
+    await expect.poll(() => showContextMenuSpy.mock.calls.length).toBe(1);
+    const menuItems = showContextMenuSpy.mock.calls[0]?.[0] as Array<{ id: string }>;
+    const menuIds = menuItems.map((item) => item.id);
+    expect(menuIds).toContain("archive");
+    expect(menuIds).toContain("delete");
+
+    await expect.poll(() => confirmSpy.mock.calls.length).toBe(1);
+    await expect.poll(() => deleteSpy.mock.calls.length).toBe(2);
+    expect(deleteSpy.mock.calls.map((c) => c[0]?.input.threadId)).toEqual([
+      threads[0]!.id,
+      threads[1]!.id,
+    ]);
+    await expect.poll(() => useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(0);
+    expect(useThreadSelectionStore.getState().selectionMode).toBe(false);
   });
 });

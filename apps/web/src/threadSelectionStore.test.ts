@@ -61,4 +61,41 @@ describe("threadSelectionStore", () => {
       ]);
     });
   });
+
+  describe("selectionMode", () => {
+    it("enters selection mode without implicitly adding the open thread on toggle or range", () => {
+      const store = useThreadSelectionStore.getState();
+      store.enterSelectionMode();
+      expect(useThreadSelectionStore.getState().selectionMode).toBe(true);
+      expect(useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(0);
+
+      store.toggleThread(THREAD_C, THREAD_A);
+      expect([...useThreadSelectionStore.getState().selectedThreadKeys]).toEqual([THREAD_C]);
+
+      store.deselectAll();
+      expect(useThreadSelectionStore.getState().selectionMode).toBe(true);
+      expect(useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(0);
+
+      store.rangeSelectTo(THREAD_D, ORDERED, THREAD_A);
+      expect([...useThreadSelectionStore.getState().selectedThreadKeys]).toEqual([THREAD_D]);
+    });
+
+    it("supports enterSelectionMode with initial keys, selectAll, and clearSelection", () => {
+      const store = useThreadSelectionStore.getState();
+      store.enterSelectionMode([THREAD_B, THREAD_D]);
+      expect(useThreadSelectionStore.getState().selectionMode).toBe(true);
+      expect([...useThreadSelectionStore.getState().selectedThreadKeys].toSorted()).toEqual([
+        THREAD_B,
+        THREAD_D,
+      ]);
+
+      store.selectAll(ORDERED);
+      expect([...useThreadSelectionStore.getState().selectedThreadKeys]).toEqual([...ORDERED]);
+
+      store.clearSelection();
+      expect(useThreadSelectionStore.getState().selectionMode).toBe(false);
+      expect(useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(0);
+      expect(useThreadSelectionStore.getState().anchorThreadKey).toBeNull();
+    });
+  });
 });

@@ -2,6 +2,12 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.16-pr.16076.66] - 2026-12-17
+
+- Added visible multi-thread selection mode and full bulk action support to the web and desktop sidebar (`SidebarThreadHeader`, `SidebarThreadRow`, `SidebarThreadSelectionBar`, `Sidebar`, and `threadSelectionStore`): users can enter selection mode from the header toggle or thread/project-folder right-click menu (**Select threads**), click or `Shift`-click rows (`Mod+A` to select all visible threads, `Esc` or **Done selecting** to exit), and act across selected threads from either the footer selection bar or the expanded multi-select right-click menu (**Settle**, **Un-settle**, **Archive** with automatic skipping of running threads and 5-second bulk undo, **Delete** with a single confirmation prompt, **Snooze** presets or custom schedule, **Wake**, **Pin**, **Unpin**, **Mark unread**, **Regenerate titles**, and **Thread groups**).
+- Refactored `resolveWebBulkThreadPlan` and `buildBulkThreadContextMenuItems` in `Sidebar.logic.ts` with unit and Chromium browser coverage across `threadSelectionStore.test.ts`, `threadActionMenu.logic.test.ts`, `Sidebar.logic.test.ts`, `chatRouteCommands.browser.test.ts`, and `Sidebar.browser.test.tsx`.
+- Added and localized the multi-select UI copy across all 10 web locale catalogs (`de`, `es`, `fr`, `ja`, `ko`, `pl`, `pt-BR`, `ru`, `sv`, `zh`), updated `docs/user/thread-sidebar.md`, and bumped server, desktop, web, and contracts versions to `0.1.16-pr.16076.66`.
+
 ## [0.1.16-pr.16076.65] - 2026-12-17
 
 - Bounded per-provider workspace snapshot scans in `OrchestratorMcpService.capabilities` to a 5-second timeout (`CAPABILITIES_WORKSPACE_SCAN_TIMEOUT`) so a hung provider workspace probe cannot stall `orchestrator_capabilities` past MCP client timeouts.

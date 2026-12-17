@@ -7726,6 +7726,8 @@
   "8df5e79b235d946a": ["다시 생성하는 중… (", ["count"], ")"],
   "d5c00487eb087c4c": ["제목 다시 생성(", ["count"], ")"],
   "b94750dcbef2bb4d": ["고정 해제(", ["count"], ")"],
+  "cf2eb95127c7b368": ["고정 (", ["count"], ")"],
+  "28fac855eaafbc19": ["깨우기 (", ["count"], ")"],
   "652b166e9c350086": "승인 대기 중",
   "4b4347a583a51a97": "조치 필요",
   "1fa6718f54a57470": "입력 대기 중",
@@ -7737,9 +7739,10 @@
   "1afc6188772d29dd": "스레드에 다시 알림을 설정할 수 없습니다",
   "feb74aaaa671c005": "해당 다시 알림 시간이 지났습니다. 다른 시간을 선택하세요.",
   "9fc9c45ad6a9bd17": "스레드 작업을 사용할 수 없음",
-  "c09ae2eda0c0bdb5": "This connection cannot change one or more selected threads.",
+  "c09ae2eda0c0bdb5": "이 연결에서는 선택한 스레드 중 하나 이상을 변경할 수 없습니다.",
   "7f1ecb85ce32596b": "브랜치를 복사하지 못했습니다",
   "373e4ba119612e4e": "스레드 ID를 복사하지 못했습니다",
+  "eef86042b35e9374": "스레드 선택",
   "98fc8937fe327596": "스레드 제목은 비워 둘 수 없습니다",
   "44d341907571bd4f": "스레드 이름을 바꾸지 못했습니다",
   "19180f7cff28da58": "스레드를 정리하지 못했습니다",
@@ -7761,24 +7764,29 @@
       }
     ]
   ],
-  "a775ec2c21165f4b": "Failed to snooze threads",
-  "09c559484f1464e3": ["Snooze (", ["count"], ")"],
+  "a775ec2c21165f4b": "스레드에 다시 알림을 설정하지 못했습니다",
+  "2d56f9ed571c7df3": "스레드를 고정하지 못했습니다",
+  "53482c56970e9cbd": "스레드 고정을 해제하지 못했습니다",
+  "d24f254e15fd9175": "스레드의 정리 상태를 취소하지 못했습니다",
+  "a3c3910a172ef67f": "스레드를 깨우지 못했습니다",
+  "09c559484f1464e3": ["다시 알림 (", ["count"], ")"],
   "bc5ec5a92e253965": "사용자 지정…",
-  "4155b76a259950e4": ["Settle (", ["count"], ")"],
-  "0dd9c50df357f591": ["Mark unread (", ["count"], ")"],
-  "fc5b2a4b55f5fcc0": ["Delete (", ["count"], ")"],
+  "4155b76a259950e4": ["정리 (", ["count"], ")"],
+  "6b3182e820b112bf": ["정리 취소 (", ["count"], ")"],
+  "0dd9c50df357f591": ["읽지 않음으로 표시 (", ["count"], ")"],
+  "9880288bddc83b5a": ["보관 (", ["count"], ")"],
+  "fc5b2a4b55f5fcc0": ["삭제 (", ["count"], ")"],
   "67b15904fced4288": [
     [
       "count",
       "plural",
       {
-        "one": ["Delete ", ["count"], " thread?"],
-        "other": ["Delete ", ["count"], " threads?"]
+        "other": ["스레드 ", ["count"], "개를 삭제할까요?"]
       }
     ]
   ],
   "fda0450ccea561e4": "This permanently clears conversation history for these threads.",
-  "2f1902bea5d4da3c": "Failed to delete threads",
+  "2f1902bea5d4da3c": "스레드를 삭제하지 못했습니다",
   "100a8733de6943c3": "Added to training dataset",
   "db7416ab1ef97da7": "Removed from training dataset",
   "9f1921c2debe2408": "Failed to add thread to training dataset",
@@ -7788,7 +7796,18 @@
   "d496164500ab1b6d": "경로를 사용할 수 없음",
   "aed3c03f29d8a756": "이 스레드에는 복사할 작업 영역 경로가 없습니다.",
   "4bc62b1c19ddcfc8": ["스레드 \"", ["title"], "\"을(를) 보관할까요?"],
+  "09f903630758b13d": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스레드 ", ["count"], "개를 보관할까요?"]
+      }
+    ]
+  ],
   "0b4cbe90b5ec4cd8": "스레드를 보관했지만 이동하지 못했습니다",
+  "3caf9e4dc872bb91": "스레드를 보관했지만 이동하지 못했습니다",
+  "8d8b0e129dd2f920": "스레드를 보관하지 못했습니다",
   "bce781677dec6069": "스레드를 보관하지 못했습니다",
   "5e26a7ec14a66804": ["스레드 \"", ["title"], "\"을(를) 삭제할까요?"],
   "58be89b53188dea6": "이 스레드의 대화 기록이 영구적으로 삭제됩니다.",
@@ -8459,6 +8478,7 @@
   "3e8600bbd366d3b6": "링크 복사",
   "dbffeb94bb6f66bb": "기타 복사",
   "232e5d23fb153493": "보관",
+  "1d34540075f0ccc2": ["삭제 (", ["count"], ")…"],
   "3929694003d683ca": "삭제…",
   "22cdd22bba830acc": "삭제",
   "4764ea56fa675e1b": "스레드에서 찾기",
@@ -8747,6 +8767,16 @@
   "94a54b6af4ff09a7": "정리를 실행 취소하지 못했습니다",
   "54604e3f4e62f601": ["\"", ["name"], "\" 그룹의 고정을 해제할까요?"],
   "a7c968e6e1d16e87": "그룹의 스레드가 고정 섹션에서 빠집니다.",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스레드 ", ["count"], "개의 고정을 해제할까요?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "이 스레드들이 고정 섹션에서 빠집니다.",
   "d1b05dce314d9c1e": "\"이 스레드\"의 고정을 해제할까요?",
   "d76787f796274a3c": ["스레드 \"", ["title"], "\"의 고정을 해제할까요?"],
   "6695b76e97426e7a": "스레드가 고정 섹션에서 빠집니다.",
@@ -9440,7 +9470,7 @@
   "6a86bf7aa781e5a3": "Leave blank for monogram",
   "5fdeec1f0f1b931f": "Reviews PRs, monitors CI, and prepares release notes",
   "5f268a4c935f388d": "Describe this bot's responsibilities, style, and boundaries...",
-  "3d4100a88648be13": [["count"], " selected"],
+  "3d4100a88648be13": [["count"], "개 선택됨"],
   "367e27a9c03bffbc": "Edit Bot",
   "1c0d9186f4ef5610": "Loading bot details...",
   "35ba446b79347ddf": "New Bot",
@@ -22674,6 +22704,7 @@
   "ec7b0cdfbad3781b": "최근 검색",
   "864ca44018ff0359": "검색 기록 지우기",
   "fb3e47fd490abb12": "스레드 검색어 지우기",
+  "db0ba6dfd35ed1db": "선택 완료",
   "dc86c8aff6df73a3": ["현재 프로젝트에서 새 스레드: Shift+클릭(", ["shortcut"], ")"],
   "632c589328065f7f": "현재 프로젝트에서 새 스레드: Shift+클릭",
   "0470729a34dd357e": [
@@ -22730,6 +22761,12 @@
   "4fca00950ff1db87": "제목 다시 생성 중",
   "467c8192b9726ba6": "스레드 정리 취소",
   "9e8470dfcf1004d6": "스레드 정리",
+  "6f083128b9828423": "모두 선택 해제",
+  "d16419640330f989": "제목 다시 생성",
+  "4f227749afded1cc": "실행 중인 스레드는 보관할 수 없습니다",
+  "9902f6d2b0cff4fc": "선택된 스레드",
+  "80573729671bc914": "선택 취소",
+  "3d7bbc303ccd2dd1": "추가 작업",
   "a50ebf873ed7e8af": [
     [
       "count",

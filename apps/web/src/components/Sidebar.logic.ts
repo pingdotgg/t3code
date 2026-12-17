@@ -3,7 +3,10 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import {
   resolveThreadConnectionStatus,
   resolveThreadWorkingStartedAt,
+  threadRuntimeCanArchive,
+  type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
+import { resolveBulkThreadActions } from "@t3tools/client-runtime/state/thread-selection";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import {
   filterVisibleThreadListThreads,
@@ -32,12 +35,20 @@ import {
   type ResolvedKeybindingsConfig,
   type ScopedProjectRef,
   type ScopedThreadRef,
+  type ThreadGroup,
 } from "@t3tools/contracts";
+import {
+  buildGroupMenuItems,
+  canMarkLatestRunUnread,
+  joinMenuGroups,
+  type ThreadActionMenuId,
+} from "./threadActionMenu.logic";
 import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@t3tools/contracts/settings";
 import type { AsyncResult } from "effect/reactivity";
 import {
   effectiveSnoozed,
   hasUnseenRunFailure,
+  type SnoozePreset,
   type ThreadSnoozeShell,
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -855,7 +866,125 @@ export async function deleteSelectedThreadEntries<
   return { deletedThreadKeys, firstFailure };
 }
 
-export function buildBulkTitleRegenerationContextMenuItem(
+export async function archiveSelectedThreadEntries<
+  TEntry extends { readonly threadKey: string },
+>(input: {
+  entries: readonly TEntry[];
+  archive: (entry: TEntry) => Promise<{
+    readonly archived: boolean;
+    readonly result: AtomCommandResult<unknown, unknown> | null;
+  }>;
+}) {
+  const archivedThreadKeys = new Set<string>();
+  let firstArchiveFailure: AsyncResult.Failure<unknown, unknown> | null = null;
+  let firstNavigationFailure: AsyncResult.Failure<unknown, unknown> | null = null;
+
+  const outcomes = await Promise.all(
+    input.entries.map(async (entry) => ({
+      threadKey: entry.threadKey,
+      outcome: await input.archive(entry),
+    })),
+  );
+
+  for (const { threadKey, outcome } of outcomes) {
+    const { archived, result } = outcome;
+    if (archived) {
+      archivedThreadKeys.add(threadKey);
+    }
+    if (result === null) continue;
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      if (archived) firstNavigationFailure ??= result;
+      else firstArchiveFailure ??= result;
+    }
+  }
+
+  return { archivedThreadKeys, firstArchiveFailure, firstNavigationFailure };
+}
+
+export interface WebBulkThreadActionsPlan {
+  readonly selectedThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly pin: ReadonlyArray<EnvironmentThreadShell>;
+  readonly unpin: ReadonlyArray<EnvironmentThreadShell>;
+  readonly snooze: ReadonlyArray<EnvironmentThreadShell>;
+  readonly unsnooze: ReadonlyArray<EnvironmentThreadShell>;
+  readonly settle: ReadonlyArray<EnvironmentThreadShell>;
+  readonly unsettle: ReadonlyArray<EnvironmentThreadShell>;
+  readonly markUnread: ReadonlyArray<EnvironmentThreadShell>;
+  readonly supportedTitleRegenCount: number;
+  readonly regenerateTitle: ReadonlyArray<EnvironmentThreadShell>;
+  readonly archive: ReadonlyArray<EnvironmentThreadShell>;
+  readonly delete: ReadonlyArray<EnvironmentThreadShell>;
+  readonly canOperatePin: boolean;
+  readonly canOperateUnpin: boolean;
+  readonly canTriageSnooze: boolean;
+  readonly canTriageUnsnooze: boolean;
+  readonly canTriageSettle: boolean;
+  readonly canTriageUnsettle: boolean;
+  readonly canOperateTitleRegen: boolean;
+  readonly canOperateGroup: boolean;
+  readonly canOperateArchive: boolean;
+  readonly canOperateDelete: boolean;
+}
+
+export function resolveWebBulkThreadPlan(input: {
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly now: string;
+  readonly serverConfigEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly canOperateEnvironment: (environmentId: EnvironmentId) => boolean;
+  readonly isTriageAllowed: (environmentId: EnvironmentId) => boolean;
+}): WebBulkThreadActionsPlan {
+  const sharedPlan = resolveBulkThreadActions({
+    threads: input.threads,
+    now: input.now,
+    settlementEnvironmentIds: input.serverConfigEnvironmentIds,
+    snoozeEnvironmentIds: input.serverConfigEnvironmentIds,
+    pinningEnvironmentIds: input.serverConfigEnvironmentIds,
+    titleRegenerationEnvironmentIds: input.serverConfigEnvironmentIds,
+    // Partition by thread state and server support; evaluate permissions per target bucket below
+    // so read-only contexts can still show disabled actions matching the single-thread menu.
+    canOperateEnvironment: () => true,
+    isTriageAllowed: () => true,
+  });
+
+  const markUnread = input.threads.filter(
+    (thread) => canMarkLatestRunUnread(thread.latestRun) && threadRuntimeCanArchive(thread.runtime),
+  );
+  const supportedTitleRegenCount = input.threads.filter((thread) =>
+    input.serverConfigEnvironmentIds.has(thread.environmentId),
+  ).length;
+
+  const canOperateAll = (list: ReadonlyArray<EnvironmentThreadShell>) =>
+    list.length > 0 && list.every((thread) => input.canOperateEnvironment(thread.environmentId));
+  const canTriageAll = (list: ReadonlyArray<EnvironmentThreadShell>) =>
+    list.length > 0 && list.every((thread) => input.isTriageAllowed(thread.environmentId));
+
+  return {
+    selectedThreads: sharedPlan.selectedThreads,
+    pin: sharedPlan.pin,
+    unpin: sharedPlan.unpin,
+    snooze: sharedPlan.snooze,
+    unsnooze: sharedPlan.unsnooze,
+    settle: sharedPlan.settle,
+    unsettle: sharedPlan.unsettle,
+    markUnread,
+    supportedTitleRegenCount,
+    regenerateTitle: sharedPlan.regenerateTitle,
+    archive: sharedPlan.archive,
+    delete: sharedPlan.delete,
+    canOperatePin: canOperateAll(sharedPlan.pin),
+    canOperateUnpin: canOperateAll(sharedPlan.unpin),
+    canTriageSnooze: canTriageAll(sharedPlan.snooze),
+    canTriageUnsnooze: canTriageAll(sharedPlan.unsnooze),
+    canTriageSettle: canTriageAll(sharedPlan.settle),
+    canTriageUnsettle: canTriageAll(sharedPlan.unsettle),
+    canOperateTitleRegen: canOperateAll(sharedPlan.regenerateTitle),
+    canOperateGroup: canOperateAll(sharedPlan.selectedThreads),
+    canOperateArchive: canOperateAll(sharedPlan.archive),
+    canOperateDelete: canOperateAll(sharedPlan.delete),
+  };
+}
+
+function buildBulkTitleRegenerationContextMenuItem(
   input: {
     supportedCount: number;
     actionableCount: number;
@@ -876,7 +1005,7 @@ export function buildBulkTitleRegenerationContextMenuItem(
   };
 }
 
-export function buildBulkUnpinContextMenuItem(
+function buildBulkUnpinContextMenuItem(
   input: {
     pinnedCount: number;
   },
@@ -884,6 +1013,144 @@ export function buildBulkUnpinContextMenuItem(
 ): ContextMenuItem<"unpin"> | null {
   if (input.pinnedCount === 0) return null;
   return { id: "unpin", label: m(msg`Unpin (${{ count: input.pinnedCount }})`) };
+}
+
+export function buildBulkThreadContextMenuItems(
+  input: {
+    readonly plan: WebBulkThreadActionsPlan;
+    readonly snoozePresets: ReadonlyArray<SnoozePreset>;
+    readonly groups: ReadonlyArray<ThreadGroup> | null;
+    readonly confirmsDelete: boolean;
+  },
+  m: M = mSource,
+): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
+  const { plan, snoozePresets, groups, confirmsDelete } = input;
+  const unpinMenuItem = buildBulkUnpinContextMenuItem({ pinnedCount: plan.unpin.length }, m);
+  const titleRegenerationMenuItem = buildBulkTitleRegenerationContextMenuItem(
+    {
+      supportedCount: plan.supportedTitleRegenCount,
+      actionableCount: plan.regenerateTitle.length,
+    },
+    m,
+  );
+
+  const statusGroup: Array<ContextMenuItem<ThreadActionMenuId>> = [
+    ...(plan.pin.length > 0
+      ? [
+          {
+            id: "pin" as const,
+            label: m(msg`Pin (${{ count: plan.pin.length }})`),
+            disabled: !plan.canOperatePin,
+          },
+        ]
+      : []),
+    ...(unpinMenuItem ? [{ ...unpinMenuItem, disabled: !plan.canOperateUnpin }] : []),
+    ...(plan.unsnooze.length > 0
+      ? [
+          {
+            id: "unsnooze" as const,
+            label: m(msg`Wake (${{ count: plan.unsnooze.length }})`),
+            disabled: !plan.canTriageUnsnooze,
+          },
+        ]
+      : []),
+    ...(plan.snooze.length > 0
+      ? [
+          {
+            id: "snooze" as const,
+            label: m(msg`Snooze (${{ count: plan.snooze.length }})`),
+            disabled: !plan.canTriageSnooze,
+            children: [
+              ...snoozePresets.map((preset) => ({
+                id: `snooze:${preset.id}` as const,
+                label: preset.label,
+                detail: preset.whenLabel,
+                disabled: !plan.canTriageSnooze,
+              })),
+              {
+                id: "snooze:custom" as const,
+                label: m(msg`Custom…`),
+                separatorBefore: snoozePresets.length > 0,
+                disabled: !plan.canTriageSnooze,
+              },
+            ],
+          },
+        ]
+      : []),
+    ...(plan.settle.length > 0
+      ? [
+          {
+            id: "settle" as const,
+            label: m(msg`Settle (${{ count: plan.settle.length }})`),
+            disabled: !plan.canTriageSettle,
+          },
+        ]
+      : []),
+    ...(plan.unsettle.length > 0
+      ? [
+          {
+            id: "unsettle" as const,
+            label: m(msg`Un-settle (${{ count: plan.unsettle.length }})`),
+            disabled: !plan.canTriageUnsettle,
+          },
+        ]
+      : []),
+    ...(plan.markUnread.length > 0
+      ? [
+          {
+            id: "mark-unread" as const,
+            label: m(msg`Mark unread (${{ count: plan.markUnread.length }})`),
+          },
+        ]
+      : []),
+  ];
+
+  const organizeGroup: Array<ContextMenuItem<ThreadActionMenuId>> = [
+    ...(titleRegenerationMenuItem
+      ? [
+          {
+            ...titleRegenerationMenuItem,
+            disabled: titleRegenerationMenuItem.disabled || !plan.canOperateTitleRegen,
+          },
+        ]
+      : []),
+    ...(groups !== null
+      ? buildGroupMenuItems(
+          {
+            grouped: plan.selectedThreads.some((thread) => thread.group),
+            groups,
+            disabled: !plan.canOperateGroup,
+          },
+          m,
+        )
+      : []),
+  ];
+
+  const deleteCount = plan.delete.length;
+  const archiveCount = plan.archive.length;
+  const removeGroup: Array<ContextMenuItem<ThreadActionMenuId>> = [
+    archiveCount > 0
+      ? {
+          id: "archive",
+          label: m(msg`Archive (${{ count: archiveCount }})`),
+          disabled: !plan.canOperateArchive,
+        }
+      : {
+          id: "archive",
+          label: m(msg({ context: "verb, archive the thread" })`Archive`),
+          disabled: true,
+        },
+    {
+      id: "delete",
+      label: confirmsDelete
+        ? m(msg`Delete (${{ count: deleteCount }})…`)
+        : m(msg`Delete (${{ count: deleteCount }})`),
+      destructive: true,
+      disabled: !plan.canOperateDelete,
+    },
+  ];
+
+  return joinMenuGroups([statusGroup, organizeGroup, removeGroup]);
 }
 
 export interface ThreadStatusPill {

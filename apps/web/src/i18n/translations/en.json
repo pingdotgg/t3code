@@ -8083,6 +8083,8 @@
   "8df5e79b235d946a": ["Regenerating… (", ["count"], ")"],
   "d5c00487eb087c4c": ["Regenerate titles (", ["count"], ")"],
   "b94750dcbef2bb4d": ["Unpin (", ["count"], ")"],
+  "cf2eb95127c7b368": ["Pin (", ["count"], ")"],
+  "28fac855eaafbc19": ["Wake (", ["count"], ")"],
   "652b166e9c350086": "Pending Approval",
   "4b4347a583a51a97": "Needs you",
   "1fa6718f54a57470": "Awaiting Input",
@@ -8097,6 +8099,7 @@
   "c09ae2eda0c0bdb5": "This connection cannot change one or more selected threads.",
   "7f1ecb85ce32596b": "Failed to copy branch",
   "373e4ba119612e4e": "Failed to copy thread ID",
+  "eef86042b35e9374": "Select threads",
   "98fc8937fe327596": "Thread title cannot be empty",
   "44d341907571bd4f": "Failed to rename thread",
   "19180f7cff28da58": "Failed to settle thread",
@@ -8119,10 +8122,16 @@
     ]
   ],
   "a775ec2c21165f4b": "Failed to snooze threads",
+  "2d56f9ed571c7df3": "Failed to pin threads",
+  "53482c56970e9cbd": "Failed to unpin threads",
+  "d24f254e15fd9175": "Failed to un-settle threads",
+  "a3c3910a172ef67f": "Failed to wake threads",
   "09c559484f1464e3": ["Snooze (", ["count"], ")"],
   "bc5ec5a92e253965": "Custom…",
   "4155b76a259950e4": ["Settle (", ["count"], ")"],
+  "6b3182e820b112bf": ["Un-settle (", ["count"], ")"],
   "0dd9c50df357f591": ["Mark unread (", ["count"], ")"],
+  "9880288bddc83b5a": ["Archive (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Delete (", ["count"], ")"],
   "67b15904fced4288": [
     [
@@ -8145,7 +8154,19 @@
   "d496164500ab1b6d": "Path unavailable",
   "aed3c03f29d8a756": "This thread does not have a workspace path to copy.",
   "4bc62b1c19ddcfc8": ["Archive thread \"", ["title"], "\"?"],
+  "09f903630758b13d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Archive ", ["count"], " thread?"],
+        "other": ["Archive ", ["count"], " threads?"]
+      }
+    ]
+  ],
   "0b4cbe90b5ec4cd8": "Thread archived, but navigation failed",
+  "3caf9e4dc872bb91": "Threads archived, but navigation failed",
+  "8d8b0e129dd2f920": "Failed to archive threads",
   "bce781677dec6069": "Failed to archive thread",
   "5e26a7ec14a66804": ["Delete thread \"", ["title"], "\"?"],
   "58be89b53188dea6": "This permanently clears conversation history for this thread.",
@@ -8897,6 +8918,7 @@
   "3e8600bbd366d3b6": "Copy link",
   "dbffeb94bb6f66bb": "Copy other",
   "232e5d23fb153493": "Archive",
+  "1d34540075f0ccc2": ["Delete (", ["count"], ")…"],
   "3929694003d683ca": "Delete…",
   "22cdd22bba830acc": "Delete",
   "4764ea56fa675e1b": "Find in thread",
@@ -9201,6 +9223,17 @@
   "94a54b6af4ff09a7": "Failed to undo settle",
   "54604e3f4e62f601": ["Unpin group \"", ["name"], "\"?"],
   "a7c968e6e1d16e87": "This will move the group's threads out of your pinned section.",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Unpin ", ["count"], " thread?"],
+        "other": ["Unpin ", ["count"], " threads?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "This will move these threads out of your pinned section.",
   "d1b05dce314d9c1e": "Unpin thread \"this thread\"?",
   "d76787f796274a3c": ["Unpin thread \"", ["title"], "\"?"],
   "6695b76e97426e7a": "This will move the thread out of your pinned section.",
@@ -23514,6 +23547,7 @@
   "ec7b0cdfbad3781b": "Recent searches",
   "864ca44018ff0359": "Clear search history",
   "fb3e47fd490abb12": "Clear thread search",
+  "db0ba6dfd35ed1db": "Done selecting",
   "dc86c8aff6df73a3": ["New thread in current project: Shift+click (", ["shortcut"], ")"],
   "632c589328065f7f": "New thread in current project: Shift+click",
   "0470729a34dd357e": [
@@ -23572,6 +23606,12 @@
   "4fca00950ff1db87": "Regenerating title",
   "467c8192b9726ba6": "Un-settle thread",
   "9e8470dfcf1004d6": "Settle thread",
+  "6f083128b9828423": "Deselect all",
+  "d16419640330f989": "Regenerate titles",
+  "4f227749afded1cc": "Running threads cannot be archived",
+  "9902f6d2b0cff4fc": "Selected threads",
+  "80573729671bc914": "Cancel selection",
+  "3d7bbc303ccd2dd1": "More actions",
   "a50ebf873ed7e8af": [
     [
       "count",

@@ -7553,6 +7553,8 @@
   "8df5e79b235d946a": ["正在重新生成…（", ["count"], "）"],
   "d5c00487eb087c4c": ["重新生成标题（", ["count"], "）"],
   "b94750dcbef2bb4d": ["取消置顶（", ["count"], "）"],
+  "cf2eb95127c7b368": ["置顶 (", ["count"], ")"],
+  "28fac855eaafbc19": ["唤醒 (", ["count"], ")"],
   "652b166e9c350086": "待批准",
   "4b4347a583a51a97": "需要你",
   "1fa6718f54a57470": "待输入",
@@ -7564,9 +7566,10 @@
   "1afc6188772d29dd": "无法将会话设为稍后处理",
   "feb74aaaa671c005": "所选时间已过，请选择其他时间。",
   "9fc9c45ad6a9bd17": "无法执行会话操作",
-  "c09ae2eda0c0bdb5": "This connection cannot change one or more selected threads.",
+  "c09ae2eda0c0bdb5": "此连接无法更改一个或多个所选会话。",
   "7f1ecb85ce32596b": "复制分支名失败",
   "373e4ba119612e4e": "复制会话 ID 失败",
+  "eef86042b35e9374": "选择会话",
   "98fc8937fe327596": "会话标题不能为空",
   "44d341907571bd4f": "重命名会话失败",
   "19180f7cff28da58": "无法将会话标为已搞定",
@@ -7588,24 +7591,29 @@
       }
     ]
   ],
-  "a775ec2c21165f4b": "Failed to snooze threads",
-  "09c559484f1464e3": ["Snooze (", ["count"], ")"],
+  "a775ec2c21165f4b": "稍后处理会话失败",
+  "2d56f9ed571c7df3": "置顶会话失败",
+  "53482c56970e9cbd": "取消置顶会话失败",
+  "d24f254e15fd9175": "无法恢复会话",
+  "a3c3910a172ef67f": "唤醒会话失败",
+  "09c559484f1464e3": ["稍后处理 (", ["count"], ")"],
   "bc5ec5a92e253965": "自定义…",
-  "4155b76a259950e4": ["Settle (", ["count"], ")"],
-  "0dd9c50df357f591": ["Mark unread (", ["count"], ")"],
-  "fc5b2a4b55f5fcc0": ["Delete (", ["count"], ")"],
+  "4155b76a259950e4": ["搞定 (", ["count"], ")"],
+  "6b3182e820b112bf": ["恢复会话 (", ["count"], ")"],
+  "0dd9c50df357f591": ["标为未读 (", ["count"], ")"],
+  "9880288bddc83b5a": ["归档 (", ["count"], ")"],
+  "fc5b2a4b55f5fcc0": ["删除 (", ["count"], ")"],
   "67b15904fced4288": [
     [
       "count",
       "plural",
       {
-        "one": ["Delete ", ["count"], " thread?"],
-        "other": ["Delete ", ["count"], " threads?"]
+        "other": ["删除 ", ["count"], " 个会话？"]
       }
     ]
   ],
   "fda0450ccea561e4": "This permanently clears conversation history for these threads.",
-  "2f1902bea5d4da3c": "Failed to delete threads",
+  "2f1902bea5d4da3c": "删除会话失败",
   "100a8733de6943c3": "Added to training dataset",
   "db7416ab1ef97da7": "Removed from training dataset",
   "9f1921c2debe2408": "Failed to add thread to training dataset",
@@ -7615,7 +7623,18 @@
   "d496164500ab1b6d": "路径不可用",
   "aed3c03f29d8a756": "此会话没有可复制的工作区路径。",
   "4bc62b1c19ddcfc8": ["归档会话“", ["title"], "”？"],
+  "09f903630758b13d": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["归档 ", ["count"], " 个会话？"]
+      }
+    ]
+  ],
   "0b4cbe90b5ec4cd8": "会话已归档，但页面跳转失败",
+  "3caf9e4dc872bb91": "会话已归档，但跳转失败",
+  "8d8b0e129dd2f920": "归档会话失败",
   "bce781677dec6069": "归档会话失败",
   "5e26a7ec14a66804": ["删除会话“", ["title"], "”？"],
   "58be89b53188dea6": "这将永久清除此会话的对话历史。",
@@ -8277,6 +8296,7 @@
   "3e8600bbd366d3b6": "复制链接",
   "dbffeb94bb6f66bb": "复制其他",
   "232e5d23fb153493": "归档",
+  "1d34540075f0ccc2": ["删除 (", ["count"], ")…"],
   "3929694003d683ca": "删除…",
   "22cdd22bba830acc": "删除",
   "4764ea56fa675e1b": "在会话中查找",
@@ -8553,6 +8573,16 @@
   "94a54b6af4ff09a7": "无法撤销“搞定”",
   "54604e3f4e62f601": ["取消置顶分组“", ["name"], "”？"],
   "a7c968e6e1d16e87": "这会将分组中的会话移出置顶区域。",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["取消置顶 ", ["count"], " 个会话？"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "这会将这些会话移出置顶区域。",
   "d1b05dce314d9c1e": "取消置顶会话“此会话”？",
   "d76787f796274a3c": ["取消置顶会话“", ["title"], "”？"],
   "6695b76e97426e7a": "这会将会话移出置顶区域。",
@@ -9238,7 +9268,7 @@
   "6a86bf7aa781e5a3": "Leave blank for monogram",
   "5fdeec1f0f1b931f": "Reviews PRs, monitors CI, and prepares release notes",
   "5f268a4c935f388d": "Describe this bot's responsibilities, style, and boundaries...",
-  "3d4100a88648be13": [["count"], " selected"],
+  "3d4100a88648be13": ["已选 ", ["count"], " 项"],
   "367e27a9c03bffbc": "Edit Bot",
   "1c0d9186f4ef5610": "Loading bot details...",
   "35ba446b79347ddf": "New Bot",
@@ -22322,6 +22352,7 @@
   "ec7b0cdfbad3781b": "最近搜索",
   "864ca44018ff0359": "清除搜索记录",
   "fb3e47fd490abb12": "清除会话搜索",
+  "db0ba6dfd35ed1db": "完成选择",
   "dc86c8aff6df73a3": ["在当前项目中新建会话：Shift+点击（", ["shortcut"], "）"],
   "632c589328065f7f": "在当前项目中新建会话：Shift+单击",
   "0470729a34dd357e": [
@@ -22375,6 +22406,12 @@
   "4fca00950ff1db87": "正在重新生成标题",
   "467c8192b9726ba6": "恢复会话",
   "9e8470dfcf1004d6": "搞定",
+  "6f083128b9828423": "取消全选",
+  "d16419640330f989": "重新生成标题",
+  "4f227749afded1cc": "运行中的会话无法归档",
+  "9902f6d2b0cff4fc": "已选会话",
+  "80573729671bc914": "取消选择",
+  "3d7bbc303ccd2dd1": "更多操作",
   "a50ebf873ed7e8af": [
     [
       "count",

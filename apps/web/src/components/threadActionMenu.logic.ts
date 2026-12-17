@@ -24,6 +24,7 @@ export type ThreadActionMenuId =
   | "rename"
   | "regenerate-title"
   | "mark-unread"
+  | "select"
   | "organize"
   | "hand-off"
   | "share-guest"
@@ -113,6 +114,8 @@ export interface ThreadActionMenuState {
   readonly isPoppedOut?: boolean;
   /** False where no inline title editor is rendered, such as sidebar search results. */
   readonly canRename?: boolean;
+  /** True for selectable sidebar rows so users can enter multi-select from the menu. */
+  readonly canSelect?: boolean;
   readonly grouped?: boolean;
   /** The groups this thread can join. */
   readonly groups?: ReadonlyArray<ThreadGroup>;
@@ -176,6 +179,7 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "new-thread-on-branch",
     "project-settings",
     "mark-unread",
+    "select",
     "share-guest",
     "copy",
     "copy-path",
@@ -488,6 +492,9 @@ export function buildSidebarThreadMenuItems(
         },
         organize,
       ),
+      ...(state.canSelect
+        ? [{ id: "select" as const, label: resolve(msg("Select threads")) }]
+        : []),
     ],
     [
       ...(state.canPopout
