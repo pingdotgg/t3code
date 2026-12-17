@@ -246,9 +246,9 @@ describe("resolveSnoozePresets", () => {
   const formatTime = (date: Date) =>
     `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
   const menu = (now: Date, presets?: ReadonlyArray<SnoozePresetSetting>) =>
-    resolveSnoozePresets(now, { formatTime, ...(presets ? { presets } : {}) })
-      .filter((preset) => preset.id !== "indefinite")
-      .map((preset) => `${preset.label} ${preset.whenLabel}`);
+    resolveSnoozePresets(now, { formatTime, ...(presets ? { presets } : {}) }).map(
+      (preset) => `${preset.label} ${preset.whenLabel}`,
+    );
 
   it("lists custom presets soonest first and names the day when the label does not", () => {
     // Wednesday 20:00.
@@ -271,7 +271,7 @@ describe("resolveSnoozePresets", () => {
         { kind: "at", day: "monday", time: "09:00" },
       ],
     });
-    expect(presets.map((preset) => preset.id)).toEqual(["at:monday:09:00", "indefinite"]);
+    expect(presets.map((preset) => preset.id)).toEqual(["at:monday:09:00"]);
     expect(new Date(presets[0]!.snoozedUntil)).toEqual(localDate(2026, 4, 20, 9));
   });
 

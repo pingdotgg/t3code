@@ -400,12 +400,6 @@ export function resolveSnoozePresets(
         seen.add(wakeMinute(preset));
         return true;
       })
-      .concat({
-        id: "indefinite",
-        label: resolve(msg({ context: "snooze until woken by hand" })`Indefinitely`),
-        whenLabel: "",
-        snoozedUntil: INDEFINITE_SNOOZE_UNTIL,
-      })
   );
 }
 
