@@ -42,10 +42,22 @@ export function QuestionAnswerHistory(props: {
 }) {
   return (
     <View className="ms-8 gap-2 pt-1.5">
-      {props.entries.map(({ id, question, text, attachments }) => (
+      {props.entries.map(({ id, question, parts, attachments }) => (
         <View key={id} className="gap-1">
           {question ? <Text className="text-sm text-foreground-muted">{question}</Text> : null}
-          {text ? <Text className="ms-3 text-sm text-foreground">{text}</Text> : null}
+          {parts.map((part) =>
+            part.type === "quote" ? (
+              <View key={part.key} className="ms-3 border-l-2 border-border ps-2">
+                <Text numberOfLines={2} className="text-sm italic text-foreground-muted">
+                  {part.text}
+                </Text>
+              </View>
+            ) : (
+              <Text key={part.key} className="ms-3 text-sm text-foreground">
+                {part.text}
+              </Text>
+            ),
+          )}
           {attachments.map((attachment) => (
             <AnswerFile
               key={attachment.id}

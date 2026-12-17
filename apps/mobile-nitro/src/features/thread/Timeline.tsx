@@ -1283,18 +1283,32 @@ function WorkRowDetail(props: {
     const { entries } = getQuestionAnswerHistory(answer, questions, m);
     return (
       <View layout={{ paddingLeft: 26, paddingTop: 8, paddingBottom: 4, gap: 8 }}>
-        {entries.map(({ id, question, text, attachments }) => (
+        {entries.map(({ id, question, parts, attachments }) => (
           <View key={id} layout={{ gap: 4 }}>
             {question ? (
               <Text fontSize={14} color={theme.muted}>
                 {question}
               </Text>
             ) : null}
-            {text ? (
-              <Text fontSize={14} color={theme.foreground} layout={{ marginLeft: 12 }}>
-                {text}
-              </Text>
-            ) : null}
+            {parts.map((part) =>
+              part.type === "quote" ? (
+                <View key={part.key} layout={{ flexDirection: "row", gap: 8, marginLeft: 12 }}>
+                  <View layout={{ width: 2 }} style={{ background: theme.border }} />
+                  <Text fontSize={14} color={theme.muted} numberOfLines={2} layout={{ flex: 1 }}>
+                    {part.text}
+                  </Text>
+                </View>
+              ) : (
+                <Text
+                  key={part.key}
+                  fontSize={14}
+                  color={theme.foreground}
+                  layout={{ marginLeft: 12 }}
+                >
+                  {part.text}
+                </Text>
+              ),
+            )}
             {attachments.map((attachment) => (
               <Text key={attachment.id} fontSize={14} color={theme.foreground}>
                 {attachment.name}
