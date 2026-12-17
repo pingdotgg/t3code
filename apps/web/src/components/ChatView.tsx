@@ -7,7 +7,7 @@ import {
   FileDiff,
   Link,
   Smartphone,
-  SquareArrowOutUpRightIcon,
+  PictureInPicture2Icon,
   MessagesSquare,
 } from "lucide-react";
 import { useUiTranslation } from "../hooks/useUiTranslation";
@@ -417,6 +417,7 @@ import {
 } from "./chat/PanelLayoutControls";
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { BotDetailsPanel, type BotDetailsPanelRuntime } from "./bot/BotDetailsPanel";
+import { BotMissionDetailsCard, type BotMissionDetailsState } from "./bot/BotMissionDetailsCard";
 import { BotQueueDock } from "./bot/BotQueueDock";
 import { resolveBotDetailsVisibility } from "./bot/botDetailsItems";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
@@ -584,6 +585,12 @@ function isAnchorRunSettled(
   );
 }
 
+export interface BotDetailsPanelControls {
+  readonly open: boolean;
+  readonly presentation: "inline" | "popover";
+  readonly setOpen: (open: boolean) => void;
+}
+
 type ChatViewProps =
   | {
       environmentId: EnvironmentId;
@@ -595,12 +602,13 @@ type ChatViewProps =
       embedded?: SideChatParentPanel;
       /** Dedicated clean `/bot` page mode: hides right panels, branch controls, and renders Bot header utilities. */
       botPage?: boolean;
-      /** Hides the legacy Bot details card and queue dock in favor of the page's Mission panel. */
+      /** Hides the legacy Bot details card and queue dock in favor of Mission details or lane layout. */
       hideLegacyBotDetails?: boolean;
-      botHeaderAddon?: ReactNode;
-      botHeaderTrailing?: ReactNode;
+      botHeaderAddon?: ReactNode | ((controls: BotDetailsPanelControls) => ReactNode);
+      botHeaderTrailing?: ReactNode | ((controls: BotDetailsPanelControls) => ReactNode);
       botSubHeader?: ReactNode;
       botDetailsRuntime?: BotDetailsPanelRuntime;
+      botMissionDetails?: BotMissionDetailsState;
       botComposerAccessory?: ReactNode;
       routeKind: "server";
       draftId?: never;
@@ -618,6 +626,7 @@ type ChatViewProps =
       botHeaderTrailing?: never;
       botSubHeader?: never;
       botDetailsRuntime?: never;
+      botMissionDetails?: never;
       botComposerAccessory?: never;
       routeKind: "draft";
       draftId: DraftId;
@@ -713,6 +722,7 @@ export default function ChatView(props: ChatViewProps) {
     botHeaderTrailing,
     botSubHeader,
     botDetailsRuntime,
+    botMissionDetails,
     botComposerAccessory,
   } = props;
   const embedded = parentPanel !== undefined;
@@ -4072,11 +4082,18 @@ export default function ChatView(props: ChatViewProps) {
     workLocallyResendReady,
   ]);
 
-  const openBotDetailsPanelStable = useStableCallback(() => {
+  const setBotDetailsPanelOpenStable = useStableCallback((open: boolean) => {
     if (!activeThreadRef) return;
     useRightPanelStore
       .getState()
-      .setThreadPanelOpen(activeThreadRef, threadPanelPresentation, true);
+      .setThreadPanelOpen(activeThreadRef, threadPanelPresentation, open);
+  });
+  const openBotDetailsPanelStable = useStableCallback(() => {
+    setBotDetailsPanelOpenStable(true);
+  });
+  const closePopoverAfterBotHandoffStable = useStableCallback(() => {
+    if (threadPanelPresentation !== "popover" || !activeThreadRef) return;
+    useRightPanelStore.getState().setThreadPanelOpen(activeThreadRef, "popover", false);
   });
   const botPanelHostsBackgroundWork =
     (botPage || isActiveBot) &&
@@ -4376,26 +4393,35 @@ export default function ChatView(props: ChatViewProps) {
       {rightPanelMaximized ? panelToggleControls : null}
     </WorkspaceTitlebarControls>
   ) : null;
+  const botInboxBadge = botMissionDetails?.runtime.inbox.badge ?? botDetailsRuntime?.inbox.badge;
   const botThreadPanelBadge =
-    botDetailsRuntime !== undefined && botDetailsRuntime.inbox.badge.count > 0
+    botInboxBadge !== undefined && botInboxBadge.count > 0
       ? {
-          count: botDetailsRuntime.inbox.badge.count,
-          tone: botDetailsRuntime.inbox.badge.danger
+          count: botInboxBadge.count,
+          tone: botInboxBadge.danger
             ? ("danger" as const)
-            : botDetailsRuntime.inbox.badge.urgent
+            : botInboxBadge.urgent
               ? ("warning" as const)
               : ("default" as const),
         }
       : null;
+  const showBotHeaderPanelControls = botMissionDetails !== undefined || !hideLegacyBotChrome;
   // The Bot page keeps only the thread-details and split-panel toggles in the header.
   const botHeaderPanelControls = (
     <PanelLayoutControls
       {...panelToggleControlProps}
       shortcuts={undefined}
+      showThreadPanelControl={showBotHeaderPanelControls}
+      showTerminalControl={false}
       threadPanelBadge={botThreadPanelBadge}
       rightPanelAvailable
     />
   );
+  const botDetailsPanelControls: BotDetailsPanelControls = {
+    open: threadPanelOpen,
+    presentation: threadPanelPresentation,
+    setOpen: setBotDetailsPanelOpenStable,
+  };
   const effectiveBotComposerAccessory =
     botComposerAccessory ??
     (botPage &&
@@ -4500,10 +4526,14 @@ export default function ChatView(props: ChatViewProps) {
                   <h2 className="min-w-0 truncate text-sm font-semibold text-foreground">
                     {botDisplayName}
                   </h2>
-                  {botHeaderAddon}
+                  {typeof botHeaderAddon === "function"
+                    ? botHeaderAddon(botDetailsPanelControls)
+                    : botHeaderAddon}
                 </div>
                 <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
-                  {botHeaderTrailing}
+                  {typeof botHeaderTrailing === "function"
+                    ? botHeaderTrailing(botDetailsPanelControls)
+                    : botHeaderTrailing}
                   {settings.threadPopoutWindowsEnabled && threadPopoutsSupported ? (
                     <SharedTooltipTrigger
                       render={<span className="flex shrink-0" />}
@@ -4520,11 +4550,11 @@ export default function ChatView(props: ChatViewProps) {
                           popOutThread(routeThreadRef, m);
                         }}
                       >
-                        <SquareArrowOutUpRightIcon className="size-4" />
+                        <PictureInPicture2Icon className="size-4" aria-hidden strokeWidth={1.5} />
                       </Button>
                     </SharedTooltipTrigger>
                   ) : null}
-                  {hideLegacyBotChrome ? null : botHeaderPanelControls}
+                  {showBotHeaderPanelControls ? botHeaderPanelControls : null}
                 </div>
               </div>
             ) : (
@@ -5212,7 +5242,20 @@ export default function ChatView(props: ChatViewProps) {
                   />
                 )}
 
-                {hideLegacyBotChrome ? null : botPage || isActiveBot ? (
+                {botMissionDetails !== undefined ? (
+                  <BotMissionDetailsCard
+                    anchor={threadPanelPopoverAnchorRef}
+                    handle={threadPanelPopoverHandle}
+                    environmentId={detailsEnvironmentId}
+                    threadId={detailsThreadId}
+                    details={botMissionDetails}
+                    onHandoffStarted={
+                      threadPanelPresentation === "popover"
+                        ? closePopoverAfterBotHandoffStable
+                        : undefined
+                    }
+                  />
+                ) : hideLegacyBotChrome ? null : botPage || isActiveBot ? (
                   <BotDetailsPanel
                     anchor={threadPanelPopoverAnchorRef}
                     handle={threadPanelPopoverHandle}

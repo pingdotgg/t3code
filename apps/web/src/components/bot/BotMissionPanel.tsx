@@ -70,8 +70,7 @@ import type { BotInboxActions } from "./useBotInboxActions";
 
 export type BotMissionPanelTab = "queue" | "fleet";
 
-export interface BotMissionPanelProps {
-  readonly environmentId: EnvironmentId;
+export interface BotMissionPanelRuntime {
   readonly botName: string;
   readonly botIcon?: BotIconId | null | undefined;
   readonly overview: BotRouterOverviewSnapshot | null;
@@ -82,10 +81,13 @@ export interface BotMissionPanelProps {
   readonly lanes: ReadonlyArray<BotSupervisionLaneSummary>;
   readonly onOpenLane: (laneThreadId: ThreadId) => void;
   readonly onOpenLedger: () => void;
+}
+
+export interface BotMissionPanelProps extends BotMissionPanelRuntime {
+  readonly environmentId: EnvironmentId;
   readonly activeTab?: BotMissionPanelTab | undefined;
   readonly onTabChange?: ((tab: BotMissionPanelTab) => void) | undefined;
   readonly onHandoffStarted?: (() => void) | undefined;
-  readonly variant?: "docked" | "sheet" | undefined;
 }
 
 interface MissionProject {
@@ -197,7 +199,6 @@ export function BotMissionPanel({
   activeTab: controlledTab,
   onTabChange,
   onHandoffStarted,
-  variant = "docked",
 }: BotMissionPanelProps) {
   const gt = useGT();
   const [uncontrolledTab, setUncontrolledTab] = useState<BotMissionPanelTab>("queue");
@@ -255,25 +256,13 @@ export function BotMissionPanel({
   const needsYou = inbox.buckets.needsYou;
 
   return (
-    <aside
+    <section
       aria-label={gt`Mission panel`}
       data-bot-mission-panel={activeTab}
       tabIndex={-1}
-      className={cn(
-        "flex min-h-0 min-w-0 flex-col bg-background outline-none",
-        variant === "sheet"
-          ? "h-full w-full"
-          : "w-[432px] max-w-[42vw] shrink-0 border-l border-border/60",
-      )}
+      className="flex min-w-0 flex-col outline-none"
     >
-      <div
-        className={cn(
-          "flex shrink-0 items-center border-b border-border/60 px-2.5 py-1.5",
-          variant === "docked"
-            ? "h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)]"
-            : "pe-10",
-        )}
-      >
+      <div className="flex shrink-0 items-center border-b border-border/60 p-2">
         <div
           role="tablist"
           aria-label={gt`Mission tabs`}
@@ -358,7 +347,7 @@ export function BotMissionPanel({
           onHandoffStarted={onHandoffStarted}
         />
       )}
-    </aside>
+    </section>
   );
 }
 
@@ -391,7 +380,7 @@ function MissionQueueTab({
 
   if (loading) {
     return (
-      <div className="flex min-h-0 flex-1 items-center gap-2 px-3 py-4 text-xs text-muted-foreground">
+      <div className="flex items-center gap-2 px-3 py-4 text-xs text-muted-foreground">
         <Spinner size="xs" />
         <span>{gt`Loading what needs your call…`}</span>
       </div>
@@ -400,7 +389,7 @@ function MissionQueueTab({
 
   if (failure !== null) {
     return (
-      <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
+      <div className="p-2.5">
         <div
           role="alert"
           className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 px-2.5 py-2 text-xs"
@@ -418,8 +407,8 @@ function MissionQueueTab({
 
   if (firstTimeEmpty) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-6 py-10 text-center">
-        <InboxIcon aria-hidden strokeWidth={1.5} className="size-8 text-muted-foreground/70" />
+      <div className="flex flex-col items-center justify-center gap-1.5 px-4 py-6 text-center">
+        <InboxIcon aria-hidden strokeWidth={1.5} className="size-7 text-muted-foreground/70" />
         <p className="text-sm font-medium text-foreground">{gt`Nothing waiting for your call`}</p>
         <p className="text-xs text-muted-foreground">
           {gt`@mention ${{ name: botName }} in any thread or add a to-do to put it under supervision.`}
@@ -429,7 +418,7 @@ function MissionQueueTab({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2.5">
+    <div className="flex flex-col gap-2 p-2.5">
       {needsYou.length === 0 ? (
         <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-success/5 px-2.5 py-2">
           <CircleCheckIcon aria-hidden strokeWidth={1.5} className="size-4 shrink-0 text-success" />
@@ -1179,9 +1168,9 @@ function MissionFleetTab({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <div className="flex shrink-0 flex-col gap-2 border-b border-border/60 px-2.5 py-2">
+    <div className="flex min-w-0 flex-col">
+      <div className="flex min-w-0 flex-col">
+        <div className="flex shrink-0 flex-col gap-2 border-b border-border/60 px-3 py-2">
           <div className="flex min-w-0 items-center justify-between gap-2">
             <span className="min-w-0 truncate text-xs tabular-nums text-muted-foreground">
               {summaryLabel}
@@ -1259,7 +1248,7 @@ function MissionFleetTab({
           ) : null}
         </div>
 
-        <div className="flex flex-col gap-3 px-2.5 py-2.5">
+        <div className="flex flex-col gap-3 p-2.5">
           {fleet.activeRows.length === 0 ? (
             <p className="py-2 text-center text-xs text-muted-foreground">
               {gt`No active supervision sessions.`}
@@ -1499,11 +1488,11 @@ function MissionFleetTab({
                       key={item.id}
                       type="button"
                       onClick={() => openWorkItem(item)}
-                      className="flex min-w-0 cursor-pointer items-center gap-2 rounded-lg border border-border/60 bg-background/50 px-2.5 py-1.5 text-left outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      className="flex min-w-0 cursor-pointer flex-col items-start gap-1 rounded-lg border border-border/60 bg-background/50 px-2.5 py-1.5 text-left outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     >
                       <span
                         data-privacy="title"
-                        className="min-w-0 flex-1 truncate text-xs font-medium text-foreground"
+                        className="w-full min-w-0 truncate text-xs font-medium text-foreground"
                       >
                         {item.title}
                       </span>
@@ -1713,7 +1702,7 @@ function MissionTodoDock({
   return (
     <section
       aria-label={gt`To do`}
-      className="flex shrink-0 flex-col gap-1.5 border-t border-border/60 bg-background p-2.5"
+      className="flex shrink-0 flex-col gap-1.5 border-t border-border/60 p-2.5"
     >
       <div className="flex min-w-0 items-center gap-2">
         <h3 className="text-xs font-medium text-foreground">{gt`To do`}</h3>
@@ -1742,7 +1731,7 @@ function MissionTodoDock({
             event.preventDefault();
             void createTodo();
           }}
-          className="min-w-32 flex-1"
+          className="min-w-0 flex-1"
         />
         {busyKey === "create" ? <Spinner size="xs" /> : null}
       </div>

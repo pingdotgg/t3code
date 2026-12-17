@@ -15,7 +15,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
-import { BotMemoryDrawer } from "./BotMemoryDrawer";
+import { BotMemoryInstructionsPanel } from "./BotMemoryInstructionsPanel";
 import { BotMissionPanel } from "./BotMissionPanel";
 import { useBotInboxActions } from "./useBotInboxActions";
 import "../../index.css";
@@ -574,18 +574,26 @@ it("expands a fleet row for diagnosis and quick-adds a todo", async () => {
   );
 });
 
-it("opens Memory & instructions in a slide-over drawer and switches tabs", async () => {
+it("renders Memory & instructions as a panel, switches tabs, and returns via Back", async () => {
   reset();
+  const onBack = vi.fn();
   await using _screen = await render(
-    <BotMemoryDrawer open onOpenChange={() => {}} environmentId={ENV} botName="Bot" />,
-    { router: false },
+    <BotMemoryInstructionsPanel environmentId={ENV} onBack={onBack} />,
+    {
+      router: false,
+    },
   );
 
-  await expect.element(page.getByText("Memory & instructions")).toBeVisible();
+  await expect
+    .element(page.getByRole("tab", { name: "Memory" }))
+    .toHaveAttribute("aria-selected", "true");
   await expect.element(page.getByText("Remember the deploy checklist")).toBeVisible();
 
-  await userEvent.click(page.getByRole("button", { name: "Standing instructions" }));
+  await userEvent.click(page.getByRole("tab", { name: "Standing instructions" }));
   await expect.element(page.getByText("Always keep changes small.")).toBeVisible();
+
+  await userEvent.click(page.getByRole("button", { name: "Back" }));
+  expect(onBack).toHaveBeenCalledTimes(1);
 });
 
 it("keeps triage details expandable for read-only viewers and defers fleet queries off the queue tab", async () => {

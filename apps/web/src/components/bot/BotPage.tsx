@@ -26,7 +26,6 @@ import { ArrowLeftIcon, ChevronDownIcon, MonitorIcon } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { isElectron } from "../../env";
-import { useMediaQuery } from "../../hooks/useMediaQuery";
 import {
   getBotHandoffVersion,
   mergeBotHandoffPrompt,
@@ -47,21 +46,22 @@ import {
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useThreadPopout } from "../../threadPopoutStore";
-import ChatView from "../ChatView";
+import { useRightPanelStore } from "../../rightPanelStore";
+import { revealThreadPopout, useThreadPopout } from "../../threadPopoutStore";
+import ChatView, { type BotDetailsPanelControls } from "../ChatView";
 import { PoppedOutThreadState } from "../ThreadPopoutHost";
 import { useOpenThreadFamily } from "../ThreadRouteView";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { Button } from "../ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
-import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "../ui/sheet";
 import { SidebarInset } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
 import { BotLaneView } from "./BotLaneView";
 import { BotLedgerView } from "./BotLedgerView";
-import { BotMemoryDrawer } from "./BotMemoryDrawer";
-import { BotMissionPanel, type BotMissionPanelTab } from "./BotMissionPanel";
+import type { BotMemoryTab } from "./BotMemoryInstructionsPanel";
+import type { BotMissionDetailsState, BotMissionDetailsView } from "./BotMissionDetailsCard";
+import type { BotMissionPanelRuntime, BotMissionPanelTab } from "./BotMissionPanel";
 import { BotPetIcon } from "./BotPetIcon";
 import {
   BotRouterFallbackHeader,
@@ -428,6 +428,9 @@ function BotRouterView({
     readonly message: string;
   } | null>(null);
   const [retryCount, setRetryCount] = useState(0);
+  const [detailsView, setDetailsView] = useState<BotMissionDetailsView>("mission");
+  const [missionTab, setMissionTab] = useState<BotMissionPanelTab>("queue");
+  const [memoryTab, setMemoryTab] = useState<BotMemoryTab>("memory");
   const ensuredAttemptKeyRef = useRef<string | null>(null);
 
   // A just-ensured thread must win over the configured id until the settings stream catches up,
@@ -511,36 +514,58 @@ function BotRouterView({
     needsEnsure,
   ]);
 
-  const wideDesktop = useMediaQuery("lg");
-  const [missionTab, setMissionTab] = useState<BotMissionPanelTab>("queue");
-  const [missionSheetOpen, setMissionSheetOpen] = useState(false);
-  const [memoryDrawerOpen, setMemoryDrawerOpen] = useState(false);
   const laneSummary = summarizeBotSupervisionLanes(lanes);
   const pendingCount = inbox.buckets.needsYou.length;
-  const openMissionPanel = (tab: BotMissionPanelTab) => {
+  const readyThreadRef =
+    readyThreadId !== null ? scopeThreadRef(environmentId, readyThreadId) : null;
+  const openMissionPanel = (tab: BotMissionPanelTab, controls?: BotDetailsPanelControls) => {
+    setDetailsView("mission");
     setMissionTab(tab);
-    if (!wideDesktop) setMissionSheetOpen(true);
+    if (controls !== undefined) {
+      controls.setOpen(true);
+      return;
+    }
+    if (readyThreadRef === null) return;
+    useRightPanelStore.getState().setThreadPanelOpen(readyThreadRef, "inline", true);
+    if (poppedOut) revealThreadPopout(readyThreadRef);
   };
-  const headerAddon = (
+  const openMemoryPanel = (controls?: BotDetailsPanelControls) => {
+    if (controls !== undefined) {
+      if (controls.open && detailsView === "memory") {
+        if (controls.presentation === "popover") {
+          controls.setOpen(false);
+        } else {
+          setDetailsView("mission");
+        }
+        return;
+      }
+      setDetailsView("memory");
+      controls.setOpen(true);
+      return;
+    }
+    if (readyThreadRef === null) return;
+    setDetailsView("memory");
+    useRightPanelStore.getState().setThreadPanelOpen(readyThreadRef, "inline", true);
+    if (poppedOut) revealThreadPopout(readyThreadRef);
+  };
+  const renderHeaderAddon = (controls?: BotDetailsPanelControls) => (
     <BotRouterHeaderAddon
       pendingCount={pendingCount}
       runningCount={laneSummary.runningCount}
       supervisedCount={laneSummary.total}
       hasDanger={inbox.badge.danger || laneSummary.failedCount > 0}
       environmentSelector={environmentSelector}
-      onOpenMissionPanel={openMissionPanel}
+      onOpenMissionPanel={(tab) => openMissionPanel(tab, controls)}
     />
   );
-  const headerTrailing = (
+  const renderHeaderTrailing = (controls?: BotDetailsPanelControls) => (
     <BotRouterHeaderTrailing
-      botName={botName}
-      pendingCount={pendingCount}
-      onOpenMemory={() => setMemoryDrawerOpen(true)}
-      onOpenMissionPanel={() => setMissionSheetOpen(true)}
+      disabled={readyThreadRef === null}
+      memoryActive={controls !== undefined && controls.open && detailsView === "memory"}
+      onOpenMemory={() => openMemoryPanel(controls)}
     />
   );
-  const missionPanelProps = {
-    environmentId,
+  const missionPanelRuntime: BotMissionPanelRuntime = {
     botName,
     botIcon,
     overview,
@@ -551,104 +576,87 @@ function BotRouterView({
     lanes,
     onOpenLane,
     onOpenLedger,
-    activeTab: missionTab,
-    onTabChange: setMissionTab,
+  };
+  const missionDetails: BotMissionDetailsState = {
+    runtime: missionPanelRuntime,
+    view: detailsView,
+    missionTab,
+    memoryTab,
+    onViewChange: setDetailsView,
+    onMissionTabChange: setMissionTab,
+    onMemoryTabChange: setMemoryTab,
   };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {readyThreadId !== null && poppedOut && activeThreadRef !== null ? (
-            <>
-              <BotRouterFallbackHeader
-                botName={botName}
-                botIcon={botIcon}
-                addon={headerAddon}
-                trailing={headerTrailing}
-              />
-              <PoppedOutThreadState threadRef={activeThreadRef} />
-            </>
-          ) : readyThreadId !== null ? (
-            <ChatView
-              key={`bot:${environmentId}:${readyThreadId}`}
-              environmentId={environmentId}
-              threadId={readyThreadId}
-              routeKind="server"
-              botPage
-              hideLegacyBotDetails
-              botHeaderAddon={headerAddon}
-              botHeaderTrailing={headerTrailing}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {readyThreadId !== null && poppedOut && activeThreadRef !== null ? (
+          <>
+            <BotRouterFallbackHeader
+              botName={botName}
+              botIcon={botIcon}
+              addon={renderHeaderAddon()}
+              trailing={renderHeaderTrailing()}
             />
-          ) : (
-            <>
-              <BotRouterFallbackHeader
-                botName={botName}
-                botIcon={botIcon}
-                addon={headerAddon}
-                trailing={headerTrailing}
-              />
-              <Empty className="flex-1">
-                <EmptyHeader className="max-w-md">
-                  {errorMessage !== null ? (
-                    <>
-                      <EmptyTitle>{gt`Could not open ${{ name: botName }}`}</EmptyTitle>
-                      <EmptyDescription>{errorMessage}</EmptyDescription>
-                    </>
-                  ) : !canEnsureBot ? (
-                    <>
-                      <EmptyTitle>{gt`${{ name: botName }} is unavailable`}</EmptyTitle>
-                      <EmptyDescription>
-                        {gt`This connection does not have permission to start ${{ name: botName }} on this environment.`}
-                      </EmptyDescription>
-                    </>
-                  ) : (
-                    <>
-                      <div className="mb-2 flex justify-center">
-                        <Spinner />
-                      </div>
-                      <EmptyTitle>{gt`Starting ${{ name: botName }}…`}</EmptyTitle>
-                      <EmptyDescription>
-                        {gt`Preparing your assistant workspace and thread.`}
-                      </EmptyDescription>
-                    </>
-                  )}
-                </EmptyHeader>
-                {errorMessage !== null ? (
-                  <EmptyContent>
-                    <Button size="sm" onClick={() => setRetryCount((count) => count + 1)}>
-                      {gt`Try again`}
-                    </Button>
-                  </EmptyContent>
-                ) : null}
-              </Empty>
-            </>
-          )}
-        </div>
-        {wideDesktop ? (
-          <div className="flex min-h-0 shrink-0">
-            <BotMissionPanel {...missionPanelProps} variant="docked" />
-          </div>
-        ) : null}
-      </div>
-      <Sheet open={missionSheetOpen} onOpenChange={setMissionSheetOpen}>
-        <SheetPopup side="right">
-          <SheetHeader className="sr-only">
-            <SheetTitle>{gt`Mission panel`}</SheetTitle>
-          </SheetHeader>
-          <BotMissionPanel
-            {...missionPanelProps}
-            variant="sheet"
-            onHandoffStarted={() => setMissionSheetOpen(false)}
+            <PoppedOutThreadState threadRef={activeThreadRef} />
+          </>
+        ) : readyThreadId !== null ? (
+          <ChatView
+            key={`bot:${environmentId}:${readyThreadId}`}
+            environmentId={environmentId}
+            threadId={readyThreadId}
+            routeKind="server"
+            botPage
+            hideLegacyBotDetails
+            botHeaderAddon={renderHeaderAddon}
+            botHeaderTrailing={renderHeaderTrailing}
+            botMissionDetails={missionDetails}
           />
-        </SheetPopup>
-      </Sheet>
-      <BotMemoryDrawer
-        open={memoryDrawerOpen}
-        onOpenChange={setMemoryDrawerOpen}
-        environmentId={environmentId}
-        botName={botName}
-      />
+        ) : (
+          <>
+            <BotRouterFallbackHeader
+              botName={botName}
+              botIcon={botIcon}
+              addon={renderHeaderAddon()}
+              trailing={renderHeaderTrailing()}
+            />
+            <Empty className="flex-1">
+              <EmptyHeader className="max-w-md">
+                {errorMessage !== null ? (
+                  <>
+                    <EmptyTitle>{gt`Could not open ${{ name: botName }}`}</EmptyTitle>
+                    <EmptyDescription>{errorMessage}</EmptyDescription>
+                  </>
+                ) : !canEnsureBot ? (
+                  <>
+                    <EmptyTitle>{gt`${{ name: botName }} is unavailable`}</EmptyTitle>
+                    <EmptyDescription>
+                      {gt`This connection does not have permission to start ${{ name: botName }} on this environment.`}
+                    </EmptyDescription>
+                  </>
+                ) : (
+                  <>
+                    <div className="mb-2 flex justify-center">
+                      <Spinner />
+                    </div>
+                    <EmptyTitle>{gt`Starting ${{ name: botName }}…`}</EmptyTitle>
+                    <EmptyDescription>
+                      {gt`Preparing your assistant workspace and thread.`}
+                    </EmptyDescription>
+                  </>
+                )}
+              </EmptyHeader>
+              {errorMessage !== null ? (
+                <EmptyContent>
+                  <Button size="sm" onClick={() => setRetryCount((count) => count + 1)}>
+                    {gt`Try again`}
+                  </Button>
+                </EmptyContent>
+              ) : null}
+            </Empty>
+          </>
+        )}
+      </div>
     </div>
   );
 }
