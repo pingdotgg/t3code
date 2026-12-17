@@ -19926,6 +19926,52 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     });
 
+  // The thread that sent a steer was told "steered" and moved on, so it hears when the run ended
+  // without confirming it read the steer. Ids derive from the message, so a repeated reaction
+  // sends one notice.
+  const notifyDroppedSteerSenders = Effect.fn("Orchestrator.notifyDroppedSteerSenders")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+  ) {
+    const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+      turnItemTypes: ["user_message"],
+      turnItemStatuses: ["cancelled"],
+      turnItemRunIds: [runId],
+    });
+    const dropped = turnItems.flatMap((item) =>
+      item.type === "user_message" &&
+      (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
+        ? [item.messageId]
+        : [],
+    );
+    if (dropped.length === 0) return;
+    const { messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+      messageIds: dropped,
+    });
+    for (const message of messages) {
+      const senderThreadId = message.senderThreadId;
+      if (senderThreadId === undefined || senderThreadId === threadId) continue;
+      const sender = yield* projectionStore.getThreadShell(senderThreadId);
+      if (sender === null || sender.archivedAt !== null) continue;
+      const key = `${threadId}:${message.id}`;
+      yield* dispatchWithReceipt({
+        type: "message.dispatch",
+        commandId: CommandId.make(`server:dropped-steer:${key}`),
+        threadId: senderThreadId,
+        messageId: MessageId.make(`message:dropped-steer:${key}`),
+        text: `Your steer to thread ${threadId} may not have been delivered: Stop ended its turn before the agent confirmed reading it, though the agent may already have acted on it. Read that thread with t3_thread_read before you send it again with t3_thread_send: "${message.text}"`,
+        notification: {
+          source: { kind: "system" },
+          outcome: "unknown",
+          summary: "Steer delivery not confirmed",
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+    }
+  });
   const handleRunUpdate = Effect.fn("Orchestrator.handleRunUpdate")(
     function* (stored: OrchestrationV2StoredEvent, afterCaptureFailure = false) {
       if (stored.event.type !== "run.updated") return;
@@ -20016,6 +20062,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               Effect.logWarning("Failed to start the next queued V2 run", { threadId, cause }),
             ),
           );
+        // Outside this thread's lock: the notice takes the sender's.
+        yield* notifyDroppedSteerSenders(threadId, run.id).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to tell a sender its steer was dropped", { threadId, cause }),
+          ),
+        );
       }
       yield* parentUpdates.run(threadId, updateDelegatedParentTask(threadId, run.id));
     },

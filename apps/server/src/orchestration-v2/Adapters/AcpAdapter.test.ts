@@ -2647,6 +2647,17 @@ describe("AcpAdapter", () => {
                 rawInput: { command: "cat probe.txt" },
                 rawOutput: { commandLine: "cat probe.txt", exitCode: 0, combinedOutput: "after\n" },
               }),
+              u.done("codex-shell-streams", {
+                title: "Run npm test",
+                kind: "execute",
+                rawInput: { command: "npm test" },
+                rawOutput: {
+                  stdout: "compiled 3 files\n",
+                  stderr: "error TS2304: Cannot find name 'x'\n",
+                  aggregated_output: "compiled 3 files\nerror TS2304: Cannot find name 'x'\n",
+                  exit_code: 2,
+                },
+              }),
               u.done("antigravity-web-search", {
                 title: "Web search",
                 kind: "search",
@@ -2668,6 +2679,16 @@ describe("AcpAdapter", () => {
               }),
               u.tcc("antigravity-web-search-streamed", " (updated)"),
               u.done("antigravity-web-search-streamed"),
+              u.done("content-shell", {
+                title: "Run false",
+                kind: "execute",
+                status: "failed",
+                rawInput: { command: "false" },
+                rawOutput: { exit_code: 1 },
+                content: [
+                  { type: "content", content: { type: "text", text: "boom: permission denied" } },
+                ],
+              }),
               u.compact("compact-1", "in_progress"),
               {
                 sessionUpdate: "compaction_summary_chunk",
@@ -2717,8 +2738,13 @@ describe("AcpAdapter", () => {
       const cmds = items.flatMap((i) =>
         i.type === "command_execution" ? [[i.input, i.output]] : [],
       );
+      assert.deepInclude(cmds, ["false", "boom: permission denied"]);
       assert.deepInclude(cmds, ["printf proof", "proof"]);
       assert.deepInclude(cmds, ["cat probe.txt", "after\n"]);
+      assert.deepInclude(cmds, [
+        "npm test",
+        "compiled 3 files\nerror TS2304: Cannot find name 'x'\n",
+      ]);
       assert.isTrue(items.some((i) => i.title === "Action required" && i.status === "waiting"));
       assert.isTrue(
         items.some(
@@ -2817,6 +2843,7 @@ describe("AcpAdapter", () => {
       assert.deepEqual(fetchItem?.type === "web_search" ? fetchItem.results : null, [
         { url: "https://t3.codes", snippet: "T3 Code page" },
       ]);
+      assert.equal(fetchItem?.title, "Fetch: https://t3.codes");
 
       const completedCompaction = items.find(
         (i) =>

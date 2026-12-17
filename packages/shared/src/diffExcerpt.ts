@@ -25,10 +25,15 @@ export function findDiffExcerpt(
 ): { startIndex: number; endIndex: number } | null {
   const quoted = excerpt.split("\n").filter((line) => !line.startsWith("@@"));
   if (quoted.length === 0) return null;
+  const contents = quoted.map((line) => line.slice(1));
   const matchesAt = (index: number) =>
     quoted.every((text, offset) => {
       const line = lines[index + offset];
-      return line !== undefined && `${diffChangeMarker(line.change)}${line.content}` === text;
+      return (
+        line !== undefined &&
+        line.content === contents[offset] &&
+        diffChangeMarker(line.change) === text[0]
+      );
     });
   let match = nearIndex >= 0 && matchesAt(nearIndex) ? nearIndex : -1;
   for (let index = 0; match !== nearIndex && index + quoted.length <= lines.length; index += 1) {
