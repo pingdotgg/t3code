@@ -8,7 +8,7 @@ import {
   removeWebhookFilterDraft,
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
-  withLiveWebhookBaselines,
+  cannotInheritWebhookSettings,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { nextLocalHour } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
@@ -596,16 +596,15 @@ function ScheduledTaskEditor(props: {
       automaticBaseRefLoading
     )
       return;
-    const scheduleDraft = withLiveWebhookBaselines(
-      currentDraft.schedule,
-      (currentSession?.key === sessionKey ? currentSession.base : currentDraft).schedule.mode,
-      task?.schedule,
-    );
     // Preserve signatures edited on other clients by sending the task's current value.
     const planned = scheduleFromDraft(
       currentDraft.schedule.mode === "webhook" && task?.schedule.type === "webhook"
-        ? { ...scheduleDraft, signature: task.schedule.signature }
-        : scheduleDraft,
+        ? { ...currentDraft.schedule, signature: task.schedule.signature }
+        : currentDraft.schedule,
+      cannotInheritWebhookSettings(
+        (currentSession?.key === sessionKey ? currentSession.base : currentDraft).schedule.mode,
+        task?.schedule.type,
+      ),
     );
     if (
       currentDraft.schedule.mode === "webhook" &&

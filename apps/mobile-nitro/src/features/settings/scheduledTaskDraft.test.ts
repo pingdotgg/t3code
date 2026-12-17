@@ -10,7 +10,7 @@ import {
   type ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
-import { withLiveWebhookBaselines } from "@t3tools/client-runtime/scheduled-task-webhook";
+import { cannotInheritWebhookSettings } from "@t3tools/client-runtime/scheduled-task-webhook";
 
 import {
   changeDraftProject,
@@ -295,7 +295,8 @@ describe("scheduledTaskDraft", () => {
     const toSave = (session: ReturnType<typeof editorSession>, live: ScheduledTask) => {
       const rebased = rebaseScheduledTaskEditorSession(session, live);
       return scheduleFromDraft(
-        withLiveWebhookBaselines(rebased.draft.schedule, rebased.base.schedule.mode, live.schedule),
+        rebased.draft.schedule,
+        cannotInheritWebhookSettings(rebased.base.schedule.mode, live.schedule.type),
       );
     };
 
@@ -326,5 +327,18 @@ describe("scheduledTaskDraft", () => {
       },
     };
     expect(toSave(switched, webhook)).toMatchObject({ filters: [], dedupe: {} });
+    // Typed to match that webhook: still sent, since it may be gone when the save arrives.
+    const typed = {
+      ...switched,
+      draft: {
+        ...switched.draft,
+        schedule: {
+          ...switched.draft.schedule,
+          replayKey: dedupe.replayKey,
+          filters: editDraft(webhook).schedule.filters,
+        },
+      },
+    };
+    expect(toSave(typed, webhook)).toMatchObject({ filters, dedupe });
   });
 });
