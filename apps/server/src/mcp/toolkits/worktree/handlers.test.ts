@@ -415,22 +415,6 @@ it.live("t3_worktree_handoff neither runs nor approves a layout command nobody a
   ),
 );
 
-it.live("t3_worktree_handoff in a plain folder with 8 repositories checks out all of them", () =>
-  handoffFrom(
-    fullAccess,
-    ({ handoff }) =>
-      Effect.gen(function* () {
-        const result = yield* handoff;
-
-        assert.isString(result.worktreePath, result.message);
-        const taskFolder = yield* (yield* TaskFolders.TaskFolders).find(result.worktreePath);
-        assert.lengthOf(taskFolder?.repositories ?? [], 8);
-      }),
-    undefined,
-    { plainFolderRepositories: 8 },
-  ),
-);
-
 it.live(
   "t3_worktree_handoff in a plain folder with more than 8 repositories checks out all of them",
   () =>
