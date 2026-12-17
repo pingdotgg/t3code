@@ -103,6 +103,8 @@ apps/web/src/routes/__root.tsx
 apps/web/src/routeTree.gen.ts
 apps/web/src/sonderTray.ts
 apps/web/src/sonderTray.test.ts
+apps/web/src/sonderTray.browser.test.ts
+apps/web/src/components/ThreadNotificationCoordinator.badge.browser.test.ts
 apps/web/src/lib/sessionTemplates.ts
 apps/web/src/components/CommandPalette.tsx
 apps/web/src/components/ThreadNotificationCoordinator.tsx
@@ -273,6 +275,7 @@ apps/web/src/components/chat/SubagentMark.tsx
 apps/web/src/components/chat/SubagentMark.browser.test.tsx
 apps/web/src/components/chat/ThreadSubagentsPanel.tsx
 apps/web/src/components/chat/threadSubagentsPanel.logic.ts
+apps/web/src/components/chat/threadSubagentsPanel.logic.test.ts
 apps/web/src/components/chat/SessionMascot.tsx
 apps/web/src/components/chat/sessionMascot.logic.ts
 apps/web/src/components/chat/sessionMascot.logic.test.ts
@@ -340,6 +343,25 @@ apps/web/src/lib/bootError.ts
 packages/client-runtime/src/state/server.ts
 packages/contracts/src/server.ts
 .github/triage/PLAYBOOK.md
+```
+
+## Skills and plugins manager
+
+Why: one settings page lists skills and plugins for Claude and Codex and updates both agents; the composer shows project skill chips and per-thread Claude plugin switches that apply on the next turn without stopping the running one.
+
+```
+apps/web/src/components/settings/PluginsSettingsSection.tsx
+apps/web/src/components/settings/ToolsSettingsPanel.tsx
+apps/web/src/components/chat/ComposerToolChips.tsx
+apps/server/src/provider/PluginInventory.ts
+apps/server/src/provider/PluginInventory.test.ts
+apps/server/src/provider/CodexProvider.ts
+apps/server/src/provider/Drivers/ClaudeSkills.ts
+apps/server/src/orchestration-v2/Orchestrator.ts
+apps/server/src/orchestration-v2/Orchestrator.control-reads.test.ts
+packages/contracts/src/agentTools.ts
+packages/shared/src/agentTools.ts
+packages/shared/src/agentTools.test.ts
 ```
 
 ## Dev performance alarm
