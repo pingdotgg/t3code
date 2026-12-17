@@ -87,6 +87,7 @@ import type * as EffectAcpProtocol from "effect-acp/protocol";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import {
+  commandDescription,
   formatReadToolLabel,
   formatSearchToolLabel,
   searchToolLabelParts,
@@ -579,6 +580,8 @@ export interface AcpAdapterFlavor {
   readonly modelOptionArrivesLate?: boolean;
   /** Reopen a session with `session/resume` when the agent offers both it and `session/load`. */
   readonly preferResumeSession?: boolean;
+  /** How long an idle session stays open before T3 releases the agent process. */
+  readonly idleTimeoutMs?: number;
   /**
    * Cancel a freshly resumed session before its first restart-continuation prompt when no detached
    * subagents are running, clearing any auto-resume the agent started before `session/resume`
@@ -1097,101 +1100,8 @@ export interface AcpAdapterOptions {
   };
 }
 
-export const AcpProviderCapabilities = {
-  sessions: {
-    supportsMultipleProviderThreadsPerSession: false,
-    supportsModelSwitchInSession: false,
-    supportsProviderSwitchingViaHandoff: true,
-    supportsRuntimeModeSwitchInSession: false,
-    pendingRequestsSurviveRestart: false,
-  },
-  threads: {
-    canCreateEmptyThread: true,
-    canReadThreadSnapshot: false,
-    canRollbackThread: true,
-    canForkThread: false,
-    canForkFromTurn: false,
-    canForkFromSubagentThread: false,
-    exposesNativeThreadId: true,
-  },
-  turns: {
-    exposesNativeTurnId: false,
-    emitsTurnStarted: true,
-    emitsTurnCompleted: true,
-    supportsInterrupt: true,
-    supportsNativeResume: false,
-    supportsActiveSteering: false,
-    supportsSteeringByInterruptRestart: true,
-    supportsQueuedMessages: true,
-    terminalStatusQuality: "strong",
-  },
-  streaming: {
-    streamsAssistantText: true,
-    streamsReasoning: true,
-    streamsToolOutput: true,
-    streamsPlanText: false,
-    emitsMessageCompleted: true,
-  },
-  tools: {
-    exposesToolItemIds: true,
-    emitsToolStarted: true,
-    emitsToolCompleted: true,
-    emitsToolOutput: true,
-    supportsMcpTools: false,
-    supportsDynamicToolCallbacks: false,
-  },
-  approvals: {
-    supportsCommandApproval: true,
-    supportsFileReadApproval: true,
-    supportsFileChangeApproval: true,
-    supportsApplyPatchApproval: false,
-    approvalsHaveNativeRequestIds: false,
-    approvalCallbacksAreLiveOnly: true,
-    approvalsCanOriginateFromSubagents: false,
-  },
-  planning: {
-    emitsPlanUpdated: true,
-    emitsTodoList: true,
-    emitsProposedPlan: false,
-    supportsStructuredQuestions: true,
-    planDeltasHaveItemIds: false,
-  },
-  subagents: {
-    supportsSubagents: false,
-    exposesSubagentThreadIds: false,
-    emitsSubagentLifecycle: false,
-    canWaitForSubagents: false,
-    canCloseSubagents: false,
-    canForkSubagentThread: false,
-  },
-  context: {
-    acceptsSystemContext: false,
-    acceptsDeveloperContext: false,
-    acceptsSyntheticUserContext: true,
-    canGenerateSummaries: true,
-    canConsumeHandoffSummaries: true,
-    supportsDeltaHandoff: true,
-    supportsFullThreadHandoff: true,
-    maxRecommendedHandoffChars: null,
-  },
-  checkpointing: {
-    appCanCheckpointFilesystem: true,
-    supportsNestedCheckpointScopes: true,
-    // ACP lacks truncation; rollback starts a fresh agent session and turn start replays the kept history.
-    providerCanRollbackConversation: false,
-    providerRollbackReturnsSnapshot: true,
-    providerCanReadConversationSnapshot: false,
-  },
-  identity: {
-    nativeThreadIds: "strong",
-    nativeTurnIds: "weak",
-    nativeItemIds: "weak",
-    nativeRequestIds: "weak",
-  },
-  runtimePolicy: {
-    enforcement: "client-boundary",
-  },
-} satisfies OrchestrationV2ProviderCapabilities;
+import { AcpProviderCapabilities } from "./capabilities.ts";
+export { AcpProviderCapabilities };
 
 function canSwitchModelInSession(
   configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
@@ -1732,17 +1642,28 @@ function structuredFileChanges(toolCall: AcpToolCallState) {
 // Bound diff search to protect the event loop; empty-sided diffs need no search.
 const ACP_V1_DIFF_MAX_EDITS = 1_000;
 
-/**
- * A `snippet` patch has no known location. Keep its recorded text, so no view numbers it
- * from line 1.
- */
-function acpToolCallSnippetEdit(content: unknown) {
-  if (!Array.isArray(content)) return undefined;
-  const diffs = content.flatMap((entry) => {
+function acpToolCallDiffs(content: unknown) {
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((entry) => {
     const diff = unknownRecord(entry);
     return diff?.type === "diff" ? [diff] : [];
   });
-  const diff = diffs.length === 1 ? diffs[0] : undefined;
+}
+
+function acpDiffOperation(diff: Record<string, unknown> | undefined, fileName: string) {
+  if (
+    typeof diff?.path !== "string" ||
+    diff.path.trim() !== fileName ||
+    typeof diff.newText !== "string" ||
+    diff.patch
+  )
+    return undefined;
+  // ACP v1 omits oldText or sends null for a new file. An empty string is an existing file.
+  return diff.oldText === null || diff.oldText === undefined ? "create" : "edit";
+}
+
+// A snippet has no known location, so keep its recorded text without line numbers.
+function acpToolCallSnippetEdit(diff: Record<string, unknown> | undefined) {
   if (diff === undefined || unknownRecord(diff.patch)?.format !== "snippet") return undefined;
   return typeof diff.oldText === "string" && typeof diff.newText === "string"
     ? { oldStr: diff.oldText, newStr: diff.newText }
@@ -1767,10 +1688,7 @@ export function acpToolCallDiffPatch(content: unknown): string | undefined {
   if (!Array.isArray(content) || acpToolCallDiffUnpreviewable(content)) {
     return undefined;
   }
-  const diffs = content.flatMap((entry) => {
-    const diff = unknownRecord(entry);
-    return diff?.type === "diff" ? [diff] : [];
-  });
+  const diffs = acpToolCallDiffs(content);
   const patches = diffs.flatMap((diff): ReadonlyArray<{ text: string; path?: string }> => {
     const patch = unknownRecord(diff.patch);
     if (typeof patch?.text === "string") {
@@ -1809,9 +1727,16 @@ export function acpToolCallDiffPatch(content: unknown): string | undefined {
         maxEditLength: oldText && diff.newText ? ACP_V1_DIFF_MAX_EDITS : Number.POSITIVE_INFINITY,
       },
     );
-    return structured === undefined || structured.hunks.length === 0
-      ? []
-      : [{ text: formatPatch(structured, FILE_HEADERS_ONLY), path: diff.path }];
+    if (structured === undefined || structured.hunks.length === 0) return [];
+    const text = formatPatch(structured, FILE_HEADERS_ONLY);
+    // ACP v1 marks a new file only by omitting oldText; parsers need Git's mode line to show it.
+    return oldText === undefined
+      ? [
+          {
+            text: `diff --git ${JSON.stringify(`a/${diff.path}`)} ${JSON.stringify(`b/${diff.path}`)}\nnew file mode 100644\n${text}`,
+          },
+        ]
+      : [{ text, path: diff.path }];
   });
   // Diff parsers split at Git headers once one exists, so every section then needs its own.
   const hasGitHeader = patches.some(({ text }) => /^diff --git /m.test(text));
@@ -2641,6 +2566,7 @@ function buildAcpStandardToolTurnItem(input: {
         ...base,
         type: "command_execution",
         input: toolCall.command ?? monitorCommand ?? "",
+        ...commandDescription(rawInputRecord),
         ...(textFromUnknown(rawOutput) === undefined ? {} : { output: textFromUnknown(rawOutput) }),
         ...(exitCode === undefined ? {} : { exitCode }),
       };
@@ -2648,12 +2574,26 @@ function buildAcpStandardToolTurnItem(input: {
     case "edit":
     case "delete":
     case "move": {
-      const snippet = acpToolCallSnippetEdit(toolCall.data.content);
+      const diffs = acpToolCallDiffs(toolCall.data.content);
+      const diff = diffs.length === 1 ? diffs[0] : undefined;
+      const snippet = acpToolCallSnippetEdit(diff);
+      const fileName = path ?? nonEmptyText(diff?.path, toolCall.title ?? "File change");
+      const singleTarget =
+        diffs.length <= 1 &&
+        Array.isArray(toolCall.changedPaths) &&
+        toolCall.changedPaths.length === 1 &&
+        toolCall.changedPaths[0]?.trim() === fileName;
+      const operation = !singleTarget
+        ? undefined
+        : toolCall.kind === "edit"
+          ? acpDiffOperation(diff, fileName)
+          : toolCall.kind;
       const unpreviewable = acpToolCallDiffUnpreviewable(toolCall.data.content);
       return {
         ...base,
         type: "file_change",
-        fileName: path ?? toolCall.title ?? "File change",
+        fileName,
+        ...(operation === undefined ? {} : { operation }),
         ...(snippet ?? (unpreviewable || diffText === undefined ? {} : { diffStr: diffText })),
       };
     }
@@ -2683,6 +2623,7 @@ function buildAcpStandardToolTurnItem(input: {
           ...base,
           type: "command_execution",
           input: toolCall.command ?? monitorCommand ?? "",
+          ...commandDescription(rawInputRecord),
           ...(textFromUnknown(rawOutput) === undefined
             ? {}
             : { output: textFromUnknown(rawOutput) }),
@@ -13688,6 +13629,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return providerSession;
           },
           canResumeAfterRestart: canLoadSession || canResumeSession,
+          ...(flavor.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: flavor.idleTimeoutMs }),
           events: Stream.fromEffectRepeat(Queue.take(events)),
           ...(flavor.getModelContextWindow === undefined
             ? {}

@@ -2,3 +2,5 @@
 # Keep this list small and specific; a broad pattern disables the control.
 # Example:
 # tests/fixtures/fake-credentials.py
+# Upstream auto-generated Codex App Server Effect Schema (~2.47 MB, verified clean by gitleaks on 2026-12-17; owner: fork maintainers).
+packages/effect-codex-app-server/src/_generated/schema.gen.ts

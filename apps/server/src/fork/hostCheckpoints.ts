@@ -641,6 +641,15 @@ export const routing = Effect.fn("HostCheckpoints.routing")(function* (
     );
 
   const ops: VcsDriver.VcsCheckpointOps = {
+    ...(checkpoints.prepareCheckpoint === undefined
+      ? {}
+      : {
+          // A routed project's checkpoints never read or write the VM's .git index.
+          prepareCheckpoint: (cwd: string) =>
+            Effect.flatMap(routedProjectOf(cwd), (place) =>
+              place.kind === "unrouted" ? checkpoints.prepareCheckpoint!(cwd) : Effect.void,
+            ),
+        }),
     captureCheckpoint,
     // Each would read the project in place (its status, its HEAD): a routed checkpoint is always a capture.
     resolveCleanHead: (cwd) =>
