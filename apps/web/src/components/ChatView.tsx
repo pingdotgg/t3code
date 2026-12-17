@@ -3321,7 +3321,11 @@ export default function ChatView(props: ChatViewProps) {
         !pendingDraftWork.has(composerDraftTargetKey) &&
         !(composerRef.current?.isVoiceInputActive() ?? false) &&
         promptRef.current.trim().length === 0,
-      composerRequiresModifier: composerRequiresModifier(settings.sendShortcut, promptRef.current),
+      composerRequiresModifier: composerRequiresModifier(
+        settings.sendShortcut,
+        promptRef.current,
+        composerRef.current?.isSelectionInCodeBlock() ?? false,
+      ),
       isWeb: !isElectron,
       isDesktop: isElectron,
     };

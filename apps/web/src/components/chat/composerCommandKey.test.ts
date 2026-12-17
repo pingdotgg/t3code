@@ -50,6 +50,7 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
           contextIds: [],
         }),
         isCaretOnVisualEdge: () => false,
+        isSelectionInCodeBlock: () => false,
       },
     },
     composerMenuItemsRef: { current: [] },
@@ -216,4 +217,23 @@ describe("composer menu arrows", () => {
       expect(onSelectComposerItem).toHaveBeenCalledTimes(1);
     },
   );
+});
+
+it("sends in the foreground on Ctrl+Enter when the editor selection is inside a code block", () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  for (const routeKind of ["draft", "server"] as const) {
+    const { input, submitComposer } = setup("```\nchecking\n```", true);
+    const onKey = composerCommandKeyHandler({
+      ...input,
+      routeKind,
+      composerEditorRef: {
+        current: {
+          ...input.composerEditorRef.current!,
+          isSelectionInCodeBlock: () => true,
+        },
+      },
+    });
+    expect(onKey("Enter", { ...keyEvent("Enter", false), ctrlKey: true })).toBe(true);
+    expect(submitComposer).toHaveBeenCalledWith(undefined, "auto", "foreground");
+  }
 });

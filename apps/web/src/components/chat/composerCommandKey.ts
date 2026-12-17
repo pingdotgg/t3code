@@ -244,6 +244,7 @@ export function composerCommandKeyHandler(input: {
       isRunning: phase === "running" || phase === "connecting",
       sendShortcut,
       prompt: promptRef.current,
+      inCodeBlock: composerEditorRef.current?.isSelectionInCodeBlock() ?? false,
     });
     if (
       key === "Tab" &&

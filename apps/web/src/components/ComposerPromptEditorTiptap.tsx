@@ -204,6 +204,7 @@ export interface ComposerPromptEditorHandle {
     contextIds: string[];
   };
   isCaretOnVisualEdge: (edge: "start" | "end") => boolean;
+  isSelectionInCodeBlock: () => boolean;
 }
 
 export interface ComposerPromptEditorProps {
@@ -2656,8 +2657,10 @@ function ComposerPromptEditorTiptapInner(
           ? caretRect.top - edgeRect.top < threshold
           : edgeRect.bottom - caretRect.bottom < threshold;
       },
+      isSelectionInCodeBlock: () =>
+        richText && editor !== null && selectionInOneCodeBlock(editor.state),
     }),
-    [editor, focusAt, literalText, readSnapshot],
+    [editor, focusAt, literalText, readSnapshot, richText],
   );
 
   const handleCopyCut = (event: React.ClipboardEvent, cut: boolean) => {

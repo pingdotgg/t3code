@@ -454,6 +454,7 @@ export interface ChatComposerHandle {
   /** Stops the running turn through the visible Stop button; false when none is mounted. */
   requestStop: () => boolean;
   isCaretAtStart: () => boolean;
+  isSelectionInCodeBlock: () => boolean;
   compactContext: () => void;
   readSnapshot: () => {
     value: string;
@@ -2968,7 +2969,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       // Send-and-next shares Mod+Shift+Enter with the queue shortcut when sending needs a modifier,
       // and migrated non-Mac configs keep composer Mod+Enter after prepended Ctrl+Enter.
       ((submissionIntent === "next" &&
-        (composerRequiresModifier(settings.sendShortcut, promptRef.current) ||
+        (composerRequiresModifier(
+          settings.sendShortcut,
+          promptRef.current,
+          composerEditorRef.current?.isSelectionInCodeBlock() ?? false,
+        ) ||
           (options.ctrlEnter === true && !isMacPlatform(navigator.platform)))) ||
         (submissionIntent === "alternate" &&
           (dispatchMode === "steer" ||
@@ -3037,6 +3042,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         isRunning: phase === "running" || phase === "connecting",
         sendShortcut: settings.sendShortcut,
         prompt: promptRef.current,
+        inCodeBlock: composerEditorRef.current?.isSelectionInCodeBlock() ?? false,
       });
       if (!intent) return;
       event.preventDefault();
@@ -4548,6 +4554,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const range = composerEditorRef.current?.readSelectionRange();
         return range !== undefined && range.start === 0 && range.end === 0;
       },
+      isSelectionInCodeBlock: () => composerEditorRef.current?.isSelectionInCodeBlock() ?? false,
       readSnapshot: () => {
         return readComposerSnapshotStable();
       },
