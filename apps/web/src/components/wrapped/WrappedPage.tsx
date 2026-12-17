@@ -1,11 +1,19 @@
 /* oxlint-disable shadcn/no-arbitrary-values -- Wrapped editorial shell matches the Graphic Wrapped nightly obsidian + indigo/violet horizon system */
-import { connectionRouteLabelText } from "@t3tools/client-runtime/connection";
+import {
+  connectionRouteLabelText,
+  RelayConnectionRegistration,
+  RelayConnectionTarget,
+} from "@t3tools/client-runtime/connection";
+import type { EnvironmentId } from "@t3tools/contracts";
+import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
 import { useNavigate } from "@tanstack/react-router";
 import { T, Var, useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
+import { useRelayEnvironmentDiscovery } from "~/state/environments";
+import { relayEnvironmentDiscovery } from "~/state/relay";
 
 import { environmentCatalog } from "../../connection/catalog";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -144,24 +152,60 @@ function DeviceName({
   );
 }
 
+function DiscoveredRelayDevice({
+  env,
+  isConnecting,
+  className,
+  onConnect,
+}: {
+  readonly env: RelayClientEnvironmentRecord;
+  readonly isConnecting: boolean;
+  readonly className: string;
+  readonly onConnect: (env: RelayClientEnvironmentRecord) => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={isConnecting}
+      onClick={() => onConnect(env)}
+      className={cn(
+        "cursor-pointer leading-none font-medium tracking-[-0.015em] text-[#F4EFE6]/60 transition-colors hover:text-[#F4EFE6] disabled:cursor-default disabled:opacity-50",
+        className,
+      )}
+    >
+      {env.label}
+      <span className="text-[#818CF8]">
+        {" · "}
+        {isConnecting ? <T>Connecting…</T> : <T>Connect via T3 Connect</T>}
+      </span>
+    </button>
+  );
+}
+
 function WrappedLaunchScreen({
   environments,
+  discoveredRelayEnvironments,
+  connectingRelayIds,
   readyCount,
   isPulling,
   canStart,
   allFailedOrDenied,
   onStart,
   onRetry,
+  onConnectRelay,
   onOpenConnections,
   onClose,
 }: {
   readonly environments: readonly EnvironmentWrappedStatus[];
+  readonly discoveredRelayEnvironments: readonly RelayClientEnvironmentRecord[];
+  readonly connectingRelayIds: ReadonlySet<EnvironmentId>;
   readonly readyCount: number;
   readonly isPulling: boolean;
   readonly canStart: boolean;
   readonly allFailedOrDenied: boolean;
   readonly onStart: () => void;
   readonly onRetry: () => void;
+  readonly onConnectRelay: (env: RelayClientEnvironmentRecord) => void;
   readonly onOpenConnections: () => void;
   readonly onClose: () => void;
 }) {
@@ -194,13 +238,22 @@ function WrappedLaunchScreen({
         </div>
 
         {/* Desktop device list anchored cleanly above the horizon on the right */}
-        {environments.length > 0 ? (
-          <div className="hidden max-w-sm flex-col items-end gap-1.5 pb-4 sm:flex">
+        {environments.length > 0 || discoveredRelayEnvironments.length > 0 ? (
+          <div className="hidden max-w-md flex-col items-end gap-1.5 pb-4 sm:flex">
             {environments.map((env) => (
               <DeviceName
                 key={env.environmentId}
                 env={env}
                 className="text-[clamp(14px,1.2vw,18px)]"
+              />
+            ))}
+            {discoveredRelayEnvironments.map((env) => (
+              <DiscoveredRelayDevice
+                key={env.environmentId}
+                env={env}
+                isConnecting={connectingRelayIds.has(env.environmentId)}
+                className="text-[clamp(14px,1.2vw,18px)]"
+                onConnect={onConnectRelay}
               />
             ))}
           </div>
@@ -235,6 +288,15 @@ function WrappedLaunchScreen({
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 sm:hidden">
           {environments.map((env) => (
             <DeviceName key={env.environmentId} env={env} className="text-sm" />
+          ))}
+          {discoveredRelayEnvironments.map((env) => (
+            <DiscoveredRelayDevice
+              key={env.environmentId}
+              env={env}
+              isConnecting={connectingRelayIds.has(env.environmentId)}
+              className="text-sm"
+              onConnect={onConnectRelay}
+            />
           ))}
         </div>
 
@@ -297,10 +359,53 @@ function NoPromptsScreen({ onNewThread }: { readonly onNewThread: () => void }) 
 export function WrappedPage() {
   const navigate = useNavigate();
   const retryNow = useAtomCommand(environmentCatalog.retryNow);
+  const registerEnvironment = useAtomCommand(environmentCatalog.register, {
+    reportFailure: false,
+  });
+  const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refresh, {
+    reportFailure: false,
+  });
+  const relayDiscovery = useRelayEnvironmentDiscovery();
   const live = useWrapped(WRAPPED_YEAR, resolveWrappedTimeZone());
   const [started, setStarted] = useState(false);
   const [beatIndex, setBeatIndex] = useState(1);
   const [hideMoney, setHideMoney] = useState(false);
+  const [connectingRelayIds, setConnectingRelayIds] = useState<ReadonlySet<EnvironmentId>>(
+    () => new Set(),
+  );
+
+  const refreshRelayOnOpen = useEffectEvent(() => {
+    if (!relayDiscovery.refreshing && !relayDiscovery.offline) {
+      void refreshRelayEnvironments();
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- trigger one T3 Connect device discovery refresh when opening Wrapped
+  useEffect(() => {
+    refreshRelayOnOpen();
+  }, []);
+
+  const savedEnvironmentIds = new Set(live.environments.map((env) => env.environmentId));
+  const discoveredRelayEnvironments = Array.from(relayDiscovery.environments.values())
+    .map((item) => item.environment)
+    .filter((env) => !savedEnvironmentIds.has(env.environmentId));
+
+  const handleConnectRelay = (env: RelayClientEnvironmentRecord) => {
+    setConnectingRelayIds((prev) => new Set([...prev, env.environmentId]));
+    void registerEnvironment(
+      new RelayConnectionRegistration({
+        target: new RelayConnectionTarget({
+          environmentId: env.environmentId,
+          label: env.label,
+        }),
+      }),
+    ).finally(() => {
+      setConnectingRelayIds((prev) => {
+        const next = new Set(prev);
+        next.delete(env.environmentId);
+        return next;
+      });
+    });
+  };
 
   const handleClose = () => {
     void navigate({ to: "/" });
@@ -335,12 +440,15 @@ export function WrappedPage() {
     return (
       <WrappedLaunchScreen
         environments={live.environments}
+        discoveredRelayEnvironments={discoveredRelayEnvironments}
+        connectingRelayIds={connectingRelayIds}
         readyCount={readyCount}
         isPulling={anyConnectedPending || (totalCount === 0 && live.storyModel === null)}
         canStart={live.storyModel !== null && readyCount > 0}
         allFailedOrDenied={allFailedOrDenied}
         onStart={() => setStarted(true)}
         onRetry={handleReconnect}
+        onConnectRelay={handleConnectRelay}
         onOpenConnections={handleOpenConnections}
         onClose={handleClose}
       />
