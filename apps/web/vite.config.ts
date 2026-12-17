@@ -366,6 +366,9 @@ function bundledDevStableNamesPlugin(): Plugin {
   };
 }
 
+// bootstrap.ts reaches main only through import(), so without these hints the browser fetches
+// main's chunks and styles one round trip later. The app's CSS sits in a chunk shared with
+// epub-preview.html, so collect it from main's whole static import graph, not main alone.
 function preloadMainPlugin(): Plugin {
   let base = "/";
   return {
@@ -375,20 +378,31 @@ function preloadMainPlugin(): Plugin {
     },
     transformIndexHtml: {
       order: "post",
-      handler(_html, { path, bundle }) {
-        if (path !== "/index.html") return;
-        const main = Object.values(bundle ?? {}).find(
+      handler(html, { path, bundle }) {
+        if (path !== "/index.html" || bundle === undefined) return;
+        const main = Object.values(bundle).find(
           (c) => c.type === "chunk" && /[/\\]src[/\\]main\.tsx$/.test(c.facadeModuleId ?? ""),
         );
         if (main?.type !== "chunk") return;
-        return [main.fileName, ...(main.viteMetadata?.importedCss ?? [])].map((file, index) => ({
-          tag: "link",
-          attrs: {
-            crossorigin: true,
-            href: base + file,
-            ...(index === 0 ? { rel: "modulepreload" } : { rel: "preload", as: "style" }),
-          },
-        }));
+        const scripts = new Set<string>();
+        const styles = new Set<string>();
+        const pending = [main.fileName];
+        for (let file = pending.pop(); file !== undefined; file = pending.pop()) {
+          const chunk = bundle[file];
+          if (scripts.has(file) || chunk?.type !== "chunk") continue;
+          scripts.add(file);
+          chunk.viteMetadata?.importedCss.forEach((css) => styles.add(css));
+          pending.push(...chunk.imports);
+        }
+        return [
+          ...[...styles].map((file) => ({ rel: "preload", as: "style", file })),
+          ...[...scripts].map((file) => ({ rel: "modulepreload", file })),
+        ]
+          .filter(({ file }) => !html.includes(`"${base + file}"`))
+          .map(({ file, ...attrs }) => ({
+            tag: "link",
+            attrs: { ...attrs, crossorigin: true, href: base + file },
+          }));
       },
     },
   };
