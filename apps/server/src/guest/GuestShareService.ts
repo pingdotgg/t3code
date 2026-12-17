@@ -315,30 +315,26 @@ const make = Effect.gen(function* () {
     return decodeSessionClaims(base64UrlDecodeUtf8(parts.payload));
   });
 
-  // Coalesce concurrent connector inspections (e.g. parallel image loads) without caching past completion.
-  let pendingConnectHostname: Deferred.Deferred<string | null, "retry"> | null = null;
-  const connectHostname: Effect.Effect<string | null> = Effect.suspend(() => {
-    if (pendingConnectHostname !== null) {
-      return Deferred.await(pendingConnectHostname).pipe(Effect.catch(() => connectHostname));
+  // Concurrent requests share one in-flight inspection, never a finished one, so a host that stops
+  // serving the link is noticed on the next request. Uninterruptible between publishing the
+  // Deferred and settling it: one left unsettled would hang every later guest request.
+  let inFlightHostname: Deferred.Deferred<string | null, "retry"> | null = null;
+  const connectHostname: Effect.Effect<string | null> = Effect.uninterruptibleMask((restore) => {
+    if (inFlightHostname !== null) {
+      // The leading request was interrupted: inspect again rather than fail this one.
+      return restore(Deferred.await(inFlightHostname)).pipe(Effect.catch(() => connectHostname));
     }
-    return Effect.gen(function* () {
-      const deferred = yield* Deferred.make<string | null, "retry">();
-      pendingConnectHostname = deferred;
-      return yield* managedEndpoint.inspectConnector.pipe(
-        Effect.map((facts) => facts?.hostname ?? null),
-        Effect.onExit((exit) =>
-          Effect.sync(() => {
-            if (pendingConnectHostname === deferred) pendingConnectHostname = null;
-          }).pipe(
-            Effect.andThen(
-              Exit.isSuccess(exit)
-                ? Deferred.succeed(deferred, exit.value)
-                : Deferred.fail(deferred, "retry"),
-            ),
-          ),
-        ),
-      );
-    });
+    const deferred = Deferred.makeUnsafe<string | null, "retry">();
+    inFlightHostname = deferred;
+    return restore(managedEndpoint.inspectConnector).pipe(
+      Effect.map((facts) => facts?.hostname ?? null),
+      Effect.onExit((exit) => {
+        inFlightHostname = null;
+        return Exit.isSuccess(exit)
+          ? Deferred.succeed(deferred, exit.value)
+          : Deferred.fail(deferred, "retry");
+      }),
+    );
   });
   // A beta: while it is off, no link opens and every guest request is refused.
   const sharingEnabled = serverSettings.getSettings.pipe(
