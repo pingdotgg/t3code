@@ -1466,7 +1466,7 @@ export class Launcher {
     } catch (cause) {
       // A stop aborts the copy and leaves the update pending for the next start.
       if (this.#stopRequested) return;
-      process.stderr.write(
+      this.#log(
         `[service-launcher] Backing up the database before the update failed: ${cause instanceof Error ? cause.message : String(cause)}\n`,
       );
       await this.#returnToPrevious(pending, "failed", "db-backup-failed");
