@@ -2,6 +2,12 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.16-pr.16076.65] - 2026-12-17
+
+- Bounded per-provider workspace snapshot scans in `OrchestratorMcpService.capabilities` to a 5-second timeout (`CAPABILITIES_WORKSPACE_SCAN_TIMEOUT`) so a hung provider workspace probe cannot stall `orchestrator_capabilities` past MCP client timeouts.
+- Added `TestClock` regression coverage for stalled default and `refresh: true` workspace scans in `OrchestratorMcpService.test.ts`.
+- Bumped workspace, server, desktop, web, and contracts release versions to `0.1.16-pr.16076.65`.
+
 ## [0.1.16-pr.16076.64] - 2026-12-16
 
 - Added native automatic assignment of completed **No project** threads to their matching local Git repository project (`ScratchThreadAutoAssignService`, `ScratchThreadRepoDetector`), creating missing projects with symlinked-`$HOME`-preserving paths using local Git metadata and zero model calls.

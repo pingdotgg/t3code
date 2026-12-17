@@ -170,6 +170,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 
+const CAPABILITIES_WORKSPACE_SCAN_TIMEOUT = "5 seconds";
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_SECRET_REQUEST_TIMEOUT_MS = 60 * 60 * 1_000;
 const TASK_WAKE_EVENTS = [
@@ -3219,16 +3220,26 @@ const make = Effect.gen(function* () {
                   !provider.workspaceSnapshots?.some((snapshot) => snapshot.cwd === cwd)),
             );
       if (cwd !== undefined && toScan.length > 0) {
+        // Bound per-provider scans so one hung probe cannot stall capabilities until the MCP client times out.
+        const scanWorkspaceBounded = (
+          instanceId: ServerProvider["instanceId"],
+          targetCwd: string,
+          fresh: boolean,
+        ) =>
+          scanWorkspace(instanceId, targetCwd, fresh).pipe(
+            Effect.timeoutOption(CAPABILITIES_WORKSPACE_SCAN_TIMEOUT),
+            Effect.ignore,
+          );
         if (input.refresh === true) {
           // `fresh: true` drops sibling snapshots for `cwd`; run it once first so concurrent scans don't drop each other.
           const [first, ...rest] = toScan;
           if (first !== undefined) {
-            yield* scanWorkspace(first.instanceId, cwd, true);
+            yield* scanWorkspaceBounded(first.instanceId, cwd, true);
           }
           if (rest.length > 0) {
             yield* Effect.forEach(
               rest,
-              (provider) => scanWorkspace(provider.instanceId, cwd, false),
+              (provider) => scanWorkspaceBounded(provider.instanceId, cwd, false),
               {
                 concurrency: "unbounded",
                 discard: true,
@@ -3238,7 +3249,7 @@ const make = Effect.gen(function* () {
         } else {
           yield* Effect.forEach(
             toScan,
-            (provider) => scanWorkspace(provider.instanceId, cwd, false),
+            (provider) => scanWorkspaceBounded(provider.instanceId, cwd, false),
             {
               concurrency: "unbounded",
               discard: true,

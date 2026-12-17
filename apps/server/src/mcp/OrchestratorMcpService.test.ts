@@ -2645,6 +2645,135 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     }),
   );
 
+  const runHungWorkspaceScanCase = (options: {
+    readonly refresh: boolean;
+    readonly hungFirst: boolean;
+    readonly workspaceRoot: string;
+    readonly workspaceModel: string;
+  }) =>
+    Effect.gen(function* () {
+      const fastInstanceId = ProviderInstanceId.make("opencode");
+      const hungInstanceId = ProviderInstanceId.make("pi");
+      const fastMachine = providerSnapshot({
+        instanceId: fastInstanceId,
+        driver: ProviderDriverKind.make("opencode"),
+        model: "opencode-default",
+      });
+      const hungMachine = providerSnapshot({
+        instanceId: hungInstanceId,
+        driver: ProviderDriverKind.make("pi"),
+        model: "pi-default",
+      });
+      const providersRef = yield* Ref.make<ReadonlyArray<ServerProvider>>(
+        options.hungFirst ? [hungMachine, fastMachine] : [fastMachine, hungMachine],
+      );
+      const hungStarted = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const fiber = yield* Effect.forkChild(
+          service.capabilities(scope, {
+            ...(options.refresh ? { refresh: true } : {}),
+            search: "scan-budget",
+          }),
+        );
+        yield* Deferred.await(hungStarted);
+        yield* TestClock.adjust("5 seconds");
+        const capabilities = yield* Fiber.join(fiber);
+        assert.include(
+          capabilities.providers
+            .find((provider) => provider.providerInstanceId === fastInstanceId)
+            ?.models.map((listed) => listed.id) ?? [],
+          options.workspaceModel,
+        );
+        assert.isDefined(
+          capabilities.providers.find((provider) => provider.providerInstanceId === hungInstanceId),
+        );
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            wrapProviderRegistry: (real) =>
+              ProviderRegistry.ProviderRegistry.of({
+                ...real,
+                getProviders: Ref.get(providersRef),
+                refresh: () => Ref.get(providersRef),
+                refreshInstance: () => Ref.get(providersRef),
+                invalidateModelCaches: () => Effect.void,
+                refreshWorkspaceSnapshot: ({ instanceId, cwd }) =>
+                  instanceId === hungInstanceId
+                    ? Deferred.succeed(hungStarted, undefined).pipe(Effect.andThen(Effect.never))
+                    : Ref.updateAndGet(providersRef, (current) =>
+                        current.map((provider) =>
+                          provider.instanceId === fastInstanceId
+                            ? {
+                                ...provider,
+                                workspaceSnapshots: [
+                                  {
+                                    cwd,
+                                    checkedAt: "2026-09-13T00:00:00.000Z",
+                                    slashCommands: [],
+                                    skills: [],
+                                    models: [
+                                      ...provider.models,
+                                      {
+                                        slug: options.workspaceModel,
+                                        name: "Scan Budget Workspace Model",
+                                        isCustom: false,
+                                        capabilities: null,
+                                      },
+                                    ],
+                                  },
+                                ],
+                              }
+                            : provider,
+                        ),
+                      ),
+              }),
+            adapterInstanceIds: options.hungFirst
+              ? [hungInstanceId, fastInstanceId]
+              : [fastInstanceId, hungInstanceId],
+            wrapProjects: (real) =>
+              ProjectService.ProjectService.of({
+                ...real,
+                getById: () =>
+                  Effect.succeedSome(
+                    makeProject({
+                      id: projectId,
+                      title: "parent",
+                      workspaceRoot: options.workspaceRoot,
+                    }),
+                  ),
+                workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
+              }),
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                getThreadRecords: () => Effect.succeed(parentProjection([])),
+              }),
+          }),
+        ),
+      );
+    });
+
+  it.effect("returns capabilities within the scan budget when a workspace probe hangs", () =>
+    runHungWorkspaceScanCase({
+      refresh: false,
+      hungFirst: false,
+      workspaceRoot: "/work/hung-scan",
+      workspaceModel: "local/scan-budget-model",
+    }),
+  );
+
+  it.effect(
+    "returns refreshed capabilities within the scan budget when the leading refresh probe hangs",
+    () =>
+      runHungWorkspaceScanCase({
+        refresh: true,
+        hungFirst: true,
+        workspaceRoot: "/work/hung-refresh-scan",
+        workspaceModel: "local/scan-budget-refreshed-model",
+      }),
+  );
+
   // docs/user/multi-repo-projects.md: each repository branches from the thread's base branch.
   it.effect(
     "starts a worktree child of a multi-repository project from the parent task folder's branch",
