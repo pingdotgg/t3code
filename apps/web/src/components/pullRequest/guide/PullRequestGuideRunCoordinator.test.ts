@@ -6,6 +6,7 @@ import {
   type PullRequestRef,
   type PullRequestReviewGuideResult,
 } from "@t3tools/contracts";
+import { Effect } from "effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -107,6 +108,47 @@ it("does not report the previous run's failure when a Running answer starts a wa
   registry.set(atom, AsyncResult.success(running));
   expect(useGuideRunStore.getState().watches[key]).toBeDefined();
   registry.set(atom, AsyncResult.success(idle));
+  expect(useGuideRunStore.getState().watches[key]).toBe(undefined);
+  stop();
+});
+
+it("lets a status read slower than the poll interval finish", async () => {
+  using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+  vi.useFakeTimers();
+  let reads = 0;
+  let interrupted = 0;
+  const replies: Array<(result: PullRequestReviewGuideResult) => void> = [];
+  const slowAtom = Atom.make(
+    Effect.gen(function* () {
+      reads += 1;
+      if (reads === 1) return running;
+      return yield* Effect.promise(
+        (signal) =>
+          new Promise<PullRequestReviewGuideResult>((resolve) => {
+            replies.push(resolve);
+            signal.addEventListener("abort", () => {
+              interrupted += 1;
+            });
+          }),
+      );
+    }),
+  );
+  const family = guides.family;
+  guides.family = () => slowAtom;
+  using _family = { [Symbol.dispose]: () => (guides.family = family) };
+  vi.stubGlobal("document", { visibilityState: "hidden", hasFocus: () => false });
+  using _document = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  const { stop, watch } = setup();
+  const key = guideRunKey(environmentId, reference(1));
+  watch(1);
+  // The first poll starts a read that is still pending when the second poll fires.
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(interrupted).toBe(0);
+  replies[0]?.({
+    guide: null,
+    run: { _tag: "Failed", failedAt: "2026-12-01T00:00:00.000Z", detail: "boom" },
+  } as unknown as PullRequestReviewGuideResult);
+  await vi.advanceTimersByTimeAsync(0);
   expect(useGuideRunStore.getState().watches[key]).toBe(undefined);
   stop();
 });
