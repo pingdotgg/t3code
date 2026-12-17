@@ -542,7 +542,9 @@ export const AcpRegistryStep = (
 
 const SelectionError = (h: H, m: M, model: ProvidersSettingsModel, spacing: string) => {
   const error = acpSelectionError(model, m);
-  return error === null ? null : h.p.class(spacing, "text-2xs text-destructive").children(error);
+  return error === null
+    ? null
+    : h.p.attr("role", "alert").class(spacing, "text-2xs text-destructive").children(error);
 };
 
 /** apps/web's manual ACP form: a registry id or a local executable, typed by hand. */
