@@ -2869,6 +2869,50 @@ describe("merged local branch cleanup", () => {
     ),
   );
 
+  it.effect("skips missing and non-directory project roots when cleaning merged branches", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture();
+        fixture.disable();
+        fixture.setSettings({ autoDeleteMergedBranches: true });
+        const tempParent = yield* fixture.fs.makeTempDirectoryScoped({
+          prefix: "cleanup-project-roots-",
+        });
+        const missingRoot = `${tempParent}/deleted-project`;
+        const fileRoot = `${tempParent}/regular-file`;
+        yield* fixture.fs.writeFileString(fileRoot, "not a directory\n");
+        yield* fixture.command(fixture.repo, ["branch", "merged-local"]);
+        fixture.setProjectRoots([missingRoot, fileRoot, fixture.repo]);
+        const inspectedRoots: string[] = [];
+        fixture.setBeforeGitExecute((input) =>
+          Effect.sync(() => {
+            if (input.operation === "StorageCleanup.inspectRepository") {
+              inspectedRoots.push(input.cwd);
+            }
+          }),
+        );
+
+        const report = yield* fixture.service.runNow;
+
+        expect(report.counts.failed).toBe(0);
+        expect(report.entries.filter((entry) => entry.outcome === "failed")).toEqual([]);
+        expect(inspectedRoots).toEqual([fixture.repo]);
+        expect(
+          (yield* fixture.command(fixture.repo, ["branch", "--list", "merged-local"])).stdout,
+        ).toBe("");
+        expect(report.entries).toContainEqual(
+          expect.objectContaining({
+            kind: "branch",
+            outcome: "removed",
+            path: "merged-local",
+            projectPath: fixture.repo,
+          }),
+        );
+      }),
+    ),
+  );
+
   it.effect(
     "skips remote tracking branch fetch when local tracking ref already matches remote",
     () =>
