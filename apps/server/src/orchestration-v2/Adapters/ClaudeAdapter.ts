@@ -4411,11 +4411,141 @@ function jsonStringifyForTool(value: unknown): string {
   return JSON.stringify(value) ?? String(value);
 }
 
-function commandInputFromClaudeTool(toolName: string, input: ClaudeNativeToolInput): string {
-  return (
-    firstStringInputField(input, ["command", "cmd", "script"]) ??
-    `${toolName}: ${jsonStringifyForTool(claudeNativeToolInputValue(input))}`
-  );
+const CLAUDE_STREAMED_TOOL_DISPLAY_KEYS: ReadonlySet<string> = new Set([
+  "file_path",
+  "notebook_path",
+  "path",
+  "filename",
+  "fileName",
+  "command",
+  "cmd",
+  "script",
+  "description",
+  "pattern",
+  "glob",
+  "query",
+  "url",
+]);
+const CLAUDE_STREAMED_TOOL_JSON_SCAN_LIMIT = 16_384;
+
+function readJsonStringLiteralEnd(source: string, openQuoteIndex: number): number {
+  let escaped = false;
+  for (let i = openQuoteIndex + 1; i < source.length; i += 1) {
+    const ch = source[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') return i;
+  }
+  return -1;
+}
+
+function extractPartialJsonStringFields(
+  partialJson: string,
+  keys: ReadonlySet<string>,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  let i = 0;
+  while (i < partialJson.length && /\s/.test(partialJson[i]!)) i += 1;
+  if (partialJson[i] !== "{") return result;
+  i += 1;
+
+  let depth = 1;
+  let expectingKey = true;
+  let currentKey: string | null = null;
+  let afterColon = false;
+
+  while (i < partialJson.length && depth > 0) {
+    const ch = partialJson[i]!;
+    if (/\s/.test(ch)) {
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      const end = readJsonStringLiteralEnd(partialJson, i);
+      if (end < 0) break;
+      const literal = partialJson.slice(i, end + 1);
+      i = end + 1;
+      if (depth === 1 && expectingKey) {
+        try {
+          const parsed = JSON.parse(literal);
+          currentKey = typeof parsed === "string" ? parsed : null;
+        } catch {
+          currentKey = null;
+        }
+        expectingKey = false;
+      } else if (depth === 1 && afterColon && currentKey !== null) {
+        if (keys.has(currentKey)) {
+          try {
+            const parsed = JSON.parse(literal);
+            if (typeof parsed === "string" && parsed.trim().length > 0) {
+              result[currentKey] = parsed;
+            }
+          } catch {
+            // Incomplete or invalid escape; wait for the full assistant frame.
+          }
+        }
+        currentKey = null;
+        afterColon = false;
+      }
+      continue;
+    }
+    if (depth === 1) {
+      if (ch === ":") {
+        afterColon = true;
+        i += 1;
+        continue;
+      }
+      if (ch === ",") {
+        expectingKey = true;
+        currentKey = null;
+        afterColon = false;
+        i += 1;
+        continue;
+      }
+    }
+    if (ch === "{" || ch === "[") {
+      depth += 1;
+      if (depth === 2) {
+        currentKey = null;
+        afterColon = false;
+      }
+    } else if (ch === "}" || ch === "]") {
+      depth -= 1;
+    }
+    i += 1;
+  }
+  return result;
+}
+
+function streamedToolDisplayFingerprint(input: ClaudeNativeToolInput): string {
+  if (input.type !== "record") return "";
+  const parts: Array<string> = [];
+  for (const key of CLAUDE_STREAMED_TOOL_DISPLAY_KEYS) {
+    const value = input.value[key];
+    if (typeof value === "string" && value.trim().length > 0) {
+      parts.push(`${key}=${value.trim()}`);
+    }
+  }
+  return parts.join("\u0000");
+}
+
+function commandInputFromClaudeTool(
+  toolName: string,
+  input: ClaudeNativeToolInput,
+  status?: OrchestrationV2TurnItem["status"],
+): string {
+  const command = firstStringInputField(input, ["command", "cmd", "script"]);
+  if (command !== undefined) return command;
+  if (status === "running" && input.type === "record" && Object.keys(input.value).length === 0) {
+    return "";
+  }
+  return `${toolName}: ${jsonStringifyForTool(claudeNativeToolInputValue(input))}`;
 }
 
 // background_tasks_changed can include subagents already counted by their lifecycle.
@@ -4569,11 +4699,23 @@ function parseClaudeBackgroundTaskEntry(
   });
 }
 
-function fileNameFromClaudeTool(toolName: string, input: ClaudeNativeToolInput): string {
-  return (
-    firstStringInputField(input, ["file_path", "notebook_path", "path", "filename", "fileName"]) ??
-    `${toolName} result`
-  );
+function fileNameFromClaudeTool(
+  toolName: string,
+  input: ClaudeNativeToolInput,
+  status?: OrchestrationV2TurnItem["status"],
+): string {
+  const path = firstStringInputField(input, [
+    "file_path",
+    "notebook_path",
+    "path",
+    "filename",
+    "fileName",
+  ]);
+  if (path !== undefined) return path;
+  if (status === "running" && input.type === "record" && Object.keys(input.value).length === 0) {
+    return "file";
+  }
+  return `${toolName} result`;
 }
 
 type ClaudeNativeToolOutput =
@@ -5865,6 +6007,15 @@ interface ActiveClaudeTurnContext {
   } | null;
   compactionTokens: number | undefined;
   readonly toolCalls: Map<string, ActiveClaudeToolCall>;
+  readonly streamToolBlocks: Map<
+    number,
+    {
+      readonly nativeItemId: string;
+      readonly toolName: string;
+      partialJson: string;
+      emittedFingerprint: string;
+    }
+  >;
   // A successful status can precede the boundary that supplies its token counts.
   compaction: Extract<OrchestrationV2TurnItem, { type: "compaction" }> | null;
   readonly ignoredTaskIds: Set<string>;
@@ -6017,6 +6168,7 @@ interface ActiveClaudeToolCall {
   readonly ordinal: number;
   readonly startedAt: DateTime.Utc;
   readonly presentation?: ClaudeToolPresentation;
+  readonly streamed?: boolean;
   backgrounded?: boolean;
 }
 
@@ -8636,7 +8788,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? {
                   ...itemBase,
                   type: "command_execution",
-                  input: commandInputFromClaudeTool(input.toolName, input.toolInput),
+                  input: commandInputFromClaudeTool(input.toolName, input.toolInput, input.status),
                   ...commandDescription(nativeToolInput),
                   ...(outputText.length === 0 ? {} : { output: outputText }),
                 }
@@ -8644,7 +8796,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ? {
                     ...itemBase,
                     type: "file_change",
-                    fileName: fileNameFromClaudeTool(input.toolName, input.toolInput),
+                    fileName: fileNameFromClaudeTool(input.toolName, input.toolInput, input.status),
                     operation: claudeFileOperation(
                       input.classification.normalizedName,
                       input.output,
@@ -10069,36 +10221,45 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly toolInput: ClaudeNativeToolInput;
           readonly parentToolUseId: string | null;
           readonly presentation?: ClaudeToolPresentation | undefined;
+          readonly streamed?: boolean | undefined;
         }) {
           const existing = findToolCall(input.context, input.nativeItemId);
           if (existing !== undefined) {
-            // Permission callbacks can start calls before assistant frames provide their display name and icon.
-            if (input.presentation === undefined || existing.presentation !== undefined) {
+            const nextPresentation = existing.presentation ?? input.presentation;
+            const addsPresentation =
+              input.presentation !== undefined && existing.presentation === undefined;
+            if (!existing.streamed && !addsPresentation) {
               return existing;
             }
-            const presented = { ...existing, presentation: input.presentation };
-            toolCallsFor(input.context, presented).set(input.nativeItemId, presented);
+            const nextStreamed = input.streamed === true && existing.streamed === true;
+            const updated: ActiveClaudeToolCall = {
+              ...existing,
+              input: input.toolInput,
+              ...(nextPresentation === undefined ? {} : { presentation: nextPresentation }),
+              ...(nextStreamed ? { streamed: true } : { streamed: false }),
+            };
+            toolCallsFor(input.context, updated).set(input.nativeItemId, updated);
             const updatedAt = yield* DateTime.now;
             yield* emitToolCallArtifacts(
               buildToolCallArtifacts({
                 context: input.context,
-                nativeItemId: presented.nativeItemId,
-                toolName: presented.toolName,
-                classification: presented.classification,
-                toolInput: presented.input,
-                threadId: presented.threadId,
-                runId: presented.runId,
-                rootNodeId: presented.rootNodeId,
-                parentNodeId: presented.parentNodeId,
-                ordinal: presented.ordinal,
+                nativeItemId: updated.nativeItemId,
+                toolName: updated.toolName,
+                classification: updated.classification,
+                toolInput: updated.input,
+                threadId: updated.threadId,
+                runId: updated.runId,
+                rootNodeId: updated.rootNodeId,
+                parentNodeId: updated.parentNodeId,
+                ordinal: updated.ordinal,
                 output: NO_CLAUDE_NATIVE_TOOL_OUTPUT,
                 status: "running",
-                startedAt: presented.startedAt,
+                startedAt: updated.startedAt,
                 updatedAt,
-                presentation: input.presentation,
+                presentation: updated.presentation,
               }),
             );
-            return presented;
+            return updated;
           }
           const subagent =
             input.parentToolUseId === null
@@ -10109,6 +10270,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             toolName: input.toolName,
             toolInput: input.toolInput,
             presentation: input.presentation,
+            ...(input.streamed === true ? { streamed: true } : {}),
             startedAt: yield* DateTime.now,
           };
           if (subagent !== undefined) {
@@ -10131,6 +10293,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly toolName: string;
           readonly toolInput: ClaudeNativeToolInput;
           readonly presentation: ClaudeToolPresentation | undefined;
+          readonly streamed?: boolean | undefined;
           readonly threadId: ThreadId;
           readonly runId: ProviderAdapter.ProviderAdapterTurnInput["runId"] | null;
           readonly rootNodeId: OrchestrationV2ExecutionNode["id"];
@@ -10150,6 +10313,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ordinal: input.ordinal,
             startedAt: input.startedAt,
             ...(input.presentation === undefined ? {} : { presentation: input.presentation }),
+            ...(input.streamed === true ? { streamed: true } : {}),
           };
           input.registry.set(input.nativeItemId, toolCall);
           yield* emitToolCallArtifacts(
@@ -12795,6 +12959,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               reasoning.messageId = event.message.id;
               reasoning.streamBlocks.clear();
               context.assistant.streamBlocks.clear();
+              context.streamToolBlocks.clear();
               const usage: ClaudeMessageUsage = event.message.usage ?? {};
               context.streamUsage = { messageId: event.message.id, usage };
               yield* emitContextUsage(context, usage, true);
@@ -12863,7 +13028,65 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   delta: event.delta.text,
                 });
               }
+            } else if (
+              event.type === "content_block_start" &&
+              (event.content_block.type === "tool_use" ||
+                event.content_block.type === "server_tool_use" ||
+                event.content_block.type === "mcp_tool_use")
+            ) {
+              const toolName = event.content_block.name;
+              if (toolName !== "Agent" && toolName !== "TodoWrite") {
+                const initialInput = claudeNativeToolInputFromUnknown(event.content_block.input);
+                context.streamToolBlocks.set(event.index, {
+                  nativeItemId: event.content_block.id,
+                  toolName,
+                  partialJson: "",
+                  emittedFingerprint: streamedToolDisplayFingerprint(initialInput),
+                });
+                yield* ensureToolCallStarted({
+                  context,
+                  nativeItemId: event.content_block.id,
+                  toolName,
+                  toolInput: initialInput,
+                  parentToolUseId: null,
+                  presentation: mcpToolPresentation({
+                    toolName: toolName.replace(/^mcp__claude_ai_/u, "mcp__"),
+                  }),
+                  streamed: true,
+                });
+              }
+            } else if (
+              event.type === "content_block_delta" &&
+              event.delta.type === "input_json_delta"
+            ) {
+              const block = context.streamToolBlocks.get(event.index);
+              if (
+                block !== undefined &&
+                block.partialJson.length < CLAUDE_STREAMED_TOOL_JSON_SCAN_LIMIT
+              ) {
+                block.partialJson += event.delta.partial_json;
+                const fields = extractPartialJsonStringFields(
+                  block.partialJson,
+                  CLAUDE_STREAMED_TOOL_DISPLAY_KEYS,
+                );
+                if (Object.keys(fields).length > 0) {
+                  const partialInput = claudeNativeToolInputFromRecord(fields);
+                  const fingerprint = streamedToolDisplayFingerprint(partialInput);
+                  if (fingerprint !== block.emittedFingerprint) {
+                    block.emittedFingerprint = fingerprint;
+                    yield* ensureToolCallStarted({
+                      context,
+                      nativeItemId: block.nativeItemId,
+                      toolName: block.toolName,
+                      toolInput: partialInput,
+                      parentToolUseId: null,
+                      streamed: true,
+                    });
+                  }
+                }
+              }
             } else if (event.type === "content_block_stop") {
+              context.streamToolBlocks.delete(event.index);
               const itemId = reasoning.streamBlocks.get(event.index);
               if (itemId !== undefined) {
                 yield* reasoningDeltas.complete({
@@ -16055,6 +16278,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               streamUsage: null,
               compactionTokens: undefined,
               toolCalls: new Map(),
+              streamToolBlocks: new Map(),
               compaction: null,
               ignoredTaskIds: new Set(),
               announcedUsageLimits: new Set(),

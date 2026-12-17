@@ -10666,4 +10666,159 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         }).pipe(Effect.provide(layerAdapterTest)),
     );
   });
+
+  it.effect(
+    "emits running tool calls on stream_event content_block_start and updates once key fields parse",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Edit apiClient.ts.");
+        yield* h.claude.emitAll([
+          F.raw({
+            type: "stream_event",
+            parent_tool_use_id: null,
+            event: {
+              type: "message_start",
+              message: { id: "msg-stream-tool", usage: {} },
+            },
+          }),
+          F.raw({
+            type: "stream_event",
+            parent_tool_use_id: null,
+            event: {
+              type: "content_block_start",
+              index: 0,
+              content_block: {
+                type: "tool_use",
+                id: "tool-edit-stream-1",
+                name: "Edit",
+                input: {},
+              },
+            },
+          }),
+        ]);
+
+        const started = yield* h.harness.awaitEvent(
+          (
+            e,
+          ): e is Extract<
+            ProviderAdapter.ProviderAdapterEvent,
+            { readonly type: "turn_item.updated" }
+          > =>
+            e.type === "turn_item.updated" &&
+            e.turnItem.type === "file_change" &&
+            e.turnItem.status === "running",
+        );
+        if (started.turnItem.type !== "file_change") {
+          assert.fail("expected running file_change");
+        }
+        assert.equal(started.turnItem.fileName, "file");
+
+        const afterStart = h.harness.eventsOf("turn_item.updated").length;
+        yield* h.claude.emitAll([
+          F.raw({
+            type: "stream_event",
+            parent_tool_use_id: null,
+            event: {
+              type: "content_block_delta",
+              index: 0,
+              delta: { type: "input_json_delta", partial_json: '{"file_path":"src/api' },
+            },
+          }),
+          F.raw({
+            type: "stream_event",
+            parent_tool_use_id: null,
+            event: {
+              type: "content_block_delta",
+              index: 0,
+              delta: {
+                type: "input_json_delta",
+                partial_json: 'Client.ts","old_string":"a","new_string":"b',
+              },
+            },
+          }),
+          F.raw({
+            type: "stream_event",
+            parent_tool_use_id: null,
+            event: {
+              type: "content_block_delta",
+              index: 0,
+              delta: { type: "input_json_delta", partial_json: 'cdef"}' },
+            },
+          }),
+          F.raw({
+            type: "stream_event",
+            parent_tool_use_id: null,
+            event: { type: "content_block_stop", index: 0 },
+          }),
+        ]);
+
+        const named = yield* h.harness.awaitEvent(
+          (
+            e,
+          ): e is Extract<
+            ProviderAdapter.ProviderAdapterEvent,
+            { readonly type: "turn_item.updated" }
+          > =>
+            e.type === "turn_item.updated" &&
+            e.turnItem.type === "file_change" &&
+            e.turnItem.id === started.turnItem.id &&
+            e.turnItem.fileName === "src/apiClient.ts",
+        );
+        assert.equal(named.turnItem.status, "running");
+        const partialUpdates = h.harness
+          .eventsOf("turn_item.updated")
+          .slice(afterStart)
+          .filter((e) => e.turnItem.id === started.turnItem.id);
+        assert.lengthOf(partialUpdates, 1);
+
+        yield* h.claude.emitAll([
+          F.raw({
+            type: "assistant",
+            uuid: "assistant-edit-stream-1",
+            parent_tool_use_id: null,
+            message: {
+              id: "msg-stream-tool",
+              role: "assistant",
+              model: "claude-sonnet-4-6",
+              content: [
+                {
+                  type: "tool_use",
+                  id: "tool-edit-stream-1",
+                  name: "Edit",
+                  input: { file_path: "src/apiClient.ts", old_string: "a", new_string: "bcdef" },
+                },
+              ],
+            },
+          }),
+          F.raw({
+            type: "user",
+            uuid: "user-edit-stream-1",
+            parent_tool_use_id: null,
+            message: {
+              role: "user",
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: "tool-edit-stream-1",
+                  content: "Updated src/apiClient.ts",
+                },
+              ],
+            },
+          }),
+          F.result({ result: "Done." }),
+        ]);
+
+        assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+        const completed = h.harness
+          .eventsOf("turn_item.updated")
+          .findLast((e) => e.turnItem.id === started.turnItem.id);
+        assert.equal(completed?.turnItem.type, "file_change");
+        assert.equal(completed?.turnItem.status, "completed");
+        assert.equal(
+          completed?.turnItem.type === "file_change" ? completed.turnItem.fileName : undefined,
+          "src/apiClient.ts",
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
 });

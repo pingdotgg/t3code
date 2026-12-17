@@ -3561,6 +3561,62 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "emits running tool items on toolcall_start and updates once key arguments stream in",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const turn = yield* beginTurn(thread, fake);
+      yield* fake.emit({
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "toolcall_start",
+          contentIndex: 0,
+          partial: {
+            content: [{ type: "toolCall", id: "pi-edit-1", name: "edit", arguments: {} }],
+          },
+        },
+      });
+      const started = yield* awaitItem(harness, "dynamic_tool");
+      assert.equal(started.status, "running");
+      assert.equal(started.toolName, "edit");
+
+      const afterStart = afterEvents(harness);
+      yield* fake.emit({
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "toolcall_delta",
+          contentIndex: 0,
+          delta: '"path":"src/app.ts"',
+          partial: {
+            content: [
+              {
+                type: "toolCall",
+                id: "pi-edit-1",
+                name: "edit",
+                arguments: { path: "src/app.ts" },
+              },
+            ],
+          },
+        },
+      });
+      const named = yield* awaitItem(harness, "file_change", undefined, afterStart);
+      assert.equal(named.id, started.id);
+      assert.equal(named.status, "running");
+      assert.equal(named.fileName, "src/app.ts");
+
+      yield* fake.emitAll(
+        pi.toolStart("pi-edit-1", "edit", { path: "src/app.ts" }),
+        pi.toolEnd("pi-edit-1", "edit", { content: [{ type: "text", text: "ok" }] }),
+        pi.settled(),
+      );
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      const completed = harness
+        .eventsOf("turn_item.updated")
+        .findLast((e) => e.turnItem.id === started.id);
+      assert.equal(completed?.turnItem.status, "completed");
+    }),
+  );
+
+  piTest(
     "Stop aborts and retires Pi when it clears its native queue",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi({

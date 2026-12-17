@@ -7320,4 +7320,60 @@ describe("CodexAdapter file-change approval paths", () => {
         assert.equal(seen[4]?.kind, "file-read");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
+
+  it.effect(
+    "emits running file_change items on item/started and settles unfinished ones on failure",
+    () =>
+      Effect.gen(function* () {
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: "file-change-started-live",
+          client: {
+            onTurnStart: ({ controller, threadId, turnId }) =>
+              Effect.gen(function* () {
+                yield* emitFileChange(controller, "started", threadId, turnId, "fc-live", [addA]);
+                yield* emitFileChange(controller, "completed", threadId, turnId, "fc-live", [addA]);
+                yield* emitFileChange(controller, "started", threadId, turnId, "fc-aborted", [
+                  deleteE,
+                ]);
+                yield* controller.completeTurn({
+                  threadId,
+                  turnId,
+                  status: "failed",
+                  error: {
+                    message: "turn failed mid-patch",
+                    codexErrorInfo: null,
+                    additionalDetails: null,
+                  },
+                });
+              }),
+          },
+        });
+        const turn = yield* thread.startTurn("Edit files.");
+        assert.equal((yield* turn.awaitTerminal()).status, "failed");
+
+        const fileChangeEvents = harness
+          .eventsOf("turn_item.updated")
+          .filter((e) => e.turnItem.type === "file_change");
+        const liveStatuses = fileChangeEvents
+          .filter((e) => e.turnItem.nativeItemRef?.nativeId === "fc-live")
+          .map((e) => [
+            e.turnItem.status,
+            e.turnItem.type === "file_change" ? e.turnItem.fileName : "",
+          ]);
+        const abortedStatuses = fileChangeEvents
+          .filter((e) => e.turnItem.nativeItemRef?.nativeId === "fc-aborted")
+          .map((e) => [
+            e.turnItem.status,
+            e.turnItem.type === "file_change" ? e.turnItem.fileName : "",
+          ]);
+        assert.deepEqual(liveStatuses, [
+          ["running", "/w/a.ts"],
+          ["completed", "/w/a.ts"],
+        ]);
+        assert.deepEqual(abortedStatuses, [
+          ["running", "/w/e.ts"],
+          ["failed", "/w/e.ts"],
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
 });
