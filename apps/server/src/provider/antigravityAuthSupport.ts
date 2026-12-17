@@ -238,7 +238,9 @@ function antigravityEnvironment(
     // agy's troubleshooting docs specify "true"; the interactive CLI keeps self-updating with "1".
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
     PYTHONUNBUFFERED: "1",
-    ...(usesBrowser ? { BROWSER: profile.browserCommand, ELECTRON_RUN_AS_NODE: "1" } : {}),
+    ...(usesBrowser ? { BROWSER: profile.browserCommand } : {}),
+    // Elsewhere the browser command sets it, keeping it out of the agent's shells; Windows has no `env`.
+    ...(usesBrowser && profile.platform === "win32" ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
   };
 }
 
@@ -489,7 +491,16 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     ));
   const helperExecutable =
     platform === "win32" ? runtimeExecutablePath.replaceAll("\\", "/") : runtimeExecutablePath;
-  const browserArguments = [helperExecutable, "-e", browserHelperSource, "--", "%s"];
+  // The helper may be the Electron binary, which needs ELECTRON_RUN_AS_NODE to run as Node.
+  const helperCommand = (url: string) => [
+    ...(platform === "win32" ? [] : ["/usr/bin/env", "ELECTRON_RUN_AS_NODE=1"]),
+    helperExecutable,
+    "-e",
+    browserHelperSource,
+    "--",
+    url,
+  ];
+  const browserArguments = helperCommand("%s");
   const browserCommand = browserArguments.map(quoteBrowserArgument).join(" ");
   if (
     browserCommand.includes(platform === "win32" ? ";" : ":") ||
@@ -515,10 +526,12 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     ...(caBundlePath === undefined ? {} : { caBundlePath }),
   };
   const environment = antigravityEnvironment(profile, input.baseEnv ?? process.env, auth);
+  const [preflightCommand = helperExecutable, ...preflightArguments] =
+    helperCommand(browserPreflightUrl);
   yield* Effect.gen(function* () {
     const child = yield* spawner.spawn(
-      ChildProcess.make(helperExecutable, ["-e", browserHelperSource, "--", browserPreflightUrl], {
-        env: { ...environment, ELECTRON_RUN_AS_NODE: "1" },
+      ChildProcess.make(preflightCommand, preflightArguments, {
+        env: platform === "win32" ? { ...environment, ELECTRON_RUN_AS_NODE: "1" } : environment,
         extendEnv: false,
         shell: false,
       }),

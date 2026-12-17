@@ -93,9 +93,8 @@ describe("Antigravity process environment", () => {
         GEMINI_HOME: profile.geminiHome,
         AGY_ACP_FORCE_FILE_STORAGE: "1",
         AGY_CLI_DISABLE_AUTO_UPDATE: "true",
-        BROWSER: profile.browserCommand,
         PYTHONUNBUFFERED: "1",
-        ELECTRON_RUN_AS_NODE: "1",
+        BROWSER: profile.browserCommand,
       },
     });
   });
@@ -147,7 +146,7 @@ describe("Antigravity process environment", () => {
     ).toBe("127.0.0.1 0 127.0.0.1 0");
   });
 
-  it("keeps the browser helper out of API key sessions, whose agent shells inherit it", () => {
+  it("keeps the browser helper and Electron's Node flag out of what agent shells inherit", () => {
     const baseEnv = { PATH: "/usr/bin", BROWSER: "firefox", ELECTRON_RUN_AS_NODE: "1" };
     const envFor = (authMethod: AntigravityAuthConfig["authMethod"]) =>
       buildAntigravityAcpSpawnInput({
@@ -164,7 +163,7 @@ describe("Antigravity process environment", () => {
     }
     for (const env of [envFor("oauth-personal"), envFor("oauth-business")]) {
       expect(env.BROWSER).toBe(profile.browserCommand);
-      expect(env.ELECTRON_RUN_AS_NODE).toBe("1");
+      expect(env.ELECTRON_RUN_AS_NODE).toBeUndefined();
     }
   });
 });
@@ -420,6 +419,8 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       expect(yield* fs.exists(profile.acpDirectory)).toBe(true);
       expect(yield* fs.exists(profile.tokenPath)).toBe(false);
       if ((yield* HostProcess.Platform) !== "win32") {
+        // Agent shells inherit BROWSER's environment but not the flag this command sets itself.
+        expect(profile.browserCommand).toMatch(/^'\/usr\/bin\/env' 'ELECTRON_RUN_AS_NODE=1' /);
         expect((yield* fs.stat(profile.geminiHome)).mode & 0o777).toBe(0o700);
         expect((yield* fs.stat(profile.acpDirectory)).mode & 0o777).toBe(0o700);
       }
