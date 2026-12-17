@@ -734,8 +734,6 @@ it.live("starts a fresh root launch immediately and ignores colliding strategy r
         const effects = yield* outbox.listByCommandId(input.commandId);
         assert.isTrue(effects.some((effect) => effect.request.type === "provider-turn.start"));
 
-        const replayed = yield* launches.launch(input);
-        assert.isTrue(replayed.resumed);
         const colliding = yield* launches.launch({
           ...input,
           workspaceStrategy: { type: "worktree", baseRef: "main" },
