@@ -645,6 +645,47 @@ it.live.each([
     ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live("a thread moves with its side chats", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      const [run] = (yield* a.orchestrator.getThreadProjection(threadId)).runs;
+      const sideChatId = ThreadId.make("thread:laptop-login:side");
+      yield* a.orchestrator.dispatch({
+        type: "thread.fork",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:side-chat"),
+        sourceThreadId: threadId,
+        targetThreadId: sideChatId,
+        sourcePoint: { type: "run", runId: run!.id },
+        title: "Why the login test flakes",
+        sideChat: true,
+      });
+      expect((yield* a.orchestrator.getThreadProjection(sideChatId)).thread.lineage).toMatchObject({
+        parentThreadId: threadId,
+        sideChat: true,
+      });
+
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      expect(moved.state).toBe("departed");
+      if (moved.state !== "departed") return;
+
+      // On the box, the side chat is still under the thread it was started from.
+      const sideChats = (yield* b.orchestrator.getShellSnapshot()).threads.filter(
+        (shell) => shell.lineage.parentThreadId === moved.threadId && shell.lineage.sideChat,
+      );
+      expect(sideChats.map((shell) => shell.title)).toEqual(["Why the login test flakes"]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("a thread whose subagents were stopped moves with their task and their work", () =>
   Effect.scoped(
     Effect.gen(function* () {
