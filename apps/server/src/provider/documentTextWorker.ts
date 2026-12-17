@@ -193,7 +193,7 @@ interface XmlNode {
   odfParagraphHidden?: boolean;
   odfStyleHidden?: boolean;
   odfSpanHidden?: boolean;
-  odfSuperscript?: boolean;
+  odfScript?: OdfScript;
   odfSlideName?: string;
   odfSlideNameField?: boolean;
 }
@@ -412,12 +412,14 @@ function odfAttribute(
   )?.[1];
 }
 
+// false is an explicit baseline position, which overrides a raised or lowered parent style.
+type OdfScript = "superscript" | "subscript" | false;
+
 interface OdfTextStyle {
   parent: string | undefined;
   hidden: boolean | undefined;
-  superscript: boolean | undefined;
-  resolvedHidden?: boolean | undefined;
-  resolvedSuperscript?: boolean | undefined;
+  script: OdfScript | undefined;
+  resolved: Partial<Pick<OdfTextStyle, "hidden" | "script">>;
 }
 
 // ODF 1.3 Part 3 §19.510: parent-style-name names a common style, never an automatic one.
@@ -427,20 +429,19 @@ interface OdfStyleFamily {
 }
 type OdfTextStyles = Record<"text" | "paragraph", OdfStyleFamily>;
 
-function odfTextProperty(
+function odfTextProperty<K extends "hidden" | "script">(
   styles: OdfStyleFamily,
   name: string | undefined,
-  property: "hidden" | "superscript",
+  property: K,
 ) {
   if (name === undefined) return;
-  const resolved = property === "hidden" ? "resolvedHidden" : "resolvedSuperscript";
   let style = styles.automatic.get(name) ?? styles.common.get(name);
-  if (!style || resolved in style) return style?.[resolved];
+  if (!style || property in style.resolved) return style?.resolved[property];
   const visited = new Set<OdfTextStyle>();
-  let value: boolean | undefined;
+  let value: OdfTextStyle[K] | undefined;
   while (style && !visited.has(style)) {
-    if (resolved in style) {
-      value = style[resolved];
+    if (property in style.resolved) {
+      value = style.resolved[property];
       break;
     }
     visited.add(style);
@@ -448,7 +449,7 @@ function odfTextProperty(
     if (value !== undefined) break;
     style = style.parent === undefined ? undefined : styles.common.get(style.parent);
   }
-  for (const visitedStyle of visited) visitedStyle[resolved] = value;
+  for (const visitedStyle of visited) visitedStyle.resolved[property] = value;
   return value;
 }
 
@@ -650,9 +651,9 @@ function xml(
     }
     if (odfTextStyles) {
       if (parent.odfSpanHidden) node.odfSpanHidden = true;
-      // A raised span covers its links and nested spans, but not paragraphs in notes it holds.
-      if (parent.odfSuperscript && node.name !== "p" && node.name !== "h")
-        node.odfSuperscript = true;
+      // A raised or lowered span covers its links and nested spans, but not paragraphs in notes it holds.
+      if (parent.odfScript && node.name !== "p" && node.name !== "h")
+        node.odfScript = parent.odfScript;
       const styles = odfTextStyles[node.name === "span" ? "text" : "paragraph"];
       if (
         (node.name === "span" || node.name === "p" || node.name === "h") &&
@@ -662,9 +663,8 @@ function xml(
         const style = odfAttribute(tag.attributes, "style-name", stack);
         const hidden = odfTextProperty(styles, style, "hidden");
         if (hidden !== undefined) node.odfSpanHidden = hidden;
-        const superscript =
-          node.name === "span" ? odfTextProperty(styles, style, "superscript") : undefined;
-        if (superscript !== undefined) node.odfSuperscript = superscript;
+        const script = node.name === "span" ? odfTextProperty(styles, style, "script") : undefined;
+        if (script !== undefined) node.odfScript = script;
       }
       if (
         node.name === "text-properties" &&
@@ -674,10 +674,17 @@ function xml(
         const position = odfAttribute(tag.attributes, "text-position", stack, ODF_STYLE_NS)
           ?.trim()
           .split(/\s+/, 1)[0];
-        if (position)
-          parent.odfSuperscript =
-            position === "super" ||
-            (/^\+?(?:\d+(?:\.\d*)?|\.\d+)%$/.test(position) && Number.parseFloat(position) > 0);
+        if (position) {
+          const offset = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)%$/.test(position)
+            ? Number.parseFloat(position)
+            : 0;
+          parent.odfScript =
+            position === "super" || offset > 0
+              ? "superscript"
+              : position === "sub" || offset < 0
+                ? "subscript"
+                : false;
+        }
         const display = odfAttribute(tag.attributes, "display", stack)?.trim();
         if (display === "none" || display === "true") parent.odfStyleHidden = display === "none";
       }
@@ -819,7 +826,8 @@ function xml(
           odfTextStyles[family][parent.name === "styles" ? "common" : "automatic"].set(name, {
             parent: odfAttribute(tag.attributes, "parent-style-name", scope, ODF_STYLE_NS),
             hidden: node.odfStyleHidden,
-            superscript: node.odfSuperscript,
+            script: node.odfScript,
+            resolved: {},
           });
         }
       }
@@ -1168,10 +1176,10 @@ function xml(
   const text = (value: string) => {
     const node = stack.at(-1)!;
     if (node.odfSpanHidden) return;
-    // Keep raised numbers distinct from adjacent digits without interpreting them as powers.
+    // Keep raised and lowered numbers distinct from adjacent digits without interpreting them as powers.
     // A sign can arrive in its own callback (separate span or CDATA), so it converts alone too.
-    if (node.odfSuperscript && value.length <= MAX_OUTPUT && /^(?:[+−-]?\d+|[+−-])$/.test(value))
-      value = scriptNumber(value);
+    if (node.odfScript && value.length <= MAX_OUTPUT && /^(?:[+−-]?\d+|[+−-])$/.test(value))
+      value = scriptNumber(value, node.odfScript);
     // Keep whitespace in Word, DrawingML and math text runs (<w:t>, <a:t>, <m:t>).
     if (office && node.name !== "t" && /^[\t\n\r ]*$/.test(value)) return;
     node.children.push(value);
