@@ -91,6 +91,27 @@ Choose which teams the agent may work for. For each allowed team:
 - **Allowed Linear user ids**: leave it empty for the whole team, or list the Linear user IDs of the
   people who may start work, separated by commas. To find someone's ID, open their profile in
   Linear, press <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>K</kbd> and run **Copy model UUID**.
+- **Mirror linked threads**: on by default. A thread you link to an issue of this team shows up as
+  a session on that issue in Linear. See [Threads started in J4 Code](#threads-started-in-j4-code).
+
+Below the teams, **Linear project defaults** gives a Linear project its own pipeline. **Add**
+searches the workspace's projects and asks for a pipeline. A default whose pipeline you deleted
+shows **Pipeline missing** and is skipped until you pick another or remove it.
+
+### Threads started in J4 Code
+
+A thread that was not started from Linear can still appear in Linear. When you link such a thread
+to an issue in an allowed team, J4 creates an agent session on the issue, posts the whole
+conversation so far, and keeps posting as the thread goes on. The session looks the same as one
+that started in Linear. Messages you type in J4 Code appear as **From J4 Code**.
+
+- Only links made after the agent was set up are mirrored on their own. Mirror older threads with
+  **Mirror to Linear** in the thread menu or the command palette. It asks which issue when the
+  thread links several, and does nothing if the thread already has a session there.
+- Agents can do the same with the `linear_agent_mirror_thread` tool.
+- Turn **Mirror linked threads** off on a team to stop the automatic part. **Mirror to Linear**
+  still works.
+- A new run in a finished mirrored thread reopens its session. Unlinking the issue ends it.
 
 ## 5. Chat or pipeline
 
@@ -99,8 +120,9 @@ For each session J4 decides, in this order:
 1. The issue label `j4:chat` forces a chat.
 2. The label `j4:pipeline/<name>` starts that pipeline.
 3. Mention text `run <pipeline name>` (exact name, ignoring case) or `run pipeline <name>`.
-4. The team's default pipeline.
-5. A chat.
+4. The Linear project's default pipeline (set under **Linear project defaults**).
+5. The team's default pipeline.
+6. A chat.
 
 After `run pipeline`, the name is the longest pipeline name the rest of that line starts with,
 ignoring case, so `run pipeline Review on this issue` runs **Review**. If the label or
