@@ -490,7 +490,7 @@ const WatchPullRequestInput = Schema.Struct({
   delivery: Schema.optional(
     PullRequestWatchDelivery.annotate({
       description:
-        "snooze until next update or inbox through closure. Both notify the user without turns. Leave on at handback. Default agent.",
+        "snooze until next update or inbox through closure. Both notify the user without turns. Leave on at handback. Omit to keep delivery or start an agent watch.",
     }),
   ),
   until: Schema.optional(

@@ -372,6 +372,7 @@ describe("getChangeRequest base freshness", () => {
     updatedAt: "2026-07-02T00:00:00Z",
     reviewRequestLogins: [],
     labels: [],
+    labelsComplete: true,
     body: "",
     changedFiles: 1,
     mergedAt: null,
@@ -435,6 +436,7 @@ describe("merge request reads", () => {
     updatedAt: "2026-07-02T00:00:00Z",
     reviewRequestLogins: [],
     labels: [],
+    labelsComplete: true,
     body: "",
     changedFiles: 1,
     mergedAt: null,
@@ -621,6 +623,7 @@ describe("optional activity reads", () => {
         updatedAt: "2026-07-02T00:00:00Z",
         reviewRequestLogins: [],
         labels: [],
+        labelsComplete: true,
         body: "",
         changedFiles: 1,
         mergedAt: null,
@@ -838,6 +841,7 @@ describe("review decisions", () => {
   };
   const detail = {
     ...item,
+    labelsComplete: true,
     body: "",
     changedFiles: 1,
     mergedAt: null,

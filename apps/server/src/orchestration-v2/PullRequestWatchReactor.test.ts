@@ -450,7 +450,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }),
   );
 
-  it.effect.each(["merged", "closed", "snooze"] as const)(
+  it.effect.each(["merged", "closed", "snooze", "wake"] as const)(
     "tracks a PR without a provider run until %s",
     (terminal) =>
       Effect.gen(function* () {
@@ -557,6 +557,20 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         }
         yield* first.sweep;
         assert.isNull((yield* projection).thread.snoozedUntil);
+        if (terminal === "wake") {
+          yield* orchestrator.dispatch({
+            type: "thread.snooze",
+            commandId: CommandId.make("draft-snooze"),
+            threadId,
+            snoozedUntil: "2099-07-25T09:00:00.000Z",
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.unsnooze",
+            commandId: CommandId.make("draft-wake"),
+            threadId,
+            reason: "user",
+          });
+        }
         detail = {
           ...detail,
           isDraft: false,
@@ -564,6 +578,11 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         };
         yield* first.sweep;
         const parked = (yield* projection).thread;
+        if (terminal === "wake") {
+          assert.isNull(parked.snoozedUntil);
+          assert.isDefined(parked.pullRequests?.[0]?.watch?.inbox?.followUpAt);
+          return;
+        }
         assert.isNotNull(parked.snoozedUntil);
         assert.isEmpty(
           (yield* orchestrator.getThreadShell(threadId))?.pendingBackgroundTasks ?? [],

@@ -130,7 +130,10 @@ export function evaluatePullRequestInbox(input: {
     ...(detail.reviewDecision === "changes-requested" ? ["changes-requested"] : []),
   ];
   const oldBlockers = new Set(digests["$blockers"]?.split(",").filter(Boolean));
-  const known = blockers.map(digest);
+  if (detail.mergeability === "mergeable") oldBlockers.delete(digest("conflict"));
+  const known = blockers.map((blocker) =>
+    digest(blocker.includes(":") ? `${report.next.headSha}:${blocker}` : blocker),
+  );
   const newBlockers = blockers.filter((_, i) => !oldBlockers.has(known[i]!));
   // An incomplete response can establish a failure, but cannot clear one.
   digests["$blockers"] = detail.checks.some((check) => check.placeholder)
@@ -230,7 +233,12 @@ export function closedPullRequestNotice(
   for (const remark of remarks ?? []) {
     if (!remark.author) continue;
     const sameActor = closer === remark.author.login.toLowerCase().replace(/\[bot\]$/, "");
-    if (closer && !sameActor) continue;
+    if (
+      closer
+        ? !sameActor
+        : remark.kind !== "issue-comment" && remark.author.login !== link.snapshot?.author?.login
+    )
+      continue;
     const created = Date.parse(remark.createdAt);
     const age = closedAt - created;
     if (!Number.isFinite(age) || age < -60_000 || age > 86_400_000) continue;

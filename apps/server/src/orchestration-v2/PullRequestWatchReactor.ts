@@ -840,7 +840,11 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     if (detail.state !== "open") {
       lastReads.delete(group.key);
       const snapshot: ThreadPullRequestSnapshot = {
-        ...group.targets[0]!.link.snapshot,
+        additions: detail.additions,
+        deletions: detail.deletions,
+        changedFiles: detail.changedFiles,
+        mergeability: detail.mergeability,
+        reviewDecision: detail.reviewDecision,
         state: detail.state,
         title: detail.title,
         headBranch: detail.headBranch,
@@ -985,7 +989,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       status: fingerprint?.status ?? null,
       remarks: fingerprint?.remarks ?? null,
     });
-    const settings = targets.some((target) => target.watch.inbox && !target.watch.inbox.once)
+    const settings = targets.some(
+      ({ watch }) =>
+        watch.inbox && !watch.inbox.once && (!detail.isDraft || watch.inbox.followUpAt),
+    )
       ? yield* settingsFor(
           reference.projectId,
           `${reference.host}/${reference.repository}`.toLowerCase(),

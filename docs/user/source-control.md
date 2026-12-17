@@ -87,9 +87,9 @@ Open **Linked items** on web or desktop, or long-press a linked PR on mobile. Ch
 With ongoing inbox tracking, the following rules apply.
 
 - New comments, changed findings, reviews and blockers bring the thread back to Active. Open the linked PR’s menu and choose **Open update** to see the source. Passing checks stay quiet.
-- If the PR is still open after four days, T3 reminds you once. The server checks the current PR state first, including after a restart.
+- By default, T3 reminds you once after four days if the PR is still open. For drafts, the clock starts when T3 detects the PR is ready for review. The server checks the current PR state first, including after a restart.
 - A merge cancels the reminder and uses your [settlement rules](./thread-sidebar.md#settlement-rules-and-hooks). Closing without merging brings the thread back with a link to the explanation when one is available. Settle it when you’re done.
-- With ongoing tracking, **Wake thread** lets you work while tracking continues. A timed snooze you set yourself keeps its deadline when feedback arrives. Snooze indefinitely to wait for the next update. **Stop tracking** cancels the reminder and leaves the PR linked. **Resume tracking** checks what changed while tracking was off.
+- Choose **Wake thread** from the thread action menu to work while tracking continues. A timed snooze you set yourself keeps its deadline when feedback arrives. Snooze indefinitely to wait for the next update. **Stop tracking** cancels the reminder and leaves the PR linked. **Resume tracking** checks what changed while tracking was off.
 
 In **Settings → Projects**, select the project and open **PR tracking** to track newly created PRs automatically on that server. If you have several environments selected, choose one before editing its rules. You can also change the follow-up delay for new watches, set label preferences or copy a prompt to set up [shared rules](./t3-json.md#pr-tracking). The server tracks PRs while your apps are closed. Tracking alone never starts an agent turn.
 

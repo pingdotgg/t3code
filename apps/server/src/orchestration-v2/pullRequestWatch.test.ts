@@ -942,6 +942,7 @@ describe("inbox tracking", () => {
       settings,
     });
     assert.equal(first.notice?.kind, "blocked");
+    assert.include(first.notice?.summary, "help");
     const again = evaluatePullRequestInbox({
       watch: first.next,
       detail: pr,

@@ -1078,7 +1078,10 @@ function syncedPullRequestWatch(
 ): ThreadPullRequestWatch | undefined {
   if (command.watch === null) return undefined;
   // Only the agent sets `until`, so a read in flight keeps what the watch has now.
-  const synced = withUntil(command.watch, existing?.until ?? "checks");
+  let synced = withUntil(command.watch, existing?.until ?? "checks");
+  if (synced.inbox?.pendingSnooze && existing?.inbox?.pendingSnooze === false) {
+    synced = { ...synced, inbox: { ...synced.inbox, pendingSnooze: false } };
+  }
   const watch =
     synced.inbox && existing?.inbox?.snoozedAt
       ? { ...synced, inbox: { ...synced.inbox, snoozedAt: existing.inbox.snoozedAt } }
@@ -5894,10 +5897,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const alreadyAwake = thread.snoozedUntil == null;
           return {
             ...thread,
-            ...(thread.pullRequests?.some((link) => link.watch?.inbox?.once) && {
-              pullRequests: thread.pullRequests.map((link) =>
-                link.watch?.inbox?.once ? withPullRequestWatch(link, undefined) : link,
-              ),
+            ...(thread.pullRequests && {
+              pullRequests: thread.pullRequests.map((link) => {
+                const watch = link.watch;
+                if (watch?.inbox?.once) return withPullRequestWatch(link, undefined);
+                if (!watch?.inbox?.pendingSnooze) return link;
+                return {
+                  ...link,
+                  watch: { ...watch, inbox: { ...watch.inbox, pendingSnooze: false } },
+                };
+              }),
             }),
             snoozedUntil: null,
             snoozedAt: null,
@@ -6324,6 +6333,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : linked;
           const existing = links.find(visible);
           if (existing === undefined) return thread;
+          if (
+            command.type === "thread.pull-request-watch.sync" &&
+            command.terminalSnapshot &&
+            existing.snapshot &&
+            existing.snapshot.syncedAt > command.terminalSnapshot.syncedAt
+          ) {
+            return thread;
+          }
           const previousStamp = existing.watch?.startedAt ?? existing.endedWatch?.startedAt;
           // Stop and Resume can land within one clock tick.
           const generation =
@@ -6527,13 +6544,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             command,
             yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"]),
           )) === null;
-        if (primary?.watch?.inbox) {
+        if (primary?.watch?.inbox?.pendingSnooze) {
           const { pendingSnooze: _, ...rest } = primary.watch.inbox;
+          const snoozedAt = park
+            ? now
+            : thread.snoozedUntil &&
+                DateTime.formatIso(thread.snoozedUntil) === INDEFINITE_SNOOZE_UNTIL
+              ? thread.snoozedAt
+              : null;
           const replacement = {
             ...primary,
             watch: {
               ...primary.watch,
-              inbox: { ...rest, ...(park ? { snoozedAt: DateTime.formatIso(now) } : {}) },
+              inbox: {
+                ...rest,
+                ...(snoozedAt ? { snoozedAt: DateTime.formatIso(snoozedAt) } : {}),
+              },
             },
           };
           updatedThread = {

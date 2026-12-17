@@ -131,6 +131,7 @@ function PrTrackingEditor({
       }
     >
       <SettingsRow
+        managedPaths={["prTracking"]}
         title={gt`Track new pull requests automatically`}
         description={gt`Snooze threads when pull requests created here are ready for review.`}
         control={
@@ -142,6 +143,7 @@ function PrTrackingEditor({
         }
       />
       <SettingsRow
+        managedPaths={["prTracking"]}
         title={gt`Follow-up delay (days)`}
         description={gt`Leave empty to inherit the repository default.`}
         control={
@@ -165,6 +167,7 @@ function PrTrackingEditor({
         const rule = labels[name];
         return (
           <SettingsRow
+            managedPaths={["prTracking"]}
             key={name}
             title={name}
             description={effective.labels[name]?.text}
@@ -244,6 +247,7 @@ function PrTrackingEditor({
         );
       })}
       <SettingsRow
+        managedPaths={["prTracking"]}
         title={gt`Add label rule`}
         control={
           <div className="flex gap-2">
@@ -271,6 +275,7 @@ function PrTrackingEditor({
         }
       />
       <SettingsRow
+        managedPaths={["prTracking"]}
         title={gt`Save personal rules`}
         description={
           failed ? (
