@@ -722,10 +722,10 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         ps(["-E", "-ww", "-o", "pid=,ppid=,pgid=,command=", "-p", pids.join(",")]).pipe(
           Effect.map((result) => parsePsEnvironmentRows(result.stdout)),
         );
-      const listenerRows = yield* readEnvironmentRows(unread);
-      const inheritedThreads = new Map<number, ThreadId>();
+      const rows = new Map(yield* readEnvironmentRows(unread));
+      const helperGroups = new Map<number, number>();
       let hidden = new Map(
-        [...listenerRows].flatMap(([pid, row]) =>
+        [...rows].flatMap(([pid, row]) =>
           row.environmentHidden && row.parent > 1 ? [[pid, row.parent] as const] : [],
         ),
       );
@@ -736,14 +736,19 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         const next = new Map<number, number>();
         for (const [pid, ancestorPid] of hidden) {
           const ancestor = ancestors.get(ancestorPid);
-          if (ancestor === undefined) continue;
+          if (ancestor === undefined) {
+            // Omit unresolved listeners so the next scan retries instead of caching a miss.
+            rows.delete(pid);
+            continue;
+          }
           if (!ancestor.environmentHidden) {
             if (
               ancestor.threadId !== null &&
               !ancestor.mcpServer &&
               !isServerSpawnedChild(ancestor.parent, process.pid, launcherPid)
             ) {
-              inheritedThreads.set(pid, ancestor.threadId);
+              rows.set(pid, { ...rows.get(pid)!, threadId: ancestor.threadId });
+              if (ancestor.group !== ancestorPid) helperGroups.set(pid, ancestor.group);
             }
           } else if (ancestor.parent > 1) {
             next.set(pid, ancestor.parent);
@@ -751,12 +756,6 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         }
         hidden = next;
       }
-      const rows = new Map(
-        [...listenerRows].map(([pid, row]) => {
-          const threadId = inheritedThreads.get(pid);
-          return [pid, threadId === undefined ? row : { ...row, threadId }] as const;
-        }),
-      );
       const readParents = (pids: ReadonlyArray<number>) =>
         pids.length === 0
           ? Effect.succeed(new Map<number, number>())
@@ -765,14 +764,22 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
               Effect.orElseSucceed(() => new Map<number, number>()),
             );
       const leaderParents = yield* readParents([
-        ...new Set(
-          [...rows.values()].flatMap(({ group, threadId }) =>
+        ...new Set([
+          ...[...rows.values()].flatMap(({ group, threadId }) =>
             threadId === null || rows.has(group) ? [] : [group],
           ),
-        ),
+          ...helperGroups.values(),
+        ]),
       ]);
       const leaderParent = (group: number) =>
         rows.get(group)?.parent ?? leaderParents.get(group) ?? null;
+      for (const [pid, group] of helperGroups) {
+        const parent = leaderParent(group);
+        if (parent === null) rows.delete(pid);
+        else if (isServerSpawnedChild(parent, process.pid, launcherPid)) {
+          rows.set(pid, { ...rows.get(pid)!, threadId: null });
+        }
+      }
       const starterPids = [
         ...new Set(
           [...rows].flatMap(([pid, { parent, group, threadId, mcpServer }]) =>

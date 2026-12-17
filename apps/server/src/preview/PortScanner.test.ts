@@ -1142,10 +1142,12 @@ effectIt.effect(
     const port = 43_128;
     // Next.js sets `process.title`, which leaves `ps -E` only the new title for the server pid.
     const rows: Record<string, string> = {
+      "4200": "4200 1 4200 shell",
       "4242": "4242 4300 4242 next-server (v16.5.1)",
-      "4300": `4300 4200 4300 node next dev PATH=/usr/bin ${PortScanner.AGENT_THREAD_ENV}=thread-a`,
       "4243": "4243 4301 4243 tool-server",
       "4301": `4301 ${process.pid} 4301 claude PATH=/usr/bin ${PortScanner.AGENT_THREAD_ENV}=thread-b`,
+      "4244": "4244 4400 4244 detached-tool-server",
+      "4400": `4400 4301 4301 helper PATH=/usr/bin ${PortScanner.AGENT_THREAD_ENV}=thread-b`,
     };
     const layer = layerScanner.pipe(
       Layer.provide(
@@ -1156,14 +1158,15 @@ effectIt.effect(
               Effect.succeed(
                 processOutput(
                   input.command === "lsof"
-                    ? `p4242\ncnode\nn*:${port}\np4243\ncnode\nn*:${port + 1}\n`
-                    : input.args.includes("-E")
-                      ? `${input.args
-                          .at(-1)!
-                          .split(",")
-                          .flatMap((pid) => rows[pid] ?? [])
-                          .join("\n")}\n`
-                      : "",
+                    ? `p4242\ncnode\nn*:${port}\np4243\ncnode\nn*:${port + 1}\np4244\ncnode\nn*:${port + 2}\n`
+                    : input.args
+                        .at(-1)!
+                        .split(",")
+                        .flatMap((pid) => rows[pid] ?? [])
+                        .map((row) =>
+                          input.args.includes("-E") ? row : row.split(" ").slice(0, 2).join(" "),
+                        )
+                        .join("\n"),
                 ),
               ),
           }),
@@ -1176,6 +1179,11 @@ effectIt.effect(
     return Effect.gen(function* () {
       const scanner = yield* PortScanner.PortDiscovery;
       scanner.trackAgent();
+      yield* scanner.retain;
+      const first = yield* scanner.scan();
+      rows["4300"] =
+        `4300 4200 4200 node next dev PATH=/usr/bin ${PortScanner.AGENT_THREAD_ENV}=thread-a`;
+      expect.soft(first).toEqual([]);
       expect(yield* scanner.scan()).toMatchObject([{ pid: 4242, agent: { threadId: "thread-a" } }]);
     }).pipe(Effect.scoped, Effect.provide(layer));
   },
