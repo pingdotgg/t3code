@@ -108,7 +108,7 @@ function quoteBinary(binaryPath: string, fallback: string, os: string): string {
   ) {
     return binaryPath;
   }
-  if (os === "windows") return `& '${binaryPath.replaceAll("'", "''")}'`;
+  if (os === "windows") return `& '${binaryPath.replace(/['\u2018-\u201b]/g, "$&$&")}'`;
   if (os === "darwin" || os === "linux") {
     if (binaryPath.startsWith("~/") || binaryPath.startsWith("~\\")) {
       return `~/'${binaryPath.slice(2).replaceAll("'", `'"'"'`)}'`;
