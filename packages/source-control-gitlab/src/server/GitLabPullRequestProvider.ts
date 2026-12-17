@@ -20,6 +20,7 @@ import {
   type PullRequestProviderFailure,
   type ProviderChangeRequestActivity,
   type ProviderChangeRequestDetail,
+  type ProviderViewerPermissions,
   type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { definition } from "../shared/definition.ts";
@@ -552,9 +553,15 @@ export const make = Effect.gen(function* () {
     // Straight from the host, never the shared read: this is what a write is refused or let
     // through on, and access granted or withdrawn within the minute must count.
     getViewerPermissions: (input) =>
-      cli
-        .getMergeRequestDetail({ ...input, downstreamChecks: false })
-        .pipe(Effect.mapError(fail("getViewerPermissions")), Effect.map(gitLabViewerPermissions)),
+      cli.getMergeRequestDetail({ ...input, downstreamChecks: false }).pipe(
+        Effect.mapError(fail("getViewerPermissions")),
+        Effect.map((mergeRequest): ProviderViewerPermissions => {
+          const permissions = gitLabViewerPermissions(mergeRequest);
+          return input.includeHeadSha === true
+            ? { ...permissions, headSha: mergeRequest.headSha ?? null }
+            : permissions;
+        }),
+      ),
 
     forgetChangeRequestReads,
 

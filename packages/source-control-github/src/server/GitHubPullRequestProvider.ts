@@ -22,6 +22,7 @@ import {
   type PullRequestProviderFailure,
   type ProviderChangeRequestActivity,
   type ProviderChangeRequestDetail,
+  type ProviderViewerPermissions,
   type PullRequestProviderApi,
   type ProviderRepositoryRef,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
@@ -122,6 +123,16 @@ export function gitHubViewerPermissions(access: GitHubViewerAccess): PullRequest
     ...(access.canUpdateBranch === true ? { updateMethods: CAPABILITIES.updateMethods } : {}),
     labels: access.canTriage,
   };
+}
+
+function withOptionalHeadSha(
+  permissions: PullRequestViewerPermissions,
+  headSha: string | null | undefined,
+  includeHeadSha: boolean | undefined,
+): ProviderViewerPermissions {
+  return includeHeadSha === true && headSha !== undefined
+    ? { ...permissions, headSha }
+    : permissions;
 }
 
 function gitHubProviderFailure(
@@ -702,18 +713,30 @@ export const make = Effect.gen(function* () {
     getViewerPermissions: (input) => {
       const lightAccess = cli
         .getViewerAccess({ ...input, allowReserve: true })
-        .pipe(Effect.map((access) => gitHubViewerPermissions(access)));
+        .pipe(
+          Effect.map((access) =>
+            withOptionalHeadSha(
+              gitHubViewerPermissions(access),
+              access.headSha,
+              input.includeHeadSha,
+            ),
+          ),
+        );
       if (input.includeUpdateBranch === false) {
         return lightAccess.pipe(Effect.mapError(fail("getViewerPermissions")));
       }
       return cli.getPullRequestDetail(input).pipe(
         Effect.provideService(SourceControlRateLimit.Interactive, true),
         Effect.map((pullRequest) =>
-          gitHubViewerPermissions({
-            ...pullRequest.viewerAccess,
-            canUpdateBranch:
-              pullRequest.state === "open" && pullRequest.comparison?.viewerCanUpdate === true,
-          }),
+          withOptionalHeadSha(
+            gitHubViewerPermissions({
+              ...pullRequest.viewerAccess,
+              canUpdateBranch:
+                pullRequest.state === "open" && pullRequest.comparison?.viewerCanUpdate === true,
+            }),
+            pullRequest.headSha,
+            input.includeHeadSha,
+          ),
         ),
         Effect.catchIf(
           (error) =>

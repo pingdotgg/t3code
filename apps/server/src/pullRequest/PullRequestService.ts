@@ -1932,6 +1932,7 @@ const make = Effect.gen(function* () {
     ref: PullRequestRef,
     operation: string,
     includeUpdateBranch = false,
+    includeHeadSha = false,
   ) =>
     project.api
       .getViewerPermissions({
@@ -1940,6 +1941,7 @@ const make = Effect.gen(function* () {
         host: project.host,
         number: ref.number,
         includeUpdateBranch,
+        ...(includeHeadSha ? { includeHeadSha: true } : {}),
       })
       .pipe(Effect.mapError(toPullRequestError(operation)));
 
@@ -3168,6 +3170,7 @@ const make = Effect.gen(function* () {
           input,
           "runAction",
           input.action === "update-branch",
+          input.expectedHeadSha !== undefined,
         ).pipe(
           Effect.flatMap((viewer): Effect.Effect<ActionOutcome, PullRequestError> => {
             const stackRebase = input.stackNumber !== undefined && input.action === "update-branch";
@@ -3213,7 +3216,7 @@ const make = Effect.gen(function* () {
                     ),
                   )
                 : Effect.succeed(false);
-            return pinnedHead(project, input, "runAction").pipe(
+            return pinnedHead(project, input, "runAction", viewer.headSha).pipe(
               Effect.zipWith(mergeSettings, (expectedHeadSha, removeAgentCreditsOnMerge) => ({
                 expectedHeadSha,
                 removeAgentCreditsOnMerge,
@@ -3284,35 +3287,43 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const matchPinnedHead = (
+    currentHeadSha: string | null | undefined,
+    expected: string,
+    operation: string,
+  ): Effect.Effect<string, PullRequestError> =>
+    typeof currentHeadSha === "string" && isHeadSha(currentHeadSha, expected)
+      ? Effect.succeed(currentHeadSha)
+      : Effect.fail(
+          new PullRequestOperationError({
+            operation,
+            detail: `The head is now ${currentHeadSha ?? "unknown"}, not ${expected}. Review the new commits first.`,
+          }),
+        );
+
   // Hosts that cannot pin a write to a commit still refuse a head that already moved.
   const pinnedHead = (
     project: SupportedProject,
     input: { readonly number: number; readonly expectedHeadSha?: string | undefined },
     operation: string,
+    prefetchedHeadSha?: string | null,
   ): Effect.Effect<string | undefined, PullRequestError> => {
     const expected = input.expectedHeadSha;
-    return expected === undefined
-      ? Effect.undefined
-      : project.api
-          .getChangeRequest({
-            cwd: project.project.workspaceRoot,
-            repository: project.repository,
-            host: project.host,
-            number: input.number,
-          })
-          .pipe(
-            Effect.mapError(toPullRequestError(operation)),
-            Effect.flatMap((current) =>
-              typeof current.headSha === "string" && isHeadSha(current.headSha, expected)
-                ? Effect.succeed(current.headSha)
-                : Effect.fail(
-                    new PullRequestOperationError({
-                      operation,
-                      detail: `The head is now ${current.headSha ?? "unknown"}, not ${expected}. Review the new commits first.`,
-                    }),
-                  ),
-            ),
-          );
+    if (expected === undefined) return Effect.undefined;
+    if (prefetchedHeadSha !== undefined) {
+      return matchPinnedHead(prefetchedHeadSha, expected, operation);
+    }
+    return project.api
+      .getChangeRequest({
+        cwd: project.project.workspaceRoot,
+        repository: project.repository,
+        host: project.host,
+        number: input.number,
+      })
+      .pipe(
+        Effect.mapError(toPullRequestError(operation)),
+        Effect.flatMap((current) => matchPinnedHead(current.headSha, expected, operation)),
+      );
   };
 
   const comment: PullRequestService["Service"]["comment"] = (input) =>
@@ -3460,7 +3471,13 @@ const make = Effect.gen(function* () {
         ) {
           return refuse("A review needs a summary or at least one comment.");
         }
-        return viewerPermissionsOf(project, input, "submitReview").pipe(
+        return viewerPermissionsOf(
+          project,
+          input,
+          "submitReview",
+          false,
+          input.expectedHeadSha !== undefined,
+        ).pipe(
           Effect.flatMap((viewer): Effect.Effect<void, PullRequestError> => {
             if (!viewer.verdicts.includes(input.verdict)) {
               return refuse(
@@ -3474,7 +3491,7 @@ const make = Effect.gen(function* () {
                 "You need write access on this repository to comment on a line of a change request.",
               );
             }
-            return pinnedHead(project, input, "submitReview").pipe(
+            return pinnedHead(project, input, "submitReview", viewer.headSha).pipe(
               Effect.flatMap((expectedHeadSha) =>
                 project.api
                   .submitReview({

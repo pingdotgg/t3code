@@ -1031,7 +1031,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
               timeoutRelayRequest("Relay environment status request"),
             ),
       );
-    }, Effect.withSpan("clientRuntime.managedRelay.listEnvironments")),
+    }, Effect.withSpan("clientRuntime.managedRelay.getEnvironmentStatus")),
     connectEnvironment: Effect.fnUntraced(function* (input) {
       yield* Effect.annotateCurrentSpan({
         "environment.id": input.environmentId,

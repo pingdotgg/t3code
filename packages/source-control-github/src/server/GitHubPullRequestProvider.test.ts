@@ -508,11 +508,52 @@ describe("getViewerPermissions", () => {
       expect(permissions.actions).toContain("merge");
       expect(permissions.actions).toContain("update-branch");
       expect(permissions.updateMethods).toEqual(["merge", "rebase"]);
+      expect("headSha" in permissions).toBe(false);
     }).pipe(
       Effect.provide(
         layerWithDetail(
           Effect.succeed({ ...openDetail, comparison: { behindBy: 3, viewerCanUpdate: true } }),
         ),
+      ),
+    ),
+  );
+
+  it.effect("returns headSha only when includeHeadSha is true", () =>
+    Effect.gen(function* () {
+      const provider = yield* make;
+      const fromAccess = yield* provider.getViewerPermissions({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+        includeUpdateBranch: false,
+        includeHeadSha: true,
+      });
+      const fromDetail = yield* provider.getViewerPermissions({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+        includeHeadSha: true,
+      });
+
+      expect(fromAccess.headSha).toBe("light-head-sha");
+      expect(fromDetail.headSha).toBe(openDetail.headSha);
+    }).pipe(
+      Effect.provide(
+        Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+          revalidateChecks: (_input, read) => read,
+          getPullRequestDetail: () => Effect.succeed(openDetail),
+          getViewerAccess: () =>
+            Effect.succeed({
+              canWrite: true,
+              canTriage: true,
+              canUpdate: true,
+              didAuthor: false,
+              autoMergeAllowed: true,
+              headSha: "light-head-sha",
+            }),
+        }),
       ),
     ),
   );

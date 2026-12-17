@@ -1,6 +1,7 @@
 import type { PullRequestCapabilities, PullRequestViewerPermissions } from "@t3tools/contracts";
 import {
   PullRequestProviderError,
+  type ProviderViewerPermissions,
   type PullRequestProviderApi,
   type ProviderRepositoryRef,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
@@ -247,7 +248,10 @@ export const make = Effect.gen(function* () {
         const [pr, viewer] = yield* Effect.all([getPr(input), getViewer(input)], {
           concurrency: 2,
         });
-        return permissions(pr, viewer);
+        const base = permissions(pr, viewer);
+        const result: ProviderViewerPermissions =
+          input.includeHeadSha === true ? { ...base, headSha: pr.fromRef.commitId || null } : base;
+        return result;
       },
     ),
     getChangeRequestActivity: Effect.fn("MCodePullRequestProvider.getChangeRequestActivity")(

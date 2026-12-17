@@ -1917,17 +1917,21 @@ export interface GitHubViewerAccess {
   /** Detail-only readiness; omitted by the lightweight action permission read. */
   readonly canMergeNow?: boolean;
   readonly approvalAdvisory?: boolean;
+  readonly headSha?: string | null | undefined;
 }
 
 export function toViewerPermissions(result: ViewerPermissions.Result): GitHubViewerAccess | null {
   const repository = result.repository;
   if (repository == null) return null;
+  const headSha =
+    repository.pullRequest == null ? undefined : trimmed(repository.pullRequest.headRefOid);
   return {
     autoMergeAllowed: repository.autoMergeAllowed,
     canWrite: toCanWrite(repository.viewerPermission),
     canDeleteBranch: toCanWrite(repository.pullRequest?.headRepository?.viewerPermission),
     canTriage: toCanTriage(repository.viewerPermission),
     ...toPullRequestViewerFields(repository.pullRequest),
+    ...(headSha === undefined ? {} : { headSha }),
   };
 }
 

@@ -5,6 +5,7 @@ import {
   ManagedWorktreeError,
   OrchestrationV2AppThreadJson,
   OrchestrationV2ProviderSessionJson,
+  type ProjectId,
   ProviderSessionId,
   ThreadId,
   ThreadWorkspaceRevision,
@@ -113,6 +114,22 @@ export type ManagedWorktreesListOptions = ManagedWorktreesListInput & {
   readonly threadIds?: ReadonlySet<ThreadId>;
   /** Automatic cleanup already proved nothing can be removed; skip worktree git inspection. */
   readonly skipBlockedInspection?: boolean;
+  /** Resolves each thread's local-file retention rule during automatic cleanup listing. */
+  readonly resolveKeepWhen?: (projectId: ProjectId) => WorktreeKeepWhen;
+};
+
+const resolveGroupKeepWhen = (
+  group: { readonly threads: ReadonlyArray<CleanupThread> },
+  resolveKeepWhen: ManagedWorktreesListOptions["resolveKeepWhen"],
+): WorktreeKeepWhen | undefined => {
+  if (!resolveKeepWhen) return undefined;
+  const activeThreads = group.threads.filter((thread) => thread.deletedAt === null);
+  const candidates = activeThreads.length > 0 ? activeThreads : group.threads;
+  if (candidates.length === 0) return undefined;
+  const policies = candidates.map((thread) => resolveKeepWhen(thread.projectId));
+  if (policies.includes("any-local-files")) return "any-local-files";
+  if (policies.includes("uncommitted-changes")) return "uncommitted-changes";
+  return "tracked-changes";
 };
 
 export class ManagedWorktrees extends Context.Service<
@@ -1085,6 +1102,7 @@ const make = Effect.gen(function* () {
             if (yield* hasProtectedWorktreeFiles(checkout, entries, keepWhen, true))
               reason ??= "This worktree has local changes or untracked files.";
           }
+          if (skipBlockedInspection && reason !== null) return;
           const ref = yield* git.execute({
             operation: "ManagedWorktrees.branch",
             cwd: checkout,
@@ -1266,7 +1284,12 @@ const make = Effect.gen(function* () {
     return yield* Effect.forEach(
       filteredGroups,
       (group) =>
-        inspect(group, context, undefined, input.skipBlockedInspection).pipe(
+        inspect(
+          group,
+          context,
+          resolveGroupKeepWhen(group, input.resolveKeepWhen),
+          input.skipBlockedInspection,
+        ).pipe(
           Effect.map((result) => (result.excluded ? null : result.report)),
           Effect.catch((cause) =>
             Effect.succeed({

@@ -27,6 +27,7 @@ import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointServi
 import {
   DEFAULT_SERVER_SETTINGS,
   WorkspaceRevisionId,
+  type ManagedWorktreeGroup,
   type WorktreeKeepWhen,
   type StorageCleanupSettings,
   type TerminalSummary,
@@ -442,6 +443,10 @@ const cleanupFixture = (
     let fetchCalls = 0;
     let workspaceRemovals = 0;
     let workspaceListCalls = 0;
+    let workspaceListInputs: ManagedWorktrees.ManagedWorktreesListOptions[] = [];
+    let workspaceGroupOverride:
+      | { readonly status: ManagedWorktreeGroup["status"]; readonly reason: string | null }
+      | undefined;
     let beforeWorkspaceRemoval: Effect.Effect<void> = Effect.void;
     const activated = yield* Deferred.make<void>();
     const context = yield* Layer.build(StorageCleanup.layer).pipe(
@@ -450,8 +455,9 @@ const cleanupFixture = (
         ManagedWorktrees.ManagedWorktrees.of({
           listResiduals: Effect.succeed({ directories: [], results: [] }),
           removeResiduals: () => Effect.succeed([]),
-          list: () => {
+          list: (input) => {
             workspaceListCalls += 1;
+            workspaceListInputs.push(input);
             return Effect.forEach(
               threads.filter((thread) => thread.workspace),
               (thread) =>
@@ -480,9 +486,9 @@ const cleanupFixture = (
                       )
                       .map(({ id, title }) => ({ id, title })),
                     resources,
-                    status: "ready" as const,
+                    status: workspaceGroupOverride?.status ?? ("ready" as const),
                     recoveryPending: false,
-                    reason: null,
+                    reason: workspaceGroupOverride?.reason ?? null,
                   };
                 }),
             ).pipe(Effect.orDie);
@@ -771,6 +777,10 @@ const cleanupFixture = (
       repo,
       workspaceRemovals: () => workspaceRemovals,
       workspaceListCalls: () => workspaceListCalls,
+      workspaceListInputs: () => [...workspaceListInputs],
+      setWorkspaceGroupOverride: (next: typeof workspaceGroupOverride) => {
+        workspaceGroupOverride = next;
+      },
       beforeWorkspaceRemoval: (effect: Effect.Effect<void>) => {
         beforeWorkspaceRemoval = effect;
       },
@@ -1341,6 +1351,66 @@ it.effect("reports a busy workspace thread without inspecting its worktrees", ()
     expect(fixture.workspaceListCalls()).toBe(0);
     expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
   }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+);
+
+it.effect(
+  "passes resolveKeepWhen and skips duplicate local/integration checks when managedWorktrees.list blocks on local changes",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const fixture = yield* cleanupFixture({
+        ...disabledCleanup,
+        worktreeUnchanged: true,
+        worktreeKeepWhen: "uncommitted-changes",
+      });
+      const second = `${fixture.config.worktreesDir}/second`;
+      yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "second", second]);
+      const base = workspaceFixture();
+      const workspace = {
+        ...base,
+        projectId: ProjectId.make("project-1"),
+        resources: base.resources.map((resource, index) => ({
+          ...resource,
+          checkoutRoot: index === 0 ? fixture.worktree : second,
+        })),
+        bindings: base.bindings.map((binding, index) => ({
+          ...binding,
+          sourcePathAtBind: fixture.repo,
+          executionPath: index === 0 ? fixture.worktree : second,
+          launchBranch: index === 0 ? "feature" : "second",
+        })),
+      };
+      fixture.setThreads([
+        shell({
+          branch: "feature",
+          worktreePath: fixture.worktree,
+          workspace,
+          status: "completed",
+          settledAt: at(-2 * DAY_MS),
+        }),
+      ]);
+      fixture.setWorkspaceGroupOverride({
+        status: "blocked",
+        reason: "This worktree has local changes or untracked files.",
+      });
+      const report = yield* fixture.service.runNow;
+      expect(fixture.workspaceListInputs()).toHaveLength(1);
+      const listInput = fixture.workspaceListInputs()[0]!;
+      expect(listInput.skipBlockedInspection).toBe(true);
+      expect(listInput.resolveKeepWhen?.(ProjectId.make("project-1"))).toBe("uncommitted-changes");
+      expect(report.entries).toContainEqual(
+        expect.objectContaining({
+          kind: "worktree",
+          outcome: "kept",
+          reason: "This worktree has local changes or untracked files.",
+        }),
+      );
+      expect(fixture.workspaceRemovals()).toBe(0);
+      expect(fixture.localChangesChecks()).toBe(0);
+      expect(fixture.integratedBranchChecks()).toBe(0);
+      expect(fixture.statusCommands()).toBe(0);
+      expect(fixture.branchChangedChecks()).toBe(0);
+    }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
 );
 
 const pausedMeasurementFixture = (storageCleanup?: StorageCleanupSettings) =>
@@ -9901,6 +9971,248 @@ it.effect.each(["merge", "domain"] as const)(
         yield* Deferred.await(mergeDelivered);
         yield* fixture.service.drain;
         expect(fixture.branchPullRequestCalls().map((call) => call.branch)).toEqual(["feature"]);
+      }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+    ),
+);
+
+it.effect(
+  "reuses unmergedCommitPrCache across automatic sweeps until TTL, clock rollback, or manual refresh",
+  () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        let allowPeriodicSweep = true;
+        const fixture = yield* cleanupFixture({
+          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          worktreeOnMerge: true,
+          worktreeOnDelete: true,
+          worktreeAfterDays: 30,
+          worktreeSettledAfterDays: null,
+        }).pipe(
+          Effect.provideService(BackgroundPolicy.BackgroundPolicy, {
+            shouldRunHostWork: Effect.sync(() => allowPeriodicSweep),
+          } as unknown as BackgroundPolicy.BackgroundPolicy["Service"]),
+        );
+        const { repo, worktree, command, fs } = fixture;
+        const path = yield* Path.Path;
+        const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+        yield* command(remote, ["init", "--bare", "-b", "main"]);
+        yield* command(repo, ["remote", "add", "origin", remote]);
+        yield* command(repo, ["push", "origin", "main"]);
+
+        yield* command(worktree, ["checkout", "--detach", "main"]);
+        yield* fs.writeFileString(`${worktree}/tracked.txt`, "detached work\n");
+        yield* command(worktree, ["commit", "-am", "detached work"]);
+        const headSha = (yield* command(worktree, ["rev-parse", "HEAD"])).stdout.trim();
+
+        fixture.setThreads([
+          shell({
+            id: ThreadId.make("thread-1"),
+            branch: "t3/review-pr-1",
+            worktreePath: worktree,
+            status: "completed",
+            settledAt: at(-DAY_MS),
+            createdAt: at(-3 * DAY_MS),
+            updatedAt: at(-DAY_MS),
+          }),
+        ]);
+
+        const sweepQueue = yield* Queue.unbounded<{
+          readonly event: OrchestrationV2DomainEvent;
+          readonly delivered: Deferred.Deferred<void>;
+        }>();
+        let sweepCounter = 0;
+        const triggerAutomaticSweep = Effect.gen(function* () {
+          sweepCounter += 1;
+          const delivered = yield* Deferred.make<void>();
+          const id = `event:commit-pr-cache-${sweepCounter}`;
+          yield* Queue.offer(sweepQueue, {
+            event: {
+              id: EventId.make(id),
+              type: "thread.deleted",
+              threadId: ThreadId.make(id),
+              occurredAt: at(0),
+              payload: shell({ id: ThreadId.make(id) }),
+            } as unknown as OrchestrationV2DomainEvent,
+            delivered,
+          });
+          yield* Deferred.await(delivered);
+          yield* fixture.service.drain;
+        });
+
+        yield* fixture.activate(
+          Stream.fromQueue(sweepQueue).pipe(
+            Stream.flatMap(({ event, delivered }) =>
+              Stream.make(event).pipe(
+                Stream.concat(
+                  Stream.fromEffect(Deferred.succeed(delivered, undefined)).pipe(Stream.drain),
+                ),
+              ),
+            ),
+          ),
+        );
+        yield* fixture.service.reports.pipe(
+          Stream.filter((report) => report !== null),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+        yield* fixture.service.drain;
+        expect(fixture.commitPullRequestCalls()).toEqual([
+          { cwd: path.resolve(repo), commit: headSha, options: undefined },
+        ]);
+
+        // Second consecutive periodic sweep reuses the cached null lookup.
+        fixture.clearCommitPullRequestCalls();
+        yield* TestClock.adjust("30 minutes");
+        yield* fixture.service.drain;
+        expect(fixture.commitPullRequestCalls()).toHaveLength(0);
+
+        // Disable further periodic timer sweeps so large clock jumps below stay single-sweep.
+        allowPeriodicSweep = false;
+
+        // pullRequest === null stays cached for 6 hours across automatic sweeps.
+        yield* TestClock.setTime(NOW_MS + 5 * 60 * 60_000);
+        yield* triggerAutomaticSweep;
+        expect(fixture.commitPullRequestCalls()).toHaveLength(0);
+
+        // Expires once 6 hours have elapsed.
+        yield* TestClock.setTime(NOW_MS + 6 * 60 * 60_000);
+        yield* triggerAutomaticSweep;
+        expect(fixture.commitPullRequestCalls()).toEqual([
+          { cwd: path.resolve(repo), commit: headSha, options: undefined },
+        ]);
+
+        // A backwards wall-clock jump invalidates the entry cached at +6h.
+        fixture.clearCommitPullRequestCalls();
+        yield* TestClock.setTime(NOW_MS + 5 * 60 * 60_000);
+        yield* triggerAutomaticSweep;
+        expect(fixture.commitPullRequestCalls()).toEqual([
+          { cwd: path.resolve(repo), commit: headSha, options: undefined },
+        ]);
+
+        // Manual runNow clears the cache and probes with { refresh: true }; an open PR is cached for 15 minutes.
+        const openAtMs = NOW_MS + 5 * 60 * 60_000 + 60_000;
+        yield* TestClock.setTime(openAtMs);
+        fixture.setBranchPullRequests({
+          "pr-open": {
+            number: 42,
+            title: "Open PR",
+            url: "https://github.com/example/repo/pull/42",
+            baseRef: "main",
+            headRef: "pr-open",
+            headSha,
+            state: "open",
+            repositoryKey: null,
+            updatedAt: "2026-06-10T12:00:00.000Z",
+          } as GitManager.GitBranchPullRequest,
+        });
+        fixture.clearCommitPullRequestCalls();
+        yield* fixture.service.runNow;
+        expect(fixture.commitPullRequestCalls()).toEqual([
+          { cwd: path.resolve(repo), commit: headSha, options: { refresh: true } },
+        ]);
+
+        fixture.clearCommitPullRequestCalls();
+        yield* TestClock.setTime(openAtMs + 10 * 60_000);
+        yield* triggerAutomaticSweep;
+        expect(fixture.commitPullRequestCalls()).toHaveLength(0);
+
+        yield* TestClock.setTime(openAtMs + 15 * 60_000);
+        yield* triggerAutomaticSweep;
+        expect(fixture.commitPullRequestCalls()).toEqual([
+          { cwd: path.resolve(repo), commit: headSha, options: undefined },
+        ]);
+      }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+    ),
+);
+
+it.effect(
+  "clears unmergedCommitPrCache on merge events and cleans up merged detached worktrees",
+  () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture({
+          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          worktreeOnMerge: true,
+          worktreeOnDelete: true,
+          worktreeAfterDays: 30,
+          worktreeSettledAfterDays: null,
+        });
+        const { repo, worktree, command, fs } = fixture;
+        const path = yield* Path.Path;
+        const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+        yield* command(remote, ["init", "--bare", "-b", "main"]);
+        yield* command(repo, ["remote", "add", "origin", remote]);
+        yield* command(repo, ["push", "origin", "main"]);
+
+        yield* command(worktree, ["checkout", "--detach", "main"]);
+        yield* fs.writeFileString(`${worktree}/tracked.txt`, "detached work\n");
+        yield* command(worktree, ["commit", "-am", "detached work"]);
+        const headSha = (yield* command(worktree, ["rev-parse", "HEAD"])).stdout.trim();
+
+        fixture.setThreads([
+          shell({
+            id: ThreadId.make("thread-1"),
+            branch: "t3/review-pr-1",
+            worktreePath: worktree,
+            status: "completed",
+            settledAt: at(-DAY_MS),
+            createdAt: at(-3 * DAY_MS),
+            updatedAt: at(-DAY_MS),
+          }),
+        ]);
+
+        const triggerMerge = yield* Deferred.make<void>();
+        const mergeDelivered = yield* Deferred.make<void>();
+        yield* fixture.activate(
+          Stream.empty,
+          Stream.fromEffect(Deferred.await(triggerMerge)).pipe(
+            Stream.map(() => ({
+              projectId: ProjectId.make("project-1"),
+              repository: "owner/repo",
+              url: "https://github.com/owner/repo/pull/99",
+              number: 99,
+              baseBranch: "main",
+              mergedAt: DateTime.formatIso(at(0)),
+            })),
+            Stream.concat(
+              Stream.fromEffect(Deferred.succeed(mergeDelivered, undefined)).pipe(Stream.drain),
+            ),
+          ),
+        );
+        yield* fixture.service.reports.pipe(
+          Stream.filter((report) => report !== null),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+        yield* fixture.service.drain;
+        expect(fixture.commitPullRequestCalls()).toHaveLength(1);
+        expect(yield* fs.exists(worktree)).toBe(true);
+
+        fixture.setBranchPullRequests({
+          "pr-merged": {
+            number: 99,
+            title: "Merged PR",
+            url: "https://github.com/owner/repo/pull/99",
+            baseRef: "main",
+            headRef: "pr-merged",
+            headSha,
+            state: "merged",
+            repositoryKey: null,
+            updatedAt: DateTime.formatIso(at(0)),
+          } as GitManager.GitBranchPullRequest,
+        });
+        fixture.clearCommitPullRequestCalls();
+        yield* TestClock.adjust("1 minute");
+        yield* Deferred.succeed(triggerMerge, undefined);
+        yield* Deferred.await(mergeDelivered);
+        yield* fixture.service.drain;
+
+        expect(fixture.commitPullRequestCalls()).toEqual([
+          { cwd: path.resolve(repo), commit: headSha, options: undefined },
+        ]);
+        expect(yield* fs.exists(worktree)).toBe(false);
       }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
     ),
 );

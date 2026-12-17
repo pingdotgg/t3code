@@ -786,7 +786,12 @@ describe("viewer permission decoding", () => {
         decodeViewerPermissionsJson(
           viewerJson({
             viewerPermission: "READ",
-            pullRequest: { viewerCanUpdate: false, viewerDidAuthor: false, headRepository: null },
+            pullRequest: {
+              headRefOid: "abc123",
+              viewerCanUpdate: false,
+              viewerDidAuthor: false,
+              headRepository: null,
+            },
           }),
         ),
       ),
@@ -797,6 +802,7 @@ describe("viewer permission decoding", () => {
       canUpdate: false,
       didAuthor: false,
       canDeleteBranch: false,
+      headSha: "abc123",
     });
   });
 });

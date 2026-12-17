@@ -501,6 +501,7 @@ query ViewerPermissions($owner: String!, $name: String!, $number: Int!) {
     autoMergeAllowed
     viewerPermission
     pullRequest(number: $number) {
+      headRefOid
       viewerCanUpdate
       viewerDidAuthor
       headRepository {
