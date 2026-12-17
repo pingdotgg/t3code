@@ -2,10 +2,16 @@ import type { ClaudeSettings, ProviderRuntimeModeLimitReason } from "@t3tools/co
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { resolveSettings as resolveClaudeSettings } from "@anthropic-ai/claude-agent-sdk";
 import * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
-import type * as Path from "effect/Path";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { claudeLocalSettingsDirectory } from "../../provider/Drivers/ClaudeHome.ts";
+import {
+  ClaudeSettingsFileUnreadableError,
+  readableClaudeSettingSources,
+  readClaudeFileString,
+} from "../../provider/Drivers/claudeSettingsFile.ts";
 import {
   ClaudeAgentSdkQueryRunnerError,
   readClaudeLaunchArgSettings,
@@ -95,7 +101,8 @@ export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapter.resolveMod
     const { fileSystem, path, homePath, customHome, cwd } = input;
     const resolveSettings = input.resolveSettings ?? resolveClaudeSettings;
     const readBypassSettings = (filePath: string) =>
-      fileSystem.readFileString(filePath).pipe(
+      readClaudeFileString(filePath).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.flatMap(decodeClaudeBypassSettings),
         Effect.catchReason("PlatformError", "NotFound", () =>
           Effect.succeed({} as typeof ClaudeBypassSettings.Type),
@@ -105,11 +112,30 @@ export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapter.resolveMod
     // Keep the payload intact so the SDK also honors managedSourcesBehavior.
     const remote = yield* readBypassSettings(path.join(homePath, "remote-settings.json"));
     const home = customHome ? yield* readBypassSettings(path.join(homePath, "settings.json")) : {};
+    const localDirectory =
+      cwd === null
+        ? null
+        : yield* claudeLocalSettingsDirectory(cwd).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
+    const { readable: settingSources, blockedFile } = yield* readableClaudeSettingSources({
+      cwd,
+      localDirectory,
+      settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+    // Fail closed when a policy-bearing settings file is unreadable instead of reading it on the main thread.
+    if (blockedFile !== undefined) {
+      return yield* new ClaudeSettingsFileUnreadableError(blockedFile);
+    }
     const resolved = yield* Effect.tryPromise({
       try: () =>
         resolveSettings({
           ...(cwd === null ? {} : { cwd }),
-          settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
+          settingSources,
           serverManagedSettings: claudeSdkBypassSettings(remote),
         }),
       catch: (cause) => new ClaudeAgentSdkQueryRunnerError({ cause, method: "resolveSettings" }),

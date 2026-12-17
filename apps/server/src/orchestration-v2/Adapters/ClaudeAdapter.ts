@@ -238,6 +238,11 @@ import {
   resolveClaudeHomePath,
 } from "../../provider/Drivers/ClaudeHome.ts";
 import {
+  readableClaudeSettingSources,
+  readClaudeFileString,
+  readOptionalClaudeFileString,
+} from "../../provider/Drivers/claudeSettingsFile.ts";
+import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
   resolveClaudeCatalogContextWindowTokens,
   type ClaudeModelCatalog,
@@ -2987,11 +2992,10 @@ const readClaudeAppendSystemPromptFile = Effect.fnUntraced(function* (input: {
     input.cwd ?? ".",
     expandHomePath(file, yield* HostProcess.HomeDirectory),
   );
-  return yield* input.fileSystem
-    .readFileString(filePath)
-    .pipe(
-      Effect.mapError((cause) => new ClaudeAppendSystemPromptFileError({ path: filePath, cause })),
-    );
+  return yield* readClaudeFileString(filePath).pipe(
+    Effect.provideService(FileSystem.FileSystem, input.fileSystem),
+    Effect.mapError((cause) => new ClaudeAppendSystemPromptFileError({ path: filePath, cause })),
+  );
 });
 
 export const CLAUDE_T3_MCP_TOOL_WILDCARD = "mcp__t3-code__*";
@@ -6584,20 +6588,43 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         adapterOptions.environment.CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL,
       );
       if (Option.isSome(fromEnvironment)) return fromEnvironment.value;
-      const resolved = yield* Effect.tryPromise({
-        try: () =>
-          resolveSettings({
-            ...(cwd === null ? {} : { cwd }),
-            settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
-          }),
-        catch: (cause) => queryRunnerError(cause, "resolveSettings"),
-      }).pipe(Effect.orElseSucceed(() => undefined));
-      const home = customHome
-        ? yield* fileSystem.readFileString(path.join(homePath, "settings.json")).pipe(
-            Effect.flatMap(decodeClaudeSubagentCacheSettings),
-            Effect.orElseSucceed(() => ({ subagentPromptCacheTtl: undefined })),
+      const localDirectory =
+        cwd === null
+          ? null
+          : yield* claudeLocalSettingsDirectory(cwd).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            );
+      const { readable: settingSources } = yield* readableClaudeSettingSources({
+        cwd,
+        localDirectory,
+        settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
+      const resolved =
+        settingSources.length === 0
+          ? undefined
+          : yield* Effect.tryPromise({
+              try: () =>
+                resolveSettings({
+                  ...(cwd === null ? {} : { cwd }),
+                  settingSources,
+                }),
+              catch: (cause) => queryRunnerError(cause, "resolveSettings"),
+            }).pipe(Effect.orElseSucceed(() => undefined));
+      const homeRaw = customHome
+        ? yield* readOptionalClaudeFileString(path.join(homePath, "settings.json")).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
           )
         : undefined;
+      const home =
+        homeRaw === undefined
+          ? undefined
+          : yield* decodeClaudeSubagentCacheSettings(homeRaw).pipe(
+              Effect.orElseSucceed(() => ({ subagentPromptCacheTtl: undefined })),
+            );
       return resolved?.effective.subagentPromptCacheTtl ?? home?.subagentPromptCacheTtl;
     },
   );
@@ -6631,7 +6658,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   ) {
     const rawFiles = yield* Effect.forEach(
       yield* settingsFilesByPrecedence(cwd),
-      (filePath) => fileSystem.readFileString(filePath).pipe(Effect.orElseSucceed(() => undefined)),
+      (filePath) =>
+        readOptionalClaudeFileString(filePath).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+        ),
       { concurrency: "unbounded" },
     );
     const contents = rawFiles.filter((raw): raw is string => raw !== undefined);

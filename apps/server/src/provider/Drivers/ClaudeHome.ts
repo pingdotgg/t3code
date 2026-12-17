@@ -12,6 +12,7 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
+import { readOptionalClaudeFileString } from "./claudeSettingsFile.ts";
 import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
 
 const quotePath = Schema.encodeSync(Schema.fromJsonString(Schema.String));
@@ -112,22 +113,16 @@ export const hasClaudeManagedMcpConfig = Effect.fn("hasClaudeManagedMcpConfig")(
 // <main>/.git. A bare repository has no main checkout, so its worktree keeps its own file.
 // Untraced because claudeLocalSettingsDirectory already owns the span.
 const mainCheckoutRoot = Effect.fnUntraced(function* (checkout: string) {
-  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  return yield* fileSystem.readFileString(path.join(checkout, ".git")).pipe(
-    Effect.flatMap((pointer) => {
-      const gitDir = parseGitfileTarget(pointer);
-      if (gitDir === undefined) return Effect.succeed(checkout);
-      const worktreeGitDir = path.resolve(checkout, gitDir);
-      return fileSystem.readFileString(path.join(worktreeGitDir, "commondir")).pipe(
-        Effect.map((commonDir) => {
-          const common = path.resolve(worktreeGitDir, commonDir.trim());
-          return path.basename(common) === ".git" ? path.dirname(common) : checkout;
-        }),
-      );
-    }),
-    Effect.orElseSucceed(() => checkout),
-  );
+  const pointer = yield* readOptionalClaudeFileString(path.join(checkout, ".git"));
+  if (pointer === undefined) return checkout;
+  const gitDir = parseGitfileTarget(pointer);
+  if (gitDir === undefined) return checkout;
+  const worktreeGitDir = path.resolve(checkout, gitDir);
+  const commonDir = yield* readOptionalClaudeFileString(path.join(worktreeGitDir, "commondir"));
+  if (commonDir === undefined) return checkout;
+  const common = path.resolve(worktreeGitDir, commonDir.trim());
+  return path.basename(common) === ".git" ? path.dirname(common) : checkout;
 });
 
 // Claude Code keeps .claude/settings.local.json at the repository root, or in cwd outside a
