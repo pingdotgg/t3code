@@ -1155,6 +1155,8 @@
   "f4cb675704a7484e": "Recarregue as alterações antes de adicionar comentários de linha.",
   "f54278ce75bb9ab5": "Ir para o arquivo",
   "0ad6e26fba455611": "Arquivos alterados",
+  "21143872c444ccc5": "Não foi possível carregar os artefatos",
+  "3a72b1fe5eb40903": "Nenhum artefato para esta revisão",
   "61ae015856b50086": "Não foi possível carregar as alterações",
   "7bd4bc60d5154717": "Carregando alterações",
   "0a0fade1731c8f3d": "Nenhuma alteração de texto",
@@ -1309,6 +1311,7 @@
   "f1a92226021b1db2": "Privado",
   "635cf59a04929016": ["Atualizado há ", ["time"]],
   "d87f14c8d9a1e099": "Visão geral",
+  "bbb056dfb2f5537f": "Artefatos",
   "1fbb9b3b758e0d32": "Guia",
   "abe99a26b344810d": "Aprovar workflows",
   "b0476c8482e006fa": [
@@ -1646,6 +1649,8 @@
   "cbe632ee7db74b5b": "Há mais atividade disponível no provedor.",
   "9cafaac53d033b63": "Permitir edições dos mantenedores",
   "30eb15110eddb5cc": ["Abrir no ", ["provider"]],
+  "8a1f9bbe21d7c3c8": "Anterior",
+  "5eb8c8980296dbfb": "Próximo",
   "78b926809086135f": "Excluindo…",
   "7d0b5223ec4c79e0": "Reconecte para excluir este branch.",
   "6c9068d271f17f91": [
