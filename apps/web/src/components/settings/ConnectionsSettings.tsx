@@ -20,6 +20,7 @@ import {
   type AuthPairingCredentialResult,
   type AdvertisedEndpoint,
   type DesktopServerExposureState,
+  type DesktopWslDistro,
   type DesktopWslState,
   EnvironmentId,
   resolveEnvironmentMachineKind,
@@ -480,6 +481,9 @@ function ConnectionsSettingsContent({
   const desktopWslState = desktopWsl.data;
   const desktopWslError = desktopWslMutationError ?? desktopWsl.error;
   const isLoadingWslState = desktopWsl.isPending && desktopWsl.data === null;
+  const [discoveredWslDistros, setDiscoveredWslDistros] = useState<readonly DesktopWslDistro[]>([]);
+  // A disabled backend's state lists no distros, since wsl.exe can open Windows' install prompt.
+  const wslDistros = desktopWslState?.enabled ? desktopWslState.distros : discoveredWslDistros;
   const desktopServerExposureState = desktopNetworkAccess.data?.serverExposureState ?? null;
   const desktopAdvertisedEndpoints =
     desktopNetworkAccess.data?.advertisedEndpoints ?? EMPTY_ADVERTISED_ENDPOINTS;
@@ -952,8 +956,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
 
   const handleSelectWslMode = (value: string) => {
     if (!desktopBridge || !desktopWslState) return;
-    const defaultDistroName =
-      desktopWslState.distros.find((distro) => distro.isDefault)?.name ?? null;
+    const defaultDistroName = wslDistros.find((distro) => distro.isDefault)?.name ?? null;
     if (value === BACKEND_VALUE_WSL_OFF) {
       // Unavailable WSL can remain wslOnly while disabled; switching to Windows must clear both.
       if (!desktopWslState.enabled && !desktopWslState.wslOnly) return;
@@ -1074,8 +1077,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
         />
       );
     }
-    const defaultDistroName =
-      desktopWslState.distros.find((distro) => distro.isDefault)?.name ?? null;
+    const defaultDistroName = wslDistros.find((distro) => distro.isDefault)?.name ?? null;
     const selectValue = !desktopWslState.enabled
       ? BACKEND_VALUE_WSL_OFF
       : (desktopWslState.distro ?? defaultDistroName ?? BACKEND_VALUE_DEFAULT_WSL);
@@ -1108,6 +1110,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 if (typeof value !== "string") return;
                 handleSelectWslMode(value);
               }}
+              onOpenChange={(open) => {
+                if (!open || desktopWslState.enabled || !desktopBridge) return;
+                void desktopBridge.listWslDistros().then(setDiscoveredWslDistros, () => {});
+              }}
             >
               <SelectTrigger
                 size="sm"
@@ -1121,12 +1127,12 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 <SelectItem hideIndicator value={BACKEND_VALUE_WSL_OFF}>
                   {gt({ context: "WSL backend is off" })`Off`}
                 </SelectItem>
-                {desktopWslState.distros.length === 0 ? (
+                {wslDistros.length === 0 ? (
                   <SelectItem hideIndicator value={BACKEND_VALUE_DEFAULT_WSL}>
                     <T>Default distro</T>
                   </SelectItem>
                 ) : (
-                  desktopWslState.distros.map((distro) => (
+                  wslDistros.map((distro) => (
                     <SelectItem hideIndicator key={distro.name} value={distro.name}>
                       {distro.name}
                       {distro.isDefault ? ` ${gt`(default)`}` : ""}

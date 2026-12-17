@@ -1,4 +1,8 @@
-import { DesktopWslStateSchema, type DesktopWslState } from "@t3tools/contracts";
+import {
+  DesktopWslDistroSchema,
+  DesktopWslStateSchema,
+  type DesktopWslState,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -41,6 +45,19 @@ export const getWslState = makeIpcMethod({
   result: DesktopWslStateSchema,
   handler: Effect.fn("desktop.ipc.wsl.getState")(function* () {
     return yield* readWslState;
+  }),
+});
+
+export const listWslDistros = makeIpcMethod({
+  channel: IpcChannels.LIST_WSL_DISTROS_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.Array(DesktopWslDistroSchema),
+  handler: Effect.fn("desktop.ipc.wsl.listDistros")(function* () {
+    const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
+    const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
+    const settings = yield* appSettings.get;
+    if (!settings.localEnvironmentEnabled || !(yield* wslEnvironment.checkAvailable)) return [];
+    return yield* wslEnvironment.listDistros;
   }),
 });
 

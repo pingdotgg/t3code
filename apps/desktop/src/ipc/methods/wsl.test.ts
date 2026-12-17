@@ -17,7 +17,13 @@ import * as DesktopClientSettings from "../../settings/DesktopClientSettings.ts"
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
-import { getWslState, setWslBackendEnabled, setWslDistro, setWslOnly } from "./wsl.ts";
+import {
+  getWslState,
+  listWslDistros,
+  setWslBackendEnabled,
+  setWslDistro,
+  setWslOnly,
+} from "./wsl.ts";
 
 const decodeWslState = Schema.decodeUnknownEffect(DesktopWslStateSchema);
 
@@ -198,5 +204,29 @@ describe("WSL IPC", () => {
       assert.deepEqual(state.distros, []);
       assert.equal(listings, 0);
     }).pipe(Effect.provide(countingLayer));
+  });
+  it.effect("lists distros for the picker only while WSL is still installed", () => {
+    const distros = [{ name: "Debian", isDefault: false, version: 2 as const }];
+    const layer = Layer.mergeAll(
+      DesktopAppSettings.layerTest({
+        ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+        wslBackendEnabled: false,
+      }),
+      DesktopWslEnvironment.layerTest({ isAvailable: true, distros }),
+    );
+
+    return Effect.gen(function* () {
+      assert.deepEqual(yield* listWslDistros.handler(undefined), distros);
+      const env = yield* DesktopWslEnvironment.DesktopWslEnvironment;
+      // WSL was uninstalled after startup, so the cached isAvailable is stale.
+      const uninstalled = yield* listWslDistros.handler(undefined).pipe(
+        Effect.provideService(DesktopWslEnvironment.DesktopWslEnvironment, {
+          ...env,
+          checkAvailable: Effect.succeed(false),
+          listDistros: Effect.die("must not run wsl.exe"),
+        }),
+      );
+      assert.deepEqual(uninstalled, []);
+    }).pipe(Effect.provide(layer));
   });
 });
