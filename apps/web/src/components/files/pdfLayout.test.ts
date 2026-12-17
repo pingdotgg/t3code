@@ -68,6 +68,20 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindMatchRuns(["Ο", "Σ"], "ΟΣ")).toEqual([true, true]);
   });
 
+  it("finds fullwidth codes and pasted ligatures without folding superscripts", () => {
+    expect(pdfFindIncludes("Part ＸＲ１０７", "xr107")).toBe(true);
+    expect(pdfFindIncludes("XR107", "ｘｒ１０７")).toBe(true);
+    expect(pdfFindIncludes("office", "oﬃce")).toBe(true);
+    expect(pdfFindMatchRuns(["an ", "oﬃ", "ce", " job"], "office")).toEqual([
+      false,
+      true,
+      true,
+      false,
+    ]);
+    expect(pdfFindMatchRuns(["Ｃａｆｅ", "\u0301", " noir"], "café")).toEqual([true, true, false]);
+    expect(pdfFindIncludes("10²", "102")).toBe(false);
+  });
+
   it("finds a typeset hyphen typed as a plain one, as pdf.js does", () => {
     expect(pdfFindIncludes("COVID\u201019 cases rose", "covid-19 cases")).toBe(true);
     expect(pdfFindMatchRuns(["the post\u2010", "war years"], "post-war")).toEqual([true, true]);
