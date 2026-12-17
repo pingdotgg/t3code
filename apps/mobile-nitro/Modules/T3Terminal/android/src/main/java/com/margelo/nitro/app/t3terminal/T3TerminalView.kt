@@ -432,7 +432,7 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
           onInput?.invoke("\u007F")
           true
         }
-        event.isCtrlPressed && event.isShiftPressed && keyCode == KeyEvent.KEYCODE_V -> {
+        event.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON) && keyCode == KeyEvent.KEYCODE_V -> {
           val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
           val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
             ?.coerceToText(context)?.toString()
