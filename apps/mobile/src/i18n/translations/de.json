@@ -2813,7 +2813,7 @@
   "f10b70ce3d236ea6": "Agenten den In-App-Vorschau-Browser nutzen lassen.",
   "f5293dc1049d47c1": "Eingabefeld",
   "ab8c13ed56c1c28b": "Nächsten Prompt vorschlagen",
-  "0134183fd5becbb0": "Zeigt nach einem Turn eine vorhergesagte nächste Nachricht im leeren Eingabefeld. Jede Vorhersage ist eine zusätzliche zwischengespeicherte Anfrage in deinem Tarif.",
+  "f3a1280224216908": "Nach einer Runde eine vorhergesagte nächste Nachricht im leeren Eingabefeld anzeigen, sofern der Anbieter das unterstützt. Jede ist eine zusätzliche gecachte Anfrage in deinem Tarif. Offene Threads übernehmen eine Änderung eventuell erst nach einem Neustart.",
   "df8a013dbb54d56e": "nächsten prompt vorschlagen",
   "4f6f5a9b79499760": "prompt-vorschläge",
   "053874d81eaeaa89": "Nutzungslimits",

@@ -424,7 +424,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       label={gt`Suggest next prompt`}
                       subtitle={managedSubtitle(
                         "promptSuggestionsEnabled",
-                        gt`Show a predicted next message in the empty composer after a turn. Each prediction is an extra cached request on your plan.`,
+                        gt`Show a predicted next message in the empty composer after a turn, for providers that support it. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.`,
                       )}
                       value={uniform("promptSuggestionsEnabled")}
                       disabled={disabledFor("promptSuggestionsEnabled")}
