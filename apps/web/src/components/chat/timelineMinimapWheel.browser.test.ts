@@ -38,3 +38,25 @@ describe("forwardWheelToTimeline", () => {
     expect(timeline.scrollTop).toBe(200);
   });
 });
+
+it.each(["pointerdown", "keydown"])(
+  "stops gliding on %s in the pop-out, not its opener",
+  (type) => {
+    using timeline = mountTimeline();
+    using _timers = fakeTimers();
+    const frame = document.body.appendChild(document.createElement("iframe"));
+    try {
+      frame.contentDocument!.body.append(timeline);
+      forwardWheelToTimeline(wheel(100, -120), timeline);
+      window.dispatchEvent(new Event(type));
+      vi.advanceTimersByTime(60);
+      const midway = timeline.scrollTop;
+      expect(midway).toBeGreaterThan(0);
+      timeline.dispatchEvent(new Event(type, { bubbles: true }));
+      vi.advanceTimersByTime(180);
+      expect(timeline.scrollTop).toBe(midway);
+    } finally {
+      frame.remove();
+    }
+  },
+);
