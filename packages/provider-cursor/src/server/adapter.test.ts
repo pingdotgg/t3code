@@ -1338,6 +1338,48 @@ describe("CursorAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.effect("labels file changes without a path by their tool instead of failing the turn", () =>
+    Effect.gen(function* () {
+      const edited = { linesAdded: 1, linesRemoved: 0, diffString: "+x" };
+      const { harness, thread } = yield* openCursorHarness({
+        agentId: "native-cursor-pathless",
+        onSend: Effect.fn("CursorPathless.onSend")(function* ({ emitDelta, agentId }) {
+          for (const update of [
+            toolOk("edit-none", "edit", {}, edited),
+            toolOk("write-blank", "write", { path: "  ", fileText: "x" }, {}),
+            toolOk("delete-empty", "delete", { path: "" }, {}),
+            toolOk("edit-real", "edit", { path: "src/a.ts" }, edited),
+          ]) {
+            yield* emitDelta(update);
+          }
+          return {
+            agentId,
+            runId: "native-cursor-run",
+            wait: Effect.succeed(cursorRunResult("finished")),
+            cancel: Effect.void,
+          };
+        }),
+      });
+      const { terminal } = yield* thread.turn("hi");
+      assert.equal(terminal.status, "completed");
+      assert.deepEqual(
+        Object.fromEntries(
+          harness
+            .turnItems()
+            .flatMap((item) =>
+              item.type === "file_change" ? [[item.fileName, item.status] as const] : [],
+            ),
+        ),
+        {
+          edit: "completed",
+          write: "completed",
+          delete: "completed",
+          "src/a.ts": "completed",
+        },
+      );
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.effect(
     "lists background shells, holds for awaited ones, stops them on Stop or rollback and wakes when one exits",
     () =>
