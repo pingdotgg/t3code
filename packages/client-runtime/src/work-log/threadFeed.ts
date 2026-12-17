@@ -1837,11 +1837,30 @@ function deriveThreadFeedRunFolds(
         label,
       },
       ...group.steerSegments.map(({ startIndex, steer }, index) => {
-        const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
-        const segmentMs = computeElapsedMs(
-          steer.createdAt,
-          entries.map(feedEntryEnd).reduce<string | null>(maxIsoTimestamp, null) ?? steer.createdAt,
-        );
+        const endIndex = group.steerSegments[index + 1]?.startIndex ?? group.entries.length;
+        const entries = group.entries.slice(startIndex, endIndex);
+        // Wake runs inside this segment count their own time, not the wait before them.
+        const spanStarts = [
+          startIndex,
+          ...group.wakeSegments.flatMap((wake) =>
+            wake.startIndex > startIndex && wake.startIndex < endIndex ? [wake.startIndex] : [],
+          ),
+        ];
+        const segmentMs = spanStarts.reduce<number | null>((total, spanStart, spanIndex) => {
+          const spanEnd = spanStarts[spanIndex + 1];
+          const start =
+            spanIndex === 0
+              ? steer.createdAt
+              : (group.entries[spanStart]?.createdAt ?? steer.createdAt);
+          const spanMs = computeElapsedMs(
+            start,
+            group.entries
+              .slice(spanStart, spanEnd ?? endIndex)
+              .map(feedEntryEnd)
+              .reduce<string | null>(maxIsoTimestamp, null) ?? start,
+          );
+          return total === null || spanMs === null ? null : total + spanMs;
+        }, 0);
         return {
           runId: steerFoldRunId(runId, steer.id),
           entries,

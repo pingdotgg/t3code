@@ -1587,19 +1587,36 @@ function deriveTurnFolds(input: {
       label,
     });
     for (const [index, { startIndex, steer }] of group.steerSegments.entries()) {
-      const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
+      const endIndex = group.steerSegments[index + 1]?.startIndex ?? group.entries.length;
+      const entries = group.entries.slice(startIndex, endIndex);
       const anchorEntry = entries[0];
       if (anchorEntry === undefined || !hidesNonCompactionWork(entries)) continue;
-      const segmentMs = computeElapsedMs(
-        steer.createdAt,
-        entries
-          .filter((entry) => !lateSubagentIds.has(entry.id))
-          .map(timelineEntryEnd)
-          .reduce<string | null>(
-            maxIsoTimestamp,
-            index === group.steerSegments.length - 1 ? stoppedAt : null,
-          ) ?? steer.createdAt,
-      );
+      // Wake runs inside this segment count their own time, not the wait before them.
+      const spanStarts = [
+        startIndex,
+        ...group.wakeSegments.flatMap((wake) =>
+          wake.startIndex > startIndex && wake.startIndex < endIndex ? [wake.startIndex] : [],
+        ),
+      ];
+      const segmentMs = spanStarts.reduce<number | null>((total, spanStart, spanIndex) => {
+        const spanEnd = spanStarts[spanIndex + 1];
+        const start =
+          spanIndex === 0
+            ? steer.createdAt
+            : (group.entries[spanStart]?.createdAt ?? steer.createdAt);
+        const spanMs = computeElapsedMs(
+          start,
+          group.entries
+            .slice(spanStart, spanEnd ?? endIndex)
+            .filter((entry) => !lateSubagentIds.has(entry.id))
+            .map(timelineEntryEnd)
+            .reduce<string | null>(
+              maxIsoTimestamp,
+              spanEnd === undefined && index === group.steerSegments.length - 1 ? stoppedAt : null,
+            ) ?? start,
+        );
+        return total === null || spanMs === null ? null : total + spanMs;
+      }, 0);
       foldsByAnchorEntryId.set(anchorEntry.id, {
         runId: RunId.make(`${runId}:steer:${steer.id}`),
         anchorEntryId: anchorEntry.id,
