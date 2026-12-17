@@ -11533,6 +11533,7 @@
   "47858a23ae75e538": "Checkout switched, but the thread could not be updated",
   "61538f025c25d18f": "Failed to stop background work.",
   "7675677d0e0f3d4d": "This thread is no longer available",
+  "33408a7a7c006374": "This thread can't be archived from here.",
   "28b9ab2fb372233a": ["Snoozed, ", ["remaining"], " left"],
   "5d941e754e3b1b2f": "Snoozed",
   "4a837115df4980bb": "Waking...",

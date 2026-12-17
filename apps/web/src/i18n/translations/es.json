@@ -11711,6 +11711,7 @@
   "47858a23ae75e538": "Se cambió el checkout, pero no se pudo actualizar el hilo",
   "61538f025c25d18f": "No se pudo detener el trabajo en segundo plano.",
   "7675677d0e0f3d4d": "Este hilo ya no está disponible",
+  "33408a7a7c006374": "Este hilo no se puede archivar desde aquí.",
   "28b9ab2fb372233a": ["Pospuesto, quedan ", ["remaining"]],
   "5d941e754e3b1b2f": "Pospuesto",
   "4a837115df4980bb": "Reactivando...",
