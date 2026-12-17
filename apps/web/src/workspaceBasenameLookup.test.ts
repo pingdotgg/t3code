@@ -44,6 +44,20 @@ describe("chat file links an agent shortened", () => {
     );
   });
 
+  it("matches a Windows suffix case-insensitively without guessing between files", () => {
+    const path = "Cloud\\HTTP.ts";
+    expect(pickWorkspaceLinkMatch(path, "C:\\acme", entries)).toBe(
+      "packages/server/src/cloud/http.ts",
+    );
+    expect(pickWorkspaceLinkMatch(path, cwd, entries)).toBeNull();
+    expect(
+      pickWorkspaceLinkMatch(path, "C:\\acme", [
+        ...entries,
+        { path: "other/Cloud/HTTP.ts", kind: "file" },
+      ]),
+    ).toBeNull();
+  });
+
   it("opens nothing when the suffix names several files or splits a segment", () => {
     expect(pickWorkspaceLinkMatch("src/index.ts", cwd, entries)).toBeNull();
     expect(pickWorkspaceLinkMatch("ud/http.ts", cwd, entries)).toBeNull();

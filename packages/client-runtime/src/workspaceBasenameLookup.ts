@@ -101,12 +101,17 @@ function workspaceQualifiedPathMatches(
   const strippedMatch =
     stripped === null ? null : pickStrippedWorkspaceMatch(stripped, cwd, entries);
   if (strippedMatch !== null) return [strippedMatch];
-  const suffix = relativePath.replaceAll("\\", "/");
+  const suffix = workspacePathKey(relativePath, cwd);
   return entries.flatMap((entry) => {
     if (entry.kind !== "file") return [];
-    const path = entry.path.replaceAll("\\", "/");
+    const path = workspacePathKey(entry.path, cwd);
     return path === suffix || path.endsWith(`/${suffix}`) ? [entry.path] : [];
   });
+}
+
+function workspacePathKey(path: string, cwd: string): string {
+  const normalized = path.replaceAll("\\", "/");
+  return isWindowsAbsolutePath(cwd) ? normalized.toLowerCase() : normalized;
 }
 
 function pickStrippedWorkspaceMatch(
@@ -114,13 +119,9 @@ function pickStrippedWorkspaceMatch(
   cwd: string,
   entries: ReadonlyArray<WorkspaceEntryCandidate>,
 ): string | null {
-  const caseInsensitive = isWindowsAbsolutePath(cwd);
-  const key = (path: string) => {
-    const normalized = path.replaceAll("\\", "/");
-    return caseInsensitive ? normalized.toLowerCase() : normalized;
-  };
+  const target = workspacePathKey(strippedPath, cwd);
   const files = entries.filter((entry) => entry.kind === "file");
-  return files.find((entry) => key(entry.path) === key(strippedPath))?.path ?? null;
+  return files.find((entry) => workspacePathKey(entry.path, cwd) === target)?.path ?? null;
 }
 
 /**
