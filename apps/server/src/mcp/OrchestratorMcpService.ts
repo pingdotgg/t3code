@@ -12,7 +12,9 @@ import {
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   TurnItemId,
   type OrchestrationV2ForceStopThreadResult,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
+  type OrchestrationV2RunAttempt,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -1248,29 +1250,41 @@ function threadDetail(
   };
 }
 
+type RunTurnLookupProjection = Pick<OrchestrationV2ThreadProjection, "providerTurns"> & {
+  readonly attempts?: ReadonlyArray<OrchestrationV2RunAttempt>;
+};
+
+function runProviderTurn(
+  projection: RunTurnLookupProjection,
+  run: Pick<OrchestrationV2Run, "activeAttemptId"> | undefined,
+): OrchestrationV2ProviderTurn | undefined {
+  if (run === undefined || run.activeAttemptId === null) return undefined;
+  const direct = latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId);
+  if (direct !== undefined) return direct;
+  const attemptTurnId = projection.attempts?.find(
+    (attempt) => attempt.id === run.activeAttemptId,
+  )?.providerTurnId;
+  if (attemptTurnId == null) return undefined;
+  return projection.providerTurns.find((turn) => turn.id === attemptTurnId);
+}
+
 function runExecutedModel(
-  projection: Pick<OrchestrationV2ThreadProjection, "providerTurns">,
+  projection: RunTurnLookupProjection,
   run: Pick<OrchestrationV2Run, "activeAttemptId"> | undefined,
 ): string | null {
-  return run === undefined
-    ? null
-    : (latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId)?.model ?? null);
+  return runProviderTurn(projection, run)?.model ?? null;
 }
 
 function runExecutedOptions(
-  projection: Pick<OrchestrationV2ThreadProjection, "providerTurns">,
+  projection: RunTurnLookupProjection,
   run: Pick<OrchestrationV2Run, "activeAttemptId"> | undefined,
 ): ReadonlyArray<ProviderOptionSelection> | undefined {
-  if (run === undefined) return undefined;
-  const options = latestProviderTurnForAttempt(
-    projection.providerTurns,
-    run.activeAttemptId,
-  )?.executedOptions;
+  const options = runProviderTurn(projection, run)?.executedOptions;
   return options !== undefined && options.length > 0 ? options : undefined;
 }
 
 function threadRun(
-  projection: Pick<OrchestrationV2ThreadProjection, "providerTurns">,
+  projection: RunTurnLookupProjection,
   run: OrchestrationV2Run,
 ): OrchestratorMcpThreadRun {
   const executedModel = runExecutedModel(projection, run);
@@ -1843,6 +1857,7 @@ const make = Effect.gen(function* () {
       const target = yield* threadManagement
         .getProjectThreadRecords(input, [
           "runs",
+          "attempts",
           "providerTurns",
           "runtimeRequests",
           "contextTransfers",
@@ -1859,15 +1874,40 @@ const make = Effect.gen(function* () {
       }),
       threadManagement.getRunCount(shell.id),
     ]).pipe(Effect.mapError(threadManagementFailure));
-    const { providerTurns } =
-      records.runs.length === 0
-        ? { providerTurns: [] }
+    const activeAttemptIds = records.runs.flatMap((run) => run.activeAttemptId ?? []);
+    const runTurns =
+      activeAttemptIds.length === 0
+        ? { attempts: [], providerTurns: [] }
         : yield* threadManagement
-            .getProjectThreadRecords(input, ["providerTurns"], {
-              providerTurnAttemptIds: records.runs.flatMap((run) => run.activeAttemptId ?? []),
+            .getProjectThreadRecords(input, ["attempts", "providerTurns"], {
+              attemptIds: activeAttemptIds,
+              providerTurnAttemptIds: activeAttemptIds,
             })
             .pipe(Effect.mapError(threadManagementFailure));
-    const target = { ...records, providerTurns, contextTransfers: [] };
+    const knownTurnIds = new Set(runTurns.providerTurns.map((turn) => turn.id));
+    const missingTurnIds = [
+      ...new Set(
+        runTurns.attempts.flatMap((attempt) =>
+          attempt.providerTurnId !== null && !knownTurnIds.has(attempt.providerTurnId)
+            ? [attempt.providerTurnId]
+            : [],
+        ),
+      ),
+    ];
+    const steeredProviderTurns =
+      missingTurnIds.length === 0
+        ? []
+        : (yield* threadManagement
+            .getProjectThreadRecords(input, ["providerTurns"], {
+              providerTurnIds: missingTurnIds,
+            })
+            .pipe(Effect.mapError(threadManagementFailure))).providerTurns;
+    const target = {
+      ...records,
+      attempts: runTurns.attempts,
+      providerTurns: [...runTurns.providerTurns, ...steeredProviderTurns],
+      contextTransfers: [],
+    };
     return { parent, target, shell, runCount } as const;
   });
 
@@ -2193,6 +2233,7 @@ const make = Effect.gen(function* () {
         task.childThreadId,
         [
           "runs",
+          "attempts",
           "messages",
           "contextTransfers",
           "subagents",

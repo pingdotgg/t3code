@@ -4111,11 +4111,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(runIds === undefined ? {} : { turnItemRunIds: runIds }),
     });
     const unread = turnItems.filter(isUnreadSteer);
-    if (unread.length === 0) return;
+    if (unread.length === 0) return false;
     const projection = yield* projectionStore.getThreadRecords(threadId, ["runs", "messages"], {
       messageIds: unread.flatMap((item) => (item.type === "user_message" ? [item.messageId] : [])),
     });
     const placed = [];
+    let cancelledUnreadSteer = false;
     for (const item of unread) {
       const run = projection.runs.find((candidate) => candidate.id === item.runId);
       const message = projection.messages.find(
@@ -4175,6 +4176,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             },
           },
         ]);
+        cancelledUnreadSteer = true;
         continue;
       }
       // The message's first steer effect recorded which runs were queued before it was sent; a
@@ -4228,6 +4230,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             },
           },
         ]).pipe(Effect.retry({ times: 2 }));
+        cancelledUnreadSteer = true;
         continue;
       }
       const afterRunOrdinal = Math.max(
@@ -4294,6 +4297,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
     }
+    return cancelledUnreadSteer;
   });
 
   const resumeQueuedRuns = Effect.gen(function* () {
@@ -8608,7 +8612,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection.thread.forkedFrom?.type === "node"
         ? projection.thread.forkedFrom.nodeId
         : undefined;
-    const isLocalFinishedChild =
+    const hasTerminalRun = projection.runs.some(
+      (run) =>
+        run.status === "completed" ||
+        run.status === "failed" ||
+        run.status === "cancelled" ||
+        run.status === "interrupted" ||
+        run.status === "rolled_back",
+    );
+    const localOriginalTask =
       projection.thread.lineage.relationshipToParent === "subagent" &&
       projection.thread.lineage.parentThreadId !== null &&
       command.senderThreadId !== projection.thread.id &&
@@ -8617,24 +8629,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             .getThreadRecords(projection.thread.lineage.parentThreadId, ["subagents"], {
               subagentIds: [originalTaskId],
             })
-            .pipe(mapDispatchError(command))).subagents.some(
+            .pipe(mapDispatchError(command))).subagents.find(
             (task) =>
               task.origin === "app_owned" &&
               task.childThreadId === projection.thread.id &&
-              task.id === originalTaskId &&
-              task.result !== null,
+              task.id === originalTaskId,
           )
-        : false;
-    const isRemoteFinishedChild =
-      projection.thread.delegatedFrom != null &&
-      projection.runs.some(
-        (run) =>
-          run.status === "completed" ||
-          run.status === "failed" ||
-          run.status === "cancelled" ||
-          run.status === "interrupted" ||
-          run.status === "rolled_back",
+        : undefined;
+    if (localOriginalTask !== undefined && localOriginalTask.result === null && hasTerminalRun) {
+      return yield* conflict(
+        "ambiguous_thread_state",
+        `Thread ${command.threadId} finished a run whose delegated task result is still pending settlement; retry once it settles, nothing was sent.`,
       );
+    }
+    const isLocalFinishedChild =
+      localOriginalTask !== undefined && localOriginalTask.result !== null;
+    const isRemoteFinishedChild = projection.thread.delegatedFrom != null && hasTerminalRun;
     if (
       (isLocalFinishedChild || isRemoteFinishedChild) &&
       request.allowStartOnFinishedChild !== true
@@ -19320,6 +19330,66 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } satisfies OrchestratorV2DispatchResult;
   });
 
+  // The committed child state is the recovery record (recoverDelegatedTasks).
+  // Waiting on a busy parent must not block the child's next reaction or steer.
+  const parentUpdates = yield* KeyedLock.makeRunner<ThreadId>();
+  const parentTaskSyncRetries = yield* FiberSet.make();
+  const syncDelegatedParentTask = Effect.fn("Orchestrator.syncDelegatedParentTask")(function* (
+    childThreadId: ThreadId,
+    options: { readonly syncRunId: RunId | undefined; readonly retry: boolean },
+  ) {
+    const parentThreadId = yield* appOwnedSubagentParentThreadId(childThreadId);
+    if (parentThreadId === undefined) return;
+    const finalize = finalizeAppOwnedSubagent(
+      childThreadId,
+      options.syncRunId === undefined ? undefined : { syncRunId: options.syncRunId },
+    );
+    yield* threadDispatch.withLock(
+      parentThreadId,
+      // A failed attempt may have committed the result before offering its wake.
+      options.retry
+        ? offerChildTaskDeliveries(parentThreadId, childThreadId).pipe(Effect.andThen(finalize))
+        : finalize,
+    );
+  });
+  // Only these reactions tell a parent about its child before a restart; a dropped one leaves its task running.
+  const updateDelegatedParentTask = Effect.fn("Orchestrator.updateDelegatedParentTask")(function* (
+    childThreadId: ThreadId,
+    syncRunId?: RunId,
+  ) {
+    const context = {
+      threadId: childThreadId,
+      ...(syncRunId === undefined ? {} : { runId: syncRunId }),
+    };
+    yield* syncDelegatedParentTask(childThreadId, { syncRunId, retry: false }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Retrying a delegated task update for its parent", {
+          ...context,
+          cause,
+        }).pipe(
+          Effect.andThen(
+            syncDelegatedParentTask(childThreadId, { syncRunId, retry: true }).pipe(
+              Effect.retry({ schedule: parentTaskSyncRetry }),
+              Effect.delay("1 second"),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Failed to update a delegated task for its parent", {
+                  ...context,
+                  cause,
+                }),
+              ),
+              FiberSet.run(parentTaskSyncRetries),
+            ),
+          ),
+        ),
+      ),
+    );
+  });
+  // Schedules parent task finalization outside the child thread lock so lock order stays parent -> child.
+  const scheduleDelegatedParentSync = (childThreadId: ThreadId) =>
+    parentUpdates
+      .run(childThreadId, updateDelegatedParentTask(childThreadId))
+      .pipe(FiberSet.run(parentTaskSyncRetries), Effect.asVoid);
+
   /**
    * `cascadeIds` are the live threads a command cascades to, read under their locks: side chats and
    * subagents for a delete, side chats for an archive or unarchive.
@@ -19663,7 +19733,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "thread.pull-request.unlink"
     ) {
       yield* requeueUnreadSteers(command.threadId).pipe(
-        Effect.andThen(startNextQueuedRun(command.threadId, { latestRunEnded: true })),
+        Effect.flatMap((cancelledUnreadSteer) =>
+          startNextQueuedRun(command.threadId, { latestRunEnded: true }).pipe(
+            Effect.andThen(
+              cancelledUnreadSteer ? scheduleDelegatedParentSync(command.threadId) : Effect.void,
+            ),
+          ),
+        ),
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)
             ? Effect.interrupt
@@ -19850,60 +19926,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     });
 
-  // The committed child state is the recovery record (recoverDelegatedTasks).
-  // Waiting on a busy parent must not block the child's next reaction or steer.
-  const parentUpdates = yield* KeyedLock.makeRunner<ThreadId>();
-  const parentTaskSyncRetries = yield* FiberSet.make();
-  const syncDelegatedParentTask = Effect.fn("Orchestrator.syncDelegatedParentTask")(function* (
-    childThreadId: ThreadId,
-    options: { readonly syncRunId: RunId | undefined; readonly retry: boolean },
-  ) {
-    const parentThreadId = yield* appOwnedSubagentParentThreadId(childThreadId);
-    if (parentThreadId === undefined) return;
-    const finalize = finalizeAppOwnedSubagent(
-      childThreadId,
-      options.syncRunId === undefined ? undefined : { syncRunId: options.syncRunId },
-    );
-    yield* threadDispatch.withLock(
-      parentThreadId,
-      // A failed attempt may have committed the result before offering its wake.
-      options.retry
-        ? offerChildTaskDeliveries(parentThreadId, childThreadId).pipe(Effect.andThen(finalize))
-        : finalize,
-    );
-  });
-  // Only these reactions tell a parent about its child before a restart; a dropped one leaves its task running.
-  const updateDelegatedParentTask = Effect.fn("Orchestrator.updateDelegatedParentTask")(function* (
-    childThreadId: ThreadId,
-    syncRunId?: RunId,
-  ) {
-    const context = {
-      threadId: childThreadId,
-      ...(syncRunId === undefined ? {} : { runId: syncRunId }),
-    };
-    yield* syncDelegatedParentTask(childThreadId, { syncRunId, retry: false }).pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Retrying a delegated task update for its parent", {
-          ...context,
-          cause,
-        }).pipe(
-          Effect.andThen(
-            syncDelegatedParentTask(childThreadId, { syncRunId, retry: true }).pipe(
-              Effect.retry({ schedule: parentTaskSyncRetry }),
-              Effect.delay("1 second"),
-              Effect.catchCause((cause) =>
-                Effect.logWarning("Failed to update a delegated task for its parent", {
-                  ...context,
-                  cause,
-                }),
-              ),
-              FiberSet.run(parentTaskSyncRetries),
-            ),
-          ),
-        ),
-      ),
-    );
-  });
   const handleRunUpdate = Effect.fn("Orchestrator.handleRunUpdate")(
     function* (stored: OrchestrationV2StoredEvent, afterCaptureFailure = false) {
       if (stored.event.type !== "run.updated") return;
@@ -20607,7 +20629,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ),
     awaitActiveSteerDelivery,
     markSteerUndelivered: Effect.fn("OrchestratorV2.markSteerUndelivered")(function* (input) {
-      yield* threadDispatch.withLock(
+      const cancelledOnTerminalRun = yield* threadDispatch.withLock(
         input.threadId,
         Effect.gen(function* () {
           const itemId = idAllocator.derive.userTurnItem({ messageId: input.messageId });
@@ -20622,10 +20644,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
               candidate.type === "user_message" && candidate.id === itemId,
           );
-          if (item === undefined || item.status === "cancelled") return;
+          if (item === undefined || item.status === "cancelled") return false;
           const message = projection.messages.find((candidate) => candidate.id === input.messageId);
           const run = projection.runs.find((candidate) => candidate.id === item.runId);
-          if (message === undefined || run === undefined) return;
+          if (message === undefined || run === undefined) return false;
           const now = yield* DateTime.now;
           const reasonText =
             input.reason === "steer_declined"
@@ -20671,12 +20693,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               },
             },
           ]);
+          return !isActiveRun(run);
         }).pipe(
           Effect.mapError(
             (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
           ),
         ),
       );
+      if (cancelledOnTerminalRun) {
+        yield* scheduleDelegatedParentSync(input.threadId);
+      }
     }),
     listAppOwnedChildThreadIds: Effect.fn("OrchestratorV2.listAppOwnedChildThreadIds")(
       function (threadId) {

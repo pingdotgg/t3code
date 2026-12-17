@@ -404,20 +404,25 @@ export const layerExecutor: Layer.Layer<
                   Effect.gen(function* () {
                     if (
                       !isProviderTurnControlError(error) ||
-                      (!error.turnCompleted && !error.steerDeclined) ||
                       effect.request.type !== "provider-turn.steer"
                     ) {
                       return yield* error;
                     }
                     // mode: 'steer_or_start' forbids queueing follow-up runs when a live steer
-                    // races with completion or is declined by the provider.
+                    // races with turn end or is declined by the provider.
                     if (effect.request.noQueueFollowUp === true) {
+                      if (!error.turnCompleted && !error.turnEnded && !error.steerDeclined) {
+                        return yield* error;
+                      }
                       yield* threads.markSteerUndelivered({
                         threadId: effect.threadId,
                         messageId: effect.request.messageId,
                         reason: error.steerDeclined ? "steer_declined" : "turn_completed",
                       });
                       return;
+                    }
+                    if (!error.turnCompleted && !error.steerDeclined) {
+                      return yield* error;
                     }
                     const projection = yield* threads.getThreadRecords(
                       effect.threadId,
