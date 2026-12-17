@@ -11,6 +11,7 @@ import type {
   PullRequestSummary,
   SourceControlProviderKind,
   ThreadId,
+  ThreadGroup,
   TurnItemId,
 } from "@t3tools/contracts";
 
@@ -257,6 +258,7 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly mode: "directory" | "project-directory";
   };
   NativeChildWork: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  ThreadGroupEdit: ThreadGroup;
   ThreadArrangement: undefined;
   /** apps/mobile's composer `/usage`: the limits behind the thread's current provider. */
   /** A linked environment's thread, read-only through `viaEnvironmentId`'s link. */
