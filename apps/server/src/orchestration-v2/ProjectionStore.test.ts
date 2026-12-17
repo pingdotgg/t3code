@@ -1363,7 +1363,23 @@ it.effect("a compacted thread reads every run, but records and prompts only for 
     // The window starts at the compaction's run. Queued run 2 and held run 4 are older but had
     // not ended by then.
     yield* compaction(7, "completed");
-    assert.deepEqual(yield* read(), expected([2, 4, 7, 8, 9, 10, 11, 12, 13, 14, 15]));
+    const trace = traceSqlStatements();
+    assert.deepEqual(
+      yield* read().pipe(Effect.withTracer(trace.tracer)),
+      expected([2, 4, 7, 8, 9, 10, 11, 12, 13, 14, 15]),
+    );
+    const promptPlan = yield* queryPlan(
+      trace.statements.find(
+        (query) =>
+          query.includes("SELECT payload_json") &&
+          query.includes("FROM orchestration_v2_projection_turn_items") &&
+          query.includes("type = 'user_message'"),
+      ),
+    );
+    assert.include(
+      promptPlan.join("\n"),
+      "USING INDEX orchestration_v2_projection_turn_items_fold_run_idx (run_id=?)",
+    );
 
     // The latest compaction wins.
     yield* compaction(11, "completed");
