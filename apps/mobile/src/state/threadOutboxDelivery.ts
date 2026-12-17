@@ -71,8 +71,10 @@ import {
 import { removeThreadOutboxMessage } from "./thread-outbox-removal";
 import {
   isQueuedThreadCreationSendable,
+  queuedThreadMessageSuperseded,
   resolveThreadOutboxDeliveryAction,
   resolveThreadOutboxDispatchStep,
+  supersededQueuedMessageNotice,
   resolveThreadOutboxFailureAction,
   resolveQueuedThreadSettings,
   shouldRetryThreadOutboxDelivery,
@@ -197,6 +199,32 @@ function findThread(
     (candidate) =>
       candidate.environmentId === message.environmentId && candidate.id === message.threadId,
   );
+}
+
+function queuedMessageSuperseded(
+  message: QueuedThreadMessage,
+  thread: EnvironmentThreadShell | undefined,
+  ownMessageIds?: ReadonlySet<MessageId>,
+): boolean {
+  if (thread === undefined) {
+    return false;
+  }
+  const latestVisible = thread.source.latestVisibleMessage;
+  return queuedThreadMessageSuperseded({
+    createdAt: message.createdAt,
+    // `null` means the server reports no authored message; only an older server omits the field.
+    latestUserMessageAt:
+      thread.latestUserAuthoredMessageAt !== undefined
+        ? thread.latestUserAuthoredMessageAt
+        : thread.latestUserMessageAt,
+    latestUserMessageId:
+      thread.latestUserAuthoredMessageId !== undefined
+        ? thread.latestUserAuthoredMessageId
+        : latestVisible?.role === "user"
+          ? latestVisible.id
+          : undefined,
+    ownMessageIds,
+  });
 }
 
 function findCreationProject(
@@ -804,6 +832,9 @@ export function createThreadOutboxDelivery(): {
   // Existing-thread turns the server accepted but whose outbox removal has
   // not landed; the next pass retries only the removal, never the send.
   const acknowledgedExistingThreadMessageIds = new Set<MessageId>();
+  // Newest message this client delivered per thread: while it is still the latest user message,
+  // its server stamp must not supersede the messages queued behind it.
+  const latestDeliveredQueuedByThread = new Map<string, MessageId>();
   // Revision and workspace each new task's launch carried. Launch replays by command id, so an
   // unedited task whose reply was lost is resent in that workspace, not handed back.
   const launchedCreations = new Map<
@@ -819,6 +850,18 @@ export function createThreadOutboxDelivery(): {
   >();
 
   const retryNotBefore = (messageId: MessageId): number => retries.get(messageId)?.notBefore ?? 0;
+
+  const ownMessageIdsFor = (
+    threadKey: string,
+    queued: ReadonlyArray<QueuedThreadMessage>,
+  ): ReadonlySet<MessageId> => {
+    const own = new Set(queued.map((candidate) => candidate.messageId));
+    const delivered = latestDeliveredQueuedByThread.get(threadKey);
+    if (delivered !== undefined) {
+      own.add(delivered);
+    }
+    return own;
+  };
 
   const scheduleRetry = (messageId: MessageId): void => {
     if (disposed) return;
@@ -995,6 +1038,33 @@ export function createThreadOutboxDelivery(): {
       settings,
       currentConfig.providers,
     );
+    // A newer message may have landed while settings and attachments were in flight (or during compaction).
+    const isSupersededOnLiveThread = () => {
+      const liveThread =
+        findThread(
+          appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+          persistedMessage,
+        ) ?? thread;
+      const persistedThreadKey = scopedThreadKey(
+        persistedMessage.environmentId,
+        persistedMessage.threadId,
+      );
+      const persistedThreadQueue =
+        appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom)[
+          persistedThreadKey
+        ] ?? [];
+      return queuedMessageSuperseded(
+        persistedMessage,
+        liveThread,
+        ownMessageIdsFor(persistedThreadKey, persistedThreadQueue),
+      );
+    };
+    if (isSupersededOnLiveThread()) {
+      return yield* restoreQueuedMessage(
+        persistedMessage,
+        supersededQueuedMessageNotice(m, persistedMessage.restoreToDraft),
+      );
+    }
     if (queuedMessage.compactBeforeSend === true) {
       if (!hasAccess()) return;
       // Queued, since steering a running turn with a compaction is rejected.
@@ -1031,6 +1101,12 @@ export function createThreadOutboxDelivery(): {
         return yield* restoreQueuedMessage(persistedMessage, compactionFailure.message);
       }
       if (!isQueuedMessagePayloadCurrent(persistedMessage, deliveryRevision)) return;
+      if (isSupersededOnLiveThread()) {
+        return yield* restoreQueuedMessage(
+          persistedMessage,
+          supersededQueuedMessageNotice(m, persistedMessage.restoreToDraft),
+        );
+      }
     }
     if (!hasAccess()) return;
     const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
@@ -1074,6 +1150,10 @@ export function createThreadOutboxDelivery(): {
       return yield* restoreQueuedMessage(persistedMessage, failure.message);
     }
     acknowledgedExistingThreadMessageIds.add(persistedMessage.messageId);
+    latestDeliveredQueuedByThread.set(
+      scopedThreadKey(persistedMessage.environmentId, persistedMessage.threadId),
+      persistedMessage.messageId,
+    );
     const outcome = yield* completeQueuedMessageDelivery(
       persistedMessage,
       deliveryRevision,
@@ -1268,6 +1348,10 @@ export function createThreadOutboxDelivery(): {
       return yield* restoreQueuedMessage(persistedMessage, failure.message);
     }
     recordPendingThreadCreationOutcome({ kind: "delivered", message: persistedMessage });
+    latestDeliveredQueuedByThread.set(
+      scopedThreadKey(persistedMessage.environmentId, persistedMessage.threadId),
+      persistedMessage.messageId,
+    );
     const outcome = yield* completeQueuedMessageDelivery(
       persistedMessage,
       deliveryRevision,
@@ -1389,6 +1473,14 @@ export function createThreadOutboxDelivery(): {
       shellStatus,
       environmentConnected: environment?.connectionState === "connected",
       ...(familyRead === undefined ? {} : { familyRead }),
+      ...(creation === undefined &&
+      queuedMessageSuperseded(
+        nextQueuedMessage,
+        thread,
+        ownMessageIdsFor(threadKey, queuedMessages),
+      )
+        ? { superseded: true }
+        : {}),
     });
     if (
       deliveryAction === "wait" &&
@@ -1404,6 +1496,7 @@ export function createThreadOutboxDelivery(): {
     }
     const dispatchStep = resolveThreadOutboxDispatchStep({
       deliveryAction,
+      restoreToDraft: nextQueuedMessage.restoreToDraft,
       fileAttachments: nextQueuedMessage.attachments.filter(
         (attachment) => attachment.type === "file",
       ),
@@ -1478,6 +1571,14 @@ export function createThreadOutboxDelivery(): {
           threadExists: liveThread !== undefined && !resendLaunch,
           shellStatus,
           environmentConnected: environment?.connectionState === "connected",
+          ...(creation === undefined &&
+          queuedMessageSuperseded(
+            nextQueuedMessage,
+            liveThread,
+            ownMessageIdsFor(threadKey, queuedMessages),
+          )
+            ? { superseded: true }
+            : {}),
         });
         if (liveDeliveryAction !== "send") return;
       }

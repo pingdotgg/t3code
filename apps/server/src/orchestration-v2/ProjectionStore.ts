@@ -1627,6 +1627,7 @@ type ShellThreadRow = {
   readonly pending_link_request_payload_json: string | null;
   readonly latest_user_message_at: string | null;
   readonly latest_user_authored_message_at: string | null;
+  readonly latest_user_authored_message_id: string | null;
   readonly has_actionable_proposed_plan: number;
 };
 
@@ -2272,10 +2273,12 @@ export function threadShellFromProjection(
       (left, right) =>
         DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
     );
-  const latestUserAuthoredMessageAt =
+  const latestUserAuthoredMessage =
     userMessages.find(
       (message) => message.createdBy === "user" && message.scheduledTaskId === undefined,
-    )?.updatedAt ?? null;
+    ) ?? null;
+  const latestUserAuthoredMessageAt = latestUserAuthoredMessage?.updatedAt ?? null;
+  const latestUserAuthoredMessageId = latestUserAuthoredMessage?.id ?? null;
   const latestCompletedRunRequestedAt =
     runs
       .filter((run) => run.status === "completed")
@@ -2404,6 +2407,7 @@ export function threadShellFromProjection(
     latestVisibleMessage: null,
     latestUserMessageAt: latestUserMessage?.updatedAt ?? null,
     latestUserAuthoredMessageAt,
+    latestUserAuthoredMessageId,
     hasActionableProposedPlan: projection.plans.some(
       (plan) => plan.kind === "proposed_plan" && plan.status === "active",
     ),
@@ -2596,6 +2600,7 @@ type ShellThreadState = {
   readonly pendingRuntimeRequest: OrchestrationV2PendingRuntimeRequestSummary | null;
   readonly latestUserMessageAt: DateTime.Utc | null;
   readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
+  readonly latestUserAuthoredMessageId: MessageId | null;
   readonly hasActionableProposedPlan: boolean;
   readonly pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"];
   readonly runningSubagentCount: number;
@@ -2692,6 +2697,7 @@ function shellFromState(input: {
     latestVisibleMessage: null,
     latestUserMessageAt: input.state.latestUserMessageAt,
     latestUserAuthoredMessageAt: input.state.latestUserAuthoredMessageAt,
+    latestUserAuthoredMessageId: input.state.latestUserAuthoredMessageId,
     hasActionableProposedPlan: input.state.hasActionableProposedPlan,
     pendingBackgroundTasks: input.state.pendingBackgroundTasks,
     ...(input.state.runningSubagentCount > 0 ||
@@ -11488,8 +11494,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND n.kind = 'root_turn' AND n.run_id IS NULL
     `;
 
-    const latestUserMessage = (authored: boolean) => sql`(
-      SELECT message.updated_at
+    const latestUserMessage = (
+      authored: boolean,
+      column: "updated_at" | "message_id" = "updated_at",
+    ) => sql`(
+      SELECT ${column === "updated_at" ? sql`message.updated_at` : sql`message.message_id`}
       FROM orchestration_v2_projection_messages message
       WHERE message.thread_id = t.thread_id
         AND message.role = 'user'
@@ -11503,8 +11512,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       ORDER BY message.updated_at DESC, message.message_id DESC
       LIMIT 1
     )`;
-    const latestUserMessageAt = latestUserMessage(false);
-    const latestUserAuthoredMessageAt = latestUserMessage(true);
+    const latestUserMessageAt = latestUserMessage(false, "updated_at");
+    const latestUserAuthoredMessageAt = latestUserMessage(true, "updated_at");
+    const latestUserAuthoredMessageId = latestUserMessage(true, "message_id");
     const linkReplyAt = sql`CASE WHEN EXISTS (
       SELECT 1 FROM orchestration_v2_projection_turn_items link
         INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
@@ -11648,6 +11658,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ) AS pending_link_request_payload_json,
               ${awarenessOnly ? sql`NULL` : latestUserMessageAt} AS latest_user_message_at,
               ${awarenessOnly ? linkReplyAt : latestUserAuthoredMessageAt} AS latest_user_authored_message_at,
+              ${awarenessOnly ? sql`NULL` : latestUserAuthoredMessageId} AS latest_user_authored_message_id,
               EXISTS (
                 SELECT 1
                 FROM orchestration_v2_projection_plans plan
@@ -12451,6 +12462,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? null
               : DateTime.makeUnsafe(row.latest_user_message_at),
           latestUserAuthoredMessageAt,
+          latestUserAuthoredMessageId:
+            row.latest_user_authored_message_id === null
+              ? null
+              : MessageId.make(row.latest_user_authored_message_id),
           hasActionableProposedPlan: row.has_actionable_proposed_plan === 1,
           pendingBackgroundTasks,
           runningSubagentCount,

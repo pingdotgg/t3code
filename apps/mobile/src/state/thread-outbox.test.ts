@@ -79,6 +79,7 @@ import {
   decodeQueuedThreadMessage,
   encodeQueuedThreadMessage,
   isQueuedThreadCreationSendable,
+  queuedThreadMessageSuperseded,
   resolveThreadOutboxDeliveryAction,
   resolveThreadOutboxDispatchStep,
   resolveThreadOutboxFailureAction,
@@ -463,6 +464,24 @@ describe("thread outbox", () => {
         serverConfig: { maxFileUploadBytes: 1024 * 1024 },
       }),
     ).toEqual({ step: "send" });
+    // A superseded message is restored before any file gate, whatever the server config.
+    const superseded = resolveThreadOutboxDispatchStep({
+      deliveryAction: "restore",
+      fileAttachments: [{ name: "report.pdf", sizeBytes: 42 }],
+      serverConfig: null,
+    });
+    expect(superseded.step === "restore" && superseded.reason(mSource)).toBe(
+      "Not sent: newer messages were sent to this thread after this one was queued. Review this message before sending it.",
+    );
+    const supersededCommand = resolveThreadOutboxDispatchStep({
+      deliveryAction: "restore",
+      restoreToDraft: false,
+      fileAttachments: [],
+      serverConfig: null,
+    });
+    expect(supersededCommand.step === "restore" && supersededCommand.reason(mSource)).toBe(
+      "Not sent: newer messages were sent to this thread after this command was queued. Run it again if you still want it.",
+    );
   });
 
   it("only removes a missing-thread message after shell synchronization is live", () => {
@@ -504,23 +523,83 @@ describe("thread outbox", () => {
     expect(resolveThreadOutboxDeliveryAction({ ...missing, familyRead: "settled" })).toBe("remove");
   });
 
-  it("sends existing-thread messages whenever connected so queued messages can steer", () => {
+  it("sends existing-thread messages only from a live shell, restoring superseded ones", () => {
+    const existing = {
+      isCreation: false,
+      threadExists: true,
+      shellStatus: "live",
+      environmentConnected: true,
+    } as const;
+    expect(resolveThreadOutboxDeliveryAction(existing)).toBe("send");
+    expect(resolveThreadOutboxDeliveryAction({ ...existing, environmentConnected: false })).toBe(
+      "wait",
+    );
+    // An unsynchronized shell can hide the newer message that superseded this one.
+    expect(resolveThreadOutboxDeliveryAction({ ...existing, shellStatus: "synchronizing" })).toBe(
+      "wait",
+    );
+    expect(resolveThreadOutboxDeliveryAction({ ...existing, shellStatus: "cached" })).toBe(
+      "wait",
+    );
+    expect(resolveThreadOutboxDeliveryAction({ ...existing, superseded: true })).toBe("restore");
     expect(
-      resolveThreadOutboxDeliveryAction({
-        isCreation: false,
-        threadExists: true,
-        shellStatus: "live",
-        environmentConnected: true,
-      }),
-    ).toBe("send");
-    expect(
-      resolveThreadOutboxDeliveryAction({
-        isCreation: false,
-        threadExists: true,
-        shellStatus: "live",
-        environmentConnected: false,
-      }),
+      resolveThreadOutboxDeliveryAction({ ...existing, superseded: true, shellStatus: "cached" }),
     ).toBe("wait");
+
+    const createdAt = "2026-06-08T10:00:00.000Z";
+    expect(
+      queuedThreadMessageSuperseded({
+        createdAt,
+        latestUserMessageAt: "2026-06-08T10:00:01.000Z",
+      }),
+    ).toBe(true);
+    expect(
+      queuedThreadMessageSuperseded({ createdAt, latestUserMessageAt: createdAt }),
+    ).toBe(false);
+    expect(
+      queuedThreadMessageSuperseded({
+        createdAt,
+        latestUserMessageAt: "2026-06-08T09:59:59.000Z",
+      }),
+    ).toBe(false);
+    expect(
+      queuedThreadMessageSuperseded({ createdAt, latestUserMessageAt: null }),
+    ).toBe(false);
+    expect(
+      queuedThreadMessageSuperseded({ createdAt, latestUserMessageAt: undefined }),
+    ).toBe(false);
+    expect(
+      queuedThreadMessageSuperseded({ createdAt, latestUserMessageAt: "not-a-date" }),
+    ).toBe(false);
+
+    // The server stamps a just-delivered queued message at acceptance, past everything queued
+    // behind it; when the newest user message is one of this client's own, it cannot supersede.
+    const ownId = MessageId.make("own-message");
+    const laterStamp = "2026-06-08T11:00:00.000Z";
+    expect(
+      queuedThreadMessageSuperseded({
+        createdAt,
+        latestUserMessageAt: laterStamp,
+        latestUserMessageId: ownId,
+        ownMessageIds: new Set([ownId]),
+      }),
+    ).toBe(false);
+    expect(
+      queuedThreadMessageSuperseded({
+        createdAt,
+        latestUserMessageAt: laterStamp,
+        latestUserMessageId: MessageId.make("other-client-message"),
+        ownMessageIds: new Set([ownId]),
+      }),
+    ).toBe(true);
+    expect(
+      queuedThreadMessageSuperseded({
+        createdAt,
+        latestUserMessageAt: laterStamp,
+        latestUserMessageId: null,
+        ownMessageIds: new Set([ownId]),
+      }),
+    ).toBe(true);
   });
 
   it("sends queued creations once connected and live, removing already-created ones", () => {
