@@ -122,6 +122,63 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
+  it.effect.each(["completes", "fails"] as const)(
+    "runs another provider's queued message past a usage limit when its turn %s",
+    (outcome) => {
+      const story = Story.make({
+        name: `queue-limit-passed-${outcome}`,
+        defaultModel: codexModel,
+        providers: { codex: { driver: "codex" }, codex_alt: { driver: "codex" } },
+      });
+      const { codex, codex_alt: alt } = story.providers;
+      const t1 = Thread.ref(`limit-passed-${outcome}`);
+      return story(
+        Story.when(Thread.create(t1, { modelSelection: codexModel })),
+        Story.when(Thread.send(t1, "limited")),
+        Story.turnStarts(t1, "limited"),
+        Story.when(Thread.queue(t1, "for-codex", { modelSelection: codexModel })),
+        Story.when(Thread.queue(t1, "for-alt", { modelSelection: altModel })),
+        Story.emit(
+          Provider.turnFailed(t1, {
+            message: "Usage limit reached",
+            class: "usage_limit",
+            code: "usage_limit",
+            resetInMs: 60 * 60_000,
+          }),
+        ),
+        // Nothing overtakes the limited message until the thread moves to another provider.
+        Story.resumeQueuedRuns(),
+        Story.runs(t1, ["failed", "queued", "queued"]),
+
+        Story.when(Thread.send(t1, "continue", { modelSelection: altModel })),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t1, /continue/, { provider: alt }),
+        ...(outcome === "completes"
+          ? [Story.emit(Provider.turnCompleted(t1))]
+          : [
+              // The failure holds its own provider's message; the limited one still waits for reset.
+              Story.emit(Provider.turnFailed(t1, { message: "Provider failed" })),
+              Story.runs(t1, ["failed", "queued", "queued:held", "failed"]),
+              Story.when(Thread.resumeQueue(t1)),
+            ]),
+        Story.turnStarts(t1, "for-alt", { provider: alt }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.projection(t1, (p) => {
+          const waiting = p.runs.filter((run) => run.status === "queued");
+          assert.deepEqual(
+            waiting.map((run) => [run.modelSelection, run.queueHeld === true]),
+            [[codexModel, false]],
+          );
+        }),
+
+        Story.advance("61 minutes"),
+        Story.resumeQueuedRuns(),
+        Story.turnStarts(t1, /for-codex/, { provider: codex }),
+      );
+    },
+  );
+
   it.effect(
     "starts queued agent and scheduled deliveries on a model selection set while they waited",
     () => {
