@@ -374,27 +374,31 @@ export function useComposerAttachmentIntake(input: {
     const keepDistinctFiles = async () => {
       if (repeatedFiles.length === 0 || questionAttachmentTarget) return;
       await pendingDraftWork.stageAttachment(attachmentTargetKey, async () => {
-        const distinct: ComposerFileAttachment[] = [];
+        let storedAll = true;
         for (const file of repeatedFiles) {
-          const draftFiles = getComposerDraft(attachmentDraftTarget)?.files ?? [];
-          const held = [...draftFiles, ...distinct].filter(
-            (candidate) => composerFileDedupKey(candidate) === composerFileDedupKey(file),
-          );
-          let drop = held.length === 0;
-          for (const candidate of held) {
-            if (drop) break;
+          // Another paste can add a match during a read, so read until none is left unread.
+          const compared = new Set<string>();
+          const nextHeld = () =>
+            getComposerDraft(attachmentDraftTarget)?.files.find(
+              (held) =>
+                !compared.has(held.id) && composerFileDedupKey(held) === composerFileDedupKey(file),
+            );
+          let held = nextHeld();
+          let drop = held === undefined;
+          while (held && !drop) {
+            compared.add(held.id);
             drop =
-              !candidate.file ||
-              !file.file ||
-              (await composerFilesHaveSameBytes(candidate.file, file.file));
+              !held.file || !file.file || (await composerFilesHaveSameBytes(held.file, file.file));
+            held = nextHeld();
           }
-          if (!drop) distinct.push(file);
+          if (drop) continue;
+          // Another paste may have taken the last slot during the read.
+          if (addFilesToDraft([file], undefined, { allowDuplicates: true }).length === 0) {
+            setThreadError(threadId, attachmentLimitError);
+            storedAll = false;
+          }
         }
-        if (distinct.length === 0) return true;
-        const stored = addFilesToDraft(distinct, undefined, { allowDuplicates: true });
-        // Another paste may have taken the last slot during the read.
-        if (stored.length < distinct.length) setThreadError(threadId, attachmentLimitError);
-        return stored.length === distinct.length;
+        return storedAll;
       });
     };
 
