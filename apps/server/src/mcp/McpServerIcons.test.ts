@@ -7,7 +7,7 @@ import * as Layer from "effect/Layer";
 import { FetchHttpClient } from "effect/http";
 
 import * as McpServerIcons from "./McpServerIcons.ts";
-import { faviconOrigins, redirectAllowed } from "./McpServerIcons.ts";
+import { faviconCandidates, faviconOrigins, redirectAllowed } from "./McpServerIcons.ts";
 
 it("looks for a favicon at the server's own address, then its registrable domain", () => {
   assert.deepStrictEqual(faviconOrigins(new URL("https://mcp.axiom.co/mcp")), [
@@ -37,6 +37,17 @@ it("looks for a favicon at the server's own address, then its registrable domain
   assert.deepStrictEqual(faviconOrigins(new URL("https://api.my-mcp.vercel.app/mcp")), [
     "https://api.my-mcp.vercel.app",
     "https://my-mcp.vercel.app",
+  ]);
+});
+
+it("tries every origin's favicon.ico before any PNG favicon", () => {
+  assert.deepStrictEqual(faviconCandidates(new URL("https://mcp.example.com/mcp")), [
+    "https://mcp.example.com/favicon.ico",
+    "https://example.com/favicon.ico",
+    "https://mcp.example.com/favicon.png",
+    "https://example.com/favicon.png",
+    "https://mcp.example.com/apple-touch-icon.png",
+    "https://example.com/apple-touch-icon.png",
   ]);
 });
 

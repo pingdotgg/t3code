@@ -61,6 +61,17 @@ export function faviconOrigins(url: URL): ReadonlyArray<string> {
 }
 
 /**
+ * Every origin's `favicon.ico` before any PNG: the PNG probes share the lookup's deadline, so a
+ * slow one must not cost an origin whose `favicon.ico` would have answered.
+ */
+export function faviconCandidates(url: URL): ReadonlyArray<string> {
+  const origins = faviconOrigins(url);
+  return ["/favicon.ico", "/favicon.png", "/apple-touch-icon.png"].flatMap((path) =>
+    origins.map((origin) => origin + path),
+  );
+}
+
+/**
  * Where a redirect may go: only within the origin it came from. Another site's name can resolve to
  * a private address, so an icon behind a cross-site redirect is simply not shown.
  */
@@ -176,11 +187,9 @@ const make = Effect.gen(function* () {
           source === undefined ? undefined : yield* advertisedImage(destination, source, headers);
         if (icon !== undefined) return icon;
       }
-      for (const origin of faviconOrigins(destination)) {
-        for (const path of ["/favicon.ico", "/favicon.png", "/apple-touch-icon.png"]) {
-          const icon = yield* image(origin + path).pipe(Effect.orElseSucceed(() => undefined));
-          if (icon !== undefined) return icon;
-        }
+      for (const candidate of faviconCandidates(destination)) {
+        const icon = yield* image(candidate).pipe(Effect.orElseSucceed(() => undefined));
+        if (icon !== undefined) return icon;
       }
       return undefined;
     },
