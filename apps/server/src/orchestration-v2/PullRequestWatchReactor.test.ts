@@ -1775,6 +1775,7 @@ describe("PullRequestWatchReactor sweep", () => {
         pullRequests: [link],
       };
       const reactor = yield* PullRequestWatchReactor.makeWithSource({
+        withSharedProjectReads: (effect: Effect.Effect<unknown>) => effect,
         watchFingerprint: () => Effect.succeed(null),
         invalidate: () => Effect.sync(() => void calls.push("invalidate")),
         detail: () =>
