@@ -159,7 +159,9 @@ describe("orderDiffFilesForReview", () => {
     ]);
   });
 
-  it("orders a dependency before a relative import with a URL fragment", () => {
+  it("distinguishes ES module fragments from literal hashes in CommonJS filenames", () => {
+    const commonJs = file("src/a.cjs", ['require("./z#v.cjs");']);
+    expect(order([commonJs, file("src/z#v.cjs")])).toEqual(["src/z#v.cjs", "src/a.cjs"]);
     const importer = file("src/a.mjs", ['import "./worker.mjs#instance";']);
     expect(order([importer, file("src/worker.mjs")])).toEqual(["src/worker.mjs", "src/a.mjs"]);
   });
