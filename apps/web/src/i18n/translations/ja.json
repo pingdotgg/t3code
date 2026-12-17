@@ -22963,6 +22963,29 @@
     " ",
     "of prompts were agents briefing agents"
   ],
+  "b1a10c2f5d147cbc": [
+    "of agent work in ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "one hour"
+    },
+    ", a full workday in 60 minutes (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")."
+  ],
+  "3640e4b987f56e5d": [
+    "of agent work in ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "one hour"
+    },
+    ", a full workday in 60 minutes."
+  ],
   "3e93ea0e9d27d3a6": [
     "of agent work compressed into ",
     {
@@ -23094,6 +23117,60 @@
       "c": "午後 8 時以降"
     },
     "。"
+  ],
+  "f2b0d03921b8ec76": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "prompts from your phone"
+  ],
+  "e92460dc8146bc71": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "live steers mid-run"
+  ],
+  "e0da46cce788c287": [
+    "You passed work across providers",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        " times"
+      ]
+    },
+    " ",
+    "(",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ")."
+  ],
+  "0ffd4d97ac9a53db": [
+    "PRs merged this year (~",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/week)."
   ],
   "3aa0a1810d399916": "PRs merged this year.",
   "e06cda182ed8ca68": [
@@ -23402,6 +23479,9 @@
   "e97fa2d9b3f2fcab": "プロバイダー間の引き継ぎ",
   "a4f7a35ce8b7c16d": "回のアクションをエージェントが実行。",
   "67df94c700e5ffca": "プロンプト 1 件",
+  "5e2ea4bfa6a2f7ec": [["pct"], "% merge rate · ", ["ratio"], "× actions/prompt"],
+  "32c51408e08d595e": [["pct"], "% merge rate"],
+  "a453091af40341d5": [["ratio"], "× actions/prompt"],
   "8a1f9bbe21d7c3c8": "前へ",
   "5eb8c8980296dbfb": "次へ",
   "c8f628c10dd40f1c": "再生",

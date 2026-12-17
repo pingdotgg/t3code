@@ -178,6 +178,10 @@ function buildWrappedCopy(gt: GT) {
     providerHandoffs: gt`Provider handoffs`,
     actionsTaken: gt`actions taken by your agents.`,
     onePrompt: gt`1 prompt`,
+    mergeRateLeverage: (pct: number, ratio: string) =>
+      gt`${{ pct }}% merge rate · ${{ ratio }}× actions/prompt`,
+    mergeRateOnly: (pct: number) => gt`${{ pct }}% merge rate`,
+    actionsPerPromptPill: (ratio: string) => gt`${{ ratio }}× actions/prompt`,
 
     /* ── Controls ── */
     previous: gt`Previous`,

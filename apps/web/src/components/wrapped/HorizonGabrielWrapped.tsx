@@ -158,7 +158,7 @@ const SLIDES: readonly Slide[] = [
   },
 ];
 const LAST = SLIDES.length - 1;
-const FULL_ORDER: readonly number[] = [0, 7, 3, 4, 6, 2, 1, 5, 8];
+const FULL_ORDER: readonly number[] = [0, 7, 3, 4, 6, 2, 5, 8];
 /* A recap built only from hosts older than Wrapped has usage but no threads or runs, so it keeps
    the two slides usage alone can fill: API value and models. */
 const USAGE_ONLY_ORDER: readonly number[] = [2, 6];
@@ -1371,7 +1371,18 @@ function TimeBeat({ model, vp, copy }: BeatProps) {
         </div>
         <p className="hz-statement hz-gap hz-fade" style={d(300)}>
           {hasBusiestHour ? (
-            busiestHourDateStr ? (
+            model.busiestHourAgentSeconds >= 28_800 ? (
+              busiestHourDateStr ? (
+                <T>
+                  of agent work in <b>one hour</b>, a full workday in 60 minutes (
+                  <Var>{busiestHourDateStr}</Var>).
+                </T>
+              ) : (
+                <T>
+                  of agent work in <b>one hour</b>, a full workday in 60 minutes.
+                </T>
+              )
+            ) : busiestHourDateStr ? (
               <T>
                 of agent work compressed into <b>one hour</b> (<Var>{busiestHourDateStr}</Var>).
               </T>
@@ -1779,6 +1790,27 @@ function RhythmBeat({ model, vp, onHold, copy }: BeatProps) {
           <p className="hz-statement hz-gap hz-fade" style={{ textWrap: "balance", ...d(300) }}>
             <TimingReason timing={model.timing} fallback={copy.freeSpiritReason} />
           </p>
+          {model.mobilePrompts > 0 || model.liveSteers > 0 ? (
+            <p className="hz-mono hz-fade" style={{ marginTop: 10, ...d(420) }}>
+              {model.mobilePrompts > 0 ? (
+                <T>
+                  <b>
+                    <Var>{model.mobilePrompts.toLocaleString("en-US")}</Var>
+                  </b>{" "}
+                  prompts from your phone
+                </T>
+              ) : null}
+              {model.mobilePrompts > 0 && model.liveSteers > 0 ? " · " : null}
+              {model.liveSteers > 0 ? (
+                <T>
+                  <b>
+                    <Var>{model.liveSteers.toLocaleString("en-US")}</Var>
+                  </b>{" "}
+                  live steers mid-run
+                </T>
+              ) : null}
+            </p>
+          ) : null}
         </div>
         <div
           style={{
@@ -2020,46 +2052,59 @@ function ModelsBeat({ model, vp, onOpenUsage, copy }: BeatProps) {
     <>
       <div className="hz-copy">
         {topModel ? (
-          <div
-            style={{
-              display: "flex",
-              flexDirection: portrait ? "column" : "row",
-              justifyContent: "space-between",
-              alignItems: portrait ? "flex-start" : "baseline",
-              /* Stacked, the gap has to clear a descender in the model's name. */
-              gap: portrait ? Math.round(leadSize * 0.2) : 24,
-            }}
-          >
+          <>
             <div
               style={{
-                fontSize: leadSize,
-                fontWeight: 700,
-                letterSpacing: "-0.058em",
-                lineHeight: 0.94,
-                marginLeft: "-0.03em",
-                whiteSpace: "nowrap",
-                color: topAccent,
+                display: "flex",
+                flexDirection: portrait ? "column" : "row",
+                justifyContent: "space-between",
+                alignItems: portrait ? "flex-start" : "baseline",
+                /* Stacked, the gap has to clear a descender in the model's name. */
+                gap: portrait ? Math.round(leadSize * 0.2) : 24,
               }}
             >
-              <Mask ms={140}>{topModel.name}</Mask>
+              <div
+                style={{
+                  fontSize: leadSize,
+                  fontWeight: 700,
+                  letterSpacing: "-0.058em",
+                  lineHeight: 0.94,
+                  marginLeft: "-0.03em",
+                  whiteSpace: "nowrap",
+                  color: topAccent,
+                }}
+              >
+                <Mask ms={140}>{topModel.name}</Mask>
+              </div>
+              <div
+                className="hg-num"
+                style={{
+                  fontSize: leadPct,
+                  fontWeight: 700,
+                  letterSpacing: "-0.055em",
+                  lineHeight: 0.94,
+                  whiteSpace: "nowrap",
+                  color: "#0E1015",
+                  ...(portrait ? inkInset(String(topModel.pct)) : {}),
+                }}
+              >
+                <Mask ms={220}>
+                  <Count to={topModel.pct} ms={300} />%
+                </Mask>
+              </div>
             </div>
-            <div
-              className="hg-num"
-              style={{
-                fontSize: leadPct,
-                fontWeight: 700,
-                letterSpacing: "-0.055em",
-                lineHeight: 0.94,
-                whiteSpace: "nowrap",
-                color: "#0E1015",
-                ...(portrait ? inkInset(String(topModel.pct)) : {}),
-              }}
-            >
-              <Mask ms={220}>
-                <Count to={topModel.pct} ms={300} />%
-              </Mask>
-            </div>
-          </div>
+            {conduit && handoffs > 0 ? (
+              <p className="hz-statement hz-gap hz-fade" style={d(360)}>
+                <T>
+                  You passed work across providers{" "}
+                  <b>
+                    <Var>{handoffs.toLocaleString("en-US")}</Var> times
+                  </b>{" "}
+                  (<Var>{conduit.label}</Var>).
+                </T>
+              </p>
+            ) : null}
+          </>
         ) : (
           <div>
             <div className="hz-headline">
@@ -2322,12 +2367,28 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
   const blockTop = hy - blockSide;
   const staffH = 34;
 
+  const mergeRatePct =
+    hasMergedPrs && model.linkedPullRequests >= model.mergedPullRequests
+      ? Math.round((model.mergedPullRequests / model.linkedPullRequests) * 100)
+      : null;
+  const activeWeeks = Math.max(1, model.activeDays / 7);
+  const prsPerWeekStr =
+    hasMergedPrs && model.activeDays >= 7
+      ? (model.mergedPullRequests / activeWeeks).toFixed(1)
+      : null;
+
   const payoffPill =
-    model.linkedPullRequests > 0
-      ? copy.pullRequests(model.linkedPullRequests)
-      : model.subagentsSpawned > 0
-        ? copy.subagents(model.subagentsSpawned)
-        : null;
+    mergeRatePct !== null && showRatio
+      ? copy.mergeRateLeverage(mergeRatePct, ratioRounded.toLocaleString("en-US"))
+      : mergeRatePct !== null
+        ? copy.mergeRateOnly(mergeRatePct)
+        : showRatio
+          ? copy.actionsPerPromptPill(ratioRounded.toLocaleString("en-US"))
+          : model.linkedPullRequests > 0
+            ? copy.pullRequests(model.linkedPullRequests)
+            : model.subagentsSpawned > 0
+              ? copy.subagents(model.subagentsSpawned)
+              : null;
 
   /* The legend shares its row with the "1 prompt" label; a longer language drops layers to fit. */
   const monoPx = portrait ? clamp(10.5, w * 0.027, 13) : clamp(14, w * 0.012, 18);
@@ -2365,7 +2426,13 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
         <p className="hz-statement hz-gap hz-fade" style={d(320)}>
           {hasMergedPrs ? (
             <>
-              <T>PRs merged this year.</T>
+              {prsPerWeekStr ? (
+                <T>
+                  PRs merged this year (~<Var>{prsPerWeekStr}</Var>/week).
+                </T>
+              ) : (
+                <T>PRs merged this year.</T>
+              )}
               {hasLines ? (
                 <>
                   {portrait ? <br /> : " "}

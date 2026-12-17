@@ -724,17 +724,26 @@ const make = Effect.gen(function* () {
           AND last_run_at >= ${utcStart}
           AND last_run_at < ${utcEnd}
       `,
-      // Aggregate checkpoint diff totals with per-checkpoint outlier cap so vendored lockfiles don't dominate.
+      // Aggregate checkpoint diff totals from payload_json.files with a 50k/checkpoint outlier cap.
       sql<CheckpointAggRow>`
         SELECT
-          COALESCE(SUM(MIN(COALESCE(CAST(json_extract(payload_json, '$.filesTotal.additions') AS INTEGER), 0), 50000)), 0) AS "linesAdded",
-          COALESCE(SUM(MIN(COALESCE(CAST(json_extract(payload_json, '$.filesTotal.deletions') AS INTEGER), 0), 50000)), 0) AS "linesDeleted",
-          COALESCE(SUM(COALESCE(CAST(json_extract(payload_json, '$.filesTotal.count') AS INTEGER), 0)), 0) AS "filesEdited"
-        FROM orchestration_v2_projection_checkpoints
-        WHERE status = 'ready'
-          AND captured_at >= ${utcStart}
-          AND captured_at < ${utcEnd}
-          AND instr(payload_json, '"filesTotal"') > 0
+          COALESCE(SUM(MIN(cp_add, 50000)), 0) AS "linesAdded",
+          COALESCE(SUM(MIN(cp_del, 50000)), 0) AS "linesDeleted",
+          COALESCE(SUM(cp_files), 0) AS "filesEdited"
+        FROM (
+          SELECT
+            COALESCE(SUM(CAST(json_extract(f.value, '$.additions') AS INTEGER)), 0) AS cp_add,
+            COALESCE(SUM(CAST(json_extract(f.value, '$.deletions') AS INTEGER)), 0) AS cp_del,
+            COUNT(*) AS cp_files
+          FROM orchestration_v2_projection_checkpoints c,
+               json_each(c.payload_json, '$.files') f
+          WHERE c.status = 'ready'
+            AND c.captured_at >= ${utcStart}
+            AND c.captured_at < ${utcEnd}
+            AND json_valid(c.payload_json)
+            AND json_type(c.payload_json, '$.files') = 'array'
+          GROUP BY c.checkpoint_id
+        )
       `,
       // Distinguish human prompts vs agent-to-agent prompts, mobile prompts, and live steers.
       sql<PromptSignalAggRow>`
