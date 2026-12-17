@@ -2085,7 +2085,7 @@ interface ActiveAcpTurn {
   appContextOffered?: ReadonlyMap<string, string> | undefined;
   readonly appContextCommittedSequence: Map<string, number>;
   appContextSequence: number;
-  consumedPromptMessageId?: string | null;
+  consumedPromptMessageId?: string;
   readonly user: ActiveTextStream;
   readonly assistant: ActiveTextStream;
   readonly reasoning: ActiveTextStream;
@@ -8601,10 +8601,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               update.sessionUpdate === "user_message" &&
               Equal.equals(update.content, context.outgoingPrompt)
             ) {
-              if (update.messageId === undefined) {
-                context.consumedPromptMessageId = null;
-                return;
-              }
               context.consumedPromptMessageId = update.messageId;
             }
             if (
