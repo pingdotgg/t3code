@@ -2492,7 +2492,11 @@ it.layer(
           .pipe(Effect.forkChild({ startImmediately: true }));
         yield* completeFallback("project");
         yield* Fiber.join(fallback);
-        const completeDirect = yield* h.nextScan("/workspace");
+        // A request that settles for the fallback returns here without scanning.
+        const completeDirect = yield* Effect.raceFirst(
+          h.nextScan("/workspace"),
+          Fiber.join(direct).pipe(Effect.andThen(Effect.die("answered from the project scan"))),
+        );
         yield* completeDirect("worktree");
         assert.deepEqual(
           (yield* Fiber.join(direct))[0]?.workspaceSnapshots
