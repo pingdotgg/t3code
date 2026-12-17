@@ -463,7 +463,7 @@ export function resolveCurrentOriginPairingUrl(
     return null;
   }
   // Every `.localhost` name resolves to loopback (RFC 6761), so it names the scanning device.
-  if (url.hostname.endsWith(".localhost")) return null;
+  if (/(?:^|\.)localhost\.?$/u.test(url.hostname)) return null;
   return setPairingTokenOnUrl(url, credential).toString();
 }
 
