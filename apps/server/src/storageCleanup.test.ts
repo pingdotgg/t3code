@@ -1250,7 +1250,7 @@ it.live("walks a task folder's checkouts before taking its workspace lease", () 
           lstat: (target) =>
             Effect.gen(function* () {
               if (target === slowPath && leaseFreeWhileWalking === undefined) {
-                const lease = yield* withWorkspaceLease(root, Effect.void).pipe(
+                const lease = yield* withTurnStartLease(root, Effect.void).pipe(
                   Effect.timeoutOption("2 seconds"),
                 );
                 leaseFreeWhileWalking = Option.isSome(lease);
@@ -1618,6 +1618,7 @@ const { statSync, unlinkSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { T3_WORKTREE_PROJECT_PATH: project, T3_WORKTREE_BRANCH: branch } = process.env;
 const nested = join(project, "nested");
+const cloneSource = ${JSON.stringify(teardownClone ? folder : null)};
 const [operation, requiredFile] = process.argv.slice(2);
 if (operation === "create") {
   execFileSync("git", ["worktree", "add", "-b", branch, project, "main"]);
@@ -1626,9 +1627,9 @@ if (operation === "create") {
 } else {
   statSync(join(nested, requiredFile));
   unlinkSync("task-cache");
-  if (process.env.CLONE_INTO) {
+  if (cloneSource !== null) {
     unlinkSync(join(nested, "task-cache"));
-    execFileSync("git", ["clone", "-q", process.env.CLONE_INTO, join(nested, "task-cache")]);
+    execFileSync("git", ["clone", "-q", cloneSource, join(nested, "task-cache")]);
   }
 }`,
         );
@@ -1637,7 +1638,7 @@ if (operation === "create") {
           JSON.stringify({
             worktreeLayout: {
               create: "node layout.cjs create",
-              remove: `${teardownClone ? `CLONE_INTO=${folder} ` : ""}node layout.cjs remove ${ignoredNestedCheckout ? "task-cache" : "tracked.txt"}`,
+              remove: `node layout.cjs remove ${ignoredNestedCheckout ? "task-cache" : "tracked.txt"}`,
             },
           }),
         );
