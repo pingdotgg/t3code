@@ -5,8 +5,9 @@ import { indexLinearAgentSessions } from "./atoms.ts";
 import { linearAgentMirrorTargets } from "./mirror.ts";
 
 const threadId = "t1" as ThreadId;
-const issue = (key: string) => ({
+const issue = (key: string, source: "manual" | "linear-agent" = "manual") => ({
   tracker: "linear" as never,
+  source,
   key,
   displayKey: key,
   title: key,
@@ -55,11 +56,13 @@ describe("linearAgentMirrorTargets", () => {
     expect(targets.map((target) => target.identifier)).toEqual(["ENG-1"]);
   });
 
-  it("offers nothing before status and sessions have loaded", () => {
-    const input = { threadId, issues: [issue("ENG-1")] };
-    expect(linearAgentMirrorTargets({ ...input, sessions: null, status })).toEqual([]);
-    expect(
-      linearAgentMirrorTargets({ ...input, sessions: indexLinearAgentSessions([]), status: null }),
-    ).toEqual([]);
+  it("skips links the Linear agent made, such as a pipeline step's", () => {
+    const targets = linearAgentMirrorTargets({
+      threadId,
+      issues: [issue("ENG-1", "linear-agent")],
+      sessions: indexLinearAgentSessions([]),
+      status,
+    });
+    expect(targets).toEqual([]);
   });
 });

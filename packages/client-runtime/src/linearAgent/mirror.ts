@@ -17,7 +17,7 @@ export interface LinearMirrorTarget {
 export function linearAgentMirrorTargets(input: {
   readonly threadId: ThreadId;
   readonly issues: ReadonlyArray<
-    Pick<ThreadIssueLink, "tracker" | "key" | "displayKey" | "title" | "url">
+    Pick<ThreadIssueLink, "tracker" | "key" | "displayKey" | "title" | "url" | "source">
   >;
   readonly sessions: Pick<LinearAgentSessionIndex, "liveThreadIssues"> | null;
   readonly status: Pick<LinearAgentStatus, "enabled" | "state" | "installs" | "routes"> | null;
@@ -42,7 +42,8 @@ export function linearAgentMirrorTargets(input: {
   const seen = new Set<string>();
   const targets: Array<LinearMirrorTarget> = [];
   for (const issue of input.issues) {
-    if (issue.tracker !== "linear") continue;
+    // The agent's own link belongs to work it already mirrors, such as a pipeline step.
+    if (issue.tracker !== "linear" || issue.source === "linear-agent") continue;
     const identifier = issue.key.trim();
     const team = identifier.slice(0, identifier.lastIndexOf("-")).toLowerCase();
     if (!enabledTeams.has(team) || seen.has(identifier.toLowerCase())) continue;

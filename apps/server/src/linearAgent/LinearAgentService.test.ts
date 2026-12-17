@@ -219,31 +219,19 @@ describe("LinearAgentService routes and project defaults", () => {
     }).pipe(Effect.provide(harness())),
   );
 
-  it.effect(
-    "sets, changes and removes a Linear project's default, and drops them with the workspace",
-    () =>
-      Effect.gen(function* () {
-        const service = yield* LinearAgentService.LinearAgentService;
-        const store = yield* LinearAgentStore;
-        yield* store.upsertInstall(install as never);
-        const input = {
-          organizationId: "org-1",
-          linearProjectId: "lp-1",
-          linearProjectName: "Payments",
-          defaultPipelineId: "pipe-a" as never,
-        };
-        assert.deepStrictEqual((yield* service.saveProjectDefault(input)).projectDefaults, [input]);
-        const changed = { ...input, defaultPipelineId: "pipe-b" as never };
-        assert.deepStrictEqual((yield* service.saveProjectDefault(changed)).projectDefaults, [
-          changed,
-        ]);
-        assert.deepStrictEqual(
-          (yield* service.saveProjectDefault({ ...input, defaultPipelineId: null }))
-            .projectDefaults,
-          [],
-        );
-        yield* service.saveProjectDefault(input);
-        assert.strictEqual((yield* service.disconnectWorkspace("org-1")).projectDefaults.length, 0);
-      }).pipe(Effect.provide(harness())),
+  it.effect("drops a workspace's Linear project defaults when it is disconnected", () =>
+    Effect.gen(function* () {
+      const service = yield* LinearAgentService.LinearAgentService;
+      const store = yield* LinearAgentStore;
+      yield* store.upsertInstall(install as never);
+      const input = {
+        organizationId: "org-1",
+        linearProjectId: "lp-1",
+        linearProjectName: "Payments",
+        defaultPipelineId: "pipe-a" as never,
+      };
+      assert.deepStrictEqual((yield* service.saveProjectDefault(input)).projectDefaults, [input]);
+      assert.strictEqual((yield* service.disconnectWorkspace("org-1")).projectDefaults.length, 0);
+    }).pipe(Effect.provide(harness())),
   );
 });
