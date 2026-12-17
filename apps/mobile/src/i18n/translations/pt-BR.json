@@ -8071,7 +8071,13 @@
   "82aeb2358dc16045": ["Aguardando ", ["groups"]],
   "1bd9dfcadea4c554": ["Executando ", ["groups"]],
   "5caab9cd43475707": ["Aguardando você · ", ["kind"]],
-  "ece450a743ee54dc": ["Aguardando você · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Aguardando você · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Precisa de você",
   "94d9357656f20c22": ["Aguardando você · ", ["tasks"]],
   "d0a56145cb89b208": "Aguardando um subagente",
@@ -13362,6 +13368,67 @@
       "v": "v"
     }
   ],
+  "68597236ccd42185": [["pct"], "% cache · BYO sub"],
+  "443d5c52dc005bbd": [["pct"], "% cache · ", ["amount"], " saved · BYO sub"],
+  "99893256bc171fd8": "Code Wrapped",
+  "eccddbec0223f2bc": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% FRESH"
+  ],
+  "42f032566d9dc2a2": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% CACHED"
+  ],
+  "74507ade12eb7ef2": "1 PROMPT",
+  "f6176bb29ae856e5": "AGENT ACTIONS",
+  "f1c45ca870d7c8d6": "TOKENS PROCESSED",
+  "34c3a9159e0ff298": "API-EQUIVALENT VALUE",
+  "d8eb6be2eaa912d1": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokens processed"
+  ],
+  "348c66695219cb06": "Peak agents",
+  "9fd6d666750adc9c": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " threads ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " subagents"
+  ],
+  "2360ffcc942af636": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% of prompts"
+  ],
+  "913964363f912c1a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " solo · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "×"
+  ],
   "f86e230035fbc5eb": "Filtrar issues",
   "34bb3200495d37ad": "Filtrar pull requests",
   "51e4c77f8ed218f0": [
@@ -13618,7 +13685,14 @@
   "9f93cd2411723c4a": "Toque e segure uma thread. Escolha “Mais” → “Adicionar ao grupo” ou, se já estiver em um grupo, “Mais” → “Grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "3842b7c563d94e76": "Toque e segure uma thread. Em “Mais” e depois “Organizar”, se aparecer, escolha “Adicionar ao grupo” ou “Mover para o grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread"],
+        "other": [["shown"], " threads"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Mostra as threads do grupo.",
@@ -14397,49 +14471,35 @@
   "ceb4242ee7f60206": "Coder do entardecer",
   "3d64c0d0d873ab15": "Coruja noturna",
   "d1865d9bb397fb7e": "Espírito livre",
-  "f4df21fc7afcaea7": [["count"], " execuções das 4h às 9h"],
-  "61311f771a8e3fb7": [["count"], " execuções das 9h às 12h"],
-  "5c9fda22f96c4be3": [["count"], " execuções das 12h às 17h"],
-  "c911aa82fdd85e96": [["count"], " execuções das 17h às 20h"],
-  "2e7976ad287d5007": [["count"], " execuções das 20h às 4h"],
-  "1a8ee9bb8444c0a5": "Solo.",
-  "b22f98a859c1e3cd": "No repeat.",
-  "972c959356d9a04e": "Dueto.",
-  "23cdbd9b668303c9": "Aleatório.",
-  "02ae34c0ca4240e6": "Wrapped",
   "76849f77dcd74b79": "Antes de",
   "e5c030bda7493a5c": "Turma",
   "4c96320e43c1ba0a": "alfa.",
   "8dcd5584e397cd16": "Alfa.",
   "0fe76928984ddf63": "Beta.",
-  "cdbf85b47d547b11": "Antes do primeiro marco alfa",
-  "c385de921168cb88": "Era alfa no T3 Code",
-  "4c53a61e8085969e": "Era beta do T3 Code",
   "059133726c844881": "SUA ERA T3",
   "98927253bb5ec442": ["Primeira conversa salva · ", ["day"]],
-  "350507d11a5d59f6": "Você enviou",
+  "db7ebfa7720f92d3": [["length"], "-day streak · ", ["span"]],
+  "30d546152b8e1653": "API-EQUIVALENT VALUE",
+  "e084bda583ef7e10": "TOKENS PROCESSED",
+  "c950071a5893b663": [["tokens"], " tokens processed"],
+  "b09e333b84d74571": [["amount"], " saved"],
+  "5a3cf21168333f3d": [["pct"], "% cached"],
+  "772e56454afd04d5": "PEAK CONCURRENCY",
+  "53ac757b32adf3bf": "Peak agents at once.",
+  "6f4bf53a34bd74d5": [["threads"], " threads · ", ["subagents"], " subagents"],
+  "1628bd36235631f4": "worked autonomously.",
+  "36c88d50c4241915": "LONGEST SOLO",
+  "2d28eb2754536836": "STOP PRESSED",
   "5ba68b97d107bd1a": "prompts",
-  "874969fd1a336a84": [["threads"], " conversas · 1 máquina"],
-  "b9cf01ba95562baf": [["threads"], " conversas · ", ["count"], " máquinas"],
-  "7060f3230adc422d": "DIAS ATIVOS",
-  "087d6ff5fa148d12": [["days"], " dias ativos"],
-  "fa943ea4a39887d4": ["Sequência de ", ["days"], " dias · ", ["span"]],
-  "3865347da09cc119": "Dias mais intensos",
-  "792aea77c5ad1101": "Dia mais intenso",
-  "6947716a22614b8f": "execuções cada",
-  "586553dd0e3ad587": "execuções de agentes",
-  "839765ad03647c33": ["Você atingiu o mesmo pico duas vezes. ", ["first"], " e ", ["second"], "."],
-  "9a7ebb4e36716794": ["Seu maior dia do ano foi ", ["day"], "."],
+  "5234e37f28c1f6f1": "threads",
   "2b40652a58d7ef60": "SUA PERSONALIDADE DEV",
-  "2804280b68193240": "Sem pico único",
   "1b1d2ee157478e7c": ["Horário de pico · ", ["hour"]],
-  "d11bb32e1cf2278a": "Seu elenco · tokens",
-  "b200caf821f6f0b3": "Seu elenco · turnos de modelo",
-  "9ed5508f0bc1e2fa": "Outros modelos",
   "c2aba98788afb139": ["Meu ", ["year"]],
-  "d100f3894fe2d2c7": "CONVERSAS",
   "af5d5f051cbd7966": "MODELO PRINCIPAL",
-  "933e38e85e8ab39d": "HORA DE PICO",
+  "c941bec7d750a24a": "AGENT LEVERAGE",
+  "70523e2d95fcf776": "agent actions executed.",
+  "3be37d5857fe31a2": "Peak agents",
+  "906e997a1aabac48": [["pct"], "% of prompts"],
   "3a715cdd915d06c5": "Rever",
   "4f7e1f3e9296823d": "Uma máquina",
   "8f9fffc1bb483d73": [["count"], " máquinas"],
@@ -14454,19 +14514,19 @@
   "84766be232769a8c": "Sem prompts",
   "9ebac7dbd2f502bb": "ainda.",
   "c8a3e99799378b96": "Inicie uma conversa para começar.",
-  "56157f66f60c21e6": ["WRAPPED ", ["year"]],
   "5eb8c8980296dbfb": "Próximo",
+  "7fac7f6b896f0afc": ["Wrapped ", ["year"]],
+  "11cfcc662c90ba50": ["Code Wrapped ", ["year"]],
   "edb62033d5bb5ea0": "Ver meu ano",
-  "af55bf1114a96f85": "CONECTE UM SERVIDOR T3 CODE PARA COMEÇAR",
-  "817d426bbe227e4a": "1 MÁQUINA PRONTA",
-  "0b0f397ec48fc4a2": [["count"], " MÁQUINAS PRONTAS"],
   "f870e34a14ad3a3c": "Abrir Wrapped 2026",
   "8eb93ed98bb2769e": "WRAPPED 2026",
   "4d820e4ff9ef13b2": "Veja seu ano em todas as máquinas conectadas",
   "115c69de3202f664": "Abrir",
   "ab54e301106724ea": "Fechar Wrapped",
   "80214467bdbfa88b": ["Slide ", ["current"], " de ", ["total"]],
-  "5fc4ddb22bcb7f86": "Wrapped",
+  "7ac89ba0b3b137c2": "Before Alpha",
+  "425d40282fb319c8": "Class of Beta",
+  "d6f4904f061fd98b": "Class of Alpha",
   "eb8992acf5d4544f": "SUA ERA T3",
   "d46104237a557973": [
     "Primeira conversa salva · ",
@@ -14475,35 +14535,27 @@
       "v": "v"
     }
   ],
-  "9601fa9a2af1ffbf": "Você enviou",
-  "62e9c1042298d66f": "prompts",
-  "2d98b4013f057ef3": [
+  "aeabcefe05fef6c3": [
     {
       "i": 1,
       "v": "v"
     },
-    " conversas · 1 máquina"
-  ],
-  "1b60e25ce4c82be7": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " conversas · ",
+    " prompts ·",
+    " ",
     {
       "i": 2,
       "v": "v"
     },
-    " máquinas"
-  ],
-  "ff31b8b586635648": "Dias ativos",
-  "325eecfcb9dcedbb": [
+    " threads ·",
+    " ",
     {
-      "i": 1,
+      "i": 3,
       "v": "v"
     },
-    " dias ativos"
+    " active days"
   ],
+  "62e9c1042298d66f": "prompts",
+  "c446865d1f4f2925": "threads",
   "f83d432c2f599372": [
     "Sequência de ",
     {
@@ -14516,54 +14568,63 @@
       "v": "v"
     }
   ],
-  "fa013e90fb16cac9": "Dias mais intensos",
-  "402f5fd9afd66334": "Dia mais intenso",
-  "1a0947c75e37cd7f": "execuções cada",
-  "8ca809ab19854b67": "execuções de agentes",
-  "1eef50f727ce45bf": [
-    "Você atingiu o mesmo pico duas vezes. ",
+  "6316fb137a5ff54a": "PEAK CONCURRENCY",
+  "d4a101ef070613c1": "Peak agents at once.",
+  "6c8d2f58e1a29366": [
     {
       "i": 1,
       "v": "v"
     },
-    " e ",
+    " threads · ",
     {
       "i": 2,
       "v": "v"
     },
-    "."
+    " ",
+    "subagents"
   ],
-  "98f668a6d38df179": [
-    "Seu maior dia do ano foi ",
+  "9bc6f3eba0d9d094": "worked autonomously.",
+  "92555ca92bfa27b5": "24-HOUR DAYS",
+  "98b7766824fc6279": "40-HOUR WORKWEEKS",
+  "221a5ed552eee367": [
+    "LONGEST SOLO · ",
     {
       "i": 1,
       "v": "v"
     },
-    "."
+    "% OF A DAY"
   ],
+  "46616ce1015f875c": "STOP PRESSED",
   "37fffd5020f9803a": "SUA PERSONALIDADE DEV",
-  "5d4dc8cc9544efed": "Sem pico único",
-  "847a9c7d0b8047e9": [
-    "Horário de pico · ",
+  "7eedeeb47c05bca8": [
     {
       "i": 1,
       "v": "v"
-    }
+    },
+    " · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " peak"
   ],
-  "2a6a1c2a17099239": "Seu elenco · tokens",
-  "7cf10e92ea0e160b": "Seu elenco · turnos de modelo",
-  "1c58e91eaea342d6": "Outros modelos",
-  "5cd51e30c57588d6": "CONVERSAS",
-  "683e4a2c932b85f5": "DIAS ATIVOS",
   "790531e866cded9a": "MODELO PRINCIPAL",
-  "4c23296a9177cec5": "HORA DE PICO",
-  "0e00b6707f2eeab0": [
-    "WRAPPED ",
+  "689dcd1382738687": "AGENT LEVERAGE",
+  "8349fe6d3b34d5cd": "agent actions executed.",
+  "90cb5d2469dce24b": [
     {
       "i": 1,
       "v": "v"
-    }
+    },
+    " LINKED PRS"
   ],
+  "74f44b168cceb15d": "Show $",
+  "70b672e4635a8b7e": "Hide $",
+  "cd8ccd4b937873e1": "Dark",
+  "fdd81c55ee7946f3": "Light",
+  "13488d9b83ff07dc": "Share",
+  "8dd9d6a52f3dd876": "Replay",
+  "9db16884c1c9d324": "Back",
   "16728a3fd4420802": "Uma máquina",
   "224ba0d341d5ae9e": [
     {
@@ -14593,15 +14654,16 @@
   "28de21c5967a60ff": "Sem prompts",
   "fe8402d57690f680": "ainda.",
   "f603a12cbb2dadaa": "Inicie uma conversa para começar.",
-  "62cdb35bf70914a6": "CONECTE UM SERVIDOR T3 CODE PARA COMEÇAR",
-  "425eb9c8c953b417": "1 MÁQUINA PRONTA",
-  "52e393dd3e196f09": [
+  "ab13c5c335b86656": [
+    "Wrapped ",
     {
       "i": 1,
       "v": "v"
-    },
-    " MÁQUINAS PRONTAS"
+    }
   ],
+  "77b5f98f1f9a4ca7": "Next",
+  "0f8bee1d8602ddf7": "Reconnect",
+  "39f4c68f8012fc31": "Get my year",
   "7d904f6a0af06682": "indisponível.",
   "2eb3d48e280e097b": "indisponível."
 }

@@ -1,35 +1,129 @@
 import { useNavigation } from "@react-navigation/native";
-import { formatCount, formatPercent, formatTokens } from "@t3tools/shared/usageFormat";
+import { formatCount } from "@t3tools/shared/usageFormat";
 import {
   buildWrappedStoryModel,
   formatWrappedHour,
-  formatWrappedLongDate,
   formatWrappedShortDate,
   formatWrappedStreakSpan,
-  type WrappedModelHabitVariant,
-  type WrappedSlideId,
   type WrappedStoryModel,
   type WrappedTimingVariant,
 } from "@t3tools/shared/wrappedStoryModel";
 import { T, useGT, Var } from "gt-react-native";
 import { useState } from "react";
-import { Pressable, ScrollView, Share, View } from "react-native";
+import { Pressable, ScrollView, Share, StatusBar, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
-import { IconButton } from "../../components/ui/IconButton";
 import { environmentCatalog } from "../../connection/catalog";
-import { cn } from "../../lib/cn";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useWrapped, useWrappedMachines } from "../../state/wrapped";
-import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
+import {
+  deriveValueMetrics,
+  FleetGitGraph,
+  formatDurationShort,
+  formatHoursHero,
+  formatMinuteLabel,
+  GraphicBentoCard,
+  graphicModelInk,
+  LeverageAreaBlocks,
+  ModelsSpectrumBar,
+  OriginCadenceChart,
+  PALETTE,
+  RhythmSpectrumChart,
+  T3HorizonCover,
+  TimeRuler,
+  ValueVessel,
+} from "./WrappedHorizonVisuals";
 
 const WRAPPED_YEAR = 2026;
-const HOURS_24 = [
-  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-] as const;
+
+type ChapterId =
+  | "origin"
+  | "value"
+  | "fleet"
+  | "time"
+  | "rhythm"
+  | "models"
+  | "leverage"
+  | "finale";
+
+interface ChapterSpec {
+  readonly id: ChapterId;
+  readonly bg: string;
+  readonly ink: string;
+  readonly dim: string;
+  readonly accent: string;
+  readonly dark: boolean;
+}
+
+const CHAPTERS: readonly ChapterSpec[] = [
+  {
+    id: "origin",
+    bg: PALETTE.paper,
+    ink: PALETTE.paperInk,
+    dim: "rgba(14,16,21,0.64)",
+    accent: PALETTE.cobalt,
+    dark: false,
+  },
+  {
+    id: "value",
+    bg: PALETTE.emerald,
+    ink: "#F6F1E1",
+    dim: "rgba(246,241,225,0.72)",
+    accent: PALETTE.mint,
+    dark: true,
+  },
+  {
+    id: "fleet",
+    bg: PALETTE.cobalt,
+    ink: "#FFFFFF",
+    dim: "rgba(255,255,255,0.78)",
+    accent: PALETTE.sky,
+    dark: true,
+  },
+  {
+    id: "time",
+    bg: PALETTE.obsidian,
+    ink: "#FFFFFF",
+    dim: "rgba(255,255,255,0.66)",
+    accent: PALETTE.coral,
+    dark: true,
+  },
+  {
+    id: "rhythm",
+    bg: PALETTE.golden,
+    ink: PALETTE.espresso,
+    dim: "rgba(25,20,18,0.66)",
+    accent: PALETTE.sunset,
+    dark: false,
+  },
+  {
+    id: "models",
+    bg: PALETTE.paperCream,
+    ink: PALETTE.paperInk,
+    dim: "rgba(14,16,21,0.64)",
+    accent: PALETTE.terracotta,
+    dark: false,
+  },
+  {
+    id: "leverage",
+    bg: PALETTE.vermilion,
+    ink: PALETTE.vermilionInk,
+    dim: "rgba(255,246,236,0.86)",
+    accent: PALETTE.vermilionDark,
+    dark: true,
+  },
+  {
+    id: "finale",
+    bg: PALETTE.finaleBg,
+    ink: "#F5F6F8",
+    dim: "rgba(245,246,248,0.62)",
+    accent: "#E2E8F0",
+    dark: true,
+  },
+];
 
 function resolveLocalTimeZone(): string {
   return new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -52,147 +146,111 @@ function timingHeadline(timing: WrappedTimingVariant, gt: ReturnType<typeof useG
   }
 }
 
-function timingWindowText(
-  timing: WrappedTimingVariant,
-  count: number,
-  gt: ReturnType<typeof useGT>,
-): string {
-  const formatted = formatCount(count);
-  switch (timing) {
-    case "early-bird":
-      return gt`${{ count: formatted }} runs from 4–9 AM`;
-    case "morning-person":
-      return gt`${{ count: formatted }} runs from 9 AM–12 PM`;
-    case "afternoon-ace":
-      return gt`${{ count: formatted }} runs from 12–5 PM`;
-    case "sunset-coder":
-      return gt`${{ count: formatted }} runs from 5–8 PM`;
-    case "night-owl":
-      return gt`${{ count: formatted }} runs from 8 PM–4 AM`;
-    case "free-spirit":
-      return gt`No single peak`;
-  }
+function eraShortLabel(era: WrappedStoryModel["era"], gt: ReturnType<typeof useGT>): string {
+  if (era === "before-alpha") return gt`Before Alpha`;
+  if (era === "beta") return gt`Class of Beta`;
+  return gt`Class of Alpha`;
 }
 
-function modelHabitTitle(habit: WrappedModelHabitVariant, gt: ReturnType<typeof useGT>): string {
-  switch (habit) {
-    case "solo-act":
-      return gt`Solo act.`;
-    case "on-repeat":
-      return gt`On repeat.`;
-    case "duet":
-      return gt`Duet.`;
-    case "shuffle":
-      return gt`Shuffle.`;
+function activeChaptersFor(model: WrappedStoryModel): readonly ChapterSpec[] {
+  if (model.isUsageOnly) {
+    return CHAPTERS.filter((c) => c.id === "value" || c.id === "models" || c.id === "finale");
   }
+  return CHAPTERS.filter((c) => {
+    if (c.id === "models" && model.horizonModels.length === 0) return false;
+    if (c.id === "leverage" && model.toolCalls <= 0) return false;
+    return true;
+  });
 }
 
-function WrappedSlideBody({
-  slideId,
+function ChapterBody({
+  chapter,
   model,
+  hideMoney,
+  frame,
+  onToggleMoney,
+  onToggleFrame,
   onReplay,
   onShare,
 }: {
-  readonly slideId: WrappedSlideId;
+  readonly chapter: ChapterSpec;
   readonly model: WrappedStoryModel;
+  readonly hideMoney: boolean;
+  readonly frame: "dark" | "light";
+  readonly onToggleMoney: () => void;
+  readonly onToggleFrame: () => void;
   readonly onReplay: () => void;
   readonly onShare: () => void;
 }) {
   const gt = useGT();
 
-  if (slideId === "cover") {
-    const span =
-      model.firstDay && model.lastDay
-        ? `${formatWrappedShortDate(model.firstDay).toUpperCase()} – ${formatWrappedShortDate(model.lastDay).toUpperCase()}`
-        : "";
-    return (
-      <View className="flex-1 justify-center gap-4">
-        <Text className="text-5xl font-extrabold tracking-tight text-foreground">T3 Code</Text>
-        <Text className="text-5xl font-extrabold tracking-tight text-foreground">
-          <T>Wrapped</T>
-        </Text>
-        <Text className="text-5xl font-extrabold tracking-tight text-primary">{model.year}</Text>
-        {span ? (
-          <Text className="mt-4 font-mono text-xs font-semibold tracking-widest text-foreground-muted uppercase">
-            {span}
-          </Text>
-        ) : null}
-      </View>
-    );
-  }
-
-  if (slideId === "era" && model.era) {
+  if (chapter.id === "origin") {
     const line1 = model.era === "before-alpha" ? gt`Before` : gt`Class of`;
     const line2 =
-      model.era === "before-alpha" ? gt`alpha.` : model.era === "alpha" ? gt`Alpha.` : gt`Beta.`;
-    const subtitle =
-      model.era === "before-alpha"
-        ? gt`Before the first alpha milestone`
-        : model.era === "alpha"
-          ? gt`Alpha era in T3 Code`
-          : gt`T3 Code beta era`;
+      model.era === "before-alpha" ? gt`alpha.` : model.era === "beta" ? gt`Beta.` : gt`Alpha.`;
     return (
-      <View className="flex-1 justify-center gap-3">
-        <Text className="font-mono text-xs font-semibold tracking-widest text-primary uppercase">
-          <T>YOUR T3 ERA</T>
-        </Text>
-        <Text className="text-5xl font-extrabold tracking-tight text-foreground">{line1}</Text>
-        <Text className="text-5xl font-extrabold tracking-tight text-primary">{line2}</Text>
-        {model.firstDay ? (
-          <Text className="mt-4 text-lg font-medium text-foreground">
-            <T>
-              First saved thread · <Var>{formatWrappedShortDate(model.firstDay)}</Var>
-            </T>
+      <View style={{ flex: 1, justifyContent: "space-between", paddingVertical: 16 }}>
+        <View style={{ gap: 6, marginTop: 12 }}>
+          <Text
+            style={{
+              fontFamily: "monospace",
+              fontSize: 11,
+              fontWeight: "600",
+              letterSpacing: 1.4,
+              color: chapter.accent,
+            }}
+          >
+            <T>YOUR T3 ERA</T>
           </Text>
-        ) : null}
-        <Text className="text-base text-foreground-muted">{subtitle}</Text>
-      </View>
-    );
-  }
-
-  if (slideId === "prompts") {
-    return (
-      <View className="flex-1 justify-center gap-2">
-        <Text className="text-xl font-semibold text-foreground-muted">
-          <T>You sent</T>
-        </Text>
-        <Text className="text-6xl font-extrabold tracking-tight text-foreground tabular-nums">
-          {formatCount(model.prompts)}
-        </Text>
-        <Text className="text-4xl font-extrabold tracking-tight text-primary">
-          <T>prompts</T>
-        </Text>
-        <Text className="mt-4 text-lg text-foreground-muted">
-          {model.machines === 1 ? (
-            <T>
-              <Var>{formatCount(model.threads)}</Var> threads · 1 machine
-            </T>
-          ) : (
-            <T>
-              <Var>{formatCount(model.threads)}</Var> threads · <Var>{model.machines}</Var> machines
-            </T>
-          )}
-        </Text>
-      </View>
-    );
-  }
-
-  if (slideId === "streak") {
-    const bars = model.dailyBars.slice(-45);
-    const maxCount = Math.max(1, ...bars.map((entry) => entry.count));
-    return (
-      <View className="flex-1 justify-center gap-6">
-        <View className="gap-2">
-          <Text className="font-mono text-xs font-semibold tracking-widest text-primary uppercase">
-            <T>Active days</T>
+          <Text
+            style={{
+              color: chapter.ink,
+              fontSize: 52,
+              fontWeight: "800",
+              letterSpacing: -1.8,
+              lineHeight: 54,
+            }}
+          >
+            {line1}
           </Text>
-          <Text className="text-5xl font-extrabold tracking-tight text-foreground tabular-nums">
+          <Text
+            style={{
+              color: chapter.accent,
+              fontSize: 52,
+              fontWeight: "800",
+              letterSpacing: -1.8,
+              lineHeight: 54,
+            }}
+          >
+            {line2}
+          </Text>
+
+          {model.firstDay ? (
+            <Text style={{ color: chapter.ink, fontSize: 16, fontWeight: "600", marginTop: 14 }}>
+              <T>
+                First saved thread · <Var>{formatWrappedShortDate(model.firstDay)}</Var>
+              </T>
+            </Text>
+          ) : null}
+
+          <Text style={{ color: chapter.dim, fontSize: 15, marginTop: 2 }}>
             <T>
+              <Var>{formatCount(model.prompts)}</Var> prompts ·{" "}
+              <Var>{formatCount(model.threads)}</Var> threads ·{" "}
               <Var>{formatCount(model.activeDays)}</Var> active days
             </T>
           </Text>
+
           {model.streak ? (
-            <Text className="text-lg text-foreground-muted">
+            <Text
+              style={{
+                fontFamily: "monospace",
+                fontSize: 11,
+                color: chapter.accent,
+                marginTop: 4,
+                fontWeight: "600",
+              }}
+            >
               <T>
                 <Var>{model.streak.length}</Var>-day streak ·{" "}
                 <Var>{formatWrappedStreakSpan(model.streak.start, model.streak.end)}</Var>
@@ -200,241 +258,538 @@ function WrappedSlideBody({
             </Text>
           ) : null}
         </View>
-        <View className="rounded-2xl border border-border bg-card p-4">
-          <View className="h-32 flex-row items-end gap-0.5">
-            {bars.map((bar) => {
-              const pct = bar.count > 0 ? Math.max(8, Math.round((bar.count / maxCount) * 100)) : 4;
-              return (
-                <View
-                  key={bar.day}
-                  className={cn(
-                    "flex-1 rounded-t-xs",
-                    bar.inStreak
-                      ? "bg-primary"
-                      : bar.count > 0
-                        ? "bg-foreground/35"
-                        : "bg-foreground/10",
-                  )}
-                  style={{ height: `${pct}%` }}
-                />
-              );
-            })}
-          </View>
-          <View className="mt-3 flex-row justify-between">
-            <Text className="font-mono text-2xs font-semibold text-foreground-muted uppercase">
-              {formatWrappedShortDate(bars[0]?.day ?? model.firstDay)}
-            </Text>
-            <Text className="font-mono text-2xs font-semibold text-foreground-muted uppercase">
-              {formatWrappedShortDate(bars.at(-1)?.day ?? model.lastDay)}
-            </Text>
-          </View>
+
+        <View style={{ marginBottom: 8 }}>
+          <OriginCadenceChart bars={model.dailyBars} />
         </View>
       </View>
     );
   }
 
-  if (slideId === "busiest") {
-    const isTied = model.busiestDays.length >= 2;
+  if (chapter.id === "value") {
+    const val = deriveValueMetrics(model, hideMoney);
+    const savingsLabel = val.effectiveHideMoney
+      ? gt`${{ pct: val.cacheHitPct }}% cached`
+      : gt`${{ amount: val.savingsStr }} saved`;
+    const pillLabel = val.effectiveHideMoney
+      ? gt`${{ pct: val.cacheHitPct }}% cache · BYO sub`
+      : gt`${{ pct: val.cacheHitPct }}% cache · ${{ amount: val.savingsStr }} saved · BYO sub`;
     return (
-      <View className="flex-1 justify-center gap-3">
-        <Text className="font-mono text-xs font-semibold tracking-widest text-primary uppercase">
-          {isTied ? <T>Busiest days</T> : <T>Busiest day</T>}
-        </Text>
-        <Text className="text-6xl font-extrabold tracking-tight text-foreground tabular-nums">
-          {formatCount(model.busiestCount)}
-        </Text>
-        <Text className="text-3xl font-extrabold tracking-tight text-primary">
-          {isTied ? <T>runs each</T> : <T>agent runs</T>}
-        </Text>
-        <Text className="mt-3 text-lg text-foreground-muted">
-          {model.busiestDays.length === 2 ? (
-            <T>
-              You hit the same high twice.{" "}
-              <Var>{formatWrappedLongDate(model.busiestDays[0] ?? null)}</Var> and{" "}
-              <Var>{formatWrappedLongDate(model.busiestDays[1] ?? null)}</Var>.
-            </T>
-          ) : model.busiestDays.length > 2 ? (
-            model.busiestDays.map((day) => formatWrappedLongDate(day)).join(" · ")
-          ) : (
-            <T>
-              Your biggest day of the year was{" "}
-              <Var>{formatWrappedLongDate(model.busiestDays[0] ?? null)}</Var>.
-            </T>
-          )}
-        </Text>
+      <View style={{ flex: 1, justifyContent: "space-between", paddingVertical: 16 }}>
+        <View style={{ gap: 6, marginTop: 12 }}>
+          <Text
+            style={{
+              fontFamily: "monospace",
+              fontSize: 11,
+              fontWeight: "600",
+              letterSpacing: 1.4,
+              color: chapter.dim,
+            }}
+          >
+            {val.effectiveHideMoney ? <T>TOKENS PROCESSED</T> : <T>API-EQUIVALENT VALUE</T>}
+          </Text>
+          <Text
+            adjustsFontSizeToFit
+            numberOfLines={1}
+            style={{
+              color: chapter.ink,
+              fontSize: 68,
+              fontWeight: "800",
+              letterSpacing: -2.4,
+              lineHeight: 74,
+            }}
+          >
+            {val.heroText}
+          </Text>
+          {val.hasTokens && !val.effectiveHideMoney ? (
+            <Text style={{ color: chapter.dim, fontSize: 18, fontWeight: "500" }}>
+              <T>
+                <Var>{val.tokensStr}</Var> tokens processed
+              </T>
+            </Text>
+          ) : null}
+        </View>
+
+        <View style={{ marginBottom: 8 }}>
+          <ValueVessel
+            billedShare={val.billedShare}
+            billedPctStr={val.billedPctStr}
+            cachedPctStr={val.cachedPctStr}
+            savingsLabel={savingsLabel}
+            pillLabel={pillLabel}
+          />
+        </View>
       </View>
     );
   }
 
-  if (slideId === "timing") {
-    const maxHourly = Math.max(1, ...model.hourly);
+  if (chapter.id === "fleet") {
+    const peakAgents = Math.max(1, model.peakConcurrentAgents);
+    const peakThreads = Math.max(1, model.peakConcurrentThreads);
     return (
-      <View className="flex-1 justify-center gap-6">
-        <View className="gap-2">
-          <Text className="font-mono text-xs font-semibold tracking-widest text-primary uppercase">
+      <View style={{ flex: 1, justifyContent: "space-between", paddingVertical: 16 }}>
+        <View style={{ gap: 4, marginTop: 12 }}>
+          <Text
+            style={{
+              fontFamily: "monospace",
+              fontSize: 11,
+              fontWeight: "600",
+              letterSpacing: 1.4,
+              color: chapter.accent,
+            }}
+          >
+            <T>PEAK CONCURRENCY</T>
+          </Text>
+          <Text
+            style={{
+              color: chapter.ink,
+              fontSize: 80,
+              fontWeight: "800",
+              letterSpacing: -3,
+              lineHeight: 84,
+            }}
+          >
+            {peakAgents}
+          </Text>
+          <Text
+            style={{ color: chapter.ink, fontSize: 24, fontWeight: "700", letterSpacing: -0.5 }}
+          >
+            <T>Peak agents at once.</T>
+          </Text>
+          <Text style={{ color: chapter.dim, fontSize: 16, marginTop: 4 }}>
+            <T>
+              <Var>{peakThreads}</Var> threads · <Var>{model.peakConcurrentSubagents}</Var>{" "}
+              subagents
+            </T>
+          </Text>
+        </View>
+
+        <View style={{ marginBottom: 8 }}>
+          <FleetGitGraph threads={peakThreads} subagents={model.peakConcurrentSubagents} />
+        </View>
+      </View>
+    );
+  }
+
+  if (chapter.id === "time") {
+    const hoursHero = formatHoursHero(model.activeAgentSeconds);
+    const days = (model.activeAgentSeconds / 86_400).toFixed(1);
+    const weeks = (model.activeAgentSeconds / (40 * 3600)).toFixed(1);
+    const soloStr = formatDurationShort(model.longestTurnSeconds);
+    const soloShare = Math.min(1, model.longestTurnSeconds / 86_400);
+    const soloPct = (soloShare * 100).toFixed(1);
+
+    return (
+      <View style={{ flex: 1, justifyContent: "space-between", paddingVertical: 16 }}>
+        <View style={{ gap: 6, marginTop: 12 }}>
+          <Text
+            style={{
+              color: chapter.ink,
+              fontSize: 72,
+              fontWeight: "800",
+              letterSpacing: -2.4,
+              lineHeight: 76,
+            }}
+          >
+            {hoursHero}
+          </Text>
+          <Text style={{ color: chapter.dim, fontSize: 20, fontWeight: "500" }}>
+            <T>worked autonomously.</T>
+          </Text>
+
+          <View style={{ flexDirection: "row", gap: 28, marginTop: 22 }}>
+            <View>
+              <Text
+                style={{
+                  color: chapter.ink,
+                  fontSize: 28,
+                  fontWeight: "800",
+                  letterSpacing: -0.6,
+                }}
+              >
+                {days}d
+              </Text>
+              <Text
+                style={{
+                  fontFamily: "monospace",
+                  fontSize: 10,
+                  color: chapter.dim,
+                  letterSpacing: 1,
+                  marginTop: 2,
+                }}
+              >
+                <T>24-HOUR DAYS</T>
+              </Text>
+            </View>
+            <View>
+              <Text
+                style={{
+                  color: chapter.ink,
+                  fontSize: 28,
+                  fontWeight: "800",
+                  letterSpacing: -0.6,
+                }}
+              >
+                {weeks}w
+              </Text>
+              <Text
+                style={{
+                  fontFamily: "monospace",
+                  fontSize: 10,
+                  color: chapter.dim,
+                  letterSpacing: 1,
+                  marginTop: 2,
+                }}
+              >
+                <T>40-HOUR WORKWEEKS</T>
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        <View style={{ gap: 12, marginBottom: 8 }}>
+          <View
+            style={{
+              flexDirection: "row",
+              justifyContent: "space-between",
+              alignItems: "baseline",
+              gap: 12,
+            }}
+          >
+            <View style={{ flex: 1 }}>
+              <Text
+                style={{
+                  color: chapter.ink,
+                  fontSize: 26,
+                  fontWeight: "800",
+                  letterSpacing: -0.5,
+                }}
+              >
+                {soloStr}
+              </Text>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                style={{
+                  fontFamily: "monospace",
+                  fontSize: 9,
+                  color: chapter.dim,
+                  letterSpacing: 0.4,
+                }}
+              >
+                <T>
+                  LONGEST SOLO · <Var>{soloPct}</Var>% OF A DAY
+                </T>
+              </Text>
+            </View>
+            <View style={{ alignItems: "flex-end" }}>
+              <Text
+                style={{
+                  color: chapter.accent,
+                  fontSize: 26,
+                  fontWeight: "800",
+                  letterSpacing: -0.5,
+                }}
+              >
+                {formatCount(model.interruptedRuns)}×
+              </Text>
+              <Text
+                style={{
+                  fontFamily: "monospace",
+                  fontSize: 9,
+                  color: chapter.dim,
+                  letterSpacing: 0.4,
+                }}
+              >
+                <T>STOP PRESSED</T>
+              </Text>
+            </View>
+          </View>
+          <TimeRuler share={soloShare} />
+        </View>
+      </View>
+    );
+  }
+
+  if (chapter.id === "rhythm") {
+    const title = timingHeadline(model.timing, gt);
+    const medianStr = formatMinuteLabel(model.medianPromptMinute, model.peakHour);
+    const peakStr = formatWrappedHour(model.peakHour);
+    return (
+      <View style={{ flex: 1, justifyContent: "space-between", paddingVertical: 16 }}>
+        <View style={{ gap: 8, marginTop: 12 }}>
+          <Text
+            style={{
+              fontFamily: "monospace",
+              fontSize: 11,
+              fontWeight: "600",
+              letterSpacing: 1.4,
+              color: chapter.accent,
+            }}
+          >
             <T>YOUR CODING PERSONALITY</T>
           </Text>
-          <Text className="text-5xl font-extrabold tracking-tight text-foreground">
-            {timingHeadline(model.timing, gt)}.
+          <Text
+            style={{
+              color: chapter.ink,
+              fontSize: 52,
+              fontWeight: "800",
+              letterSpacing: -1.8,
+              lineHeight: 54,
+            }}
+          >
+            {title}.
           </Text>
-          <Text className="text-lg font-semibold text-foreground">
-            {timingWindowText(model.timing, model.timingWindowCount, gt)}
-          </Text>
-          <Text className="text-base text-foreground-muted">
-            {model.timing === "free-spirit" ? (
-              <T>No single peak</T>
-            ) : (
-              <T>
-                Peak hour · <Var>{formatWrappedHour(model.peakHour)}</Var>
-              </T>
-            )}
+          <Text style={{ color: chapter.accent, fontSize: 17, fontWeight: "700", marginTop: 4 }}>
+            <T>
+              <Var>{medianStr}</Var> · <Var>{peakStr}</Var> peak
+            </T>
           </Text>
         </View>
-        <View className="rounded-2xl border border-border bg-card p-4">
-          <View className="h-28 flex-row items-end gap-0.5">
-            {HOURS_24.map((hour) => {
-              const count = model.hourly[hour] ?? 0;
-              const pct =
-                model.timing === "free-spirit"
-                  ? Math.max(36, Math.round((count / maxHourly) * 60))
-                  : Math.max(4, Math.round((count / maxHourly) * 100));
-              const isPeak = model.timing !== "free-spirit" && hour === model.peakHour;
+
+        <View style={{ marginBottom: 8 }}>
+          <RhythmSpectrumChart hourly={model.hourly} />
+        </View>
+      </View>
+    );
+  }
+
+  if (chapter.id === "models") {
+    const top = model.horizonModels[0];
+    const [topColor] = graphicModelInk(top?.provider ?? null, 0);
+    return (
+      <View style={{ flex: 1, justifyContent: "space-between", paddingVertical: 16 }}>
+        <View style={{ gap: 6, marginTop: 12 }}>
+          <Text
+            style={{
+              fontFamily: "monospace",
+              fontSize: 11,
+              fontWeight: "600",
+              letterSpacing: 1.4,
+              color: chapter.dim,
+            }}
+          >
+            <T>TOP MODEL</T>
+          </Text>
+          <Text
+            adjustsFontSizeToFit
+            numberOfLines={2}
+            style={{
+              color: topColor,
+              fontSize: 48,
+              fontWeight: "800",
+              letterSpacing: -1.6,
+              lineHeight: 52,
+            }}
+          >
+            {top?.name ?? model.topModelShort ?? "Claude"}
+          </Text>
+          {top ? (
+            <Text style={{ color: chapter.ink, fontSize: 18, fontWeight: "600" }}>
+              <T>
+                <Var>{Math.round(top.pct)}</Var>% of prompts
+              </T>
+            </Text>
+          ) : null}
+        </View>
+
+        <View style={{ gap: 16, marginBottom: 8 }}>
+          <ModelsSpectrumBar models={model.horizonModels} height={14} />
+          <View style={{ gap: 10 }}>
+            {model.horizonModels.slice(0, 5).map((entry, idx) => {
+              const [labelColor] = graphicModelInk(entry.provider, idx);
               return (
                 <View
-                  key={`h-${hour}`}
-                  className={cn("flex-1 rounded-t-xs", isPeak ? "bg-primary" : "bg-foreground/25")}
-                  style={{ height: `${pct}%` }}
-                />
+                  key={`${entry.provider ?? "other"}-${entry.name}`}
+                  style={{
+                    flexDirection: "row",
+                    justifyContent: "space-between",
+                    alignItems: "baseline",
+                    borderBottomWidth: 1,
+                    borderBottomColor: "rgba(14,16,21,0.08)",
+                    paddingBottom: 6,
+                  }}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      flex: 1,
+                      color: labelColor,
+                      fontSize: 16,
+                      fontWeight: "700",
+                    }}
+                  >
+                    {entry.name}
+                  </Text>
+                  <Text
+                    style={{
+                      fontFamily: "monospace",
+                      color: chapter.ink,
+                      fontSize: 15,
+                      fontWeight: "700",
+                    }}
+                  >
+                    {Math.round(entry.pct)}%
+                  </Text>
+                </View>
               );
             })}
           </View>
-          <View className="mt-3 flex-row justify-between">
-            <Text className="font-mono text-2xs font-semibold text-foreground-muted">
-              {formatWrappedHour(0)}
-            </Text>
-            <Text className="font-mono text-2xs font-semibold text-foreground-muted">
-              {formatWrappedHour(12)}
-            </Text>
-            <Text className="font-mono text-2xs font-semibold text-foreground-muted">
-              {formatWrappedHour(21)}
-            </Text>
-          </View>
         </View>
       </View>
     );
   }
 
-  if (slideId === "models" && model.modelHabit) {
-    const formatModelVal = (val: number) =>
-      model.modelUsesTokens ? formatTokens(val) : formatCount(val);
+  if (chapter.id === "leverage") {
+    const actionsPerPrompt = model.prompts > 0 ? model.toolCalls / model.prompts : model.toolCalls;
     return (
-      <View className="flex-1 justify-center gap-6">
-        <View className="gap-1">
-          <Text className="font-mono text-xs font-semibold tracking-widest text-primary uppercase">
-            {model.modelUsesTokens ? <T>Your lineup · tokens</T> : <T>Your lineup · model turns</T>}
+      <View style={{ flex: 1, justifyContent: "space-between", paddingVertical: 16 }}>
+        <View style={{ gap: 6, marginTop: 12 }}>
+          <Text
+            style={{
+              fontFamily: "monospace",
+              fontSize: 11,
+              fontWeight: "600",
+              letterSpacing: 1.4,
+              color: chapter.dim,
+            }}
+          >
+            <T>AGENT LEVERAGE</T>
           </Text>
-          <Text className="text-5xl font-extrabold tracking-tight text-foreground">
-            {modelHabitTitle(model.modelHabit, gt)}
+          <Text
+            adjustsFontSizeToFit
+            numberOfLines={1}
+            style={{
+              color: chapter.ink,
+              fontSize: 64,
+              fontWeight: "800",
+              letterSpacing: -2.2,
+              lineHeight: 68,
+            }}
+          >
+            {formatCount(model.toolCalls)}
           </Text>
-        </View>
-        <View className="gap-4 rounded-2xl border border-border bg-card p-5">
-          {model.modelRows.map((row) => (
-            <View key={row.key} className="gap-1.5">
-              <View className="flex-row items-baseline justify-between gap-2">
-                <Text numberOfLines={1} className="flex-1 text-base font-semibold text-foreground">
-                  {row.label ?? <T>Other models</T>}
-                </Text>
-                <Text className="font-mono text-sm font-bold text-foreground tabular-nums">
-                  {formatModelVal(row.value)} · {formatPercent(row.share)}
-                </Text>
-              </View>
-              <View className="h-3 overflow-hidden rounded-full bg-foreground/10">
-                <View
-                  className={cn(
-                    "h-full rounded-full",
-                    row.barTone === "primary"
-                      ? "bg-primary"
-                      : row.barTone === "secondary"
-                        ? "bg-foreground/65"
-                        : "bg-foreground/30",
-                  )}
-                  style={{ width: `${Math.max(4, Math.round(row.share * 100))}%` }}
-                />
-              </View>
+          <Text style={{ color: chapter.dim, fontSize: 19, fontWeight: "500" }}>
+            <T>agent actions executed.</T>
+          </Text>
+          {model.linkedPullRequests > 0 ? (
+            <View
+              style={{
+                alignSelf: "flex-start",
+                marginTop: 10,
+                backgroundColor: chapter.accent,
+                borderRadius: 999,
+                paddingHorizontal: 14,
+                paddingVertical: 6,
+              }}
+            >
+              <Text
+                style={{
+                  fontFamily: "monospace",
+                  fontSize: 11,
+                  fontWeight: "700",
+                  color: chapter.ink,
+                  letterSpacing: 0.8,
+                }}
+              >
+                <T>
+                  <Var>{formatCount(model.linkedPullRequests)}</Var> LINKED PRS
+                </T>
+              </Text>
             </View>
-          ))}
+          ) : null}
+        </View>
+
+        <View style={{ marginBottom: 8 }}>
+          <LeverageAreaBlocks actionsPerPrompt={actionsPerPrompt} />
         </View>
       </View>
     );
   }
 
-  const recapTitle = model.isShortHistory
+  const timingTitle = model.isShortHistory
     ? gt`My ${{ year: model.year }}`
     : timingHeadline(model.timing, gt);
 
   return (
     <ScrollView
       showsVerticalScrollIndicator={false}
-      contentContainerClassName="flex-grow justify-center gap-5 py-4"
+      contentContainerStyle={{ paddingTop: 4, paddingBottom: 16, gap: 14 }}
     >
-      <View className="gap-1">
-        <Text className="text-4xl font-extrabold tracking-tight text-foreground">{recapTitle}</Text>
-        <View className="flex-row items-baseline gap-2">
-          <Text className="text-6xl font-extrabold tracking-tight text-primary tabular-nums">
-            {formatCount(model.prompts)}
-          </Text>
-          <Text className="text-2xl font-extrabold text-foreground">
-            <T>prompts</T>
-          </Text>
-        </View>
-      </View>
+      <GraphicBentoCard
+        model={model}
+        timingTitle={timingTitle}
+        eraLabel={eraShortLabel(model.era, gt)}
+        hideMoney={hideMoney}
+        frame={frame}
+      />
 
-      <View className="flex-row flex-wrap gap-3">
-        <View className="min-w-[45%] flex-1 rounded-2xl border border-border bg-card p-4">
-          <Text className="font-mono text-2xs font-semibold tracking-widest text-foreground-muted uppercase">
-            <T>THREADS</T>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "center" }}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={onToggleMoney}
+          style={{
+            paddingHorizontal: 14,
+            paddingVertical: 9,
+            borderRadius: 10,
+            backgroundColor: "rgba(255,255,255,0.08)",
+            borderWidth: 1,
+            borderColor: "rgba(255,255,255,0.14)",
+          }}
+        >
+          <Text style={{ color: "#F5F6F8", fontSize: 13, fontWeight: "600" }}>
+            {hideMoney ? <T>Show $</T> : <T>Hide $</T>}
           </Text>
-          <Text className="mt-1 text-3xl font-extrabold text-foreground tabular-nums">
-            {formatCount(model.threads)}
-          </Text>
-        </View>
-        <View className="min-w-[45%] flex-1 rounded-2xl border border-border bg-card p-4">
-          <Text className="font-mono text-2xs font-semibold tracking-widest text-foreground-muted uppercase">
-            <T>ACTIVE DAYS</T>
-          </Text>
-          <Text className="mt-1 text-3xl font-extrabold text-foreground tabular-nums">
-            {formatCount(model.activeDays)}
-          </Text>
-        </View>
-        {!model.isShortHistory && model.topModelShort ? (
-          <View className="min-w-[45%] flex-1 rounded-2xl border border-border bg-card p-4">
-            <Text className="font-mono text-2xs font-semibold tracking-widest text-foreground-muted uppercase">
-              <T>TOP MODEL</T>
-            </Text>
-            <Text numberOfLines={1} className="mt-1 text-2xl font-extrabold text-foreground">
-              {model.topModelShort}
-            </Text>
-          </View>
-        ) : null}
-        {!model.isShortHistory ? (
-          <View className="min-w-[45%] flex-1 rounded-2xl border border-border bg-card p-4">
-            <Text className="font-mono text-2xs font-semibold tracking-widest text-foreground-muted uppercase">
-              <T>PEAK HOUR</T>
-            </Text>
-            <Text className="mt-1 text-2xl font-extrabold text-foreground tabular-nums">
-              {model.timing === "free-spirit" ? (
-                <T>No single peak</T>
-              ) : (
-                formatWrappedHour(model.peakHour)
-              )}
-            </Text>
-          </View>
-        ) : null}
-      </View>
+        </Pressable>
 
-      <View className="flex-row flex-wrap gap-3 pt-2">
-        <Button label={gt`Share`} tone="primary" icon="square.and.arrow.up" onPress={onShare} />
-        <Button label={gt`Replay`} tone="secondary" onPress={onReplay} />
+        <Pressable
+          accessibilityRole="button"
+          onPress={onToggleFrame}
+          style={{
+            paddingHorizontal: 14,
+            paddingVertical: 9,
+            borderRadius: 10,
+            backgroundColor: "rgba(255,255,255,0.08)",
+            borderWidth: 1,
+            borderColor: "rgba(255,255,255,0.14)",
+          }}
+        >
+          <Text style={{ color: "#F5F6F8", fontSize: 13, fontWeight: "600" }}>
+            {frame === "dark" ? <T>Dark</T> : <T>Light</T>}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
+          onPress={onShare}
+          style={{
+            paddingHorizontal: 16,
+            paddingVertical: 9,
+            borderRadius: 10,
+            backgroundColor: PALETTE.indigo,
+          }}
+        >
+          <Text style={{ color: "#0B0D12", fontSize: 13, fontWeight: "700" }}>
+            <T>Share</T>
+          </Text>
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
+          onPress={onReplay}
+          style={{
+            paddingHorizontal: 14,
+            paddingVertical: 9,
+            borderRadius: 10,
+            backgroundColor: "rgba(255,255,255,0.08)",
+            borderWidth: 1,
+            borderColor: "rgba(255,255,255,0.14)",
+          }}
+        >
+          <Text style={{ color: "#F5F6F8", fontSize: 13, fontWeight: "600" }}>
+            <T>Replay</T>
+          </Text>
+        </Pressable>
       </View>
     </ScrollView>
   );
@@ -446,14 +801,14 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
   const retryNow = useAtomCommand(environmentCatalog.retryNow, "environment retry");
   const live = useWrapped(WRAPPED_YEAR, resolveLocalTimeZone());
   const [ignoredOffline, setIgnoredOffline] = useState(false);
-  const [index, setIndex] = useState(1);
+  const [index, setIndex] = useState(0);
+  const [hideMoney, setHideMoney] = useState(false);
+  const [frame, setFrame] = useState<"dark" | "light">("dark");
 
   const totalCount = live.environments.length;
   const connectedCount = live.environments.filter((env) => env.isConnected).length;
   const failedCount = live.environments.filter((env) => env.isConnected && env.hasError).length;
   const readyCount = connectedCount - failedCount;
-  // A failed machine is only called out when the recap goes ahead without it; when nothing
-  // loaded, the "Could not load" screen below says why.
   const leftOutCount = totalCount - connectedCount + (readyCount > 0 ? failedCount : 0);
   const anyFailedLeftOut = readyCount > 0 && failedCount > 0;
 
@@ -461,19 +816,33 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
     const offlineCount = leftOutCount;
     return (
       <View
-        className="flex-1 justify-between bg-background px-6"
-        style={{ paddingTop: insets.top + 16, paddingBottom: insets.bottom + 24 }}
+        style={{
+          flex: 1,
+          justifyContent: "space-between",
+          backgroundColor: PALETTE.ink,
+          paddingHorizontal: 24,
+          paddingTop: insets.top + 16,
+          paddingBottom: insets.bottom + 24,
+        }}
       >
-        <View className="flex-row items-center justify-between">
-          <Text className="font-mono text-xs font-semibold tracking-widest text-foreground-muted uppercase">
-            <T>
-              WRAPPED <Var>{WRAPPED_YEAR}</Var>
-            </T>
-          </Text>
-          <IconButton accessibilityLabel={gt`Close Wrapped`} icon="xmark" onPress={onClose} />
+        <StatusBar barStyle="light-content" />
+        <View
+          style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}
+        >
+          <Text style={{ color: "#F4EFE6", fontSize: 15, fontWeight: "700" }}>T3 Code</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Close Wrapped`}
+            onPress={onClose}
+            hitSlop={12}
+          >
+            <Text style={{ color: "rgba(244,239,230,0.72)", fontSize: 15, fontWeight: "600" }}>
+              <T>Back</T>
+            </Text>
+          </Pressable>
         </View>
-        <View className="gap-3">
-          <Text className="text-4xl font-extrabold text-foreground">
+        <View style={{ gap: 10 }}>
+          <Text style={{ color: "#F4EFE6", fontSize: 38, fontWeight: "800", letterSpacing: -1 }}>
             {offlineCount === 1 ? (
               <T>One machine</T>
             ) : (
@@ -482,15 +851,17 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
               </T>
             )}
           </Text>
-          <Text className="text-4xl font-extrabold text-primary">
+          <Text
+            style={{ color: PALETTE.indigo, fontSize: 38, fontWeight: "800", letterSpacing: -1 }}
+          >
             {anyFailedLeftOut ? <T>unavailable.</T> : <T>offline.</T>}
           </Text>
-          <Text className="text-base text-foreground-muted">
+          <Text style={{ color: "rgba(244,239,230,0.66)", fontSize: 16 }}>
             <T>
               <Var>{readyCount}</Var> of <Var>{totalCount}</Var> machines ready.
             </T>
           </Text>
-          <View className="mt-4 flex-row flex-wrap gap-3">
+          <View style={{ marginTop: 16, flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
             {connectedCount > 0 ? (
               <Button
                 label={gt`View available stats`}
@@ -523,25 +894,39 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
       );
       return (
         <View
-          className="flex-1 justify-between bg-background px-6"
-          style={{ paddingTop: insets.top + 16, paddingBottom: insets.bottom + 24 }}
+          style={{
+            flex: 1,
+            justifyContent: "space-between",
+            backgroundColor: PALETTE.ink,
+            paddingHorizontal: 24,
+            paddingTop: insets.top + 16,
+            paddingBottom: insets.bottom + 24,
+          }}
         >
-          <View className="flex-row items-center justify-between">
-            <Text className="font-mono text-xs font-semibold tracking-widest text-foreground-muted uppercase">
-              <T>
-                WRAPPED <Var>{WRAPPED_YEAR}</Var>
-              </T>
-            </Text>
-            <IconButton accessibilityLabel={gt`Close Wrapped`} icon="xmark" onPress={onClose} />
+          <StatusBar barStyle="light-content" />
+          <View
+            style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}
+          >
+            <Text style={{ color: "#F4EFE6", fontSize: 15, fontWeight: "700" }}>T3 Code</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Close Wrapped`}
+              onPress={onClose}
+              hitSlop={12}
+            >
+              <Text style={{ color: "rgba(244,239,230,0.72)", fontSize: 15, fontWeight: "600" }}>
+                <T>Back</T>
+              </Text>
+            </Pressable>
           </View>
-          <View className="gap-2">
-            <Text className="text-4xl font-extrabold text-foreground">
+          <View style={{ gap: 8 }}>
+            <Text style={{ color: "#F4EFE6", fontSize: 38, fontWeight: "800" }}>
               <T>Could not load</T>
             </Text>
-            <Text className="text-4xl font-extrabold text-primary">
+            <Text style={{ color: PALETTE.indigo, fontSize: 38, fontWeight: "800" }}>
               <T>Wrapped.</T>
             </Text>
-            <Text className="mt-2 text-base text-foreground-muted">
+            <Text style={{ color: "rgba(244,239,230,0.66)", fontSize: 16, marginTop: 8 }}>
               {deniedDiagnostics ? (
                 <T>Diagnostics access is required to view Wrapped.</T>
               ) : (
@@ -555,11 +940,20 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
     }
     return (
       <View
-        className="flex-1 items-center justify-center gap-4 bg-background px-6"
-        style={{ paddingTop: insets.top, paddingBottom: insets.bottom }}
+        style={{
+          flex: 1,
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 16,
+          backgroundColor: PALETTE.ink,
+          paddingHorizontal: 24,
+          paddingTop: insets.top,
+          paddingBottom: insets.bottom,
+        }}
       >
+        <StatusBar barStyle="light-content" />
         <AppActivityIndicator />
-        <Text className="text-base font-medium text-foreground-muted">
+        <Text style={{ color: "rgba(244,239,230,0.72)", fontSize: 15, fontWeight: "500" }}>
           <T>Reading your year...</T>
         </Text>
       </View>
@@ -570,25 +964,39 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
   if (model.isEmpty) {
     return (
       <View
-        className="flex-1 justify-between bg-background px-6"
-        style={{ paddingTop: insets.top + 16, paddingBottom: insets.bottom + 24 }}
+        style={{
+          flex: 1,
+          justifyContent: "space-between",
+          backgroundColor: PALETTE.ink,
+          paddingHorizontal: 24,
+          paddingTop: insets.top + 16,
+          paddingBottom: insets.bottom + 24,
+        }}
       >
-        <View className="flex-row items-center justify-between">
-          <Text className="font-mono text-xs font-semibold tracking-widest text-foreground-muted uppercase">
-            <T>
-              WRAPPED <Var>{WRAPPED_YEAR}</Var>
-            </T>
-          </Text>
-          <IconButton accessibilityLabel={gt`Close Wrapped`} icon="xmark" onPress={onClose} />
+        <StatusBar barStyle="light-content" />
+        <View
+          style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}
+        >
+          <Text style={{ color: "#F4EFE6", fontSize: 15, fontWeight: "700" }}>T3 Code</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Close Wrapped`}
+            onPress={onClose}
+            hitSlop={12}
+          >
+            <Text style={{ color: "rgba(244,239,230,0.72)", fontSize: 15, fontWeight: "600" }}>
+              <T>Back</T>
+            </Text>
+          </Pressable>
         </View>
-        <View className="gap-2">
-          <Text className="text-4xl font-extrabold text-foreground">
+        <View style={{ gap: 6 }}>
+          <Text style={{ color: "#F4EFE6", fontSize: 40, fontWeight: "800" }}>
             <T>No prompts</T>
           </Text>
-          <Text className="text-4xl font-extrabold text-primary">
+          <Text style={{ color: PALETTE.indigo, fontSize: 40, fontWeight: "800" }}>
             <T>yet.</T>
           </Text>
-          <Text className="mt-2 text-base text-foreground-muted">
+          <Text style={{ color: "rgba(244,239,230,0.66)", fontSize: 16, marginTop: 8 }}>
             <T>Start a thread to get going.</T>
           </Text>
         </View>
@@ -597,10 +1005,10 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
     );
   }
 
-  const slides = model.slideIds;
-  const lastIndex = slides.length - 1;
+  const chapters = activeChaptersFor(model);
+  const lastIndex = chapters.length - 1;
   const activeIndex = Math.max(0, Math.min(lastIndex, index));
-  const activeSlide = slides[activeIndex] ?? "cover";
+  const chapter = chapters[activeIndex] ?? chapters[0]!;
 
   const handleShare = () => {
     const title = model.isShortHistory
@@ -615,59 +1023,146 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
     void Share.share({ message: lines.join("\n") });
   };
 
+  const trackBg = chapter.dark ? "rgba(255,255,255,0.20)" : "rgba(14,16,21,0.16)";
+  const trackFill = chapter.ink;
+  const navBtnBg = chapter.dark ? "rgba(255,255,255,0.14)" : "rgba(14,16,21,0.10)";
+
   return (
     <View
-      className="flex-1 bg-background px-6"
-      style={{ paddingTop: insets.top + 12, paddingBottom: insets.bottom + 20 }}
+      style={{
+        flex: 1,
+        backgroundColor: chapter.bg,
+        paddingHorizontal: 22,
+        paddingTop: insets.top + 10,
+        paddingBottom: insets.bottom + 16,
+      }}
     >
-      <View className="flex-row gap-1.5 pb-4">
-        {slides.map((slideId, idx) => (
+      <StatusBar barStyle={chapter.dark ? "light-content" : "dark-content"} />
+
+      <View style={{ flexDirection: "row", gap: 5, paddingBottom: 14 }}>
+        {chapters.map((item, idx) => (
           <Pressable
-            key={slideId}
+            key={item.id}
             accessibilityRole="button"
-            accessibilityLabel={gt`Slide ${{ current: idx + 1 }} of ${{ total: slides.length }}`}
+            accessibilityLabel={gt`Slide ${{ current: idx + 1 }} of ${{ total: chapters.length }}`}
             onPress={() => setIndex(idx)}
-            className="h-1 flex-1 overflow-hidden rounded-full bg-foreground/15"
+            style={{
+              height: 3.5,
+              flex: 1,
+              borderRadius: 99,
+              overflow: "hidden",
+              backgroundColor: trackBg,
+            }}
           >
-            {idx <= activeIndex ? <View className="h-full w-full bg-primary" /> : null}
+            {idx <= activeIndex ? (
+              <View style={{ height: "100%", width: "100%", backgroundColor: trackFill }} />
+            ) : null}
           </Pressable>
         ))}
       </View>
 
-      <View className="flex-row items-center justify-between pb-2">
-        <Text className="font-mono text-xs font-semibold tracking-widest text-foreground-muted uppercase">
-          <T>
-            WRAPPED <Var>{WRAPPED_YEAR}</Var>
-          </T>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          paddingBottom: 8,
+        }}
+      >
+        <Text style={{ color: chapter.ink, fontSize: 15, fontWeight: "700", letterSpacing: -0.2 }}>
+          T3 Code
         </Text>
-        <View className="flex-row items-center gap-2">
-          <Text className="font-mono text-xs font-semibold text-foreground-muted tabular-nums">
-            {String(activeIndex + 1).padStart(2, "0")} / {String(slides.length).padStart(2, "0")}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
+          <Text style={{ color: chapter.dim, fontSize: 14, fontWeight: "600" }}>
+            <T>
+              Wrapped <Var>{WRAPPED_YEAR}</Var>
+            </T>
           </Text>
-          <IconButton accessibilityLabel={gt`Close Wrapped`} icon="xmark" onPress={onClose} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Close Wrapped`}
+            onPress={onClose}
+            hitSlop={12}
+            style={{
+              width: 28,
+              height: 28,
+              borderRadius: 14,
+              backgroundColor: navBtnBg,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Text style={{ color: chapter.ink, fontSize: 15, fontWeight: "700", lineHeight: 17 }}>
+              ×
+            </Text>
+          </Pressable>
         </View>
       </View>
 
-      <WrappedSlideBody
-        slideId={activeSlide}
+      <ChapterBody
+        chapter={chapter}
         model={model}
+        hideMoney={hideMoney}
+        frame={frame}
+        onToggleMoney={() => setHideMoney((prev) => !prev)}
+        onToggleFrame={() => setFrame((prev) => (prev === "dark" ? "light" : "dark"))}
         onReplay={() => setIndex(0)}
         onShare={handleShare}
       />
 
       {activeIndex < lastIndex ? (
-        <View className="flex-row items-center justify-between pt-3">
-          <Button
-            label={gt`Back`}
-            tone="text"
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            paddingTop: 10,
+          }}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Back`}
             disabled={activeIndex === 0}
             onPress={() => setIndex(Math.max(0, activeIndex - 1))}
-          />
-          <Button
-            label={gt`Next`}
-            tone="primary"
+            style={{
+              paddingHorizontal: 18,
+              paddingVertical: 11,
+              borderRadius: 999,
+              backgroundColor: navBtnBg,
+              opacity: activeIndex === 0 ? 0.35 : 1,
+            }}
+          >
+            <Text style={{ color: chapter.ink, fontSize: 14, fontWeight: "700" }}>
+              <T>Back</T>
+            </Text>
+          </Pressable>
+
+          <Text
+            style={{
+              fontFamily: "monospace",
+              fontSize: 11,
+              fontWeight: "600",
+              color: chapter.dim,
+            }}
+          >
+            {String(activeIndex + 1).padStart(2, "0")} / {String(chapters.length).padStart(2, "0")}
+          </Text>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Next`}
             onPress={() => setIndex(Math.min(lastIndex, activeIndex + 1))}
-          />
+            style={{
+              paddingHorizontal: 22,
+              paddingVertical: 11,
+              borderRadius: 999,
+              backgroundColor: chapter.ink,
+            }}
+          >
+            <Text style={{ color: chapter.bg, fontSize: 14, fontWeight: "700" }}>
+              <T>Next</T>
+            </Text>
+          </Pressable>
         </View>
       ) : null}
     </View>
@@ -678,10 +1173,13 @@ export function WrappedRouteScreen() {
   const gt = useGT();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const machines = useWrappedMachines();
+  const retryNow = useAtomCommand(environmentCatalog.retryNow, "environment retry");
   const [started, setStarted] = useState(false);
 
   const connected = machines.filter((machine) => machine.isConnected);
+  const offline = machines.filter((machine) => !machine.isConnected);
   const handleClose = () => {
     if (navigation.canGoBack()) {
       navigation.goBack();
@@ -694,64 +1192,104 @@ export function WrappedRouteScreen() {
 
   return (
     <View
-      className="flex-1 justify-between bg-background px-6"
-      style={{ paddingTop: insets.top + 16, paddingBottom: insets.bottom + 24 }}
+      style={{
+        flex: 1,
+        justifyContent: "space-between",
+        backgroundColor: PALETTE.ink,
+        paddingTop: insets.top + 14,
+        paddingBottom: insets.bottom + 24,
+      }}
     >
-      <View className="flex-row items-center justify-between">
-        <Text className="font-mono text-xs font-semibold tracking-widest text-foreground-muted uppercase">
-          <T>
-            WRAPPED <Var>{WRAPPED_YEAR}</Var>
-          </T>
-        </Text>
-        <IconButton accessibilityLabel={gt`Close Wrapped`} icon="xmark" onPress={handleClose} />
-      </View>
+      <StatusBar barStyle="light-content" />
 
-      <View className="gap-2">
-        <Text className="text-5xl font-extrabold tracking-tight text-foreground">T3 Code</Text>
-        <Text className="text-5xl font-extrabold tracking-tight text-foreground">
-          <T>Wrapped</T>
-        </Text>
-        <Text className="text-5xl font-extrabold tracking-tight text-primary">{WRAPPED_YEAR}</Text>
+      <View />
 
-        <View className="mt-6 flex-row flex-wrap gap-2">
+      <View>
+        <T3HorizonCover year={WRAPPED_YEAR} width={width} />
+
+        <View style={{ paddingHorizontal: 24, marginTop: 8, gap: 6 }}>
           {machines.map((machine) => (
             <View
               key={machine.environmentId}
-              className="flex-row items-center gap-1 rounded-full border border-border bg-card py-1.5 pr-3 pl-2"
+              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
             >
-              <ConnectionStatusDot
-                state={machine.isConnected ? "connected" : "available"}
-                pulse={false}
-                size={8}
+              <View
+                style={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: 4,
+                  backgroundColor: machine.isConnected ? "#34D399" : "rgba(244,239,230,0.32)",
+                }}
               />
-              <Text numberOfLines={1} className="max-w-44 text-xs font-medium text-foreground">
+              <Text
+                numberOfLines={1}
+                style={{
+                  color: machine.isConnected ? "#F4EFE6" : "rgba(244,239,230,0.48)",
+                  fontSize: 15,
+                  fontWeight: "500",
+                }}
+              >
                 {machine.label}
               </Text>
             </View>
           ))}
         </View>
-
-        <View className="mt-6">
-          <Button
-            label={gt`Get my year`}
-            tone="primary"
-            disabled={connected.length === 0}
-            onPress={() => setStarted(true)}
-          />
-        </View>
       </View>
 
-      <Text className="font-mono text-xs font-semibold tracking-widest text-foreground-muted uppercase">
-        {connected.length === 0 ? (
-          <T>CONNECT A T3 CODE SERVER TO START</T>
-        ) : connected.length === 1 ? (
-          <T>1 MACHINE READY</T>
-        ) : (
-          <T>
-            <Var>{connected.length}</Var> MACHINES READY
-          </T>
-        )}
-      </Text>
+      <View
+        style={{
+          paddingHorizontal: 24,
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Close Wrapped`}
+            onPress={handleClose}
+            hitSlop={10}
+          >
+            <Text style={{ color: "rgba(244,239,230,0.72)", fontSize: 15, fontWeight: "600" }}>
+              <T>Back</T>
+            </Text>
+          </Pressable>
+
+          {offline.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                for (const machine of offline) {
+                  void retryNow(machine.environmentId);
+                }
+              }}
+              hitSlop={10}
+            >
+              <Text style={{ color: PALETTE.indigo, fontSize: 15, fontWeight: "600" }}>
+                <T>Reconnect</T>
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+
+        <Pressable
+          accessibilityRole="button"
+          disabled={connected.length === 0}
+          onPress={() => setStarted(true)}
+          style={{
+            paddingHorizontal: 22,
+            paddingVertical: 13,
+            borderRadius: 12,
+            backgroundColor: connected.length > 0 ? PALETTE.indigo : "rgba(129,140,248,0.3)",
+          }}
+        >
+          <Text style={{ color: "#0B0D12", fontSize: 15, fontWeight: "700" }}>
+            <T>Get my year</T>
+          </Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
