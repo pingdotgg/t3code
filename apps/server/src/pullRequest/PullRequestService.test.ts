@@ -7,9 +7,11 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import type {
   OrchestrationProjectShell,
   PullRequestReviewCapabilities,
@@ -7469,4 +7471,98 @@ it.effect("does not cache a fallback route whose workspace scan raced a full inv
     assert.strictEqual(listShellsCalls, 2);
     assert.deepStrictEqual(summaryCwds, ["/b", "/b", "/b"]);
   }),
+);
+
+it.effect(
+  "skips background enrichment refresh for unrelated projects during shared fallback sweeps while foreground list still refreshes",
+  () =>
+    Effect.gen(function* () {
+      const completions = yield* Queue.unbounded<void>();
+      let requestLaneSpans = 0;
+      let resolveIdentitySpans = 0;
+      const tracer = Tracer.make({
+        span: (options) => {
+          if (options.name === "ProjectEnrichmentService.requestLane") {
+            requestLaneSpans += 1;
+          }
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (...args) => {
+            end(...args);
+            if (span.name === "ProjectEnrichmentService.resolveRepositoryIdentity") {
+              resolveIdentitySpans += 1;
+              Queue.offerUnsafe(completions, undefined);
+            }
+          };
+          return span;
+        },
+      });
+
+      const resolveCounts = new Map<string, number>();
+      let listShellsCalls = 0;
+      const unrelatedProject = project({
+        id: "p3",
+        title: "unrelated",
+        workspaceRoot: "/unrelated",
+        repository: "acme/unrelated",
+      });
+      const provider = fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+        getChangeRequest: () => Effect.succeed(hostedChangeRequest("Body")),
+      });
+
+      const { service, awaitProjectEnrichment } = yield* makePullRequestServiceHarness({
+        projects: [
+          project({ id: "p1", title: "notes", workspaceRoot: "/a" }),
+          project({ id: "p2", title: "web", workspaceRoot: "/b", repository: "acme/web" }),
+          project({ id: "p3", title: "unrelated", workspaceRoot: "/unrelated" }),
+        ],
+        providers: [provider],
+        resolveRepositoryIdentity: (cwd) =>
+          Effect.sync(() => {
+            resolveCounts.set(cwd, (resolveCounts.get(cwd) ?? 0) + 1);
+            return cwd === "/unrelated" ? (unrelatedProject.repositoryIdentity ?? null) : null;
+          }),
+        onListShells: () => {
+          listShellsCalls += 1;
+        },
+      }).pipe(Effect.provideService(Tracer.Tracer, tracer));
+
+      yield* Effect.gen(function* () {
+        yield* awaitProjectEnrichment("/unrelated");
+        assert.strictEqual(resolveCounts.get("/unrelated"), 1);
+
+        const ref = {
+          projectId: "p1" as ProjectId,
+          host: "github.com",
+          repository: "acme/web",
+          number: 1,
+        };
+        yield* service.withSharedProjectReads(service.summary(ref, { bypassCache: true }));
+        assert.strictEqual(listShellsCalls, 1);
+        assert.strictEqual(requestLaneSpans, 0);
+        assert.strictEqual(resolveIdentitySpans, 0);
+
+        // Advance past both the 1-minute enrichment TTL and the 15-minute fallback route cache TTL.
+        yield* TestClock.adjust("16 minutes");
+        const unrelatedBeforeSweep = resolveCounts.get("/unrelated") ?? 0;
+
+        const summaryAfterExpiry = yield* service.withSharedProjectReads(
+          service.summary(ref, { bypassCache: true }),
+        );
+        assert.strictEqual(summaryAfterExpiry.number, 1);
+        assert.strictEqual(listShellsCalls, 2);
+        assert.strictEqual(requestLaneSpans, 0);
+        assert.strictEqual(resolveIdentitySpans, 0);
+        assert.strictEqual(resolveCounts.get("/unrelated"), unrelatedBeforeSweep);
+
+        // A direct foreground list still triggers ProjectEnrichmentService refresh.
+        yield* service.list({ state: "open" });
+        while ((resolveCounts.get("/unrelated") ?? 0) === unrelatedBeforeSweep) {
+          yield* Queue.take(completions);
+        }
+        assert.isAbove(requestLaneSpans, 0);
+        assert.isAbove(resolveIdentitySpans, 0);
+        assert.strictEqual(resolveCounts.get("/unrelated"), unrelatedBeforeSweep + 1);
+      }).pipe(Effect.provideService(Tracer.Tracer, tracer));
+    }),
 );

@@ -1210,7 +1210,9 @@ const make = Effect.gen(function* () {
       const key = JSON.stringify([filter.projectId, filter.projectIds, filter.host, workspaceRoot]);
       const existing = shared.reads.get(key);
       if (existing !== undefined) return existing;
-      return Effect.cached(readWorkspaceProjects(filter, workspaceRoot)).pipe(
+      return Effect.cached(
+        readWorkspaceProjects(filter, workspaceRoot, { peekEnrichment: true }),
+      ).pipe(
         Effect.flatMap((read) => {
           const cached = shared.reads.get(key);
           if (cached !== undefined) return cached;
@@ -1323,16 +1325,26 @@ const make = Effect.gen(function* () {
   })(function* (
     filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
     workspaceRoot?: string,
+    options?: { readonly peekEnrichment?: boolean },
   ): Effect.fn.Return<WorkspaceProjects, PullRequestError> {
     const topologyBefore = yield* projects.topologyRevision;
     syncTopologyRevision(topologyBefore);
     const generationBefore = fallbackRouteGeneration;
+    const peekEnrichment = options?.peekEnrichment === true;
     const rawShells = yield* (
       filter.projectId === undefined
         ? projects.listShells(
-            filter.projectIds === undefined ? undefined : { projectIds: filter.projectIds },
+            filter.projectIds === undefined && !peekEnrichment
+              ? undefined
+              : {
+                  ...(filter.projectIds === undefined ? {} : { projectIds: filter.projectIds }),
+                  ...(peekEnrichment ? { enrichment: "peek" } : {}),
+                },
           )
-        : projects.getShell(filter.projectId, workspaceRoot).pipe(Effect.map(Option.toArray))
+        : (peekEnrichment
+            ? projects.getShell(filter.projectId, workspaceRoot, "peek")
+            : projects.getShell(filter.projectId, workspaceRoot)
+          ).pipe(Effect.map(Option.toArray))
     ).pipe(
       Effect.mapError(
         (error) =>
@@ -1793,9 +1805,12 @@ const make = Effect.gen(function* () {
                 (ref.target === undefined ||
                   (ref.target.provider === publicHost.kind && origin?.origin === `https://${host}`))
               ) {
-                const selectedProject = yield* projects
-                  .getShell(ref.projectId, ref[checkoutRoot])
-                  .pipe(
+                const shared = yield* sharedProjectReads;
+                const selectedProject = yield* (
+                  shared !== null && shared.open
+                    ? projects.getShell(ref.projectId, ref[checkoutRoot], "peek")
+                    : projects.getShell(ref.projectId, ref[checkoutRoot])
+                ).pipe(
                     Effect.mapError(
                       (cause) =>
                         new PullRequestOperationError({
