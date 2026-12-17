@@ -3741,8 +3741,6 @@
   "82da957e7e4f0b27": "No se pudo detener el flujo de trabajo",
   "00dc6c25d399e444": "No se pudo detener el agente",
   "c0ba1ec68e4e3faf": "Comando",
-  "56a4f42d7088ad75": "Monitor",
-  "51501c6c2d5a471e": "Tarea en segundo plano",
   "d5fc26bc0e251a53": "No hay nada ejecutándose en segundo plano.",
   "52dc93a40982a2a0": "No se pudo actualizar el hilo",
   "2ac326714c36ea39": "Detener",
@@ -14421,5 +14419,10 @@
     "»."
   ],
   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
-  "184a922d82984a2b": "Estas instrucciones de la habilidad harían que el mensaje fuera demasiado largo para enviarlo. Acorta el borrador o elige una habilidad más corta."
+  "184a922d82984a2b": "Estas instrucciones de la habilidad harían que el mensaje fuera demasiado largo para enviarlo. Acorta el borrador o elige una habilidad más corta.",
+  "0a0aefcbfebac904": [["hop"], " · Falló"],
+  "1200e62a6d540c14": [["hop"], " · Sin comprobar"],
+  "35191466396e93e0": ["+", ["percent"], " % ahora"],
+  "eb1790e015a8b351": ["+", ["percent"], " % Se restablece en un momento"],
+  "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]]
 }
