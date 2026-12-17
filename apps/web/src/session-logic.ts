@@ -355,6 +355,7 @@ function projectedWorkEntryTone(item: OrchestrationV2TurnItem): WorkLogEntry["to
 export function providerErrorPresentation(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "error" }>,
   resolve: MessageResolver = m,
+  locale?: string,
 ): { readonly label: string; readonly detail: string } {
   if (item.retry === undefined) {
     return {
@@ -401,7 +402,10 @@ export function providerErrorPresentation(
         ? ` ${resolve(msg("Retrying in {delay}ms.", { delay: item.retry.retryDelayMs }))}`
         : ` ${resolve(
             msg("Retrying in {delay}s.", {
-              delay: (item.retry.retryDelayMs / 1_000).toFixed(1).replace(/\.0$/u, ""),
+              delay: new Intl.NumberFormat(locale ?? "en-US", {
+                maximumFractionDigits: 1,
+                useGrouping: false,
+              }).format(item.retry.retryDelayMs / 1_000),
             }),
           )}`
       : "";
@@ -506,7 +510,7 @@ function projectedWorkEntry(
         ...(item.level === "info" ? {} : { sourceActivityKind: "runtime.warning" }),
       };
     case "error": {
-      const presentation = providerErrorPresentation(item, resolve);
+      const presentation = providerErrorPresentation(item, resolve, locale);
       return {
         ...common,
         ...presentation,
