@@ -49,6 +49,9 @@ import {
 } from "./legacyServerOwner.ts";
 
 const HANDOFF_DELAY_MS = 2_000;
+// The client stops listening after 30s. Leave time to persist the selection and send acceptance.
+const UPDATE_REPLY_TIMEOUT_MS = 30_000;
+const UPDATE_SELECTION_BUDGET_MS = UPDATE_REPLY_TIMEOUT_MS - 5_000;
 /**
  * Migrations count toward it and can scale with the database: tens of GB on a cold page cache
  * take minutes. A missed window rolls back the database, so the next attempt pays the same cost.
@@ -512,11 +515,11 @@ const filesystemBackupSpaceProbe: BackupSpaceProbe = {
   canClone: backupCanClone,
 };
 
-// A killed launcher skips the backup's cleanup, and retries only clear their own update's copy.
-// Update requests are refused while one is pending, so no staging directory is still in use here.
+// A new update request means the previous server got through startup. A local install can
+// clear the update record, so identify retained snapshots by name, never by exclusion.
 async function removeAbandonedBackupCopies(backupRoot: string): Promise<void> {
   for (const entry of await NodeFSP.readdir(backupRoot)) {
-    if (!entry.endsWith(".staging")) continue;
+    if (!entry.endsWith(".staging") && !entry.endsWith(".retained")) continue;
     await NodeFSP.rm(NodePath.join(backupRoot, entry), { recursive: true, force: true }).catch(
       () => undefined,
     );
@@ -557,8 +560,7 @@ async function copyWithoutOpening(source: string, destination: string): Promise<
 
 // Copies the main file while the server runs; an open read transaction stops SQLite resetting the WAL,
 // which `finish` copies after the stop and which overrides any page the copy caught mid-checkpoint.
-// `-shm` is left out: its backfill count would make SQLite trust those pages. Past the WAL size gate,
-// a write-heavy server's new writes wait, uncommitted, until the server stops.
+// Leave out `-shm`: its backfill count could make SQLite trust pages from a partial checkpoint.
 async function startOnlineDatabaseBackup(
   baseDir: string,
   pending: PendingServiceUpdate,
@@ -571,6 +573,22 @@ async function startOnlineDatabaseBackup(
     return undefined;
   const NodeSqlite = await import("node:sqlite").catch(() => undefined);
   if (NodeSqlite === undefined) return undefined;
+
+  // Reopen the copy as rollback would, with a fresh WAL index. A full integrity_check would
+  // read the entire history again while the server is down.
+  const databaseHead = (filename: string) => {
+    const db = new NodeSqlite.DatabaseSync(filename, { readOnly: true });
+    try {
+      return db
+        .prepare(`
+          SELECT page_count, (SELECT MAX(sequence) FROM orchestration_events) AS sequence
+          FROM pragma_page_count
+        `)
+        .get();
+    } finally {
+      db.close();
+    }
+  };
 
   const stagingDir = `${backupDir}.staging`;
   const discardStaging = () =>
@@ -585,6 +603,8 @@ async function startOnlineDatabaseBackup(
   let snapshot: InstanceType<typeof NodeSqlite.DatabaseSync> | undefined;
   // SQLite keeps -wal beside the resolved file, not beside a symlink to it.
   let dbPath = pending.dbPath;
+  const mainCopy = databaseBackupFile(stagingDir, "");
+  let originalSize: number;
   const release = () => {
     try {
       snapshot?.close();
@@ -600,7 +620,7 @@ async function startOnlineDatabaseBackup(
     if (mode.toLowerCase() !== "wal") throw new Error(`journal_mode is ${mode}, not wal.`);
     snapshot.exec("BEGIN");
     snapshot.prepare("SELECT count(*) FROM sqlite_schema").get();
-    const mainCopy = databaseBackupFile(stagingDir, "");
+    originalSize = (await NodeFSP.stat(dbPath)).size;
     await copyWithoutOpening(dbPath, mainCopy);
     await syncFile(mainCopy);
   } catch (cause) {
@@ -616,6 +636,22 @@ async function startOnlineDatabaseBackup(
       await copyWithoutOpening(wal, walCopy);
       await syncFile(walCopy);
       release();
+      // The WAL can supply both page one and the latest event even if older pages are missing.
+      if ((await NodeFSP.stat(mainCopy)).size < originalSize) {
+        throw new Error("The database copy is shorter than the original.");
+      }
+      const live = databaseHead(dbPath);
+      const copy = databaseHead(mainCopy);
+      if (
+        !live ||
+        !copy ||
+        live.page_count !== copy.page_count ||
+        live.sequence !== copy.sequence
+      ) {
+        throw new Error("The backup does not match the stopped database.");
+      }
+      await NodeFSP.rm(databaseBackupFile(stagingDir, "-shm"), { force: true });
+      await syncDirectory(stagingDir);
       await NodeFSP.rename(stagingDir, backupDir);
       await syncDirectory(NodePath.dirname(backupDir));
     } catch (cause) {
@@ -648,6 +684,7 @@ async function backupDatabaseOnce(
       await copyDatabaseFile(source, destination, signal);
       await syncFile(destination);
     }
+    await syncDirectory(stagingDir);
     await NodeFSP.rename(stagingDir, backupDir);
     await syncDirectory(NodePath.dirname(backupDir));
   } catch (cause) {
@@ -722,6 +759,10 @@ async function restoreDatabaseBackup(
       await copyDatabaseFile(source, target);
       await syncFile(target);
       directories.add(NodePath.dirname(target));
+    } else if (suffix === "") {
+      throw new Error(
+        `Cannot restore ${mainTarget}. The main database is missing from ${backupDir}. Stop the service and preserve that folder, ${mainTarget}, and its -wal and -shm files. Recover the matching backup before restarting.`,
+      );
     } else {
       await NodeFSP.rm(livePath, { force: true });
     }
@@ -1296,7 +1337,7 @@ export class Launcher {
     return true;
   }
 
-  async #selectState(next: ServiceState): Promise<void> {
+  async #selectState(next: ServiceState, requestedAt?: number): Promise<void> {
     const release = await acquireServiceSelectionLock(this.#statePath);
     try {
       const selected = await readServiceState(this.#statePath);
@@ -1318,6 +1359,15 @@ export class Launcher {
           selected.update?.status !== this.#state.update?.status)
       ) {
         throw new Error("Service selection changed. Restart the service before updating.");
+      }
+      // Cleanup of a retained database or waiting for the selection lock can outlast the request.
+      if (
+        requestedAt !== undefined &&
+        performance.now() - requestedAt >= UPDATE_SELECTION_BUDGET_MS
+      ) {
+        throw new Error(
+          "Preparing the update took too long. The server was not stopped. Retry the update.",
+        );
       }
       await writeServiceState(this.#statePath, next);
       this.#state = next;
@@ -1362,8 +1412,11 @@ export class Launcher {
     }
     const update = this.#state.update;
     if (update?.status !== "pending") {
-      if (update !== undefined) {
+      if (update?.status === "committed") {
         await this.#discardDatabaseBackup(update.id).catch(() => undefined);
+      } else if (update !== undefined) {
+        // Recovery can land between recording the rollback and renaming the snapshot.
+        await this.#retainDatabaseBackup(update.id, update.reason ?? update.status);
       }
       try {
         await this.#startChild(this.#state.activeVersion, "active", update);
@@ -1456,7 +1509,9 @@ export class Launcher {
     this.#child = managed;
     child.on("message", (value) => {
       const message = decodeServiceLauncherChildMessage(value);
-      if (message !== undefined) this.#enqueue(() => this.#handleMessage(managed, message));
+      if (message === undefined) return;
+      const receivedAt = performance.now();
+      this.#enqueue(() => this.#handleMessage(managed, message, receivedAt));
     });
     child.once("exit", (code, signal) =>
       this.#enqueue(() => this.#handleExit(managed, code, signal)),
@@ -1470,10 +1525,14 @@ export class Launcher {
     }
   }
 
-  async #handleMessage(child: ManagedChild, message: ServiceLauncherChildMessage): Promise<void> {
+  async #handleMessage(
+    child: ManagedChild,
+    message: ServiceLauncherChildMessage,
+    receivedAt: number,
+  ): Promise<void> {
     if (this.#child !== child || this.#stopping) return;
     if (message.type === "request-update") {
-      await this.#handleUpdateRequest(child, message);
+      await this.#handleUpdateRequest(child, message, receivedAt);
       return;
     }
     await this.#handlePrepared(child, message.updateId);
@@ -1482,9 +1541,14 @@ export class Launcher {
   async #handleUpdateRequest(
     child: ManagedChild,
     message: Extract<ServiceLauncherChildMessage, { readonly type: "request-update" }>,
+    receivedAt: number,
   ): Promise<void> {
-    const reject = (reason: string) =>
-      sendMessage(child.process, { type: "update-rejected", reason });
+    // Replies have no request id. A late rejection could reach a subsequent retry.
+    const reject = async (reason: string) => {
+      if (performance.now() - receivedAt < UPDATE_REPLY_TIMEOUT_MS) {
+        await sendMessage(child.process, { type: "update-rejected", reason });
+      }
+    };
     if (child.role !== "active") {
       await reject("Only the active server can request an update.");
       return;
@@ -1537,7 +1601,7 @@ export class Launcher {
     };
     const next: ServiceState = { ...this.#state, update: pending };
     try {
-      await this.#selectState(next);
+      await this.#selectState(next, receivedAt);
     } catch (error) {
       await reject(error instanceof Error ? error.message : String(error));
       return;
@@ -1746,6 +1810,23 @@ export class Launcher {
     else await this.#startChild(this.#state.activeVersion, "active", update);
   }
 
+  // Only a durable rollback can retire the snapshot from crash recovery.
+  async #retainDatabaseBackup(updateId: string, reason: string): Promise<void> {
+    const backupDir = databaseBackupDir(this.#baseDir, updateId);
+    const retained = `${backupDir}.retained`;
+    try {
+      await NodeFSP.rename(backupDir, retained);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        this.#log(`[service-launcher] Could not mark ${backupDir} for cleanup after rollback.\n`);
+      }
+      return;
+    }
+    this.#log(
+      `[service-launcher] Update failed (${reason}). Kept the pre-update database in ${retained} until the next update request.\n`,
+    );
+  }
+
   async #returnToPrevious(
     pending: PendingServiceUpdate,
     status: "rolled-back" | "failed",
@@ -1766,7 +1847,7 @@ export class Launcher {
       update: outcome,
     };
     await this.#selectState(next);
-    await this.#discardDatabaseBackup(pending.id).catch(() => undefined);
+    await this.#retainDatabaseBackup(pending.id, reason);
     try {
       await this.#startChild(next.activeVersion, "active", outcome);
     } finally {
