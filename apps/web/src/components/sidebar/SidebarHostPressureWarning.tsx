@@ -26,6 +26,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { formatBytes } from "../../lib/formatBytes";
 import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
+import { closeBotPane } from "../../botPane";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useForceStopThread } from "../chat/useForceStopThread";
 import { Button, InlineButton } from "../ui/button";
@@ -304,12 +305,13 @@ function HostPressureAgentRow(props: {
       ) : (
         <span className="min-w-0 flex-1 truncate *:max-w-full">
           <InlineButton
-            onClick={() =>
+            onClick={() => {
+              closeBotPane();
               void navigate({
                 to: "/$environmentId/$threadId",
                 params: buildThreadRouteParams(threadRef),
-              })
-            }
+              });
+            }}
           >
             <span className="truncate">{name}</span>
           </InlineButton>

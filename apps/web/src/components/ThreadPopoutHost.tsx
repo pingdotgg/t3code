@@ -6,6 +6,7 @@ import { T } from "gt-react";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { closeBotPane } from "../botPane";
 import { ComposerHandleContext } from "../composerHandleContext";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { moveWorkspaceFocus, startWorkspaceFocusIn } from "../lib/workspaceFocus";
@@ -52,6 +53,7 @@ function createPopoutRouter(router: AppRouter): AppRouter {
       .getState()
       .popouts.find((popout) => isThreadRoutePathname(location.pathname, popout.threadRef));
     if (target === undefined) {
+      closeBotPane();
       void window.desktopBridge?.revealWindow();
       return router.navigate(options);
     }
