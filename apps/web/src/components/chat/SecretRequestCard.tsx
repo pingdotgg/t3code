@@ -281,7 +281,7 @@ function PendingSecretRequestForm(props: {
     }
     if (localGeneration === undefined) setValues(typed);
     else registry.refresh(environmentThreadStateAtom(props.environmentId, item.threadId));
-    if (!isAtomCommandInterrupted(result)) {
+    if (localGeneration !== undefined || !isAtomCommandInterrupted(result)) {
       pipe(
         squashAtomCommandFailure(result),
         (failure) => secretRequestFailureMessage(failure, messages),
