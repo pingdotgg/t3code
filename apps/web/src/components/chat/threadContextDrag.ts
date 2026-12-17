@@ -7,6 +7,7 @@ import {
   SPLIT_PREVIEW_EVENT,
   type SplitThreadDrop,
 } from "../../splitWorkspace";
+import { isThreadPoppedOut } from "../../threadPopoutStore";
 import type { ThreadContextDropRef } from "./threadContextDrop.logic";
 
 export const THREAD_CONTEXT_DROP_EVENT = "t3-thread-context-drop";
@@ -71,7 +72,11 @@ export function useThreadContextDragGhost(): ThreadContextDragGhost | null {
 let overTarget: HTMLElement | null = null;
 let overPane: HTMLElement | null = null;
 
-function findSplitDropTarget(point: { x: number; y: number }): HTMLElement | null {
+function findSplitDropTarget(
+  point: { x: number; y: number },
+  thread: ThreadContextDropRef | undefined,
+): HTMLElement | null {
+  if (!thread || isThreadPoppedOut(thread)) return null;
   return (
     document
       .elementFromPoint(point.x, point.y)
@@ -98,7 +103,7 @@ export function moveThreadContextDrag(
     target?.setAttribute(DROP_OVER_ATTRIBUTE, "true");
     overTarget = target;
   }
-  const pane = !target && thread ? findSplitDropTarget(point) : null;
+  const pane = target ? null : findSplitDropTarget(point, thread);
   if (!pane) overPane?.dispatchEvent(new CustomEvent(SPLIT_PREVIEW_EVENT, { bubbles: true }));
   overPane = pane;
   if (pane && thread) {
@@ -128,7 +133,7 @@ export function dropThreadContext(
     return true;
   }
   const thread = threads.length === 1 ? threads[0] : undefined;
-  const pane = thread ? findSplitDropTarget(point) : null;
+  const pane = findSplitDropTarget(point, thread);
   if (!pane || !thread) return false;
   return !pane.dispatchEvent(
     new CustomEvent(SPLIT_DROP_EVENT, {
