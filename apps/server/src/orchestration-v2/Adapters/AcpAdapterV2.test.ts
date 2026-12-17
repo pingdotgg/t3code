@@ -5824,6 +5824,12 @@ describe("AcpAdapterV2", () => {
         items.flatMap((item) =>
           item.type === "command_execution" ? [{ input: item.input, output: item.output }] : [],
         ),
+        { input: "false", output: "boom: permission denied" },
+      );
+      assert.deepInclude(
+        items.flatMap((item) =>
+          item.type === "command_execution" ? [{ input: item.input, output: item.output }] : [],
+        ),
         { input: "printf proof", output: "proof" },
       );
       assert.deepInclude(
