@@ -1452,13 +1452,15 @@ export const make = Effect.gen(function* () {
           AND (s.status IS NULL OR (s.status != 'completed' AND s.attempts < ${tries}))
       `.pipe(Effect.orDie);
     }),
+    // CROSS JOIN starts from the few running steps: SQLite would otherwise read every cancelled run.
     cancelsCutShort: Effect.fn("WorkflowStore.cancelsCutShort")(function* (except) {
       return yield* sql<RunRow>`
-        SELECT r.* FROM workflow_runs r
-        WHERE r.status = 'cancelled' AND EXISTS (
-          SELECT 1 FROM workflow_steps s
-          WHERE s.run_id = r.run_id AND s.status = 'running' AND s.name != ${except}
-        )
+        SELECT r.* FROM (
+          SELECT DISTINCT run_id FROM workflow_steps
+          WHERE status = 'running' AND name != ${except}
+        ) s
+        CROSS JOIN workflow_runs r ON r.run_id = s.run_id
+        WHERE r.status = 'cancelled'
       `.pipe(Effect.orDie);
     }),
     // CROSS JOIN keeps the few open waits outside: SQLite would otherwise read every run.
