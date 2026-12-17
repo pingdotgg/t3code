@@ -109,7 +109,7 @@ import {
   providerCatalogRefreshError,
 } from "./provider-catalog-refresh";
 import { useBarOverlap, useSearchToolbarInset } from "../../components/ui/useBarInset";
-import type { AppBarSearch } from "../../components/ui/AppBar";
+import type { AppBarMenu, AppBarMenuItem, AppBarSearch } from "../../components/ui/AppBar";
 import { ModelRow } from "./ThreadSettingsRows";
 import {
   compatibleRuntimeModeForChoices,
@@ -814,12 +814,69 @@ function buildThreadSettingsCatalogItems(
   return items;
 }
 
+function isSpeedOption(descriptor: ProviderOptionDescriptor) {
+  return (
+    (descriptor.type === "select" && descriptor.id === "serviceTier") ||
+    (descriptor.type === "boolean" && descriptor.id === "fastMode")
+  );
+}
+
+function useModelSettingsMenu(): AppBarMenu {
+  const gt = useGT();
+  const m = useMessages();
+  const session = useThreadSettingsSession();
+  const items: AppBarMenuItem[] = [];
+  for (const descriptor of session.displayedDescriptors) {
+    if (!isSpeedOption(descriptor)) continue;
+    if (descriptor.type === "boolean") {
+      items.push({
+        id: descriptor.id,
+        title: descriptor.label,
+        selected: descriptor.currentValue ?? false,
+        onPress: () => session.applyOptionChange(descriptor.id, !descriptor.currentValue),
+      });
+      continue;
+    }
+    const current = getProviderOptionCurrentValue(
+      descriptor,
+      session.displayedModelSelection,
+      session.reportedModelSelection,
+    );
+    items.push({
+      id: descriptor.id,
+      title: gt`Speed`,
+      inline: true,
+      items: selectableChoices(descriptor).map((choice) => ({
+        id: `${descriptor.id}:${choice.id}`,
+        title: choice.label,
+        ...(choice.description ? { subtitle: choice.description } : {}),
+        selected: current === choice.id,
+        onPress: () => session.applyOptionChange(descriptor.id, choice.id),
+      })),
+    });
+  }
+  items.push({
+    id: "runtime",
+    title: gt({ context: "agent permission mode setting" })`Runtime`,
+    inline: true,
+    items: session.runtimeModeChoices.map((choice) => ({
+      id: choice.mode,
+      title: m(choice.label),
+      subtitle: choice.disabledReason ?? m(choice.description),
+      disabled: choice.disabledReason !== undefined,
+      selected: choice.mode === session.runtimeMode,
+      onPress: () => session.onUpdateRuntimeMode(choice.mode),
+    })),
+  });
+  return { title: gt`Settings`, icon: "slider.horizontal.3", items };
+}
+
 function ThreadSettingsOptionsItem(props: {
+  readonly descriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly animationsReady: boolean;
   readonly showModel: boolean;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const session = useThreadSettingsSession();
   const configs = useAtomValue(environmentServerConfigsAtom);
   const selectedProvider = session.environmentId
@@ -828,7 +885,11 @@ function ThreadSettingsOptionsItem(props: {
         ?.providers.find((provider) => provider.instanceId === session.providerInstanceId) ?? null)
     : null;
 
-  const reasoning = session.displayedDescriptors.find(isReasoningSelect);
+  const { descriptors } = props;
+  if (descriptors.length === 0 && !(props.showModel && session.currentModelLabel)) {
+    return <ChatGptSharingStatus provider={selectedProvider} />;
+  }
+  const reasoning = descriptors.find(isReasoningSelect);
   const choices = reasoning ? selectableChoices(reasoning) : [];
   const effort = getProviderOptionCurrentValue(
     reasoning,
@@ -863,7 +924,7 @@ function ThreadSettingsOptionsItem(props: {
         className="flex-row flex-wrap gap-2"
         layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
       >
-        {session.displayedDescriptors.map((descriptor) => {
+        {descriptors.map((descriptor) => {
           if (showSegments && descriptor === reasoning) return null;
           if (descriptor.type === "select") {
             const primary = descriptor.id === session.promptTraits.primarySelectDescriptor?.id;
@@ -932,28 +993,6 @@ function ThreadSettingsOptionsItem(props: {
             </Animated.View>
           );
         })}
-        <Animated.View
-          className="grow basis-[156px] overflow-hidden rounded-2xl bg-grouped-card"
-          layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
-        >
-          <OptionMenu
-            label={gt({ context: "agent permission mode setting" })`Runtime`}
-            value={(() => {
-              const label = session.runtimeModeChoices.find(
-                (choice) => choice.mode === session.runtimeMode,
-              )?.label;
-              return label === undefined ? undefined : m(label);
-            })()}
-            choices={session.runtimeModeChoices.map((choice) => ({
-              id: choice.mode,
-              label: m(choice.label),
-              description: choice.disabledReason ?? m(choice.description),
-              disabled: choice.disabledReason !== undefined,
-              selected: choice.mode === session.runtimeMode,
-              onPress: () => session.onUpdateRuntimeMode(choice.mode),
-            }))}
-          />
-        </Animated.View>
         {showSegments ? (
           <View className="basis-full gap-1.5">
             <Text className="pl-1.5 text-xs font-t3-semibold text-foreground-muted">
@@ -1135,8 +1174,10 @@ function ThreadSettingsMainContent(props: {
   const catalogItems = buildThreadSettingsCatalogItems(session, m, locale);
   const [height, setHeight] = useState(0);
   const searching = session.searchQuery.trim().length > 0;
-  const pinsOptions =
-    !searching && height >= Math.max(400, 200 + session.displayedDescriptors.length * 64);
+  const descriptors = session.displayedDescriptors.filter(
+    (descriptor) => !isSpeedOption(descriptor),
+  );
+  const pinsOptions = !searching && height >= Math.max(400, 200 + descriptors.length * 64);
   const showModel = !catalogItems.some(
     (item) => item.kind === "model" && session.isApplied(item.option),
   );
@@ -1145,7 +1186,11 @@ function ThreadSettingsMainContent(props: {
       ? catalogItems
       : [...catalogItems, { kind: "options", key: "options" } as const];
   const options = (
-    <ThreadSettingsOptionsItem animationsReady={animationsReady} showModel={showModel} />
+    <ThreadSettingsOptionsItem
+      descriptors={descriptors}
+      animationsReady={animationsReady}
+      showModel={showModel}
+    />
   );
   // Rows recycle without an entering fade: keyed fades remounted every row scrolled into view and
   // showed it half transparent. The list's item layout animation still moves rows on filter changes.
@@ -1284,6 +1329,7 @@ function ThreadSettingsModelsScreen() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const overlap = useBarOverlap();
+  const settingsMenu = useModelSettingsMenu();
   const search: AppBarSearch = {
     value: session.searchQuery,
     onChangeText: session.setSearchQuery,
@@ -1299,6 +1345,7 @@ function ThreadSettingsModelsScreen() {
         title=""
         onBack={() => navigation.goBack()}
         search={search}
+        menus={[settingsMenu]}
         hideBarWithBottomSearch
         hideBottomBorder
       />
