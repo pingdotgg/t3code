@@ -262,8 +262,10 @@ import {
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
+  extractStreamedToolField,
   mcpToolPresentation,
   normalizeMcpText,
+  STREAMED_TOOL_JSON_SCAN_LIMIT,
 } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -4409,38 +4411,6 @@ function jsonStringifyForTool(value: unknown): string {
     return value;
   }
   return JSON.stringify(value) ?? String(value);
-}
-
-const CLAUDE_STREAMED_TOOL_FIELD_PATTERN =
-  /(?:[{,]\s*)"(file_path|notebook_path|path|filename|fileName|command|cmd|script|pattern|glob|query|url)"\s*:\s*"((?:[^"\\]|\\.)*)"/gu;
-const CLAUDE_STREAMED_TOOL_JSON_SCAN_LIMIT = 2048;
-
-function isTopLevelJsonOffset(source: string, offset: number): boolean {
-  let depth = 0;
-  let inString = false;
-  for (let i = 0; i <= offset; i += 1) {
-    const ch = source[i];
-    if (inString) {
-      if (ch === "\\") i += 1;
-      else if (ch === '"') inString = false;
-    } else if (ch === '"') inString = true;
-    else if (ch === "{" || ch === "[") depth += 1;
-    else if (ch === "}" || ch === "]") depth -= 1;
-  }
-  return !inString && depth === 1;
-}
-
-function extractStreamedClaudeToolField(partialJson: string): Record<string, string> | null {
-  for (const match of partialJson.matchAll(CLAUDE_STREAMED_TOOL_FIELD_PATTERN)) {
-    if (!isTopLevelJsonOffset(partialJson, match.index)) continue;
-    try {
-      const value = JSON.parse(`"${match[2]}"`);
-      if (typeof value === "string" && value.trim().length > 0) return { [match[1]!]: value };
-    } catch {
-      // Incomplete escape; wait for the full assistant frame.
-    }
-  }
-  return null;
 }
 
 function commandInputFromClaudeTool(
@@ -12970,7 +12940,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const block = context.streamToolBlocks.get(event.index);
               if (block !== undefined) {
                 block.partialJson += event.delta.partial_json;
-                const fields = extractStreamedClaudeToolField(block.partialJson);
+                const fields = extractStreamedToolField(block.partialJson);
                 if (fields !== null) {
                   context.streamToolBlocks.delete(event.index);
                   yield* ensureToolCallStarted({
@@ -12981,7 +12951,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     parentToolUseId: null,
                     streamed: true,
                   });
-                } else if (block.partialJson.length >= CLAUDE_STREAMED_TOOL_JSON_SCAN_LIMIT) {
+                } else if (block.partialJson.length >= STREAMED_TOOL_JSON_SCAN_LIMIT) {
                   context.streamToolBlocks.delete(event.index);
                 }
               }

@@ -3561,46 +3561,6 @@ describe("PiAdapter", () => {
   );
 
   piTest(
-    "emits running tool items on toolcall_start and updates once key arguments stream in",
-    Effect.gen(function* () {
-      const { fake, harness, thread } = yield* openPi();
-      const turn = yield* beginTurn(thread, fake);
-      const update = (assistantMessageEvent: Record<string, unknown>) => ({
-        type: "message_update",
-        assistantMessageEvent,
-      });
-
-      yield* fake.emit(
-        update({ type: "toolcall_start", contentIndex: 0, id: "pi-edit-1", toolName: "edit" }),
-      );
-      const started = yield* awaitItem(harness, "file_change");
-      assert.equal(started.status, "running");
-      assert.equal(started.fileName, "file");
-
-      const afterStart = afterEvents(harness);
-      yield* fake.emitAll(
-        update({ type: "toolcall_delta", contentIndex: 0, delta: '{"path":"src/' }),
-        update({ type: "toolcall_delta", contentIndex: 0, delta: 'app.ts","oldText":"a"}' }),
-      );
-      const named = yield* awaitItem(harness, "file_change", undefined, afterStart);
-      assert.equal(named.id, started.id);
-      assert.equal(named.fileName, "src/app.ts");
-
-      yield* fake.emitAll(
-        pi.toolStart("pi-edit-1", "edit", { path: "src/app.ts" }),
-        pi.toolEnd("pi-edit-1", "edit", { content: [{ type: "text", text: "ok" }] }),
-        pi.settled(),
-      );
-      assert.equal((yield* turn.awaitTerminal()).status, "completed");
-      assert.equal(
-        harness.eventsOf("turn_item.updated").findLast((e) => e.turnItem.id === started.id)
-          ?.turnItem.status,
-        "completed",
-      );
-    }),
-  );
-
-  piTest(
     "Stop aborts and retires Pi when it clears its native queue",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi({

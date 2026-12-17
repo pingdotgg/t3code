@@ -54,7 +54,11 @@ import {
   PROMPT_SUGGESTION_INSTRUCTION,
 } from "@t3tools/provider-core/server/promptSuggestion";
 import { providerMessageTextWithAttachmentPaths } from "@t3tools/provider-core/server/attachmentPrompt";
-import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
+import {
+  extractStreamedToolField,
+  mcpToolPresentation,
+  STREAMED_TOOL_JSON_SCAN_LIMIT,
+} from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -1463,38 +1467,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           });
         });
 
-      const PI_STREAMED_TOOL_FIELD_PATTERN =
-        /(?:[{,]\s*)"(path|file_path|command|pattern|query|url)"\s*:\s*"((?:[^"\\]|\\.)*)"/gu;
-      const PI_STREAMED_TOOL_JSON_SCAN_LIMIT = 2048;
-
-      const isTopLevelJsonOffset = (source: string, offset: number): boolean => {
-        let depth = 0;
-        let inString = false;
-        for (let i = 0; i <= offset; i += 1) {
-          const ch = source[i];
-          if (inString) {
-            if (ch === "\\") i += 1;
-            else if (ch === '"') inString = false;
-          } else if (ch === '"') inString = true;
-          else if (ch === "{" || ch === "[") depth += 1;
-          else if (ch === "}" || ch === "]") depth -= 1;
-        }
-        return !inString && depth === 1;
-      };
-
-      const extractPiStreamedToolField = (partialJson: string): Record<string, string> | null => {
-        for (const match of partialJson.matchAll(PI_STREAMED_TOOL_FIELD_PATTERN)) {
-          if (!isTopLevelJsonOffset(partialJson, match.index)) continue;
-          try {
-            const value = JSON.parse(`"${match[2]}"`);
-            if (typeof value === "string" && value.trim().length > 0) return { [match[1]!]: value };
-          } catch {
-            // Incomplete escape; wait for tool_execution_start.
-          }
-        }
-        return null;
-      };
-
       const emitToolItem = Effect.fnUntraced(function* (
         turn: ActivePiTurn,
         event: PiRpcRecord,
@@ -2650,7 +2622,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               const block = turn.streamToolBlocks.get(contentIndex);
               if (block === undefined) return;
               block.partialJson += recordString(delta, "delta") ?? "";
-              const fields = extractPiStreamedToolField(block.partialJson);
+              const fields = extractStreamedToolField(block.partialJson);
               if (fields !== null) {
                 turn.streamToolBlocks.delete(contentIndex);
                 yield* emitToolItem(
@@ -2658,7 +2630,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   { toolCallId: block.toolCallId, toolName: block.toolName, args: fields },
                   "stream",
                 );
-              } else if (block.partialJson.length >= PI_STREAMED_TOOL_JSON_SCAN_LIMIT) {
+              } else if (block.partialJson.length >= STREAMED_TOOL_JSON_SCAN_LIMIT) {
                 turn.streamToolBlocks.delete(contentIndex);
               }
               return;
