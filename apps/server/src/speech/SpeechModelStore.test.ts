@@ -9,6 +9,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
@@ -154,6 +155,11 @@ it.effect("rejects a same-size download whose SHA-256 differs from the catalog",
     h.bodies.current = () => Stream.succeed(new Uint8Array(bytes.length));
     const result = yield* Effect.result(h.store.download(h.model));
     expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "verification" } });
+    expect(
+      result._tag === "Failure"
+        ? SpeechModelStore.describeSpeechModelDownloadFailure(result.failure)
+        : undefined,
+    ).toBe("The downloaded model failed integrity verification. Try downloading it again.");
     expect(yield* h.fs.readDirectory(h.directory)).toEqual(["model.gguf"]);
     expect(yield* h.store.installedPath(h.model)).toBeUndefined();
   }).pipe(Effect.provide(dependencies)),
@@ -241,4 +247,83 @@ it.effect("links a verified model file from another folder and never deletes it"
     expect(yield* h.fs.exists(unrelated)).toBe(true);
     expect([...(yield* h.fs.readFile(existing))]).toEqual([...bytes]);
   }).pipe(Effect.scoped, Effect.provide(dependencies)),
+);
+
+it.effect("describes transport, HTTP status, and filesystem model download failures safely", () =>
+  Effect.gen(function* () {
+    const h = yield* harness;
+    const request = HttpClientRequest.get("https://huggingface.co/secret-org/model?token=secret");
+
+    const dnsError = new HttpClientError.HttpClientError({
+      reason: new HttpClientError.TransportError({
+        request,
+        cause: new TypeError("fetch failed", {
+          cause: Object.assign(new Error("getaddrinfo ENOTFOUND huggingface.co"), {
+            code: "ENOTFOUND",
+          }),
+        }),
+      }),
+    });
+    expect(SpeechModelStore.describeSpeechModelDownloadFailure(dnsError)).toBe(
+      "Could not reach the model download server (ENOTFOUND).",
+    );
+
+    const oddCodeError = new HttpClientError.HttpClientError({
+      reason: new HttpClientError.TransportError({
+        request,
+        cause: Object.assign(new Error("secret internal details"), { code: "X".repeat(200) }),
+      }),
+    });
+    expect(SpeechModelStore.describeSpeechModelDownloadFailure(oddCodeError)).toBe(
+      "Could not reach the model download server. Check this environment's connection and try again.",
+    );
+
+    const interruptedError = new HttpClientError.HttpClientError({
+      reason: new HttpClientError.DecodeError({
+        request,
+        response: HttpClientResponse.fromWeb(request, new Response(null, { status: 200 })),
+        cause: new TypeError("terminated", {
+          cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }),
+        }),
+      }),
+    });
+    expect(SpeechModelStore.describeSpeechModelDownloadFailure(interruptedError)).toBe(
+      "The model download connection was interrupted (UND_ERR_SOCKET). Try downloading it again.",
+    );
+
+    const diskFull = PlatformError.systemError({
+      _tag: "Unknown",
+      module: "FileSystem",
+      method: "writeFile",
+      cause: Object.assign(new Error("no space left"), { code: "ENOSPC" }),
+    });
+    expect(SpeechModelStore.describeSpeechModelDownloadFailure(diskFull)).toBe(
+      "Not enough disk space on this environment to save the model.",
+    );
+
+    const spawnPermissionDenied = PlatformError.systemError({
+      _tag: "PermissionDenied",
+      module: "ChildProcess",
+      method: "spawn",
+      cause: Object.assign(new Error("spawn EACCES"), { code: "EACCES" }),
+    });
+    expect(
+      SpeechModelStore.describeSpeechModelDownloadFailure(spawnPermissionDenied),
+    ).toBeUndefined();
+
+    const statusClient = HttpClient.make((req) =>
+      Effect.succeed(HttpClientResponse.fromWeb(req, new Response("denied", { status: 503 }))),
+    );
+    const statusStore = yield* SpeechModelStore.SpeechModelStore.pipe(
+      Effect.provide(
+        SpeechModelStore.layer.pipe(
+          Layer.provide(Layer.succeed(HttpClient.HttpClient, statusClient)),
+        ),
+      ),
+    );
+    const statusFailure = yield* Effect.flip(statusStore.download(h.model));
+    expect(SpeechModelStore.describeSpeechModelDownloadFailure(statusFailure)).toBe(
+      "The model download server answered with HTTP 503.",
+    );
+  }).pipe(Effect.provide(dependencies)),
 );

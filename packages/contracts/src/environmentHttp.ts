@@ -306,7 +306,7 @@ export class EnvironmentInternalError extends Schema.TaggedError<EnvironmentInte
   }
 
   override get message(): string {
-    return `The environment failed to answer this request (${this.reason}).`;
+    return this.detail?.trim() || `The environment failed to answer this request (${this.reason}).`;
   }
 }
 
