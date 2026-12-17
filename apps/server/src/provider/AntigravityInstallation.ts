@@ -239,6 +239,62 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     const status = (yield* compatibility(version))?.status;
     return status === "broken" || status === "unsupported";
   });
+
+  // active.json can change outside this process (another server or a manual rollback). Keep the
+  // in-memory state behind setup and version advisories aligned with what resolves on disk.
+  const syncManagedState = Effect.fn("AntigravityInstallation.syncManagedState")(function* (
+    installed: AntigravityExecutable | null,
+  ) {
+    const eligibleVersion = Effect.gen(function* () {
+      const version = releaseAsset?.version ?? null;
+      return version !== null && !(yield* isWithdrawn(version)) ? version : null;
+    });
+    yield* SubscriptionRef.updateEffect(state, (current) => {
+      if (isRunning(current)) return Effect.succeed(current);
+      if (installed === null) {
+        return Effect.gen(function* () {
+          const canRemove = yield* holdsManagedRuntime;
+          const version = yield* eligibleVersion;
+          if (
+            current.installedVersion === null &&
+            current.canRemove === canRemove &&
+            current.version === version
+          ) {
+            return current;
+          }
+          return {
+            ...current,
+            installedVersion: null,
+            canRemove,
+            version,
+          } satisfies ProviderInstallState;
+        });
+      }
+      if (installed.version === null) return Effect.succeed(current);
+      const installedVersion = installed.version;
+      return Effect.gen(function* () {
+        const withdrawn = yield* isWithdrawn(installedVersion);
+        const eligible = yield* eligibleVersion;
+        const keepInstalled =
+          !withdrawn &&
+          (eligible === null || compareSemverVersions(installedVersion, eligible) > 0);
+        const version = keepInstalled ? installedVersion : eligible;
+        if (
+          current.installedVersion === installedVersion &&
+          current.canRemove &&
+          current.version === version
+        ) {
+          return current;
+        }
+        return {
+          ...current,
+          installedVersion,
+          canRemove: true,
+          version,
+        } satisfies ProviderInstallState;
+      });
+    });
+  });
   const ensureEligible = Effect.fn("AntigravityInstallation.ensureEligible")(function* (
     version: string,
   ) {
@@ -656,6 +712,33 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     return candidates;
   });
 
+  const resolveManagedUnlocked = Effect.fn("AntigravityInstallation.resolveManagedUnlocked")(
+    function* () {
+      if (!(yield* fs.exists(activePath))) {
+        yield* syncManagedState(null);
+        return null;
+      }
+      yield* ensureRealManagedRoot("resolve");
+      const active = yield* readRecord(activePath, ActiveRelease);
+      const installed = yield* completedRelease(active.releaseId);
+      yield* syncManagedState(installed);
+      if (yield* isWithdrawn(installed.version))
+        return yield* installationError(
+          "resolve",
+          `Antigravity ${installed.version} no longer works with this AgentVela release. Update it in Antigravity setup.`,
+        );
+      return installed;
+    },
+  );
+
+  const resolveManaged = Effect.fn("AntigravityInstallation.resolveManaged")(function* () {
+    if (!(yield* fs.exists(managedDirectory)) || !(yield* fs.exists(activePath))) {
+      yield* syncManagedState(null);
+      return null;
+    }
+    return yield* withManagedLock("resolve", resolveManagedUnlocked());
+  });
+
   const resolveUnlocked = Effect.fn("AntigravityInstallation.resolveUnlocked")(function* (
     binaryPath?: string,
     processEnvironment?: NodeJS.ProcessEnv,
@@ -671,17 +754,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         "The custom Antigravity executable is missing or not executable, or it is not the agy CLI.",
       );
     }
-    if (yield* fs.exists(activePath)) {
-      yield* ensureRealManagedRoot("resolve");
-      const active = yield* readRecord(activePath, ActiveRelease);
-      const installed = yield* completedRelease(active.releaseId);
-      if (yield* isWithdrawn(installed.version))
-        return yield* installationError(
-          "resolve",
-          `Antigravity ${installed.version} no longer works with this AgentVela release. Update it in Antigravity setup.`,
-        );
-      return installed;
-    }
+    const managed = yield* resolveManagedUnlocked();
+    if (managed !== null) return managed;
     for (const candidate of yield* commandCandidates("agy", processEnvironment)) {
       const selected = yield* fromExternal(candidate, "path");
       if (selected) return selected;
@@ -1244,6 +1318,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   const refreshRelease = Effect.fn("AntigravityInstallation.refreshRelease")(function* (
     explicit = false,
   ) {
+    // Align managed state before deriving the offered version from installedVersion.
+    yield* resolveManaged().pipe(Effect.option);
     if (options.releaseAsset !== undefined || !supported) return;
     if (!explicit && !(yield* options.updateChecksEnabled ?? Effect.succeed(true))) return;
     const now = yield* Clock.currentTimeMillis;
@@ -1304,9 +1380,11 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           releaseAsset !== null && !(yield* isWithdrawn(releaseAsset.version))
             ? releaseAsset
             : null;
-        const installed = yield* resolve().pipe(Effect.option);
+        const installed = yield* resolveManaged().pipe(Effect.option);
+        const latest = yield* SubscriptionRef.get(state);
         const reuse =
           Option.isSome(installed) &&
+          installed.value !== null &&
           installed.value.source === "managed" &&
           (asset === null || compareSemverVersions(installed.value.version!, asset.version) > 0)
             ? installed.value
@@ -1324,8 +1402,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           downloadedBytes: 0,
           totalBytes: null,
           version: reuse?.version ?? asset?.version ?? null,
-          installedVersion: current.installedVersion,
-          canRemove: current.canRemove,
+          installedVersion: latest.installedVersion,
+          canRemove: latest.canRemove,
           message:
             reuse === undefined
               ? "Downloading Google's official Antigravity runtime."
