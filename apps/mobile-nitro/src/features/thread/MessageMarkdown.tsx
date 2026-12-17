@@ -113,6 +113,16 @@ const POSIX_PARENT_SEGMENT = /(?:^|\/)\.\.(?:\/|$)/;
 const IMAGE_BLOCK_LAYOUT = { gap: 6, alignItems: "flex-start" } as const;
 const CAPTION_LAYOUT = { flexShrink: 1 } as const;
 
+/** A link in a document, resolved against the document's folder; null when it climbs above the root. */
+function documentLinkPath(path: string, directory: string | null) {
+  if (directory === null) return path;
+  const resolved = resolveMarkdownLinkPath(path, directory);
+  const parent = directory.startsWith("/") ? POSIX_PARENT_SEGMENT : PARENT_SEGMENT;
+  return isAbsolutePath(directory) && !isAbsolutePath(path) && parent.test(resolved)
+    ? null
+    : resolved;
+}
+
 /**
  * apps/mobile's resolveFileChipTarget: `~/` expands against the environment's home. A path inside
  * the workspace opens workspace-relative, so the file viewer names its project.
@@ -419,8 +429,8 @@ function openMessageLink(
       return;
     case "file": {
       // A markdown file's own links are relative to its folder, like apps/mobile's file preview.
-      const path =
-        directory === null ? target.path : resolveMarkdownLinkPath(target.path, directory);
+      const path = documentLinkPath(target.path, directory);
+      if (path === null) return;
       const workspaceRoot = threadWorkspaceRoot(threadRef);
       const paths = threadFilePaths(
         path,
@@ -515,11 +525,8 @@ function fileLinkPaths(
   homeDirectory: string | undefined,
 ) {
   if (target.kind !== "file") return null;
-  return threadFilePaths(
-    directory === null ? target.path : resolveMarkdownLinkPath(target.path, directory),
-    workspaceRoot,
-    homeDirectory,
-  );
+  const path = documentLinkPath(target.path, directory);
+  return path === null ? null : threadFilePaths(path, workspaceRoot, homeDirectory);
 }
 
 /**
