@@ -9,7 +9,7 @@ export function bootStepToLit(
   step: number,
   migration: { current: number; total: number } | null,
 ): number {
-  if (migration && migration.total > 0) {
+  if (step >= BOOT_STEP_LOCALE && migration && migration.total > 0) {
     return 5 + Math.round((3 * migration.current) / migration.total);
   }
   return step >= BOOT_STEP_LOCALE ? 8 : step;

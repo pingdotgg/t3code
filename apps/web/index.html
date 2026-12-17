@@ -826,7 +826,7 @@
         let waitTimer;
         const apply = () => {
           const squares =
-            migration && migration.total > 0
+            step >= 5 && migration && migration.total > 0
               ? 5 + Math.round((3 * migration.current) / migration.total)
               : step >= 5
                 ? 8

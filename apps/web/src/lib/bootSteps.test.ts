@@ -13,6 +13,10 @@ describe("bootStepToLit", () => {
     expect(bootStepToLit(5, { current: 4, total: 4 })).toBe(8);
   });
 
+  it("waits for the locale step before showing migration progress", () => {
+    expect(bootStepToLit(2, { current: 1, total: 4 })).toBe(2);
+  });
+
   it("ignores a migration with no steps", () => {
     expect(bootStepToLit(5, { current: 0, total: 0 })).toBe(8);
   });
