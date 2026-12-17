@@ -1,8 +1,13 @@
+import { execFileSync } from "node:child_process";
+import * as NodeFs from "node:fs";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { discoverClaudeSkills as discoverSkills } from "./ClaudeSkills.ts";
@@ -761,5 +766,35 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         [["probe-alias", false]],
       );
     }),
+  );
+
+  // A FIFO stands in for a file iCloud has evicted: opening it parks a libuv worker until data arrives.
+  it.effect.skipIf(process.platform === "win32")(
+    "skips a settings file that cannot be read right now",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+        const workspace = path.join(tempDir, "workspace");
+        yield* writeSkill(path.join(workspace, ".claude", "skills"), "review", "# Review");
+        const blocked = path.join(workspace, ".claude", "settings.local.json");
+        execFileSync("mkfifo", [blocked]);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            // Release any worker still waiting in open(2) so it does not outlive the test.
+            NodeFs.closeSync(NodeFs.openSync(blocked, NodeFs.constants.O_RDWR));
+          }),
+        );
+
+        const skills = yield* discoverClaudeSkills(
+          { homePath: path.join(tempDir, "claude-home") },
+          workspace,
+        ).pipe(Effect.timeout(Duration.seconds(2)), TestClock.withLive);
+        assert.deepEqual(
+          skills.map((skill) => skill.name),
+          ["review"],
+        );
+      }),
   );
 });
