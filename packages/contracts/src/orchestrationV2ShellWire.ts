@@ -143,6 +143,7 @@ export const PROJECT_SHELL_WIRE_POLICY = {
   scripts: "empty-array",
   trackedFolders: "keep",
   linkedProjectIds: "keep",
+  studioMainThreadId: "keep",
   pinnedAt: "keep",
   archivedAt: "keep",
   createdAt: "keep",

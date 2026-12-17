@@ -9345,6 +9345,7 @@
   "9a471246c0b75e69": "Sous-agents",
   "87c43dba480dd8e0": "Suivez et ouvrez les sous-agents en cours pour ce fil.",
   "e00d3a5841d2ccdc": "Posez une question annexe pendant que ce fil continue de travailler.",
+  "5933fca88a9e6e44": "Contexte",
   "39727ba5f67a4a40": ["Fil sur ", ["label"]],
   "f95dc5670367329e": "approbation requise",
   "89d8a5ccb300286d": "réponse requise",
@@ -11310,6 +11311,79 @@
   "516ba3b741c07f77": "Paramètres de lancement du terminal non valides",
   "49413c094f376c9d": "Cet environnement n’a pas pu signaler son utilisation.",
   "78a3c5c5e2ef4710": "Cette connexion ne peut pas modifier les fils ni les projets.",
+  "f1eaf6e22c3201c7": "Could not create Studio",
+  "94d97a7eaa6842db": "e.g. Frankie v2 Launch, Spring Offsite, Content",
+  "3f8ad7403d06fd8a": "Context, rules, or goals shared by the main chat and every thread it spins up.",
+  "364173934b7bea66": "New Studio",
+  "7579032f881478cc": "One main chat coordinates work, splits bigger tasks into parallel threads, and keeps files, instructions, and schedules in one place.",
+  "5b2ce8a5baca51ff": "Instructions (optional)",
+  "4b0e49501813826d": "Link coding projects (optional)",
+  "1eedee022669336e": "Enable a provider in Settings before creating a Studio.",
+  "a9259586993dea80": "Creating…",
+  "6692e39ab6597903": "Create Studio",
+  "7cb714ddbcb245c5": "Studios",
+  "f047a70ab0d27077": "New Studio",
+  "6e273cbecdaed47a": [["count"], " en attente de votre réponse"],
+  "0f8bf9c96f5dc5c4": [["count"], " active"],
+  "894c3e034ac5b5a0": ["New thread in ", ["studio"]],
+  "fe729cba96a5332c": ["Actions for ", ["studio"]],
+  "dd7e29f56d6b0ba2": "Context & instructions",
+  "b987915f69ff6c13": "Archive Studio",
+  "72cd860e4ccdaf22": "Studio instructions saved",
+  "9d7797a29f85175d": "Add context, rules, or goals for this Studio…",
+  "6638e46e14af70ba": "Studio context unavailable.",
+  "05d5f7b831d3cb3e": "Shared with all threads",
+  "97585565390197f6": "Abandonner",
+  "212001feef0dc379": "Linked projects & folders",
+  "162cf322a1916d8d": "No coding projects added yet.",
+  "9d3c51419e889050": "Browse folder",
+  "48f2433c16b09b98": "Files saved in this Studio's folder appear here. Open the folder browser to inspect or create notes.",
+  "df1fb90eb9a77fbf": "Scheduled tasks",
+  "9f90d63bcad3e2a7": "Manage",
+  "5fa409640c084cb4": "No recurring tasks for this Studio yet.",
+  "a38f2f1647c48335": "Open Studio threads",
+  "b8eda28bdcb0dfd6": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " active · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " needs you"
+  ],
+  "390de81744088c89": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " needs you"
+  ],
+  "0d7c368663b8725b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " active"
+  ],
+  "d8ca360cfa5e87ad": "Studio",
+  "7de6cc7b1fe0d9e6": "Threads",
+  "e398ffac9e373fe3": "Context",
+  "4ca2baf7556ee2af": "Waiting for input",
+  "edc6db5d05f198c8": ["Open ", ["title"], " full screen"],
+  "b57ddacaa88414fa": "Search Studio threads…",
+  "8e87a705b94895b2": "En cours",
+  "2263d9174fc07d1d": "Resolved",
+  "4ded69266072369e": "Working…",
+  "6bd3bbd246f0f5e5": "Studio thread",
+  "564e34afb30c7f9c": "Open full thread",
+  "ada7b9a4d96959d2": "Fil",
+  "3aa1f74c113b2121": "No spawned threads yet",
+  "82d19e72f239570e": "No matching threads",
+  "4072158758ac1486": "Ask the main chat to tackle bigger work and it will spin up parallel threads here, or start one yourself.",
+  "56111ac715a96d4c": "Try clearing your search or switching filters.",
   "e0db00ad91271491": "Could not move thread",
   "6ea174a9b46821d4": "This connection cannot change threads.",
   "090504d584e7ad18": "Moved to No project",
@@ -11621,7 +11695,6 @@
     " caractères."
   ],
   "3c8a9de1773bb67a": "Abandonner votre commentaire ?",
-  "97585565390197f6": "Abandonner",
   "abac141768d80661": "Continuer la modification",
   "4ba4497d44b69930": "Impossible d’ouvrir la réponse citée",
   "9589508432b3f913": "Cliquez sur la citation pour réessayer.",
@@ -13005,7 +13078,6 @@
   "1cbc8b5db51b4c77": "Fusionner",
   "5c5960aebb396034": "Couldn't update the pull request link",
   "9f6da3c4955bdd3a": "Non commencé",
-  "8e87a705b94895b2": "En cours",
   "4cfac1a091aae90a": "Tout est terminé",
   "89ff0ce41685e2e8": ["Replier les tâches, ", ["done"], " sur ", ["total"], " terminées"],
   "fded5ecafb4a8e2c": ["Déplier les tâches, ", ["done"], " sur ", ["total"], " terminées"],
@@ -14292,7 +14364,6 @@
   "9dbe8b76006179c9": "Échec de la connexion",
   "2a39e01aacc73b23": "Close subagent peek",
   "d2bb19b28e44c4e1": "Keep as tab",
-  "564e34afb30c7f9c": "Open full thread",
   "98d972592024c01a": "Impossible d’ouvrir le lien",
   "66c2203e8ec53f5e": "Impossible d’ajouter le backend",
   "54012076139dd46f": "Échec de l’ajout du backend.",
@@ -22862,7 +22933,6 @@
   "2c7c50c2fa083703": "Supprimer les anciens journaux archivés",
   "9b4cb2120752a649": "Supprime les fichiers journaux archivés inactifs après ce nombre de jours. Les journaux actuels sont conservés.",
   "de770505be25f1ff": "Dossier",
-  "ada7b9a4d96959d2": "Fil",
   "3c0300c97b7abfeb": [
     {
       "i": 1,
@@ -23069,7 +23139,6 @@
   "506a913cf8c3de06": "Surface du code",
   "e0b808b15d869b20": "Résultats de recherche",
   "4afab85ec995a8cb": "Résultat actuel",
-  "5933fca88a9e6e44": "Contexte",
   "a304b478ac9d5bd6": "Arrière-plan de la barre latérale",
   "93bcc448d9f131d0": "Contrôles de la barre latérale",
   "5351d8c32e601f49": "Sélection de la barre latérale",
@@ -25104,7 +25173,6 @@
       }
     ]
   ],
-  "6e273cbecdaed47a": [["count"], " en attente de votre réponse"],
   "eea200a1bede92b3": [["count"], " en attente"],
   "417e75621733422e": [["count"], " répondues"],
   "63b544ca065ab8d5": "Masquer les éléments ignorés",

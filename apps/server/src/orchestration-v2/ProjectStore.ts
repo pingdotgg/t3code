@@ -8,6 +8,7 @@ import {
   ProjectScript,
   ProjectTrackedFolders,
   ThreadEnvMode,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -44,6 +45,8 @@ export const ProjectRow = Schema.Struct({
   scripts: Schema.Array(ProjectScript),
   /** Projects every thread of this one also belongs to (Cue). */
   linkedProjectIds: Schema.optional(Schema.Array(ProjectId)),
+  /** Lead chat thread for Cue Studios; null on regular coding projects. */
+  studioMainThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   trackedFolders: ProjectTrackedFolders,
   pinnedAt: Schema.NullOr(IsoDateTime),
   archivedAt: Schema.NullOr(IsoDateTime),
@@ -80,6 +83,7 @@ function toShell(row: ProjectRow): OrchestrationProjectShell {
     ...(row.linkedProjectIds === undefined || row.linkedProjectIds.length === 0
       ? {}
       : { linkedProjectIds: row.linkedProjectIds }),
+    ...(row.studioMainThreadId == null ? {} : { studioMainThreadId: row.studioMainThreadId }),
     trackedFolders: row.trackedFolders,
     pinnedAt: row.pinnedAt,
     archivedAt: row.archivedAt,
@@ -143,6 +147,7 @@ export const make = Effect.gen(function* () {
         project_icon_json AS "projectIcon",
         scripts_json AS "scripts",
         linked_project_ids_json AS "linkedProjectIds",
+        studio_main_thread_id AS "studioMainThreadId",
         tracked_folders_json AS "trackedFolders",
         pinned_at AS "pinnedAt",
         archived_at AS "archivedAt",
@@ -166,7 +171,11 @@ export const make = Effect.gen(function* () {
   });
 
   const upsertRow = (row: ProjectRow) =>
-    encodeRow({ ...row, linkedProjectIds: row.linkedProjectIds ?? [] }).pipe(
+    encodeRow({
+      ...row,
+      linkedProjectIds: row.linkedProjectIds ?? [],
+      studioMainThreadId: row.studioMainThreadId ?? null,
+    }).pipe(
       Effect.flatMap(
         (encoded) => sql`
           INSERT INTO projection_projects (
@@ -181,6 +190,7 @@ export const make = Effect.gen(function* () {
             project_icon_json,
             scripts_json,
             linked_project_ids_json,
+            studio_main_thread_id,
             tracked_folders_json,
             pinned_at,
             archived_at,
@@ -200,6 +210,7 @@ export const make = Effect.gen(function* () {
             ${encoded.projectIcon},
             ${encoded.scripts},
             ${encoded.linkedProjectIds},
+            ${encoded.studioMainThreadId ?? null},
             ${encoded.trackedFolders},
             ${encoded.pinnedAt},
             ${encoded.archivedAt},
@@ -223,6 +234,7 @@ export const make = Effect.gen(function* () {
             project_icon_json = excluded.project_icon_json,
             scripts_json = excluded.scripts_json,
             linked_project_ids_json = excluded.linked_project_ids_json,
+            studio_main_thread_id = excluded.studio_main_thread_id,
             tracked_folders_json = excluded.tracked_folders_json,
             pinned_at = excluded.pinned_at,
             archived_at = excluded.archived_at,
@@ -291,6 +303,7 @@ export const make = Effect.gen(function* () {
           projectIcon: payload.projectIcon ?? null,
           scripts: payload.scripts,
           linkedProjectIds: [],
+          studioMainThreadId: payload.studioMainThreadId ?? null,
           trackedFolders: payload.trackedFolders ?? [],
           pinnedAt: null,
           archivedAt: null,
@@ -327,6 +340,9 @@ export const make = Effect.gen(function* () {
         ...(payload.linkedProjectIds === undefined
           ? {}
           : { linkedProjectIds: payload.linkedProjectIds }),
+        ...(payload.studioMainThreadId === undefined
+          ? {}
+          : { studioMainThreadId: payload.studioMainThreadId }),
         ...(payload.trackedFolders === undefined ? {} : { trackedFolders: payload.trackedFolders }),
         ...(payload.pinnedAt === undefined ? {} : { pinnedAt: payload.pinnedAt }),
         ...(payload.archivedAt === undefined ? {} : { archivedAt: payload.archivedAt }),

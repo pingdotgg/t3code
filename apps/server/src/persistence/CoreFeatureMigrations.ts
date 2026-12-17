@@ -5,6 +5,7 @@ import type { ExperimentalFeatureMigrationContribution } from "../product/Featur
 import ProjectionLinkedProjects from "./CoreFeatureMigrations/001_ProjectionLinkedProjects.ts";
 import ProjectionThreadsSidebarHiddenIndex from "./CoreFeatureMigrations/003_ProjectionThreadsSidebarHiddenIndex.ts";
 import PendingUserMessageRecoveryIndex from "./CoreFeatureMigrations/004_PendingUserMessageRecoveryIndex.ts";
+import ProjectionStudioMainThread from "./CoreFeatureMigrations/005_ProjectionStudioMainThread.ts";
 
 /**
  * Schema that exists only in Cue. It is versioned in its own
@@ -29,6 +30,11 @@ export const CORE_FEATURE_MIGRATIONS: ExperimentalFeatureMigrationContribution<S
       version: 4,
       name: "PendingUserMessageRecoveryIndex",
       run: PendingUserMessageRecoveryIndex,
+    },
+    {
+      version: 5,
+      name: "ProjectionStudioMainThread",
+      run: ProjectionStudioMainThread,
     },
   ],
 };

@@ -254,6 +254,7 @@ import {
 } from "./Sidebar.logic";
 import { projectLinksByKey } from "../linkedProjects/projectScope";
 import { SidebarProjectsSection } from "../sidebarProjects/SidebarProjectsSection";
+import { SidebarStudiosSection } from "../studios/SidebarStudiosSection";
 import {
   SidebarPinnedSectionHeader,
   SidebarThreadListEmpty,
@@ -3836,6 +3837,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           <SidebarComputersSection />
           {productSurface("sidebarProjects") === "cue" ? (
             <>
+              <SidebarStudiosSection loaded={sidebarProjectRowsShown} />
               <SidebarProjectsSection
                 projectGroups={sidebarProjectRowsShown ? projectGroups : EMPTY_PROJECT_GROUPS}
                 onAddProject={openAddProjectCommandPalette}

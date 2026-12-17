@@ -2573,6 +2573,17 @@ export default function ChatView(props: ChatViewProps) {
     if (embedded || prefersPlanSidebarSheet || activeThreadRef === null) return;
     useRightPanelStore.getState().ensurePinnedSurfaces(activeThreadRef);
   }, [activeThreadRef, embedded, prefersPlanSidebarSheet]);
+  const isStudioMainChat =
+    activeProject !== null && activeProject.studioMainThreadId === activeThread?.id;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens a Studio main chat's Threads and Context tabs once on first visit
+  useEffect(() => {
+    if (embedded || prefersPlanSidebarSheet || activeThreadRef === null || !isStudioMainChat) {
+      return;
+    }
+    const existing = useRightPanelStore.getState().byThreadKey[scopedThreadKey(activeThreadRef)];
+    if (existing && existing.surfaces.length > 0) return;
+    useRightPanelStore.getState().openStudioWorkspace(activeThreadRef, "studio-threads");
+  }, [activeThreadRef, embedded, isStudioMainChat, prefersPlanSidebarSheet]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consumes a pending maximize request from the right panel store once the panel can maximize
   useEffect(() => {
     if (!canMaximizeRightPanel) return;

@@ -16,6 +16,8 @@ import { lazy, Suspense } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
+import { StudioContextPanel } from "../../studios/StudioContextPanel";
+import { StudioThreadsPanel } from "../../studios/StudioThreadsPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
@@ -277,6 +279,24 @@ export function RightPanelSurfaceContent(props: {
       );
     case "subagents":
       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
+    case "studio-threads":
+      return (
+        <StudioThreadsPanel
+          key={scopedThreadKey(threadRef)}
+          threadRef={threadRef}
+          environmentId={props.environmentId}
+          projectId={props.projectId}
+        />
+      );
+    case "studio-context":
+      return (
+        <StudioContextPanel
+          key={scopedThreadKey(threadRef)}
+          threadRef={threadRef}
+          environmentId={props.environmentId}
+          projectId={props.projectId}
+        />
+      );
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (

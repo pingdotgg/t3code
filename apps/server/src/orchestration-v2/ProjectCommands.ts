@@ -9,6 +9,7 @@ import {
   type ProjectTrackedFolder,
   SCRIPT_RUN_COMMAND_PATTERN,
   type ThreadEnvMode,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import * as DateTime from "effect/DateTime";
@@ -26,6 +27,7 @@ export interface ProjectCreateCommand {
   readonly workspaceRoot: string;
   readonly defaultModelSelection?: ModelSelection | null;
   readonly scripts?: ReadonlyArray<ProjectScript>;
+  readonly studioMainThreadId?: ThreadId | null;
   readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
 }
 
@@ -42,6 +44,7 @@ export interface ProjectMetaUpdateCommand {
   readonly projectIcon?: ProjectIconOverride | null;
   readonly scripts?: ReadonlyArray<ProjectScript>;
   readonly linkedProjectIds?: ReadonlyArray<ProjectId>;
+  readonly studioMainThreadId?: ThreadId | null;
   readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
   readonly pinned?: boolean;
   readonly archived?: boolean;
@@ -187,6 +190,9 @@ export function planProjectCommand(input: {
           faviconPath: null,
           projectIcon: null,
           scripts: command.scripts ?? [],
+          ...(command.studioMainThreadId === undefined
+            ? {}
+            : { studioMainThreadId: command.studioMainThreadId }),
           ...(command.trackedFolders === undefined || command.trackedFolders.length === 0
             ? {}
             : { trackedFolders: command.trackedFolders }),
@@ -247,6 +253,9 @@ export function planProjectCommand(input: {
           ...(command.projectIcon === undefined ? {} : { projectIcon: command.projectIcon }),
           ...(command.scripts === undefined ? {} : { scripts: command.scripts }),
           ...(linkedProjectIds === undefined ? {} : { linkedProjectIds }),
+          ...(command.studioMainThreadId === undefined
+            ? {}
+            : { studioMainThreadId: command.studioMainThreadId }),
           ...(command.trackedFolders === undefined
             ? {}
             : { trackedFolders: command.trackedFolders }),

@@ -50,6 +50,7 @@ import {
 import { deliveredTurnContextMarker, turnContextFor } from "./TurnContext.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { buildStudioTurnInstructions, STUDIO_INSTRUCTIONS_FILE } from "../project/StudioService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -2011,6 +2012,34 @@ export const layer: Layer.Layer<
           .hasPersonMessageOutsideThread(projection.thread.id, { exceptFreeAgent: true })
           .pipe(Effect.orElseSucceed(() => true)),
       });
+      const studioNote = commandMessageIds.has(run.userMessageId)
+        ? ""
+        : yield* projects.getById(projection.thread.projectId).pipe(
+            Effect.flatMap(
+              Option.match({
+                onNone: () => Effect.succeed(""),
+                onSome: (project) => {
+                  if (project.studioMainThreadId == null) return Effect.succeed("");
+                  return fileSystem
+                    .readFileString(path.join(project.workspaceRoot, STUDIO_INSTRUCTIONS_FILE))
+                    .pipe(
+                      Effect.orElseSucceed(() => ""),
+                      Effect.map((instructions) =>
+                        buildStudioTurnInstructions({
+                          studioTitle: project.title,
+                          isMainChat: project.studioMainThreadId === projection.thread.id,
+                          instructions,
+                        }),
+                      ),
+                    );
+                },
+              }),
+            ),
+            Effect.orElseSucceed(() => ""),
+          );
+      const combinedTurnInstructions = [onboardingNote, studioNote]
+        .filter((part) => part !== "")
+        .join("\n\n");
       // Notes go before the user text. The budget counts the full turn context, since
       // whether the native conversation already has it is known only once it loads.
       // Onboarding notes travel via `turnInstructions` so they never pollute CLI user history.
@@ -3275,9 +3304,9 @@ export const layer: Layer.Layer<
           const text =
             slashCommand || goalCommand ? userText : withInlineContext(context, requestText);
           const turnInstructions =
-            compact || slashCommand || goalCommand || onboardingNote === ""
+            compact || slashCommand || goalCommand || combinedTurnInstructions === ""
               ? undefined
-              : onboardingNote;
+              : combinedTurnInstructions;
           const operation =
             turnInput.resume && !prompted
               ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
@@ -3481,7 +3510,7 @@ export const layer: Layer.Layer<
         ),
       );
       const deliverySession =
-        carriesPendingContext || turnNote !== "" || onboardingNote !== ""
+        carriesPendingContext || turnNote !== "" || combinedTurnInstructions !== ""
           ? makeDeliverySession(session, startWithHandoffs)
           : session;
       return runExecution.startRootRun({

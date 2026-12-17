@@ -23,17 +23,40 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   if (item.type === "subagent") {
     const disclosure = row.agentDisclosure;
     const Chevron = disclosure?.expanded ? ChevronUpIcon : ChevronDownIcon;
+    const subagents = row.subagents ?? [row.projectedItem];
     return (
       <WorkLogBlock continues={row.continuesWorkLog}>
-        {(row.subagents ?? [row.projectedItem]).map(({ item: child }) => (
-          <V2LifecycleRow
-            key={child.id}
-            environmentId={ctx.activeThreadEnvironmentId}
-            item={child}
-            runs={ctx.runs}
-            onOpenThread={ctx.onOpenThread}
-          />
-        ))}
+        <div data-testid="delegated-branch-tree" className="flex min-w-0 flex-col gap-0.5 ps-1">
+          {subagents.map(({ item: child }, index) => {
+            const isLast = index === subagents.length - 1 && !disclosure;
+            return (
+              <div key={child.id} className="relative flex min-w-0 items-center">
+                <svg
+                  aria-hidden
+                  viewBox="0 0 14 24"
+                  fill="none"
+                  className="me-1 h-6 w-3.5 shrink-0 text-border"
+                >
+                  {!isLast ? <path d="M3 0V24" stroke="currentColor" strokeWidth="1.25" /> : null}
+                  <path
+                    d="M3 0V9C3 11.2 4.8 13 7 13H13"
+                    stroke="currentColor"
+                    strokeWidth="1.25"
+                    strokeLinecap="round"
+                  />
+                </svg>
+                <div className="min-w-0 flex-1">
+                  <V2LifecycleRow
+                    environmentId={ctx.activeThreadEnvironmentId}
+                    item={child}
+                    runs={ctx.runs}
+                    onOpenThread={ctx.onOpenThread}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
         {disclosure ? (
           <button
             type="button"

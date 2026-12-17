@@ -1,3 +1,4 @@
+import { isStudioProject } from "@t3tools/contracts";
 import { useState } from "react";
 
 import { useClientSettings } from "../hooks/useSettings";
@@ -36,8 +37,10 @@ function sameKeys(left: ReadonlyArray<string> | null, right: ReadonlyArray<strin
  * the pointer is in the sidebar. Pass `holdSurface` as the ref of an element inside it.
  */
 export function useSidebarProjectsList(allProjectGroups: ReadonlyArray<SidebarProjectSnapshot>) {
-  // Archived projects leave the list; Threads reads an archived project's scope as All projects.
-  const projectGroups = allProjectGroups.filter((group) => !group.archived);
+  // Archived projects and Cue Studios leave the coding Projects list.
+  const projectGroups = allProjectGroups.filter(
+    (group) => !group.archived && !isStudioProject(group),
+  );
   // Our Projects section scopes to one project; upstream's scope can hold several.
   const scopeKey = useUiStateStore((store) => store.sidebarProjectScopeKeys[0] ?? null);
   const setScopeKeys = useUiStateStore((store) => store.setSidebarProjectScopeKeys);

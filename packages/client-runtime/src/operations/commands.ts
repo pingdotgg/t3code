@@ -82,6 +82,7 @@ export interface UpdateProjectInput extends CommandMetadata {
   readonly faviconPath?: string | null;
   readonly defaultThreadEnvMode?: ThreadEnvMode | null;
   readonly scripts?: ReadonlyArray<ProjectScript>;
+  readonly linkedProjectIds?: ReadonlyArray<ProjectId>;
   /** Replaces the whole list. Paths only mean something on the project's own environment. */
   readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
   /** Added to, and removed by path from, the list as the server has it. */
@@ -552,6 +553,7 @@ export const updateProject = Effect.fn("EnvironmentCommands.updateProject")(func
       ? {}
       : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
     ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+    ...(input.linkedProjectIds === undefined ? {} : { linkedProjectIds: input.linkedProjectIds }),
     ...(input.trackedFolders === undefined ? {} : { trackedFolders: input.trackedFolders }),
     ...(input.trackFolders === undefined ? {} : { trackFolders: input.trackFolders }),
     ...(input.untrackFolders === undefined ? {} : { untrackFolders: input.untrackFolders }),

@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, NonBlankString, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  IsoDateTime,
+  NonBlankString,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import { RepositoryIdentity, ThreadEnvMode } from "./environment.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ProjectScript, ProjectTrackedFolders, ReceivedProjectIcon } from "./project.ts";
@@ -22,6 +28,8 @@ export const OrchestrationProjectShell = Schema.Struct({
   scripts: Schema.Array(ProjectScript),
   /** Projects every thread of this one also belongs to; optional for older servers. */
   linkedProjectIds: Schema.optional(Schema.Array(ProjectId)),
+  /** Present on Cue Studios: the persistent lead thread that coordinates this Studio. */
+  studioMainThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   // Absent from older servers; that means a single-folder project.
   trackedFolders: Schema.optional(ProjectTrackedFolders),
   // Pinned projects lead project pickers; archived ones leave them. Optional so older servers decode.
@@ -31,3 +39,7 @@ export const OrchestrationProjectShell = Schema.Struct({
   updatedAt: IsoDateTime,
 });
 export type OrchestrationProjectShell = typeof OrchestrationProjectShell.Type;
+
+export const isStudioProject = (
+  project: { readonly studioMainThreadId?: ThreadId | null | undefined } | null | undefined,
+): boolean => project?.studioMainThreadId != null;

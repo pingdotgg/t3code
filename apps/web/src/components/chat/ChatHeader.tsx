@@ -55,6 +55,7 @@ import { ThreadHeaderProjects } from "~/composerContextRow/ThreadHeaderProjects"
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
+import { StudioHeaderPulse } from "~/studios/StudioHeaderPulse";
 import { errorToastDescription } from "~/components/errors/ErrorDetails";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -467,6 +468,17 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {isServerThread &&
+      activeProject !== null &&
+      activeProject.studioMainThreadId === activeThreadId ? (
+        <StudioHeaderPulse
+          threadRef={activeThreadRef}
+          environmentId={activeThreadEnvironmentId}
+          projectId={activeProject.id}
+          mainThreadId={activeThreadId}
+          rightPanelOpen={rightPanelOpen}
+        />
+      ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>
   );

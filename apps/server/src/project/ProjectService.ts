@@ -243,6 +243,7 @@ export const make = Effect.gen(function* () {
     ...(row.linkedProjectIds === undefined || row.linkedProjectIds.length === 0
       ? {}
       : { linkedProjectIds: row.linkedProjectIds }),
+    ...(row.studioMainThreadId == null ? {} : { studioMainThreadId: row.studioMainThreadId }),
     trackedFolders: row.trackedFolders,
     pinnedAt: row.pinnedAt,
     archivedAt: row.archivedAt,
@@ -671,6 +672,9 @@ export const make = Effect.gen(function* () {
             ? {}
             : { defaultModelSelection: input.defaultModelSelection }),
           ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+          ...(input.studioMainThreadId === undefined
+            ? {}
+            : { studioMainThreadId: input.studioMainThreadId }),
           trackedFolders,
         },
         undefined,
@@ -723,6 +727,9 @@ export const make = Effect.gen(function* () {
         ...(input.linkedProjectIds === undefined
           ? {}
           : { linkedProjectIds: input.linkedProjectIds }),
+        ...(input.studioMainThreadId === undefined
+          ? {}
+          : { studioMainThreadId: input.studioMainThreadId }),
         ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
         ...(input.archived === undefined ? {} : { archived: input.archived }),
       } as const;

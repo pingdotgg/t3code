@@ -1,0 +1,159 @@
+import { assert, describe, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { CommandId, ProjectId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+
+import * as ServerConfig from "../config.ts";
+import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
+import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
+import * as ProjectService from "./ProjectService.ts";
+import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
+import * as StudioService from "./StudioService.ts";
+
+const instanceId = ProviderInstanceId.make("codex");
+const adapter = {
+  instanceId,
+  driver: ProviderDriverKind.make("codex"),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+  openSession: () => Effect.die("No provider process needed for studio creation"),
+} as ProviderAdapter.ProviderAdapterV2["Service"];
+
+const layerEnrichment = ProjectEnrichmentService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+        resolve: () => Effect.succeed(null),
+      }),
+      Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+        invalidate: () => Effect.void,
+        resolvePath: () => Effect.succeed(null),
+      }),
+    ),
+  ),
+);
+
+describe("StudioService", () => {
+  it.effect(
+    "creates a managed Studio folder, INSTRUCTIONS.md, backing project, and main chat thread",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cue-studio-test-" });
+        const repoDir = path.join(baseDir, "existing-repo");
+        yield* fileSystem.makeDirectory(repoDir, { recursive: true });
+
+        const databaseLayer = SqlitePersistence.layerMemory;
+        const orchestratorLayer = ProviderReplayHarness.layerWithRegistry(
+          { name: "studio-service" },
+          ProviderAdapterRegistry.layerFromAdapters([adapter]),
+          { databaseLayer, runEffectWorker: false },
+        );
+        const testLayer = StudioService.layer.pipe(
+          Layer.provideMerge(orchestratorLayer),
+          Layer.provideMerge(RuntimeLayer.layerProjectService),
+          Layer.provideMerge(layerEnrichment),
+          Layer.provideMerge(WorkspacePaths.layer),
+          Layer.provideMerge(databaseLayer),
+          Layer.provideMerge(ServerSettings.layerTest()),
+          Layer.provideMerge(ServerConfig.layerTest(baseDir, baseDir)),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        );
+
+        yield* Effect.gen(function* () {
+          const projects = yield* ProjectService.ProjectService;
+          const studios = yield* StudioService.StudioService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+
+          const linkedRepo = yield* projects.create({
+            commandId: CommandId.make("seed-repo"),
+            projectId: ProjectId.make("repo-1"),
+            title: "Frankie iOS",
+            workspaceRoot: repoDir,
+          });
+
+          const created = yield* studios.createStudio({
+            name: "Frankie v2 Launch",
+            modelSelection: {
+              instanceId,
+              model: "gpt-5.4",
+            },
+            instructions: "Keep copy concise.",
+            linkedProjectIds: [linkedRepo.id],
+          });
+
+          assert.strictEqual(
+            path.dirname(created.workspaceRoot),
+            StudioService.studioFolderRoot(baseDir, path),
+          );
+          assert.isTrue(
+            yield* fileSystem.exists(
+              path.join(created.workspaceRoot, StudioService.STUDIO_FILES_DIR),
+            ),
+          );
+          const savedInstructions = yield* fileSystem.readFileString(
+            path.join(created.workspaceRoot, StudioService.STUDIO_INSTRUCTIONS_FILE),
+          );
+          assert.strictEqual(savedInstructions, "Keep copy concise.\n");
+
+          const stored = yield* projects.getById(created.projectId);
+          assert.isTrue(Option.isSome(stored));
+          if (Option.isSome(stored)) {
+            assert.strictEqual(stored.value.studioMainThreadId, created.mainThreadId);
+            assert.deepStrictEqual(stored.value.linkedProjectIds, [linkedRepo.id]);
+          }
+
+          const mainThread = yield* orchestrator.getThreadShell(created.mainThreadId);
+          assert.isNotNull(mainThread);
+          if (mainThread !== null) {
+            assert.strictEqual(mainThread.projectId, created.projectId);
+            assert.strictEqual(mainThread.title, "Frankie v2 Launch");
+          }
+
+          const duplicate = yield* studios.createStudio({
+            name: "Frankie v2 Launch",
+            modelSelection: {
+              instanceId,
+              model: "gpt-5.4",
+            },
+          });
+          assert.notStrictEqual(duplicate.workspaceRoot, created.workspaceRoot);
+        }).pipe(Effect.provide(testLayer));
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it("formats main chat and child thread instructions", () => {
+    const main = StudioService.buildStudioTurnInstructions({
+      studioTitle: "Spring Offsite",
+      isMainChat: true,
+      instructions: "Keep budget under $15k.",
+    });
+    assert.include(main, "main coordinator chat");
+    assert.include(main, "delegate_task");
+    assert.include(main, "Keep budget under $15k.");
+
+    const child = StudioService.buildStudioTurnInstructions({
+      studioTitle: "Spring Offsite",
+      isMainChat: false,
+      instructions: "Keep budget under $15k.",
+    });
+    assert.notInclude(child, "main coordinator chat");
+    assert.include(child, 'belongs to the Studio "Spring Offsite"');
+    assert.include(child, "Keep budget under $15k.");
+  });
+});

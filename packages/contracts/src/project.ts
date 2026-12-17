@@ -192,6 +192,8 @@ export const Project = Schema.Struct({
   scripts: Schema.Array(ProjectScript),
   /** Projects every thread of this one also belongs to. */
   linkedProjectIds: Schema.optional(Schema.Array(ProjectId)),
+  /** Present on Cue Studios: the persistent lead thread that coordinates this Studio. */
+  studioMainThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   // Absent from older servers; that means a single-folder project.
   trackedFolders: Schema.optional(ProjectTrackedFolders),
   pinnedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
@@ -214,6 +216,7 @@ export const ProjectCreatePayload = Schema.Struct({
   createWorkspaceRootIfMissing: Schema.optional(Schema.Boolean),
   defaultModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
   scripts: Schema.optional(Schema.Array(ProjectScript)),
+  studioMainThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   trackedFolders: Schema.optional(ProjectAddedFolders),
 });
 export type ProjectCreatePayload = typeof ProjectCreatePayload.Type;
@@ -229,6 +232,7 @@ export const ProjectUpdatePayload = Schema.Struct({
   scripts: Schema.optional(Schema.Array(ProjectScript)),
   /** The complete new list of linked projects; the project itself is dropped. */
   linkedProjectIds: Schema.optional(Schema.Array(ProjectId)),
+  studioMainThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   trackedFolders: Schema.optional(
     ProjectAddedFolders.annotate({
       description: "Extra folders by absolute path. Replaces the whole list.",
@@ -587,6 +591,22 @@ export const ProjectCreateNewResult = Schema.Struct({
   commitError: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type ProjectCreateNewResult = typeof ProjectCreateNewResult.Type;
+
+export const StudioCreateInput = Schema.Struct({
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  modelSelection: ModelSelection,
+  instructions: Schema.optionalKey(TrimmedString.check(Schema.isMaxLength(20_000))),
+  linkedProjectIds: Schema.optionalKey(Schema.Array(ProjectId)),
+  projectIcon: Schema.optionalKey(Schema.NullOr(ProjectIconOverride)),
+});
+export type StudioCreateInput = typeof StudioCreateInput.Type;
+
+export const StudioCreateResult = Schema.Struct({
+  projectId: ProjectId,
+  mainThreadId: ThreadId,
+  workspaceRoot: TrimmedNonEmptyString,
+});
+export type StudioCreateResult = typeof StudioCreateResult.Type;
 
 export const ProjectCreateFromThreadInput = Schema.Struct({
   threadId: ThreadId,
