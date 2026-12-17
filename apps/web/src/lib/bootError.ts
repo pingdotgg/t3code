@@ -248,6 +248,11 @@ function mountUpdateButton(
       pushed = true;
       render(state);
     });
+  } catch (error) {
+    console.warn("Could not subscribe to desktop update state.", error);
+  }
+  try {
+    // Even a desktop that cannot push updates may still have an update ready to offer.
     bridge.getUpdateState().then(
       (state) => pushed || render(state),
       (error: unknown) => console.warn("Could not read the desktop update state.", error),
