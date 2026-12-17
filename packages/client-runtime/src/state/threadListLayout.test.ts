@@ -1,8 +1,7 @@
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
-import { mSource } from "gt-i18n";
-import { threadPrTrackingActions } from "../threadPullRequestCompatibility.ts";
 import { previewThreads } from "../threadRowPreviewThreads.ts";
 // Import through the same entry as the apps so threadList.ts initializes before threadListLayout.ts.
 import {
@@ -15,6 +14,7 @@ import {
   threadTitleActions,
 } from "./threadList.ts";
 
+import { threadPrTrackingActions } from "../threadPullRequestCompatibility.ts";
 import { hasUnseenCompletion } from "./threadStatus.ts";
 
 const NOW = "2026-06-02T00:00:00.000Z";
