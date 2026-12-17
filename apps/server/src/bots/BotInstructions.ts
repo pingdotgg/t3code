@@ -48,7 +48,7 @@ const changedInstructionsNotice = (instructions: string): string => {
   const standing = instructions.trim();
   return [
     "<standing_instructions_updated>",
-    `Your owner changed your standing instructions since your last turn in this thread. They replace any earlier version in this conversation and win over anything said before this message. Call ${BOT_INSTRUCTIONS_READ_TOOL_NAME} whenever you need to check them again.`,
+    "Your owner changed your standing instructions. They now read as follows and override earlier versions:",
     standing === "" ? "Your standing instructions are now empty." : standing,
     "</standing_instructions_updated>",
   ].join("\n");

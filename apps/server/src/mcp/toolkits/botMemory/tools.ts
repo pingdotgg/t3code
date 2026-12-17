@@ -60,8 +60,7 @@ export const BotMemoryToolkit = Toolkit.make(
       ThreadManagementService.ThreadManagementService,
       BotInstructions.BotInstructions,
     ],
-    description:
-      "Read your owner's current standing instructions for you, in full. Call it when your owner says they updated your instructions, or when a turn says they changed; the result replaces any earlier version in this conversation. `changed` is true when they differ from the version this thread last saw.",
+    description: "Read your owner's current standing instructions for you.",
     success: Schema.Struct({
       instructions: Schema.String,
       revision: Schema.String,

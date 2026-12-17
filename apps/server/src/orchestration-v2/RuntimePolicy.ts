@@ -267,7 +267,7 @@ const botInstructions = (
     currentIdentity,
     `${fenced ? "You run in a fenced thread: only your configured tools are available, and actions that need approval go to the person who asked. " : ""}You can propose new or updated skills for yourself with t3_bot_skill_propose; your owner reviews them before they take effect.${allowed("t3_bot_message_owner") ? " When running outside your main chat with your owner (such as a bot-to-bot message, routine, or proactive check), use t3_bot_message_owner whenever you need to message your owner or take action directly in your main chat with them." : ""}${fleetSentence(allowed)}`,
     allowed(BOT_INSTRUCTIONS_READ_TOOL_NAME)
-      ? `Your owner can change your standing instructions while this thread runs. When they say they updated them, or a turn says they changed, call ${BOT_INSTRUCTIONS_READ_TOOL_NAME} and follow the current text over any earlier version in this conversation.`
+      ? `If your owner says they changed your standing instructions, call ${BOT_INSTRUCTIONS_READ_TOOL_NAME}; the current text overrides earlier versions.`
       : "",
     ...gatewayInstructions(bot),
   ].filter(Boolean);

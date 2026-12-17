@@ -49,7 +49,7 @@ it.effect("tells a live thread once, on its next turn, that its instructions cha
     yield* editInstructions("bot:a", "Answer in French.");
     const notice = yield* store.turnNotice(threadId);
     assert.include(notice, "Answer in French.");
-    assert.include(notice, BotInstructions.BOT_INSTRUCTIONS_READ_TOOL_NAME);
+    assert.include(notice, "override earlier versions");
     assert.notInclude(notice, "Answer briefly.");
     // Recorded, so the next turn carries no note.
     assert.strictEqual(yield* store.turnNotice(threadId), "");
