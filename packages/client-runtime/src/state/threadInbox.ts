@@ -134,11 +134,9 @@ function inboxOriginAt(thread: InboxThreadInput, formedAt: number): number {
       ? toSortableTimestamp(thread.activeOrderAt ?? undefined)
       : null;
   const latestReturn = Math.max(requestedAt, completedAt);
-  // A filter can hide the second member. The move is only a stand-in for the
-  // return, so leave it out of the cache until the full group is visible.
-  if (movedAt !== null && latestReturn > movedAt) return movedAt;
-
-  const originAt = Math.min(latestReturn, formedAt);
+  // Cached too, so a second member appearing later does not let this run displace the move.
+  const originAt =
+    movedAt !== null && latestReturn > movedAt ? movedAt : Math.min(latestReturn, formedAt);
   originReturns.set(key, originAt);
   return originAt;
 }
