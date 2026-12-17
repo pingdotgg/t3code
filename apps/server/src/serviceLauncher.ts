@@ -748,9 +748,13 @@ async function applyStagedWal(staged: string): Promise<boolean> {
   } finally {
     db.close();
   }
-  // The last connection to close deletes the empty WAL and its index.
-  if (await pathExists(`${staged}-wal`)) throw new Error(`The WAL beside ${staged} remained.`);
-  await NodeFSP.rm(`${staged}-shm`, { force: true });
+  // The last connection to close deletes the WAL and its index. SQLite leaves an empty WAL
+  // beside a database that is not in WAL mode; that file holds nothing.
+  const left = await NodeFSP.stat(`${staged}-wal`).catch(() => undefined);
+  if (left !== undefined && left.size > 0) throw new Error(`The WAL beside ${staged} remained.`);
+  for (const suffix of ["-wal", "-shm"] as const) {
+    await NodeFSP.rm(`${staged}${suffix}`, { force: true });
+  }
   return true;
 }
 
