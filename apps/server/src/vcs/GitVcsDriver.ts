@@ -1399,8 +1399,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     return indexTime;
   }, Effect.scoped);
 
-  // Read-only clean-tree check against a private index snapshot. GIT_OPTIONAL_LOCKS=0 keeps
-  // status from rewriting the index or advancing its racy timestamp.
+  // Clean-tree check against a private index snapshot. Status may save the stat data it
+  // refreshes there, so a dirty fallback's add -A rehashes only the files that changed.
   const readCleanStatusHead = (cwd: string, env: NodeJS.ProcessEnv, operation: string) =>
     execute({
       operation,
@@ -1423,7 +1423,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         "--untracked-files=normal",
         "--ignore-submodules=dirty",
       ],
-      env: { ...env, GIT_OPTIONAL_LOCKS: "0" },
+      env,
       maxOutputBytes: 4_096,
       outputMode: "truncate",
       allowNonZeroExit: true,
