@@ -6,6 +6,7 @@ import {
   type AttachmentCreateUploadUrlResult,
   type AttachmentDeleteInput,
   type EnvironmentId,
+  type ServerConfig,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -14,7 +15,9 @@ import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import type { PreparedConnection } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { isDirectUploadConnection } from "../connection/routes.ts";
 import { createCheckHttpOriginCommand } from "./connections.ts";
 import {
   createEnvironmentRpcCommand,
@@ -211,13 +214,27 @@ export function clampFileAttachmentUploadBytes(advertisedMaxUploadBytes: number)
  * A server offers more than the usual cap to a client on a direct route. A client takes the
  * offer only when it can stream the file and its own route is direct.
  */
-export function directFileAttachmentUploadBytes(
+function directFileAttachmentUploadBytes(
   advertisedMaxUploadBytes: number,
   directRoute: boolean,
 ): number {
   return directRoute
     ? Math.min(advertisedMaxUploadBytes, PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES)
     : clampFileAttachmentUploadBytes(advertisedMaxUploadBytes);
+}
+
+/** The largest file this client may upload to the environment now; null when its server takes none. */
+export function environmentFileAttachmentBytes(
+  config: Pick<ServerConfig, "environment"> | null,
+  connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
+): number | null {
+  const advertised = config?.environment.capabilities.fileAttachments;
+  return advertised === undefined
+    ? null
+    : directFileAttachmentUploadBytes(
+        advertised.maxUploadBytes,
+        isDirectUploadConnection(connection, advertised.tailscalePeer),
+      );
 }
 
 const megabyteFormats = new Map<string | undefined, Intl.NumberFormat>();

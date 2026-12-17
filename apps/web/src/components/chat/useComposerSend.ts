@@ -138,10 +138,8 @@ import {
   holdComposerSend,
   watchComposerSendEdits,
 } from "./preparingComposerImages";
-import {
-  environmentFileAttachmentBytes,
-  fileAttachmentCapabilityBlockReason,
-} from "./composerAttachmentFiles";
+import { environmentFileAttachmentBytes } from "@t3tools/client-runtime/state/attachments";
+import { fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";

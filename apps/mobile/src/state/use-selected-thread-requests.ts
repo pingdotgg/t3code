@@ -1,5 +1,6 @@
 import * as Dialog from "../components/ui/Dialog";
 import { useMessages, msg } from "gt-react-native";
+import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
 
 import { useEnvironmentServerConfig } from "./entities";
 import {
@@ -435,13 +436,25 @@ export function useSelectedThreadRequests() {
       if ((appAtomRegistry.get(questionAttachmentPreparationAtom)[key] ?? 0) > 0) return;
       const attachments = appAtomRegistry.get(composerDraftsAtom)[key]?.attachments ?? [];
       if (attachments.length === 0) continue;
-      if (
-        attachments.some(
-          (attachment) =>
-            !attachment.uploadedAttachmentId ||
-            attachment.uploadEnvironmentId !== selectedThreadShell.environmentId,
-        )
-      ) {
+      const waiting = attachments.filter(
+        (attachment) =>
+          !attachment.uploadedAttachmentId ||
+          attachment.uploadEnvironmentId !== selectedThreadShell.environmentId,
+      );
+      // A file picked on a direct route does not upload once the route can't take it.
+      const limit = questionServerConfig?.environment.capabilities.fileAttachments?.maxUploadBytes;
+      const tooLarge = waiting.find(
+        (attachment) =>
+          attachment.type === "file" && limit !== undefined && attachment.sizeBytes > limit,
+      );
+      if (tooLarge && limit !== undefined) {
+        Dialog.alert(
+          m(msg("Attachments are not ready")),
+          fileAttachmentTooLargeMessage(tooLarge.name, limit, m),
+        );
+        return;
+      }
+      if (waiting.length > 0) {
         Dialog.alert(
           m(msg("Attachments are not ready")),
           m(msg("Wait for uploads to finish, or retry failed uploads.")),

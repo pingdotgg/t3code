@@ -5,7 +5,7 @@ import {
   type ComposerContextClipboardFragment,
   type ComposerContextRecord,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   COMPOSER_CONTEXT_MAX_RECORDS,
   type EnvironmentId,
@@ -274,7 +274,7 @@ async function persistImportedAttachment(
     record.name,
     record.kind === "image"
       ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
-      : PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+      : PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   );
   if (signal.aborted) {
     await removePersistedComposerAttachmentFile(fileUri);
