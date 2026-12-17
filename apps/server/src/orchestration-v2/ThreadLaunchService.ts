@@ -814,6 +814,7 @@ const make = Effect.gen(function* () {
             repositories: input.workspaceStrategy.repositories,
             // Nobody is there to choose repositories for a scheduled run.
             uncapped: input.initialMessage?.scheduledTaskId !== undefined,
+            discoveredOptional: input.askedByAgent !== undefined,
           })
           .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
         // A plain project folder has no branch of its own to fetch or start from.
