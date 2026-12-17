@@ -193,6 +193,8 @@ export const ThreadItem = Schema.Struct({
   delegated: Schema.optional(Schema.Boolean),
   /** client-runtime threadAwaitsAdoption: moved here over a limited link, not yet taken over. */
   awaitsAdoption: Schema.optional(Schema.Boolean),
+  /** The latest run was a scheduled check that said nothing, so it never reads as unread. */
+  latestRunQuiet: Schema.optional(Schema.Boolean),
   latestUserMessageAt: Schema.optional(Schema.NullOr(Schema.String)),
   /** What the user wrote, not agents posting as the user; absent from older servers. */
   latestUserAuthoredMessageAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -714,6 +716,7 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
         delegatedFromThreadId: thread.delegatedFrom.threadId,
       }),
   ...(threadAwaitsAdoption(thread) ? { awaitsAdoption: true } : {}),
+  ...(thread.latestRunQuiet === true ? { latestRunQuiet: true } : {}),
   latestUserMessageAt:
     thread.latestUserMessageAt != null ? formatIso(thread.latestUserMessageAt) : null,
   ...(thread.latestUserAuthoredMessageAt === undefined
