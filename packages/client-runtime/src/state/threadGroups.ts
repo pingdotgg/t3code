@@ -22,17 +22,18 @@ export function threadGroups<T extends Grouped>(threads: readonly T[]) {
   return groups;
 }
 
-// Each block takes its highest member's position in the shelf order. With `groupsFirst`, the
-// blocks keep that order but list before every ungrouped thread. Pinned keeps the order of its
-// pins, and Settled the order it pages in, so neither asks for it.
+// Pinned and Settled retain shelf order; other sections can gather groups at either end.
 export function adjacentGroupMembers<T extends Grouped>(
   threads: readonly T[],
-  groupsFirst = false,
+  groupPlacement: boolean | "last" = false,
 ): readonly T[] {
   const groups = threadGroups(threads);
   if (groups.size === 0) return threads;
-  if (groupsFirst)
-    return [...groups.values()].flat().concat(threads.filter((thread) => !thread.group));
+  if (groupPlacement) {
+    const grouped = [...groups.values()].flat();
+    const ungrouped = threads.filter((thread) => !thread.group);
+    return groupPlacement === "last" ? ungrouped.concat(grouped) : grouped.concat(ungrouped);
+  }
   const result: T[] = [];
   for (const thread of threads) {
     if (!thread.group) result.push(thread);

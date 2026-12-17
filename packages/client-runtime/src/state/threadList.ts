@@ -285,7 +285,7 @@ export function partitionThreadList<T extends PartitionableThread>(
         workingShelfEnabled
           ? sortInboxThreadsByReturn(active, input.inboxReturnAt, visibleThreads)
           : sortActiveThreadsByOrderKey(active, undefined, visibleThreads),
-        true,
+        "last",
       );
   const watchingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(watching), true);
   const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working), true);

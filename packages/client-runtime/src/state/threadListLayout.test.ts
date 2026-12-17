@@ -168,7 +168,7 @@ describe("buildThreadListItems", () => {
       snoozeLabelNow: NOW,
     });
 
-    expect(rows[0]).toMatchObject({ heading: { pullRequestCount: 2 } });
+    expect(rows[1]).toMatchObject({ heading: { pullRequestCount: 2 } });
     // Active groupA is toggled collapsed (no selected thread -> 0 rows under its heading).
     // Snoozed groupB starts collapsed, keeping only the selected thread with groupEnd/groupActive.
     expect(
@@ -180,8 +180,8 @@ describe("buildThreadListItems", () => {
             : row.type,
       ),
     ).toEqual([
-      "group:active:group-a:true:false",
       `${pinned!.id}:end=false:active=false:wake=false:div=false`,
+      "group:active:group-a:true:false",
       "list-snoozed-shelf",
       "group:snoozed:group-b:true:true",
       `${settledOpen!.id}:end=true:active=true:wake=false:div=false`,
