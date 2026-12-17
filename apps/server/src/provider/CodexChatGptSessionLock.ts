@@ -36,7 +36,8 @@ export const withChatGptSessionLock = <A, E, R>(
             }),
           catch: failure,
         }),
-        (release) => Effect.promise(() => release()).pipe(Effect.ignore),
+        // A compromised lease rejects on release; the task has already been interrupted by then.
+        (release) => Effect.promise(() => release().catch(() => undefined)),
       );
       return yield* Effect.raceFirst(task, Deferred.await(compromised));
     }),
