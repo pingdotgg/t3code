@@ -81,7 +81,7 @@ const through = {
   label: "vm",
 };
 
-function renderDialog(prefill: Partial<LinkEnvironmentPrefill> = {}) {
+function renderDialog(prefill: Partial<LinkEnvironmentPrefill> = {}, environmentId = sourceId) {
   mocks.mint.mockReset().mockResolvedValue(Result.succeed("AUTOMATIC"));
   mocks.link.mockReset();
   // Settles as a cancelled link, so the dialog stays quiet once the request is seen.
@@ -100,7 +100,7 @@ function renderDialog(prefill: Partial<LinkEnvironmentPrefill> = {}) {
   return render(
     <AppAtomRegistryProvider>
       <LinkEnvironmentDialog
-        environmentId={sourceId}
+        environmentId={environmentId}
         open
         onOpenChange={() => {}}
         prefill={{
@@ -146,6 +146,22 @@ describe("LinkEnvironmentDialog", () => {
       },
     });
     expect(mocks.mint).toHaveBeenCalledOnce();
+  });
+
+  it("links a picked machine at a typed address without naming it", async () => {
+    await using _screen = await renderDialog({ choice: sourceId, address: "" }, vmId);
+    await userEvent.fill(
+      page.getByPlaceholder("https://box.example.ts.net"),
+      "http://127.0.0.1:43773",
+    );
+    await userEvent.fill(page.getByPlaceholder("Paste the code"), "PASTED");
+    await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
+    await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
+    expect(linkInput()).toEqual({
+      url: "http://127.0.0.1:43773",
+      pairingCode: "PASTED",
+      access: "approval-required",
+    });
   });
 
   it("links a map machine at its reported address only if that address answers as it", async () => {

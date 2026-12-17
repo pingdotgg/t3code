@@ -361,13 +361,20 @@ export function LinkEnvironmentDialog({
     selected === ANOTHER_ADDRESS && address.trim() === (prefill?.address ?? "").trim();
   const prefilledThrough = prefilledAddress ? (prefill?.through ?? null) : null;
   const machine = machines.find((candidate) => candidate.environmentId === selected) ?? null;
-  const expected = machine ?? (prefilledAddress ? prefill?.expected : undefined);
   const targetId = machine?.environmentId ?? null;
   const prepared = usePreparedConnection(targetId);
   const mayMint = useEnvironmentScope(targetId, AuthAccessWriteScope);
   const mintDenied = useEnvironmentScopeDenied(targetId, AuthAccessWriteScope);
   // A picked machine that left the list has no address here either.
   const needsAddress = selected !== null && (machine === null || !hasPeerLinkAddress(machine.urls));
+  // A typed address links alone (it may be a forwarded loopback port): only this app's own
+  // addresses, the machine the dialog opened for, or the return link's source name a machine.
+  const expected =
+    machine !== null && (!needsAddress || reverseFrom !== null)
+      ? machine
+      : prefilledAddress
+        ? prefill?.expected
+        : undefined;
   const targetKey = `${selected ?? ""}\n${needsAddress ? address.trim() : ""}`;
   const pairingCode = pasted.key === targetKey ? pasted.code : "";
   const failedHere = targetId !== null && mintFailed.has(targetId);
