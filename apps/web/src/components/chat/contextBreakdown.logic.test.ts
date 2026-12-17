@@ -1,7 +1,13 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { contextRows, contextUsedTokens, countFileReads } from "./contextBreakdown.logic";
+import {
+  bindingLimitWindow,
+  contextRows,
+  contextUsedTokens,
+  countFileReads,
+  limitLevel,
+} from "./contextBreakdown.logic";
 
 function tool(toolName: string, input: Record<string, unknown>): OrchestrationV2TurnItem {
   return { type: "dynamic_tool", toolName, input } as unknown as OrchestrationV2TurnItem;
@@ -78,5 +84,34 @@ describe("contextUsedTokens", () => {
       1_000,
     );
     expect(contextUsedTokens(rows)).toBe(130);
+  });
+});
+
+describe("bindingLimitWindow", () => {
+  const window = (id: string, kind: "session" | "weekly", usedPercent: number) => ({
+    id,
+    kind,
+    label: id,
+    usedPercent,
+  });
+
+  it("follows whichever plan-wide window is closer to its limit", () => {
+    const session = window("five_hour", "session", 42);
+    const weekly = window("seven_day", "weekly", 39);
+    expect(bindingLimitWindow([session, weekly])).toBe(session);
+    expect(bindingLimitWindow([{ ...session, usedPercent: 10 }, weekly])?.id).toBe("seven_day");
+  });
+
+  it("ignores a model-scoped weekly window listed after the plan-wide one", () => {
+    const session = window("five_hour", "session", 20);
+    const weekly = window("seven_day", "weekly", 10);
+    const scoped = window("weekly_fable", "weekly", 95);
+    expect(bindingLimitWindow([session, weekly, scoped])).toBe(session);
+  });
+});
+
+describe("limitLevel", () => {
+  it("turns high at 75% and critical at 90%", () => {
+    expect([74, 75, 89, 90].map(limitLevel)).toEqual(["normal", "high", "high", "critical"]);
   });
 });

@@ -18610,6 +18610,8 @@
   "e466d65f3252de93": [["provider"], " konnte nicht aktualisiert werden"],
   "f3d22b20bb1626fd": "Der Update-Befehl des Anbieters konnte nicht gestartet werden.",
   "bf8dc75bfb03ff52": "Anbieterinstanz konnte nicht aktualisiert werden",
+  "e8b64a7c622f0fa0": ["Fenster für automatisches Verdichten: ", ["window"]],
+  "34753ad26a1ee194": "Gilt ab der nächsten Runde",
   "16cd2351d95d9dbc": "Diese Einstellung gibt es in der T3 Code-Version dieser Umgebung nicht mehr.",
   "1e152e52e1854268": "Diese Umgebung unterstützt diese Einstellung nicht. Aktualisiere T3 Code dort.",
   "169deb753849aaea": ["Die Anbieterinstanz ", ["provider"], " entfernen?"],
@@ -20732,6 +20734,7 @@
   "31bb86f076ed601a": [["used"], " / ", ["max"]],
   "ed1c2f8005bf4b7c": "Bei Bedarf geladen",
   "79ac02b9a9fa9fd2": ["Automatisch verdichten bei ", ["tokens"]],
+  "d85063b951d1352c": "Automatisch verdichten",
   "d4efd2c0819d6dfc": "Gelesene Dateien",
   "16b76098ba1dd453": [
     [
@@ -20743,6 +20746,7 @@
       }
     ]
   ],
+  "82e03f784300508d": "Nutzungslimits des Plans",
   "f5c9ae837a826e94": "Aufschlüsselung für diesen Anbieter nicht verfügbar",
   "a304b478ac9d5bd6": "Hintergrund der Seitenleiste",
   "93bcc448d9f131d0": "Bedienelemente der Seitenleiste",

@@ -18621,6 +18621,8 @@
   "e466d65f3252de93": ["Impossible de mettre à jour ", ["provider"]],
   "f3d22b20bb1626fd": "La commande de mise à jour du fournisseur n’a pas pu démarrer.",
   "bf8dc75bfb03ff52": "Impossible de mettre à jour l’instance du fournisseur",
+  "e8b64a7c622f0fa0": ["Fenêtre de compactage automatique : ", ["window"]],
+  "34753ad26a1ee194": "S’applique à partir du prochain tour",
   "16cd2351d95d9dbc": "Ce paramètre n'existe plus dans la version de T3 Code de cet environnement.",
   "1e152e52e1854268": "Cet environnement ne prend pas en charge ce paramètre. Mettez-y T3 Code à jour.",
   "169deb753849aaea": ["Supprimer l’instance du fournisseur ", ["provider"], " ?"],
@@ -20768,6 +20770,7 @@
   "31bb86f076ed601a": [["used"], " / ", ["max"]],
   "ed1c2f8005bf4b7c": "Chargé à la demande",
   "79ac02b9a9fa9fd2": ["Compactage automatique à ", ["tokens"]],
+  "d85063b951d1352c": "Compactage automatique",
   "d4efd2c0819d6dfc": "Fichiers lus",
   "16b76098ba1dd453": [
     [
@@ -20779,6 +20782,7 @@
       }
     ]
   ],
+  "82e03f784300508d": "Limites d’utilisation du forfait",
   "f5c9ae837a826e94": "Détail indisponible pour ce fournisseur",
   "a304b478ac9d5bd6": "Arrière-plan de la barre latérale",
   "93bcc448d9f131d0": "Contrôles de la barre latérale",

@@ -18526,6 +18526,8 @@
   "e466d65f3252de93": ["No se pudo actualizar ", ["provider"]],
   "f3d22b20bb1626fd": "No se pudo iniciar el comando de actualización del proveedor.",
   "bf8dc75bfb03ff52": "No se pudo actualizar la instancia del proveedor",
+  "e8b64a7c622f0fa0": ["Ventana de compactación automática: ", ["window"]],
+  "34753ad26a1ee194": "Se aplica desde el siguiente turno",
   "16cd2351d95d9dbc": "Este ajuste ya no existe en la versión de T3 Code que ejecuta este entorno.",
   "1e152e52e1854268": "Este entorno no admite este ajuste. Actualiza T3 Code en él.",
   "169deb753849aaea": ["¿Quitar la instancia del proveedor ", ["provider"], "?"],
@@ -20664,6 +20666,7 @@
   "31bb86f076ed601a": [["used"], " / ", ["max"]],
   "ed1c2f8005bf4b7c": "Se carga bajo demanda",
   "79ac02b9a9fa9fd2": ["Compactación automática en ", ["tokens"]],
+  "d85063b951d1352c": "Compactación automática",
   "d4efd2c0819d6dfc": "Archivos leídos",
   "16b76098ba1dd453": [
     [
@@ -20675,6 +20678,7 @@
       }
     ]
   ],
+  "82e03f784300508d": "Límites de uso del plan",
   "f5c9ae837a826e94": "Desglose no disponible para este proveedor",
   "a304b478ac9d5bd6": "Fondo de la barra lateral",
   "93bcc448d9f131d0": "Controles de la barra lateral",
