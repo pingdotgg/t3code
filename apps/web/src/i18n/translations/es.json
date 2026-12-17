@@ -23773,4 +23773,8 @@
   "4b0d04596075e4c8": "Todos los repositorios usan la cuenta predeterminada. Añade una anulación para usar otro inicio de sesión en un propietario o repositorio.",
   "1c62629150f90c20": "Todos los repositorios de este propietario",
   "d474542c17ada902": "Añadir anulación"
+,
+  "3a8b8dd72caa4be6": "Si el escritorio lo admite, al cerrar la ventana T3 Code se oculta en la bandeja del sistema y los agentes siguen ejecutándose. Sin bandeja, cerrar sigue saliendo de la app. Sal de la app desde el menú de la bandeja.",
+  "bdec1421e8e57926": "Cerrar en la bandeja",
+  "bb997e2df7d25714": "minimizar ocultar bandeja del sistema área de notificación fondo cerrar salir windows linux"
 }

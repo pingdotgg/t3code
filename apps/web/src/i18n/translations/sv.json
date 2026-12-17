@@ -23606,4 +23606,8 @@
   "4b0d04596075e4c8": "Alla repon använder standardkontot. Lägg till en åsidosättning för att använda en annan inloggning för en ägare eller ett repo.",
   "1c62629150f90c20": "Alla repon som ägaren har",
   "d474542c17ada902": "Lägg till åsidosättning"
+,
+  "3a8b8dd72caa4be6": "När skrivbordet stödjer det döljs T3 Code i systemfältet när fönstret stängs och agenterna fortsätter köra. Utan ett fält avslutar stängning fortfarande appen. Avsluta appen från fältmenyn.",
+  "bdec1421e8e57926": "Stäng till fältet",
+  "bb997e2df7d25714": "minimera dölj systemfält aviseringsområde bakgrund stäng avsluta windows linux"
 }

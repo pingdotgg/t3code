@@ -25476,4 +25476,8 @@
   "4b0d04596075e4c8": "Każde repozytorium używa konta domyślnego. Dodaj nadpisanie, aby użyć innego loginu dla właściciela lub repozytorium.",
   "1c62629150f90c20": "Wszystkie repozytoria tego właściciela",
   "d474542c17ada902": "Dodaj nadpisanie"
+,
+  "3a8b8dd72caa4be6": "Gdy środowisko pulpitu to obsługuje, zamknięcie okna ukrywa T3 Code w zasobniku systemowym, a agenci dalej działają. Bez zasobnika zamknięcie nadal kończy aplikację. Zakończ aplikację z menu zasobnika.",
+  "bdec1421e8e57926": "Zamknij do zasobnika",
+  "bb997e2df7d25714": "minimalizuj ukryj zasobnik systemowy obszar powiadomień tło zamknij wyjdź windows linux"
 }
