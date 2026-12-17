@@ -71,12 +71,27 @@ it("recovers sharing-rejected input history but not tool namespaces", () => {
         "User subscription sharing currently supports only text, image, and file messages. Remove unsupported input items or use an API key instead.",
     },
   });
+  const unsupportedContentInputError = JSON.stringify({
+    error: {
+      code: "subscription_sharing_unsupported_capability",
+      param: "input",
+      type: "invalid_request_error",
+      message:
+        "User subscription sharing supports text, image, and file input. Remove unsupported content or use an API key instead.",
+    },
+  });
   const classified = classifyCodexManagedError({ message: inputError, codexErrorInfo: "other" });
   const recoveryMessage = classified?.message ?? "";
   assert.include(recoveryMessage, "fresh session");
+  assert.include(
+    classifyCodexManagedError({ message: unsupportedContentInputError, codexErrorInfo: "other" })
+      ?.message ?? "",
+    "fresh session",
+  );
   for (const [failure, recoverable] of [
     [{ code: "subscription_sharing_unsupported_capability", message: recoveryMessage }, true],
     [{ code: "other", message: inputError }, true],
+    [{ code: "other", message: unsupportedContentInputError }, true],
     [
       {
         code: "subscription_sharing_unsupported_capability",
