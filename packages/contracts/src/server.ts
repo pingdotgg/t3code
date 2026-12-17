@@ -151,6 +151,8 @@ export type ServerProviderSkill = typeof ServerProviderSkill.Type;
 
 export const ServerProviderWorkspaceSnapshot = Schema.Struct({
   cwd: TrimmedNonEmptyString,
+  /** The project directory scanned while this workspace was missing. */
+  fallbackCwd: Schema.optionalKey(TrimmedNonEmptyString),
   checkedAt: IsoDateTime,
   slashCommands: Schema.Array(ServerProviderSlashCommand),
   slashCommandsPending: Schema.optional(Schema.Boolean),

@@ -164,6 +164,7 @@ describe("provider workspace snapshot refresh atom", () => {
   const withSnapshot = (
     checkedAt: string,
     slashCommandsPending?: boolean,
+    fallbackCwd?: string,
   ): ReadonlyArray<ServerProvider> => [
     {
       ...provider,
@@ -172,6 +173,7 @@ describe("provider workspace snapshot refresh atom", () => {
           ...provider.workspaceSnapshots[0]!,
           checkedAt,
           ...(slashCommandsPending ? { slashCommandsPending } : {}),
+          ...(fallbackCwd === undefined ? {} : { fallbackCwd }),
         },
       ],
     },
@@ -236,6 +238,32 @@ describe("provider workspace snapshot refresh atom", () => {
     vi.setSystemTime(Date.parse("2026-01-01T00:05:00.000Z"));
     registry.refresh(atom);
     expect(run).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it("rechecks fallback skills on interaction without waiting for the workspace TTL", async () => {
+    const start = "2026-01-01T00:00:00.000Z";
+    const restoredAt = "2026-01-01T00:00:10.000Z";
+    vi.useFakeTimers({ now: Date.parse(start) });
+    const fallback = withSnapshot(start, false, "/project");
+    const { registry, atom, run, unmount } = setup(fallback, [
+      () => fallback,
+      () => withSnapshot(restoredAt),
+    ]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run).toHaveBeenCalledTimes(1);
+    registry.refresh(atom);
+    expect(run).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(run).toHaveBeenCalledTimes(1);
+    registry.refresh(atom);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run).toHaveBeenCalledTimes(2);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    registry.refresh(atom);
+    expect(run).toHaveBeenCalledTimes(2);
     unmount();
   });
 

@@ -226,14 +226,18 @@ export function upsertProviderWorkspaceSnapshot(
   provider: ServerProvider,
   cwd: string,
   scopedSnapshot: ProviderWorkspaceSnapshot,
+  fallbackCwd?: string,
 ): ServerProvider {
-  const previousSnapshot = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
+  const previousSnapshot = provider.workspaceSnapshots?.find(
+    (snapshot) => snapshot.cwd === cwd && snapshot.fallbackCwd === fallbackCwd,
+  );
   const optionDescriptors = scopedSnapshot.optionDescriptors ?? previousSnapshot?.optionDescriptors;
   const models = scopedSnapshot.workspaceModelsPending
     ? previousSnapshot?.models
     : scopedSnapshot.workspaceModels;
   const workspaceSnapshot = {
     cwd,
+    ...(fallbackCwd === undefined ? {} : { fallbackCwd }),
     checkedAt: scopedSnapshot.checkedAt,
     slashCommands: scopedSnapshot.slashCommandsPending
       ? (previousSnapshot?.slashCommands ?? scopedSnapshot.slashCommands)
@@ -644,8 +648,12 @@ export const layer = Layer.effect(
     const providersRef = yield* Ref.make<ReadonlyArray<ServerProvider>>(
       bootProviders.map((provider) => classifyCompatibility(provider, initialManifest)),
     );
+    type WorkspaceScan = {
+      readonly scanCwd: string;
+      readonly done: Deferred.Deferred<void>;
+    };
     const workspaceRefreshesRef = yield* Ref.make<
-      ReadonlyMap<ProviderInstance, ReadonlyMap<string, Deferred.Deferred<void>>>
+      ReadonlyMap<ProviderInstance, ReadonlyMap<string, WorkspaceScan>>
     >(new Map());
     const workspaceRescans = yield* Queue.unbounded<{
       readonly instance: ProviderInstance;
@@ -1354,6 +1362,8 @@ export const layer = Layer.effect(
       // Set by an instance's own report that its workspace skills changed.
       readonly rescan?: ProviderInstance;
     }) {
+      const scanCwd = input.scanCwd ?? input.cwd;
+      const fallbackCwd = scanCwd === input.cwd ? undefined : scanCwd;
       const workspaceSnapshotOf = (candidate: ServerProvider | undefined) =>
         candidate?.workspaceSnapshots?.find((s) => s.cwd === input.cwd);
       // What clients saw before the awaited scan, which may already have published the change.
@@ -1369,7 +1379,7 @@ export const layer = Layer.effect(
       const runningScan = input.rescan
         ? (yield* Ref.get(workspaceRefreshesRef)).get(input.rescan)?.get(input.cwd)
         : undefined;
-      if (runningScan) yield* Deferred.await(runningScan);
+      if (runningScan) yield* Deferred.await(runningScan.done);
       if (input.fresh) {
         yield* updateProviders((providers) =>
           providers.map((candidate) =>
@@ -1389,6 +1399,7 @@ export const layer = Layer.effect(
         (!input.fresh &&
           !input.rescan &&
           scannedFrom &&
+          scannedFrom.fallbackCwd === fallbackCwd &&
           !isProviderWorkspaceSnapshotPending(scannedFrom) &&
           isProviderWorkspaceSnapshotCurrent(scannedFrom, DateTime.toEpochMillis(now)))
       ) {
@@ -1403,7 +1414,7 @@ export const layer = Layer.effect(
       if (input.rescan && (input.rescan !== instance || (!runningScan && !scannedFrom))) {
         return providers;
       }
-      const token = yield* Deferred.make<void>();
+      const claimForCwd: WorkspaceScan = { scanCwd, done: yield* Deferred.make<void>() };
       // A machine refresh can change this cwd's snapshot, so the scan publishes against the result.
       const refreshMachineSnapshot = input.fresh
         ? (instance.invalidateCaches ?? Effect.void).pipe(
@@ -1417,7 +1428,7 @@ export const layer = Layer.effect(
           )
         : Effect.succeed(scannedFrom);
       const runScan = refreshMachineSnapshot.pipe(
-        Effect.zipWith(snapshotForCwd(input.scanCwd ?? input.cwd), (scanBase, scopedSnapshot) => ({
+        Effect.zipWith(snapshotForCwd(scanCwd), (scanBase, scopedSnapshot) => ({
           scanBase,
           scopedSnapshot,
         })),
@@ -1428,7 +1439,9 @@ export const layer = Layer.effect(
               if (currentInstance !== instance) return Ref.get(providersRef);
               return updateProviders((currentProviders) => {
                 // Read ownership inside the update so a newer claim cannot race publication.
-                if (Ref.getUnsafe(workspaceRefreshesRef).get(instance)?.get(input.cwd) !== token) {
+                if (
+                  Ref.getUnsafe(workspaceRefreshesRef).get(instance)?.get(input.cwd) !== claimForCwd
+                ) {
                   return currentProviders;
                 }
                 return currentProviders.map((candidate) => {
@@ -1438,13 +1451,18 @@ export const layer = Layer.effect(
                   ) {
                     return candidate;
                   }
-                  const scanned = upsertProviderWorkspaceSnapshot(candidate, input.cwd, {
-                    ...scopedSnapshot,
-                    checkedAt: scannedAt,
-                    // Without driver command discovery, retain previous commands after failed health checks and retry.
-                    slashCommandsPending:
-                      scopedSnapshot.slashCommandsPending ?? scopedSnapshot.status === "error",
-                  });
+                  const scanned = upsertProviderWorkspaceSnapshot(
+                    candidate,
+                    input.cwd,
+                    {
+                      ...scopedSnapshot,
+                      checkedAt: scannedAt,
+                      // Without driver command discovery, retain previous commands after failed health checks and retry.
+                      slashCommandsPending:
+                        scopedSnapshot.slashCommandsPending ?? scopedSnapshot.status === "error",
+                    },
+                    fallbackCwd,
+                  );
                   // Clients keep fetched snapshots, so a changed rescan must tell them to fetch again.
                   const rescanned = workspaceSnapshotOf(scanned);
                   const held = heldBeforeWait ?? scanBase;
@@ -1464,26 +1482,26 @@ export const layer = Layer.effect(
         Effect.ensuring(
           Ref.update(workspaceRefreshesRef, (refreshes) => {
             const current = refreshes.get(instance);
-            if (current?.get(input.cwd) !== token) return refreshes;
+            if (current?.get(input.cwd) !== claimForCwd) return refreshes;
             const next = new Map(refreshes);
             const nextCwds = new Map(current);
             nextCwds.delete(input.cwd);
             if (nextCwds.size) next.set(instance, nextCwds);
             else next.delete(instance);
             return next;
-          }).pipe(Effect.andThen(Deferred.succeed(token, undefined))),
+          }).pipe(Effect.andThen(Deferred.succeed(claimForCwd.done, undefined))),
         ),
       );
-      // The claim and the fork happen together, so the token is always completed. The scan is
+      // The claim and the fork happen together, so the claim is always completed. The scan is
       // detached so a disconnecting owner cannot cancel the result its waiters depend on.
       const claim = yield* Effect.uninterruptible(
         Effect.gen(function* () {
           const inFlight = yield* Ref.modify(workspaceRefreshesRef, (refreshes) => {
             const current = refreshes.get(instance);
             const running = current?.get(input.cwd);
-            if (!input.fresh && running) return [running, refreshes] as const;
+            if (!input.fresh && running?.scanCwd === scanCwd) return [running, refreshes] as const;
             const next = new Map(refreshes);
-            next.set(instance, new Map(current).set(input.cwd, token));
+            next.set(instance, new Map(current).set(input.cwd, claimForCwd));
             return [undefined, next] as const;
           });
           if (inFlight) return { inFlight } as const;
@@ -1495,7 +1513,9 @@ export const layer = Layer.effect(
       );
       // Wait for the running scan: on-demand clients get its result only in this reply.
       if ("inFlight" in claim) {
-        return yield* Deferred.await(claim.inFlight).pipe(Effect.andThen(Ref.get(providersRef)));
+        return yield* Deferred.await(claim.inFlight.done).pipe(
+          Effect.andThen(Ref.get(providersRef)),
+        );
       }
       return yield* Fiber.join(claim.scan);
     });

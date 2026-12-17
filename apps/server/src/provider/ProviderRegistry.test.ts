@@ -2499,7 +2499,28 @@ it.layer(
       }),
     );
 
-    it.effect("scans scanCwd and keys the workspace snapshot by cwd", () =>
+    it.effect("does not publish an in-flight fallback over a restored workspace", () =>
+      Effect.gen(function* () {
+        const h = yield* makeWorkspaceRescanHarness;
+        const fallback = yield* h.registry
+          .refreshWorkspaceSnapshot({
+            instanceId: h.first.instance.instanceId,
+            cwd: "/workspace",
+            scanCwd: "/project",
+          })
+          .pipe(Effect.forkChild);
+        const completeFallback = yield* h.nextScan("/project");
+        const restored = yield* h.refresh("/workspace").pipe(Effect.forkChild);
+        const completeRestored = yield* h.nextScan("/workspace");
+        yield* completeRestored("worktree");
+        yield* Fiber.join(restored);
+        yield* completeFallback("project");
+        yield* Fiber.join(fallback);
+        assert.deepEqual(yield* h.skillsOf("/workspace"), ["worktree"]);
+      }),
+    );
+
+    it.effect("keeps a fallback scan until the requested workspace becomes available", () =>
       Effect.gen(function* () {
         const driver = ProviderDriverKind.make("codex");
         const instanceId = ProviderInstanceId.make("codex");
@@ -2586,6 +2607,26 @@ it.layer(
               ?.skills?.map((skill) => skill.path),
             ["/project/finalize"],
           );
+          yield* registry.refreshWorkspaceSnapshot({
+            instanceId,
+            cwd: "/worktree",
+            scanCwd: "/project",
+          });
+          assert.deepStrictEqual(yield* Ref.get(scannedDirectories), ["/project"]);
+
+          const restored = yield* registry.refreshWorkspaceSnapshot({
+            instanceId,
+            cwd: "/worktree",
+          });
+          assert.deepStrictEqual(yield* Ref.get(scannedDirectories), ["/project", "/worktree"]);
+          const snapshot = restored[0]?.workspaceSnapshots?.find(
+            (entry) => entry.cwd === "/worktree",
+          );
+          assert.deepStrictEqual(
+            snapshot?.skills.map((skill) => skill.path),
+            ["/worktree/finalize"],
+          );
+          assert.isUndefined(snapshot?.fallbackCwd);
         }).pipe(Effect.provide(runtimeServices));
       }),
     );

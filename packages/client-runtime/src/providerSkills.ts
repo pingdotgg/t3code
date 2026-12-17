@@ -204,12 +204,13 @@ export function resolveProvidersForCwd<P extends ServerProvider>(
 }
 
 const WORKSPACE_SNAPSHOT_RETRY_COOLDOWN_MS = 10_000;
+const WORKSPACE_FALLBACK_RECHECK_MS = 10_000;
 // A cwd that never scans, such as a deleted worktree, would otherwise retry forever.
 const WORKSPACE_SNAPSHOT_MAX_ATTEMPTS = 3;
 
 export interface ProviderWorkspaceSnapshotRefreshState {
   /**
-   * When the last scan was requested. A request inside the TTL is not
+   * When the last scan was requested. A recently requested scan is not
    * repeated, so a client clock ahead of the server's cannot loop rescans.
    */
   readonly requestedAt: number | null;
@@ -266,9 +267,16 @@ function planProviderWorkspaceSnapshotRefresh(
     hadSnapshot: hasSnapshot,
     snapshotPending: pending,
   };
+  // Keep fallback skills visible, but let the next composer interaction check whether
+  // the checkout has returned. The server can reuse its scan if the folder is still missing.
+  const usingFallback = snapshot?.fallbackCwd !== undefined;
+  const refreshInterval =
+    usingFallback && state.failedAttempts < WORKSPACE_SNAPSHOT_MAX_ATTEMPTS
+      ? WORKSPACE_FALLBACK_RECHECK_MS
+      : PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS;
   const refresh =
-    (requestedAt === null || now - requestedAt >= PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS) &&
-    !hasCurrentProviderWorkspaceSnapshot(provider, cwd, now) &&
+    (requestedAt === null || now - requestedAt >= refreshInterval) &&
+    (usingFallback || !hasCurrentProviderWorkspaceSnapshot(provider, cwd, now)) &&
     retryNotBefore === null;
   if (refresh) {
     return { state: { ...state, requestedAt: now }, refresh: true, recheckAt: null };
