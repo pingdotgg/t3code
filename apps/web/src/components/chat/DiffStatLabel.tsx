@@ -7,14 +7,14 @@ function formatCompactDiffCount(value: number, decimal: Intl.NumberFormat): stri
   if (value < 1000) return String(value);
   if (value < 999_500) {
     const k = value / 1000;
-    return `${k < 10 ? decimal.format(Math.round(value / 100) / 10) : Math.round(k)}k`;
+    return `${decimal.format(k < 10 ? Math.round(value / 100) / 10 : Math.round(k))}k`;
   }
   if (value < 999_500_000) {
     const m = value / 1_000_000;
-    return `${m < 10 ? decimal.format(Math.round(value / 100_000) / 10) : Math.round(m)}m`;
+    return `${decimal.format(m < 10 ? Math.round(value / 100_000) / 10 : Math.round(m))}m`;
   }
   const b = value / 1_000_000_000;
-  return `${b < 10 ? decimal.format(Math.round(value / 100_000_000) / 10) : Math.round(b)}b`;
+  return `${decimal.format(b < 10 ? Math.round(value / 100_000_000) / 10 : Math.round(b))}b`;
 }
 
 /**

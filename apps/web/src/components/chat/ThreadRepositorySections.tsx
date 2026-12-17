@@ -123,10 +123,10 @@ const RepositorySection = memo(function RepositorySection(props: {
           aria-hidden
         />
         <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          <span dir={textDirection(props.name)} className="max-w-2/3 shrink-0 truncate">
+          <span dir={textDirection(props.name)} className="min-w-0 max-w-2/3 truncate">
             {props.name}
           </span>
-          <span className="min-w-0 truncate font-normal text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate font-normal text-muted-foreground">
             {summary === null
               ? (status.error ?? "")
               : !summary.isRepository
