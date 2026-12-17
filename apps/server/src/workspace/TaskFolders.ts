@@ -145,11 +145,6 @@ export class TaskFolders extends Context.Service<
       readonly repositories?: ReadonlyArray<{ readonly path: string }> | undefined;
       /** For a launch nobody chooses repositories for: the default takes them all, however many. */
       readonly uncapped?: boolean | undefined;
-      /**
-       * An agent named `repositories`, so a discovered one among them is skipped when it fails,
-       * as in a default selection: no person chose it.
-       */
-      readonly discoveredOptional?: boolean | undefined;
     }) => Effect.Effect<TaskFolderPlan | null, TaskFolderError>;
     /**
      * Creates the folder and every worktree on one branch name, which is `branch` unless a
@@ -754,7 +749,7 @@ const make = Effect.gen(function* () {
         { concurrency: REPOSITORY_CONCURRENCY },
       );
     let repositories: ReadonlyArray<ProjectTrackedFolder>;
-    // A repository a person named must get its worktree; only ones nobody chose are optional.
+    // Only a default selection has optional ones: a repository someone named must get its worktree.
     let optionalRepositories: ReadonlyArray<string> = [];
     if (input.repositories === undefined) {
       // Counted after the unborn ones go, as the clients' checklist counts them.
@@ -796,10 +791,6 @@ const make = Effect.gen(function* () {
         selected.set(folder.path, folder);
       }
       repositories = yield* withCommits([...selected.values()]);
-      if (input.discoveredOptional === true)
-        optionalRepositories = repositories
-          .filter((folder) => folder.discovered === true)
-          .map((folder) => folder.path);
     }
     return {
       projectId: project.projectId,
