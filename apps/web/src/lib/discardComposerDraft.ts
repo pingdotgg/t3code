@@ -71,7 +71,6 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
     undo: async () => {
       const current = useComposerDraftStore.getState().draftsByThreadKey[key];
       if (current && composerDraftHasUserContent(current)) {
-        releaseDiscardedDraft();
         return AsyncResult.failure(
           Cause.fail(new Error((await getMessages())(msg("The draft has new content.")))),
         );

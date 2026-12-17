@@ -81,7 +81,7 @@ describe("discardComposerDraft", () => {
     }
   });
 
-  it("keeps newer draft content and releases the discarded preview when Undo is refused", async () => {
+  it("keeps newer draft content and preserves the discarded backup when Undo is refused", async () => {
     using oldPreview = imagePreview("old.png");
     using newPreview = imagePreview("new.png");
     useComposerDraftStore.getState().addImage(threadRef, oldPreview.image);
@@ -89,11 +89,20 @@ describe("discardComposerDraft", () => {
     useComposerDraftStore.getState().setPrompt(threadRef, "new reply");
     useComposerDraftStore.getState().addImage(threadRef, newPreview.image);
 
-    const result = await undoNotice().undo();
-    expect(result._tag).toBe("Failure");
+    const notice = undoNotice();
+    const refused = await notice.undo();
+    expect(refused._tag).toBe("Failure");
     expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe("new reply");
-    await expect(fetch(oldPreview.image.previewUrl)).rejects.toThrow();
+    expect(releaseDraftAttachments).not.toHaveBeenCalled();
+    expect(await (await fetch(oldPreview.image.previewUrl)).text()).toBe("image bytes");
     expect(await (await fetch(newPreview.image.previewUrl)).text()).toBe("image bytes");
+
+    useComposerDraftStore.getState().clearComposerContent(threadRef);
+    const retried = await notice.undo();
+    expect(retried._tag).toBe("Success");
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.images).toEqual([
+      oldPreview.image,
+    ]);
   });
 });
 
