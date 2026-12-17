@@ -54,8 +54,25 @@ export function threadToolOverridesEqual(
   right: ThreadToolOverrides | undefined,
 ): boolean {
   return (
+    switchesEqual(left?.mcpServers, right?.mcpServers) &&
+    switchesEqual(left?.skills, right?.skills) &&
+    switchesEqual(left?.plugins, right?.plugins)
+  );
+}
+
+/** Whether two overrides differ in nothing but their plugin switches. */
+export function threadToolOverridesDifferOnlyInPlugins(
+  left: ThreadToolOverrides | undefined,
+  right: ThreadToolOverrides | undefined,
+): boolean {
+  return (
     switchesEqual(left?.mcpServers, right?.mcpServers) && switchesEqual(left?.skills, right?.skills)
   );
+}
+
+/** The plugins a thread switches off, by `name@marketplace`. */
+export function threadDisabledPlugins(overrides: ThreadToolOverrides | undefined): string[] {
+  return Object.entries(overrides?.plugins ?? {}).flatMap(([id, on]) => (on ? [] : [id]));
 }
 
 /**
@@ -65,10 +82,14 @@ export function threadToolOverridesEqual(
 export function applyThreadToolOverrides<Tools extends EffectiveTools>(
   effective: Tools,
   overrides: ThreadToolOverrides | undefined,
-): Tools {
+): Tools & { readonly disabledPlugins?: ReadonlyArray<string> } {
   const servers = overrides?.mcpServers ?? {};
   const skills = overrides?.skills ?? {};
-  if (Object.keys(servers).length === 0 && Object.keys(skills).length === 0) return effective;
+  const disabledPlugins = threadDisabledPlugins(overrides);
+  const plugins = disabledPlugins.length === 0 ? {} : { disabledPlugins };
+  if (Object.keys(servers).length === 0 && Object.keys(skills).length === 0) {
+    return disabledPlugins.length === 0 ? effective : { ...effective, disabledPlugins };
+  }
   const mcpServers = Object.fromEntries(
     Object.entries(effective.mcpServers).map(([name, server]) => [
       name,
@@ -79,5 +100,5 @@ export function applyThreadToolOverrides<Tools extends EffectiveTools>(
     effective.disabledSkills,
     Object.fromEntries(Object.entries(skills).map(([name, on]) => [name, !on])),
   );
-  return { ...effective, mcpServers, disabledSkills };
+  return { ...effective, mcpServers, disabledSkills, ...plugins };
 }

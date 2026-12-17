@@ -792,6 +792,16 @@ const resolveClaudeConfigDirPath = Effect.fn("resolveClaudeConfigDirPath")(funct
   return path.join(home, ".claude");
 });
 
+/** Claude's config folder and the user's `enabledPlugins` switches, later settings files winning. */
+export const readClaudeEnabledPlugins = Effect.fn("readClaudeEnabledPlugins")(function* (
+  config: Pick<ClaudeSettings, "homePath">,
+  environment: NodeJS.ProcessEnv,
+) {
+  const configDirPath = yield* resolveClaudeConfigDirPath(config, environment);
+  const { enabledPlugins } = yield* readSkillSettings(configDirPath, undefined, environment);
+  return { configDirPath, enabledPlugins };
+});
+
 const SettingsEnv = Schema.Struct({
   ANTHROPIC_BASE_URL: Schema.optional(Schema.String),
   CLAUDE_CODE_ENTRYPOINT: Schema.optional(Schema.String),

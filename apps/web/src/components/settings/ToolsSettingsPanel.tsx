@@ -53,6 +53,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
+import { PluginsSettingsSection } from "./PluginsSettingsSection";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
@@ -395,6 +396,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           </div>
         </FoldedSettingsSection>
       ) : null}
+      <PluginsSettingsSection environmentId={environmentId} />
       {servers.dialog}
     </SettingsPageContainer>
   );

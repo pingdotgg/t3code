@@ -153,6 +153,8 @@ export type DisabledSkillsProjectOverride = typeof DisabledSkillsProjectOverride
 export const ThreadToolOverrides = Schema.Struct({
   mcpServers: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, Schema.Boolean)),
   skills: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, Schema.Boolean)),
+  /** Claude plugins by `name@marketplace`; only `false` acts, from the next turn. */
+  plugins: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, Schema.Boolean)),
 });
 export type ThreadToolOverrides = typeof ThreadToolOverrides.Type;
 
@@ -221,6 +223,32 @@ export type AgentToolsList = typeof AgentToolsList.Type;
 
 export class AgentToolsListError extends Schema.TaggedError<AgentToolsListError>()(
   "AgentToolsListError",
+  {
+    message: TrimmedNonEmptyString,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}
+
+// ── Plugins ──────────────────────────────────────────────────────────
+
+/** An installed agent plugin; Claude ids read `name@marketplace`. */
+export const PluginRecord = Schema.Struct({
+  provider: Schema.Literals(["claude", "codex"]),
+  id: Schema.String,
+  name: Schema.String,
+  version: Schema.NullOr(Schema.String),
+  enabled: Schema.Boolean,
+  /** Ships hooks, so it changes how the agent behaves: a thread can switch it as a mode. */
+  hasHooks: Schema.Boolean,
+  skills: Schema.Array(Schema.String),
+});
+export type PluginRecord = typeof PluginRecord.Type;
+
+export const PluginUpdateInput = Schema.Struct({ name: TrimmedNonEmptyString });
+export type PluginUpdateInput = typeof PluginUpdateInput.Type;
+
+export class PluginInventoryError extends Schema.TaggedError<PluginInventoryError>()(
+  "PluginInventoryError",
   {
     message: TrimmedNonEmptyString,
     cause: Schema.optional(Schema.Defect()),

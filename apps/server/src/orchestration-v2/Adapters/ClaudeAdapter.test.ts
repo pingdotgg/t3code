@@ -885,6 +885,49 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.notEqual(clearedKey, initialKey);
   });
 
+  it("turns a thread's plugins off through session settings, deferring the reopen for background work", () => {
+    const queryPolicy = ClaudeAdapter.claudeRuntimeQueryPolicyForRuntimePolicy(
+      CLAUDE_TEST_RUNTIME_POLICY,
+    );
+    const plain = ClaudeAdapter.claudeMcpQueryOverrides({
+      mcpSession: makeMcpSession(ThreadId.make("thread-claude-plugins")),
+      readOnlySandbox: false,
+    });
+    const off = ClaudeAdapter.claudeMcpQueryOverrides({
+      mcpSession: makeMcpSession(ThreadId.make("thread-claude-plugins")),
+      readOnlySandbox: false,
+      disabledPlugins: ["caveman@x"],
+    });
+    assert.deepEqual(off.sdkSettings, { enabledPlugins: { "caveman@x": false } });
+    assert.deepEqual(
+      ClaudeAdapter.claudeMcpQueryOverrides({
+        mcpSession: undefined,
+        readOnlySandbox: false,
+        disabledPlugins: ["caveman@x"],
+      }).sdkSettings,
+      { enabledPlugins: { "caveman@x": false } },
+    );
+    // The next turn reopens the query, unless background work keeps the running process.
+    assert.notEqual(
+      ClaudeAdapter.claudeEffectiveQueryPolicyKey(queryPolicy, off),
+      ClaudeAdapter.claudeEffectiveQueryPolicyKey(queryPolicy, plain),
+    );
+    assert.equal(
+      ClaudeAdapter.claudeDeferrableQueryPolicyKey(queryPolicy, off),
+      ClaudeAdapter.claudeDeferrableQueryPolicyKey(queryPolicy, plain),
+    );
+    assert.deepEqual(
+      ClaudeAdapter.withThreadSkillSettings(
+        { enabledPlugins: { "graphify@y": false }, skillOverrides: { lint: "off" } },
+        off.sdkSettings,
+      ),
+      {
+        enabledPlugins: { "graphify@y": false, "caveman@x": false },
+        skillOverrides: { lint: "off" },
+      },
+    );
+  });
+
   it("redacts MCP credentials and --settings values in logged query options", () => {
     const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
       mcpSession: makeMcpSession(ThreadId.make("thread-claude-mcp")),

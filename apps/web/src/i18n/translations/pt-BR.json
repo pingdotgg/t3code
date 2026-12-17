@@ -11443,6 +11443,12 @@
       }
     ]
   ],
+  "eb09c144c2a77554": ["Não foi possível alternar ", ["name"]],
+  "d45e41fbddac0061": [
+    ["name"],
+    ": as habilidades podem ser alternadas quando este turno terminar"
+  ],
+  "31eb14de6e9bc869": "aplica-se no próximo turno",
   "e72703927086da32": "Copiar o snapshot exige uma conexão segura no navegador.",
   "e23a337ce7f03a2c": "Abrir no navegador do sistema",
   "65f3b974446a77d7": "Copiar link",
@@ -17996,6 +18002,20 @@
   "dfabc4c20ab78d41": "Nenhuma licença corresponde a essa pesquisa.",
   "a6f0345697704afa": "Carregando avisos de código aberto…",
   "b52370a0dcac31a2": "Repetir a pré-visualização da animação do painel",
+  "3983f151b104bb51": ["Não foi possível atualizar ", ["plugin"]],
+  "4b9ad59e6ad0acc6": "Habilidades e plugins",
+  "5e22e131c304f50a": "versão desconhecida",
+  "709c52f644d0a54d": "desativado",
+  "4986c3e8d6ae2279": "modo",
+  "bc177db793dc1854": "sem alternância por thread",
+  "29449f4dced32324": ["agora ", ["version"], "; reinicie o agente para aplicar"],
+  "9b8492f94319aa78": ["agora ", ["version"]],
+  "7ab09f8262fbc547": ["Atualizar ", ["plugin"], " em todos os agentes"],
+  "fc527355e3722629": "Plugins que seus agentes instalaram. Desative um para uma única thread pelos chips abaixo do editor.",
+  "964707f7b7f44433": "Lendo os plugins dos seus agentes…",
+  "2b3f1230f6b99277": "Não foi possível ler os plugins dos seus agentes",
+  "c4d804f8b70559a9": "Nenhum plugin instalado",
+  "fbd491c4adb2f0f3": "Atualizar",
   "1ecf552066a9867c": ["Enviar ", ["signal"]],
   "7048eb1a797cac72": [
     "Enviar ",
