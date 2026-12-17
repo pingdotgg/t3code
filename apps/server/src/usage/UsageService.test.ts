@@ -483,7 +483,10 @@ describe("Codex usage history", () => {
         .map((row) => row.detail)
         .join("\n");
       assert.notInclude(plan, "CORRELATED SCALAR SUBQUERY");
-      assert.match(plan, /SEARCH event USING INDEX .*stream_id=\?/);
+      assert.match(
+        plan,
+        /SEARCH event USING INDEX orchestration_events_v2_run_updated_idx \(stream_id=\?\)/,
+      );
     }).pipe(Effect.provide(historyLayer)),
   );
 });

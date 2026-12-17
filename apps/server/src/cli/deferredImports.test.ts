@@ -13,6 +13,7 @@ import * as NodeUrl from "node:url";
 const binCliUrl = NodeUrl.pathToFileURL("src/binCli.ts").href;
 const deferred = new Set([
   NodeUrl.pathToFileURL("src/server.ts").href,
+  NodeUrl.pathToFileURL("src/persistence/DatabaseMaintenance.ts").href,
   NodeUrl.pathToFileURL("src/orchestration-v2/runtimeLayer.ts").href,
   NodeUrl.pathToFileURL("src/claudeHistoryWorker.ts").href,
 ]);
@@ -45,7 +46,13 @@ const layer = Layer.mergeAll(
   NetService.layer,
   FetchHttpClient.layer,
 );
-for (const args of [["--version"], ["--help"], ["project", "--help"], ["thread", "--help"]]) {
+for (const args of [
+  ["--version"],
+  ["--help"],
+  ["project", "--help"],
+  ["thread", "--help"],
+  ["thread", "start", "--help"],
+]) {
   await Effect.runPromise(runCliWith(args, { version: "0.0.0" }).pipe(Effect.provide(layer)));
 }
 
