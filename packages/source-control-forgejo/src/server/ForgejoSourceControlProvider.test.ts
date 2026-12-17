@@ -208,6 +208,50 @@ it.effect.each([["ci/required-deploy", true]] as const)(
     ),
 );
 
+it.effect("marks checks matched by required alternation and class patterns", () =>
+  Effect.gen(function* () {
+    const provider = yield* ForgejoPullRequestProvider.make;
+    const readChecks = provider.getChangeRequestChecks;
+    if (readChecks === undefined) return yield* Effect.die("checks read missing");
+    const summary = yield* readChecks(requiredChecksInput);
+    const detail = yield* provider.getChangeRequest(requiredChecksInput);
+    for (const checks of [summary.checks, detail.checks]) {
+      assert.deepStrictEqual(
+        checks.map((check) => [check.name, check.status, check.required]),
+        [
+          ["CI / Lint (pull_request)", "success", true],
+          ["CI / Build (pull_request)", "success", true],
+          ["ci/deploy", "success", true],
+          ["docs/preview", "failure", undefined],
+        ],
+      );
+    }
+  }).pipe(
+    Effect.provide(
+      requiredChecksLayer(
+        Effect.succeed({
+          name: "release/1.x",
+          protected: true,
+          enable_status_check: true,
+          status_check_contexts: ["CI / {Lint,Unit Tests,Build}*", "ci/[cd]eploy"],
+        }),
+        [
+          ["CI / Lint (pull_request)", "success"],
+          ["CI / Build (pull_request)", "success"],
+          ["ci/deploy", "success"],
+          ["docs/preview", "failure"],
+        ].map(([context, status]) => ({
+          context,
+          status,
+          description: null,
+          target_url: null,
+          updated_at: "2026-10-12T00:00:00Z",
+        })),
+      ),
+    ),
+  ),
+);
+
 const forgejoMergeProvider = (repository: Effect.Effect<string, ForgejoCli.ForgejoCliError>) => {
   const writes: Array<ForgejoCli.ForgejoApiInput> = [];
   const provider = ForgejoPullRequestProvider.make.pipe(
