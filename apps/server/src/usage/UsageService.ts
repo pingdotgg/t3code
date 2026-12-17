@@ -62,6 +62,7 @@ import {
   isUnlistedModel,
   parseRateTable,
   type RateTable,
+  sameRateTable,
 } from "./usagePricing.ts";
 import { piLaunchSessionDir } from "@t3tools/provider-pi/server/usage";
 import {
@@ -556,6 +557,8 @@ export const make = Effect.gen(function* () {
     ));
   let rates: RateTable = new Map();
   let ratesVersion = 0;
+  // Keys daily file rollups; unlike ratesVersion it skips refreshes that leave every price unchanged.
+  let rollupRatesVersion = 0;
   let persistedRatesVersion = 0;
   let ratesFileUpdatedSinceBoot = false;
   let ratesFetchedAtMs: number | null = null;
@@ -591,6 +594,7 @@ export const make = Effect.gen(function* () {
       Effect.map((saved) => {
         const parsed = parseRateTable(saved.document);
         if (parsed.size === 0) return;
+        if (!sameRateTable(rates, parsed)) rollupRatesVersion += 1;
         rates = parsed;
         ratesVersion += 1;
         persistedRatesVersion = ratesVersion;
@@ -613,6 +617,7 @@ export const make = Effect.gen(function* () {
       return;
     }
 
+    if (!sameRateTable(rates, fetched.parsed)) rollupRatesVersion += 1;
     rates = fetched.parsed;
     ratesVersion += 1;
     ratesFileUpdatedSinceBoot = true;
@@ -2204,6 +2209,7 @@ export const make = Effect.gen(function* () {
     // Snapshot rates and pricing metadata together before resolveServiceTiers can yield to a concurrent refresh.
     const scanRates = rates;
     const scanRatesVersion = ratesVersion;
+    const scanRollupRatesVersion = rollupRatesVersion;
     const summaryPricing = pricing();
     const rateModelResolver = (provider: UsageProviderKind, model: string) =>
       providerRateModels.get(provider)?.(model);
@@ -2315,17 +2321,19 @@ export const make = Effect.gen(function* () {
     const rollupContextKey = isDaily
       ? encodeUsageRecordKey([
           input.timeZone,
-          scanRatesVersion,
+          scanRollupRatesVersion,
           settings.usagePriceOverrides,
           settings.usageModelAliases,
           input.modelFilter ?? null,
         ])
       : "";
     const rollupDayFormatter = isDaily ? makeUsageDayFormatter(input.timeZone) : undefined;
+    let rollupsBuilt = 0;
     const getOrBuildRollup = (entry: CachedFile): PreAggregatedFileRollup => {
       let byContext = fileRollupCache.get(entry);
       const existing = byContext?.get(rollupContextKey);
       if (existing !== undefined) return existing;
+      rollupsBuilt += 1;
       const rollup = preAggregateFileRecords(
         entry.records,
         {
@@ -2582,6 +2590,7 @@ export const make = Effect.gen(function* () {
       }
     }
 
+    yield* Effect.annotateCurrentSpan({ "usage.rollups_built": rollupsBuilt });
     return { summary, fromMemory };
   });
 
