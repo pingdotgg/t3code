@@ -14,6 +14,7 @@ import { Atom } from "effect/reactivity";
 import { deadlineStore } from "./clock.ts";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { getProviderClient } from "./providerClients.ts";
+import type { RetainedSkillMentions } from "./state/environmentServers.ts";
 import { type AtomCommand, runAtomCommand } from "./state/runtime.ts";
 
 export function providerSkillInstructions(
@@ -176,6 +177,28 @@ export function resolveProviderSkillsForCwd(
   cwd: string | null | undefined,
 ): ServerProvider["skills"] {
   return resolveProviderWorkspaceSnapshot(provider, cwd)?.skills ?? provider.skills;
+}
+
+/** A skill a sent message can name. Only the name is known until the thread's folder is scanned. */
+export type ProviderMentionSkill = Pick<ServerProviderSkill, "name"> &
+  Partial<Pick<ServerProviderSkill, "displayName" | "description" | "shortDescription" | "path">>;
+
+/**
+ * The skills sent messages show as chips. A provider that lists skills per folder has none before
+ * the folder's scan answers, so the names kept from its last scan stand in until then. Never offer
+ * these as commands: the folder's own skills and overrides are not known yet.
+ */
+export function resolveProviderMentionSkillsForCwd(
+  provider: ServerProvider,
+  cwd: string | null | undefined,
+  retained: ReadonlyArray<RetainedSkillMentions>,
+): ReadonlyArray<ProviderMentionSkill> {
+  const snapshot = resolveProviderWorkspaceSnapshot(provider, cwd);
+  if (snapshot !== undefined) return snapshot.skills;
+  if (provider.skills.length > 0) return provider.skills;
+  return (
+    retained.find((entry) => entry.instanceId === provider.instanceId)?.skills ?? provider.skills
+  );
 }
 
 export function resolveProviderSlashCommandsForCwd(

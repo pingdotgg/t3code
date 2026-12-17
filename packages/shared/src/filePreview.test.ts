@@ -278,6 +278,8 @@ describe("attachment preview classification", () => {
     ["flake.nix", "", "text"],
     ["App.csproj", "application/octet-stream", "text"],
     ["App.sln", "", "text"],
+    ["App.slnx", "", "text"],
+    ["Engine.vcxproj", "application/octet-stream", "text"],
     ["Module.vb", "", "text"],
     ["project.pbxproj", "application/octet-stream", "text"],
     ["Info.plist", "", "text"],
