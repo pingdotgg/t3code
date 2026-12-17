@@ -177,6 +177,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const definitionByTag = new Map(
     registered.map(([definition]) => [engineTag(definition), definition] as const),
   );
+  // Only versions with an `onEnd` have anything to clean up once cancelled.
+  const endTags = [...definitionByTag]
+    .filter(([, definition]) => definition.onEnd !== undefined)
+    .map(([tag]) => tag);
   const latest = (name: string) =>
     registered
       .filter(([definition]) => definition.name === name)
@@ -538,6 +542,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   ) {
     const read: Array<PullRequest> = [];
     let cursors: PullRequestListCursors | undefined;
+    let incomplete = false;
     do {
       const page: PullRequestPage = yield* forge.pullRequests.listPage({
         project: trigger.project,
@@ -547,6 +552,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         cursors,
       });
       read.push(...page.entries);
+      incomplete ||= page.incomplete;
       const oldestByRepository = new Map<string, number>();
       for (const entry of page.entries) {
         const key = `${entry.host}\n${entry.repository}`;
@@ -556,7 +562,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       const readOn = [...oldestByRepository.values()].some((oldest) => oldest >= sinceMillis);
       cursors = readOn ? page.cursors : undefined;
     } while (cursors !== undefined);
-    return read;
+    return { entries: read, incomplete };
   });
 
   /**
@@ -581,19 +587,27 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         const sinceMillis = millisOf(since) ?? at;
         const found =
           trigger.kind === "issues"
-            ? forge.issues.list({
-                project: trigger.project,
-                // Closed ones too: an item can open and close between two looks.
-                state: "all",
-                sort: "created",
-                limit: LOOK_AT_MOST,
-                labels: trigger.labels,
-                query: trigger.query,
-              })
+            ? forge.issues
+                .list({
+                  project: trigger.project,
+                  // Closed ones too: an item can open and close between two looks.
+                  state: "all",
+                  sort: "created",
+                  limit: LOOK_AT_MOST,
+                  labels: trigger.labels,
+                  query: trigger.query,
+                })
+                .pipe(Effect.map((entries) => ({ entries, incomplete: false })))
             : pullRequestsUpdatedSince(trigger, sinceMillis);
         yield* found.pipe(
           Effect.flatMap(
-            Effect.fnUntraced(function* (entries: ReadonlyArray<Issue | PullRequest>) {
+            Effect.fnUntraced(function* ({
+              entries,
+              incomplete,
+            }: {
+              entries: ReadonlyArray<Issue | PullRequest>;
+              incomplete: boolean;
+            }) {
               // From the mark on, not after it: two items can share a moment. As times, since a
               // host writes them in its own format and the mark is ours.
               const fresh = entries
@@ -642,7 +656,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                     }),
                   );
                 }
-                yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(created)));
+                // A failed repository read may hide an earlier opening until the next poll.
+                if (!incomplete)
+                  yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(created)));
               }
             }),
           ),
@@ -982,7 +998,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     yield* fireWatches;
     const at = yield* DateTime.now;
     // A run with a step still going is ended by its cancel, which waits for that step.
-    for (const row of yield* store.runsToEnd(END_STEP, END_TRIES)) {
+    for (const row of yield* store.runsToEnd(END_STEP, END_TRIES, endTags)) {
       const rest = END_AFTER[Number(row.end_attempts ?? 0) - 1];
       if (row.end_ended_at !== null && rest !== undefined) {
         const due = DateTime.addDuration(
@@ -1548,12 +1564,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     hooks: Effect.succeed(hooks.map(({ workflow, name, path }) => ({ workflow, name, path }))),
     // A cancelled run whose cleanup has not worked yet still needs its version to run it.
     unfinished: Effect.map(
-      Effect.all([store.unfinished, store.runsToEnd(END_STEP, END_TRIES)]),
+      Effect.all([store.unfinished, store.runsToEnd(END_STEP, END_TRIES, endTags)]),
       ([open, ending]) => [
         ...open,
-        ...ending
-          .filter((row) => definitionByTag.get(row.engine_tag)?.onEnd !== undefined)
-          .map((row) => ({ workflow: row.workflow, version: Number(row.version) })),
+        ...ending.map((row) => ({ workflow: row.workflow, version: Number(row.version) })),
       ],
     ),
     deliver,

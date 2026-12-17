@@ -41,6 +41,8 @@ const GENERATED_DIRECTORIES = new Set([
   "vendor",
 ]);
 const TEST_DIRECTORIES = new Set(["__tests__", "tests", "test"]);
+// `_test` (Go, Python, Dart, Elixir), `_spec` (RSpec) and pytest's `test_x.py` name tests.
+const AFFIXED_TEST_NAME = /_test\.(?:go|py|dart|exs)$|_spec\.rb$|^test_(.+)\.py$/;
 // `.mts` also ends in `.ts`, so longer extensions come first.
 const MODULE_EXTENSIONS = [".mts", ".cts", ".mjs", ".cjs", ".tsx", ".jsx", ".ts", ".js"];
 
@@ -59,6 +61,7 @@ function diffFileTier(path: string): DiffFileTier {
   }
   if (
     /\.(?:test|spec)\./.test(name) ||
+    AFFIXED_TEST_NAME.test(name) ||
     segments.slice(0, -1).some((segment) => TEST_DIRECTORIES.has(segment))
   ) {
     return "test";
@@ -101,7 +104,7 @@ function resolveRelative(fromPath: string, specifier: string): string | null {
   return segments.join("/");
 }
 
-const IMPORT_SPECIFIER = /(?:\bfrom|\bimport|\brequire\s*\()\s*\(?\s*["']([^"']+)["']/g;
+const IMPORT_SPECIFIER = /(?:\bfrom|\bimport|\brequire\s*\()\s*\(?\s*(?:"([^"]+)"|'([^']+)')/g;
 
 function importedPaths(
   path: string,
@@ -115,7 +118,7 @@ function importedPaths(
     if (!line.includes('"') && !line.includes("'")) return;
     for (const match of line.matchAll(IMPORT_SPECIFIER)) {
       // Bundler queries such as `?worker` or `?url` name the same file.
-      const specifier = (match[1] ?? "").replace(/\?.*$/, "");
+      const specifier = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
       const isRelative = specifier.startsWith(".");
       const resolvedPath = isRelative ? resolveRelative(path, specifier) : specifier;
       if (specifier === "" || resolvedPath === null) continue;
@@ -235,7 +238,9 @@ function testedSourcePosition(
   pathPositions: ReadonlyMap<string, number>,
 ): number {
   const directory = path.slice(0, path.lastIndexOf("/") + 1);
-  const name = (path.split("/").at(-1) ?? "").replace(/\.(?:test|spec)\..*$/, "");
+  const name = (path.split("/").at(-1) ?? "")
+    .replace(/\.(?:test|spec)\..*$/, "")
+    .replace(AFFIXED_TEST_NAME, "$1");
   return (
     longestPrefixPosition(name, (prefix) => pathPositions.get(directory + prefix)) ??
     longestPrefixPosition(name, (prefix) => sourcePositions.get(prefix)) ??
@@ -281,6 +286,20 @@ function orderByImportsAndTier<F extends OrderableDiffFile>(
     byModuleName.set(name, path);
   }
   for (const name of ambiguousModuleNames) byModuleName.delete(name);
+
+  // `./z` and `@pkg/z` also name `z.d.ts` when the diff holds no real `z` module.
+  const declarationsByName = new Map<string, string | null>();
+  for (const path of sourcePaths) {
+    const typed = /^(.+)\.d\.[cm]?ts$/.exec(path)?.[1];
+    if (typed === undefined) continue;
+    if (!byModulePath.has(typed)) byModulePath.set(typed, path);
+    const name = moduleName(typed);
+    if (byModuleName.has(name) || ambiguousModuleNames.has(name)) continue;
+    declarationsByName.set(name, declarationsByName.has(name) ? null : path);
+  }
+  for (const [name, path] of declarationsByName) {
+    if (path !== null) byModuleName.set(name, path);
+  }
 
   const imports = new Map<string, ReadonlySet<string>>();
   for (const path of sourcePaths) {

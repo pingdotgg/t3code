@@ -351,7 +351,8 @@ function remoteSubagentRank(status: OrchestrationV2TurnItemStatus): number {
   return status === "pending" ? 1 : 2;
 }
 
-function isPreferredRemoteSubagent(candidate: Subagent, current: Subagent): boolean {
+/** Which of two tasks sent to the same linked-environment thread shows that thread's live state. */
+export function isPreferredRemoteSubagent(candidate: Subagent, current: Subagent): boolean {
   const currentRank = remoteSubagentRank(normalizeSubagentStatus(current.status));
   const candidateRank = remoteSubagentRank(normalizeSubagentStatus(candidate.status));
   if (currentRank !== candidateRank) return candidateRank > currentRank;
@@ -653,7 +654,12 @@ export function deriveThreadSubagentsOverview(input: {
       activeSubtreeThreadIds.add(current.id);
       const parentId: ThreadId | null = current.lineage.parentThreadId;
       if (parentId === null || parentId === input.currentThreadId) break;
-      current = shellsById.get(parentId);
+      const parentShell = shellsById.get(parentId);
+      if (parentShell === undefined) {
+        activeSubtreeThreadIds.add(parentId);
+        break;
+      }
+      current = parentShell;
     }
   }
 

@@ -3,13 +3,18 @@ import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   type ComposerContextRecord,
   OrchestrationMessageContext,
+  type RunId,
 } from "@t3tools/contracts";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
 import { t3Platform } from "../platform/native.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 
 /**
  * apps/mobile's composer drafts: each composer's unsent text and the context records its mention
@@ -25,6 +30,16 @@ export interface ComposerDraft {
 }
 
 const EMPTY_DRAFT: ComposerDraft = { text: "", records: [] };
+
+const QUEUED_EDIT_MARKER = "~queued-edit~";
+
+/** A queued message is edited in a draft of its own, so the thread's unsent draft survives it. */
+export function queuedEditDraftKey(threadKey: string, runId: string): string {
+  return `${threadKey}${QUEUED_EDIT_MARKER}${runId}`;
+}
+
+const isEmptyDraft = (draft: ComposerDraft | undefined) =>
+  draft === undefined || (draft.text.trim() === "" && draft.records.length === 0);
 
 const DraftsDocument = Schema.Struct({
   version: Schema.Literal(1),
@@ -59,7 +74,25 @@ function load() {
       }
       // Edits made before the file was read win over what it holds.
       const current = appAtomRegistry.get(state).drafts;
-      appAtomRegistry.set(state, { drafts: { ...saved, ...current }, ready: true });
+      const drafts = { ...saved, ...current };
+      // An edit of a queued message ends with the app, so the draft it left goes back to its
+      // thread's composer when that is empty and is dropped otherwise.
+      for (const [key, draft] of Object.entries(saved)) {
+        const marker = key.indexOf(QUEUED_EDIT_MARKER);
+        if (marker === -1 || key in current) continue;
+        delete drafts[key];
+        const threadKey = key.slice(0, marker);
+        // Attachment chips with no record are the queued message's own, which stay with it.
+        const recordIds = new Set(draft.records.map((record) => record.contextId));
+        const text = replaceComposerContextReferences(draft.text, (reference) =>
+          (reference.kind === "file" || reference.kind === "image") &&
+          !recordIds.has(reference.contextId)
+            ? ""
+            : reference.source,
+        );
+        if (isEmptyDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
+      }
+      appAtomRegistry.set(state, { drafts, ready: true });
     });
   return loading;
 }
@@ -73,7 +106,7 @@ function scheduleSave() {
       .then(() => {
         const drafts = Object.fromEntries(
           Object.entries(appAtomRegistry.get(state).drafts).flatMap(([key, draft]) =>
-            draft.text.trim() === "" && draft.records.length === 0
+            isEmptyDraft(draft)
               ? []
               : [
                   [
@@ -159,6 +192,21 @@ export function clearComposerDraft(key: string): void {
   update(key, () => EMPTY_DRAFT);
 }
 
+/** Moves `from`'s text and records over `to`'s, e.g. an edit whose queued message started. */
+export function moveComposerDraft(from: string, to: string): void {
+  const draft = readComposerDraft(from);
+  update(to, () => draft);
+  clearComposerDraft(from);
+}
+
+// A removed environment's drafts go with it, its threads' and their queued edits'.
+clearWhenEnvironmentRemoved(async (environmentId) => {
+  await load();
+  for (const key of Object.keys(appAtomRegistry.get(state).drafts)) {
+    if (key.startsWith(`${environmentId}:`)) clearComposerDraft(key);
+  }
+});
+
 /** Puts a failed send's text and records back ahead of any text and records added since. */
 export function restoreComposerDraft(
   key: string,
@@ -201,4 +249,21 @@ export function keepFullHistoryAtom(key: string) {
 
 export function setKeepFullHistory(key: string, keep: boolean): void {
   appAtomRegistry.set(keepFullHistoryFamily(key), keep);
+}
+
+const sentOverSuggestionFamily = Atom.family((_key: string) =>
+  Atom.make<RunId | null>(null).pipe(Atom.keepAlive),
+);
+
+/**
+ * The run whose suggestion showed when the thread's last message went out. The thread looks idle
+ * until its new run arrives, so that run's suggestion stays hidden, also in a composer mounted
+ * meanwhile.
+ */
+export function sentOverSuggestionAtom(key: string) {
+  return sentOverSuggestionFamily(key);
+}
+
+export function setSentOverSuggestion(key: string, runId: RunId | null): void {
+  appAtomRegistry.set(sentOverSuggestionFamily(key), runId);
 }
