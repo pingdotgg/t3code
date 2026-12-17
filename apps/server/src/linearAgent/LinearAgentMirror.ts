@@ -534,10 +534,29 @@ const make = Effect.gen(function* () {
     }
   });
 
+  /** An idle session is not watched, so its unlink is noticed on the link change itself. */
+  const endUnlinkedIdle = Effect.fn("LinearAgentMirror.endUnlinkedIdle")(function* (
+    threadId: string,
+  ) {
+    for (const candidate of yield* store.listReopenable(threadId)) {
+      yield* sessions.withSessionLock(
+        candidate.sessionId,
+        Effect.gen(function* () {
+          const session = yield* store.getSession(candidate.sessionId);
+          if (session === null || !["done", "error", "stopped"].includes(session.state)) return;
+          const snapshot = yield* host.readThread(threadId, session.issueIdentifier, () => false);
+          if (snapshot === null) return;
+          yield* endIfUnlinked(session.sessionId, snapshot.issueLinked);
+        }),
+      );
+    }
+  });
+
   const onEvent = Effect.fn("LinearAgentMirror.onEvent")(function* (
     event: LinearAgentHost.HostEvent,
   ) {
     if (event.kind === "run-created") yield* reopenFor(event.threadId, event.ordinal);
+    if (event.kind === "issue-synced") yield* endUnlinkedIdle(event.threadId);
     if (watched.has(event.threadId)) dirtyThreads.add(event.threadId);
   });
 

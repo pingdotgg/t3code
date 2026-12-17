@@ -397,6 +397,28 @@ describe("a new run in a finished chat session", () => {
     }).pipe(Effect.provide(inEnvironment(state)));
   });
 
+  it.effect("ends an idle session when its issue is unlinked, once", () => {
+    const state = makeState();
+    return Effect.gen(function* () {
+      const store = yield* finishFirstRun(state);
+      state.threads.set("thread-1", asSnapshot({ ...firstRun, issueLinked: false }));
+      const synced = { kind: "issue-synced", threadId: "thread-1" } as const;
+      yield* withMirror((mirror) =>
+        Effect.gen(function* () {
+          yield* mirror.handleEvent(synced);
+          yield* mirror.handleEvent(synced);
+        }),
+      );
+      assert.strictEqual((yield* store.getSession("s1"))?.state, "ended");
+      assert.deepStrictEqual(
+        activities(state)
+          .filter((a) => a.content["type"] === "response" && a.content["body"] !== "Answer one")
+          .map((a) => a.content["body"]),
+        ["Unlinked in J4 Code"],
+      );
+    }).pipe(Effect.provide(inEnvironment(state)));
+  });
+
   it.effect("never brings back a session that ended", () => {
     const state = makeState();
     return Effect.gen(function* () {

@@ -103,6 +103,8 @@ export interface HostIssueLink {
 
 export type HostEvent =
   | { readonly kind: "thread"; readonly threadId: string }
+  /** The thread's issue links changed: an idle session whose issue was unlinked ends. */
+  | { readonly kind: "issue-synced"; readonly threadId: string }
   /** A new run: a session whose thread was idle (done, failed, stopped) is active again. */
   | {
       readonly kind: "run-created";
@@ -642,6 +644,7 @@ const make = Effect.gen(function* () {
             ordinal: event.payload.ordinal,
           };
         case "thread.issue-synced":
+          return { kind: "issue-synced", threadId: event.threadId };
         case "run.updated":
         case "turn-item.updated":
         case "runtime-request.updated":
