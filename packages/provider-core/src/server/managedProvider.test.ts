@@ -707,6 +707,72 @@ describe("makeManagedServerProvider", () => {
   );
 
   it.effect(
+    "a check's own plan replaces a usage label stored before it, not one stored during it",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const gate = yield* Ref.make<{
+            readonly started: Deferred.Deferred<void>;
+            readonly release: Deferred.Deferred<void>;
+          } | null>(null);
+          const provider = yield* makeManagedServerProvider<TestSettings>({
+            resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+            getSettings: Effect.succeed({ enabled: true }),
+            streamSettings: Stream.empty,
+            haveSettingsChanged: () => false,
+            initialSnapshot: () => Effect.succeed(initialSnapshot),
+            checkProvider: Ref.get(gate).pipe(
+              Effect.flatMap((held) =>
+                held
+                  ? Deferred.succeed(held.started, undefined).pipe(
+                      Effect.andThen(Deferred.await(held.release)),
+                    )
+                  : Effect.void,
+              ),
+              Effect.as({
+                ...refreshedSnapshot,
+                auth: { status: "authenticated", label: "Plus" },
+                // Older than every usage update below, so the check retains their usage.
+                usageLimits: {
+                  checkedAt: "2026-04-10T00:00:01.000Z",
+                  windows: [
+                    { id: "five_hour", kind: "session", label: "Session", usedPercent: 10 },
+                  ],
+                },
+              } satisfies ServerProvider),
+            ),
+            refreshOnInterval: false,
+          });
+          yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
+          const reportUsage = (minute: number, authLabel: string) =>
+            provider.applyUsageLimits({
+              checkedAt: `2026-04-10T00:0${minute}:00.000Z`,
+              windows: [
+                { id: "five_hour", kind: "session", label: "Session", usedPercent: minute },
+              ],
+              authLabel,
+            });
+
+          yield* reportUsage(5, "tier-1");
+          const afterStored = yield* provider.refresh;
+          assert.strictEqual(afterStored.auth.label, "Plus");
+          assert.strictEqual(afterStored.usageLimits?.windows[0]?.usedPercent, 5);
+
+          const held = {
+            started: yield* Deferred.make<void>(),
+            release: yield* Deferred.make<void>(),
+          };
+          yield* Ref.set(gate, held);
+          const refresh = yield* provider.refresh.pipe(Effect.forkChild);
+          yield* Deferred.await(held.started);
+          yield* reportUsage(7, "tier-2");
+          yield* Deferred.succeed(held.release, undefined);
+          assert.strictEqual((yield* Fiber.join(refresh)).auth.label, "tier-2");
+        }),
+      ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
+  it.effect(
     "refreshUsage uses checkUsageLimits directly without probing provider or maintenance",
     () =>
       Effect.scoped(

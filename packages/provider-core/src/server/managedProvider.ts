@@ -320,7 +320,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     }
 
     // A probe without usage must not erase a report published while its I/O was in flight.
-    const usageBeforeProbe = (yield* Ref.get(snapshotStateRef)).snapshot.usageLimits;
+    const beforeProbe = yield* Ref.get(snapshotStateRef);
+    const usageBeforeProbe = beforeProbe.snapshot.usageLimits;
     const probedSnapshot = yield* input.checkProvider.pipe(
       Effect.provideService(DeferringFailedCheck, options?.deferFailure === true),
     );
@@ -370,8 +371,16 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             probedSnapshot.auth.type !== previous.type
               ? undefined
               : state.snapshot.auth.workspaceId;
+          // Usage can be retained from before this check; a plan the check names itself is newer
+          // than a label stored before it began, but not than one that arrived while it ran.
+          const supersededLabel =
+            typeof state.usageAuthLabel === "string" &&
+            state.usageAuthLabel === beforeProbe.usageAuthLabel &&
+            probedSnapshot.auth.label !== undefined;
           const usageAuthLabel =
-            !switchedAccount && usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
+            !switchedAccount &&
+            !supersededLabel &&
+            usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
               ? state.usageAuthLabel
               : undefined;
           const labeledProbe =

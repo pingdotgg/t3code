@@ -796,6 +796,11 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         );
 
         // The fake CLI reports "pro" from both initialization and get_usage throughout.
+        yield* saveProfile("claude_pro");
+        expect((yield* instance!.snapshot.refresh).auth.label).toBe("Claude Pro Subscription");
+        expect((yield* refreshLimits).auth.label).toBe("Claude Pro Subscription");
+
+        // The full check reuses its cached probe, whose usage is older than the limits refresh.
         yield* saveProfile("claude_max");
         expect((yield* instance!.snapshot.refresh).auth).toMatchObject({
           type: "pro",
