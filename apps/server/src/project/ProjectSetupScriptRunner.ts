@@ -183,7 +183,7 @@ function resolveCompletionShell(shell: string): CompletionShell | null {
   if (name === "cmd") return null;
   if (name === "fish") return "fish";
   if (name === "nu") return "nushell";
-  if (name === "pwsh" || name === "powershell") return "powershell";
+  if (name === "pwsh" || name === "pwsh-preview" || name === "powershell") return "powershell";
   return "posix";
 }
 
