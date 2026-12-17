@@ -11,6 +11,7 @@ import {
   countThreadSearchOccurrences,
   findThreadSearchOccurrences,
 } from "@t3tools/shared/threadSearch";
+import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
 import { questionAnswerEntries } from "@t3tools/shared/questionAnswers";
 import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Cache from "effect/Cache";
@@ -488,7 +489,21 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               emptyReplyRunIds.has(row.item.runId),
           ),
       );
-      return { payloads, toolPayloads, cwd, sequence, cacheKey, documentKey, sourceThreadIds };
+      const compactedRunIds = new Set(
+        index.flatMap((row) =>
+          row.item.type === "compaction" && row.item.runId !== null ? [row.item.runId] : [],
+        ),
+      );
+      return {
+        payloads,
+        toolPayloads,
+        compactedRunIds,
+        cwd,
+        sequence,
+        cacheKey,
+        documentKey,
+        sourceThreadIds,
+      };
     },
     (effect) => sql.withTransaction(effect).pipe(NodeSqliteClient.readOnly),
     (effect, input) =>
@@ -527,6 +542,13 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           const { item } = decoded;
           if (item.type !== "user_input_request" || !item.questionAnswer) continue;
           foldedAnswerRunIds.set(`async-answer:${item.questionAnswer.requestId}`, item.runId);
+          // The timeline replaces an answered Claude resume prompt with its run's compaction.
+          if (
+            item.runId !== null &&
+            data.compactedRunIds?.has(item.runId) &&
+            claudeResumeCompactionAge(item.questionAnswer) !== null
+          )
+            continue;
           const segments = questionAnswerEntries(item.questionAnswer, item.questions).flatMap(
             (entry) => [entry.question, entry.text].filter((text): text is string => Boolean(text)),
           );
