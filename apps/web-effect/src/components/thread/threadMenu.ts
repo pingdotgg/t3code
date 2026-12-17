@@ -144,7 +144,7 @@ export function threadMenuEntries(
       autoSettleEnabled: thread.autoSettleDisabled !== true,
       isRegeneratingTitle: thread.titleRegenerating === true,
       isRunning: isThreadActiveStatus(thread.status),
-      hasCompletedRun: thread.latestRunCompletedAt != null,
+      hasCompletedRun: thread.latestRunCompletedAt != null && thread.latestRunQuiet !== true,
       canRename: true,
       snoozePresets: currentSnoozePresets(now, m),
       canMoveWorkspace: access.canMoveWorkspace,

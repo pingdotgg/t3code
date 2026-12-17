@@ -525,7 +525,7 @@ export const BrowserSettings = Html.component({
                   : SettingsSelect(h, {
                       key: "link-target",
                       label: m(msg("Open links in")),
-                      width: "w-full sm:w-40",
+                      width: "w-full sm:w-auto sm:min-w-40",
                       value: linkTarget,
                       options: BrowserLinkTarget.literals.map((target) => ({
                         value: target,

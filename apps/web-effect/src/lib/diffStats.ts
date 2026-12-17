@@ -86,3 +86,25 @@ export const diffCountsLabel = (m: M, counts: DiffLineCounts) =>
   m(
     msg`${{ additions: counts.additions }} additions, ${{ deletions: counts.deletions }} deletions`,
   );
+
+/** apps/web's formatCompactDiffCount: 156376 reads "156k", 1250 "1.3k" in the app's language. */
+export const compactCount = (value: number, locale: string | undefined): string => {
+  const decimal = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+  const scaled = (divisor: number, suffix: string) => {
+    const n = value / divisor;
+    // Rounded from the integer count, so an exact half-step such as 1250 rounds up.
+    const tenths = Math.round(value / (divisor / 10)) / 10;
+    return `${decimal.format(n < 10 ? tenths : Math.round(n))}${suffix}`;
+  };
+  if (value < 1000) return decimal.format(value);
+  if (value < 999_500) return scaled(1000, "k");
+  if (value < 999_500_000) return scaled(1_000_000, "m");
+  return scaled(1_000_000_000, "b");
+};
+
+/**
+ * apps/web's useDiffTotalFormat: exact counts below 100,000, then the short form (123k, 2.3m),
+ * for rows that keep their totals on one line beside a label.
+ */
+export const diffTotal = (value: number, locale: string | undefined): string =>
+  value < 100_000 ? value.toLocaleString(locale) : compactCount(value, locale);

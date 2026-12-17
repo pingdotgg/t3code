@@ -434,7 +434,7 @@ export const MaintenanceSettings = Html.component({
                           ),
                         SettingsSelect(h, {
                           key: "select-2",
-                          width: "w-full sm:w-40",
+                          width: "w-full shrink-0 sm:w-auto",
                           label: m(msg("Shared background policy")),
                           value: resolved.profile,
                           options: PROFILE_CHOICES.filter(

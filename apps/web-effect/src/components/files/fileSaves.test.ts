@@ -84,3 +84,39 @@ it.effect.each([true, false])(
       yield* Scope.close(scope, Exit.void);
     }),
 );
+
+it.effect("debounces edits made after a flush instead of writing each one immediately", () =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.make();
+    const memory = yield* Layer.buildWithScope(layerMemory, scope);
+    const files = Context.get(memory, FilesApi.FilesApi);
+    const inFlight = yield* Deferred.make<void>();
+    const writes: Array<string> = [];
+    const scripted = Layer.succeed(FilesApi.FilesApi, {
+      ...files,
+      writeFile: (input) =>
+        Effect.gen(function* () {
+          writes.push(input.contents);
+          if (writes.length === 1) yield* Deferred.await(inFlight);
+          yield* files.writeFile(input);
+        }),
+    });
+    const context = yield* Layer.buildWithScope(
+      Layer.provideMerge(FileSaves.layer, scripted),
+      scope,
+    );
+    const saves = Context.get(context, FileSaves);
+
+    yield* saves.change(target, "first");
+    yield* TestClock.adjust("500 millis");
+    yield* saves.flush(target);
+    yield* saves.change(target, "typed after flush");
+    yield* Deferred.succeed(inFlight, undefined);
+    yield* TestClock.adjust("0 millis");
+    expect(writes).toEqual(["first"]);
+
+    yield* TestClock.adjust("500 millis");
+    expect(writes).toEqual(["first", "typed after flush"]);
+    yield* Scope.close(scope, Exit.void);
+  }),
+);

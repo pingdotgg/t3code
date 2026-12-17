@@ -78,6 +78,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
+import { EnvironmentThreads } from "@t3tools/client-runtime/state/threads";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
@@ -1215,6 +1216,7 @@ const make = Effect.gen(function* () {
   const shells = yield* EnvironmentShells.EnvironmentShells;
   const servers = yield* EnvironmentServers.EnvironmentServers;
   const threadOpens = yield* ThreadOpens;
+  const threads = yield* Effect.serviceOption(EnvironmentThreads.EnvironmentThreads);
 
   // The composer saves once typing pauses, so each save is one write. An emptied draft leaves
   // nothing behind. Answers whether storage kept it.
@@ -1431,7 +1433,24 @@ const make = Effect.gen(function* () {
     const commandId = yield* nextCommandId;
     const messageId = yield* nextMessageId;
     const environmentId = yield* rpc.environmentId;
-    yield* send({
+    // The host can finish a message's run before its dispatch reply arrives. An ended run proves
+    // the host took the message, so the send settles instead of holding the composer and queue.
+    const runEnded = Option.match(threads, {
+      onNone: () => Effect.never,
+      onSome: (environmentThreads) =>
+        environmentThreads.changes({ environmentId, threadId: input.threadId }).pipe(
+          Stream.filter((state) =>
+            Option.exists(state.data, (thread) =>
+              thread.runs.some(
+                (run) => run.userMessageId === messageId && run.completedAt !== null,
+              ),
+            ),
+          ),
+          Stream.runHead,
+          Effect.flatMap(Option.match({ onNone: () => Effect.never, onSome: () => Effect.void })),
+        ),
+    });
+    const dispatched = send({
       ...messageContext(
         input.text,
         environmentId,
@@ -1460,6 +1479,7 @@ const make = Effect.gen(function* () {
     }).pipe(
       Effect.mapError((cause) => new ComposerRequestError({ operation: "sendPrompt", cause })),
     );
+    yield* Effect.raceFirst(dispatched, runEnded);
     yield* uploads.claim(input.attachments.map((attachment) => attachment.id));
     yield* recordPromptSent(environmentId);
   });

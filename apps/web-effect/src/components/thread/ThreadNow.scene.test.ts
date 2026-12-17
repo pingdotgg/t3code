@@ -13,7 +13,6 @@ import * as Effect from "effect/Effect";
 
 import type { BackgroundWork } from "../../domain/thread/backgroundWork.ts";
 import { I18n } from "../../i18n/I18n.ts";
-import { Root as DialogRoot } from "../../ui/Dialog.ts";
 import {
   BackgroundWorkLine,
   BackgroundWorkLineEvents,
@@ -164,19 +163,24 @@ describe("BackgroundWorkLine", () => {
         .toExist()
         .expect(button("Stop"))
         .toHaveAttribute("disabled")
-        // The kit dialog owns its trigger, so it gives focus back to Details when it closes.
+        // Details expands the work under the line, and Hide folds it away again.
         .expect(button("Details"))
-        .toHaveAttributes({ "aria-haspopup": "dialog", "aria-expanded": "false" })
-        .childEmit(DialogRoot, "background-work-details", {
-          _tag: "RequestedOpen",
-          triggerId: null,
-        })
-        .expect(button("Details"))
+        .toHaveAttribute("aria-expanded", "false")
+        .click(button("Details"))
+        .expect(button("Hide"))
         .toHaveAttribute("aria-expanded", "true")
-        .expect(Locator.text("Background work"))
+        .expect(HtmlLocator.role("region", { name: "Background work" }))
         .toExist()
         .click(button("Open subagent: Audit tests"))
-        .emitted(BackgroundWorkLineEvents.RequestedOpenThread({ threadId: childThreadId }));
+        .emitted(BackgroundWorkLineEvents.RequestedOpenThread({ threadId: childThreadId }))
+        // Opening a subagent leaves the details open beside it.
+        .expect(HtmlLocator.role("region", { name: "Background work" }))
+        .toExist()
+        .click(button("Hide"))
+        .expect(HtmlLocator.role("region", { name: "Background work" }))
+        .toBeAbsent()
+        .expect(button("Details"))
+        .toHaveAttribute("aria-expanded", "false");
     }),
   );
 
@@ -233,17 +237,10 @@ describe("BackgroundWorkLine", () => {
       linked
         .shared(I18n, { locale: "en" })
         .loaded("work", remote)
-        .childEmit(DialogRoot, "background-work-details", {
-          _tag: "RequestedOpen",
-          triggerId: null,
-        })
+        .click(button("Details"))
         .loaded("remoteOpens", opens, { mode: "linked", label: null })
         .click(button("Open subagent: Audit tests"))
         .emitted(BackgroundWorkLineEvents.RequestedOpenLinkedThread({ target, intent: "primary" }))
-        .childEmit(DialogRoot, "background-work-details", {
-          _tag: "RequestedOpen",
-          triggerId: null,
-        })
         .loaded("remoteOpens", opens, { mode: "linked", label: null })
         .fire(button("Open subagent: Audit tests"), "click", press)
         .emitted(
@@ -254,10 +251,7 @@ describe("BackgroundWorkLine", () => {
       direct
         .shared(I18n, { locale: "en" })
         .loaded("work", remote)
-        .childEmit(DialogRoot, "background-work-details", {
-          _tag: "RequestedOpen",
-          triggerId: null,
-        })
+        .click(button("Details"))
         .loaded("remoteOpens", opens, { mode: "direct", label: "Studio" })
         .click(button("Open subagent: Audit tests"))
         .emitted(
@@ -405,10 +399,7 @@ describe("BackgroundWorkLine", () => {
       });
       s.shared(I18n, { locale: "en" })
         .loaded("work", [...subagents.toReversed(), watch])
-        .childEmit(DialogRoot, "background-work-details", {
-          _tag: "RequestedOpen",
-          triggerId: null,
-        })
+        .click(button("Details"))
         .expect(HtmlLocator.role("heading", { name: "Subagents" }))
         .toExist()
         // The subagent waiting on a question names it instead of its status, and comes first.
@@ -418,10 +409,6 @@ describe("BackgroundWorkLine", () => {
         .toExist()
         .click(HtmlLocator.role("button", { name: "Audit testsOpen question" }))
         .emitted(BackgroundWorkLineEvents.RequestedOpenThread({ threadId: childThreadId }))
-        .childEmit(DialogRoot, "background-work-details", {
-          _tag: "RequestedOpen",
-          triggerId: null,
-        })
         .childEmit(WatchedPullRequests, "watched-pull-requests", opened)
         .emitted(BackgroundWorkLineEvents.RequestedOpenChangeRequest(opened));
     }),
@@ -492,10 +479,7 @@ describe("BackgroundWorkLine", () => {
         });
         s.shared(I18n, { locale: "en" })
           .loaded("work", work)
-          .childEmit(DialogRoot, "background-work-details", {
-            _tag: "RequestedOpen",
-            triggerId: null,
-          })
+          .click(button("Details"))
           .expect(HtmlLocator.role("button", { name: "Open subagent: Audit tests" }))
           .toHaveAttribute("aria-description", "Done")
           .expect(HtmlLocator.role("button", { name: "Open subagent: Review" }))
@@ -581,10 +565,7 @@ describe("BackgroundWorkLine details", () => {
             },
           },
         ])
-        .childEmit(DialogRoot, "background-work-details", {
-          _tag: "RequestedOpen",
-          triggerId: null,
-        })
+        .click(button("Details"))
         .expectMount(MarkLinesCutOff({}))
         .expect(Locator.text("Audit"))
         .toExist()

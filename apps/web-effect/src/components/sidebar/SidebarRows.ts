@@ -316,6 +316,7 @@ export interface RowView {
   /** The edge a drag would land the dragged row at. */
   readonly dropEdge: "top" | "bottom" | null;
   readonly woke: boolean;
+  readonly snoozeMenuOpen: boolean;
   /** The thread's environment is down. */
   readonly connection: EnvironmentConnection | null;
   readonly canSnooze: boolean;
@@ -384,6 +385,7 @@ export function rowViewOf(ctx: RowContext, thread: SidebarThread, jumpIndex: num
     dragged: model.dragging !== null && sameThreadRef(model.dragging.thread, thread.ref),
     dropEdge: model.dropSlot?.row === key ? model.dropSlot.edge : null,
     woke: !isActive && wokeAtUnseen(thread, derived.now) !== null,
+    snoozeMenuOpen: sameThreadRef(model.snoozeMenuThread, thread.ref),
     connection: model.environmentConnections[thread.ref.environmentId] ?? null,
     canSnooze: canSnoozeNow(thread, derived.now),
     age: shortAge(threadActivityTimestamp(thread), ctx.nowMs, ctx.m),
@@ -505,7 +507,7 @@ function DiscardDraftButton(h: H, m: M, key: string) {
 }
 
 /** apps/web's SnoozeMenuButton; on a woken row it is the Woke alarm, whose menu leads with Dismiss. */
-function SnoozeButton(h: H, m: M, thread: SidebarThread, woke: boolean) {
+function SnoozeButton(h: H, m: M, thread: SidebarThread, woke: boolean, open: boolean) {
   const label = woke ? m(msg("Woke from snooze")) : m(msg("Snooze thread"));
   return sidebarTip(h, {
     id: `snooze:${threadKey(thread.ref)}`,
@@ -517,6 +519,7 @@ function SnoozeButton(h: H, m: M, thread: SidebarThread, woke: boolean) {
       .attr("id", snoozeTriggerId(thread.ref))
       .attr("aria-label", label)
       .attr("aria-haspopup", "menu")
+      .attr("aria-expanded", open ? "true" : "false")
       .children(woke ? FilledIcon(h, "alarmClock", 12) : LucideIcon(h, Clock, { size: 12 })),
   });
 }
@@ -785,6 +788,7 @@ export function ThreadCard(h: H, ctx: RowContext, thread: SidebarThread, jumpInd
     view.dragged,
     view.dropEdge,
     view.woke,
+    view.snoozeMenuOpen,
     view.connection,
     view.canSnooze,
     view.age,
@@ -818,6 +822,7 @@ function drawCard(
   dragged: boolean,
   dropEdge: RowView["dropEdge"],
   woke: boolean,
+  snoozeMenuOpen: boolean,
   connection: EnvironmentConnection | null,
   canSnooze: boolean,
   age: string,
@@ -847,6 +852,7 @@ function drawCard(
     dragged,
     dropEdge,
     woke,
+    snoozeMenuOpen,
     connection,
     canSnooze,
     age,
@@ -1386,7 +1392,7 @@ function drawThreadCard(h: H, thread: SidebarThread, view: RowView) {
               terminals: TerminalBadge(h, m, thread, view.runningTerminals),
               actions: [
                 view.hasDraft && DiscardDraftButton(h, m, threadKey(thread.ref)),
-                view.canSnooze && SnoozeButton(h, m, thread, view.woke),
+                view.canSnooze && SnoozeButton(h, m, thread, view.woke, view.snoozeMenuOpen),
                 sidebarTip(h, {
                   id: `settle:${threadKey(thread.ref)}`,
                   label: m(msg("Settle thread")),
@@ -1485,7 +1491,9 @@ export function SlimRow(
           ? []
           : [
               ...(view.hasDraft ? [DiscardDraftButton(h, m, key)] : []),
-              ...(view.canSnooze ? [SnoozeButton(h, m, thread, view.woke)] : []),
+              ...(view.canSnooze
+                ? [SnoozeButton(h, m, thread, view.woke, view.snoozeMenuOpen)]
+                : []),
               action(
                 "settle",
                 m(msg("Settle thread")),

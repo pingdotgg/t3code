@@ -1,5 +1,5 @@
 import { textDirection } from "@t3tools/shared/textDirection";
-import { diffCountsLabel } from "../../../lib/diffStats.ts";
+import { diffCountsLabel, diffTotal } from "../../../lib/diffStats.ts";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { repositorySectionSummary } from "@t3tools/client-runtime/state/thread-repositories";
@@ -337,10 +337,12 @@ export const RepositoryRow = Html.component({
               icon(h, expanded ? ChevronDown : ChevronRight, expandable ? "" : "invisible"),
               h.span.class("flex min-w-0 flex-1 items-baseline gap-1.5").children(
                 h.span
-                  .class("max-w-2/3 shrink-0 truncate", LABEL)
+                  .class("min-w-0 max-w-2/3 truncate", LABEL)
                   .attr("dir", textDirection(props.name))
                   .children(props.name),
-                h.span.class("min-w-0 truncate font-normal text-muted-foreground").children(detail),
+                h.span
+                  .class("min-w-0 flex-1 truncate font-normal text-muted-foreground")
+                  .children(detail),
                 summary?.isRepository === true &&
                   h.span
                     .class("ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums")
@@ -364,11 +366,11 @@ export const RepositoryRow = Html.component({
                             h.span
                               .attr("aria-hidden", "true")
                               .class("text-diff-addition-foreground")
-                              .children(`+${summary.insertions.toLocaleString(localeOf(m))}`),
+                              .children(`+${diffTotal(summary.insertions, localeOf(m))}`),
                             h.span
                               .attr("aria-hidden", "true")
                               .class("text-diff-deletion-foreground")
-                              .children(`-${summary.deletions.toLocaleString(localeOf(m))}`),
+                              .children(`-${diffTotal(summary.deletions, localeOf(m))}`),
                           ),
                     ),
               ),

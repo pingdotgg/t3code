@@ -129,7 +129,7 @@ function DiffsSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
               value === "red-green" || value === "blue-orange"
                 ? setClient({ diffColorScheme: value })
                 : undefined,
-            width: "w-full sm:w-40",
+            width: "w-full sm:w-auto sm:min-w-40",
             iconSet: "diff-color-scheme",
           }),
         }),

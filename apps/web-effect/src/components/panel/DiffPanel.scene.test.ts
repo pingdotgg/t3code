@@ -10,7 +10,8 @@ import * as Effect from "effect/Effect";
 import { I18n } from "../../i18n/I18n.ts";
 import { DraftReviewComments } from "../composer/reviewComments.ts";
 import { PersistStoredValue } from "../../lib/storage.ts";
-import { compactCount, DiffPanelMessage, DiffPanelNoDeps, RefreshDiff } from "./DiffPanel.ts";
+import { compactCount, diffTotal } from "../../lib/diffStats.ts";
+import { DiffPanelMessage, DiffPanelNoDeps, RefreshDiff } from "./DiffPanel.ts";
 import { DiffWhitespaceOverride } from "./diffSession.ts";
 
 const props = (threadId: string, turnCount = 1) =>
@@ -133,6 +134,12 @@ it("compacts line counts with the app language's decimal separator, rounding hal
   assert.strictEqual(compactCount(1250, "de"), "1,3k");
   assert.strictEqual(compactCount(2000, "en"), "2k");
   assert.strictEqual(compactCount(156_376, "en"), "156k");
+  assert.strictEqual(compactCount(156_376, "ar-EG"), "١٥٦k");
+});
+
+it("keeps thread details totals exact below 100,000 and shortens larger ones", () => {
+  assert.strictEqual(diffTotal(99_999, "en"), "99,999");
+  assert.strictEqual(diffTotal(1_234_567, "en"), "1.2m");
 });
 
 it.effect(

@@ -176,6 +176,8 @@ export class FileSaves extends Context.Service<
             error: null,
           };
           sessions.set(key, session);
+          session.flushing = false;
+          session.retryFailedWrite = false;
           session.latest = contents;
           session.revision += 1;
           session.lastChangeAt = now;

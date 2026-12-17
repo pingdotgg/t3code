@@ -3645,12 +3645,35 @@ export function projectThreadSnapshot(
     const lastEnd = latestIso(turnEntries.map((entry) => entry.end));
     const boundary = segment[start - 1]?.at ?? turnEntries[0]?.at ?? null;
     const latest = latestRun?.runId === runId ? latestRun : null;
-    const durationMs =
-      latest?.startedAt && latest.completedAt
-        ? elapsedMs(latest.startedAt, latest.completedAt)
-        : boundary !== null && lastEnd !== null
-          ? elapsedMs(boundary, lastEnd)
-          : null;
+    // Wake runs folded into this turn count their own time, not the wait before them.
+    const spans: Array<{ runId: RunId; at: number; start: string | null }> = [
+      { runId, at: 0, start: boundary },
+    ];
+    body.forEach((entry, at) => {
+      if (entry.runId !== null && entry.runId !== runId && spans.at(-1)!.runId !== entry.runId) {
+        spans.push({ runId: entry.runId, at, start: entry.at });
+      }
+    });
+    const durationMs = spans.reduce<number | null>((total, span, spanIndex) => {
+      if (total === null) return null;
+      const nextAt = spans[spanIndex + 1]?.at;
+      const spanEnd =
+        nextAt === undefined
+          ? lastEnd
+          : (latestIso(
+              body
+                .slice(span.at, nextAt)
+                .filter((entry) => turnEntries.includes(entry))
+                .map((entry) => entry.end),
+            ) ?? span.start);
+      const spanMs =
+        latestRun?.runId === span.runId && latestRun.startedAt && latestRun.completedAt
+          ? elapsedMs(latestRun.startedAt, latestRun.completedAt)
+          : span.start !== null && spanEnd !== null
+            ? elapsedMs(span.start, spanEnd)
+            : null;
+      return spanMs === null ? null : total + spanMs;
+    }, 0);
 
     // A steer after the turn has output splits it: the steer stays visible and the work after
     // it folds under its own "Continued for" row.

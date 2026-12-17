@@ -1,4 +1,5 @@
 import { bidiTitle } from "../../lib/bidi.ts";
+import { compactCount } from "../../lib/diffStats.ts";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { FORCED_COLORS_SELECTED } from "../../ui/internal.ts";
 import { Html } from "effect/ui/html";
@@ -954,20 +955,6 @@ function buildTreeRows(
   walk(root, "", 0);
   return rows;
 }
-
-/** apps/web's formatCompactDiffCount: 156376 reads "156k", 1250 "1.3k" in the app's language. */
-export const compactCount = (value: number, locale: string): string => {
-  const scaled = (divisor: number, suffix: string) => {
-    const n = value / divisor;
-    // Rounded from the integer count, so an exact half-step such as 1250 rounds up.
-    const tenths = Math.round(value / (divisor / 10)) / 10;
-    return `${n < 10 ? new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(tenths) : Math.round(n)}${suffix}`;
-  };
-  if (value < 1000) return String(value);
-  if (value < 999_500) return scaled(1000, "k");
-  if (value < 999_500_000) return scaled(1_000_000, "m");
-  return scaled(1_000_000_000, "b");
-};
 
 const lucideIcon = <M>(h: Html.H<M>, node: LucideIconNode, className: string) =>
   LucideIcon(h, node).attr("class", `pointer-events-none ${className}`);

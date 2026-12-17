@@ -146,13 +146,14 @@ export const FoldedCard = <M, C extends View.Children<M>>(
               "relative overflow-visible rounded-xl border border-border/60 bg-card/40 text-foreground shadow-xs/5",
             )
             .children(
+              // Controls drop below the title once it and 2.5rem of summary no longer fit beside them.
               h.div
                 .class("flex flex-wrap items-center gap-x-4 px-3 sm:px-4")
                 .children(
                   fold
                     .trigger(
                       h.button.class(
-                        "group flex min-h-11 min-w-0 flex-1 basis-40 cursor-pointer items-center gap-2 rounded-md py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        "group flex min-h-11 min-w-0 flex-1 basis-auto cursor-pointer items-center gap-2 rounded-md py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                       ),
                     )
                     .children(
@@ -163,7 +164,9 @@ export const FoldedCard = <M, C extends View.Children<M>>(
                       h.span.class("shrink-0 text-sm font-medium").children(options.title),
                       options.summary
                         ? h.span
-                            .class("min-w-0 truncate text-xs text-muted-foreground")
+                            .class(
+                              "min-w-10 grow truncate text-xs text-muted-foreground contain-inline-size",
+                            )
                             .children(options.summary)
                         : null,
                     ),

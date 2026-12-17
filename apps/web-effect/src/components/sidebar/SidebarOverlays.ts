@@ -384,6 +384,7 @@ export function ProjectScopePopover(
   return Popover.Content(h, popover, {
     padding: "none",
     popupClass: "flex w-[min(18rem,var(--available-width))] flex-col overflow-hidden",
+    popupAttributes: { "aria-label": m(msg("Projects")) },
     children: [
       h.label.class("block min-w-0 shrink-0 cursor-text px-3 pt-2.5").children(
         h.div

@@ -1019,12 +1019,7 @@ const SetupAgentRow = (
         : m(msg({ context: "agent setup status" })`Up next`);
     const detail =
       state === "ready"
-        ? h.span
-            .class("inline-flex items-center gap-1.5")
-            .children(
-              ReadyMark(h, m),
-              provider.auth.label ? h.span.children(`· ${provider.auth.label}`) : null,
-            )
+        ? (provider.auth.label ?? null)
         : installing
           ? InstallProgressText(m, install)
           : phase === "done"
@@ -1038,24 +1033,26 @@ const SetupAgentRow = (
                 ? installedLine
                 : m(msg("Not set up"));
     const trailing =
-      state === "ready" || options.waiting
-        ? null
-        : phase === "done"
-          ? options.settingsAction(
-              isBroken(provider)
-                ? m(msg({ context: "verb, updates an agent CLI" })`Update`)
-                : m(msg("Details")),
-            )
-          : phase === "wait"
-            ? null
-            : Button(h, {
-                variant: options.primary ? "default" : "outline",
-                size: "compact",
-                disabled: !options.canSetUp,
-                onPress: WelcomeAgentsMessage.PressedSetUp({ instanceId }),
-              })
-                .attr("aria-label", m(msg`Set up ${{ agent: name }}`))
-                .children(m(msg("Set up")));
+      state === "ready"
+        ? ReadyMark(h, m)
+        : options.waiting
+          ? null
+          : phase === "done"
+            ? options.settingsAction(
+                isBroken(provider)
+                  ? m(msg({ context: "verb, updates an agent CLI" })`Update`)
+                  : m(msg("Details")),
+              )
+            : phase === "wait"
+              ? null
+              : Button(h, {
+                  variant: options.primary ? "default" : "outline",
+                  size: "compact",
+                  disabled: !options.canSetUp,
+                  onPress: WelcomeAgentsMessage.PressedSetUp({ instanceId }),
+                })
+                  .attr("aria-label", m(msg`Set up ${{ agent: name }}`))
+                  .children(m(msg("Set up")));
     return AgentRowLayout(h, { provider, detail, trailing });
   }
 

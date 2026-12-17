@@ -1991,7 +1991,7 @@ const HostRow = (h: H, row: SourceRow, model: DeviceSourcesModel, m: M) => {
                   .children(row.tag)
               : null,
           ),
-        h.p.class("truncate text-xs text-muted-foreground").children(row.description),
+        h.p.class("break-words text-xs text-muted-foreground").children(row.description),
         problems.map(({ environment, status }) => {
           const detailsKey = `${row.key}@details:${environment.environmentId}`;
           return h.p

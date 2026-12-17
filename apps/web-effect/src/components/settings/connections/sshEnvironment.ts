@@ -74,13 +74,24 @@ export function filterDiscoveredSshHosts(
   return [...prefix, ...substring];
 }
 
+function decodeSshUriUsername(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 /** apps/web's parseManualDesktopSshTarget; fails with the message to show. */
 export function parseManualSshTarget(
   input: { readonly host: string; readonly username: string; readonly port: string },
   m: M,
 ): { readonly target: DesktopSshEnvironmentTarget } | { readonly error: string } {
-  let hostname = input.host.trim();
-  if (hostname.length === 0) return { error: m(msg("SSH host or alias is required.")) };
+  const rawHost = input.host.trim();
+  if (rawHost.length === 0) return { error: m(msg("SSH host or alias is required.")) };
+  // `ssh` also accepts its URI form, ssh://[user@]host[:port][/], with a percent-encoded user.
+  const sshUri = /^ssh:\/\/(.*?)\/?$/iu.exec(rawHost);
+  let hostname = sshUri ? sshUri[1]! : rawHost;
   let username = input.username.trim() || null;
   let port: number | null = null;
 
@@ -88,7 +99,9 @@ export function parseManualSshTarget(
   if (atIndex > 0) {
     const inlineUsername = hostname.slice(0, atIndex).trim();
     hostname = hostname.slice(atIndex + 1).trim();
-    if (!username && inlineUsername.length > 0) username = inlineUsername;
+    if (!username && inlineUsername.length > 0) {
+      username = sshUri ? decodeSshUriUsername(inlineUsername) : inlineUsername;
+    }
   }
 
   const bracketed = /^\[([^\]]+)\](?::(\d+))?$/u.exec(hostname);

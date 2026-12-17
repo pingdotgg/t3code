@@ -605,9 +605,14 @@ function threadsOf(ctx: Ctx, refs: ReadonlyArray<ScopedThreadRef>): ReadonlyArra
   });
 }
 
-/** apps/web: only a finished run can be marked unread; the server marks against its completion. */
+/**
+ * apps/web: only a finished run can be marked unread; the server marks against its completion,
+ * and a scheduled check that said nothing never reads as unread.
+ */
 const canMarkUnread = (thread: SidebarThread) =>
-  thread.latestRunCompletedAt != null && !isThreadActiveStatus(thread.status);
+  thread.latestRunCompletedAt != null &&
+  !isThreadActiveStatus(thread.status) &&
+  thread.latestRunQuiet !== true;
 
 /**
  * Filters the list to `scope` and saves it. The settled tail starts over, as apps/web's does,

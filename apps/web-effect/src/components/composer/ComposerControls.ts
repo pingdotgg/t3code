@@ -1449,6 +1449,7 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
   return Popover.Content(h, popover, {
     padding: "none",
     popupClass: "max-w-[calc(100vw-2rem)]",
+    popupAttributes: { "aria-label": options.m(msg("Choose model")) },
     children: [
       h.div.class("flex max-h-(--available-height) flex-col").children(
         h.div.class("flex h-86.5 min-h-0").children(
