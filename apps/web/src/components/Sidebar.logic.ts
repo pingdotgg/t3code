@@ -211,10 +211,6 @@ export const animateSidebarLayoutChanges: AnimateLayoutChanges = (args) =>
 
 export type SidebarSection = ThreadListSection;
 
-export function isSidebarCardSection(section: SidebarSection | undefined) {
-  return section === "active" || section === "pinned" || section === "working";
-}
-
 const SIDEBAR_MARKER_PREFIX = "sidebar-marker-";
 
 export type SidebarListMarker =

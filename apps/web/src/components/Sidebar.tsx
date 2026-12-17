@@ -206,7 +206,6 @@ import {
   buildBulkTitleRegenerationContextMenuItem,
   buildBulkUnpinContextMenuItem,
   deleteSelectedThreadEntries,
-  isSidebarCardSection,
   isSidebarNestedLinkClick,
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
@@ -4016,6 +4015,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
                       );
+                      const isCard =
+                        section === "active" || section === "pinned" || section === "working";
                       const outline = outlines.get(threadKey);
                       const rowVariant = outline
                         ? "outline"
@@ -4023,7 +4024,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           ? folderRowsMultiline
                             ? "folder-multiline"
                             : "folder"
-                          : isSidebarCardSection(section)
+                          : isCard
                             ? "card"
                             : "slim";
                       return (
@@ -4042,12 +4043,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             outline?.collapsed === true || outline?.members.at(-1) === thread
                           }
                           followsGroupDrag={outline !== undefined && outline === draggedOutline}
-                          dragGroupSection={
-                            dragState?.activeKey === threadKey &&
-                            (dragTargetSection === "pinned" ||
-                              dragTargetSection === "active" ||
-                              dragTargetSection === "settled")
-                              ? dragState.targetGroup !== null && dragTargetSection
+                          dragInGroup={
+                            dragState?.activeKey === threadKey && dragTargetSection !== null
+                              ? dragState.targetGroup !== null
                               : null
                           }
                           activeGroup={outline?.active}
