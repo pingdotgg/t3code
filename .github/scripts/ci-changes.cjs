@@ -121,7 +121,7 @@ function readWorkspace() {
 }
 
 // [] means inert; null means unknown and requires every job.
-function ownersOf(file, packages, roots) {
+function ownersOf(file, roots) {
   const extra = EXTRA_OWNERS.flatMap(([pattern, names]) => (pattern.test(file) ? names : []));
   if (INERT.some((pattern) => pattern.test(file))) return extra;
   // A manifest can change dependencies or versions other packages read.
@@ -130,16 +130,6 @@ function ownersOf(file, packages, roots) {
   // scripts/build-desktop-artifact.test.ts reads the crates' sources.
   if (RUST.test(file)) return ["@t3tools/scripts", ...extra];
 
-  // A single path does not justify allocating an index of every package.
-  if (!roots) {
-    let closest;
-    for (const pkg of packages) {
-      if (file.startsWith(`${pkg.dir}/`) && (!closest || pkg.dir.length > closest.dir.length))
-        closest = pkg;
-    }
-    if (closest) return [closest.name, ...extra];
-    return extra.length > 0 ? extra : null;
-  }
   let end = file.lastIndexOf("/");
   while (end > 0) {
     const owner = roots.get(file.slice(0, end));
@@ -151,18 +141,14 @@ function ownersOf(file, packages, roots) {
 
 function decide(files, packages, full) {
   const all = new Set(packages.map((pkg) => pkg.name));
-  const roots = files?.length > 1 ? new Map() : undefined;
-  if (roots)
-    for (const pkg of packages) {
-      if (!roots.has(pkg.dir)) roots.set(pkg.dir, pkg);
-    }
+  const roots = new Map(packages.map((pkg) => [pkg.dir, pkg]));
   let affected = new Set();
   let everything = full || files === null;
   let rust = false;
 
   for (const file of files ?? []) {
     if (RUST.test(file)) rust = true;
-    const owners = ownersOf(file, packages, roots);
+    const owners = ownersOf(file, roots);
     if (owners === null) {
       everything = true;
       console.error(`Runs everything: ${file}`);
