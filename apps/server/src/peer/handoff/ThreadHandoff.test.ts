@@ -309,6 +309,8 @@ const serveBox = (
       ...served,
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
       settings: Context.get(core, ServerSettings.ServerSettingsService),
+      /** The settings its MCP tool handlers read. */
+      toolSettings: served.settings,
     };
   });
 
@@ -476,6 +478,8 @@ const makeLaptop = (
     const here = yield* Layer.build(layerHere);
     return {
       links: Context.get(linking, PeerLinks.PeerLinks),
+      /** The settings its handoff service reads. */
+      settings: Context.get(linking, ServerSettings.ServerSettingsService),
       sink: Context.get(core, EventSink.EventSinkV2),
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
@@ -1119,6 +1123,45 @@ it.live("a thread's pull requests move with it, and their watches carry on there
         failed: [check("test", "failure")],
       });
       expect(evaluatePullRequestWatch(first.next, failedDuringMove, [], 0).changes).toEqual([]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a thread in a placement profile stays in that profile where it lands", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      // Each machine names its profiles its own way; the label matches them up.
+      yield* b.toolSettings.updateSettings({
+        placementProfiles: {
+          "profile-2": { label: "Work", entries: [{ selection: modelSelection, enabled: true }] },
+        },
+      });
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* a.settings.updateSettings({
+        placementProfiles: {
+          "profile-5": { label: "Work", entries: [{ selection: modelSelection, enabled: true }] },
+        },
+      });
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "thread.tag.set",
+        commandId: CommandId.make("command:tag:laptop-login"),
+        threadId,
+        tag: "placement:profile-5",
+        tagged: true,
+      });
+
+      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      expect(moved?.state).toBe("departed");
+      if (moved?.state !== "departed") return;
+      const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
+      expect(there.thread.tags).toContain("placement:profile-2");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
