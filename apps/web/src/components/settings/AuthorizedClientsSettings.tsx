@@ -153,12 +153,6 @@ type PairingLinkListRowProps = {
   canRevoke: boolean;
 };
 
-// iOS WebKit ignores select() on read-only textareas; an explicit range works everywhere.
-function selectWholeValue(event: { currentTarget: HTMLTextAreaElement }) {
-  event.currentTarget.select();
-  event.currentTarget.setSelectionRange(0, event.currentTarget.value.length);
-}
-
 const PairingLinkListRow = memo(function PairingLinkListRow({
   pairingLink,
   credential,
@@ -239,8 +233,8 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
     endpointCopyOptions.find((option) => option.url === revealValue)?.qrShareable ?? true;
   const canCopyToClipboard =
     typeof window !== "undefined" &&
-    ((window.isSecureContext && navigator.clipboard?.writeText != null) ||
-      typeof document.execCommand === "function");
+    window.isSecureContext &&
+    navigator.clipboard?.writeText != null;
 
   const [copiedValue, setCopiedValue] = useState<string | null>(null);
   const { copyToClipboard, isCopied } = useCopyToClipboard<{
@@ -383,8 +377,8 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                   readOnly
                   value={revealValue}
                   rows={isRevealValueUrl ? 4 : 3}
-                  onFocus={selectWholeValue}
-                  onClick={selectWholeValue}
+                  onFocus={(event) => event.currentTarget.select()}
+                  onClick={(event) => event.currentTarget.select()}
                 />
                 {isRevealValueUrl && isRevealValueQrShareable ? (
                   <div className="flex justify-center rounded-xl border border-border/60 bg-muted/30 p-4">
@@ -471,7 +465,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
             <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5">
               <SharedTooltipTrigger
                 render={
-                  <code className="min-w-0 flex-1 select-all truncate font-mono text-2xs text-muted-foreground">
+                  <code className="min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground">
                     {qrPairingUrl}
                   </code>
                 }

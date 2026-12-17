@@ -126,12 +126,6 @@ function writeTextWithExecCommand(
   textarea.style.fontSize = "16px";
 
   const previouslyFocused = document.activeElement;
-  const selection = document.getSelection();
-  const savedRanges = selection
-    ? Array.from({ length: selection.rangeCount }, (_, index) =>
-        selection.getRangeAt(index).cloneRange(),
-      )
-    : [];
   let copiedHtml = false;
   const copy = (event: ClipboardEvent) => {
     if (!extraFlavors || !event.clipboardData) return;
@@ -147,14 +141,6 @@ function writeTextWithExecCommand(
     textarea.focus({ preventScroll: true });
     textarea.select();
     textarea.setSelectionRange(0, value.length);
-    // iOS WebKit ignores select() on read-only textareas unless a Range selects the node.
-    if (selection && selection.toString() !== value) {
-      const range = document.createRange();
-      range.selectNodeContents(textarea);
-      selection.removeAllRanges();
-      selection.addRange(range);
-      textarea.setSelectionRange(0, value.length);
-    }
     return document.execCommand("copy") && (!requireHtml || copiedHtml);
   } catch {
     return false;
@@ -164,10 +150,6 @@ function writeTextWithExecCommand(
     const restoreFocus = (previouslyFocused as { focus?: unknown } | null)?.focus;
     if (typeof restoreFocus === "function") {
       restoreFocus.call(previouslyFocused);
-    }
-    if (selection) {
-      selection.removeAllRanges();
-      for (const range of savedRanges) selection.addRange(range);
     }
   }
 }
