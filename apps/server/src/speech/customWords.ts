@@ -290,7 +290,7 @@ export function applySpeechAliases(text: string, words: SpeechCustomWords): stri
 export const speechRecognitionWords = (
   hints: readonly string[] | undefined,
   terms: readonly string[],
-): string[] => [...(hints ?? []), ...terms].slice(0, 100);
+): string[] => [...new Set([...(hints ?? []), ...terms])].slice(0, 100);
 
 const normalizeWord = (word: string) => word.replace(/\s+/g, " ").trim();
 
