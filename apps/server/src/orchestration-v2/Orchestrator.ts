@@ -13118,8 +13118,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : null;
       if (providerSessionId !== null && (yield* DispatchModeLimit) !== undefined) {
         // The answer goes into the turn that asked, which keeps the modes it started with.
-        const live = yield* projectionStore
-          .getThreadRecords(command.threadId, ["runs", "attempts"])
+        const runId = context.node?.runId;
+        const { runs } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["runs"], { runIds: runId == null ? [] : [runId] })
+          .pipe(
+            Effect.mapError(
+              (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+            ),
+          );
+        const run = runs.find((candidate) => candidate.id === runId);
+        const { attempts } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["attempts"], {
+            attemptIds: run?.activeAttemptId == null ? [] : [run.activeAttemptId],
+          })
           .pipe(
             Effect.mapError(
               (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
@@ -13128,10 +13139,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* refuseAboveDispatchModeLimit(
           command,
           command.threadId,
-          turnStartedModes(
-            live.attempts,
-            live.runs.find((run) => run.id === context.node?.runId),
-          ),
+          turnStartedModes(attempts, run),
         );
       }
       const providerSession = context.session;
