@@ -100,6 +100,24 @@ function providerWithModels(
 }
 
 describe("acpRegistrySnapshotReadiness", () => {
+  it("labels the route segment of an ACP model slug as the sub-provider", () => {
+    const provider = providerWithModels(
+      [
+        { id: "alpha/team/Model-A", name: "Model A", description: null },
+        { id: "beta/model-b", name: "Model B", description: null },
+        { id: "model-c", name: "Model C", description: null },
+      ],
+      "beta/model-b",
+    );
+
+    expect(provider.models.map(({ slug, subProvider }) => [slug, subProvider])).toEqual([
+      ["alpha/team/Model-A", "alpha"],
+      ["beta/model-b", "beta"],
+      ["model-c", undefined],
+    ]);
+    expect(provider.subProviders).toEqual([{ name: "alpha" }, { name: "beta" }]);
+  });
+
   it("keeps authentication unknown when an agent permits a discovery session before sign-in", () => {
     const snapshot = buildCheckedAcpRegistrySnapshot({
       ...identity,

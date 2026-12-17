@@ -7,6 +7,7 @@ import {
   type CustomModelSetting,
   type ServerProvider,
   type ServerProviderModel,
+  type ServerProviderSubProvider,
 } from "@t3tools/contracts";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -175,6 +176,23 @@ const MAINTENANCE = makeManualOnlyProviderMaintenanceCapabilities({
   packageName: null,
 });
 
+function modelSubProvider(slug: string): string | undefined {
+  const separator = slug.indexOf("/");
+  if (separator <= 0) return undefined;
+  const prefix = slug.slice(0, separator).trim();
+  return prefix.length > 0 && prefix.length <= 64 ? prefix : undefined;
+}
+
+function subProvidersForModels(
+  models: ReadonlyArray<ServerProviderModel>,
+): ReadonlyArray<ServerProviderSubProvider> {
+  const names = new Set<string>();
+  for (const model of models) {
+    if (model.subProvider !== undefined) names.add(model.subProvider);
+  }
+  return [...names].map((name) => ({ name }));
+}
+
 function modelsFromDiscovery(
   discovery:
     | Pick<
@@ -225,13 +243,17 @@ function modelsFromDiscovery(
             capabilities,
           },
         ]
-      : discovered.map((model) => ({
-          slug: model.id,
-          name: model.name,
-          isCustom: false,
-          ...(model.id === discovery?.currentModelId ? { isDefault: true } : {}),
-          capabilities: capabilitiesFor(model),
-        }));
+      : discovered.map((model) => {
+          const subProvider = modelSubProvider(model.id);
+          return {
+            slug: model.id,
+            name: model.name,
+            ...(subProvider ? { subProvider } : {}),
+            isCustom: false,
+            ...(model.id === discovery?.currentModelId ? { isDefault: true } : {}),
+            capabilities: capabilitiesFor(model),
+          };
+        });
   return providerModelsFromSettings(builtInModels, customModels, capabilities);
 }
 
@@ -328,6 +350,11 @@ function baseSnapshot(
       ? null
       : (resolveOfficialAcpRegistryIconUrl(input.probe?.probe.icon) ??
         officialAcpRegistryIconUrlForAgentId(input.settings.agentId));
+  const models = withAudioInput(
+    modelsFromDiscovery(input.probe?.probe, input.settings.customModels),
+    input.probe?.supportsAudioInput === true,
+  );
+  const subProviders = subProvidersForModels(models);
   return {
     instanceId: input.instanceId,
     driver: DRIVER_KIND,
@@ -353,10 +380,8 @@ function baseSnapshot(
             : input.settings.agentId.length > 0),
     },
     ...(input.message ? { message: input.message } : {}),
-    models: withAudioInput(
-      modelsFromDiscovery(input.probe?.probe, input.settings.customModels),
-      input.probe?.supportsAudioInput === true,
-    ),
+    models,
+    ...(subProviders.length > 0 ? { subProviders } : {}),
     ...(input.probe === undefined
       ? {}
       : {
@@ -389,7 +414,7 @@ export function applyAcpRegistryLiveConfiguration(
   customModels: ReadonlyArray<CustomModelSetting>,
   previousModels: ReadonlyArray<ServerProviderModel> = provider.models,
 ): ServerProvider {
-  const { message: _staleProbeMessage, ...snapshot } = provider;
+  const { message: _staleProbeMessage, subProviders: _staleSubProviders, ...snapshot } = provider;
   // session/load may omit models (Kimi returns `{}`); keep the probed list
   // and apply any live option descriptors to it.
   const probedModels = provider.models.filter((model) => !model.isCustom);
@@ -420,19 +445,22 @@ export function applyAcpRegistryLiveConfiguration(
         })),
         currentModelId: selectedProbedModelId,
       };
+  const models = withAudioInput(
+    !useLiveCatalog && configuration.configOptions.length === 0
+      ? withAcpRegistryDefaultModel(provider.models, selectedProbedModelId)
+      : modelsFromDiscovery(
+          discovery,
+          customModels,
+          previousModels.filter((model) => !model.isCustom),
+        ),
+    configuration.supportsAudioInput === true,
+  );
+  const subProviders = subProvidersForModels(models);
   return {
     ...snapshot,
     status: provider.enabled ? "ready" : provider.status,
-    models: withAudioInput(
-      !useLiveCatalog && configuration.configOptions.length === 0
-        ? withAcpRegistryDefaultModel(provider.models, selectedProbedModelId)
-        : modelsFromDiscovery(
-            discovery,
-            customModels,
-            previousModels.filter((model) => !model.isCustom),
-          ),
-      configuration.supportsAudioInput === true,
-    ),
+    models,
+    ...(subProviders.length > 0 ? { subProviders } : {}),
   };
 }
 
@@ -803,7 +831,11 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             [...accepted, ...custom],
             (cached?.provider.models ?? accepted)[0]?.supportsAudioInput === true,
           );
-          return withAcpRegistryLearnedModelOptions({ ...candidate, models }, learned);
+          const subProviders = subProvidersForModels(models);
+          return withAcpRegistryLearnedModelOptions(
+            { ...candidate, models, ...(subProviders.length > 0 ? { subProviders } : {}) },
+            learned,
+          );
         }
         return withAcpRegistryLearnedModelOptions(candidate, learned);
       });
