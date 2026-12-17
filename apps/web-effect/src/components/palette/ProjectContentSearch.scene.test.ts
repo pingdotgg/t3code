@@ -57,38 +57,42 @@ const searched = (
     activeIndex: 0,
   }) as const;
 
-it.effect("content search counts results and files, singular when one, under file headers", () =>
-  Effect.gen(function* () {
-    const s = yield* HtmlScene.make(CommandPaletteNoDeps, props);
-    s.given((model) => ({ ...model, ...searched("helper", [match("src/a.ts", 3)]) }))
-      .keepPending("theme")
-      .keepPending("configs")
-      .keepPending("finalPullRequests")
-      .keepPending("favicons")
-      .keepPending("highlighted")
-      .expect(status)
-      .toHaveText("1 result in 1 file")
-      .loaded("highlighted", new Map())
-      .given((model) => ({
-        ...model,
-        ...searched(
-          "helper",
-          [match("src/a.ts", 3), match("src/a.ts", 9), match("README.md", 1)],
-          true,
-        ),
-      }))
-      .keepPending("theme")
-      .keepPending("configs")
-      .keepPending("finalPullRequests")
-      .keepPending("favicons")
-      .keepPending("highlighted")
-      .expect(status)
-      .toHaveText("3+ results in 2 files")
-      .expect(HtmlLocator.role("group", { name: "src/a.ts" }))
-      .toHaveText(/^a\.tssrc2/)
-      .expect(Locator.tag("mark"))
-      .toHaveCount(3);
-  }),
+it.effect(
+  "content search counts results and files, singular when one, under file headers, as apps/web (#57737)",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(CommandPaletteNoDeps, props);
+      s.given((model) => ({ ...model, ...searched("helper", [match("src/a.ts", 3)]) }))
+        .keepPending("theme")
+        .keepPending("configs")
+        .keepPending("finalPullRequests")
+        .keepPending("favicons")
+        .keepPending("highlighted")
+        .expect(status)
+        .toHaveText("1 result in 1 file")
+        .expect(status)
+        .toHaveAttribute("aria-live", "polite")
+        .loaded("highlighted", new Map())
+        .given((model) => ({
+          ...model,
+          ...searched(
+            "helper",
+            [match("src/a.ts", 3), match("src/a.ts", 9), match("README.md", 1)],
+            true,
+          ),
+        }))
+        .keepPending("theme")
+        .keepPending("configs")
+        .keepPending("finalPullRequests")
+        .keepPending("favicons")
+        .keepPending("highlighted")
+        .expect(status)
+        .toHaveText("3+ results in 2 files")
+        .expect(HtmlLocator.role("group", { name: "src/a.ts" }))
+        .toHaveText(/^a\.tssrc2/)
+        .expect(Locator.tag("mark"))
+        .toHaveCount(3);
+    }),
 );
 
 it.effect("a file's header counts every match of the file, not only the rows shown", () =>

@@ -67,6 +67,7 @@ export function ContentSearchStatus<Msg>(
   const files = fileCount.toLocaleString(localeOf(m));
   return h.div
     .attr("data-slot", "content-search-status")
+    .attr("aria-live", "polite")
     .class("flex h-9 shrink-0 items-center border-b px-3 text-xs text-muted-foreground")
     .children(
       input.searching
