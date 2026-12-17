@@ -854,7 +854,8 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
           message: release ? "Downloading Codex." : "Checking Codex.",
         };
         yield* SubscriptionRef.set(state, next);
-        const work = (release ? install(release) : reverify()).pipe(
+        // Uninterruptible outside the install itself, so the bookkeeping always finishes.
+        const work = Effect.interruptible(release ? install(release) : reverify()).pipe(
           Effect.onError((cause) =>
             SubscriptionRef.update(state, (value) => {
               if (value.operationId !== operationId || value.phase === "succeeded") return value;
@@ -878,7 +879,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
             }),
           ),
         );
-        const fiber = yield* Effect.forkIn(Effect.interruptible(work), serviceScope);
+        const fiber = yield* Effect.forkIn(work, serviceScope, { uninterruptible: true });
         running = { operationId, fiber };
         return next;
       }).pipe(Effect.uninterruptible),
