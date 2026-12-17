@@ -21,6 +21,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as Jwk from "effect/jose/Jwk";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
@@ -192,9 +193,24 @@ const make = Effect.gen(function* () {
     );
     const declared = Number(response.headers["content-length"] ?? "0");
     if (declared > MAX_RESPONSE_BYTES) return yield* Effect.fail("key list too large");
-    const body = yield* response.text;
-    if (body.length > MAX_RESPONSE_BYTES) return yield* Effect.fail("key list too large");
-    const decoded = yield* decodeKeysResponse(body);
+    // Counted while streaming: a chunked body has no length to check up front.
+    const chunks: Array<Uint8Array> = [];
+    let received = 0;
+    yield* response.stream.pipe(
+      Stream.runForEach((chunk) => {
+        received += chunk.byteLength;
+        if (received > MAX_RESPONSE_BYTES) return Effect.fail("key list too large" as const);
+        chunks.push(chunk);
+        return Effect.void;
+      }),
+    );
+    const body = new Uint8Array(received);
+    let offset = 0;
+    for (const chunk of chunks) {
+      body.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const decoded = yield* decodeKeysResponse(new TextDecoder().decode(body));
     if (decoded.manifests.length > MAX_MANIFESTS) return yield* Effect.fail("too many manifests");
     return decoded.manifests;
   });
