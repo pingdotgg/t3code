@@ -907,6 +907,19 @@ const layerPausingMcpRegistry = (pause: {
     }),
   ).pipe(Layer.provide(layerTestMcpRegistry));
 
+// Signals each open that starts waiting for an update's drain: that wait registers no session.
+const signalingDrainWaits = (
+  gate: ProviderInstallationGate.ProviderInstallationGate["Service"],
+  drainWaits: Queue.Queue<void>,
+) =>
+  Layer.succeed(ProviderInstallationGate.ProviderInstallationGate, {
+    ...gate,
+    execute: (instanceId, effect, session) =>
+      session === undefined
+        ? Queue.offer(drainWaits, undefined).pipe(Effect.andThen(gate.execute(instanceId, effect)))
+        : gate.execute(instanceId, effect, session),
+  });
+
 const seedBrowserAccessProject = (projectId: ProjectId) =>
   Effect.gen(function* () {
     const projects = yield* ProjectStore.ProjectStoreV2;
@@ -1196,6 +1209,7 @@ it.effect("an update waits for a busy shared runtime to close before replacing i
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
     const backgroundWork = yield* Ref.make(false);
+    const drainWaits = yield* Queue.unbounded<void>();
     const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
     yield* Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
@@ -1207,10 +1221,17 @@ it.effect("an update waits for a busy shared runtime to close before replacing i
         providerInstanceId: modelSelection.instanceId,
       });
       const lateThreadId = ThreadId.make("thread-provider-update-late");
+      const childThreadId = ThreadId.make("thread-provider-update-child");
       yield* eventSink.write({
         events: [
           yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
           yield* makeThreadCreatedEvent({ idAllocator, threadId: lateThreadId, now }),
+          yield* makeThreadCreatedEvent({
+            idAllocator,
+            threadId: childThreadId,
+            now,
+            delegatedBy: threadId,
+          }),
         ],
       });
       const input = { threadId, providerSessionId, modelSelection, runtimePolicy };
@@ -1236,14 +1257,12 @@ it.effect("an update waits for a busy shared runtime to close before replacing i
           assert.isFalse(yield* Deferred.isDone(updated));
           assert.isTrue(yield* manager.isLive(providerSessionId));
           // A turn starting meanwhile waits for the update instead of keeping the runtime open.
-          // No workspace to stat, so it reaches that decision before this turn ends.
           const lateOpen = yield* manager
-            .open({
-              ...input,
-              threadId: lateThreadId,
-              runtimePolicy: { ...runtimePolicy, cwd: null },
-            })
+            .open({ ...input, threadId: lateThreadId })
             .pipe(Effect.forkScoped({ startImmediately: true }));
+          yield* Queue.take(drainWaits);
+          // A child of the busy turn's thread runs at once: that turn may be waiting for it.
+          assert.strictEqual(yield* manager.open({ ...input, threadId: childThreadId }), runtime);
           return [fiber, lateOpen] as const;
         }),
       );
@@ -1269,91 +1288,107 @@ it.effect("an update waits for a busy shared runtime to close before replacing i
           state,
           idleTimeoutMs: 60_000,
           hasPendingBackgroundWork: Ref.get(backgroundWork),
-          installationGateLayer: Layer.succeed(
-            ProviderInstallationGate.ProviderInstallationGate,
-            gate,
-          ),
+          installationGateLayer: signalingDrainWaits(gate, drainWaits),
         }),
       ),
     );
   }).pipe(Effect.provide(ProviderInstallationGate.layer)),
 );
 
-it.effect(
-  "an update waiting on background work closes a viewed runtime at the next idle check",
-  () =>
-    Effect.gen(function* () {
-      const state = yield* Ref.make(emptyState);
-      const backgroundWork = yield* Ref.make(true);
-      const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
-      yield* Effect.gen(function* () {
-        const eventSink = yield* EventSink.EventSinkV2;
-        const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-        const now = yield* DateTime.now;
-        const threadId = ThreadId.make("thread-update-after-background-work");
-        const providerSessionId = idAllocator.derive.providerSession({
-          providerInstanceId: modelSelection.instanceId,
-        });
-        yield* eventSink.write({
-          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
-        });
-        const runtime = yield* manager.open({
-          threadId,
-          providerSessionId,
-          modelSelection,
-          runtimePolicy,
-        });
-        yield* (yield* ThreadViewers.ThreadViewers).view(threadId);
-        yield* runtime.resumeThread({
-          providerThread: makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
-        });
-        const updated = yield* Deferred.make<void>();
-        yield* gate
-          .update([modelSelection.instanceId], Deferred.succeed(updated, undefined))
-          .pipe(Effect.forkScoped({ startImmediately: true }));
-        yield* TestClock.adjust("1 second");
-        assert.isTrue(yield* manager.isLive(providerSessionId));
+it.effect.each([
+  "the next idle check closes the runtime once the work ends",
+  "a turn reuses the runtime only while the work runs",
+  "a turn waits while another turn runs on the runtime",
+] as const)("an update waiting on background work: %s", (row) =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const backgroundWork = yield* Ref.make(true);
+    const drainWaits = yield* Queue.unbounded<void>();
+    const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-update-after-background-work");
+      const lateThreadId = ThreadId.make("thread-opens-during-update");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+          yield* makeThreadCreatedEvent({ idAllocator, threadId: lateThreadId, now }),
+        ],
+      });
+      const runtime = yield* manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* (yield* ThreadViewers.ThreadViewers).view(threadId);
+      const providerThread = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
+      yield* runtime.resumeThread({ providerThread });
+      const updated = yield* Deferred.make<void>();
+      yield* gate
+        .update([modelSelection.instanceId], Deferred.succeed(updated, undefined))
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust("1 second");
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+      assert.isFalse(yield* Deferred.isDone(updated));
+      const lateInput = {
+        threadId: lateThreadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      };
 
-        // Work pinning the drain may never end on its own, so a turn that could stop it still runs.
-        const lateThreadId = ThreadId.make("thread-opens-during-update");
-        yield* eventSink.write({
-          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId: lateThreadId, now })],
-        });
-        assert.strictEqual(
-          yield* manager.open({
-            threadId: lateThreadId,
-            providerSessionId,
-            modelSelection,
-            runtimePolicy,
-          }),
-          runtime,
-        );
-        assert.isFalse(yield* Deferred.isDone(updated));
-
+      if (row === "the next idle check closes the runtime once the work ends") {
         // Work that ends without a provider event leaves the next idle check to notice.
         yield* Ref.set(backgroundWork, false);
         yield* TestClock.adjust("2 minutes");
         assert.isFalse(yield* manager.isLive(providerSessionId));
-        assert.isTrue(yield* Deferred.isDone(updated));
-      }).pipe(
-        Effect.provide(
-          layerTest({
-            state,
-            hasPendingBackgroundWork: Ref.get(backgroundWork),
-            installationGateLayer: Layer.succeed(
-              ProviderInstallationGate.ProviderInstallationGate,
-              gate,
-            ),
+      } else if (row === "a turn reuses the runtime only while the work runs") {
+        // The work may only end through a turn, so a turn still gets the pinned runtime.
+        assert.strictEqual(yield* manager.open(lateInput), runtime);
+        assert.isFalse(yield* Deferred.isDone(updated));
+        // Once the work ends, the next turn closes the idle runtime instead of reusing it.
+        yield* Ref.set(backgroundWork, false);
+        assert.notStrictEqual(yield* manager.open(lateInput), runtime);
+        assert.deepInclude(yield* Ref.get(state), { openCount: 2, closeCount: 1 });
+      } else {
+        // A turn running on the pinned runtime holds later turns until it ends.
+        const lateOpen = yield* manager.holdForTurnStart(
+          { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
+          Effect.gen(function* () {
+            const lateOpen = yield* manager
+              .open(lateInput)
+              .pipe(Effect.forkScoped({ startImmediately: true }));
+            yield* Queue.take(drainWaits);
+            return lateOpen;
           }),
-        ),
-      );
-    }).pipe(Effect.provide(ProviderInstallationGate.layer)),
+        );
+        assert.strictEqual(yield* Fiber.join(lateOpen), runtime);
+        return;
+      }
+      assert.isTrue(yield* Deferred.isDone(updated));
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          hasPendingBackgroundWork: Ref.get(backgroundWork),
+          installationGateLayer: signalingDrainWaits(gate, drainWaits),
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(ProviderInstallationGate.layer)),
 );
 
 it.effect("a parent taking a child's result is not held behind the update it unblocks", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
+    const drainWaits = yield* Queue.unbounded<void>();
     const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
     yield* Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
@@ -1443,7 +1478,10 @@ it.effect("a parent taking a child's result is not held behind the update it unb
           yield* gate
             .update([modelSelection.instanceId], Deferred.succeed(updated, undefined))
             .pipe(Effect.forkScoped({ startImmediately: true }));
-          return [yield* openFor(otherThreadId), yield* openFor(parentThreadId)] as const;
+          const opens = [yield* openFor(otherThreadId), yield* openFor(parentThreadId)] as const;
+          yield* Queue.take(drainWaits);
+          yield* Queue.take(drainWaits);
+          return opens;
         }),
       );
 
@@ -1456,10 +1494,7 @@ it.effect("a parent taking a child's result is not held behind the update it unb
       Effect.provide(
         layerTest({
           state,
-          installationGateLayer: Layer.succeed(
-            ProviderInstallationGate.ProviderInstallationGate,
-            gate,
-          ),
+          installationGateLayer: signalingDrainWaits(gate, drainWaits),
         }),
       ),
     );

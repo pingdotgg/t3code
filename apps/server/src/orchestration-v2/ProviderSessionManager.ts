@@ -379,7 +379,10 @@ interface LiveSessionEntry {
   readonly openGeneration: number;
   readonly requestIdleRelease: Deferred.Deferred<void> | undefined;
   readonly superseded: Deferred.Deferred<void> | undefined;
-  /** Done once the session an update asked to close may stay open: pending work pins it. */
+  /**
+   * Wakes turns waiting on a busy session an update drains: done once the drain finds it idle but
+   * pinned, or the update ends without closing it. A turn starting renews a done one.
+   */
   readonly drainStalled: Deferred.Deferred<void>;
   readonly busyTurns: ReadonlySet<string>;
   readonly idleFiber: Fiber.Fiber<unknown, unknown> | null;
@@ -2364,6 +2367,7 @@ export const layerWithOptions = (
           providerSessionId,
           Effect.gen(function* () {
             const key = sessionKey(providerSessionId);
+            const renewedDrainStall = yield* Deferred.make<void>();
             const marked = yield* Ref.modify(sessions, (current) => {
               const entry = current.get(key);
               if (entry === undefined || entry.runtime !== runtime) {
@@ -2375,6 +2379,10 @@ export const layerWithOptions = (
                 busyTurns: new Set(entry.busyTurns).add(turnKey),
                 idleFiber: null,
                 pinnedSinceMs: null,
+                // A stall seen while idle says nothing about this turn: later turns wait again.
+                drainStalled: Deferred.isDoneUnsafe(entry.drainStalled)
+                  ? renewedDrainStall
+                  : entry.drainStalled,
               });
               return [{ idleFiber: entry.idleFiber }, updated] as const;
             });
@@ -3676,7 +3684,7 @@ export const layerWithOptions = (
           const live = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
           yield* checkDriver(input, live?.runtime.driver ?? (yield* lookupAdapter(input)).driver);
         }),
-        open: Effect.fn(function* (input) {
+        open: Effect.fn("ProviderSessionManagerV2.open")(function* (input) {
           const opened = yield* sessionOpen.withLock(
             input.providerSessionId,
             Effect.gen(function* () {
@@ -3705,14 +3713,31 @@ export const layerWithOptions = (
                 });
                 existing = (yield* Ref.get(sessions)).get(key);
               }
-              // New work on a session an update is draining would keep it from ever closing, unless
-              // pending work already pins it and the new turn may be what ends that work.
               if (
                 existing?.requestIdleRelease !== undefined &&
-                (yield* Deferred.isDone(existing.requestIdleRelease)) &&
-                !(yield* Deferred.isDone(existing.drainStalled))
+                (yield* Deferred.isDone(existing.requestIdleRelease))
               ) {
-                return { draining: existing };
+                if (existing.busyTurns.size === 0) {
+                  // An idle session the update waits for closes now, unless pending work still pins
+                  // it: that work may only end through a turn, so the turn reuses the session.
+                  if (existing.idleFiber !== null) {
+                    yield* releaseIfStillIdle({
+                      providerSessionId: input.providerSessionId,
+                      idleFiber: existing.idleFiber,
+                    });
+                    existing = (yield* Ref.get(sessions)).get(key);
+                  }
+                } else if (
+                  !(yield* Deferred.isDone(existing.drainStalled)) &&
+                  (yield* projectionStore.getThreadRecords(input.threadId, []).pipe(
+                    Effect.map(({ thread }) => thread.lineage.parentThreadId === null),
+                    Effect.orElseSucceed(() => false),
+                  ))
+                ) {
+                  // New turns reusing a busy session would keep the drain from ending. A delegated
+                  // child's turn may be what a busy parent waits for, so it never waits.
+                  return { draining: existing };
+                }
               }
               const target = {
                 providerSessionId: input.providerSessionId,
