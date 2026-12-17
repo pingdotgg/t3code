@@ -413,6 +413,11 @@ it("preserves MathML fractions in EPUB attachments", async () => {
           "<mtr><mtd><mtext>&quot;1, 2&quot;</mtext></mtd>" +
           "<mtd><mtext>A, </mtext><mtable><mtr><mtd><mtext>1, 2</mtext></mtd>" +
           "<mtd><mn>3</mn></mtd></mtr></mtable></mtd></mtr></mtable></math></td></tr></table>" +
+          '<p>Changes: <math xmlns="http://www.w3.org/1998/Math/MathML"><mphantom><mo>−</mo></mphantom><mn>42</mn><mo>,</mo><mo>−</mo><mn>42</mn><mphantom><mn>0</mn></mphantom><mn>7</mn></math>.</p>' +
+          '<p>Padded scripts: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
+          "<msubsup><mi>x</mi><mphantom><mn>1</mn></mphantom><mn>2</mn></msubsup><mo>+</mo>" +
+          "<msubsup><mi>x</mi><mi>i</mi><mphantom><mn>2</mn></mphantom></msubsup><mo>+</mo>" +
+          "<msup><mi>f</mi><mrow><mphantom><mn>1</mn></mphantom><mo>′</mo></mrow></msup></math>.</p>" +
           '<p><math xmlns="http://www.w3.org/1998/Math/MathML"><mtable><mtr>' +
           "<mtd><mtext>1; 2</mtext></mtd><mtd><mo>[</mo><mi>empty</mi><mo>]</mo>" +
           '<mtext><script xmlns="http://www.w3.org/1999/xhtml">x</script></mtext></mtd></mtr>' +
@@ -436,6 +441,8 @@ it("preserves MathML fractions in EPUB attachments", async () => {
     expect(extracted).toContain(
       'A = (1, 2; [empty], 3)\t1 2, "1, 2"; """1, 2""", "A, (""1, 2"", 3)"',
     );
+    expect(extracted).toContain("Changes: 42,−42 7.");
+    expect(extracted).toContain("Padded scripts: x^2+x_i+f′.");
     expect(extracted).toContain('"1; 2"\t"[empty]"; 1\t23; 4\t[empty]');
     expect(extracted).toContain("Capacity: 2^10 values.");
     expect(extracted).toContain("Scale: 2^(1/2) x.");
