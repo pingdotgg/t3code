@@ -207,6 +207,17 @@ const FILE_EXPLORER_STORAGE_KEY = "t3code.fileExplorerOpen";
 const RENDER_MARKDOWN_STORAGE_KEY = "t3code.renderMarkdown";
 const RENDER_BROWSER_FILE_STORAGE_KEY = "t3code.renderBrowserFile";
 const RENDER_TABLE_STORAGE_KEY = "t3code.renderTable";
+// Pierre hangs the gutter "+" past the line numbers onto the line's first character, where
+// it takes the mouse-down that starts a text selection. Hold it in the number padding instead.
+const FILE_PREVIEW_UNSAFE_CSS = `${FILE_LINK_REVEAL_UNSAFE_CSS}
+  [data-utility-button] {
+    margin-right: 0;
+  }
+
+  [data-column-number] {
+    padding-right: 1lh;
+  }
+`;
 type FilePostRender = <LAnnotation>(
   fileContainer: HTMLElement,
   instance: FileInstance<LAnnotation, undefined>,
@@ -1326,7 +1337,7 @@ function EditableFileSurface({
               theme: diffThemeName,
               preferredHighlighter: PREFERRED_HIGHLIGHTER,
               themeType: resolvedTheme,
-              unsafeCSS: FILE_LINK_REVEAL_UNSAFE_CSS,
+              unsafeCSS: FILE_PREVIEW_UNSAFE_CSS,
               onPostRender: handlePostRender,
             }}
             selectedLines={selectedRange}
