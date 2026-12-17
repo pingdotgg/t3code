@@ -103,7 +103,9 @@ export function extractJsonObject(raw: string): string {
     const candidate = trimmed.slice(start, end + 1);
     const decoded = decodeLenientUnknown(candidate);
     if (Exit.isSuccess(decoded) && typeof decoded.value === "object" && decoded.value !== null) {
-      if (Object.keys(decoded.value).length > 0) return candidate;
+      if (Object.keys(decoded.value).length > 0) {
+        return candidate;
+      }
       firstEmpty ??= candidate;
     }
     firstObject ??= candidate;
