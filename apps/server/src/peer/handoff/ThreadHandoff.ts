@@ -53,6 +53,7 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
 import { queuedRunsInDeliveryOrder } from "../../orchestration-v2/QueuedRunOrder.ts";
@@ -68,6 +69,7 @@ import {
   backgroundWorkHoldsCompletion,
   isPullRequestWatchTask,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { placementProfileOfTags } from "@t3tools/shared/placement";
 
 /** What the thread there starts with, unless the move names its own. */
 const DEFAULT_CONTINUATION =
@@ -279,9 +281,21 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
   const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+  const settings = yield* ServerSettings.ServerSettingsService;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
+
+  /** The profile the thread runs in, with its label, which the other machine can match by. */
+  const profileOf = Effect.fn("ThreadHandoff.profileOf")(function* (
+    tags: ReadonlyArray<string> | undefined,
+  ) {
+    const id = placementProfileOfTags(tags);
+    if (id === null) return undefined;
+    const label = (yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null)))
+      ?.placementProfiles[id]?.label;
+    return { id, label: label ?? id };
+  });
 
   /** The thread's agent, acting on its own behalf there through the link. */
   const scopeFor = (thread: {
@@ -1112,8 +1126,10 @@ const make = Effect.gen(function* () {
           : [],
       );
       // An older machine there refuses arguments it does not know; the thread still moves without them.
+      const placementProfile = yield* profileOf(thread.tags);
       const optional = {
         ...(group ? { group } : {}),
+        ...(placementProfile === undefined ? {} : { placementProfile }),
         ...(pullRequests.length === 0 ? {} : { pullRequests }),
         ...(pullRequestWatches.length === 0 ? {} : { pullRequestWatches }),
       };
