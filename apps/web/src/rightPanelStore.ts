@@ -524,13 +524,24 @@ const upsertSurface = (
   activeSurfaceId: activate ? surface.id : current.activeSurfaceId,
 });
 
+const withoutMaximizedOnClose = (
+  current: ThreadRightPanelState,
+  next: ThreadRightPanelState,
+): ThreadRightPanelState => {
+  if (!current.isOpen || next.isOpen || next.maximized === undefined) return next;
+  const { maximized: _maximized, ...rest } = next;
+  return rest;
+};
+
 const updateThreadStateMap = (
   byThreadKey: Record<string, ThreadRightPanelState>,
   threadKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
 ): Record<string, ThreadRightPanelState> => {
   const current = byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
-  const next = updater(current);
+  const updated = updater(current);
+  // Maximized lasts while the panel stays open; however it closes, it reopens split.
+  const next = withoutMaximizedOnClose(current, updated);
   if (
     !next.isOpen &&
     next.activeSurfaceId === null &&

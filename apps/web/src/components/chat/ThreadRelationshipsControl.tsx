@@ -574,7 +574,6 @@ export function ThreadRelationshipsPanel(props: {
   const toggleSubagents = () => {
     const panels = useRightPanelStore.getState();
     if (subagentsOpen) {
-      panels.setMaximized(rightPanelHostRef(ref), false);
       panels.close(ref);
       // Closing the panel can remount this button in the inline details card.
       requestWorkspaceFocus(
