@@ -11,6 +11,7 @@ import {
   builtinFetchUsesHttp2,
   ignoreMacosTypeOfServiceEinval,
   installHttp1FetchDispatcher,
+  trustSystemCertificates,
 } from "./outboundHttp.ts";
 
 // Non-secret, self-signed 127.0.0.1 certificate, valid until 2126; ALPN h2 requires TLS.
@@ -90,6 +91,55 @@ describe("installHttp1FetchDispatcher", () => {
         expect(yield* versionViaBuiltinFetch()).toBe("1.1");
       }),
   );
+});
+
+describe("trustSystemCertificates", () => {
+  const versionViaNewConnection = async () => {
+    const dispatcher = new Undici.Agent();
+    try {
+      return await (await Undici.request(origin, { dispatcher })).body.text();
+    } finally {
+      await dispatcher.close();
+    }
+  };
+  const systemStoreWith =
+    (certificate: string): typeof NodeTls.getCACertificates =>
+    (type) =>
+      type === "system" ? [certificate] : NodeTls.getCACertificates(type);
+
+  it("makes requests trust a CA that only the OS store has", async () => {
+    NodeTls.setDefaultCACertificates(defaultCaCertificates);
+    try {
+      await expect(versionViaNewConnection()).rejects.toMatchObject({
+        code: "DEPTH_ZERO_SELF_SIGNED_CERT",
+      });
+
+      trustSystemCertificates({ ...NodeTls, getCACertificates: systemStoreWith(TEST_CERT) });
+
+      expect(await versionViaNewConnection()).toBe("2.0");
+    } finally {
+      NodeTls.setDefaultCACertificates([...defaultCaCertificates, TEST_CERT]);
+    }
+  });
+
+  it("keeps a default store it cannot list or replace", () => {
+    const replaced: Array<unknown> = [];
+    const setDefaultCACertificates: typeof NodeTls.setDefaultCACertificates = (certificates) => {
+      replaced.push(certificates);
+    };
+
+    trustSystemCertificates({
+      getCACertificates: (type) => (type === "system" ? [TEST_CERT] : []),
+      setDefaultCACertificates,
+    });
+    trustSystemCertificates({ getCACertificates: systemStoreWith(TEST_CERT) });
+    trustSystemCertificates({
+      getCACertificates: systemStoreWith(NodeTls.getCACertificates("default")[0]!),
+      setDefaultCACertificates,
+    });
+
+    expect(replaced).toEqual([]);
+  });
 });
 
 describe("ignoreMacosTypeOfServiceEinval", () => {

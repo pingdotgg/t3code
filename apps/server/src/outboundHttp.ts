@@ -1,5 +1,6 @@
 import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
+import * as NodeTls from "node:tls";
 
 import type * as Undici from "undici";
 
@@ -69,6 +70,26 @@ export function ignoreMacosTypeOfServiceEinval(
       throw error;
     }
   };
+}
+
+/**
+ * Node trusts only its bundled roots, while agents, curl and `gh` also trust the OS store, so a
+ * server behind a corporate CA failed every in-process request. Same as --use-system-ca, at runtime.
+ */
+export function trustSystemCertificates(
+  tls: Pick<typeof NodeTls, "getCACertificates"> &
+    Partial<Pick<typeof NodeTls, "setDefaultCACertificates">> = NodeTls,
+): void {
+  // Node 22.16-22.18 and 23 cannot replace the default store at runtime; they need --use-system-ca.
+  if (!tls.setDefaultCACertificates) return;
+  const current = tls.getCACertificates("default");
+  // --use-openssl-ca roots are not enumerable; replacing the list would discard them.
+  if (current.length === 0) return;
+  const trusted = new Set(current);
+  const missing = tls
+    .getCACertificates("system")
+    .filter((certificate) => !trusted.has(certificate));
+  if (missing.length > 0) tls.setDefaultCACertificates([...current, ...missing]);
 }
 
 /**
