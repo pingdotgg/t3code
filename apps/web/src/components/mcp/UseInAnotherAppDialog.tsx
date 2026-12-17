@@ -19,8 +19,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { m } from "~/i18n/messages";
+import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { checkReachability, readLinkState } from "~/cloud/linkEnvironmentAtoms";
@@ -325,6 +324,8 @@ function useGate(environment: EnvironmentPresentation) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server to check its tunnel once one exists
   useEffect(() => {
     if (canCheck) queueMicrotask(checkOnce);
+    // A tunnel that went away takes its check with it, so a new one is checked before it opens.
+    else queueMicrotask(() => setCheck("idle"));
   }, [canCheck]);
   // T3 Connect lists machines only once something asks, and a saved machine's gate reads that list.
   const discoverIfUnasked = useEffectEvent(() => {
@@ -334,14 +335,18 @@ function useGate(environment: EnvironmentPresentation) {
   useEffect(() => {
     if (isSignedIn) discoverIfUnasked();
   }, [isSignedIn]);
-  const waiting = gate.kind === "offline" || (connecting && gate.kind === "turn-on");
+  // An opened tunnel ends the attempt, so a tunnel turned off later offers Turn on again.
+  if (connecting && gate.kind === "open") setConnecting(false);
+  // An open gate keeps polling so the URL goes away if the host turns its tunnel off.
+  const polling =
+    gate.kind === "open" || gate.kind === "offline" || (connecting && gate.kind === "turn-on");
   const refreshLinkState = useEffectEvent(() => controller.linkState.refresh());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the server's link state while the tunnel starts; the server has no push for it
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the server's link state while the tunnel starts or is in use; the server has no push for it
   useEffect(() => {
-    if (!waiting) return;
+    if (!polling) return;
     const interval = window.setInterval(() => refreshLinkState(), 5_000);
     return () => window.clearInterval(interval);
-  }, [waiting]);
+  }, [polling]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops showing Connecting once a started tunnel has had time to come up
   useEffect(() => {
     if (!connecting) return;
@@ -350,7 +355,7 @@ function useGate(environment: EnvironmentPresentation) {
   }, [connecting]);
   return {
     gate,
-    connecting: connecting && gate.kind !== "open",
+    connecting,
     check: runReachabilityCheck,
     // A disconnected machine cannot be checked; its list entry says when it is back.
     refreshList: () => void refreshDiscovery(),
@@ -608,7 +613,7 @@ function ConnectStep({
             <T>Apps that require their own client ID cannot connect.</T>
           </p>
         ) : app.docs ? (
-          <TextButton onClick={() => openLink(app.docs ?? "")}>
+          <TextButton onClick={() => openLink(app.docs ?? "", m)}>
             {gt`${{ app: app.name }} help`}
           </TextButton>
         ) : null}
@@ -653,7 +658,7 @@ function TextButton({
   );
 }
 
-function openLink(url: string) {
+function openLink(url: string, m: M) {
   void readLocalApi()
     ?.shell.openExternal(url)
     .catch((error: unknown) =>
@@ -689,11 +694,11 @@ function PrimaryAction({ app, mcpUrl }: { readonly app: McpApp; readonly mcpUrl:
   // The desktop app reports a link nothing opens and falls back; a browser cannot tell, and
   // opens an app link in place (a new tab for it would stay blank), so its toast keeps the web.
   const openApp = () => {
-    if (appLink === null) return openLink(link);
+    if (appLink === null) return openLink(link, m);
     if (!isElectron) return window.location.assign(appLink);
     void readLocalApi()
       ?.shell.openExternal(appLink)
-      .catch(() => openLink(link));
+      .catch(() => openLink(link, m));
   };
   const handOff = async () => {
     if (copy !== null) {
@@ -720,7 +725,7 @@ function PrimaryAction({ app, mcpUrl }: { readonly app: McpApp; readonly mcpUrl:
               actionProps: {
                 children:
                   appLink === null ? gt`Open ${{ app: app.name }}` : gt`Get ${{ app: app.name }}`,
-                onClick: () => openLink(link),
+                onClick: () => openLink(link, m),
               },
             }),
       });

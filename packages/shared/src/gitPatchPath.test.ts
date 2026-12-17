@@ -9,6 +9,15 @@ describe("quoteGitPatchPath", () => {
     expect(quoteGitPatchPath("café/résumé.ts")).toBe("café/résumé.ts");
     expect(quoteGitPatchPath("🚀.ts")).toBe("🚀.ts");
   });
+
+  it("quotes every name carrying a quote, backslash, control byte or DEL", () => {
+    expect(quoteGitPatchPath('quo"te')).toBe('"quo\\"te"');
+    expect(quoteGitPatchPath("back\\slash")).toBe('"back\\\\slash"');
+    expect(quoteGitPatchPath("tab\tfile")).toBe('"tab\\tfile"');
+    expect(quoteGitPatchPath("nul\u0000x")).toBe('"nul\\000x"');
+    expect(quoteGitPatchPath("unit\u001fsep")).toBe('"unit\\037sep"');
+    expect(quoteGitPatchPath("del\u007fete")).toBe('"del\\177ete"');
+  });
 });
 
 describe("a name written into a header and read back out", () => {
@@ -28,6 +37,10 @@ describe("unquoteGitPatchPath", () => {
       "café/résumé.ts",
     );
     expect(unquoteGitPatchPath('"\\360\\237\\232\\200.ts"')).toBe("🚀.ts");
+  });
+
+  it("keeps unescaped non-ASCII text beside escapes", () => {
+    expect(unquoteGitPatchPath('"🚀 caf\\303\\251\\tré.ts"')).toBe("🚀 café\tré.ts");
   });
 });
 

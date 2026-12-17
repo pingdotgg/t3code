@@ -1,0 +1,74 @@
+---
+// Blume's sidebar plus "Show more" on long groups. The script runs right
+// after the markup (first paint) and on Astro's `before-swap` (client
+// navigation), so groups never render open and then collapse. Without JS
+// every link stays visible. theme.css hides the rows past the fifth.
+import NavTree from "blume/components/layout/NavTree.astro";
+---
+
+<div data-t3-sidebar>
+  <NavTree {...Astro.props} />
+</div>
+<script is:inline>
+  (() => {
+    const MIN_LINKS = 7;
+    const KEY = "t3-docs-nav-groups";
+    const w = window;
+    if (!w.__t3NavGroups) {
+      let saved = {};
+      try {
+        saved = JSON.parse(localStorage.getItem(KEY) ?? "{}") ?? {};
+      } catch {}
+      w.__t3NavGroups = saved;
+    }
+    const choices = w.__t3NavGroups;
+    const show = (group, open) => {
+      group.toggleAttribute("data-t3-collapsed", !open);
+      const button = group.querySelector(":scope > .t3-nav-more");
+      button.setAttribute("aria-expanded", String(open));
+      button.lastElementChild.textContent = open ? "Show less" : "Show more";
+    };
+    const apply = (doc) => {
+      doc.querySelectorAll("[data-t3-sidebar] .blume-nav-heading").forEach((heading, i) => {
+        const group = heading.nextElementSibling;
+        const list = group?.querySelector(":scope > ul");
+        if (!list || list.children.length < MIN_LINKS) return;
+        if (group.querySelector(":scope > .t3-nav-more")) return;
+        const label = heading.textContent.trim();
+        list.id ||= `t3-nav-group-${i}`;
+        const button = doc.createElement("button");
+        button.type = "button";
+        button.className = "t3-nav-more";
+        button.dataset.group = label;
+        button.setAttribute("aria-controls", list.id);
+        heading.id ||= `t3-nav-heading-${i}`;
+        button.setAttribute("aria-describedby", heading.id);
+        button.innerHTML =
+          '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg><span></span>';
+        group.append(button);
+        show(group, !!list.querySelector('[aria-current="page"]') || !!choices[label]);
+      });
+    };
+    apply(document);
+    if (w.__t3NavMore) return;
+    w.__t3NavMore = true;
+    document.addEventListener("astro:before-swap", (event) => apply(event.newDocument));
+    document.addEventListener("click", (event) => {
+      const button = event.target.closest?.(".t3-nav-more");
+      if (!button) return;
+      const open = button.getAttribute("aria-expanded") !== "true";
+      choices[button.dataset.group] = open;
+      try {
+        localStorage.setItem(KEY, JSON.stringify(choices));
+      } catch {}
+      show(button.parentElement, open);
+      // The revealed links sit before the button, so hand focus to the first.
+      // The current page was never hidden, so it does not count as revealed.
+      if (open) {
+        button.previousElementSibling
+          .querySelector(':scope > li:nth-child(n + 6):not(:has([aria-current="page"])) a')
+          ?.focus();
+      }
+    });
+  })();
+</script>
