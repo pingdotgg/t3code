@@ -286,6 +286,10 @@ export function resolveInitialMainWindowBounds(
   return DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE;
 }
 
+// Biscuit Code's mark, the Ricey Sonder mark (same path as apps/web/src/components/T3Wordmark.tsx).
+const SPLASH_MARK_PATH =
+  "M10 10 L25 10 L25 25 L10 25 ZM42.5 10 L57.5 10 L57.5 25 L42.5 25 ZM75 10 L90 10 L90 25 L75 25 ZM10 42.5 L25 42.5 L25 57.5 L10 57.5 ZM50 36.742 L63.258 50 L50 63.258 L36.742 50 ZM75 42.5 L90 42.5 L90 57.5 L75 57.5 ZM10 75 L25 75 L25 90 L10 90 ZM42.5 75 L57.5 75 L57.5 90 L42.5 90 ZM75 75 L90 75 L90 90 L75 90 Z";
+
 function buildConnectingSplashDataUrl(
   shouldUseDarkColors: boolean,
   progress: DatabaseMigrationProgress | null,
@@ -293,11 +297,10 @@ function buildConnectingSplashDataUrl(
   const background = getInitialWindowBackgroundColor(shouldUseDarkColors);
   const label = shouldUseDarkColors ? "#9ca3af" : "#6b7280";
   const accent = shouldUseDarkColors ? "#f8fafc" : "#1f2937";
-  const track = shouldUseDarkColors ? "rgba(248,250,252,0.18)" : "rgba(31,41,55,0.18)";
   const message = progress
     ? `Finishing update · step ${progress.current} of ${progress.total}<br><span${progress.long ? "" : ' style="visibility:hidden"'}>This step can take a while.</span>`
     : "Connecting to WSL…";
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>html,body{margin:0;height:100%}body{background:${background};color:${label};font-family:system-ui,-apple-system,'Segoe UI',sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;-webkit-user-select:none;user-select:none;-webkit-app-region:drag}.spinner{width:26px;height:26px;border:3px solid ${track};border-top-color:${accent};border-radius:50%;animation:spin .8s linear infinite}.label{font-size:13px;text-align:center;line-height:1.5}@keyframes spin{to{transform:rotate(360deg)}}</style></head><body><div class="spinner"></div><div class="label">${message}</div></body></html>`;
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>html,body{margin:0;height:100%}body{background:${background};color:${label};font-family:system-ui,-apple-system,'Segoe UI',sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;-webkit-user-select:none;user-select:none;-webkit-app-region:drag}.mark{width:40px;height:40px;fill:${accent};animation:pulse 1.6s ease-in-out infinite}.label{font-size:13px;text-align:center;line-height:1.5}@keyframes pulse{50%{opacity:.35}}@media (prefers-reduced-motion:reduce){.mark{animation:none}}</style></head><body><svg class="mark" viewBox="0 0 100 100" aria-hidden="true"><path d="${SPLASH_MARK_PATH}"/></svg><div class="label">${message}</div></body></html>`;
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
 
