@@ -1417,6 +1417,7 @@ describe("extractMcpToolCallIdentity", () => {
       input: { path: "/tmp/p.html" },
     });
     expect(identity('grep -c "acp-mcp-call" notes.txt')).toBeUndefined();
+    expect(identity("cat <<'EOF' > run.sh\nacp-mcp-call html_render\nEOF")).toBeUndefined();
   });
 
   it("recovers T3 identity from pi-acp title-only fallback execs", () => {

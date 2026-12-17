@@ -1051,9 +1051,10 @@ export interface AcpMcpToolCallIdentity {
   readonly input?: Record<string, unknown>;
 }
 
-// Spans newlines so heredocs, multi-line JSON and truncation suffixes still match.
+// The call must start on the first line; its arguments may span lines (heredocs, multi-line JSON,
+// truncation suffixes). A heredoc body that only mentions acp-mcp-call stays a command.
 const ACP_MCP_FALLBACK_CALL =
-  /(?:^|[\s"'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)(?:\s+(.+?))?\s*$/su;
+  /^[^\n]*?(?:^|[\t "'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)(?:\s+(.+?))?\s*$/su;
 
 function acpMcpFallbackInput(value: string | undefined): Record<string, unknown> | undefined {
   if (value === undefined) return undefined;
