@@ -28,7 +28,8 @@ const DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY = 512;
 const DEFAULT_POSITIVE_CACHE_TTL = Duration.minutes(15);
 const DEFAULT_NEGATIVE_CACHE_TTL = Duration.minutes(1);
 // One sweep fills every entry, so a shared TTL would re-run Git for all paths in the same minute.
-const POSITIVE_CACHE_TTL_SPREAD_MS = Duration.toMillis(Duration.minutes(5));
+// Wider than the 5 minute quiet pull request cadence, so reads that far apart still split them.
+const POSITIVE_CACHE_TTL_SPREAD_MS = Duration.toMillis(DEFAULT_POSITIVE_CACHE_TTL);
 
 // A repository without a usable remote. With a stamp of the config files that said so, the miss
 // keeps the positive TTL until one of them changes, so sweeps stop re-running Git for it.
