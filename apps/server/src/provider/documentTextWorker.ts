@@ -41,6 +41,8 @@ const OFFICE_MATH_NAMESPACES = new Set([
   "http://purl.oclc.org/ooxml/officeDocument/math",
 ]);
 const OFFICE_MATH_ELEMENTS = new Set([
+  "m",
+  "mr",
   "f",
   "num",
   "den",
@@ -322,6 +324,30 @@ function formatOfficeMathFraction(node: XmlNode) {
       ...groupOfficeMathOperand(denominator),
     ];
   }
+}
+
+function formatOfficeMathMatrix(node: XmlNode) {
+  if (!node.hasText) return;
+  const matrix: XmlNode["children"] = ["["];
+  for (const row of node.children) {
+    if (typeof row === "string") return;
+    if (row.name !== "mr" || row.officeMath !== "element") {
+      if (row.hasText) return;
+      continue;
+    }
+    if (matrix.length > 1) matrix.push(", ");
+    matrix.push("[");
+    // Keep empty entries in place so later values stay in their original columns.
+    for (const [index, cell] of row.children.entries()) {
+      if (typeof cell === "string" || cell.name !== "e" || cell.officeMath !== "element") return;
+      if (index) matrix.push(", ");
+      matrix.push(cell);
+    }
+    matrix.push("]");
+  }
+  matrix.push("]");
+  node.mathExpression = true;
+  node.children = matrix;
 }
 
 function formatOfficeMathRadical(node: XmlNode) {
@@ -1128,6 +1154,7 @@ function xml(
       const scope = [...stack, node];
       if (OFFICE_MATH_NAMESPACES.has(namespaceOf(tag.name, scope) ?? "")) {
         if (node.name === "f") formatOfficeMathFraction(node);
+        else if (node.name === "m") formatOfficeMathMatrix(node);
         else if (node.name === "rad") formatOfficeMathRadical(node);
         else if (node.name === "sSup" || node.name === "sSub" || node.name === "sSubSup")
           formatOfficeMathScript(node);

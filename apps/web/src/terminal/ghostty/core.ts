@@ -701,7 +701,7 @@ export class GhosttyTerminalCore {
       ghosttyUnshiftedCodepoint(event, getKeyboardLayoutMap()),
     );
 
-    const text = event.key.length === 1 ? event.key : "";
+    const text = [...event.key].length === 1 ? event.key : "";
     const textBytes = encoder.encode(text);
     const textPointer = textBytes.length === 0 ? 0 : this.runtime.alloc(textBytes.length);
     if (textPointer !== 0) this.runtime.bytes(textPointer, textBytes.length).set(textBytes);
