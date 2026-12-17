@@ -229,4 +229,30 @@ describe("WSL IPC", () => {
       assert.deepEqual(uninstalled, []);
     }).pipe(Effect.provide(layer));
   });
+  it.effect("re-probes WSL before an enabled backend's state read runs wsl.exe", () => {
+    const layer = Layer.mergeAll(
+      DesktopAppSettings.layerTest({
+        ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+        wslBackendEnabled: true,
+      }),
+      DesktopWslEnvironment.layerTest({ isAvailable: true }),
+      layerWslBackend(),
+      layerLifecycle([]),
+      layerUnusedLifecycleRuntime,
+    );
+
+    return Effect.gen(function* () {
+      const env = yield* DesktopWslEnvironment.DesktopWslEnvironment;
+      // WSL was uninstalled after startup, so the cached isAvailable is stale.
+      const state = yield* invokeGetWslState.pipe(
+        Effect.provideService(DesktopWslEnvironment.DesktopWslEnvironment, {
+          ...env,
+          checkAvailable: Effect.succeed(false),
+          listDistros: Effect.die("must not run wsl.exe"),
+        }),
+      );
+      assert.equal(state.available, false);
+      assert.deepEqual(state.distros, []);
+    }).pipe(Effect.provide(layer));
+  });
 });

@@ -25,9 +25,12 @@ const readWslState: Effect.Effect<
   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
   const wslBackend = yield* DesktopWslBackend.DesktopWslBackend;
   const settings = yield* appSettings.get;
-  const available = settings.localEnvironmentEnabled && (yield* wslEnvironment.isAvailable);
-  // Windows' System32 wsl.exe stub opens an install prompt when run, so only list for an enabled backend.
-  const distros = available && settings.wslBackendEnabled ? yield* wslEnvironment.listDistros : [];
+  const startupAvailable = settings.localEnvironmentEnabled && (yield* wslEnvironment.isAvailable);
+  // Windows' System32 wsl.exe stub opens an install prompt when run, so only an enabled backend lists,
+  // after re-probing: WSL can be uninstalled while the app runs.
+  const listsDistros = startupAvailable && settings.wslBackendEnabled;
+  const available = listsDistros ? yield* wslEnvironment.checkAvailable : startupAvailable;
+  const distros = listsDistros && available ? yield* wslEnvironment.listDistros : [];
   const preflightError = yield* wslBackend.lastPreflightError;
   return {
     enabled: settings.wslBackendEnabled,

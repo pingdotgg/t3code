@@ -481,9 +481,15 @@ function ConnectionsSettingsContent({
   const desktopWslState = desktopWsl.data;
   const desktopWslError = desktopWslMutationError ?? desktopWsl.error;
   const isLoadingWslState = desktopWsl.isPending && desktopWsl.data === null;
-  const [discoveredWslDistros, setDiscoveredWslDistros] = useState<readonly DesktopWslDistro[]>([]);
+  // null until the first listing settles, so the picker cannot offer the empty-list fallback early.
+  const [discoveredWslDistros, setDiscoveredWslDistros] = useState<
+    readonly DesktopWslDistro[] | null
+  >(null);
   // A disabled backend's state lists no distros, since wsl.exe can open Windows' install prompt.
-  const wslDistros = desktopWslState?.enabled ? desktopWslState.distros : discoveredWslDistros;
+  const wslDistros = desktopWslState?.enabled
+    ? desktopWslState.distros
+    : (discoveredWslDistros ?? []);
+  const isDiscoveringWslDistros = !desktopWslState?.enabled && discoveredWslDistros === null;
   const desktopServerExposureState = desktopNetworkAccess.data?.serverExposureState ?? null;
   const desktopAdvertisedEndpoints =
     desktopNetworkAccess.data?.advertisedEndpoints ?? EMPTY_ADVERTISED_ENDPOINTS;
@@ -1112,7 +1118,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               }}
               onOpenChange={(open) => {
                 if (!open || desktopWslState.enabled || !desktopBridge) return;
-                void desktopBridge.listWslDistros().then(setDiscoveredWslDistros, () => {});
+                void desktopBridge
+                  .listWslDistros()
+                  .then(setDiscoveredWslDistros, () => setDiscoveredWslDistros([]));
               }}
             >
               <SelectTrigger
@@ -1127,7 +1135,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 <SelectItem hideIndicator value={BACKEND_VALUE_WSL_OFF}>
                   {gt({ context: "WSL backend is off" })`Off`}
                 </SelectItem>
-                {wslDistros.length === 0 ? (
+                {isDiscoveringWslDistros ? null : wslDistros.length === 0 ? (
                   <SelectItem hideIndicator value={BACKEND_VALUE_DEFAULT_WSL}>
                     <T>Default distro</T>
                   </SelectItem>
