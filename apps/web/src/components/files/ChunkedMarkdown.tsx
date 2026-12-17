@@ -7,12 +7,11 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 
 
 import {
   decodeMarkdownFragmentId,
-  githubHeadingSlug,
   legacyMarkdownFragmentId,
+  markdownHeadingSlug,
   renderedMarkdownFragmentId,
   SANITIZED_FRAGMENT_PREFIX,
 } from "~/components/chat/markdownFragments";
-import { hastPlainTextDeep } from "~/components/chat/markdownHast.logic";
 import { Spinner } from "~/components/ui/spinner";
 import { useClientSettings } from "~/hooks/useSettings";
 import { serverEnvironment } from "~/state/server";
@@ -222,9 +221,7 @@ export function collectChunkFragments(
   if (typeof rawId === "string") {
     const id = renderedMarkdownFragmentId(rawId);
     const slug =
-      node.type === "element" && HEADING_TAG.test(node.tagName)
-        ? githubHeadingSlug(hastPlainTextDeep(node))
-        : "";
+      node.type === "element" && HEADING_TAG.test(node.tagName) ? markdownHeadingSlug(node) : "";
     const derived =
       slug !== "" &&
       (id === slug || (id.startsWith(`${slug}-`) && /^\d+$/.test(id.slice(slug.length + 1))));

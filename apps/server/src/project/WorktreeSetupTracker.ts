@@ -1,3 +1,4 @@
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 import type {
   ThreadId,
   WorktreeSetupSnapshot,
@@ -95,7 +96,6 @@ export class WorktreeSetupTracker extends Context.Service<
 
 const TAIL_LINE_LIMIT = 4;
 
-const textGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const MARK = /^\p{M}/u;
 const MAX_GRAPHEME_UNITS = 32;
 
@@ -106,7 +106,7 @@ export function cutGraphemes(value: string, maxLength: number): string {
   if (value.length <= maxLength) return value;
   const probe = value.slice(0, maxLength + MAX_GRAPHEME_UNITS);
   let cut = 0;
-  for (const { index, segment } of textGraphemes.segment(probe)) {
+  for (const { index, segment } of graphemeSegmenter().segment(probe)) {
     const end = index + segment.length;
     if (end > maxLength) break;
     if (!MARK.test(probe.slice(end, end + 2))) cut = end;

@@ -4,9 +4,12 @@ import * as NodePath from "node:path";
 export function hasVersionedText(extension: string) {
   return (
     extension === ".rtf" ||
+    extension === ".pptx" ||
     extension === ".odp" ||
+    extension === ".odt" ||
     extension === ".ipynb" ||
     extension === ".xlsx" ||
+    extension === ".docx" ||
     extension === ".epub"
   );
 }
@@ -19,8 +22,20 @@ function textSidecars(path: string): [string, ...string[]] {
   // Keep sidecars under <attachment id>.<extension>.txt for the pending-upload sweep.
   const base = path.slice(0, -extension.length) + extension;
   const v2 = `${base}-v2.txt`;
+  if (extension === ".epub")
+    return [`${base}-v5.txt`, `${base}-v4.txt`, `${base}-v3.txt`, v2, legacy];
+  if (extension === ".docx" || extension === ".ipynb" || extension === ".pptx")
+    return [`${base}-v3.txt`, v2, legacy];
   return extension === ".rtf"
-    ? [`${base}-v6.txt`, `${base}-v5.txt`, `${base}-v4.txt`, `${base}-v3.txt`, v2, legacy]
+    ? [
+        `${base}-v7.txt`,
+        `${base}-v6.txt`,
+        `${base}-v5.txt`,
+        `${base}-v4.txt`,
+        `${base}-v3.txt`,
+        v2,
+        legacy,
+      ]
     : [v2, legacy];
 }
 

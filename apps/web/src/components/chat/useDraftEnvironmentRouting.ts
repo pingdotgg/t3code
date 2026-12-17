@@ -9,7 +9,7 @@ import {
   type EnvironmentId,
   type ProviderDriverKind,
   ProviderInstanceId,
-  resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
   type ScopedProjectRef,
   type ThreadContextRecord,
 } from "@t3tools/contracts";
@@ -159,10 +159,10 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
                     provider.instanceId === activeProviderInstanceId) &&
                   provider.driver === selectedProvider &&
                   (environment.serverConfig?.settings
-                    ? resolveProjectProviderInstanceEnabled(
+                    ? resolveReportedProviderEnabled(
                         environment.serverConfig.settings,
                         candidate.projectId,
-                        provider.instanceId,
+                        provider,
                       )
                     : provider.enabled) &&
                   provider.installed &&

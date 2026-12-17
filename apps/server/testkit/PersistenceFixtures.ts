@@ -25,7 +25,7 @@ import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
 
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
-import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../src/orchestration-v2/CommandReceiptStore.ts";
 import * as EffectOutbox from "../src/orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
