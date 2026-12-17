@@ -581,11 +581,9 @@ export function extractTerminalLinks(
     !remoteTails.some((tail) => match.start >= tail.start && match.end <= tail.end);
   const tsc = TSC_SPACED_LOCATION_PATTERN.exec(line);
   const quoted = quotedPathCandidates(line);
-  // A space before the first slash can separate a build prefix from a tsc path.
+  // Any space in a tsc path may instead separate a build prefix, so its bare paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
-    match.start === tsc?.index
-      ? /^[^\\/]* /u.test(match.text)
-      : QUOTED_PROSE_PATTERN.test(match.text);
+    match.start === tsc?.index || QUOTED_PROSE_PATTERN.test(match.text);
   const delimitedMatches = collectMatches(line, "path", tsc ? [tsc, ...quoted] : quoted, [
     ...promptMatches,
     ...urlMatches,
