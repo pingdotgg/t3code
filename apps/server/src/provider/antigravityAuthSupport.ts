@@ -203,10 +203,15 @@ function antigravityEnvironment(
   baseEnv: NodeJS.ProcessEnv,
   auth: AntigravityAuthConfig,
 ) {
+  // `agy acp` passes its environment to the agent's shells, so only browser sign-ins get the helper.
+  const usesBrowser = antigravityAuthUsesBrowser(auth.authMethod);
   const environment: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
     // Windows treats environment keys as case-insensitive. Remove aliases too.
-    if (!removedEnvironmentKeys.has(key.toUpperCase())) environment[key] = value;
+    const upperKey = key.toUpperCase();
+    if (!removedEnvironmentKeys.has(upperKey) || (!usesBrowser && upperKey === "BROWSER")) {
+      environment[key] = value;
+    }
   }
   // Put the GCP pair in settings.json because GOOGLE_API_KEY takes precedence in the environment.
   const credential =
@@ -232,9 +237,8 @@ function antigravityEnvironment(
     AGY_ACP_FORCE_FILE_STORAGE: "1",
     // agy's troubleshooting docs specify "true"; the interactive CLI keeps self-updating with "1".
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
-    BROWSER: profile.browserCommand,
     PYTHONUNBUFFERED: "1",
-    ELECTRON_RUN_AS_NODE: "1",
+    ...(usesBrowser ? { BROWSER: profile.browserCommand, ELECTRON_RUN_AS_NODE: "1" } : {}),
   };
 }
 
@@ -514,7 +518,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   yield* Effect.gen(function* () {
     const child = yield* spawner.spawn(
       ChildProcess.make(helperExecutable, ["-e", browserHelperSource, "--", browserPreflightUrl], {
-        env: environment,
+        env: { ...environment, ELECTRON_RUN_AS_NODE: "1" },
         extendEnv: false,
         shell: false,
       }),

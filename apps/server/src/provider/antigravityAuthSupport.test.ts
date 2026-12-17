@@ -146,6 +146,27 @@ describe("Antigravity process environment", () => {
         .SSH_CONNECTION,
     ).toBe("127.0.0.1 0 127.0.0.1 0");
   });
+
+  it("keeps the browser helper out of API key sessions, whose agent shells inherit it", () => {
+    const baseEnv = { PATH: "/usr/bin", BROWSER: "firefox", ELECTRON_RUN_AS_NODE: "1" };
+    const envFor = (authMethod: AntigravityAuthConfig["authMethod"]) =>
+      buildAntigravityAcpSpawnInput({
+        installation: { executablePath: "/usr/bin/agy" },
+        profile,
+        cwd: "/project",
+        baseEnv,
+        auth: { authMethod, apiKey: "key", gcpProject: "proj", gcpLocation: "us-central1" },
+      }).env ?? {};
+
+    for (const env of [envFor("gemini-api-key"), envFor("agent-platform")]) {
+      expect(env.BROWSER).toBe("firefox");
+      expect(env.ELECTRON_RUN_AS_NODE).toBeUndefined();
+    }
+    for (const env of [envFor("oauth-personal"), envFor("oauth-business")]) {
+      expect(env.BROWSER).toBe(profile.browserCommand);
+      expect(env.ELECTRON_RUN_AS_NODE).toBe("1");
+    }
+  });
 });
 
 describe("Antigravity authorization URL", () => {
