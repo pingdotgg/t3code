@@ -50,6 +50,7 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
+import { AssetImageDimensions } from "./assets.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
@@ -91,7 +92,7 @@ import {
 } from "./providerPolicy.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
-import { PROJECT_TRACKED_FOLDERS_MAX } from "./project.ts";
+import { PROJECT_TRACKED_FOLDERS_MAX, ProjectIconOverride } from "./project.ts";
 import {
   TurnTokenUsage,
   ToolActivitySurface,
@@ -576,8 +577,21 @@ export function missingWorkspacePath(message: string | null | undefined): string
 export const ThreadGroup = Schema.Struct({
   id: TrimmedNonEmptyString.check(Schema.isMaxLength(64), Schema.isPattern(/^[a-zA-Z0-9_-]+$/)),
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(80), Schema.isPattern(/^[^\p{Cc}]+$/u)),
+  icon: Schema.optional(ProjectIconOverride),
 });
 export type ThreadGroup = typeof ThreadGroup.Type;
+
+const iconKey = (icon: ProjectIconOverride | undefined) =>
+  icon === undefined
+    ? ""
+    : icon.kind === "emoji"
+      ? `emoji:${icon.emoji}`
+      : `${icon.kind}:${icon.kind === "lucide" ? icon.name : icon.text}:${icon.color}`;
+
+export const sameThreadGroup = (
+  a: ThreadGroup | null | undefined,
+  b: ThreadGroup | null | undefined,
+) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
@@ -933,7 +947,7 @@ export const OrchestrationV2Run = Schema.Struct({
   status: OrchestrationV2RunStatus,
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
-  /** The sender asked for a separate turn; it is not an ordering barrier for a later auto send. */
+  /** The sender asked for a separate turn; it holds back later auto sends only once it has waited a while. */
   explicitQueue: Schema.optional(Schema.Literal(true)),
   steerWhenReadyRunId: Schema.optional(RunId),
   requestedAt: Schema.DateTimeUtc,
@@ -1172,6 +1186,12 @@ export const OrchestrationV2Subagent = Schema.Struct({
     "cancelled",
     "interrupted",
   ]),
+  /**
+   * An `idle` provider-native child that is still alive and waits to be woken, such as an
+   * Antigravity swarm worker on `swarm_wait`. It stays `idle` so it holds neither its run nor its
+   * thread open; clients show it as waiting.
+   */
+  parked: Schema.optional(Schema.Literal(true)),
   progress: Schema.optional(Schema.String),
   workflow: Schema.optional(OrchestrationV2SubagentWorkflow),
   result: Schema.NullOr(Schema.String),
@@ -1183,6 +1203,13 @@ export const OrchestrationV2Subagent = Schema.Struct({
   resultOmitted: DedupedBodyMarker,
 });
 export type OrchestrationV2Subagent = typeof OrchestrationV2Subagent.Type;
+
+/** The status to show for a subagent: a parked child reads as waiting, not as finished. */
+export function orchestrationV2SubagentDisplayStatus(
+  subagent: Pick<OrchestrationV2Subagent, "status" | "parked">,
+): OrchestrationV2Subagent["status"] {
+  return subagent.status === "idle" && subagent.parked === true ? "waiting" : subagent.status;
+}
 
 export function isOrchestrationV2WorkActive(
   status: OrchestrationV2ExecutionNode["status"],
@@ -1327,8 +1354,9 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
     Schema.Struct({ ...PendingBackgroundTaskFields, kind: Schema.Literal("background_task") }),
   ],
   (kind) => Schema.Struct({ ...PendingBackgroundTaskFields, kind }),
-  ({ taskId, description, parentTaskId }) => ({
+  ({ taskId, runId, description, parentTaskId }) => ({
     taskId,
+    ...(runId === undefined ? {} : { runId }),
     ...(description === undefined ? {} : { description }),
     ...(parentTaskId === undefined ? {} : { parentTaskId }),
     kind: "background_task",
@@ -1415,6 +1443,9 @@ export const OrchestrationV2HistoricalMessage = Schema.Struct({
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
   runStatus: Schema.optional(Schema.String),
+  usageLimitResume: Schema.optional(Schema.Boolean),
+  /** Set when the text is a compaction command: false when it was sent with attachments. */
+  compactionCommand: Schema.optional(Schema.Boolean),
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),
   itemId: TurnItemId,
@@ -1663,6 +1694,14 @@ export type OrchestrationV2Notification = typeof OrchestrationV2Notification.Typ
 export const OrchestrationV2IdleCompaction = Schema.Literals(["beforeCacheExpires", "onReturn"]);
 export type OrchestrationV2IdleCompaction = typeof OrchestrationV2IdleCompaction.Type;
 
+/**
+ * The pixel sizes of local images an assistant message embeds, keyed by the normalized markdown
+ * destination, read once the message finished. Clients size image placeholders from them before
+ * each file's asset URL arrives, so the timeline does not jump as images resolve.
+ */
+export const OrchestrationV2MessageMediaSizes = Schema.Record(Schema.String, AssetImageDimensions);
+export type OrchestrationV2MessageMediaSizes = typeof OrchestrationV2MessageMediaSizes.Type;
+
 export const OrchestrationV2ConversationMessage = Schema.Struct({
   notification: Schema.optional(OrchestrationV2Notification),
   ...OrchestrationV2CreationFields,
@@ -1685,6 +1724,7 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   text: Schema.String,
   context: Schema.optional(OrchestrationMessageContext),
   attachments: Schema.Array(ChatAttachment),
+  mediaSizes: Schema.optional(OrchestrationV2MessageMediaSizes),
   streaming: Schema.Boolean,
   createdAt: Schema.DateTimeUtc,
   updatedAt: Schema.DateTimeUtc,
@@ -1886,6 +1926,8 @@ export const OrchestrationV2TurnItemStatus = Schema.Literals([
 ]);
 
 export type OrchestrationV2TurnItemStatus = typeof OrchestrationV2TurnItemStatus.Type;
+
+export const OrchestrationV2FileOperation = Schema.Literals(["create", "edit", "delete", "move"]);
 
 export const OrchestrationV2FileChangeDetail = Schema.Struct({
   operation: TrimmedNonEmptyString,
@@ -2172,6 +2214,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       text: Schema.String,
       textOmitted: DedupedBodyMarker,
       attachments: Schema.optional(Schema.Array(ChatAttachment)),
+      mediaSizes: OrchestrationV2ConversationMessage.fields.mediaSizes,
       streaming: Schema.Boolean,
     }),
     Schema.Struct({
@@ -2213,12 +2256,15 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       diffStr: Schema.optional(Schema.String),
       oldStr: Schema.optional(Schema.String),
       newStr: Schema.optional(Schema.String),
+      /** Explicit single-file operation from tools without a per-file changes list. */
+      operation: Schema.optional(OrchestrationV2FileOperation),
       changes: Schema.optional(Schema.Array(OrchestrationV2FileChangeDetail)),
     }),
     Schema.Struct({
       ...base,
       type: Schema.Literal("command_execution"),
       input: Schema.String,
+      description: Schema.optional(Schema.String),
       output: Schema.optional(Schema.String),
       /** Set on the wire when output was withheld; fetch it with getTurnItem. */
       outputOmitted: Schema.optional(Schema.Boolean),
@@ -3529,6 +3575,7 @@ export const OrchestrationV2Command = Schema.Union([
         titleSeed: Schema.optional(TrimmedNonEmptyString),
         scheduledTaskId: Schema.optional(ScheduledTaskId),
         senderThreadId: Schema.optional(ThreadId),
+        linkedSender: Schema.optional(OrchestrationV2LinkedSender),
         outputSchema: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
         workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
       }),
@@ -3897,6 +3944,8 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     queuedRunId: RunId,
     targetRunId: RunId,
+    /** A scheduled task's own promotion: refused unless it steers the turn as is. */
+    unattended: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("queue.resume"),
@@ -3941,6 +3990,8 @@ export const OrchestrationV2Command = Schema.Union([
     decision: Schema.optional(ProviderApprovalDecision),
     feedback: Schema.optional(Schema.String),
     answers: Schema.optional(ProviderUserInputAnswers),
+    /** Applies only when a message-mode answer starts a turn on an idle thread. */
+    modelSelection: Schema.optional(ModelSelection),
     attachmentsByQuestionId: Schema.optional(UserInputAttachments),
     /** Who answered, stamped by the server. Absent when the responder is unknown. */
     createdBy: Schema.optional(OrchestrationV2Actor),
@@ -4095,6 +4146,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     type: Schema.Literal("thread.pull-request-watch.checks-reopen"),
     commandId: CommandId,
     threadId: ThreadId,
+    /** A push may change the head. A CI rerun keeps it. */
+    afterPush: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request-watch.sync"),
@@ -4108,6 +4161,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
      * makes the read's answer describe the old head, so the cleared answer stays.
      */
     checksPendingBefore: Schema.optional(Schema.Boolean),
+    /** A second push can replace the first while checks are still unanswered. */
+    pushedAtBefore: Schema.optional(IsoDateTime),
     /** With `watch: null`, the state the ended watch keeps instead of its last saved one. */
     endedWatch: Schema.optional(ThreadPullRequestWatch),
     /** More watches of this thread recorded together, which `wake` also reports on. */
@@ -4118,6 +4173,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
           startedAt: IsoDateTime,
           watch: Schema.NullOr(ThreadPullRequestWatch),
           checksPendingBefore: Schema.optional(Schema.Boolean),
+          pushedAtBefore: Schema.optional(IsoDateTime),
           endedWatch: Schema.optional(ThreadPullRequestWatch),
           includesRemarks: Schema.optional(Schema.Boolean),
         }),
@@ -4681,6 +4737,8 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   acceptCompactItemBodies: Schema.optionalKey(Schema.Boolean),
   /** The client accepts bounded snapshots that omit off-window completed assistant messages. */
   acceptPrunedOffWindowMessages: Schema.optionalKey(Schema.Boolean),
+  /** The client draws history gaps, so a bounded snapshot may carry `historyGapCursor`. */
+  acceptHistoryGap: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SubscribeThreadInput = typeof OrchestrationV2SubscribeThreadInput.Type;
 
@@ -4691,6 +4749,12 @@ export const OrchestrationV2ThreadDetailSnapshot = Schema.Struct({
   historyCursor: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   hasMoreHistory: Schema.optionalKey(Schema.Boolean),
   latestLocalTurnOrdinal: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  /**
+   * Set only for clients that accept a history gap: the newest turn is too long to load whole,
+   * so the window holds its prompt, then the turn's latest rows. This cursor loads the rows
+   * between them, newest first; `historyCursor` loads the rows before the prompt.
+   */
+  historyGapCursor: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type OrchestrationV2ThreadDetailSnapshot = typeof OrchestrationV2ThreadDetailSnapshot.Type;
 
@@ -4702,6 +4766,7 @@ export const OrchestrationV2ThreadBoundedSnapshot = withRecordIdTable(
     historyCursor: Schema.NullOr(TrimmedNonEmptyString),
     hasMoreHistory: Schema.Boolean,
     latestLocalTurnOrdinal: Schema.NullOr(NonNegativeInt),
+    historyGapCursor: Schema.optionalKey(TrimmedNonEmptyString),
     /**
      * Set only for clients that opted in: `projection.turnItems` omits the items
      * of local visible rows, which lead the full list. Clients must restore them
@@ -4837,7 +4902,10 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
       historyCursor: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
       hasMoreHistory: Schema.optionalKey(Schema.Boolean),
       latestLocalTurnOrdinal: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+      historyGapCursor: Schema.optionalKey(TrimmedNonEmptyString),
       turnItemsOmitLocalVisible: Schema.optionalKey(Schema.Literal(true)),
+      /** For linked thread views that opt in to reusing an unchanged snapshot. */
+      snapshotHash: Schema.optionalKey(Schema.String),
       idTable: IdTableMarker,
     }),
     Schema.Struct({

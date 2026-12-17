@@ -10,6 +10,7 @@ import {
   type ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
+import { cannotInheritWebhookSettings } from "@t3tools/client-runtime/scheduled-task-webhook";
 
 import {
   changeDraftProject,
@@ -36,6 +37,7 @@ const task = {
   projectId: projectA,
   threadId: thread1,
   threadMode: "continue",
+  sendMode: "queue",
   workspaceStrategy: { type: "existing_worktree", worktreePath: "/repo/wt" },
   modelSelection: selection,
   runtimeMode: "full-access",
@@ -162,10 +164,12 @@ describe("scheduledTaskDraft", () => {
       ...task,
       enabled: false,
       title: "Triage",
+      sendMode: "auto",
     });
     expect(paused.draft).toMatchObject({
       prompt: "Check all open tickets",
       title: "Triage",
+      sendMode: "auto",
       enabled: false,
       threadId: thread1,
     });
@@ -196,7 +200,7 @@ describe("scheduledTaskDraft", () => {
     });
   });
 
-  it("takes a webhook limit saved elsewhere while its filters are being edited", () => {
+  it("keeps webhook settings saved elsewhere while its filters are being edited", () => {
     const webhook = {
       ...task,
       schedule: {
@@ -210,14 +214,131 @@ describe("scheduledTaskDraft", () => {
       ...filter,
       value: "reopened",
     }));
+    const dedupe = { replayKey: "{{headers.delivery-id}}" };
     const rebased = rebaseScheduledTaskEditorSession(
       { ...opened, draft: { ...opened.draft, schedule: { ...opened.draft.schedule, filters } } },
-      { ...webhook, schedule: { ...webhook.schedule, maxDeliveryAgeMinutes: 5 } },
+      { ...webhook, schedule: { ...webhook.schedule, maxDeliveryAgeMinutes: 5, dedupe } },
     );
-    expect(rebased.draft.schedule).toMatchObject({ maxDeliveryAgeMinutes: "5", filters });
-    expect(scheduleFromDraft(rebased.draft.schedule)).toMatchObject({
+    expect(rebased.draft.schedule).toMatchObject({
+      maxDeliveryAgeMinutes: "5",
+      replayKey: dedupe.replayKey,
+      filters,
+    });
+    expect(scheduleFromDraft(rebased.draft.schedule)).toStrictEqual({
+      type: "webhook",
+      signature: null,
       maxDeliveryAgeMinutes: 5,
       filters: [{ path: "body.action", op: "equals", value: "reopened" }],
     });
+  });
+
+  it("sends reverted webhook fields after concurrent remote edits", () => {
+    const webhook = {
+      ...task,
+      schedule: {
+        type: "webhook",
+        signature: null,
+        filters: [{ path: "body.action", op: "equals", value: "opened" }],
+        dedupe: { replayKey: "{{headers.delivery-id}}" },
+      },
+    } satisfies ScheduledTask;
+    const opened = editorSession(webhook);
+    const local = {
+      ...opened,
+      draft: {
+        ...opened.draft,
+        schedule: {
+          ...opened.draft.schedule,
+          filters: opened.draft.schedule.filters.map((filter) => ({
+            ...filter,
+            value: "local",
+          })),
+          replayKey: "{{headers.local-id}}",
+        },
+      },
+    };
+    const remote = {
+      ...webhook,
+      schedule: {
+        ...webhook.schedule,
+        filters: [{ path: "body.action", op: "equals", value: "remote" }],
+        dedupe: { replayKey: "{{headers.remote-id}}" },
+      },
+    } satisfies ScheduledTask;
+    const rebased = rebaseScheduledTaskEditorSession(local, remote);
+    const reverted = {
+      ...rebased,
+      draft: {
+        ...rebased.draft,
+        schedule: {
+          ...rebased.draft.schedule,
+          filters: opened.draft.schedule.filters,
+          replayKey: opened.draft.schedule.replayKey,
+        },
+      },
+    };
+    // A later update of another field must not take the restored values for untouched ones.
+    const renamed = rebaseScheduledTaskEditorSession(reverted, { ...remote, title: "Renamed" });
+    expect(scheduleFromDraft(renamed.draft.schedule)).toMatchObject({
+      dedupe: { replayKey: "{{headers.delivery-id}}" },
+      filters: [{ path: "body.action", op: "equals", value: "opened" }],
+    });
+  });
+
+  it("saves the webhook settings the form shows after the schedule type changed elsewhere", () => {
+    const filters = [{ path: "body.action", op: "equals", value: "opened" }] as const;
+    const dedupe = { replayKey: "{{headers.delivery-id}}" };
+    const webhook = {
+      ...task,
+      schedule: { type: "webhook", signature: null, filters, dedupe },
+    } satisfies ScheduledTask;
+    const toSave = (session: ReturnType<typeof editorSession>, live: ScheduledTask) => {
+      const rebased = rebaseScheduledTaskEditorSession(session, live);
+      return scheduleFromDraft(
+        rebased.draft.schedule,
+        cannotInheritWebhookSettings(rebased.base.schedule.mode, live.schedule.type),
+      );
+    };
+
+    // The server dropped the filters and key with the webhook, so leaving them out loses them.
+    const openedWebhook = editorSession(webhook);
+    const aged = {
+      ...openedWebhook,
+      draft: {
+        ...openedWebhook.draft,
+        schedule: { ...openedWebhook.draft.schedule, maxDeliveryAgeMinutes: "5" },
+      },
+    };
+    expect(toSave(aged, task)).toMatchObject({ maxDeliveryAgeMinutes: 5, filters, dedupe });
+    // Still a webhook on both sides: untouched settings stay out, so the server keeps its own.
+    expect(toSave(aged, webhook)).toStrictEqual({
+      type: "webhook",
+      signature: null,
+      maxDeliveryAgeMinutes: 5,
+    });
+
+    // Switched to a blank webhook here while another device saved a populated one: blanks clear it.
+    const openedInterval = editorSession(task);
+    const switched = {
+      ...openedInterval,
+      draft: {
+        ...openedInterval.draft,
+        schedule: { ...openedInterval.draft.schedule, mode: "webhook" as const },
+      },
+    };
+    expect(toSave(switched, webhook)).toMatchObject({ filters: [], dedupe: {} });
+    // Typed to match that webhook: still sent, since it may be gone when the save arrives.
+    const typed = {
+      ...switched,
+      draft: {
+        ...switched.draft,
+        schedule: {
+          ...switched.draft.schedule,
+          replayKey: dedupe.replayKey,
+          filters: editDraft(webhook).schedule.filters,
+        },
+      },
+    };
+    expect(toSave(typed, webhook)).toMatchObject({ filters, dedupe });
   });
 });

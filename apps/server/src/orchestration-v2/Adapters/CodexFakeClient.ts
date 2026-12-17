@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
+import * as CodexAdapterSupport from "./CodexAdapterSupport.ts";
 
 const decodeCodexTurnStartParams = Schema.decodeUnknownEffect(CodexClient.V2TurnStartParams);
 const isCodexAppServerError = Schema.is(CodexError.CodexAppServerError);
@@ -165,7 +165,7 @@ function stringField(params: unknown, key: string, fallback: string): string {
 
 /**
  * Fast, in-process fake `CodexAppServerClient` + `CodexAppServerClientFactory` layer for
- * testing `CodexAdapterV2` protocol faults, races, and contract conformance without
+ * testing `CodexAdapter` protocol faults, races, and contract conformance without
  * hand-authoring 100-line JSON-RPC replay preambles.
  */
 export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
@@ -173,7 +173,7 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
 ): Effect.fn.Return<
   {
     readonly client: CodexClient.CodexAppServerClient["Service"];
-    readonly factoryLayer: Layer.Layer<CodexAdapterV2.CodexAppServerClientFactory>;
+    readonly factoryLayer: Layer.Layer<CodexAdapterSupport.CodexAppServerClientFactory>;
     readonly controller: FakeCodexClientController;
   },
   never,
@@ -645,8 +645,8 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
   });
 
   const factoryLayer = Layer.succeed(
-    CodexAdapterV2.CodexAppServerClientFactory,
-    CodexAdapterV2.CodexAppServerClientFactory.of({
+    CodexAdapterSupport.CodexAppServerClientFactory,
+    CodexAdapterSupport.CodexAppServerClientFactory.of({
       open: openClient,
     }),
   );

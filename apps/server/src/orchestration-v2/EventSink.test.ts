@@ -57,7 +57,6 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
-import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import { LIVE_STREAM_MAX_ITEMS, LiveStreamBufferError } from "./LiveStreamBudget.ts";
@@ -78,14 +77,13 @@ import {
   makeThread,
   messageUpdatedEvent,
   nodeUpdatedEvent,
-  noopEffectWorker,
   providerThreadUpdatedEvent,
   runEvent,
   TEST_PROVIDER_DRIVER,
   TEST_PROVIDER_INSTANCE_ID,
   threadCreatedEvent,
   turnItemUpdatedEvent,
-} from "./testkit/PersistenceFixtures.ts";
+} from "../../testkit/PersistenceFixtures.ts";
 
 const layer = EventSink.layer.pipe(
   Layer.provideMerge(
@@ -907,7 +905,7 @@ describe("EventSinkV2 batching and isolation", () => {
         const pulled = yield* Deferred.make<void>();
         let arrivals = 0;
         const inputs = yield* Effect.forEach(threads, () =>
-          Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>(),
+          Queue.unbounded<ProviderAdapter.ProviderAdapterEvent, Cause.Done>(),
         );
         const consumers = yield* Effect.forEach(inputs, (input, index) =>
           sink
@@ -1097,7 +1095,6 @@ describe("EventSinkV2 batching and isolation", () => {
               yield* outbox.signalCancellations(ids);
             }),
         }),
-        Effect.provideService(EffectWorker.OrchestrationEffectWorkerV2, noopEffectWorker),
       );
 
       commits = 0;
@@ -1199,11 +1196,10 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
         live.map((stored) => stored.sequence),
         [completed!.sequence],
       );
-      // Both subscribers share one projected copy so the live budget measures it once.
+      // Both subscribers share one projected copy and the live budget estimates size without JSON.stringify.
       assert.strictEqual(otherLive[0], live[0]);
-      assert.lengthOf(
+      assert.isEmpty(
         stringify.mock.calls.filter(([value]) => value === live[0] || value === otherLive[0]),
-        1,
       );
       assert.isBelow(Buffer.byteLength(yield* encodeJson(live)), 4_000);
       for (const stored of [...replay, ...live]) {
@@ -1577,7 +1573,7 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
         })).committed,
       );
       assert.isTrue(Option.isSome(yield* outbox.get(captureEffect.id)));
-      yield* outbox.awaitAvailable;
+      yield* outbox.awaitAvailable("housekeeping");
 
       const staleCaptureEffect = { ...captureEffect, id: "effect:foundation-stale-capture" };
       const reachedPrecommitGap = yield* Deferred.make<void>();
@@ -1845,10 +1841,10 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
             const delegate = yield* EffectOutbox.EffectOutboxV2;
             return EffectOutbox.EffectOutboxV2.of({
               ...delegate,
-              notifyAvailable: (count) =>
+              notifyAvailable: (lanes, count) =>
                 Deferred.succeed(firstCommitted, undefined).pipe(
                   Effect.andThen(Deferred.await(releaseFirst)),
-                  Effect.andThen(delegate.notifyAvailable(count)),
+                  Effect.andThen(delegate.notifyAvailable(lanes, count)),
                 ),
             });
           }),
@@ -1960,9 +1956,9 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
                         : Effect.void,
                     ),
                   ),
-              notifyAvailable: (count) =>
+              notifyAvailable: (lanes, count) =>
                 (committed ? pause : Effect.void).pipe(
-                  Effect.andThen(delegate.notifyAvailable(count)),
+                  Effect.andThen(delegate.notifyAvailable(lanes, count)),
                 ),
             });
           }),
