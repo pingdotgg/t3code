@@ -30,7 +30,7 @@ import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContex
 import { EXACT_PHRASE_GAP, PHRASE_WORD_ACCENTS } from "@t3tools/shared/paletteSearch";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { rebuildMessageSearch } from "./messageSearchIndex.ts";
+import { plainSearchText, readableSearchText, rebuildMessageSearch } from "./messageSearchIndex.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadSearch from "./ThreadSearch.ts";
@@ -2136,3 +2136,10 @@ it.effect("searches on the reader worker while the writer is busy", () =>
     }).pipe(Effect.provide(layerFile));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it("keeps bracketed source text intact and still resolves a trailing inline link", () => {
+  const code = "const rows = [a[0], b[1]]; // [docs] [ref]";
+  assert.equal(plainSearchText(code), code);
+  assert.isNull(readableSearchText(code));
+  assert.equal(plainSearchText(code + " [docs](./guide.md)"), code + " docs");
+});
