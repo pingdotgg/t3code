@@ -12,6 +12,7 @@ import * as PlatformError from "effect/PlatformError";
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
+import { formatWithContext } from "./cleanup/itn.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 import * as SpeechService from "./SpeechService.ts";
 import type { loadNativeSpeechModel } from "./native.ts";
@@ -93,6 +94,14 @@ const makeHarness = (initialModelId = PRIMARY_MODEL_ID) => {
 };
 
 const pcm = () => new Uint8Array(new Float32Array([0.25]).buffer);
+
+it("formats anchored oh-minute times without changing bare prepositions", () => {
+  expect(formatWithContext("number", ["two", "oh", "five"], undefined, "pm")).toBe("2:05");
+  expect(formatWithContext("number", ["two", "oh", "five"], undefined, "UTC")).toBe("2:05");
+  expect(formatWithContext("number", ["two", "oh", "five"], "at", undefined)).toBe("205");
+  expect(formatWithContext("number", ["three", "oh", "one"], "from", undefined)).toBe("301");
+  expect(formatWithContext("number", ["four", "oh", "four"], "at", undefined)).toBe("404");
+});
 
 it("decodes a pooled Node Buffer without reading adjacent bytes", () => {
   const pool = Buffer.allocUnsafe(64);

@@ -610,7 +610,7 @@ function time(words: ReadonlyArray<string>, timeLead: boolean, next: string | un
   if (!explicitAnchor && (hh === 19n || hh === 20n)) return undefined;
   const rest = core.slice(split);
   if (rest[0] === "oh" && rest.length === 2) {
-    if (ampm === "") return undefined;
+    if (!explicitAnchor) return undefined;
     const mm = intWords(rest.slice(1));
     if (mm === undefined || mm < 1n || mm > 9n) return undefined;
     return suffixed(`${hh}:${mm.toString().padStart(2, "0")}`);
