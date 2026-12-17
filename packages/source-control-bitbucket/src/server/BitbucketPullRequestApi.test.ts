@@ -468,8 +468,8 @@ layer("BitbucketPullRequestApi.layer", (it) => {
           step("Types", "FAILED"),
           step("Deploy", "NOT_RUN"),
         ]),
-        [`${steps}/%7BLint%7D/log`]: "+ vp lint\n2 problems\n",
-        [`${steps}/%7BTest%7D/log`]: "+ vp test\n1 failed\n",
+        [`${steps}/%7BLint%7D/log`]: "+ vp lint\n2 problems\n\n",
+        [`${steps}/%7BTest%7D/log`]: "+ vp test\n1 failed\n\n",
       });
       const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
       const elsewhere = {
