@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -107,7 +108,7 @@ class GoogleVoiceTranscriberTest {
       val clients = mutableListOf<Client>()
       assertEquals(
         supported,
-        isGoogleVoiceTranscriptionSupported { mode ->
+        isGoogleVoiceTranscriptionSupported(Locale.US) { _, mode ->
           Client(
             if (mode == SpeechRecognizerOptions.Mode.MODE_ADVANCED) advancedStatus else basicStatus
           ).also { clients.add(it) }
@@ -119,6 +120,23 @@ class GoogleVoiceTranscriberTest {
   }
 
   @Test
+  fun prefersRegionalEnglishAndPreparesTheSameFallbackItProbed() = runBlocking {
+    val basic = SpeechRecognizerOptions.Mode.MODE_BASIC
+    fun client(locale: Locale, mode: Int): GoogleSpeechClient =
+      if (mode == basic && (locale == Locale.UK || locale == Locale.US)) {
+        Client(FeatureStatus.DOWNLOADABLE)
+      } else {
+        Client(FeatureStatus.UNAVAILABLE)
+      }
+
+    val english = Locale.forLanguageTag("en-GE")
+    assertTrue(isGoogleVoiceTranscriptionSupported(english, ::client))
+    assertEquals(Locale.US to basic, prepareGoogleVoiceTranscription(english, ::client))
+    assertEquals(Locale.UK to basic, prepareGoogleVoiceTranscription(Locale.UK, ::client))
+    assertFalse(isGoogleVoiceTranscriptionSupported(Locale.FRENCH, ::client))
+  }
+
+  @Test
   fun preparesAdvancedBeforeConsideringBasic() = runBlocking {
     for (status in listOf(
       FeatureStatus.AVAILABLE,
@@ -126,8 +144,8 @@ class GoogleVoiceTranscriberTest {
       FeatureStatus.DOWNLOADING
     )) {
       val client = Client(status)
-      val mode = prepareGoogleVoiceTranscription {
-        assertEquals(SpeechRecognizerOptions.Mode.MODE_ADVANCED, it)
+      val (_, mode) = prepareGoogleVoiceTranscription(Locale.US) { _, candidateMode ->
+        assertEquals(SpeechRecognizerOptions.Mode.MODE_ADVANCED, candidateMode)
         client
       }
       assertEquals(SpeechRecognizerOptions.Mode.MODE_ADVANCED, mode)
@@ -167,8 +185,8 @@ class GoogleVoiceTranscriberTest {
         }
       )
       val basic = Client(FeatureStatus.DOWNLOADABLE)
-      val mode = prepareGoogleVoiceTranscription {
-        if (it == SpeechRecognizerOptions.Mode.MODE_ADVANCED) advanced else basic
+      val (_, mode) = prepareGoogleVoiceTranscription(Locale.US) { _, candidateMode ->
+        if (candidateMode == SpeechRecognizerOptions.Mode.MODE_ADVANCED) advanced else basic
       }
       assertEquals(SpeechRecognizerOptions.Mode.MODE_BASIC, mode)
       assertTrue(advanced.closed && basic.closed)
@@ -176,7 +194,9 @@ class GoogleVoiceTranscriberTest {
     }
     val clients = mutableListOf<Client>()
     val result = runCatching {
-      prepareGoogleVoiceTranscription { Client(FeatureStatus.UNAVAILABLE).also { clients.add(it) } }
+      prepareGoogleVoiceTranscription(Locale.US) { _, _ ->
+        Client(FeatureStatus.UNAVAILABLE).also { clients.add(it) }
+      }
     }
     assertEquals("unavailable", (result.exceptionOrNull() as VoiceTranscriptionException).code)
     assertTrue(clients.all { it.closed })
@@ -191,8 +211,8 @@ class GoogleVoiceTranscriberTest {
       val error = GenAiException(Exception("Preparation failed"), errorCode)
       val client = Client(FeatureStatus.DOWNLOADABLE, onDownload = { throw error })
       val result = runCatching {
-        prepareGoogleVoiceTranscription {
-          assertEquals(SpeechRecognizerOptions.Mode.MODE_ADVANCED, it)
+        prepareGoogleVoiceTranscription(Locale.US) { _, candidateMode ->
+          assertEquals(SpeechRecognizerOptions.Mode.MODE_ADVANCED, candidateMode)
           client
         }
       }
@@ -214,8 +234,8 @@ class GoogleVoiceTranscriberTest {
       download.await()
     })
     val job = launch {
-      prepareGoogleVoiceTranscription {
-        assertEquals(SpeechRecognizerOptions.Mode.MODE_ADVANCED, it)
+      prepareGoogleVoiceTranscription(Locale.US) { _, candidateMode ->
+        assertEquals(SpeechRecognizerOptions.Mode.MODE_ADVANCED, candidateMode)
         client
       }
     }
