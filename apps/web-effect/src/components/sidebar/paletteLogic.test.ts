@@ -201,6 +201,11 @@ describe("command palette rows", () => {
       ids(input({ activeThread, previewInFront: true })),
       "action:find-in-browser-page",
     );
+    // Its Mod+F applies only while the browser has focus, which the palette took.
+    const row = buildPaletteGroups(input({ activeThread, previewInFront: true }))
+      .flatMap((group) => group.items)
+      .find((item) => item.id === "action:find-in-browser-page");
+    assert.isString(row?.shortcut);
   });
 
   it("offer Show subagents only once the open thread has subagents, as apps/web (#49751)", () => {

@@ -538,8 +538,14 @@ const CUSTOM_FRONTEND_SUBMENU = "custom-frontend";
 interface PaletteContext extends PaletteInput {
   readonly m: M;
   readonly caps: PaletteCapabilities;
-  /** A row's `command` and the label of its shortcut. */
-  readonly keyed: (command: KeybindingCommand) => {
+  /**
+   * A row's `command` and the label of its shortcut; `focus` names the focused panel a command
+   * bound only there has its shortcut in.
+   */
+  readonly keyed: (
+    command: KeybindingCommand,
+    focus?: "previewFocus",
+  ) => {
     readonly command: KeybindingCommand;
     readonly shortcut: string | undefined;
   };
@@ -1109,7 +1115,8 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
       input.previewInFront === true && {
         id: "action:find-in-browser-page",
         label: m(msg("Find on page in browser")),
-        ...input.keyed("preview.find"),
+        // Its binding applies only while the browser has focus, which the palette takes.
+        ...input.keyed("preview.find", "previewFocus"),
         keywords: ["find", "search", "browser", "preview", "page"],
         action: { _tag: "FindInPreview" },
       },
@@ -1868,19 +1875,23 @@ function scoreItem(
 }
 
 function contextOf(palette: PaletteInput, resolve: M): PaletteContext {
-  const shortcuts = new Map<KeybindingCommand, string | undefined>();
+  const shortcuts = new Map<string, string | undefined>();
   return {
     ...palette,
     m: resolve,
     caps: palette.capabilities ?? NO_CAPABILITIES,
-    keyed: (command) => {
-      if (!shortcuts.has(command)) {
+    keyed: (command, focus) => {
+      const key = focus === undefined ? command : `${command}\n${focus}`;
+      if (!shortcuts.has(key)) {
         shortcuts.set(
-          command,
-          shortcutLabelForCommand(command, { keybindings: palette.keybindings }) ?? undefined,
+          key,
+          shortcutLabelForCommand(command, {
+            keybindings: palette.keybindings,
+            ...(focus === undefined ? {} : { context: { [focus]: true } }),
+          }) ?? undefined,
         );
       }
-      return { command, shortcut: shortcuts.get(command) };
+      return { command, shortcut: shortcuts.get(key) };
     },
   };
 }
