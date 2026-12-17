@@ -788,7 +788,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     const result = yield* gitCommand(vcsProcess, operation, cwd, args, {
       env: { LC_ALL: "C" },
       allowNonZeroExit: true,
-      timeoutMs: 5_000,
       maxOutputBytes,
     }).pipe(Effect.catchIf(isMissingExecutable, () => Effect.succeed(null)));
     if (result === null) return null;
