@@ -11,7 +11,6 @@ import {
   type BotWatchdogTargetSnapshot,
   type EnvironmentId,
 } from "@t3tools/contracts";
-import { Link } from "@tanstack/react-router";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 import { ArrowLeftIcon, ChevronDownIcon, RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
@@ -347,12 +346,6 @@ export function BotWatchdogPanel({
           />
           {gt`Diagnostics`}
         </Button>
-        <Link
-          to="/settings/bot"
-          className="text-2xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-        >
-          {gt`${{ name: botName }} settings`}
-        </Link>
         <div className="ml-auto">
           <Button
             size="icon-xs"

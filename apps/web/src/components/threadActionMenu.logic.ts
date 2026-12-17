@@ -591,7 +591,7 @@ export function buildThreadActionMenuItems(
           {
             id: "popout" as const,
             label: t("Pop out into window"),
-            icon: "square-arrow-out-up-right",
+            icon: "picture-in-picture-2",
           },
         ]
       : []),

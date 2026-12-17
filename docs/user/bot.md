@@ -16,10 +16,10 @@ Bot (Beta) gives an environment a single persistent coordinator session that act
 
 ## Open Bot
 
-- **Web and desktop** — Open Bot from its sidebar or composer shortcut (depending on **Entry position**) or run **Open Bot** (using your custom name) from the command palette; clicking the same entry point again jumps back to your previous thread. `/bot` pairs the conversation with the **Mission panel**:
+- **Web and desktop** — Open Bot from its sidebar or composer shortcut (depending on **Entry position**) or run **Open Bot** (using your custom name) from the command palette; clicking the same entry point again jumps back to your previous thread. `/bot` hosts the **Mission panel** and **Memory & instructions** inside the thread details panel:
   - **Needs your call** — Collects permission approvals, agent questions, paused auto-retries, delivery checks, and new-issue triage in one queue where you can allow, decline, answer, or resume inline.
   - **Active & deliveries** — Shows supervised threads, linked PR or delivery progress, expandable fault diagnosis and supervision notes, health checks, and a quick **To do** dock for capturing follow-ups and starting threads.
-  - **Memory & instructions** — Opens in a slide-over drawer from the header to view or edit `MEMORY.md` and standing instructions.
+  - **Memory & instructions** — Opens inside the details panel from the header to view or edit `MEMORY.md` and standing instructions.
 - **Mobile** — Tap the dedicated **Bot** tab (labeled with your custom name) in the bottom navigation bar. When decisions are waiting, a single-line banner under the header opens the same two-tab **Mission panel** (as a bottom sheet on phones or an inspector column on tablets), and **Memory & instructions** and **Bot settings** live in the header menu. When Bot is enabled and pushes the total tab count past five slots, **Usage** moves from the main bar into the top of **Settings** by default (and remains customizable under **Settings → Navigation tabs**).
 
 ## How work and `@` mentions are routed
