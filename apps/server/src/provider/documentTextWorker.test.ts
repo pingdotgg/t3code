@@ -320,11 +320,12 @@ it("preserves fractions in Word and PowerPoint attachments", async () => {
           `<w:p><eq:oMath>${fraction(half, mathRun("3"))}${mathRun("; stack ")}${fraction(mathRun("n"), mathRun("k"), '<eq:fPr><eq:type eq:val="noBar"/></eq:fPr>')}</eq:oMath></w:p>` +
           `<w:p><eq:oMath>${fraction(mathRun("1"), mathRun("x"))}${mathRun("y vs ")}${fraction(mathRun("1"), mathRun("xy"))}</eq:oMath></w:p>` +
           `<w:p><eq:oMath xmlns:eq="urn:other">${half}</eq:oMath></w:p>` +
+          `<w:p><eq:oMath>${mathRun("2")}<eq:rad><eq:radPr><eq:degHide/></eq:radPr><eq:deg>${mathRun("3")}</eq:deg><eq:e>${half}</eq:e></eq:rad></eq:oMath></w:p>` +
           "</w:body></w:document>",
       }),
     );
     expect(await extractDocumentText(docxPath, ".docx")).toContain(
-      "Yield 1/2; scale by (a+b)/(2c)\nAdd 2 1/2 cups\n(1/2)/3; stack (n, k)\n1/x y vs 1/xy\n12",
+      "Yield 1/2; scale by (a+b)/(2c)\nAdd 2 1/2 cups\n(1/2)/3; stack (n, k)\n1/x y vs 1/xy\n12\n2 sqrt(1/2)",
     );
 
     const pptxPath = NodePath.join(folder, "math.pptx");
@@ -340,11 +341,12 @@ it("preserves fractions in Word and PowerPoint attachments", async () => {
           '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>6</a:t></a:r><a:r><a:t> vs 106 requests</a:t></a:r></a:p>' +
           '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>−</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>3</a:t></a:r><a:r><a:t> vs 10−3</a:t></a:r></a:p>' +
           `<a:p><a:r><a:t>Scale by </a:t></a:r><eq:oMath>${compound}</eq:oMath></a:p>` +
+          `<a:p><eq:oMath><eq:rad><eq:deg>${mathRun("3")}</eq:deg><eq:e>${mathRun("125")}</eq:e></eq:rad></eq:oMath></a:p>` +
           `<a:p><eq:oMath>${fraction(mathRun("1"), mathRun("𝑥"))}${mathRun("𝑦 vs ")}${fraction(mathRun("1"), mathRun("𝑥𝑦"))}</eq:oMath></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
       }),
     );
     expect(await extractDocumentText(pptxPath, ".pptx")).toContain(
-      "10⁶ vs 106 requests\n10⁻³ vs 10−3\nScale by (a+b)/(2c)\n1/𝑥 𝑦 vs 1/𝑥𝑦",
+      "10⁶ vs 106 requests\n10⁻³ vs 10−3\nScale by (a+b)/(2c)\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦",
     );
   } finally {
     await NodeFSP.rm(folder, { recursive: true, force: true });
