@@ -1373,6 +1373,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     readonly text: string;
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
+    readonly draftKey: string;
     /** The draft or question answer the paste was meant for. */
     readonly owner: string;
     readonly prompt: string;
@@ -3887,6 +3888,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       text,
       environmentId,
       threadId: activeThreadId ?? routeThreadRef.threadId,
+      draftKey: attachmentTargetKeyRef.current,
       owner: pastedSecretOwner(),
       prompt: promptRef.current,
       selection,
@@ -5276,6 +5278,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               key={shownPastedSecret.id}
               environmentId={shownPastedSecret.environmentId}
               threadId={shownPastedSecret.threadId}
+              draftKey={shownPastedSecret.draftKey}
               secret={shownPastedSecret.secret}
               pastedText={shownPastedSecret.text}
               onClose={(text) => finishPastedSecret(shownPastedSecret, text)}

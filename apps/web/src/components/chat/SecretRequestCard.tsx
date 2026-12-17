@@ -55,6 +55,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group"
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SecretSourceSelect } from "../settings/SecretSourceInput";
+import { pendingDraftWork } from "./pendingDraftWork";
 import { WorkLogRow } from "./WorkLog";
 
 export function SecretRequestCard(props: {
@@ -191,6 +192,8 @@ const PASTED_VALUE = "value";
 export function PastedSecretCard(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  /** The draft the reference goes into; it cannot be sent while the save is in flight. */
+  readonly draftKey: string;
   readonly secret: PastedSecret;
   readonly pastedText: string;
   /** Text for the composer in place of the paste, or null to insert nothing. */
@@ -236,15 +239,19 @@ export function PastedSecretCard(props: {
       onReply={(reply) => {
         const pasted = reply.type === "save" ? answer(reply.values) : null;
         if (pasted === null) return null;
+        const { draftKey } = props;
+        pendingDraftWork.begin(draftKey);
         return store({
           environmentId: props.environmentId,
           input: { threadId: props.threadId, value: pasted.value },
-        }).then((result) => {
-          if (result._tag === "Success") {
-            props.onClose(pastedSecretReference(pasted.name, result.value.file));
-          }
-          return result;
-        });
+        })
+          .then((result) => {
+            if (result._tag === "Success") {
+              props.onClose(pastedSecretReference(pasted.name, result.value.file));
+            }
+            return result;
+          })
+          .finally(() => pendingDraftWork.end(draftKey));
       }}
       secondaryAction={{
         label: <T>Paste as is</T>,
