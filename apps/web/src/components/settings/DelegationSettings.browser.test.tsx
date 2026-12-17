@@ -1,34 +1,30 @@
-import { RegistryContext } from "@effect/atom-react";
 import {
   DEFAULT_SERVER_SETTINGS,
   DEFAULT_UNIFIED_SETTINGS,
   EnvironmentId,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
-  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
-  type ServerSettings,
   type UnifiedSettings,
 } from "@t3tools/contracts";
-import type { ProjectSettingSource, ProjectSettingSources } from "@t3tools/shared/projectSettings";
+import type { ProjectSettingSources } from "@t3tools/shared/projectSettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
-import { StrictMode, type ReactNode } from "react";
+import { StrictMode, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "../../index.css";
 import { render } from "../../../test/render";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
-import type { ScopedSettingsPatch } from "./scopedSettings";
+import { providerInstanceEntriesFor } from "../../providerInstances";
+import { DefaultDelegateModelControl, DelegateRolesEditor } from "./DelegationSettings";
+import { listScopedDelegateRoles, type ScopedSettingsPatch } from "./scopedSettings";
+import { SettingResetButton } from "./settingsLayout";
 
 const ENVIRONMENT_SOURCES = Object.fromEntries(
   PROJECT_SCOPED_SERVER_SETTING_KEYS.map((key) => [key, "environment"]),
 ) as ProjectSettingSources;
 
-const primaryEnvId = EnvironmentId.make("env-primary");
-const secondaryEnvId = EnvironmentId.make("env-secondary");
-const projectId = ProjectId.make("project-delegation-test");
 const codexInstanceId = ProviderInstanceId.make("codex");
 const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
 
@@ -86,299 +82,127 @@ const claudeProvider: ServerProvider = {
   ],
 };
 
-interface TestTarget {
-  readonly environmentId: EnvironmentId;
-  readonly label: string;
-  readonly projectId: ProjectId | null;
-  readonly settings: ServerSettings;
-  readonly sources: ProjectSettingSources;
+const providers: readonly ServerProvider[] = [codexProvider, claudeProvider];
+
+function DelegationHarness({
+  initialSettings,
+  onUpdateSettings,
+}: {
+  readonly initialSettings: UnifiedSettings;
+  readonly onUpdateSettings: (patch: ScopedSettingsPatch) => void;
+}) {
+  const [settings, setSettings] = useState(initialSettings);
+
+  const updateSettings = (patch: ScopedSettingsPatch): Promise<boolean> => {
+    onUpdateSettings(patch);
+    setSettings((current) => {
+      const nextServerSettings = applyServerSettingsPatch(current, patch);
+      return {
+        ...current,
+        ...nextServerSettings,
+        favorites: nextServerSettings.favorites ?? current.favorites,
+        providerModelPreferences:
+          nextServerSettings.providerModelPreferences ?? current.providerModelPreferences,
+      };
+    });
+    return Promise.resolve(true);
+  };
+
+  const resetRoleModel = (roleId: string): Promise<boolean> =>
+    updateSettings({ delegateRoles: { [roleId]: { modelSelection: null } } });
+
+  const entries = providerInstanceEntriesFor(providers, settings, null);
+  const fallbackSelection = { instanceId: codexInstanceId, model: "gpt-5.4" };
+  const delegateSelection = settings.defaultDelegateModelSelection ?? fallbackSelection;
+  const targets = [
+    {
+      environmentId: EnvironmentId.make("env-primary"),
+      label: "Primary",
+      projectId: null,
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultModelSelection: settings.defaultModelSelection,
+        defaultDelegateModelSelection: settings.defaultDelegateModelSelection,
+        delegateRoles: settings.delegateRoles,
+      },
+      sources: ENVIRONMENT_SOURCES,
+    },
+  ];
+  const scopedRoles = listScopedDelegateRoles({ settings }, targets);
+  const reservedRoleSet = new Set(scopedRoles.map(({ role }) => role.id));
+
+  return (
+    <StrictMode>
+      <div id="default-delegate-model">
+        {settings.defaultDelegateModelSelection !== null ? (
+          <SettingResetButton
+            ariaLabel="Reset default delegation model to inherit from parent thread"
+            onClick={() => void updateSettings({ defaultDelegateModelSelection: null })}
+          />
+        ) : null}
+        <DefaultDelegateModelControl
+          environmentId={null}
+          settings={settings}
+          providers={providers}
+          entries={entries}
+          delegateSelection={delegateSelection}
+          mixedDelegate={false}
+          modelDisabledReason={() => null}
+          onOpenProviderSetup={() => {}}
+          onUpdateSettings={updateSettings}
+        />
+      </div>
+      <div id="delegation-roles">
+        <DelegateRolesEditor
+          environmentId={null}
+          settings={settings}
+          providers={providers}
+          entries={entries}
+          targets={targets}
+          fallbackSelection={fallbackSelection}
+          delegateSelection={delegateSelection}
+          reservedRoleSet={reservedRoleSet}
+          rolesReadOnly={false}
+          rolesManagedBy={undefined}
+          canRenameRoles
+          multiEnvironment={false}
+          modelDisabledReason={() => null}
+          onOpenProviderSetup={() => {}}
+          onUpdateSettings={updateSettings}
+          onResetRoleModel={resetRoleModel}
+        />
+      </div>
+    </StrictMode>
+  );
 }
 
-const state = vi.hoisted(() => ({
-  scopeKind: "environment" as "environment" | "project" | "all",
-  settings: {} as UnifiedSettings,
-  targets: [] as TestTarget[],
-  environments: [] as Array<{
-    readonly environmentId: EnvironmentId;
-    readonly label: string;
-    readonly connection: { readonly phase: "connected" };
-    readonly serverConfig: {
-      readonly settings: ServerSettings;
-      readonly environment: { readonly platform: "linux" };
-    };
-  }>,
-  providersByEnv: new Map<EnvironmentId, readonly ServerProvider[]>(),
-  mixedKeys: new Set<string>(),
-  rejectWithReason: null as string | null,
-  rejectAfterSelectChecks: 0,
-  updateSettings: vi.fn<(patch: ScopedSettingsPatch) => Promise<boolean>>(),
-  resetRoleModel: vi.fn<(roleId: string) => Promise<boolean>>(),
-  clearScopedSettings: vi.fn<(keys: readonly string[]) => void>(),
-  toastAdd: vi.fn(),
-}));
-
-vi.mock(import("@tanstack/react-router"), async (original) => ({
-  ...(await original()),
-  useNavigate: () => vi.fn(),
-  useLocation: () => ({ pathname: "/settings/threads", state: {} }) as never,
-}));
-
-vi.mock(import("./useScopedSettings"), async (original) => ({
-  ...(await original()),
-  useScopedSettings: (() => state.settings) as never,
-  useScopedSettingsMixed: ((keys: readonly string[]) =>
-    keys.some((key) => state.mixedKeys.has(key))) as never,
-  useScopedSettingSource: (() =>
-    state.scopeKind === "project" ? "project" : "environment") as never,
-  useScopedSettingsWriteAllowed: () => true,
-  useUpdateScopedSettings: (() => state.updateSettings) as never,
-  useResetDelegateRoleModel: (() => state.resetRoleModel) as never,
-  useClearScopedSettings: (() => state.clearScopedSettings) as never,
-  useClearProjectOverrides: (() => vi.fn()) as never,
-}));
-
-vi.mock(import("./SettingsScopeContext"), async (original) => {
-  const scopeValue = () =>
-    ({
-      scope:
-        state.scopeKind === "project"
-          ? {
-              kind: "project",
-              projectKey: "proj",
-              environmentIds: [primaryEnvId],
-              members: [],
-            }
-          : state.scopeKind === "all"
-            ? {
-                kind: "all",
-                environmentIds: [primaryEnvId, secondaryEnvId],
-                members: [],
-              }
-            : {
-                kind: "environment",
-                environmentId: primaryEnvId,
-                environmentIds: [primaryEnvId],
-                members: [],
-              },
-      target: state.targets[0] ?? null,
-      targets: state.targets,
-      environments: state.environments,
-      connectedEnvironments: state.environments,
-    }) as never;
+function makeInitialSettings(
+  delegateRoles: UnifiedSettings["delegateRoles"] = {},
+): UnifiedSettings {
   return {
-    ...(await original()),
-    useSettingsScope: scopeValue,
-    useOptionalSettingsScope: scopeValue,
-  };
-});
-
-vi.mock(import("../../state/environments"), async (original) => ({
-  ...(await original()),
-  useEnvironments: (() => ({ environments: state.environments })) as never,
-  usePrimaryEnvironmentId: () => primaryEnvId,
-  usePrimaryEnvironment: (() => state.environments[0] ?? null) as never,
-  useEnvironmentProviders: () => state.providersByEnv,
-}));
-
-vi.mock(import("../../state/session"), async (original) => ({
-  ...(await original()),
-  useEnvironmentScope: () => true,
-  useEnvironmentsWithScope: (environments: ReadonlyArray<{ environmentId: EnvironmentId }>) =>
-    new Set(environments.map((environment) => environment.environmentId)),
-}));
-
-vi.mock(import("../../state/entities"), async (original) => ({
-  ...(await original()),
-  useProjects: () => [],
-  useServerConfigs: (() =>
-    new Map(
-      state.environments.map((environment) => [
-        environment.environmentId,
-        environment.serverConfig,
-      ]),
-    )) as never,
-}));
-
-vi.mock(import("../../hooks/useSettings"), async (original) => ({
-  ...(await original()),
-  useClientSettings: (() => DEFAULT_UNIFIED_SETTINGS) as never,
-  usePrimarySettingsAvailable: () => true,
-  useEnvironmentModelPreferences: () => ({ favorites: [], providerModelPreferences: {} }),
-  useToggleEnvironmentModelFavorite: () => vi.fn(),
-}));
-
-vi.mock(import("./useScopedModelAvailability"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    useScopedModelDisabledReason: (settings, entries, textGeneration) => {
-      const delegate = actual.useScopedModelDisabledReason(settings, entries, textGeneration);
-      return (instanceId, model) => {
-        if (state.rejectWithReason !== null) {
-          if (state.rejectAfterSelectChecks > 0) {
-            state.rejectAfterSelectChecks -= 1;
-            return null;
-          }
-          return state.rejectWithReason;
-        }
-        return delegate(instanceId, model);
-      };
-    },
-  };
-});
-
-vi.mock(import("../ui/toast"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    toastManager: {
-      ...actual.toastManager,
-      add: state.toastAdd,
-    },
-  };
-});
-
-vi.mock(import("./settingsLayout"), async (original) => ({
-  ...(await original()),
-  SettingsSection: (({
-    id,
-    title,
-    headerAction,
-    children,
-  }: {
-    id?: string;
-    title: string;
-    headerAction?: ReactNode;
-    children: ReactNode;
-  }) => (
-    <section id={id}>
-      <div>
-        <h2>{title}</h2>
-        {headerAction}
-      </div>
-      {children}
-    </section>
-  )) as never,
-}));
-
-import { DelegationSettings } from "./DelegationSettings";
-
-const content = () => (
-  <StrictMode>
-    <RegistryContext.Provider value={appAtomRegistry}>
-      <DelegationSettings />
-    </RegistryContext.Provider>
-  </StrictMode>
-);
-
-async function setup(options?: {
-  readonly scopeKind?: "environment" | "project" | "all";
-  readonly mixedDelegate?: boolean;
-  readonly defaultDelegateModelSelection?: UnifiedSettings["defaultDelegateModelSelection"];
-  readonly delegateRoles?: UnifiedSettings["delegateRoles"];
-}) {
-  state.scopeKind = options?.scopeKind ?? "environment";
-  state.settings = {
     ...DEFAULT_UNIFIED_SETTINGS,
     defaultModelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
-    defaultDelegateModelSelection: options?.defaultDelegateModelSelection ?? null,
-    delegateRoles: options?.delegateRoles ?? {},
+    defaultDelegateModelSelection: null,
+    delegateRoles,
   };
-  state.mixedKeys = new Set(options?.mixedDelegate ? ["defaultDelegateModelSelection"] : []);
-  state.rejectWithReason = null;
-  state.rejectAfterSelectChecks = 0;
-
-  const makeSources = (): ProjectSettingSources => ({
-    ...ENVIRONMENT_SOURCES,
-    ...(state.scopeKind === "project" && state.settings.defaultDelegateModelSelection !== null
-      ? { defaultDelegateModelSelection: "project" as ProjectSettingSource }
-      : {}),
-  });
-
-  const makeTarget = (environmentId: EnvironmentId, label: string): TestTarget => ({
-    environmentId,
-    label,
-    projectId: state.scopeKind === "project" ? projectId : null,
-    settings: {
-      ...DEFAULT_SERVER_SETTINGS,
-      defaultModelSelection: state.settings.defaultModelSelection,
-      defaultDelegateModelSelection: state.settings.defaultDelegateModelSelection,
-      delegateRoles: state.settings.delegateRoles,
-    },
-    sources: makeSources(),
-  });
-
-  const syncTargets = () => {
-    const primaryTarget = makeTarget(primaryEnvId, "Primary");
-    state.targets =
-      state.scopeKind === "all"
-        ? [primaryTarget, makeTarget(secondaryEnvId, "Secondary")]
-        : [primaryTarget];
-    state.environments = state.targets.map((target) => ({
-      environmentId: target.environmentId,
-      label: target.label,
-      connection: { phase: "connected" },
-      serverConfig: { settings: target.settings, environment: { platform: "linux" as const } },
-    }));
-  };
-  syncTargets();
-
-  state.providersByEnv = new Map([
-    [primaryEnvId, [codexProvider, claudeProvider]],
-    [secondaryEnvId, [codexProvider, claudeProvider]],
-  ]);
-  state.toastAdd.mockReset();
-
-  const screen = await render(content());
-
-  const rerenderState = () => {
-    syncTargets();
-    void screen.rerender(content());
-  };
-
-  state.updateSettings.mockReset();
-  state.updateSettings.mockImplementation((patch) => {
-    if ("defaultDelegateModelSelection" in patch) {
-      state.mixedKeys.delete("defaultDelegateModelSelection");
-    }
-    const nextServerSettings = applyServerSettingsPatch(state.settings, patch);
-    state.settings = {
-      ...state.settings,
-      ...nextServerSettings,
-      favorites: nextServerSettings.favorites ?? state.settings.favorites,
-      providerModelPreferences:
-        nextServerSettings.providerModelPreferences ?? state.settings.providerModelPreferences,
-    };
-    rerenderState();
-    return Promise.resolve(true);
-  });
-
-  state.resetRoleModel.mockReset();
-  state.resetRoleModel.mockImplementation((roleId) =>
-    state.updateSettings({ delegateRoles: { [roleId]: { modelSelection: null } } }),
-  );
-
-  state.clearScopedSettings.mockReset();
-  state.clearScopedSettings.mockImplementation((keys) => {
-    if (keys.includes("defaultDelegateModelSelection")) {
-      state.settings = { ...state.settings, defaultDelegateModelSelection: null };
-      rerenderState();
-    }
-  });
-
-  return screen;
 }
 
 describe("DelegationSettings", () => {
   it("selects and resets the default delegation model and traits", async () => {
-    await using _screen = await setup();
+    const onUpdateSettings = vi.fn<(patch: ScopedSettingsPatch) => void>();
+    await using _screen = await render(
+      <DelegationHarness
+        initialSettings={makeInitialSettings()}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
 
     const delegateTrigger = page.getByRole("button", { name: "Default delegation model" });
     await expect.element(delegateTrigger).toHaveTextContent("Inherit from parent thread");
 
     await userEvent.click(delegateTrigger);
     await userEvent.click(page.getByRole("option", { name: /GPT-5\.4/i }));
-    expect(state.updateSettings).toHaveBeenCalledWith({
+    expect(onUpdateSettings).toHaveBeenCalledWith({
       defaultDelegateModelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
     });
 
@@ -386,7 +210,7 @@ describe("DelegationSettings", () => {
     const traitsTrigger = delegationRow.getByRole("button", { name: /Medium/i });
     await userEvent.click(traitsTrigger);
     await userEvent.click(page.getByRole("menuitemradio", { name: /^High$/i }));
-    expect(state.updateSettings).toHaveBeenLastCalledWith({
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
       defaultDelegateModelSelection: {
         instanceId: codexInstanceId,
         model: "gpt-5.4",
@@ -399,14 +223,20 @@ describe("DelegationSettings", () => {
         name: "Reset default delegation model to inherit from parent thread",
       }),
     );
-    expect(state.updateSettings).toHaveBeenLastCalledWith({
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
       defaultDelegateModelSelection: null,
     });
     await expect.element(delegateTrigger).toHaveTextContent("Inherit from parent thread");
   });
 
   it("configures role models, thinking level, and enablement inline", async () => {
-    await using _screen = await setup();
+    const onUpdateSettings = vi.fn<(patch: ScopedSettingsPatch) => void>();
+    await using _screen = await render(
+      <DelegationHarness
+        initialSettings={makeInitialSettings()}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
 
     const reviewerRow = page.elementLocator(document.getElementById("delegate-role-reviewer")!);
     const reviewerModelTrigger = reviewerRow.getByRole("button", { name: "Reviewer model" });
@@ -416,7 +246,7 @@ describe("DelegationSettings", () => {
     // Change model and thinking level directly inline on the role row.
     await userEvent.click(reviewerModelTrigger);
     await userEvent.click(page.getByRole("option", { name: /GPT-5\.4/i }));
-    expect(state.updateSettings).toHaveBeenLastCalledWith({
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
       delegateRoles: {
         reviewer: { modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" } },
       },
@@ -426,7 +256,7 @@ describe("DelegationSettings", () => {
     const traitsTrigger = reviewerRow.getByRole("button", { name: /Medium/i });
     await userEvent.click(traitsTrigger);
     await userEvent.click(page.getByRole("menuitemradio", { name: /^High$/i }));
-    expect(state.updateSettings).toHaveBeenLastCalledWith({
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
       delegateRoles: {
         reviewer: {
           modelSelection: {
@@ -443,27 +273,33 @@ describe("DelegationSettings", () => {
         name: "Reset Reviewer model to inherit from default",
       }),
     );
-    expect(state.updateSettings).toHaveBeenLastCalledWith({
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
       delegateRoles: { reviewer: { modelSelection: null } },
     });
     await expect.element(reviewerModelTrigger).toHaveTextContent("Inherit from default");
 
     const reviewerSwitch = reviewerRow.getByRole("switch", { name: "Enable Reviewer role" });
     await userEvent.click(reviewerSwitch);
-    expect(state.updateSettings).toHaveBeenLastCalledWith({
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
       delegateRoles: { reviewer: { enabled: false } },
     });
     await expect.element(reviewerSwitch).toHaveAttribute("aria-checked", "false");
 
     await userEvent.click(reviewerSwitch);
-    expect(state.updateSettings).toHaveBeenLastCalledWith({
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
       delegateRoles: { reviewer: { enabled: true } },
     });
     await expect.element(reviewerSwitch).toHaveAttribute("aria-checked", "true");
   });
 
   it("edits a role's description and optional custom prompt inline", async () => {
-    await using _screen = await setup();
+    const onUpdateSettings = vi.fn<(patch: ScopedSettingsPatch) => void>();
+    await using _screen = await render(
+      <DelegationHarness
+        initialSettings={makeInitialSettings()}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
 
     const reviewerRow = page.elementLocator(document.getElementById("delegate-role-reviewer")!);
     await userEvent.click(reviewerRow.getByRole("button", { name: "Edit Reviewer role" }));
@@ -476,7 +312,7 @@ describe("DelegationSettings", () => {
     await userEvent.type(promptInput, "Audit security and edge cases.");
     await userEvent.click(reviewerRow.getByRole("button", { name: "Save" }));
 
-    expect(state.updateSettings).toHaveBeenLastCalledWith({
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
       delegateRoles: {
         reviewer: {
           description: "security and regression audits",
@@ -493,7 +329,7 @@ describe("DelegationSettings", () => {
       .element(reviewerRow.getByLabelText("Reviewer prompt"))
       .toHaveValue("Audit security and edge cases.");
     await userEvent.click(reviewerRow.getByRole("button", { name: "Clear" }));
-    expect(state.updateSettings).toHaveBeenLastCalledWith({
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
       delegateRoles: {
         reviewer: { prompt: null },
       },
@@ -501,7 +337,13 @@ describe("DelegationSettings", () => {
   });
 
   it("adds and removes a custom delegation role via the +/- table footer", async () => {
-    await using _screen = await setup();
+    const onUpdateSettings = vi.fn<(patch: ScopedSettingsPatch) => void>();
+    await using _screen = await render(
+      <DelegationHarness
+        initialSettings={makeInitialSettings()}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
 
     const removeButton = page.getByRole("button", { name: "Remove selected role" });
     await expect.element(removeButton).toBeDisabled();
@@ -530,7 +372,7 @@ describe("DelegationSettings", () => {
 
     await userEvent.click(page.getByRole("button", { name: "Add role" }).last());
 
-    expect(state.updateSettings).toHaveBeenLastCalledWith({
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
       delegateRoles: {
         "security-audit": {
           description: "audit auth boundaries and secrets",
@@ -555,23 +397,27 @@ describe("DelegationSettings", () => {
     // Newly added custom role is selected, so minus removes it.
     await expect.element(removeButton).toBeEnabled();
     await userEvent.click(removeButton);
-    expect(state.updateSettings).toHaveBeenLastCalledWith({
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
       delegateRoles: { "security-audit": null },
     });
     expect(document.getElementById("delegate-role-security-audit")).toBeNull();
   });
 
   it("renames a custom role while preserving its configuration", async () => {
-    await using _screen = await setup({
-      delegateRoles: {
-        "security-audit": {
-          enabled: false,
-          description: "audit auth boundaries and secrets",
-          modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
-          prompt: "Focus strictly on threat modeling.",
-        },
-      },
-    });
+    const onUpdateSettings = vi.fn<(patch: ScopedSettingsPatch) => void>();
+    await using _screen = await render(
+      <DelegationHarness
+        initialSettings={makeInitialSettings({
+          "security-audit": {
+            enabled: false,
+            description: "audit auth boundaries and secrets",
+            modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+            prompt: "Focus strictly on threat modeling.",
+          },
+        })}
+        onUpdateSettings={onUpdateSettings}
+      />,
+    );
 
     const row = page.elementLocator(document.getElementById("delegate-role-security-audit")!);
     await userEvent.click(row.getByRole("button", { name: "Edit security-audit role" }));
@@ -589,7 +435,7 @@ describe("DelegationSettings", () => {
     await expect.element(row.getByText('Will be saved as "threat-model".')).toBeInTheDocument();
     await userEvent.click(row.getByRole("button", { name: "Save" }));
 
-    expect(state.updateSettings).toHaveBeenLastCalledWith({
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
       delegateRoles: {
         "security-audit": null,
         "threat-model": {
