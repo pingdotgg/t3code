@@ -1,3 +1,4 @@
+import { isCompactionCommandMessage } from "@t3tools/contracts";
 import type {
   OrchestrationV2ContextHandoff,
   OrchestrationV2ProviderThread,
@@ -9,7 +10,6 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
   historyCost,
-  isCompactionCommand,
   renderHistory,
   selectHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
@@ -86,10 +86,13 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         seen.add(message.itemId);
         return true;
       })
-      // Quoting breaks the command match, so classify first.
+      // Quoting breaks the command match, so classify first. A record stored without the flag may
+      // have lost its attachments, so it keeps its place as an instruction.
       .map((message) => ({
         ...message,
-        ...(isCompactionCommand(message) ? { compactionCommand: true } : {}),
+        ...(isCompactionCommandMessage(message)
+          ? { compactionCommand: message.compactionCommand === true }
+          : {}),
         text: quoteSlashCommands(message.text),
       }));
     const oldContext = quoteSlashCommands(

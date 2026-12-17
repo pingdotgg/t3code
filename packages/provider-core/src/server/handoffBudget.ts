@@ -151,7 +151,7 @@ export function limitCommandOutput(item: OrchestrationV2TurnItem): Orchestration
 }
 
 /** A bare /compact only asks the old provider to compact; it carries no user instruction. */
-export const isCompactionCommand = (message: OrchestrationV2HistoricalMessage): boolean =>
+const isCompactionCommand = (message: OrchestrationV2HistoricalMessage): boolean =>
   message.compactionCommand ?? isCompactionCommandMessage(message);
 
 export function historicalMessage(

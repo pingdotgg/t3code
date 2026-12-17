@@ -570,31 +570,11 @@ describe("handoff delivery", () => {
       }),
   );
 
-  it.effect("delivers the instruction before a bare /compact when delivery trims history", () =>
+  const deliveredIds = (history: ReadonlyArray<OrchestrationV2HistoricalMessage>) =>
     Effect.gen(function* () {
-      const correction = message(
-        "item:correction",
-        "user",
-        "Keep the public API unchanged.\n" + "x".repeat(1_000),
-      );
       let delivered: ReadonlyArray<string> = [];
       yield* deliverContextHandoffs({
-        handoffs: [
-          {
-            ...handoff,
-            history: {
-              ...handoff.history!,
-              messages: [
-                message("item:request", "user", "Review the export"),
-                correction,
-                ...Array.from({ length: 200 }, (_, i) =>
-                  message(`item:a${i}`, "assistant", "x".repeat(400)),
-                ),
-                message("item:compact", "user", "/compact"),
-              ],
-            },
-          },
-        ],
+        handoffs: [{ ...handoff, history: { ...handoff.history!, messages: history } }],
         providerThread,
         budget: 49_142,
         alreadyDeliveredItemIds: new Set(),
@@ -605,7 +585,38 @@ describe("handoff delivery", () => {
           }),
         persist: () => Effect.void,
       });
+      return delivered;
+    });
+  const correction = message(
+    "item:correction",
+    "user",
+    "Keep the public API unchanged.\n" + "x".repeat(1_000),
+  );
+  const assistants = (count: number, size: number) =>
+    Array.from({ length: count }, (_, i) => message(`item:a${i}`, "assistant", "x".repeat(size)));
+
+  it.effect("delivers the instruction before a bare /compact when delivery trims history", () =>
+    Effect.gen(function* () {
+      const delivered = yield* deliveredIds([
+        message("item:request", "user", "Review the export"),
+        correction,
+        ...assistants(200, 400),
+        { ...message("item:compact", "user", "/compact"), compactionCommand: true },
+      ]);
       assert.include(delivered, correction.itemId);
+    }),
+  );
+
+  it.effect("keeps an unclassified stored /compact as an instruction at delivery", () =>
+    Effect.gen(function* () {
+      const compact = message("item:compact", "user", "/compact");
+      const delivered = yield* deliveredIds([
+        message("item:request", "user", "Review the export"),
+        correction,
+        compact,
+        ...assistants(100, 500),
+      ]);
+      assert.include(delivered, compact.itemId);
     }),
   );
 
