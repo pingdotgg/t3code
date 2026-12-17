@@ -83,7 +83,7 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { AgentElapsed, WorkflowMemberElapsed } from "./AgentElapsed";
-import { SubagentMark } from "./SubagentMark";
+import { SubagentMark, ThreadSubagentMark } from "./SubagentMark";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { phaseElapsed } from "./ThreadLineageWorkflowRow";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
@@ -392,7 +392,7 @@ function RemoteSubagentRow(props: {
         title={title}
         titleBadge={
           <>
-            <SubagentMark childRef={childRef} status={row.status} />
+            <SubagentMark shell={childShell} status={row.status} />
             <span className="shrink-0 text-2xs text-muted-foreground">
               <T>
                 on <Var>{remoteChild.label}</Var>
@@ -559,7 +559,19 @@ function SubagentRowItem(props: {
                   ) : null
                 }
                 title={member.title}
-                titleBadge={openDot(memberThreadId)}
+                titleBadge={
+                  <>
+                    <ThreadSubagentMark
+                      childRef={
+                        memberThreadId === null
+                          ? null
+                          : scopeThreadRef(ctx.threadRef.environmentId, memberThreadId)
+                      }
+                      status={member.status}
+                    />
+                    {openDot(memberThreadId)}
+                  </>
+                }
                 trailing={
                   <span className={memberFailed ? "text-destructive" : "text-muted-foreground"}>
                     {member.cached ? (
@@ -651,7 +663,7 @@ function SubagentRowItem(props: {
         title={title}
         titleBadge={
           <>
-            <SubagentMark
+            <ThreadSubagentMark
               childRef={
                 childThreadId === null
                   ? null

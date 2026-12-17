@@ -1050,12 +1050,7 @@ export const SONDER_THEME: ThemeDefinition = {
       terminalScrollbarHover: "#3a3a3a",
     },
   },
-  css: `[data-testid="sidebar-row-card"] > div {
-  padding-block: calc(var(--sidebar-content-inset) + 2px);
-  height: auto;
-  min-height: calc(var(--sidebar-card-height) + 4px);
-}
-[data-chat-composer-surface] {
+  css: `[data-chat-composer-surface] {
   padding: 4px;
 }
 `,

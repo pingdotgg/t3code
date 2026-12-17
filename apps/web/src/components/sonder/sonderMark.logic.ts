@@ -44,12 +44,10 @@ const SQUARES = { master: squaresFor("master"), small: squaresFor("small") };
 export const SONDER_SMALL_SQUARES = SQUARES.small;
 export const sonderSquares = (cut: SonderCut): readonly SonderSquare[] => SQUARES[cut];
 
-export function deriveSonderMarkState(input: SonderMarkInput): SonderMarkState {
-  const steps = input.planSteps;
-  const lit =
-    steps && steps.length > 0
-      ? Math.round((8 * steps.filter((step) => step.status === "completed").length) / steps.length)
-      : 0;
+const litSquares = (done: number, total: number) =>
+  total > 0 ? Math.round((8 * done) / total) : 0;
+
+function buildMarkState(input: Omit<SonderMarkInput, "planSteps">, lit: number): SonderMarkState {
   const percent = input.contextPercent;
   return {
     lit,
@@ -61,6 +59,14 @@ export function deriveSonderMarkState(input: SonderMarkInput): SonderMarkState {
         : "off",
     diamondFill: percent === null ? 0 : Math.min(1, Math.max(0, percent / 100)),
   };
+}
+
+export function deriveSonderMarkState(input: SonderMarkInput): SonderMarkState {
+  const steps = input.planSteps ?? [];
+  return buildMarkState(
+    input,
+    litSquares(steps.filter((step) => step.status === "completed").length, steps.length),
+  );
 }
 
 export function shellMarkState(
@@ -75,17 +81,15 @@ export function shellMarkState(
   >,
 ): SonderMarkState {
   const progress = shell.planProgress;
-  return deriveSonderMarkState({
-    planSteps: progress
-      ? Array.from({ length: progress.total }, (_, index) => ({
-          status: index < progress.done ? ("completed" as const) : ("pending" as const),
-        }))
-      : null,
-    working: shell.runtime?.status === "running",
-    needsUser:
-      shell.hasPendingApprovals ||
-      shell.hasPendingUserInput ||
-      (shell.pendingSubagentRequest ?? null) !== null,
-    contextPercent: shell.contextPercent ?? null,
-  });
+  return buildMarkState(
+    {
+      working: shell.runtime?.status === "running",
+      needsUser:
+        shell.hasPendingApprovals ||
+        shell.hasPendingUserInput ||
+        (shell.pendingSubagentRequest ?? null) !== null,
+      contextPercent: shell.contextPercent ?? null,
+    },
+    progress ? litSquares(progress.done, progress.total) : 0,
+  );
 }

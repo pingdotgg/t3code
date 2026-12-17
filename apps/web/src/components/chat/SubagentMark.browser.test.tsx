@@ -9,8 +9,8 @@ describe("SubagentMark", () => {
   it("pulses for a running subagent with no shell and stays still once it completed", async () => {
     await using screen = await render(
       <>
-        <SubagentMark childRef={null} status="running" />
-        <SubagentMark childRef={null} status="completed" />
+        <SubagentMark shell={null} status="running" />
+        <SubagentMark shell={null} status="completed" />
       </>,
     );
 
