@@ -4,10 +4,13 @@ import * as NodeModule from "node:module";
 const requireForFfi = NodeModule.createRequire(import.meta.url);
 
 const KERNEL32 = "t3-kernel32";
-// AssignProcessToJobObject needs both rights; GetProcessTimes needs the third.
 const PROCESS_TERMINATE = 0x0001;
 const PROCESS_SET_QUOTA = 0x0100;
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+// AssignProcessToJobObject needs the first two rights; GetProcessTimes needs the third.
+const ASSIGN_ACCESS = PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION;
+// A process can deny any one right, and that fails the whole open: ask only for what ending needs.
+const END_ACCESS = PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION;
 const TH32CS_SNAPPROCESS = 0x2;
 const JOB_OBJECT_BASIC_LIMIT_INFORMATION = 2;
 const JOB_OBJECT_LIMIT_ACTIVE_PROCESS = 0x8;
@@ -61,12 +64,8 @@ const callWithBuffers = (funcName: string, handle: bigint, buffers: ReadonlyArra
   return written.map((bytes) => Buffer.from(bytes));
 };
 
-const openProcess = (pid: number) =>
-  call(
-    "OpenProcess",
-    [PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid],
-    true,
-  ) as bigint;
+const openProcess = (pid: number, access: number) =>
+  call("OpenProcess", [access, 0, pid], true) as bigint;
 
 /** Creation time as a FILETIME count; GetProcessTimes also writes exit, kernel and user times. */
 const creationTime = (process: bigint) =>
@@ -189,7 +188,7 @@ const terminateJob = (job: bigint, spare: (executable: string) => boolean) => {
     limitActiveProcesses(job, 1);
     let spared = false;
     for (const pid of jobPids(job)) {
-      const member = openProcess(pid);
+      const member = openProcess(pid, END_ACCESS);
       if (member === 0n) continue;
       const executable = isInJob(member, job) ? imagePath(member) : "";
       if (executable === "") call("CloseHandle", [member], false);
@@ -225,7 +224,7 @@ const assignDescendants = (job: bigint, rootPid: number, rootCreated: bigint) =>
     for (const [pid, parent] of parents) {
       if (seen.has(pid) || !held.has(parent)) continue;
       seen.add(pid);
-      const child = openProcess(pid);
+      const child = openProcess(pid, ASSIGN_ACCESS);
       if (child === 0n) continue;
       const created = creationTime(child);
       if (created !== undefined && created >= rootCreated && assign(job, child)) {
@@ -253,7 +252,7 @@ export function windowsKillJob(pid: number): WindowsKillJob | undefined {
   try {
     const job = call("CreateJobObjectW", [0n, 0n], true) as bigint;
     if (job === 0n) return undefined;
-    const target = openProcess(pid);
+    const target = openProcess(pid, ASSIGN_ACCESS);
     const assigned = target !== 0n && assign(job, target);
     const created = assigned ? creationTime(target) : undefined;
     if (target !== 0n) call("CloseHandle", [target], false);
