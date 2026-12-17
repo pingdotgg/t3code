@@ -1,8 +1,5 @@
-import {
-  SONDER_DIAMOND_HALF_DIAGONAL,
-  SONDER_SMALL_SQUARES,
-  shellMarkState,
-} from "./components/sonder/sonderMark.logic";
+import { shellMarkState } from "./components/sonder/sonderMark.logic";
+import { BISCUIT_PATH, BISCUIT_PROMPT_PATH } from "./components/T3Wordmark";
 
 export type TrayMarkState = { lit: number; diamond: boolean };
 
@@ -20,31 +17,35 @@ export function trayMarkState(shells: Iterable<TrayShell>): TrayMarkState {
   return { lit: Math.min(8, running), diamond };
 }
 
-const DIM_ALPHA = 0.3;
+const RUNNING = "#3fb950";
 const NEEDS_YOU = "#f5a524";
 
-/** White squares on transparent; the desktop host darkens them for a light taskbar. */
+/**
+ * The white biscuit with its prompt cut out, plus a status dot: green while agents run, amber when
+ * one needs you. Cuts stay transparent so the host's light-taskbar recolor only darkens the biscuit.
+ */
 function drawTrayImage(state: TrayMarkState, size: 16 | 32): string | null {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
   const context = canvas.getContext("2d");
   if (!context) return null;
-  const scale = size / 100;
-  context.scale(scale, scale);
+  context.scale(size / 100, size / 100);
   context.fillStyle = "white";
-  SONDER_SMALL_SQUARES.forEach(({ x, y, size: side }, index) => {
-    context.globalAlpha = index < state.lit ? 1 : DIM_ALPHA;
-    context.fillRect(x, y, side, side);
-  });
-  const half = SONDER_DIAMOND_HALF_DIAGONAL.small;
-  context.globalAlpha = state.diamond ? 1 : DIM_ALPHA;
-  context.fillStyle = state.diamond ? NEEDS_YOU : "white";
+  const biscuit = new Path2D(BISCUIT_PATH);
+  // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- CanvasRenderingContext2D.fill, not Array.fill
+  context.fill(biscuit);
+  context.globalCompositeOperation = "destination-out";
+  context.lineWidth = 9;
+  context.lineCap = "round";
+  context.lineJoin = "round";
+  context.stroke(new Path2D(BISCUIT_PROMPT_PATH));
   context.beginPath();
-  context.moveTo(50, 50 - half);
-  context.lineTo(50 + half, 50);
-  context.lineTo(50, 50 + half);
-  context.lineTo(50 - half, 50);
-  context.closePath();
+  context.arc(80, 80, 24, 0, Math.PI * 2);
+  context.fill();
+  context.globalCompositeOperation = "source-over";
+  context.fillStyle = state.diamond ? NEEDS_YOU : RUNNING;
+  context.beginPath();
+  context.arc(80, 80, 17, 0, Math.PI * 2);
   context.fill();
   return canvas.toDataURL("image/png");
 }
