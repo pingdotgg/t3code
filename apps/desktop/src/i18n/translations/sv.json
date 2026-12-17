@@ -210,23 +210,32 @@
   "4f12f349194f1c68": "WSL-backend är fortfarande inte tillgänglig",
   "d632cb7228287039": "T2 Code will use the Windows backend for this launch and retry WSL the next time the app starts.",
   "1d2cdba7f33a334f": "WSL-backend kunde inte starta",
-  "4e1b2550877dbda5": "Falling back to the Windows backend so T2 Code can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed.",
-  "110767743d9d5d08": "Another T2 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t2 update`. If the older launcher cannot update, run `t2 service uninstall` and optionally reinstall with `t2 service install` from a current CLI. Use `npx @t2code/cli@latest` if `t2` is missing or outdated, and pass `--base-dir` with the service's T2 home to each command. Then reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server.",
-  "39267869f7b66ed5": [
-    "The T2 Code background service is using this T2 home (PID ",
+  "c3833e8fb4e7d79b": "Faller tillbaka på Windows-backend så att T2 Code kan öppnas. Aktivera WSL-backend igen i Inställningar > Delning och åtkomst när WSL-distributionen är åtgärdad.",
+  "f2fcf18e12c0e62e": "En annan T2 Code-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `t3 update`. Om den äldre startaren inte kan uppdatera kör du `t3 service uninstall` och installerar eventuellt om med `t3 service install` från ett aktuellt CLI. Använd `npx t3@latest` om `t3` saknas eller är inaktuellt, och skicka med `--base-dir` med tjänstens T2-hemkatalog till varje kommando. Öppna sedan T2 Code igen. Du kan också ange en separat T2CODE_HOME och parkoppla med servern som körs.",
+  "f0c0472d40ded9c8": [
+    "En annan T2 Code-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `t3 update`. Om den äldre startaren inte kan uppdatera kör du `t3 service uninstall` och installerar eventuellt om med `t3 service install` från ett aktuellt CLI. Använd `npx t3@latest` om `t3` saknas eller är inaktuellt, och skicka med `",
+    ["flag"],
+    "` till varje kommando. Öppna sedan T2 Code igen. Du kan också ange en separat T2CODE_HOME och parkoppla med servern som körs."
+  ],
+  "da633553704329ef": [
+    "T2 Codes bakgrundstjänst använder den här T2-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Stop it with `t2 service uninstall`, passing `--base-dir` with this T2 home, and reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
+    "). Stoppa den med `",
+    ["command"],
+    "` och öppna T2 Code igen. Du kan också ange en separat T2CODE_HOME och parkoppla med servern som körs."
   ],
-  "f78a2362aa2cd976": [
-    "The T2 Code background service is using this T2 home (PID ",
+  "8d2a42527fff502b": [
+    "T2 Codes bakgrundstjänst använder den här T2-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Stop it with `t2 service uninstall`, passing `--base-dir` with this T2 home, and reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
+    "). Stoppa den med `",
+    ["command"],
+    "` och öppna T2 Code igen. Du kan också ange en separat T2CODE_HOME och parkoppla med servern som körs."
   ],
   "b19c9514f1ce38f9": [
     "Another T2 Code server (for example `t2 serve`, or one started over SSH) is using this T2 home (PID ",

@@ -1,5 +1,6 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
+import { pullRequestComposerContext } from "@t2code/client-runtime/pull-request-agent-tasks";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 const { enqueueNewChat, restoreDraftAttachments } = vi.hoisted(() => ({
@@ -92,6 +93,7 @@ vi.mock("./threads.ts", () => ({
 import * as drafts from "./composerDrafts.ts";
 import { beginNewChatFromPullRequest, newChatDraftAtom, newChatSent, pendingTasksAtom, resetNewChat, selectNewChatProject, restoreUnsentNewChats, sendNewChat, startNewChat, updateNewChat } from "./newChat.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { addPullRequestContext } from "./reviewComments.ts";
 
 const unsentSettings = Atom.make<object>({}).pipe(Atom.keepAlive);
 const queued = Atom.make<object | null>({}).pipe(Atom.keepAlive);
@@ -223,4 +225,26 @@ it("holds an incoming share until the sent draft is reset, and releases it when 
   const failing = sendNewChat(sent.threadId, () => Promise.reject(new Error("disk full")));
   await newChatSent(sent.threadId);
   await expect(failing).rejects.toThrow("disk full");
+});
+
+it("keeps the pull request chip for retry when the outbox could not be read", async () => {
+  const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+  const chip = pullRequestComposerContext(
+    {
+      number: 123,
+      title: "Fix the build",
+      url: pullRequestReference,
+      headBranch: "fix-build",
+      baseBranch: "main",
+      state: "open",
+      isDraft: false,
+    },
+    "pr-123",
+  );
+  addPullRequestContext(ref, chip);
+  enqueueNewChat.mockResolvedValueOnce(null);
+
+  expect((await send()).failure).toEqual(expect.any(String));
+  expect((await send()).failure).toBeNull();
+  expect(enqueueNewChat.mock.calls[1]?.[0].context?.records).toEqual([chip]);
 });

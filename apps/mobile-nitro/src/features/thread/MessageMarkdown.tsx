@@ -1,44 +1,22 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { AssetResource } from "@t3tools/contracts/assets";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type {
-  OrchestrationV2MessageMediaSizes,
-  OrchestrationV2ProjectedTurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
-import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
-import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
-import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
-import {
-  findLatestTurnChangingFile,
-  type ThreadCheckpointSummary,
-} from "@t3tools/client-runtime/state/thread-checkpoints";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
-import {
-  agentDelegateWorktrees,
-  agentGitDirectories,
-  agentWorkingDirectories,
-  findReplyFileBeyondWorkspacePath,
-  WORKSPACE_BASENAME_LOOKUP_LIMIT,
-  workspaceLinkLookupQuery,
-} from "@t3tools/client-runtime/workspace-basename-lookup";
-import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
-import { resolveMarkdownLinkPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
-import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
-import {
-  fileBasename,
-  isAbsolutePath,
-  resolveWorkspaceFilePath,
-  workspaceRelativeFilePath,
-} from "@t3tools/shared/path";
-import {
-  hostedThreadLink,
-  parseThreadLinkHref,
-  type ThreadLink,
-  threadLinkCandidates,
-} from "@t3tools/shared/threadLinks";
+import type { AssetResource } from "@t2code/contracts/assets";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { OrchestrationV2MessageMediaSizes, OrchestrationV2ProjectedTurnItem } from "@t2code/contracts/orchestrationV2";
+import { markdownImageSizeKey } from "@t2code/shared/markdownLinks";
+import type { OrchestrationV2MessageMediaSizes, OrchestrationV2ProjectedTurnItem } from "@t2code/contracts";
+import { offersLinkedEnvironments } from "@t2code/client-runtime/link-request";
+import { resolveLinkedThreadOpen } from "@t2code/client-runtime/linked-thread";
+import { formatFilePathForClipboard } from "@t2code/client-runtime/media-actions";
+import { projectPanelPath } from "@t2code/client-runtime/project-entry-path";
+import { findLatestTurnChangingFile, type ThreadCheckpointSummary } from "@t2code/client-runtime/state/thread-checkpoints";
+import { executeAtomQuery } from "@t2code/client-runtime/state/runtime";
+import { agentDelegateWorktrees, agentGitDirectories, agentWorkingDirectories, findReplyFileBeyondWorkspacePath, WORKSPACE_BASENAME_LOOKUP_LIMIT, workspaceLinkLookupQuery, findAgentReplyFile } from "@t2code/client-runtime/workspace-basename-lookup";
+import { renderCodexInlineDirectivesAsMarkdown } from "@t2code/shared/codexMarkdownDirectives";
+import { resolveMarkdownLinkPath, resolvePathLinkTarget } from "@t2code/shared/fileLinks";
+import { hostPreviewMimeTypeFromExtension } from "@t2code/shared/filePreview";
+import { fileBasename, isAbsolutePath, resolveWorkspaceFilePath, workspaceRelativeFilePath } from "@t2code/shared/path";
+import { hostedThreadLink, parseThreadLinkHref, type ThreadLink, threadLinkCandidates } from "@t2code/shared/threadLinks";
 import { msg } from "gt-i18n";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -47,12 +25,7 @@ import { Image, Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
 import { m, type MessageResolver, useMessages } from "../../i18n/messages.ts";
-import {
-  copyText,
-  notifyClipboardWriteStart,
-  openUrl,
-  subscribeClipboardWriteStart,
-} from "../../platform/native.ts";
+import { copyText, notifyClipboardWriteStart, openUrl, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { refreshAssetUrl, useAssetUrlState, useImageAssetUrlState } from "../../state/assets.ts";
 import { environmentPresentations } from "../../state/environments.ts";
@@ -63,13 +36,7 @@ import { readEnvironmentPreviewTunnelOff } from "../../state/preview.ts";
 import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment } from "../../state/server.ts";
-import {
-  environmentProjects,
-  environmentThreadDetails,
-  environmentThreadShells,
-  projectAtomOrNone,
-  threadFamilies,
-} from "../../state/threads.ts";
+import { environmentProjects, environmentThreadDetails, environmentThreadShells, projectAtomOrNone, threadFamilies } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useAssetImageLoader } from "../../ui/assetImages.ts";
@@ -83,36 +50,13 @@ import { forgeMediaUri } from "../forge/forgeMediaSource.ts";
 import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
 import type { MarkdownStyleVariant } from "../markdown/markdownStyle.ts";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
-import {
-  extractInlineMarkdownImageUrls,
-  inlineVideoLinks,
-  joinLinksJson,
-  markdownLinkUrls,
-  markdownParts,
-  rewriteInlineMarkdownImageUrls,
-} from "../markdown/markdownDocument.ts";
+import { extractInlineMarkdownImageUrls, inlineVideoLinks, joinLinksJson, markdownLinkUrls, markdownParts, rewriteInlineMarkdownImageUrls } from "../markdown/markdownDocument.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { openThreadPullRequest } from "./git/threadGit.ts";
 import { hasMentionCandidates, type MentionLinkTarget, useMentionLinks } from "./mentionLinks.ts";
-import {
-  type MessageLinkMenuItemId,
-  type MessageLinkTarget,
-  messageLinkMenuItems,
-  messageLinkTarget,
-  threadLinkRef,
-  threadLinkStep,
-} from "./messageLinks.ts";
-import {
-  buildMessageImageGallery,
-  type MessageImageContext,
-  type MessageImageGallery,
-  type ResolvedMessageMedia,
-  resolveMessageMedia,
-} from "./messageImageSource.ts";
-import {
-  type ThreadInspectorPreviewTarget,
-  useThreadInspectorPreviewOpener,
-} from "./threadInspectorContext.ts";
+import { type MessageLinkMenuItemId, type MessageLinkTarget, messageLinkMenuItems, messageLinkTarget, threadLinkRef, threadLinkStep } from "./messageLinks.ts";
+import { buildMessageImageGallery, type MessageImageContext, type MessageImageGallery, type ResolvedMessageMedia, resolveMessageMedia } from "./messageImageSource.ts";
+import { type ThreadInspectorPreviewTarget, useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import { hasThreadLinks, useThreadLinkChips } from "./threadLinkChips.ts";
 import { cachedImageDimensions, displaySize, rememberImageDimensions } from "./ViewedImages.tsx";
 
@@ -396,7 +340,7 @@ export function openThreadLink(navigation: Navigation, via: ScopedThreadRef, lin
   );
 }
 
-// The environment's own server serves T3 Code, so its thread routes open in the app.
+// The environment's own server serves T2 Code, so its thread routes open in the app.
 function readEnvironmentAppOrigins(environmentId: EnvironmentId): ReadonlyArray<string> {
   const connection = appAtomRegistry.get(
     environmentSession.preparedConnectionValueAtom(environmentId),

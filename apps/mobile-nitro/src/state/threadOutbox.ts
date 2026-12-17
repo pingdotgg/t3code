@@ -10,6 +10,7 @@ import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
 import { OrchestrationMessageContext } from "@t2code/contracts/composerContext";
 import { ModelSelection } from "@t2code/contracts/modelSelection";
 import { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
+import { type ChatAttachment } from "@t2code/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t2code/shared/composerContextReferences";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -250,8 +251,10 @@ const inFlight = new Set<MessageId>();
  */
 type DeliveredChat = Pick<
   QueuedNewChat,
-  "environmentId" | "threadId" | "messageId" | "text" | "createdAt" | "attachments"
->;
+  "environmentId" | "threadId" | "messageId" | "text" | "createdAt" | "failure"
+> & {
+  readonly attachments: QueuedNewChat["attachments"] | ReadonlyArray<ChatAttachment>;
+};
 const deliveredChatsAtom = Atom.make<ReadonlyArray<DeliveredChat>>([]).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:thread-outbox:delivered"),
@@ -398,7 +401,7 @@ async function deliver(chat: QueuedNewChat) {
     );
     if (signal.aborted) return;
     if (result._tag === "Success") {
-      await finish(chat);
+      await finish(chat, uploaded.references);
       return;
     }
     await retryOrFail(chat, result.cause, mNow(msg("The thread could not be started.")));
@@ -471,7 +474,7 @@ function drain(sending: ReadonlyArray<QueuedNewChat>) {
   }
 }
 
-let started: Promise<void> | undefined;
+let started: Promise<boolean> | undefined;
 
 function readPairings() {
   return OutboxPairings.pipe(

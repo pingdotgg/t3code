@@ -3,8 +3,11 @@ package com.margelo.nitro.app.t2platform
 import android.Manifest
 import android.app.Activity
 import android.app.Application
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -27,6 +30,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
@@ -208,6 +212,12 @@ class HybridT2Platform : HybridT2PlatformSpec() {
 
   override fun readCacheFileSync(path: String): String? =
     runCatching { cacheFile(path).takeIf(File::isFile)?.readText(Charsets.UTF_8) }.getOrNull()
+
+  override fun copyCacheFile(path: String, destination: String): Promise<String> =
+    Promise.async {
+      val copy = cacheFile(path).copyTo(cacheFile(destination))
+      Uri.fromFile(copy).toString()
+    }
 
   override fun readCacheFileBytes(path: String): Promise<ArrayBuffer> =
     Promise.async {
@@ -603,12 +613,61 @@ class HybridT2Platform : HybridT2PlatformSpec() {
     T2AndroidAppShortcutsStore.setListener(listener)
   }
 
+  // Android has no App Intents catalog; widget actions still reach JS through the listener.
+  override fun setIntentCatalog(json: String) {}
+
+  override fun setIntentListener(listener: Callback<(envelopeJson: String) -> Unit>?) {
+    T2AndroidIntentStore.setListener(listener)
+  }
+
+  // Widget actions open the app and nothing waits for a reply, but a failure still needs a word.
+  override fun resolveIntent(id: String, replyJson: String) {
+    val reply = runCatching { JSONObject(replyJson) }.getOrNull() ?: return
+    if (reply.optBoolean("ok", true)) return
+    val message = reply.optString("message").takeIf { it.isNotBlank() } ?: return
+    mainHandler.post { Toast.makeText(AndroidHost.context, message, Toast.LENGTH_LONG).show() }
+  }
+
+  override fun readHomeWidgetEdits(): String =
+    T2AndroidHomeWidgetEdits.read(AndroidHost.context).toString()
+
+  override fun removeHomeWidgetEdits(keys: Array<String>, revs: DoubleArray) {
+    T2AndroidHomeWidgetEdits.update(AndroidHost.context) { edits ->
+      keys.forEachIndexed { index, key ->
+        val stored = edits.optJSONObject(key)?.optDouble("rev", 0.0) ?: return@forEachIndexed
+        if (stored == revs.getOrNull(index)) edits.remove(key)
+      }
+    }
+  }
+
+  override fun requestPinHomeWidget(key: String): Boolean {
+    val context = AndroidHost.context
+    val manager = AppWidgetManager.getInstance(context)
+    if (!manager.isRequestPinAppWidgetSupported) return false
+    // The app module owns the provider and receiver; this module only knows their names.
+    val provider = ComponentName(context.packageName, "com.t2tools.nitrotrial.HomeWidgetProvider")
+    val pinned = Intent()
+      .setClassName(context, "com.t2tools.nitrotrial.HomeWidgetPinnedReceiver")
+      .putExtra(EXTRA_PINNED_WIDGET_KEY, key)
+    // Mutable so the launcher can add the new widget's id; explicit, so only our receiver gets it.
+    val callback = PendingIntent.getBroadcast(
+      context,
+      // Unique per request, so a second pin can't replace the first one's widget key.
+      requestSeq.incrementAndGet(),
+      pinned,
+      PendingIntent.FLAG_UPDATE_CURRENT or
+        (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0),
+    )
+    return manager.requestPinAppWidget(provider, null, callback)
+  }
+
   private fun privateKey(scalar: ArrayBuffer) =
     KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(BigInteger(1, scalar.toByteArray()), P256))
 
   companion object : HybridT2PlatformSpec.Companion {
     const val EXTRA_NOTIFICATION_BODY = "com.t2tools.nitrotrial.NOTIFICATION_BODY"
     const val EXTRA_SHORTCUT_HREF = T2AndroidAppShortcutsStore.EXTRA_SHORTCUT_HREF
+    const val EXTRA_PINNED_WIDGET_KEY = "com.t2tools.nitrotrial.PINNED_WIDGET_KEY"
     private const val STARTUP_TAG = "T2Startup"
     private const val PERMS_PREFS = "com.t2tools.nitrotrial.permissions"
     private const val KEY_ASKED_NOTIF = "asked_post_notifications"
@@ -642,6 +701,11 @@ class HybridT2Platform : HybridT2PlatformSpec() {
 
     fun handleAppShortcut(href: String) {
       T2AndroidAppShortcutsStore.emitShortcut(href)
+    }
+
+    /** A Home Screen widget action for JS, such as `{ action: "sendMessage", … }`. */
+    fun handleWidgetAction(requestJson: String) {
+      T2AndroidIntentStore.emit(requestJson)
     }
 
     fun handlePushToken(token: String) {
@@ -1021,10 +1085,10 @@ private object AndroidDeviceSignals {
         }
         override fun onActivityPaused(activity: Activity) {}
         override fun onActivityStopped(activity: Activity) {
-          if (activity.isChangingConfigurations) return
+          // The recreated activity's onActivityStarted re-increments, so always decrement here.
           val wentBackground = synchronized(lock) {
             startedActivities = (startedActivities - 1).coerceAtLeast(0)
-            startedActivities == 0
+            startedActivities == 0 && !activity.isChangingConfigurations
           }
           if (wentBackground) updateState("background")
         }

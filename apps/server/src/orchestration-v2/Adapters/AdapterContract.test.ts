@@ -1,6 +1,6 @@
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { ClaudeSettings, CodexSettings } from "@t2code/contracts/settings";
-import { AcpProviderCapabilitiesV2, makeAcpAdapterV2, type AcpAdapterV2Flavor } from "@t2code/provider-acp/server/adapter";
+import { AcpProviderCapabilities, makeAcpAdapter, type AcpAdapterFlavor } from "@t2code/provider-acp/server/adapter";
 import { AcpScript, makeAcpContractDriver } from "@t2code/provider-acp/testing";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as AdapterContract from "@t2code/provider-testing/adapterContract";
@@ -14,11 +14,13 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../../config.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
-import { makeAntigravityAdapterV2 } from "./AntigravityAdapterV2.ts";
-import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
+import { makeAntigravityAdapter } from "./AntigravityAdapter.ts";
+import * as ClaudeAdapter from "./ClaudeAdapter.ts";
 import { claudeRunnerError, makeFakeClaudeQueryRunner, type FakeClaudeQueryOptions } from "./ClaudeQueryFake.ts";
-import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
+import { CODEX_DEFAULT_INSTANCE_ID, CODEX_DRIVER_KIND } from "./CodexAdapterSupport.ts";
+import * as CodexAdapter from "./CodexAdapter.ts";
 import { codexTransportError, makeFakeCodexClient, type FakeCodexClientOptions } from "./CodexFakeClient.ts";
 
 const GENERIC_ACP_DRIVER = ProviderDriverKind.make("acpRegistry");
@@ -31,12 +33,12 @@ AdapterContract.suite(
     makeAdapter: ({ attach }) =>
       Effect.gen(function* () {
         const selfInvocation = yield* resolveSelfInvocation();
-        const flavor: AcpAdapterV2Flavor = {
+        const flavor: AcpAdapterFlavor = {
           driver: GENERIC_ACP_DRIVER,
-          capabilities: AcpProviderCapabilitiesV2,
+          capabilities: AcpProviderCapabilities,
           makeRuntime: (input) => Effect.succeed(attach(input)),
         };
-        return yield* makeAcpAdapterV2({
+        return yield* makeAcpAdapter({
           instanceId: ProviderInstanceId.make("acp-contract"),
           flavor,
           selfInvocation,
@@ -46,7 +48,7 @@ AdapterContract.suite(
 );
 
 AdapterContract.suite(
-  "AntigravityAdapterV2",
+  "AntigravityAdapter",
   makeAcpContractDriver({
     driver: ProviderDriverKind.make("antigravity"),
     defaultModel: "gemini-3.1-pro",
@@ -58,7 +60,7 @@ AdapterContract.suite(
     makeAdapter: ({ attach }) =>
       Effect.gen(function* () {
         const selfInvocation = yield* resolveSelfInvocation();
-        return yield* makeAntigravityAdapterV2({
+        return yield* makeAntigravityAdapter({
           instanceId: ProviderInstanceId.make("antigravity-contract"),
           selfInvocation,
           makeRuntime: (input) => Effect.succeed(attach(input)),
@@ -82,8 +84,8 @@ const makeTestClaudeAdapter = (queryOptions: FakeClaudeQueryOptions = {}) =>
       prefix: "t2-claude-contract-att-",
     });
     const fake = yield* makeFakeClaudeQueryRunner(queryOptions);
-    const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
-      instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+    const adapter = yield* ClaudeAdapter.makeClaudeAdapter({
+      instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
       settings: DEFAULT_CLAUDE_SETTINGS,
       environment: {},
       attachmentsDir,
@@ -96,7 +98,7 @@ const makeTestClaudeAdapter = (queryOptions: FakeClaudeQueryOptions = {}) =>
     return { adapter, controller: fake.controller };
   });
 
-AdapterContract.suite("ClaudeAdapterV2", {
+AdapterContract.suite("ClaudeAdapter", {
   driver: CLAUDE_DRIVER,
   defaultModel: "claude-sonnet-4-6",
   idle: () => makeTestClaudeAdapter(),
@@ -190,18 +192,18 @@ const codexExtraLayer = Layer.mergeAll(
 const makeTestCodexAdapter = (clientOptions: FakeCodexClientOptions = {}) =>
   Effect.gen(function* () {
     const fake = yield* makeFakeCodexClient(clientOptions);
-    const adapter = yield* CodexAdapterV2.createCodexAdapterV2({
-      instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+    const adapter = yield* CodexAdapter.createCodexAdapter({
+      instanceId: CODEX_DEFAULT_INSTANCE_ID,
       displayName: undefined,
       environment: [],
       enabled: true,
       config: DEFAULT_CODEX_SETTINGS,
-    }).pipe(Effect.provide(fake.factoryLayer));
+    }).pipe(Effect.provide(Layer.merge(fake.factoryLayer, ServerSettings.layerTest())));
     return { adapter, controller: fake.controller };
   });
 
-AdapterContract.suite("CodexAdapterV2", {
-  driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+AdapterContract.suite("CodexAdapter", {
+  driver: CODEX_DRIVER_KIND,
   defaultModel: "gpt-5.4",
   layer: codexExtraLayer,
   idle: () => makeTestCodexAdapter(),

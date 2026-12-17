@@ -4,8 +4,10 @@ import type { OrchestrationProjectShell } from "@t2code/contracts/orchestrationP
 import type { OrchestrationV2DomainEvent } from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import { CommandId, EventId, MessageId, RunId, type IssueTrackerProjectBinding, type OrchestrationV2DomainEvent } from "@t2code/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { IssueTrackerError, type StandaloneIssueTrackerApi } from "@t2code/source-control-core/server/IssueTracker";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -142,38 +144,105 @@ interface HarnessOptions {
 
 const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: HarnessOptions = {}) {
   const links = yield* Ref.make<ReadonlyArray<ThreadIssueService.LinkThreadIssueInput>>([]);
-  const layerDependencies = Layer.mergeAll(
-    projectLayer,
-    Layer.mock(Orchestrator.OrchestratorV2)({
-      getThreadShell: (id) => Effect.succeed(id === THREAD_ID ? makeThread(issues) : null),
-    }),
-    issueLayer ??
-      Layer.mock(IssueService.IssueService)({
-        detail: () => Effect.succeed(detail),
-        linkMetadata: () => Effect.succeed(detail),
-        projectScope: (projectId) =>
-          Effect.succeed({
-            projectId,
-            tracker: GITHUB,
-            host: "github.com",
-            scope: "ashutoshpw/t2code",
-          }),
-        resolveUrl: (url) =>
-          Effect.succeed({
-            projectId: PROJECT_ID,
-            tracker: GITHUB,
-            host: "github.com",
-            scope: "ashutoshpw/t2code",
-            key: url.split("/").at(-1)!,
-            writable: true,
-          }),
-      }),
-    Layer.mock(ThreadIssueService.ThreadIssueService)({
-      link: (input) =>
-        Ref.update(links, (recorded) => [...recorded, input]).pipe(
-          Effect.as({ alreadyLinked: false }),
-        ),
-      unlink: () => Effect.succeed({ wasLinked: true }),
+  const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
+    prefix: "t2-mcp-issues-",
+    name: "mcp-issues",
+    environmentDescriptor: {
+      environmentId: ENVIRONMENT_ID,
+      label: "Test",
+      platform: { os: "linux", arch: "x64" },
+      serverVersion: "0.0.0",
+      capabilities: { repositoryIdentity: false },
+    },
+  });
+  const layerSeed = Layer.effectDiscard(
+    Effect.gen(function* () {
+      const projectStore = yield* ProjectStore.ProjectStoreV2;
+      yield* projectStore.apply({
+        sequence: 1,
+        eventId: EventId.make("seed:project:issues"),
+        aggregateKind: "project",
+        aggregateId: PROJECT_ID,
+        occurredAt: project.createdAt,
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        type: "project.created",
+        payload: {
+          projectId: PROJECT_ID,
+          title: project.title,
+          workspaceRoot: project.workspaceRoot,
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: project.createdAt,
+          updatedAt: project.updatedAt,
+        },
+      });
+      const eventSink = yield* EventSink.EventSinkV2;
+      const shell = {
+        ...liveThreadShell(THREAD_ID),
+        projectId: PROJECT_ID,
+      };
+      const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
+        {
+          id: EventId.make("seed:thread:issues"),
+          type: "thread.created",
+          threadId: THREAD_ID,
+          occurredAt: DateTime.makeUnsafe(0),
+          payload: idleThreadProjection(shell).thread,
+        },
+        {
+          id: EventId.make("seed:run:issues"),
+          type: "run.created",
+          threadId: THREAD_ID,
+          runId: RUN_ID,
+          occurredAt: DateTime.makeUnsafe(0),
+          payload: {
+            id: RUN_ID,
+            threadId: THREAD_ID,
+            ordinal: 1,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+            providerThreadId: null,
+            userMessageId: MessageId.make("msg:issues:1"),
+            rootNodeId: null,
+            activeAttemptId: null,
+            status: "running",
+            requestedAt: DateTime.makeUnsafe(0),
+            startedAt: null,
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+      ];
+      yield* eventSink.write({ events });
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      for (const [index, issue] of (options.issues ?? []).entries()) {
+        yield* orchestrator.dispatch({
+          type: "thread.issue.link",
+          commandId: CommandId.make(`seed:issue-link:${index}`),
+          threadId: THREAD_ID,
+          tracker: issue.tracker,
+          host: issue.host,
+          scope: issue.scope,
+          key: issue.key,
+          projectId: issue.projectId,
+          url: issue.url,
+          displayKey: issue.displayKey,
+          title: issue.title,
+          source: issue.source,
+        });
+      }
+      if (options.binding !== undefined) {
+        const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
+        yield* bindings.set({
+          projectId: PROJECT_ID,
+          binding: options.binding,
+          updatedAt: project.updatedAt,
+        });
+      }
     }),
   );
 

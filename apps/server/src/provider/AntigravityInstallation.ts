@@ -45,7 +45,7 @@ import { lock } from "proper-lockfile";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ANTIGRAVITY_CLI_MANIFEST_BASE, antigravityCliTarget, parseAntigravityCliRelease, type AntigravityCliReleaseAsset } from "./antigravityCliRelease.ts";
-import { antigravityServesT2Code, makeAntigravityAcpRuntime } from "./acp/AntigravityAcpSupport.ts";
+import { antigravityServesT2Code } from "./acp/AntigravityConfig.ts";
 import { buildAntigravityAcpSpawnInput, prepareAntigravityProfile } from "./antigravityAuthSupport.ts";
 import { isLauncherExecutable, localBinaryFingerprint, makeLocalBinaryProbeCache } from "./localBinaryProbe.ts";
 
@@ -1140,6 +1140,15 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           platform,
           baseEnv: environment,
         });
+        const { makeAntigravityAcpRuntime } = yield* Effect.tryPromise({
+          try: () => import("./acp/AntigravityAcpSupport.ts"),
+          catch: (cause) =>
+            new AntigravityInstallationError({
+              operation: "verify",
+              detail: "Failed to load the Antigravity ACP runtime.",
+              cause,
+            }),
+        });
         const runtime = yield* makeAntigravityAcpRuntime({
           spawn: buildAntigravityAcpSpawnInput({
             installation: executable,
@@ -1977,19 +1986,15 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   );
 
   yield* Effect.gen(function* () {
-    const canRemove = (yield* fs.exists(managedDirectory)) || (yield* isSymlink(managedDirectory));
+    const canRemove = yield* holdsManagedRuntime;
     yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove }));
     if (!(yield* fs.exists(activePath))) return;
     yield* gate.withPermit(
       withManagedLock("activate", (ensureLockHeld) =>
         Effect.gen(function* () {
           if (!(yield* fs.exists(activePath))) {
-            const exists =
-              (yield* fs.exists(managedDirectory)) || (yield* isSymlink(managedDirectory));
-            yield* SubscriptionRef.update(state, (current) => ({
-              ...current,
-              canRemove: exists,
-            }));
+            const canRemove = yield* holdsManagedRuntime;
+            yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove }));
             return;
           }
           yield* ensureRealManagedRoot("activate");

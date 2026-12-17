@@ -84,7 +84,7 @@
   "35325225704f953e": "Försök igen eller ta bort den misslyckade bilagan",
   "3b7e9f240a52a34f": "Servern stöder inte bilduppladdning.",
   "e2255e49d1938b75": "Den här servern stöder inte filbilagor.",
-  "56ef974c72b05473": "Ta foto",
+  "f18e7c514079a1a3": "Tryck för att ta ett foto eller håll inne för att spela in video med ljud",
   "a8f24103897e078c": ["Du kan bifoga upp till ", ["max"], " bilagor per meddelande."],
   "3c3a60f7ed588826": "Inspelningen kunde inte läsas. Försök spela in igen.",
   "b25c8e5689b78802": "Ljud",
@@ -3770,6 +3770,21 @@
   "4a026afae5f2ff86": "Inget att återställa just nu.",
   "31f9b9adac633168": "Ingen återställningskredit kvar.",
   "24b652dda26e8062": "Krediten har redan lösts in.",
+  "fb8d1b27c581abb5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " session"],
+        "other": [["formatted"], " sessioner"]
+      }
+    ]
+  ],
+  "b8edb943bfbbf168": [["share"], " av kostnaden"],
+  "c7450e8d6a3fcc4a": [["share"], " av alla token"],
+  "d818fe0e2e529c56": "API-uppskattning",
+  "caba8b8c1ca63a47": [["tokens"], " token"],
+  "95937b8d260b6a03": [["timeLeft"], " % av fönstret kvar"],
   "5994784ab1680709": "Använder…",
   "490557ab1227b83b": "Använda en återställningskredit?",
   "29178d667d6088bb": "Använd kredit",
@@ -4271,10 +4286,12 @@
     ],
     " tillåter inte projekts layoutkommandon för worktrees."
   ],
-  "7f077a6f7a5a8548": [
+  "b13dfb8a465528df": [
     "Förbered kontexten medan agenten arbetar med ",
     ["providers"],
-    ". I Codex-tester minskade pauserna från 7–8 sekunder till cirka 20 ms. Codex kräver fjärrkomprimering v2 och tillämpar ändringar nästa tur."
+    ". För ",
+    ["openCode"],
+    " börjar ändringarna gälla nästa gång T2 Code startar servern. I Codex-tester minskade pauserna från 7–8 sekunder till cirka 20 ms. Codex kräver fjärrkomprimering v2 och tillämpar ändringar nästa tur."
   ],
   "5d32a2f2dc3fa825": "Använd standard",
   "9166fb07e13f1ba7": "När du kommer tillbaka",

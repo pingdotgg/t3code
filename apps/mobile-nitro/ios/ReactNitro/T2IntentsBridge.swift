@@ -1,22 +1,22 @@
 import AppIntents
 import CoreSpotlight
 import Foundation
-import T3Platform
+import T2Platform
 
 /// Connects the shared intents to the JS runtime and keeps Siri and Spotlight in step with the catalog.
-enum T3IntentsBridge {
+enum T2IntentsBridge {
   private static var refresh: Task<Void, Never>?
 
   static func install() {
-    T3IntentDispatch.handler = { request in
+    T2IntentDispatch.handler = { request in
       do {
-        return try await T3AppEvents.shared.dispatchIntent(request)
-      } catch is T3AppEvents.IntentTimeout {
-        throw T3IntentError.timedOut
+        return try await T2AppEvents.shared.dispatchIntent(request)
+      } catch is T2AppEvents.IntentTimeout {
+        throw T2IntentError.timedOut
       }
     }
     NotificationCenter.default.addObserver(
-      forName: T3AppEvents.intentCatalogDidChange,
+      forName: T2AppEvents.intentCatalogDidChange,
       object: nil,
       queue: .main
     ) { _ in
@@ -31,9 +31,9 @@ enum T3IntentsBridge {
   }
 
   private static func catalogDidChange() async {
-    T3AppShortcuts.updateAppShortcutParameters()
+    T2AppShortcuts.updateAppShortcutParameters()
     if #available(iOS 18.0, *) {
-      let threads = T3IntentCatalog.load().threads.map(ThreadEntity.init)
+      let threads = T2IntentCatalog.load().threads.map(ThreadEntity.init)
       try? await CSSearchableIndex.default().deleteAppEntities(ofType: ThreadEntity.self)
       try? await CSSearchableIndex.default().indexAppEntities(threads)
     }

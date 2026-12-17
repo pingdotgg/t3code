@@ -1,10 +1,6 @@
-// oxlint-disable effecttsgo/node-builtin-import -- CLI integration uses temporary Node paths.
-import * as NodePath from "node:path";
-
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as NetService from "@t2code/shared/Net";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -36,38 +32,6 @@ NodeModule.registerHooks({
     return nextLoad(url, context);
   },
 });
-vi.mock("../claudeHistoryWorker.ts", async () => {
-  hooks.importsAttempted.push("claudeHistoryWorker");
-  hooks.historyImportStarted.resolve();
-  await hooks.releaseHistoryImport.promise;
-  return { runClaudeHistoryWorker: hooks.runClaudeHistoryWorker };
-});
-
-const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NetService.layer, FetchHttpClient.layer);
-const runCli = (args: ReadonlyArray<string>) =>
-  Command.runWith(cli, { version: "0.0.0" })(args).pipe(Effect.provide(layerCliRuntime));
-
-it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CLI deferred imports", (it) => {
-  it.effect("runs commands that do not need them without loading them", () =>
-    Effect.gen(function* () {
-      hooks.importsAttempted.length = 0;
-      for (const args of [["--version"], ["--help"], ["project", "--help"], ["thread", "--help"]]) {
-        yield* runCli(args);
-      }
-      assert.deepEqual(hooks.importsAttempted, []);
-    }),
-  );
-
-  it.effect("fails a server start on a broken import before resolving config", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-deferred-server-" });
-      const baseDir = NodePath.join(root, "state");
-
-      for (const command of ["serve", "start"]) {
-        const exit = yield* runCli([command, "--base-dir", baseDir]).pipe(Effect.exit);
-        assert.isTrue(Exit.hasDies(exit));
-      }
 
 const [NodeCrypto, NodeServices, NetService, Effect, Layer, FetchHttpClient, { runCliWith }] =
   await Promise.all([

@@ -10,7 +10,7 @@ struct OpenThreadIntent: OpenIntent {
   @Parameter(title: "Thread") var target: ThreadEntity
 
   func perform() async throws -> some IntentResult {
-    _ = try await T3IntentDispatch.perform([
+    _ = try await T2IntentDispatch.perform([
       "action": "openThread",
       "environmentId": target.environmentId,
       "threadId": target.threadId,
@@ -21,7 +21,7 @@ struct OpenThreadIntent: OpenIntent {
 
 struct SendMessageIntent: AppIntent {
   static let title: LocalizedStringResource = "Send Message to Agent"
-  static let description = IntentDescription("Send a message to an agent's thread in T3 Code.")
+  static let description = IntentDescription("Send a message to an agent's thread in T2 Code.")
   static let openAppWhenRun = true
   static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
@@ -41,7 +41,7 @@ struct SendMessageIntent: AppIntent {
   }
 
   func perform() async throws -> some IntentResult & ProvidesDialog {
-    let reply = try await T3IntentDispatch.perform([
+    let reply = try await T2IntentDispatch.perform([
       "action": "sendMessage",
       "environmentId": thread.environmentId,
       "threadId": thread.threadId,
@@ -53,7 +53,7 @@ struct SendMessageIntent: AppIntent {
 
 struct NewChatIntent: AppIntent {
   static let title: LocalizedStringResource = "Start Chat"
-  static let description = IntentDescription("Start a new agent chat in a T3 Code project.")
+  static let description = IntentDescription("Start a new agent chat in a T2 Code project.")
   static let openAppWhenRun = true
   static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
@@ -66,7 +66,7 @@ struct NewChatIntent: AppIntent {
   }
 
   func perform() async throws -> some IntentResult & ProvidesDialog {
-    let reply = try await T3IntentDispatch.perform([
+    let reply = try await T2IntentDispatch.perform([
       "action": "newChat",
       "environmentId": project.environmentId,
       "projectId": project.projectId,
@@ -78,7 +78,7 @@ struct NewChatIntent: AppIntent {
 
 struct RunScheduledTaskIntent: AppIntent {
   static let title: LocalizedStringResource = "Run Scheduled Task"
-  static let description = IntentDescription("Run a T3 Code scheduled task now.")
+  static let description = IntentDescription("Run a T2 Code scheduled task now.")
   static let openAppWhenRun = true
   static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
@@ -95,7 +95,7 @@ struct RunScheduledTaskIntent: AppIntent {
   }
 
   func perform() async throws -> some IntentResult & ProvidesDialog {
-    let reply = try await T3IntentDispatch.perform([
+    let reply = try await T2IntentDispatch.perform([
       "action": "runScheduledTask",
       "environmentId": task.environmentId,
       "taskId": task.taskId,
@@ -107,17 +107,17 @@ struct RunScheduledTaskIntent: AppIntent {
 /// Answers from the catalog the app last published, so it works without opening the app.
 struct CheckAgentsIntent: AppIntent {
   static let title: LocalizedStringResource = "Check Agents"
-  static let description = IntentDescription("Hear what your T3 Code agents are doing.")
+  static let description = IntentDescription("Hear what your T2 Code agents are doing.")
   // The summary names threads, so it is not read out on a locked device.
   static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
   func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<String> {
-    let catalog = T3IntentCatalog.load()
+    let catalog = T2IntentCatalog.load()
     let summary = Self.summary(catalog.agents, updatedAt: catalog.updatedAt)
     return .result(value: summary, dialog: "\(summary)")
   }
 
-  static func summary(_ agents: T3IntentCatalog.Agents, updatedAt: String?) -> String {
+  static func summary(_ agents: T2IntentCatalog.Agents, updatedAt: String?) -> String {
     var parts: [String] = []
     if !agents.needYou.isEmpty {
       parts.append("\(agents.needYou.count) need you: \(agents.needYou.joined(separator: ", "))")
@@ -126,7 +126,7 @@ struct CheckAgentsIntent: AppIntent {
     if agents.failed > 0 { parts.append("\(agents.failed) failed") }
     var text = parts.isEmpty ? "No agents are running." : parts.joined(separator: ". ") + "."
     // The app republishes only on change, so this is when the status last changed while it ran.
-    if let updatedAt, let date = ISO8601DateFormatter.t3.date(from: updatedAt),
+    if let updatedAt, let date = ISO8601DateFormatter.t2.date(from: updatedAt),
       Date().timeIntervalSince(date) > 600
     {
       let day: Date.FormatStyle.DateStyle = Calendar.current.isDateInToday(date) ? .omitted : .abbreviated

@@ -1,6 +1,6 @@
 import type { PullRequestRef, PullRequestStack } from "@t2code/contracts/pullRequest";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
-import { msg, part, plural, type M, mFallback } from "gt-i18n";
+import { msg, part, plural, type M, mSource } from "gt-i18n";
 
 /** Why a stack cannot merge through a layer; each client words it. */
 export type PullRequestStackMergeBlocker =
@@ -96,7 +96,7 @@ export function pullRequestStackMergeLabel(
   label: string,
   count: number,
   number: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   return resolve(
     msg`${plural(

@@ -14,24 +14,25 @@ import { type EnvironmentProject, SYNCING_SHOW_DELAY_MS } from "@t2code/client-r
 import { backgroundWorkRefusedRunId, deriveProviderSubagentStatus, deriveRunlessWorkStartedAt, deriveThreadActivityRun, deriveThreadRuntime, deriveThreadStructureRuntime, formatModelSelectionEffort, isBackgroundWorkRefusal, threadRuntimeHasInterruptibleRun } from "@t2code/client-runtime/state/thread-execution";
 import { EMPTY_ENVIRONMENT_THREAD_STATE, threadErrorText } from "@t2code/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t2code/client-runtime/state/turn-item-presentation";
-import { buildThreadFeed, createThreadFeedCache, createWorkRowCopyCoordinator, deriveThreadFeedPresentation, failedFeedRunIds, feedReplyIsInProgress, isContextCompactionActivityGroup, terminalAnswerIds, type ThreadFeedEntry, type ThreadFeedLatestRun, type WorkRowCopyCoordinator, threadFeedRunIsUnsettled } from "@t2code/client-runtime/work-log/thread-feed";
+import { buildThreadFeed, createThreadFeedCache, createWorkRowCopyCoordinator, deriveThreadFeedPresentation, failedFeedRunIds, feedReplyIsInProgress, isContextCompactionActivityGroup, terminalAnswerIds, type ThreadFeedEntry, type ThreadFeedLatestRun, type WorkRowCopyCoordinator, threadFeedRunIsUnsettled, type ThreadFeedCache } from "@t2code/client-runtime/work-log/thread-feed";
 import { resolveUserMessageGrouping } from "@t2code/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import type { MessageId, RunId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { ThreadGuestMessage } from "@t2code/contracts/guestShare";
 import { isProviderNativeSubagentThread } from "@t2code/contracts/orchestrationV2";
+import { imageMimeType } from "@t2code/shared/image";
 import { formatModelSlugName } from "@t2code/shared/model";
 import { voiceMessageDuration } from "@t2code/shared/speech";
-import { backgroundWorkNeedsUserAction } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
+import { videoMimeType } from "@t2code/shared/video";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, useLayoutEffect } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { createListDataSource, List, type ListItem, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import { ListDataSource, List, type ListItem, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
@@ -76,19 +77,18 @@ import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { ThreadTerminalScreen } from "../terminal/ThreadTerminalScreen.tsx";
 import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
 import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
-import { Composer, insertComposerCitation } from "./Composer.tsx";
+import { Composer, insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
 import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
 import { threadLinkStep } from "./messageLinks.ts";
-import { QueuedPill } from "./QueueSheet.tsx";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
 import { PendingApprovalCard } from "./RequestCards.tsx";
-import { ThreadAgentsScreen, ThreadInlineWorkflowCards, useThreadHasSubagents } from "./ThreadAgentsScreen.tsx";
+import { ThreadAgentsScreen, ThreadInlineWorkflowCards, ThreadStatusPills, useThreadHasSubagents } from "./ThreadAgentsScreen.tsx";
 import { ThreadInspectorPreviewContext, type ThreadInspectorPreviewTarget } from "./threadInspectorContext.ts";
-import { BackgroundWorkLine } from "./ThreadBackgroundWorkScreen.tsx";
+import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
 import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
@@ -142,6 +142,7 @@ function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
       return entry.type;
     case "viewed-images":
     case "html-render":
+    case "home-widget":
     case "mcp-app":
       return "embed";
     default:
@@ -215,33 +216,58 @@ const renderers = {
   mergeBack: () => <PendingMergeBackRow />,
 } satisfies ListRenderers<Rows>;
 
+const MAX_RETAINED_FEED_CACHES = 8;
+const threadFeedCaches = new Map<string, ThreadFeedCache>();
+
+/** Reuses a thread's feed cache across reopens, so a recently viewed thread rebuilds incrementally. */
+function acquireThreadFeedCache(threadRef: ScopedThreadRef): ThreadFeedCache {
+  const key = `${threadRef.environmentId}:${threadRef.threadId}`;
+  const existing = threadFeedCaches.get(key);
+  if (existing !== undefined) {
+    threadFeedCaches.delete(key);
+    threadFeedCaches.set(key, existing);
+    return existing;
+  }
+  if (threadFeedCaches.size >= MAX_RETAINED_FEED_CACHES) {
+    threadFeedCaches.delete(threadFeedCaches.keys().next().value!);
+  }
+  const created = createThreadFeedCache();
+  threadFeedCaches.set(key, created);
+  return created;
+}
+
 const sameIds = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
   left === right ||
   (left.length === right.length && left.every((id, index) => id === right[index]));
 
 const NO_EXPANDED_ROWS: ReadonlyArray<string> = [];
+const NO_APPROVALS: ReadonlyArray<never> = [];
 
 /** A new thread's first message as its feed row, until the server lists the real one. */
-function pendingMessageEntry(
-  pending: PendingThreadMessage,
-): Extract<ThreadFeedEntry, { type: "message" }> {
+function pendingMessageEntry(pending: PendingThreadMessage): TimelineRow["entry"] {
+  const recordings = pending.attachments.filter((file) => voiceMessageDuration(file) !== null);
+  const media: string[] = [];
+  const files: string[] = [];
+  for (const file of pending.attachments) {
+    if (voiceMessageDuration(file) !== null) continue;
+    if (recordings.length > 0 && (imageMimeType(file) !== null || videoMimeType(file) !== null)) {
+      media.push(file.name);
+    } else {
+      files.push(file.name);
+    }
+  }
   return {
     type: "message",
-    id: `pending-message:${pending.messageId}`,
+    id: pending.messageId,
     createdAt: pending.createdAt,
+    pendingRecordings: recordings.filter((file) => "path" in file),
+    pendingMediaLabel: media.join(", "),
+    pendingFileLabel: recordings.length > 0 ? files.join(", ") : "",
     message: {
       id: pending.messageId,
       role: "user",
-      // Local files can't render as server attachments yet; an attachment-only chat names them.
-      text:
-        pending.text.trim().length > 0
-          ? pending.text
-          : pending.attachments
-              .map((attachment) =>
-                voiceMessageDuration(attachment) === null ? attachment.name : mNow(msg("Audio")),
-              )
-              .join(", "),
-      attachments: [],
+      text: recordings.length > 0 || pending.text.trim() ? pending.text : files.join(", "),
+      attachments: recordings.filter((file) => "type" in file),
       runId: null,
       streaming: false,
       visibility: "local",
@@ -745,7 +771,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         : previewTarget.type === "linkedThread"
           ? `linked:${previewTarget.viaEnvironmentId}:${previewTarget.environmentId}:${previewTarget.threadId}:${previewTarget.fromAgents ? "agents" : ""}`
           : `thread:${previewTarget.environmentId}:${previewTarget.threadId}:${previewTarget.fromAgents ? "agents" : ""}`;
-  const inspectorConfig: SplitInspectorConfig | null = !canUseInspector
+  const shouldMountInspector =
+    canUseInspector &&
+    (canUseInspectorColumn || chosenInspectorMode !== null || split?.isInspectorVisible === true);
+  const inspectorConfig: SplitInspectorConfig | null = !shouldMountInspector
     ? null
     : {
         active: activeInspectorMode,
@@ -831,7 +860,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               <ThreadInspectorPreviewContext.Provider
                 value={canUseInspectorColumn ? openInspectorPreview : null}
               >
-                <ThreadAgentsScreen inspector={{ environmentId, threadId }} />
+                <ThreadAgentsScreen
+                  key={`${environmentId}:${threadId}`}
+                  inspector={{ environmentId, threadId }}
+                />
               </ThreadInspectorPreviewContext.Provider>
             ),
           },
@@ -1857,35 +1889,24 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       })
     ) {
       if (rows.itemCount > 0 && isListScrolling()) {
-        let cancelled = false;
         void waitForScrollIdle().then(() => {
-          if (!cancelled) rows.replaceData(listed);
+          if (!cancelled) {
+            rows.replaceData(listed);
+            schedulePrewarm();
+          }
         });
         return () => {
           cancelled = true;
+          if (prewarmTimer !== undefined) clearTimeout(prewarmTimer);
         };
       }
       rows.replaceData(listed);
     }
-    // Pre-parse and warm-layout nearby assistant messages (newest first) off the scroll critical path.
-    if (embedWidth > 0) {
-      let prewarmed = 0;
-      for (let index = presented.length - 1; index >= 0 && prewarmed < 30; index -= 1) {
-        const entry = presented[index]!;
-        if (
-          entry.type === "message" &&
-          entry.message.role === "assistant" &&
-          !entry.message.streaming &&
-          entry.message.text.trim().length > 0
-        ) {
-          prewarmMarkdown(entry.message.text, theme, m, { splitImages: true, width: embedWidth });
-          prewarmed += 1;
-        } else if (entry.type === "sent-message" && entry.text.trim().length > 0) {
-          prewarmMarkdown(entry.text, theme, m, { splitImages: true, width: embedWidth });
-          prewarmed += 1;
-        }
-      }
-    }
+    schedulePrewarm();
+    return () => {
+      cancelled = true;
+      if (prewarmTimer !== undefined) clearTimeout(prewarmTimer);
+    };
   }, [
     activeWorkStartedAt,
     embedWidth,
@@ -1924,6 +1945,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     threadId,
     threadKey,
     toolCallVisibility,
+    windowsDrivePaths,
     windowsHost,
     worktreeSetupProps,
   ]);
@@ -2040,6 +2062,113 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           headerActions.length + 1 + Number(terminalMenuItems.length > 0),
         )
       : { title, subtitle };
+
+  const sideChatsShown = accessory === "side-chats" ? sideChats : pendingSideChats;
+  const openThreadReview = useCallback(
+    () =>
+      canUseInspectorColumn
+        ? openInspectorMode("review")
+        : navigation.push("ThreadReview", { environmentId, threadId }),
+    [canUseInspectorColumn, environmentId, navigation, openInspectorMode, threadId],
+  );
+  const toggleAgentsInspector = useCallback(
+    () => toggleInspectorMode("agents"),
+    [toggleInspectorMode],
+  );
+  const runHandlersRef = useRef({ stop, resume });
+  useLayoutEffect(() => {
+    runHandlersRef.current = { stop, resume };
+  });
+  const stableStop = useCallback(() => runHandlersRef.current.stop(), []);
+  const stableResume = useCallback(() => runHandlersRef.current.resume(), []);
+  const composerApprovals =
+    userInput === null ? (requests?.approvals ?? NO_APPROVALS) : NO_APPROVALS;
+  const composerRun = useMemo(
+    () => ({
+      controls: runControls,
+      userInput: approval === null ? userInput : null,
+      approvals: composerApprovals,
+      promptSuggestion: approval === null && userInput === null ? promptSuggestion : null,
+      onStop: stableStop,
+      onResume: stableResume,
+    }),
+    [
+      approval,
+      composerApprovals,
+      promptSuggestion,
+      runControls,
+      stableResume,
+      stableStop,
+      userInput,
+    ],
+  );
+  const composerAccessory = useMemo(
+    () => (
+      <>
+        {shell && missingWorkspace ? (
+          <MissingWorkspaceCard thread={shell} workspace={missingWorkspace} />
+        ) : null}
+        {shell ? <ThreadHandoffCard thread={shell} /> : null}
+        {shell ? (
+          <UsageLimitRecoveryCard
+            key={shell.latestRun?.runId}
+            thread={shell}
+            environmentId={environmentId}
+          />
+        ) : null}
+        <ChildThreadApprovals threadRef={threadRef} />
+        {guestShare !== null ? (
+          <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
+        ) : null}
+        {sideChatsShown.length > 0 ? (
+          <ThreadSideChatsRow
+            sideChats={sideChatsShown}
+            onClose={accessory === "side-chats" ? hideAccessory : null}
+          />
+        ) : null}
+        {backgroundTasks.length > 0 ? (
+          <BackgroundWorkLines
+            threadRef={threadRef}
+            canOperate={canOperate}
+            showBackground={accessory === "background"}
+            onClose={accessory === "background" ? hideAccessory : null}
+          />
+        ) : null}
+        <ThreadInlineWorkflowCards threadRef={threadRef} />
+        <ThreadStatusPills
+          threadRef={threadRef}
+          queuedCount={runControls.queuedCount}
+          onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
+        />
+        <PendingReviewComments threadRef={threadRef} onOpenReview={openThreadReview} />
+        {approval ? (
+          <PendingApprovalCard
+            key={approval.requestId}
+            threadRef={threadRef}
+            approval={approval}
+            canOperate={canOperate}
+          />
+        ) : null}
+      </>
+    ),
+    [
+      accessory,
+      approval,
+      backgroundTasks.length,
+      canOperate,
+      canUseInspectorColumn,
+      environmentId,
+      guestShare,
+      hideAccessory,
+      missingWorkspace,
+      openThreadReview,
+      runControls.queuedCount,
+      shell,
+      sideChatsShown,
+      threadRef,
+      toggleAgentsInspector,
+    ],
+  );
 
   return (
     <TimelineContext.Provider value={actions}>

@@ -73,7 +73,7 @@ enum T2AppGroupStore {
 
   /// One key per widget, written by the widget extension's toggle and counter intents, so a write
   /// never rewrites another widget's taps. See `readHomeWidgetEdits` in the spec.
-  static let homeWidgetEditsPrefix = "t3.widget.HomeWidget.edits."
+  static let homeWidgetEditsPrefix = "t2.widget.HomeWidget.edits."
 
   static func readHomeWidgetEdits() -> String {
     guard let defaults = UserDefaults(suiteName: suiteName) else { return "{}" }

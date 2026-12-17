@@ -97,23 +97,32 @@
   "4f12f349194f1c68": "Backend WSL nadal jest niedostępny",
   "d632cb7228287039": "T2 Code will use the Windows backend for this launch and retry WSL the next time the app starts.",
   "1d2cdba7f33a334f": "Nie udało się uruchomić backendu WSL",
-  "4e1b2550877dbda5": "Falling back to the Windows backend so T2 Code can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed.",
-  "110767743d9d5d08": "Another T2 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t2 update`. If the older launcher cannot update, run `t2 service uninstall` and optionally reinstall with `t2 service install` from a current CLI. Use `npx @t2code/cli@latest` if `t2` is missing or outdated, and pass `--base-dir` with the service's T2 home to each command. Then reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server.",
-  "39267869f7b66ed5": [
-    "The T2 Code background service is using this T2 home (PID ",
+  "c3833e8fb4e7d79b": "Przechodzimy na backend Windows, aby T2 Code mógł się otworzyć. Po naprawieniu dystrybucji WSL włącz ponownie backend WSL w Ustawienia > Udostępnianie i dostęp.",
+  "f2fcf18e12c0e62e": "Inny serwer T2 Code, na przykład usługa w tle, korzysta z tego katalogu danych albo jest dla niego skonfigurowana starsza usługa w tle. Zatrzymaj ten serwer lub wykonaj `t3 update`. Jeśli starszy program uruchamiający nie może się zaktualizować, wykonaj `t3 service uninstall`, a opcjonalnie zainstaluj ponownie poleceniem `t3 service install` z aktualnego interfejsu CLI. Użyj `npx t3@latest`, jeśli polecenie `t3` nie istnieje lub jest nieaktualne, i do każdego polecenia przekaż `--base-dir` z katalogiem domowym T2 usługi. Następnie otwórz T2 Code ponownie. Możesz też ustawić oddzielne T2CODE_HOME i sparować się z uruchomionym serwerem.",
+  "f0c0472d40ded9c8": [
+    "Inny serwer T2 Code, na przykład usługa w tle, korzysta z tego katalogu danych albo jest dla niego skonfigurowana starsza usługa w tle. Zatrzymaj ten serwer lub wykonaj `t3 update`. Jeśli starszy program uruchamiający nie może się zaktualizować, wykonaj `t3 service uninstall`, a opcjonalnie zainstaluj ponownie poleceniem `t3 service install` z aktualnego interfejsu CLI. Użyj `npx t3@latest`, jeśli polecenie `t3` nie istnieje lub jest nieaktualne, i do każdego polecenia przekaż `",
+    ["flag"],
+    "`. Następnie otwórz T2 Code ponownie. Możesz też ustawić oddzielne T2CODE_HOME i sparować się z uruchomionym serwerem."
+  ],
+  "da633553704329ef": [
+    "Usługa w tle T2 Code korzysta z tego katalogu domowego T2 (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Stop it with `t2 service uninstall`, passing `--base-dir` with this T2 home, and reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
+    "). Zatrzymaj ją poleceniem `",
+    ["command"],
+    "`, a następnie otwórz T2 Code ponownie. Możesz też ustawić oddzielne T2CODE_HOME i sparować się z uruchomionym serwerem."
   ],
-  "f78a2362aa2cd976": [
-    "The T2 Code background service is using this T2 home (PID ",
+  "8d2a42527fff502b": [
+    "Usługa w tle T2 Code korzysta z tego katalogu domowego T2 (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Stop it with `t2 service uninstall`, passing `--base-dir` with this T2 home, and reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
+    "). Zatrzymaj ją poleceniem `",
+    ["command"],
+    "`, a następnie otwórz T2 Code ponownie. Możesz też ustawić oddzielne T2CODE_HOME i sparować się z uruchomionym serwerem."
   ],
   "b19c9514f1ce38f9": [
     "Another T2 Code server (for example `t2 serve`, or one started over SSH) is using this T2 home (PID ",

@@ -5,7 +5,7 @@ import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { ProjectReadFileError } from "@t2code/contracts/project";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t2code/shared/delimitedPreview";
 import { filePreviewKind, isWorkspaceImagePreviewPath } from "@t2code/shared/filePreview";
-import { fileBasename, isAbsolutePath, resolveWorkspaceFilePath } from "@t2code/shared/path";
+import { fileBasename, isAbsolutePath, isWindowsAbsolutePath, resolveWorkspaceFilePath } from "@t2code/shared/path";
 import { buildReviewCommentTarget, FILE_COMMENT_SECTION_TITLE, formatReviewSelectedRangeLabel, getSelectedReviewCommentLines } from "@t2code/shared/reviewCommentFormat";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
@@ -394,7 +394,10 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   };
   const quoteIcon = Platform.OS === "ios" ? "quote.bubble" : "text.bubble";
   const absolutePath = resolveWorkspaceFilePath(path, cwd);
-  const separator = Math.max(absolutePath.lastIndexOf("/"), absolutePath.lastIndexOf("\\"));
+  const slash = absolutePath.lastIndexOf("/");
+  const separator = isWindowsAbsolutePath(absolutePath)
+    ? Math.max(slash, absolutePath.lastIndexOf("\\"))
+    : slash;
   const fileDirectory = separator > 0 ? absolutePath.slice(0, separator) : cwd;
 
   const fileError =

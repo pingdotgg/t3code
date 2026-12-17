@@ -24,7 +24,7 @@ public final class T2AppEvents: NSObject, UNUserNotificationCenterDelegate, @unc
   private var intentListener: (any Callback<(String), Void>)?
   private var intentReplies: [String: CheckedContinuation<String, Error>] = [:]
 
-  public static let intentCatalogDidChange = Notification.Name("T3IntentCatalogDidChange")
+  public static let intentCatalogDidChange = Notification.Name("T2IntentCatalogDidChange")
 
   /// Call from `application(_:didFinishLaunchingWithOptions:)`: a tap that launched the app is
   /// only delivered to a delegate set before launch finishes.
@@ -172,7 +172,7 @@ public final class T2AppEvents: NSObject, UNUserNotificationCenterDelegate, @unc
   }
 
   func setIntentCatalog(_ json: String) {
-    UserDefaults(suiteName: "group.com.t3tools.nitrotrial")?.set(json, forKey: "t3.intents.catalog")
+    UserDefaults(suiteName: "group.com.t2tools.nitrotrial")?.set(json, forKey: "t2.intents.catalog")
     NotificationCenter.default.post(name: Self.intentCatalogDidChange, object: nil)
   }
 

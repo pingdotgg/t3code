@@ -628,7 +628,7 @@ describe("GhosttyTerminalSurface visibility", () => {
     });
     const surface = await harness.create({ beforeKey: () => true });
 
-    key(surface, "v", "KeyV", { metaKey: true });
+    key(surface, "v", "KeyV", chord);
     if (first === "native") paste(surface, "echo hi");
     await vi.advanceTimersByTimeAsync(0);
     await read;
@@ -682,6 +682,22 @@ describe("GhosttyTerminalSurface visibility", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(readText).toHaveBeenCalledTimes(3);
     expect(harness.onData.mock.calls.filter(([data]) => data === "clipboard text")).toHaveLength(3);
+  });
+
+  it("leaves Ctrl+Alt+V on Windows and Ctrl+V on Linux to the terminal program", async () => {
+    const harness = createHarness();
+    const readText = vi.fn(() => Promise.resolve("echo hi"));
+    vi.stubGlobal("navigator", { platform: "Win32", clipboard: { readText } });
+    const windows = await harness.create({ beforeKey: () => true });
+    // Agent CLIs such as Codex paste clipboard images on Ctrl+Alt+V on Windows.
+    key(windows, "v", "KeyV", { ctrlKey: true, altKey: true });
+
+    vi.stubGlobal("navigator", { platform: "Linux x86_64", clipboard: { readText } });
+    const linux = await harness.create({ beforeKey: () => true });
+    key(linux, "v", "KeyV", { ctrlKey: true });
+
+    expect(harness.onData.mock.calls).toEqual([["\x1b\x16"], ["\x16"]]);
+    expect(readText).not.toHaveBeenCalled();
   });
 
   it.each(["V keyup", "Meta keyup without V keyup"])(
@@ -1298,6 +1314,7 @@ describe("terminalLinkAtPositionWithRange", () => {
       row("~/project/file", false),
       row("C:\\repo\\file.ts", false),
       row("'Q&A no/f.md'", false),
+      row("./a.log: 3: x: not found", false, true),
     ];
 
     expect(terminalLinkAtPositionWithRange(rows, 0, 8)?.text).toBe("https://example.com/reference");

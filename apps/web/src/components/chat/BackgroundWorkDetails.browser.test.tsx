@@ -32,7 +32,7 @@ vi.mock(import("../../state/orchestration"), async (importOriginal) => {
 });
 
 import { render } from "../../../test/render";
-import { backgroundWorkNowItem } from "./ThreadActivityBanners";
+import { backgroundWorkNowItems } from "./ThreadActivityBanners";
 import { ThreadNow } from "./ThreadNow";
 
 it("offers to open a subagent running in a linked environment", async () => {
@@ -48,19 +48,16 @@ it("offers to open a subagent running in a linked environment", async () => {
           locale: undefined,
           tasks: [
             {
-              taskId: "shell-task",
-              itemId: TurnItemId.make("shell-item"),
-              kind: "command",
-              description: "sleep 600 && echo done",
-              command: "sleep 600 && echo done",
-              awaited: true,
+              taskId: "remote-task",
+              itemId: remoteItemId,
+              kind: "subagent",
+              description: "Implement Anzen",
             },
           ],
-          // A running command whose output can stream, as OpenCode reports a background shell.
           turnItems: [
             {
-              id: TurnItemId.make("shell-item"),
-              threadId: ThreadId.make("thread"),
+              id: remoteItemId,
+              threadId: ThreadId.make("parent"),
               runId: null,
               nodeId: null,
               providerThreadId: null,
@@ -69,12 +66,23 @@ it("offers to open a subagent running in a linked environment", async () => {
               parentItemId: null,
               ordinal: 1,
               status: "running",
-              title: null,
-              startedAt: null,
+              title: "Implement Anzen",
+              startedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
               completedAt: null,
               updatedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
-              type: "command_execution",
-              input: "sleep 600 && echo done",
+              type: "subagent",
+              subagentId: NodeId.make("subagent-1"),
+              origin: "app_owned",
+              driver: ProviderDriverKind.make("remote"),
+              providerInstanceId: ProviderInstanceId.make("remote"),
+              childThreadId: null,
+              remoteChild: {
+                environmentId: EnvironmentId.make("boat"),
+                threadId: ThreadId.make("remote-child"),
+                label: "Boat",
+              },
+              prompt: "",
+              result: null,
             },
           ],
           stopDisabled: false,

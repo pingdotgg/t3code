@@ -6,8 +6,8 @@ import type * as NodeOS from "node:os";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import type { ServerDirectEndpoint } from "@t3tools/contracts/server";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import type { ServerDirectEndpoint } from "@t2code/contracts/server";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -93,6 +93,37 @@ it("pairs over a br-* host bridge only when no other LAN address exists", () => 
       interfaces: { "br-lan": [ipv4("192.168.10.20")], docker0: [ipv4("172.17.0.1")] },
     }),
   ).toBe("http://192.168.10.20:3773");
+});
+
+it("pairs over 198.18.0.0/15 TUN addresses only when no other external IPv4 exists", () => {
+  const interfaces = {
+    Mihomo: [ipv4("198.18.0.1")],
+    utun40: [ipv4("198.19.2.2")],
+    Ethernet: [ipv4("192.168.1.3")],
+  };
+
+  expect(resolveHeadlessConnectionString("0.0.0.0", 3773, { interfaces, platform: "win32" })).toBe(
+    "http://192.168.1.3:3773",
+  );
+  expect(
+    resolveHeadlessConnectionString("0.0.0.0", 3773, {
+      interfaces,
+      privateNetworkOnly: true,
+      platform: "win32",
+    }),
+  ).toBe("http://192.168.1.3:3773");
+  expect(
+    resolveHeadlessConnectionString("0.0.0.0", 3773, {
+      interfaces: { Mihomo: [ipv4("198.18.0.1")] },
+      platform: "win32",
+    }),
+  ).toBe("http://198.18.0.1:3773");
+  expect(
+    resolveHeadlessConnectionString("198.18.0.1", 3773, {
+      interfaces,
+      platform: "win32",
+    }),
+  ).toBe("http://198.18.0.1:3773");
 });
 
 it("pairs over 198.18.0.0/15 TUN addresses only when no other external IPv4 exists", () => {

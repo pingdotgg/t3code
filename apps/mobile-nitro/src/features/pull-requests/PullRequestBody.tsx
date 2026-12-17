@@ -1,4 +1,4 @@
-import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
+import { themeColorWithAlpha } from "@t2code/shared/mobileTheme";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";

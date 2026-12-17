@@ -4,7 +4,7 @@ import { pullRequestChecksRefreshIntervalMs, resolvePullRequestDetailChecks } fr
 import { maintainerEditsChoiceInForce, type MaintainerEditsChoice } from "@t2code/client-runtime/pull-request-editing";
 import { reviewGuideState, stopFilePaths } from "@t2code/client-runtime/review-guide-tour";
 import { pullRequestReferenceHostTarget } from "@t2code/client-runtime/change-request-links";
-import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
+import { sourceControlClients, pullRequestAuthenticationSettingsProvider } from "@t2code/client-runtime/source-control-clients";
 import { pullRequestArtifactPage, type PullRequestArtifactPage, type PullRequestArtifactSelection } from "@t2code/client-runtime/state/pull-requests";
 import { executeAtomQuery, runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { workflowRunsAboutPullRequest } from "@t2code/client-runtime/workflows";
@@ -15,15 +15,18 @@ import type { PullRequestReviewGuideStop } from "@t2code/contracts/pullRequestRe
 import type { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import type { EnvironmentId, SourceControlProviderKind } from "@t2code/contracts";
+import * as Cause from "effect/Cause";
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { createListDataSource, List, type ListDataSourceConfig, type ListItem, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import { ListDataSource, List, type ListDataSourceConfig, type ListItem, type ListRenderers, Text, View } from "nitro-ui-renderer";
 import { msg, plural, part, select } from "gt-i18n";
 
 import { type MessageResolver, m as mNow, useMessages } from "../../i18n/messages.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { WebView } from "../../ui/WebView.tsx";
 import { SplitInspector, type SplitInspectorConfig, useCanUseSplitInspector, useOptionalSplitView } from "../../navigation/splitView.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, findCachedPullRequestSummary, forgeEnvironmentsAtom, formatQueryError, pullRequests } from "../../state/forge.ts";
@@ -59,7 +62,16 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 
 type Rows = {
   loading: { readonly summary: PullRequestListEntry | PullRequestSummary | null };
-  message: { readonly icon: string; readonly title: string; readonly detail: string };
+  message: {
+    readonly icon: string;
+    readonly title: string;
+    readonly detail: string;
+    /** The provider whose missing credentials caused this, so the row offers its settings. */
+    readonly settings?: {
+      readonly environmentId: EnvironmentId;
+      readonly kind: SourceControlProviderKind;
+    };
+  };
   header: {
     readonly pr: PullRequestHeaderIdentity;
     readonly section: Section;
@@ -462,12 +474,34 @@ function GuideStart(props: Rows["guideStart"]) {
   );
 }
 
+function PullRequestMessage(props: Rows["message"]) {
+  const m = useMessages();
+  const { settings, ...message } = props;
+  return (
+    <ListMessage
+      {...message}
+      {...(settings === undefined
+        ? {}
+        : {
+            actionLabel: m(msg("Open settings")),
+            onAction: () =>
+              openAppLink({
+                kind: "settings",
+                screen: { name: "SourceControlProvider", ...settings },
+              }),
+          })}
+    />
+  );
+}
+
 const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
   loading: (left, right) => left.data.summary === right.data.summary,
   message: (left, right) =>
     left.data.icon === right.data.icon &&
     left.data.title === right.data.title &&
-    left.data.detail === right.data.detail,
+    left.data.detail === right.data.detail &&
+    left.data.settings?.environmentId === right.data.settings?.environmentId &&
+    left.data.settings?.kind === right.data.settings?.kind,
   header: (left, right) =>
     left.data.pr === right.data.pr &&
     left.data.section === right.data.section &&
@@ -529,7 +563,7 @@ function sameListItem<Key extends keyof Rows & string>(
 
 const renderers: ListRenderers<Rows> = {
   loading: ({ item }) => <PullRequestOverviewLoading summary={item.data.summary} />,
-  message: ({ item }) => <ListMessage {...item.data} />,
+  message: ({ item }) => <PullRequestMessage {...item.data} />,
   header: ({ item }) => <PullRequestHeader pr={item.data.pr} nowMs={item.data.nowMs} />,
   status: ({ item }) => <PullRequestStatusCard pr={item.data.pr} activity={item.data.activity} />,
   labels: ({ item }) => <PullRequestLabels pr={item.data.pr} />,
@@ -764,6 +798,17 @@ export function PullRequestScreen() {
     detailResult._tag === "Failure" && baseDetail === null
       ? formatQueryError(detailResult.cause)
       : null;
+  const settingsProvider =
+    detailResult._tag === "Failure" && baseDetail === null
+      ? pullRequestAuthenticationSettingsProvider(Cause.squash(detailResult.cause))
+      : undefined;
+  const settings = useMemo(
+    () =>
+      settingsProvider === undefined
+        ? {}
+        : { settings: { environmentId: params.environmentId, kind: settingsProvider } },
+    [params.environmentId, settingsProvider],
+  );
   const activityError =
     activityResult._tag === "Failure" && activity === null
       ? formatQueryError(activityResult.cause)
@@ -787,7 +832,7 @@ export function PullRequestScreen() {
     [guideData, canWriteGuide, guideRunning, guideStartError, guideError, m],
   );
 
-  const [rows] = useState(() => createListDataSource<Rows>({ isContentEqualByType: rowContent }));
+  const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));
 
   // The native List owns its rows outside React; skip no-op snapshots and defer while scrolling.
   useEffect(() => {
@@ -873,6 +918,7 @@ export function PullRequestScreen() {
                     msg`Couldn't load this ${select({ term: changeRequestTermKind(term) }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
                   ),
                   detail: detailError,
+                  ...settings,
                 },
               }
             : { type: "loading", key: "loading", data: { summary: null } },
@@ -891,6 +937,7 @@ export function PullRequestScreen() {
               msg`Couldn't load this ${select({ term: changeRequestTermKind(term) }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
             ),
             detail: detailError,
+            ...settings,
           },
         });
       } else if (section === "overview") {
@@ -993,6 +1040,7 @@ export function PullRequestScreen() {
     activityError,
     artifacts,
     detailError,
+    settings,
     diff.error,
     diff.nextCursor,
     diff.parsed,

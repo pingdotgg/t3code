@@ -46,13 +46,14 @@ export const RelayNeonDatabase = Effect.gen(function* () {
   const mode = relayDatabaseMode(stage);
   const project =
     mode === "shared-database"
-      ? yield* Neon.Project("RelayNeonProject", {
-          // The prod project holds all relay state; keep its name stable.
-          name: "t2coderelay",
-          region: "aws-us-west-2",
+      ? yield* Planetscale.PostgresDatabase("RelayPostgresDatabase", {
+          name: "t3coderelay",
+          region: { slug: "us-west" },
+          clusterSize: "PS_640",
           migrations: { dir: schema.out, table: "relay_migrations" },
-        }).pipe(RemovalPolicy.retain())
-      : yield* Neon.Project.ref("RelayNeonProject", {
+          replicas: 2,
+        }).pipe(RemovalPolicy.protect())
+      : yield* Planetscale.PostgresDatabase.ref("RelayPostgresDatabase", {
           stage: "prod",
         });
   const branch =
@@ -69,10 +70,14 @@ export const RelayNeonDatabase = Effect.gen(function* () {
 export const RelayHyperdrive = Effect.gen(function* () {
   const { project, branch } = yield* RelayNeonDatabase;
   return yield* Cloudflare.Hyperdrive.Connection("RelayHyperdrive", {
-    origin: (branch ?? project).origin,
+    // Hyperdrive pools connections itself, so a PgBouncer in front of Postgres only adds work.
+    // Hyperdrive opens every connection the limit allows, and Postgres burns more CPU per query
+    // as backends grow: 150 cost ~10 points of CPU on PS-320. Hyperdrive splits the limit across
+    // its regional pools, and at 80 the busiest pool (16) queued clients at peak on PS-640.
+    origin: runtimeRole.origin,
     caching: {
       disabled: true,
     },
-    originConnectionLimit: 20,
+    originConnectionLimit: relayDatabaseMode(stage) === "shared-database" ? 120 : 40,
   });
 });

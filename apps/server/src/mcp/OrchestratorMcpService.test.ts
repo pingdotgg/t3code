@@ -60,7 +60,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as ServerSettings from "../serverSettings.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
-import { liveThreadShell } from "./McpToolAccess.testkit.ts";
+import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { resolveRuntimeMode, taskPrompt } from "./delegatedTaskModes.ts";
 import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
@@ -4911,7 +4911,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
   });
 });
 
-describe("OrchestratorMcpService thread lookup", () => {
+it.layer(layerMcpSupportBase)("OrchestratorMcpService thread lookup", (it) => {
   const bareId = ThreadId.make("5d0b4a3e-8c1f-4a52-9d37-2f6c7e1b9a04");
   const client: McpInvocationScope = {
     environmentId: EnvironmentId.make("environment:thread-lookup"),

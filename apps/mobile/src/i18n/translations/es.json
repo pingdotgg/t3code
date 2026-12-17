@@ -84,7 +84,7 @@
   "35325225704f953e": "Reintenta o quita el adjunto fallido",
   "3b7e9f240a52a34f": "Este servidor no admite subir imágenes.",
   "e2255e49d1938b75": "Este servidor no admite archivos adjuntos.",
-  "56ef974c72b05473": "Hacer foto",
+  "f18e7c514079a1a3": "Toca para hacer una foto o mantén pulsado para grabar un video con sonido",
   "a8f24103897e078c": ["Puedes adjuntar hasta ", ["max"], " archivos por mensaje."],
   "3c3a60f7ed588826": "No se pudo leer esta grabación. Vuelve a grabar.",
   "b25c8e5689b78802": "Audio",
@@ -2952,12 +2952,8 @@
   "bff221736dc3a885": "Elegir archivos",
   "bb79a7ca8beeecaf": "Añadir secreto",
   "cfa7bb72203c70a8": "Añadir adjunto",
-  "a1aa5adb2216d8b8": [
-    "Aprobación de ",
-    [
-      "title"
-    ]
-  ],
+  "d6515e16e908a762": "Tomar foto o grabar video",
+  "a1aa5adb2216d8b8": ["Aprobación de ", ["title"]],
   "fe3bfcfb45f5b2b3": "Elige cómo enviar este mensaje",
   "a412efdadf33bfca": "Este modelo admite audio. Puedes activar el audio original en los ajustes de voz.",
   "86e2b95d33827ca8": "Ajustes de voz",
@@ -2970,7 +2966,6 @@
   "63fb55da2b0d1aa9": "Editando mensaje en cola",
   "13f7bdd4cffdd47c": "Modelo no disponible. Abre los ajustes del modelo.",
   "d718fdf33b5ef28a": "Tu próximo mensaje inicia una sesión nueva. El agente no verá los mensajes anteriores de este hilo.",
-  "4fd2650e76e97386": "Transcribiendo",
   "771962ef67527f6f": "Espacio para usar",
   "59d08d0655f9c685": "Esta conexión no puede controlar esta tarea. Aún puedes editar tu borrador.",
   "0fd616f271df36e3": "abierta",
@@ -3607,6 +3602,30 @@
   "4a026afae5f2ff86": "Ahora mismo no hay nada que restablecer.",
   "31f9b9adac633168": "No quedan créditos de restablecimiento.",
   "24b652dda26e8062": "Ese crédito ya se canjeó.",
+  "fb8d1b27c581abb5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " sesión"],
+        "other": [["formatted"], " sesiones"]
+      }
+    ]
+  ],
+  "b8edb943bfbbf168": [["share"], " del coste"],
+  "c7450e8d6a3fcc4a": [["share"], " de los tokens"],
+  "d818fe0e2e529c56": "Estimación de API",
+  "caba8b8c1ca63a47": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["tokens"], " token"],
+        "other": [["tokens"], " tokens"]
+      }
+    ]
+  ],
+  "95937b8d260b6a03": ["Queda un ", ["timeLeft"], "% de la ventana"],
   "5994784ab1680709": "Usando…",
   "490557ab1227b83b": "¿Usar un crédito de restablecimiento?",
   "29178d667d6088bb": "Usar crédito",
@@ -4155,10 +4174,12 @@
     ],
     " no permite comandos de diseño de worktrees de proyectos."
   ],
-  "7f077a6f7a5a8548": [
+  "b13dfb8a465528df": [
     "Prepara el contexto mientras el agente trabaja con ",
     ["providers"],
-    ". En pruebas con Codex, las pausas pasaron de 7–8 segundos a unos 20 ms. Codex necesita compactación remota v2 y aplica los cambios en el siguiente turno."
+    ". En ",
+    ["openCode"],
+    ", los cambios se aplican la próxima vez que T2 Code inicia el servidor. En pruebas con Codex, las pausas pasaron de 7–8 segundos a unos 20 ms. Codex necesita compactación remota v2 y aplica los cambios en el siguiente turno."
   ],
   "5d32a2f2dc3fa825": "Usar valor predeterminado",
   "9166fb07e13f1ba7": "Cuando vuelvas",
@@ -10523,12 +10544,10 @@
   "7f26d39b2e4645a9": "Cargando",
   "b655b62eded46c1a": "No se pudieron cargar los hilos anteriores. Reintentar",
   "aa485acaeb072b16": "Arrastra para reordenar, fijar o resolver. Los cambios se guardan al soltar.",
-  "f23bdd9e60895d3b": [
-    "Abrir el subagente ",
-    [
-      "label"
-    ]
-  ],
+  "9a471246c0b75e69": "Subagentes",
+  "9aea90dd2673afd1": "Ajustar la altura de la salida del comando",
+  "a97a2bca7216d622": "Abrir aprobación",
+  "820ab9da43259b4a": "Abrir pregunta",
   "c3ae82e703d6e80b": "No hay nada ejecutándose en segundo plano.",
   "67fcf7c0cfe9aba4": "Límites de uso no disponibles",
   "a4e5eb542d6e1711": "Adjuntando texto pegado",

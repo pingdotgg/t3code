@@ -1,6 +1,5 @@
 import { EnvironmentThemeFile } from "@t2code/contracts/server";
 import { ServerSettingsError } from "@t2code/contracts/settings";
-import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -31,9 +30,6 @@ const SHARED_THEME: EnvironmentThemeFile = {
   appearance: "light",
   colors: { canvas: "#eff1f5", accent: "#1e66f5" },
 };
-
-/** The settings mock refuses to make this theme the default, as a managed policy can. */
-const REFUSED_THEME_ID = "refused";
 
 const withEnvironmentThemes = <A, E>(
   seeds: Readonly<Record<string, string>>,
@@ -102,28 +98,8 @@ const withEnvironmentThemes = <A, E>(
       Effect.provide(
         EnvironmentTheme.layer.pipe(
           Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
-          Layer.provideMerge(
-            Layer.mock(ServerSettingsService)({
-              updateSettings: (patch) =>
-                patch.defaultTheme === REFUSED_THEME_ID
-                  ? Effect.fail(
-                      new ServerSettingsError({
-                        settingsPath: "settings.json",
-                        operation: "write-managed-setting",
-                      }),
-                    )
-                  : Effect.sync(() => {
-                      options.selected?.push({
-                        ...(patch.defaultTheme === undefined ? {} : { theme: patch.defaultTheme }),
-                        ...(patch.defaultAppearance === undefined
-                          ? {}
-                          : { appearance: patch.defaultAppearance }),
-                      });
-                      return DEFAULT_SERVER_SETTINGS;
-                    }),
-            }),
-          ),
-          Layer.provide(Layer.succeed(FileSystem.FileSystem, options.wrapFileSystem?.(fs) ?? fs)),
+          Layer.provideMerge(layerSettings),
+          Layer.provide(Layer.succeed(FileSystem.FileSystem, fs)),
         ),
       ),
     );

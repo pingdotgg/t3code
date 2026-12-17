@@ -462,23 +462,23 @@ final class HybridT2Platform: HybridT2PlatformSpec {
   }
 
   func setIntentCatalog(json: String) throws {
-    T3AppEvents.shared.setIntentCatalog(json)
+    T2AppEvents.shared.setIntentCatalog(json)
   }
 
   func setIntentListener(listener: (any Callback<(String), Void>)?) throws {
-    T3AppEvents.shared.setIntentListener(listener)
+    T2AppEvents.shared.setIntentListener(listener)
   }
 
   func resolveIntent(id: String, replyJson: String) throws {
-    T3AppEvents.shared.resolveIntent(id, replyJson)
+    T2AppEvents.shared.resolveIntent(id, replyJson)
   }
 
   func readHomeWidgetEdits() throws -> String {
-    T3AppGroupStore.readHomeWidgetEdits()
+    T2AppGroupStore.readHomeWidgetEdits()
   }
 
   func removeHomeWidgetEdits(keys: [String], revs: [Double]) throws {
-    T3AppGroupStore.removeHomeWidgetEdits(keys, revs: revs)
+    T2AppGroupStore.removeHomeWidgetEdits(keys, revs: revs)
   }
 
   func requestPinHomeWidget(key: String) throws -> Bool { false }

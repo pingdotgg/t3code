@@ -1,5 +1,5 @@
 import { isMonochromeSourceControlIcon, sourceControlClients } from "@t2code/client-runtime/source-control-clients";
-import { INLINE_CODE_FILE_LINK_REGEX } from "@t2code/shared/markdownLinks";
+import { inlineCodeFileLinkRegexFor } from "@t2code/shared/markdownLinks";
 import { flattenThemeColor, isDarkThemeColor, themeAccentWithContrast, themeColorWithContrast } from "@t2code/shared/mobileTheme";
 
 import { msg } from "gt-i18n";
@@ -97,6 +97,7 @@ export function markdownStyleJson(
   resolve: MessageResolver,
   typography?: AppearanceTypography,
   variant?: MarkdownStyleVariant,
+  windowsDrivePaths?: boolean,
 ): string {
   let byResolver = styleJsons.get(theme);
   if (byResolver === undefined) {
@@ -108,11 +109,11 @@ export function markdownStyleJson(
     byTypography = new Map();
     byResolver.set(resolve, byTypography);
   }
-  const cacheKey = `${variant ?? ""}:${typography?.key ?? "default"}`;
+  const cacheKey = `${variant ?? ""}:${typography?.key ?? "default"}:${windowsDrivePaths !== false}`;
   let json = byTypography.get(cacheKey);
   if (json === undefined) {
     if (byTypography.size >= 8) byTypography.clear();
-    json = buildStyleJson(theme, resolve, typography, variant);
+    json = buildStyleJson(theme, resolve, typography, variant, windowsDrivePaths);
     byTypography.set(cacheKey, json);
   }
   return json;
@@ -123,6 +124,7 @@ function buildStyleJson(
   resolve: MessageResolver,
   typography?: AppearanceTypography,
   variant?: MarkdownStyleVariant,
+  windowsDrivePaths?: boolean,
 ): string {
   const sizes = resolveMarkdownFontSizes(
     typography?.appearance.baseFontSize ?? DEFAULT_BASE_FONT_SIZE,
@@ -180,7 +182,7 @@ function buildStyleJson(
     h4: heading(4),
     h5: heading(5),
     h6: heading(6),
-    link: { FontFamily: "", Color: linkColor, Underline: false },
+    link: { FontFamily: "", Color: linkColor, Underline: true },
     strong: { FontFamily: uiBoldFamily, FontWeight: "bold", Color: strongColor },
     emphasis: { FontFamily: "", FontStyle: "italic" },
     strikethrough: { Color: theme.tertiary },

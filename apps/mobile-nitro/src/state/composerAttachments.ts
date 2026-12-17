@@ -418,9 +418,11 @@ export function takeDraftAttachments(
     environmentId,
     readDraftAttachments(key).filter((attachment) => !ids.has(attachment.id)),
   );
-  return () => {
-    for (const release of releases) release();
-  };
+  // A failed send releases before it restores, so let go only once the restored draft holds them.
+  return () =>
+    queueMicrotask(() => {
+      for (const release of releases) release();
+    });
 }
 
 /** apps/mobile's composerAttachmentUploadBlockReason: a failed upload blocks send until retried. */
@@ -523,7 +525,8 @@ let picker: T2UIKit | undefined;
 // 1,000,000 preserves original dimensions on both without changing the native bridge.
 const UNBOUNDED_IMAGE_ATTACHMENT_MAX_EDGE = 1_000_000;
 
-function pickerOptions(selectionLimit: number, includeVideos: boolean) {
+function pickerOptions(selectionLimit: number, maxVideoBytes = 0) {
+  const includeVideos = maxVideoBytes > 0;
   return {
     selectionLimit,
     includeVideos,
@@ -532,7 +535,13 @@ function pickerOptions(selectionLimit: number, includeVideos: boolean) {
       ? IMAGE_ATTACHMENT_MAX_EDGE
       : UNBOUNDED_IMAGE_ATTACHMENT_MAX_EDGE,
     imageMimeTypes: [...PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES],
-    shutterLabel: mNow(msg("Take Photo")),
+    maxVideoBytes,
+    shutterLabel: includeVideos
+      ? mNow(msg("Tap for a photo or hold to record video with sound"))
+      : mNow(msg("Take Photo")),
+    recordingLabel: mNow(msg("Recording video")),
+    startVideoLabel: mNow(msg("Record video")),
+    stopVideoLabel: mNow(msg("Stop recording video")),
   };
 }
 
@@ -679,10 +688,8 @@ async function importPastedImages(
   const files = input.fileURLs.slice(0, remaining);
   let result: Awaited<ReturnType<T2UIKit["importAttachmentFiles"]>>;
   try {
-    result = await picker.importAttachmentFiles(
-      input.fileURLs.slice(0, remaining),
-      pickerOptions(remaining, false),
-    );
+    picker ??= new T2UIKit();
+    result = await picker.importAttachmentFiles(files, pickerOptions(remaining));
   } catch {
     if (isCurrent()) fail(mNow(msg("Try again.")));
     return;
@@ -757,7 +764,7 @@ async function importPastedImages(
   if (accepted.length > 0) {
     setDraft(input.key, input.environmentId, [...readDraftAttachments(input.key), ...accepted]);
   }
-  if (problems.length > 0) void showAlert(title, problems.join("\n\n"));
+  if (problems.length > 0) fail(problems.join("\n\n"));
 }
 
 /**
@@ -953,7 +960,7 @@ async function importPickedAttachments(
     const problem =
       accepted.length >= available
         ? mNow(ATTACHMENT_LIMIT_MESSAGE)
-        : kind === "video" && source === "media" && maxUploadBytes === undefined
+        : kind === "video" && !options.includeVideos
           ? mNow(msg("Video attachments are unavailable here."))
           : kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
             ? fileAttachmentTooLargeMessage(picked.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, mNow)
@@ -1007,7 +1014,7 @@ async function importSharedAttachments(
   try {
     result = await picker.importAttachmentFiles(
       input.fileURLs.slice(0, remaining),
-      pickerOptions(remaining, true),
+      pickerOptions(remaining, fileLimit),
     );
   } catch {
     if (!isCurrent()) return { addedCount: 0, warnings: [] };

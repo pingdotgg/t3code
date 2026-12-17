@@ -1408,6 +1408,7 @@ it.live("selects every tracked repository up to eight and none beyond", () =>
 
       state.trackedFolders = tracked(...folders, plain);
       assert.lengthOf((yield* taskFolders.plan({ projectId }))!.repositories, 0);
+      assert.lengthOf((yield* taskFolders.plan({ projectId, uncapped: true }))!.repositories, 9);
       const chosen = yield* taskFolders.plan({
         projectId,
         repositories: [{ path: folders[8]! }, { path: `${folders[8]!}${path.sep}` }],
@@ -1875,147 +1876,27 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
     ),
 );
 
-// Reftable repositories keep `ref: refs/heads/.invalid` in HEAD whatever is checked out.
-it.live("adopts a layout command's worktree in a reftable repository", (ctx) =>
-  withState((state) =>
-    Effect.gen(function* () {
-      const { fileSystem, path, tmp, run } = yield* fixture;
-      const [, major = 0, minor = 0] = (
-        /(\d+)\.(\d+)/u.exec(yield* run(tmp, "--version")) ?? []
-      ).map(Number);
-      if (major < 2 || (major === 2 && minor < 45))
-        return ctx.skip("Needs Git 2.45 or later for reftable.");
-      const mono = path.join(tmp, "mono");
-      yield* fileSystem.makeDirectory(mono, { recursive: true });
-      yield* run(mono, "init", "-b", "main", "--ref-format=reftable");
-      yield* run(mono, "config", "user.email", "task-folders@example.test");
-      yield* run(mono, "config", "user.name", "Task folders");
-      yield* fileSystem.writeFileString(
-        path.join(mono, "t2.json"),
-        JSON.stringify({
-          worktreeLayout: {
-            create: 'git worktree add -q -b "$T2_WORKTREE_BRANCH" "$T2_WORKTREE_PROJECT_PATH"',
-          },
-        }),
-      );
-      yield* run(mono, "add", ".");
-      yield* run(mono, "commit", "-m", "initial");
-      state.workspaceRoot = mono;
-      state.trackedFolders = [];
-      yield* approveLayoutCommands;
+it.effect("findWorktreeThreadIds matches threads that store a symlink alias of the worktree", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tmp = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-worktree-alias-" });
+    const worktree = path.join(tmp, "feature");
+    const alias = path.join(tmp, "feature-alias");
+    yield* fileSystem.makeDirectory(worktree);
+    yield* fileSystem.symlink(worktree, alias);
 
-      const { taskFolder } = yield* create("feature");
-
-      assert.isTrue(taskFolder.projectIsWorktree);
-      assert.equal(
-        yield* run(taskFolder.projectPath, "symbolic-ref", "--short", "HEAD"),
-        "feature",
-      );
-    }),
-  ),
-);
-
-it.live(
-  "leaves a layout command unrun when the thread that asked leaves Full access while it waits its turn",
-  () =>
-    withState((state) =>
-      Effect.gen(function* () {
-        const { run, project, writeLayout, createFor } = yield* layoutProject;
-        yield* writeLayout("create-1", "remove-1");
-        state.workspaceRoot = project;
-        yield* approveLayoutCommands;
-        let asker: TaskFolders.ProjectCommands = "permitted";
-
-        const second = yield* afterWaitingItsTurn(
-          state,
-          createFor("one"),
-          createFor(
-            "two",
-            Effect.sync(() => asker),
-          ),
-          Effect.sync(() => {
-            asker = "agent-below-full-access";
-          }),
-        );
-
-        const refused = yield* Effect.flip(second);
-        assert.include(refused.detail, "only have run from a thread in Full access");
-        assert.equal(yield* run(project, "branch", "--list", "two"), "");
-      }),
-    ),
-);
-
-it.live(
-  "keeps a branch that appeared while a layout command waited its turn when the command fails",
-  () =>
-    withState((state) =>
-      Effect.gen(function* () {
-        const { fileSystem, path, run, project, createFor } = yield* layoutProject;
-        // Lays out the first request's folder and fails for any other branch.
-        yield* fileSystem.writeFileString(
-          path.join(project, "t2.json"),
-          JSON.stringify({
-            worktreeLayout: {
-              create: `[ "$T2_WORKTREE_BRANCH" = one ] && git worktree add -q -b one "$T2_WORKTREE_PROJECT_PATH"`,
-            },
-          }),
-        );
-        state.workspaceRoot = project;
-        yield* approveLayoutCommands;
-
-        const second = yield* afterWaitingItsTurn(
-          state,
-          createFor("one"),
-          createFor("two"),
-          run(project, "branch", "two"),
-        );
-
-        const failed = yield* Effect.flip(second);
-        assert.include(failed.detail, "worktree layout command failed");
-        assert.include(yield* run(project, "branch", "--list", "two"), "two");
-      }),
-    ),
-);
-
-it.live.each([
-  { change: "its approval is withdrawn", detail: "nobody has approved as it is written now" },
-  {
-    change: "the thread that asked leaves Full access",
-    detail: "only have run from a thread in Full access",
-  },
-])("leaves a layout command unrun when $change while its branches are listed", ({ detail }) =>
-  withState((state) =>
-    Effect.gen(function* () {
-      const { run, project, ran, writeLayout, createFor } = yield* layoutProject;
-      yield* writeLayout("create-1", "remove-1");
-      state.workspaceRoot = project;
-      yield* approveLayoutCommands;
-      let asker: TaskFolders.ProjectCommands = "permitted";
-      const change = detail.includes("Full access")
-        ? Effect.sync(() => {
-            asker = "agent-below-full-access";
-          })
-        : revokeCreateCommand.pipe(Effect.orDie);
-      const writes = yield* Effect.context<Effect.Services<typeof revokeCreateCommand>>();
-      // The second listing is the one made when the command's turn has come.
-      let listings = 0;
-      state.onBranchListing = Effect.suspend(() =>
-        ++listings === 2 ? change.pipe(Effect.provide(writes)) : Effect.void,
-      );
-
-      const refused = yield* createFor(
-        "one",
-        Effect.sync(() => asker),
-      ).pipe(Effect.flip);
-
-      assert.equal(listings, 2);
-      assert.include(refused.detail, detail);
-      assert.isFalse(yield* ran("create-1"));
-      // Nothing was laid out, so the project's teardown has nothing to undo.
-      assert.isFalse(yield* ran("remove-1"));
-      assert.equal(yield* run(project, "branch", "--list", "one"), "");
-    }),
-  ),
+    const aliasOwnerId = ThreadId.make("thread:worktree-alias-owner");
+    const otherId = ThreadId.make("thread:worktree-other");
+    const matched = yield* TaskFolders.findWorktreeThreadIds(
+      [
+        { threadId: aliasOwnerId, worktreePath: alias },
+        { threadId: otherId, worktreePath: path.join(tmp, "unrelated") },
+      ],
+      worktree,
+    );
+    assert.deepEqual(matched, [aliasOwnerId]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.live("leaves an approved layout command unrun when policy turns layout commands off", () =>

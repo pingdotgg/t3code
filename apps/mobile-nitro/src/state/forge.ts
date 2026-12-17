@@ -1,4 +1,4 @@
-import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { errorDisplayMessage, gitCommandErrorDetail } from "@t2code/client-runtime/errors";
 import { createIssueEnvironmentAtoms, createMergedIssueCandidatesAtoms, createMergedIssueListAtoms } from "@t2code/client-runtime/state/issues";
 import { createPullRequestEnvironmentAtoms, createPullRequestStackAtomFamily, editHeldPullRequestListEntries, patchPullRequestListEntries, pullRequestPendingEditsAtom, withObservedPullRequestMergeability } from "@t2code/client-runtime/state/pull-requests";
 import { type AtomCommandResult, isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
@@ -269,18 +269,18 @@ export function commandError(
     return resolve(msg("The connection dropped before this finished."));
   }
   const cause = squashAtomCommandFailure(result);
+  // A Git failure's own message leads with the internal operation and folder.
+  const gitDetail = gitCommandErrorDetail(cause);
+  if (gitDetail !== null) return gitDetail;
   return cause instanceof Error
     ? (errorDisplayMessage(cause, resolve) ?? cause.message)
     : resolve(msg("The request failed. Try again."));
 }
 
-export const mergedIssueLists = createMergedIssueListAtoms(issues, formatQueryError);
+export const mergedIssueLists = createMergedIssueListAtoms(issues);
 
 /** The labels and people of every scope an issue list filter covers. */
-export const mergedIssueCandidates = createMergedIssueCandidatesAtoms(
-  issues.candidates,
-  formatQueryError,
-);
+export const mergedIssueCandidates = createMergedIssueCandidatesAtoms(issues.candidates);
 
 export interface ForgeEnvironment {
   readonly environmentId: EnvironmentId;

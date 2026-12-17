@@ -1,22 +1,24 @@
+import { useAtomValue } from "@effect/atom-react";
 import { randomUUID } from "../lib/utils";
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { enabledEnvironmentIds } from "@t2code/client-runtime/state/connections";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import { searchableThreadGroups, threadGroupName, threadGroupSearch, listedThreadGroups } from "@t2code/client-runtime/state/thread-groups";
+import { searchableThreadGroups, threadGroupName, threadGroupSearch, listedThreadGroups, createListedThreadGroupsCache } from "@t2code/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t2code/client-runtime/state/thread-list";
 import type { ThreadGroup } from "@t2code/contracts/orchestrationV2";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
+import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react";
 import { ListTreeIcon } from "lucide-react";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { create } from "zustand";
 
 import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readEnvironmentThreadGroupsEnabled, readThreadShells, useThreadShells, useDelegatedUnderParent } from "../state/entities";
-import { threadEnvironment, threadFamilies } from "../state/threads";
+import { readEnvironmentThreadGroupsEnabled, readThreadShells } from "../state/entities";
+import { threadEnvironment, threadFamilies, environmentThreadShells } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { textDirection } from "../textDirection";
 import { Button } from "./ui/button";
@@ -24,6 +26,10 @@ import { DialogWindow } from "./DialogWindow";
 import { Dialog, DialogPopup, DialogHeader, DialogTitle, DialogDescription, DialogPanel, DialogFooter } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { toastManager } from "./ui/toast";
+import { ThreadGroupIcon } from "./ProjectFavicon";
+
+// The full Lucide set loads only when a group is edited.
+const GroupIconEditor = lazy(() => import("./ThreadGroupIconEditor"));
 
 type Thread = EnvironmentThreadShell;
 type Request =
@@ -182,6 +188,15 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
       : ZERO_MEMBER_COUNT_ATOM,
   );
   const [name, setName] = useState(request.kind === "rename" ? request.group.name : "");
+  // The heading may miss the icon when a filter hides the member that holds it.
+  const [icon, setIcon] = useState<ThreadGroup["icon"] | null>(() =>
+    request.kind === "rename"
+      ? (request.group.icon ??
+        readThreadShells().find(
+          (thread) => thread.group?.id === request.group.id && thread.group.icon,
+        )?.group?.icon)
+      : undefined,
+  );
   const [busy, setBusy] = useState(false);
   // A new group is in the list before the reply, but the dialog that makes it must not offer it.
   const [groups, setOfferedGroups] = useState(listedGroups);
@@ -253,11 +268,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
   };
 
   const title =
-    request.kind === "rename"
-      ? gt`Rename group`
-      : removing
-        ? gt`Ungroup threads`
-        : gt`Add to group`;
+    request.kind === "rename" ? gt`Edit group` : removing ? gt`Ungroup threads` : gt`Add to group`;
   const submit = () => {
     if (busy) return;
     if (removing) return void apply(null);
@@ -275,7 +286,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
         if (!open && !busy) close();
       }}
     >
-      <DialogPopup className="sm:max-w-md">
+      <DialogPopup className={request.kind === "rename" ? "sm:w-[34rem]" : "sm:max-w-md"}>
         <form
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {
@@ -294,10 +305,25 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
               <DialogDescription>
                 <T>Threads stay in their current lists.</T>
               </DialogDescription>
+            ) : request.kind === "rename" ? (
+              <DialogDescription>
+                <T>Change the group's name, icon, and color.</T>
+              </DialogDescription>
             ) : null}
           </DialogHeader>
           <DialogPanel>
-            {removing ? null : (
+            {request.kind === "rename" ? (
+              <Suspense fallback={<div className="h-[34rem]" />}>
+                <GroupIconEditor
+                  name={name}
+                  onNameChange={setName}
+                  fallbackName={request.group.name}
+                  icon={icon}
+                  onIconChange={setIcon}
+                  count={memberCount}
+                />
+              </Suspense>
+            ) : removing ? null : (
               <Input
                 aria-label={gt`Group name`}
                 dir="auto"
@@ -323,7 +349,10 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
                       onClick={() => void apply(g)}
                       className="flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent"
                     >
-                      <ListTreeIcon className="size-4 shrink-0 text-muted-foreground" />
+                      <ThreadGroupIcon
+                        icon={g.icon}
+                        className="size-4 shrink-0 text-muted-foreground"
+                      />
                       <span className="truncate" dir={textDirection(g.name)}>
                         {g.name}
                       </span>

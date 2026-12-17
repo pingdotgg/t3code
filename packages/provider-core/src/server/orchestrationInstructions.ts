@@ -7,10 +7,20 @@ import { AGENT_FEEDBACK_INSTRUCTIONS } from "./runtimeInstructions.ts";
 const THEME_ROUTING = `- A user who asks by name to restyle T2 Code itself means the app they run: \`t2_theme_read\`, then \`t2_theme_set\`. One who says they are working on T2 Code's source, or on a project's own styles, wants a file edit.
 `;
 
+// Without it Haiku wrote WidgetKit code into an empty project. Only servers with the
+// `home_widgets` feature flag serve `t2_widget_set`, so only they carry it.
+const WIDGET_ROUTING = `- A widget for the user's own phone Home Screen: \`t2_widget_set\`, never widget code. Code only for a widget their project's app ships.
+`;
+
+export interface T2CodeOrchestrationOptions {
+  readonly themeRouting?: boolean;
+  readonly widgetRouting?: boolean;
+}
+
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
 export const t2CodeOrchestrationSections = (
   nativeSubagents = true,
-  { themeRouting = false }: { readonly themeRouting?: boolean } = {},
+  { themeRouting = false, widgetRouting = false }: T2CodeOrchestrationOptions = {},
 ): ReadonlyArray<string> => [
   `## T2 Code orchestration
 
@@ -48,10 +58,12 @@ ${widgetRouting ? WIDGET_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
 - Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
 ];
 
-export const T2_CODE_ORCHESTRATION_INSTRUCTIONS = `
+export const t2CodeOrchestrationInstructions = (options: T2CodeOrchestrationOptions = {}) => `
 
-${t2CodeOrchestrationSections().join("\n\n")}
+${t2CodeOrchestrationSections(true, options).join("\n\n")}
 `;
+
+export const T2_CODE_ORCHESTRATION_INSTRUCTIONS = t2CodeOrchestrationInstructions();
 
 export const T2_CODE_BROWSER_TOOL_INSTRUCTIONS = `
 

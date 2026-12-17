@@ -1,17 +1,21 @@
 import type { HomeProjectScope } from "@t2code/client-runtime/state/home-project-scopes";
 import { groupIconFallbacks } from "@t2code/client-runtime/state/project-grouping";
-import { THREAD_LIST_SETTLED_PAGE_COUNT, resolveThreadListSnoozeMenuSelection, resolveThreadListSnoozePresets, type ProjectFolderDot } from "@t2code/client-runtime/state/thread-list";
+import { THREAD_LIST_SETTLED_PAGE_COUNT, resolveThreadListSnoozeMenuSelection, resolveThreadListSnoozePresets, type ProjectFolderDot, type ThreadListGroupHeading } from "@t2code/client-runtime/state/thread-list";
 import { threadGroupPinnable } from "@t2code/client-runtime/state/thread-groups";
 import type { SnoozePresetSetting } from "@t2code/contracts/settings";
+import { flattenThemeColor, themeColorWithAlpha } from "@t2code/shared/mobileTheme";
 import { msg, plural, part } from "gt-i18n";
 import { useNavigation, type StackNavigationProp } from "nitro-ui-navigation";
 import type { DetailRoutes } from "../../routes.ts";
 import { useRef } from "react";
+import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
@@ -19,7 +23,7 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme, type Theme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { ThreadGroupIcon, ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
-import { runThreadGroupHeadingAction } from "./threadGroupActions.ts";
+import { runThreadGroupHeadingAction, renameThreadGroup, ungroupThreadGroup } from "./threadGroupActions.ts";
 import { chooseCustomSnooze } from "./threadListActions.ts";
 
 const SHELF_LABELS = {
@@ -32,7 +36,7 @@ const SHELF_LABELS = {
 const SIDEBAR_EDGE_INSET = 18.5;
 export const SHELF_MIN_HEIGHT = 32;
 
-/** apps/mobile's ThreadListV2ShelfHeader: a label, the shelf's count, and a disclosure chevron. */
+/** apps/mobile's ThreadListShelfHeader: a label, the shelf's count, and a disclosure chevron. */
 export function ShelfHeader(props: {
   readonly kind: keyof typeof SHELF_LABELS;
   readonly count: number;
@@ -489,9 +493,11 @@ export function ProjectFolderMoreRow(props: {
   );
 }
 
-/** apps/mobile's ThreadListV2ShowMoreRow under the Settled shelf: the next page of settled rows. */
+/** apps/mobile's ThreadListShowMoreRow under the Settled shelf: the next page of settled rows. */
 export function ShowMoreRow(props: {
   readonly hiddenCount: number;
+  /** Older settled threads are loading, or their last read failed. */
+  readonly state?: "loading" | "failed" | undefined;
   readonly onPress: () => void;
   readonly sidebarPane?: boolean;
 }) {
@@ -501,7 +507,9 @@ export function ShowMoreRow(props: {
   const count = Math.min(props.hiddenCount, THREAD_LIST_SETTLED_PAGE_COUNT);
   return (
     <Pressable
-      onPress={props.onPress}
+      onPress={() => {
+        if (props.state !== "loading") props.onPress();
+      }}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -513,9 +521,13 @@ export function ShowMoreRow(props: {
     >
       <Icon name="chevron.down" size={14} color={color} />
       <Text fontSize={14} color={color} layout={{ flex: 1 }}>
-        {m(
-          msg`${plural({ count }, { one: part`Show ${{ count }} more`, other: part`Show ${{ count }} more` })}`,
-        )}
+        {props.state === "loading"
+          ? m(msg({ context: "older threads are loading" })`Loading`)
+          : props.state === "failed"
+            ? m(msg`Could not load older threads. Retry`)
+            : m(
+                msg`${plural({ count }, { one: part`Show ${{ count }} more`, other: part`Show ${{ count }} more` })}`,
+              )}
       </Text>
     </Pressable>
   );

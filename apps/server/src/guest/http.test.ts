@@ -6,18 +6,36 @@ import { GUEST_HISTORY_ROUTE, GUEST_ROUTE_PREFIX, GUEST_SHARE_PARAM, guestSessio
 import { GuestStreamEvent } from "@t2code/contracts/guestStream";
 import { OrchestrationV2ThreadHistoryPage, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { GuestShareId, OrchestrationV2TurnItem } from "@t2code/contracts";
+import { CommandId, EventId, MessageId, type OrchestrationV2TurnItem, ProjectId, ProviderDriverKind, ProviderInstanceId, TurnItemId } from "@t2code/contracts";
+import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
+import * as RelayClient from "@t2code/shared/relayClient";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as HttpRouter from "effect/http/HttpRouter";
-import * as Stream from "effect/Stream";
 
-import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
-import { buildBoundedThreadStreamSnapshot } from "../orchestration-v2/ThreadStream.ts";
-import { GuestShareService } from "./GuestShareService.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
+import * as RelayClientLedger from "../cloud/RelayClientLedger.ts";
+import * as ServerConfig from "../config.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
+import * as GuestShareService from "./GuestShareService.ts";
 import * as GuestHttp from "./http.ts";
 
 const decodeGuestStreamEvent = Schema.decodeUnknownSync(
@@ -26,7 +44,6 @@ const decodeGuestStreamEvent = Schema.decodeUnknownSync(
 const decodeHistoryPage = Schema.decodeUnknownSync(
   Schema.toCodecJson(OrchestrationV2ThreadHistoryPage),
 );
-const decodeTurnItem = Schema.decodeUnknownEffect(OrchestrationV2TurnItem);
 
 const instanceId = ProviderInstanceId.make("codex");
 const adapter = {
@@ -144,70 +161,111 @@ async function readFirstThreadSseEventJson(response: Response): Promise<string> 
 it.live("negotiates compact guest SSE snapshots and history pages on the wire", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const shareId = GuestShareId.make("share-compact");
       const threadId = ThreadId.make("thread:guest-compact");
-      const now = DateTime.makeUnsafe("2026-10-05T00:00:00.000Z");
-      const base = idleThreadProjection(liveThreadShell(threadId, { activeRunId: null }));
-      const turnItem = yield* decodeTurnItem({
-        id: "item:guest-1",
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const realGuestShares = yield* GuestShareService.GuestShareService;
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:guest-compact"),
         threadId,
-        runId: null,
-        nodeId: null,
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: 1,
-        type: "assistant_message",
-        status: "completed",
-        title: null,
-        messageId: "msg:guest-1",
-        text: "Compact guest wire check",
-        streaming: false,
-        startedAt: now,
-        completedAt: now,
-        updatedAt: now,
+        projectId: ProjectId.make("project:guest-compact"),
+        title: "Compact guest wire check",
+        modelSelection: { instanceId, model: "gpt-5.1-codex" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
       });
-      const projection = {
-        ...base,
-        turnItems: [turnItem],
-        visibleTurnItems: [
-          {
-            sourceThreadId: threadId,
-            sourceItemId: turnItem.id,
-            visibility: "local" as const,
-            position: 0,
-            item: turnItem,
-          },
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("message:guest-compact"),
+        threadId,
+        messageId: MessageId.make("msg:guest-seed"),
+        text: "Seed run",
+        attachments: [],
+        dispatchMode: { type: "defer_start" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const runId = (yield* orchestrator.getThreadSnapshotWindow(threadId, { rowLimit: 10 }))
+        .projection.runs[0]!.id;
+      const now = yield* DateTime.now;
+      const olderItemId = TurnItemId.make("item:guest-old");
+      const latestItemId = TurnItemId.make("item:guest-latest");
+      const turnItem = (id: TurnItemId, ordinal: number, payload: object) => ({
+        id: EventId.make(`event:${id}`),
+        type: "turn-item.updated" as const,
+        threadId,
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: instanceId,
+        occurredAt: now,
+        payload: {
+          id,
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          title: null,
+          status: "completed" as const,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          messageId: MessageId.make(id),
+          ...payload,
+        } as OrchestrationV2TurnItem,
+      });
+      yield* eventSink.write({
+        events: [
+          turnItem(olderItemId, 1, {
+            type: "assistant_message",
+            text: "Older guest history check",
+            streaming: false,
+          }),
+          ...Array.from({ length: 24 }, (_, index) =>
+            turnItem(TurnItemId.make(`item:guest-ask-${index}`), index + 2, {
+              type: "user_message",
+              text: `Ask ${index}`,
+              createdBy: "user",
+              creationSource: "web",
+              inputIntent: "turn_start",
+              attachments: [],
+            }),
+          ),
+          turnItem(latestItemId, 26, {
+            type: "assistant_message",
+            text: "Compact guest wire check",
+            streaming: false,
+          }),
         ],
-      };
-      const seenStreamOptions: Array<Parameters<GuestShareService["Service"]["stream"]>[1]> = [];
+      });
+
+      const { url } = yield* realGuestShares.create({ threadId });
+      const credential = url.slice(url.indexOf("#") + 1);
+      const { token, shareId } = yield* realGuestShares.redeem({ credential, name: "Sam" });
+
+      const seenStreamOptions: Array<
+        Parameters<GuestShareService.GuestShareService["Service"]["stream"]>[1]
+      > = [];
       const layerApp = GuestHttp.layer.pipe(
         Layer.provideMerge(
-          Layer.mock(GuestShareService)({
-            stream: (_session, options) => {
-              seenStreamOptions.push(options);
-              return Effect.succeed(
-                Stream.succeed<GuestStreamEvent>({
-                  type: "thread",
-                  item: buildBoundedThreadStreamSnapshot({
-                    snapshotSequence: 4,
-                    projection,
-                    ...(options?.compactTurnItems === true ? { compactTurnItems: true } : {}),
-                    ...(options?.dedupeBodies === true ? { dedupeBodies: true } : {}),
-                    ...(options?.compactIds === true ? { compactIds: true } : {}),
-                  }),
-                }),
-              );
-            },
-            history: () =>
-              Effect.succeed({
-                snapshotSequence: 4,
-                items: projection.visibleTurnItems,
-                nextCursor: null,
-                hasMoreHistory: false,
-              }),
-          }),
+          Layer.succeed(
+            GuestShareService.GuestShareService,
+            GuestShareService.GuestShareService.of({
+              ...realGuestShares,
+              stream: (session, options) => {
+                seenStreamOptions.push(options);
+                return realGuestShares.stream(session, options);
+              },
+            }),
+          ),
         ),
         Layer.provideMerge(
           Layer.mergeAll(NodeHttpPlatform.layer, NodeServices.layer, NodeCrypto.layerDigest),
@@ -215,7 +273,7 @@ it.live("negotiates compact guest SSE snapshots and history pages on the wire", 
       );
       const { handler, dispose } = HttpRouter.toWebHandler(layerApp, { disableLogger: true });
       yield* Effect.addFinalizer(() => Effect.promise(dispose));
-      const cookie = `${guestSessionCookieName(shareId)}=session-token`;
+      const cookie = `${guestSessionCookieName(shareId)}=${token}`;
 
       // Default requests without opt-in flags stay uncompacted for older guest pages.
       const defaultStreamResponse = yield* Effect.promise(() =>
@@ -231,19 +289,19 @@ it.live("negotiates compact guest SSE snapshots and history pages on the wire", 
         defaultStreamResponse.headers.get("cache-control"),
         "no-store, no-transform",
       );
-      const defaultSseText = yield* Effect.promise(() => defaultStreamResponse.text());
-      const defaultDataLine = defaultSseText.split("\n").find((line) => line.startsWith("data: "));
-      assert.isDefined(defaultDataLine);
-      const defaultRawEvent = JSON.parse(defaultDataLine!.slice("data: ".length)) as {
-        readonly item: { readonly ids?: ReadonlyArray<string> };
-      };
+      const defaultRawEventJson = yield* Effect.promise(() =>
+        readFirstThreadSseEventJson(defaultStreamResponse),
+      );
+      const defaultRawEvent = decodeRawGuestSnapshotEvent(defaultRawEventJson);
       assert.isUndefined(defaultRawEvent.item.ids);
-      const defaultDecodedEvent = decodeGuestStreamEvent(defaultDataLine!.slice("data: ".length));
-      assert.strictEqual(defaultDecodedEvent.type, "thread");
-      if (defaultDecodedEvent.type === "thread" && defaultDecodedEvent.item.kind === "snapshot") {
-        assert.isUndefined(defaultDecodedEvent.item.turnItemsOmitLocalVisible);
-        assert.strictEqual(defaultDecodedEvent.item.projection.turnItems.length, 1);
+      const defaultDecodedEvent = decodeGuestStreamEvent(defaultRawEventJson);
+      if (defaultDecodedEvent.type !== "thread" || defaultDecodedEvent.item.kind !== "snapshot") {
+        return assert.fail("Expected a thread snapshot event.");
       }
+      assert.isUndefined(defaultDecodedEvent.item.turnItemsOmitLocalVisible);
+      assert.isAbove(defaultDecodedEvent.item.projection.turnItems.length, 0);
+      const historyCursor = defaultDecodedEvent.item.historyCursor ?? null;
+      assert.isNotNull(historyCursor);
 
       const streamResponse = yield* Effect.promise(() =>
         handler(
@@ -257,21 +315,20 @@ it.live("negotiates compact guest SSE snapshots and history pages on the wire", 
       );
       assert.strictEqual(streamResponse.status, 200);
       assert.strictEqual(streamResponse.headers.get("cache-control"), "no-store, no-transform");
-      const sseText = yield* Effect.promise(() => streamResponse.text());
-      const dataLine = sseText.split("\n").find((line) => line.startsWith("data: "));
-      assert.isDefined(dataLine);
-      const rawEventJson = dataLine!.slice("data: ".length);
+      const rawEventJson = yield* Effect.promise(() => readFirstThreadSseEventJson(streamResponse));
       const rawEvent = JSON.parse(rawEventJson) as {
         readonly item: { readonly ids?: ReadonlyArray<string> };
       };
       assert.isArray(rawEvent.item.ids);
       const decodedEvent = decodeGuestStreamEvent(rawEventJson);
-      assert.strictEqual(decodedEvent.type, "thread");
-      if (decodedEvent.type === "thread" && decodedEvent.item.kind === "snapshot") {
-        assert.strictEqual(decodedEvent.item.turnItemsOmitLocalVisible, true);
-        assert.strictEqual(decodedEvent.item.projection.turnItems.length, 0);
-        assert.strictEqual(decodedEvent.item.projection.visibleTurnItems[0]?.item.id, turnItem.id);
+      if (decodedEvent.type !== "thread" || decodedEvent.item.kind !== "snapshot") {
+        return assert.fail("Expected a thread snapshot event.");
       }
+      assert.strictEqual(decodedEvent.item.turnItemsOmitLocalVisible, true);
+      assert.strictEqual(decodedEvent.item.projection.turnItems.length, 0);
+      assert.isTrue(
+        decodedEvent.item.projection.visibleTurnItems.some((row) => row.item.id === latestItemId),
+      );
       assert.deepStrictEqual(seenStreamOptions, [
         {
           compactTurnItems: false,
@@ -294,7 +351,7 @@ it.live("negotiates compact guest SSE snapshots and history pages on the wire", 
       const defaultHistoryResponse = yield* Effect.promise(() =>
         handler(
           new Request(
-            `http://localhost${GUEST_HISTORY_ROUTE}?${GUEST_SHARE_PARAM}=${shareId}&cursor=c1`,
+            `http://localhost${GUEST_HISTORY_ROUTE}?${GUEST_SHARE_PARAM}=${shareId}&cursor=${encodeURIComponent(historyCursor!)}`,
             { headers: { cookie } },
           ),
         ),
@@ -319,7 +376,7 @@ it.live("negotiates compact guest SSE snapshots and history pages on the wire", 
       };
       assert.isArray(rawHistory.ids);
       const decodedHistory = decodeHistoryPage(rawHistory);
-      assert.strictEqual(decodedHistory.items[0]?.item.id, turnItem.id);
+      assert.isTrue(decodedHistory.items.some((row) => row.item.id === olderItemId));
     }),
-  ),
+  ).pipe(Effect.provide(makeLayerGuest())),
 );

@@ -1,5 +1,5 @@
 import type { ServerProviderUsageWindow } from "@t2code/contracts/providerUsageLimits";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import { refillLabel, resetLabels } from "./limitLabels.ts";
@@ -16,17 +16,17 @@ const windowResetting = (resetsAt: string | undefined) =>
 
 describe("resetLabels", () => {
   it("counts down to a future reset", () => {
-    expect(resetLabels(windowResetting("2026-11-28T14:30:00.000Z"), now, mFallback)).toEqual({
+    expect(resetLabels(windowResetting("2026-11-28T14:30:00.000Z"), now, mSource)).toEqual({
       full: "resets in 1d 2h",
       compact: "1d 2h",
     });
   });
 
   it("says a passed reset happens now and a reset under a minute away is momentary", () => {
-    expect(resetLabels(windowResetting("2026-11-27T11:00:00.000Z"), now, mFallback)?.compact).toBe(
+    expect(resetLabels(windowResetting("2026-11-27T11:00:00.000Z"), now, mSource)?.compact).toBe(
       "resets now",
     );
-    expect(resetLabels(windowResetting("2026-11-27T12:00:30.000Z"), now, mFallback)?.full).toBe(
+    expect(resetLabels(windowResetting("2026-11-27T12:00:30.000Z"), now, mSource)?.full).toBe(
       "Resets momentarily",
     );
   });

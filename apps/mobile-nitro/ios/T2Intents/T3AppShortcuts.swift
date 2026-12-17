@@ -2,7 +2,7 @@ import AppIntents
 
 // Shared with the widget extension: the system resolves these intents there too, and looks for
 // the phrases next to them.
-struct T3AppShortcuts: AppShortcutsProvider {
+struct T2AppShortcuts: AppShortcutsProvider {
   static var appShortcuts: [AppShortcut] {
     AppShortcut(
       intent: SendMessageIntent(),

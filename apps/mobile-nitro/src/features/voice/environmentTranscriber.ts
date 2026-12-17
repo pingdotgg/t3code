@@ -3,7 +3,7 @@ import { VoiceTranscriptionError, throwIfVoiceTranscriptionAborted, type VoiceTr
 import type { SpeechPcm } from "@t2code/shared/speech";
 import { msg } from "gt-i18n";
 
-import { translatableMessage } from "@t3tools/client-runtime/errors";
+import { translatableMessage } from "@t2code/client-runtime/errors";
 
 export function createEnvironmentTranscriber(input: {
   readonly canSend: () => boolean;

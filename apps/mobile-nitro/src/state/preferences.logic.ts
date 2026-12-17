@@ -157,16 +157,6 @@ export type MobileFontId = typeof MobileFontId.Type;
 export const MobileMonoFontId = Schema.Literals(["system", "meslo"]);
 export type MobileMonoFontId = typeof MobileMonoFontId.Type;
 
-export const AndroidNavigationStyle = Schema.Literals(["one-ui", "material"]);
-export type AndroidNavigationStyle = typeof AndroidNavigationStyle.Type;
-
-export function resolveAndroidNavigationStyle(
-  preference: AndroidNavigationStyle | null | undefined,
-  manufacturer: string | null,
-): AndroidNavigationStyle {
-  return preference ?? (manufacturer?.toLowerCase() === "samsung" ? "one-ui" : "material");
-}
-
 export function resolveMobileFontId(
   preference: MobileFontId | null | undefined,
   platformOs: string,
@@ -256,8 +246,6 @@ const Preferences = Schema.Struct({
   codeWordBreak: Schema.Boolean,
   /** `null` derives from `baseFontSize`. */
   terminalFontSize: Schema.NullOr(Schema.Number),
-  /** Android-only: `null` defaults to One UI on Samsung, Material elsewhere. */
-  androidNavigationStyle: Schema.NullOr(AndroidNavigationStyle),
   followUpBehavior: FollowUpBehavior,
   reviewDefaultSection: ReviewDefaultSection,
   composerEnterBehavior: ComposerEnterBehavior,
@@ -281,9 +269,13 @@ const Preferences = Schema.Struct({
   hiddenNavigationTabs: Schema.Array(NavigationTabSchema),
   threadSwipes: ThreadSwipePreferences,
   threadRowLayout: ThreadRowLayoutSchema,
+  /** When `threadRowLayout` last changed here or by an agent; only newer agent sets apply. */
+  threadRowLayoutSetAt: Schema.String,
   connectionTracesEnabled: Schema.Boolean,
   threadListWorkingShelfExpanded: Schema.Boolean,
   threadListCollapsedProjectFolders: Schema.Array(Schema.String),
+  /** Thread groups collapsed or expanded away from how their section starts. */
+  threadListToggledGroups: Schema.Array(Schema.String),
   threadListSnoozedShelfExpanded: Schema.Boolean,
   threadListSettledShelfExpanded: Schema.Boolean,
   /** Accounts that chose "Don't show this again" on the post-sign-in T2 Connect sheet. */
@@ -309,6 +301,8 @@ const Preferences = Schema.Struct({
   streamingHapticsEnabled: Schema.Boolean,
   /** Scale attached images down to 2000px on the longest edge. */
   resizeImageAttachments: Schema.Boolean,
+  /** Open a thread at its last user message instead of its end. */
+  openThreadsAtLastUserMessage: Schema.Boolean,
   /** Fill usage limit bars from 0% to 100% used instead of draining remaining allowance. */
   usageLimitsShowUsed: Schema.Boolean,
 });
@@ -327,7 +321,6 @@ export const DEFAULT_PREFERENCES: Preferences = {
   codeFontSize: null,
   codeWordBreak: false,
   terminalFontSize: null,
-  androidNavigationStyle: null,
   followUpBehavior: "steer",
   reviewDefaultSection: "branch-range",
   composerEnterBehavior: "send",
@@ -349,9 +342,11 @@ export const DEFAULT_PREFERENCES: Preferences = {
   hiddenNavigationTabs: [],
   threadSwipes: DEFAULT_THREAD_SWIPES,
   threadRowLayout: {},
+  threadRowLayoutSetAt: "",
   connectionTracesEnabled: true,
   threadListWorkingShelfExpanded: false,
   threadListCollapsedProjectFolders: [],
+  threadListToggledGroups: [],
   threadListSnoozedShelfExpanded: false,
   threadListSettledShelfExpanded: false,
   connectOnboardingOptOutAccounts: [],
@@ -367,6 +362,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   notificationsOnlyWhenNeeded: false,
   streamingHapticsEnabled: false,
   resizeImageAttachments: true,
+  openThreadsAtLastUserMessage: false,
   usageLimitsShowUsed: false,
 };
 
@@ -422,6 +418,13 @@ function decodeThreadRowLayout(value: unknown): Readonly<Record<string, Readonly
   );
 }
 
+function decodeUniqueKeys(value: unknown, fallback: ReadonlyArray<string>): ReadonlyArray<string> {
+  if (!Array.isArray(value)) return fallback;
+  return [
+    ...new Set(value.filter((key): key is string => typeof key === "string" && key.length > 0)),
+  ];
+}
+
 /** Reads a saved preferences file, keeping each valid field and defaulting the rest. */
 export function decodePreferences(raw: string | undefined): Preferences {
   const parsed = raw === undefined ? Option.none() : decodeJson(raw);
@@ -457,11 +460,6 @@ export function decodePreferences(raw: string | undefined): Preferences {
     codeFontSize,
     codeWordBreak: boolOr(record.codeWordBreak, DEFAULT_PREFERENCES.codeWordBreak),
     terminalFontSize,
-    androidNavigationStyle: fieldOr(
-      Schema.NullOr(AndroidNavigationStyle),
-      record.androidNavigationStyle,
-      DEFAULT_PREFERENCES.androidNavigationStyle,
-    ),
     followUpBehavior: fieldOr(
       FollowUpBehavior,
       record.followUpBehavior,

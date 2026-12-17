@@ -1,5 +1,5 @@
-import { EnvironmentId, HomeWidgetId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { HomeWidgetElement, type HomeWidget } from "@t3tools/contracts/homeWidget";
+import { EnvironmentId, HomeWidgetId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { HomeWidgetElement, type HomeWidget } from "@t2code/contracts/homeWidget";
 import * as Schema from "effect/Schema";
 
 import { msg } from "gt-i18n";
@@ -76,7 +76,7 @@ export function mergeHomeWidgetCache(
 
 export function homeWidgetText(resolve: MessageResolver) {
   return {
-    empty: resolve(msg("Ask an agent in T3 Code to make a widget")),
+    empty: resolve(msg("Ask an agent in T2 Code to make a widget")),
     deleted: resolve(msg("This widget was deleted")),
     updated: resolve(msg("Updated {time}")),
     chooseWidget: resolve(msg("Choose a widget")),

@@ -6,6 +6,7 @@ import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { McpStartupFailure, ServerProvider } from "@t2code/contracts/server";
 import type { ServerSettings, ServerSettingsPatch } from "@t2code/contracts/settings";
 import { isAgentMcpServerOff, isT2McpServer } from "@t2code/shared/agentTools";
+import { type ProjectId, type ServerSettings } from "@t2code/contracts";
 import { fileDisplayName } from "@t2code/shared/path";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, type Msg } from "gt-i18n";
@@ -239,6 +240,19 @@ export function projectCheckouts(
           [id, { label: local.length > 1 ? workspaceRoot : label, workspaceRoot }] as const,
       );
     }),
+  );
+}
+
+/** A project's own servers. An entry without a transport only switches the environment's server. */
+export function projectMcpServerConfigs(
+  settings: Pick<ServerSettings, "projectSettingsOverrides"> | null,
+  projectId: ProjectId,
+): Readonly<Record<string, McpServerConfig>> {
+  return Object.fromEntries(
+    Object.entries(settings?.projectSettingsOverrides[projectId]?.mcpServers ?? {}).flatMap(
+      ([name, { enabled, transport }]) =>
+        transport === undefined ? [] : [[name, { enabled, transport }]],
+    ),
   );
 }
 

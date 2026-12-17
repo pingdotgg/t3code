@@ -399,7 +399,7 @@ internal object T2AndroidAppShortcutsStore {
 }
 
 /** Home Screen widget actions for JS, as `{ id, request }` envelopes like iOS App Intents. */
-internal object T3AndroidIntentStore {
+internal object T2AndroidIntentStore {
   private val lock = Any()
   private var listener: Callback<(envelopeJson: String) -> Unit>? = null
   private val pending = mutableListOf<String>()
@@ -427,8 +427,8 @@ internal object T3AndroidIntentStore {
 }
 
 /** Taps on interactive Home Screen widgets that JS has not synced yet; the widget provider writes them. */
-object T3AndroidHomeWidgetEdits {
-  private const val PREFS = "t3-widgets"
+object T2AndroidHomeWidgetEdits {
+  private const val PREFS = "t2-widgets"
   const val KEY = "HomeWidget.edits"
   private val lock = Any()
 

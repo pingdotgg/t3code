@@ -193,6 +193,7 @@ describe("DesktopPreReadyPlatform", () => {
               DesktopConfig.layerTest({
                 XDG_DATA_HOME: "/xdg",
                 APPIMAGE: "/Applications/current.AppImage",
+                T2CODE_HOME: " /home/alice/.t2-desktop ",
               }),
             ),
           ),
@@ -201,6 +202,7 @@ describe("DesktopPreReadyPlatform", () => {
         assert.equal(identity.desktopName, "t2code.desktop");
         assert.include(identity.desktopEntry ?? "", "Exec=/xdg/t2code/open-url %U");
         assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
+        assert.include(identity.handler ?? "", "T2CODE_HOME='/home/alice/.t2-desktop'");
         assert.include(identity.desktopEntry ?? "", "Name=T2 Code (Beta)");
         assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/t2code;");
         assert.include(identity.desktopEntry ?? "", "Icon=/xdg/icons/t2code.desktop.png");

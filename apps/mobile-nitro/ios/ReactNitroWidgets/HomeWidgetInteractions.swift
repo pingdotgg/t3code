@@ -74,7 +74,7 @@ struct HomeWidgetEdits: Codable, Sendable, Hashable {
 
 enum HomeWidgetEditStore {
   /// One key per widget, so a write here never rewrites another widget's taps the app is syncing.
-  static let storagePrefix = "t3.widget.HomeWidget.edits."
+  static let storagePrefix = "t2.widget.HomeWidget.edits."
 
   private static var defaults: UserDefaults? { UserDefaults(suiteName: WidgetAppGroup.suiteName) }
 

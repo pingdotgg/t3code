@@ -2,6 +2,9 @@ import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchema
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
 import { useEffect, useState, useRef } from "react";
 import { EnvironmentId, MessageId, ThreadId, type KeybindingCommand, type ResolvedKeybindingsConfig } from "@t2code/contracts";
+import { Schema } from "@tiptap/pm/model";
+import { EditorState } from "@tiptap/pm/state";
+import { EditorView } from "@tiptap/pm/view";
 import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -709,4 +712,45 @@ it("does not type an IME processing key into the composer before composition sta
   document.body.dispatchEvent(key);
   expect(key.defaultPrevented).toBe(false);
   expect(composerKeys).toEqual([]);
+});
+
+// The real composer is a ProseMirror editor that leaves an Escape it does not handle unclaimed.
+function ProseMirrorComposer() {
+  const mount = (element: HTMLDivElement | null) => {
+    if (!element) return;
+    const schema = new Schema({
+      nodes: {
+        doc: { content: "paragraph+" },
+        paragraph: { content: "text*", toDOM: () => ["p", 0] },
+        text: {},
+      },
+    });
+    const view = new EditorView(element, {
+      state: EditorState.create({ schema }),
+      attributes: { "aria-label": "Composer" },
+      handleDOMEvents: { keydown: (_view, event) => event.key === "Escape" },
+    });
+    return () => view.destroy();
+  };
+  return <div ref={mount} />;
+}
+
+it("stops the run on bare Escape from an empty ProseMirror composer", async () => {
+  const stops: string[] = [];
+  // Like clearing a sidebar thread selection, which listens on window before the chat mounts.
+  const claim = (event: KeyboardEvent) => event.preventDefault();
+  window.addEventListener("keydown", claim, { once: true });
+  using _claim = { [Symbol.dispose]: () => window.removeEventListener("keydown", claim) };
+  await using screen = await render(
+    <>
+      <Chat composerKeys={[]} stops={stops} />
+      <ProseMirrorComposer />
+    </>,
+    options,
+  );
+  await userEvent.click(screen.getByLabelText("Composer"));
+  await userEvent.keyboard("{Escape}");
+  expect(stops).toEqual([]);
+  await userEvent.keyboard("{Escape}");
+  expect(stops).toEqual(["main"]);
 });

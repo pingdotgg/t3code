@@ -1,7 +1,4 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import { CommandId, MessageId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
@@ -21,46 +18,27 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TextGenerationOperations from "@t2code/provider-core/server/textGenerationOperations";
 
-import * as AcpRegistrySessions from "../provider/AcpRegistrySessions.ts";
-import * as DocumentText from "../provider/DocumentText.ts";
-import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ServerConfig from "../config.ts";
-import * as GitWorkflow from "../git/GitWorkflowService.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
-import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
-import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import * as ProcessRunner from "../processRunner.ts";
-import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
-import * as SecretRequests from "../secrets/SecretRequests.ts";
-import * as Scheduler from "../scheduling/Scheduler.ts";
-import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as TerminalManager from "../terminal/Manager.ts";
+import type * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
-import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import { approveLayoutCommands, layerTaskFoldersWithGit, type TaskFoldersTestState } from "../workspace/TaskFolders.testkit.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
-import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
-import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
-import * as AcpRegistryRuntimeCoordinator from "@t2code/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
-import type { ProviderInstance } from "@t2code/provider-core/server/driver";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 
 const projectId = ProjectId.make("project:launch-test");
 const modelSelection = {
@@ -68,7 +46,7 @@ const modelSelection = {
   model: "gpt-5.1-codex",
 } as const;
 
-const codexAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+const codexAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
   instanceId: modelSelection.instanceId,
   driver: ProviderDriverKind.make("codex"),
   getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
@@ -110,192 +88,68 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
   } as const;
 
   const setupCalls: Array<ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput> = [];
-  const createWorktreeCalls: Array<
-    Parameters<GitWorkflow.GitWorkflowService["Service"]["createWorktree"]>[0]
-  > = [];
-  const renameBranchCalls: Array<
-    Parameters<GitWorkflow.GitWorkflowService["Service"]["renameBranch"]>[0]
-  > = [];
-  const deleteLocalBranchCalls: Array<
-    Parameters<GitWorkflow.GitWorkflowService["Service"]["deleteLocalBranch"]>[0]
-  > = [];
-  const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
-  const layerDb = SqlitePersistence.layerMemory;
-  const layerConfig = ServerConfig.layerTest(options.workspaceRoot, {
+  const base = McpToolkitSupport.makeMcpTestBaseLayer({
     prefix: "t2-launch-test-",
-  }).pipe(Layer.provide(layerNode));
-  const layerGit = GitVcsDriver.layer.pipe(
-    Layer.provideMerge(layerConfig),
-    Layer.provide(layerNode),
-  );
-  const layerVcsDriverRegistry = VcsDriverRegistry.layer.pipe(
-    Layer.provide(VcsProcess.layer.pipe(Layer.provide(layerNode))),
-    Layer.provide(layerConfig),
-    Layer.provide(layerNode),
-  );
-  const layerGitWorkflow = GitWorkflow.layerGitOnly.pipe(
-    Layer.provide(layerGit),
-    Layer.provide(layerVcsDriverRegistry),
-    Layer.provide(layerNode),
-  );
-  const layerGitWorkflowTracked = Layer.effect(
-    GitWorkflow.GitWorkflowService,
-    Effect.gen(function* () {
-      const git = yield* GitWorkflow.GitWorkflowService;
-      return {
-        ...git,
-        createWorktree: (input, progress) => {
-          createWorktreeCalls.push(input);
-          return git.createWorktree(input, progress);
+    name: "thread-launch",
+    baseDir: options.workspaceRoot,
+    adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
+    ...(options.serverSettings === undefined ? {} : { settings: options.serverSettings }),
+  });
+  const overrides = Layer.mergeAll(
+    Layer.effect(
+      ProjectService.ProjectService,
+      Effect.map(ProjectService.ProjectService, (service) =>
+        ProjectService.ProjectService.of({
+          ...service,
+          getById: (id) => Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
+          getByWorkspaceRoot: () => Effect.succeedSome(project),
+        }),
+      ),
+    ),
+    Layer.succeed(
+      ProjectSetupScriptRunner.ProjectSetupScriptRunner,
+      ProjectSetupScriptRunner.ProjectSetupScriptRunner.of({
+        runForThread: (input) => {
+          setupCalls.push(input);
+          return options.runSetup?.(input) ?? Effect.succeed({ status: "no-script" as const });
         },
-        renameBranch: (input) => {
-          renameBranchCalls.push(input);
-          return git.renameBranch(input);
-        },
-        deleteLocalBranch: (input) => {
-          deleteLocalBranchCalls.push(input);
-          return git.deleteLocalBranch(input);
-        },
-      };
-    }),
-  ).pipe(Layer.provide(layerGitWorkflow));
-  const layerGitWorkflowBound =
-    options.gitWorkflow === undefined
-      ? layerGitWorkflowTracked
-      : Layer.effect(
-          GitWorkflow.GitWorkflowService,
-          Effect.map(GitWorkflow.GitWorkflowService, (git) => ({
-            ...git,
-            ...options.gitWorkflow,
-          })),
-        ).pipe(Layer.provide(layerGitWorkflowTracked));
-  const layerCheckpointStore = CheckpointStore.layer.pipe(
-    Layer.provide(layerGit),
-    Layer.provide(layerVcsDriverRegistry),
-    Layer.provide(layerNode),
-  );
-  const layerTerminalManager = Layer.effect(
-    TerminalManager.TerminalManager,
-    Effect.flatMap(ServerConfig.ServerConfig, (config) =>
-      TerminalManager.makeWithOptions({
-        logsDir: config.terminalLogsDir,
-        ptyAdapter: { spawn: () => Effect.die("unused pty") },
       }),
     ),
-  ).pipe(Layer.provide(ProcessRunner.layer), Layer.provide(layerConfig), Layer.provide(layerNode));
-  const layerServerSettings = ServerSettings.layerTest(options.serverSettings);
-  const layerLaunchSettings =
-    options.launchSettings === undefined
-      ? Layer.empty
-      : Layer.mock(ServerSettings.ServerSettingsService)({ getSettings: options.launchSettings });
-  const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
-    { name: "thread-launch" },
-    ProviderAdapterRegistry.layerFromAdapters(options.adapters ?? [codexAdapter]),
-    {
-      databaseLayer: layerDb,
-      runEffectWorker: false,
-      ...(options.serverSettings === undefined ? {} : { settings: options.serverSettings }),
-    },
-  );
-  const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDb));
-  const layerOutbox = EffectOutbox.layer.pipe(Layer.provide(layerDb));
-  const layerProjections = ProjectionStore.layer.pipe(
-    Layer.provide(NodeCrypto.layer),
-    Layer.provide(layerDb),
-  );
-  const layerThreadManagement = Layer.fresh(ThreadManagement.layer).pipe(
-    Layer.provide(Layer.mergeAll(layerOrchestrator, layerServerSettings, layerReceipts)),
-  );
-  const layerWorktreeSetup = WorktreeSetupTracker.layer;
-  const layerExternal = Layer.mergeAll(
-    layerWorktreeSetup,
-    layerGit,
-    layerGitWorkflowBound,
-    layerCheckpointStore,
-    layerTerminalManager,
-    layerServerSettings,
-    ProviderRegistry.layerEmpty,
-    Layer.succeed(ProjectCloneTracker.ProjectCloneTracker, {
-      start: () => Effect.die("unused"),
-      cancel: () => Effect.succeed(false),
-      retry: () => Effect.succeed(false),
-      discard: () => Effect.void,
-      get: () => Effect.succeed(null),
-      stream: Stream.empty,
-    }),
-    Layer.succeed(ProjectService.ProjectService, {
-      create: () => Effect.die("unused"),
-      bootstrap: () => Effect.die("unused"),
-      update: () => Effect.die("unused"),
-      finishClone: () => Effect.die("unused"),
-      delete: () => Effect.die("unused"),
-      listPage: () => Effect.die("unused"),
-      getById: (id) => Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
-      getByWorkspaceRoot: () => Effect.succeedSome(project),
-      workspaceScanDirectory: () => Effect.die("unused"),
-      snapshot: Effect.die("unused"),
-      getShell: () => Effect.die("unused"),
-      listShells: () => Effect.die("unused"),
-      topologyRevision: Effect.succeed(0),
-    }),
-    Layer.succeed(ProjectSetupScriptRunner.ProjectSetupScriptRunner, {
-      runForThread: (input) => {
-        setupCalls.push(input);
-        return options.runSetup?.(input) ?? Effect.succeed({ status: "no-script" as const });
-      },
-    }),
-    Layer.succeed(TextGeneration.TextGeneration, {
-      generateTranscriptionPostProcessing: () => Effect.die("unused"),
-      generateCommitMessage: () => Effect.die("unused"),
-      generatePrContent: () => Effect.die("unused"),
-      generateReviewGuide: () => Effect.die("unused"),
-      generateThreadTitle: () => Effect.succeed({ title: "Generated title" }),
-      generateBranchName:
-        options.generateBranchName ?? (() => Effect.succeed({ branch: "generated-branch" })),
-    }),
+    Layer.effect(
+      TextGeneration.TextGeneration,
+      Effect.map(TextGeneration.TextGeneration, (service) =>
+        TextGeneration.TextGeneration.of({
+          ...service,
+          generateThreadTitle: () => Effect.succeed({ title: "Generated title" }),
+          generateBranchName:
+            options.generateBranchName ?? (() => Effect.succeed({ branch: "generated-branch" })),
+        }),
+      ),
+    ),
     options.taskFolders ??
       layerTaskFoldersWithGit({
         workspaceRoot: options.workspaceRoot,
         trackedFolders: [],
         thread: null,
-      }).pipe(Layer.provide(layerGit), Layer.orDie),
-    options.managedFolders ??
-      Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
-        scratchRoot: Effect.succeedNone,
-        settledScratchRoot: Effect.succeedNone,
-        ensureScratchProject: Effect.die("unused"),
-        isScratchProject: () => Effect.succeed(false),
-        folderForThread: () => Effect.succeedNone,
-        namedProjectsRoot: "/projects",
-        createNamedProject: () => Effect.die("unused"),
-      }),
-  );
-  const layerLaunch = ThreadLaunch.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        layerOrchestrator,
-        layerExternal,
-        layerThreadManagement,
-        layerReceipts,
-        layerProjections,
-        IdAllocator.layer,
-        layerLaunchSettings,
-      ).pipe(Layer.provideMerge(layerNode)),
+      }).pipe(Layer.orDie),
+    Layer.effect(
+      ManagedProjectFolders.ManagedProjectFolders,
+      Effect.map(ManagedProjectFolders.ManagedProjectFolders, (service) =>
+        ManagedProjectFolders.ManagedProjectFolders.of({
+          ...service,
+          scratchRoot: Effect.succeedNone,
+          settledScratchRoot: Effect.succeedNone,
+          isScratchProject: () => Effect.succeed(false),
+          folderForThread: () => Effect.succeedNone,
+          namedProjectsRoot: "/projects",
+        }),
+      ),
     ),
-  );
+  ).pipe(Layer.provideMerge(base));
+  const layerLaunch = Layer.fresh(ThreadLaunch.layer).pipe(Layer.provideMerge(overrides));
   return {
     setupCalls,
-    createWorktreeCalls,
-    renameBranchCalls,
-    deleteLocalBranchCalls,
-    layerDb,
-    layer: Layer.mergeAll(
-      layerLaunch,
-      layerThreadManagement,
-      layerOutbox,
-      layerOrchestrator,
-      layerExternal,
-    ).pipe(Layer.provideMerge(layerNode)),
+    layer: Layer.merge(layerLaunch, EffectOutbox.layer.pipe(Layer.provide(overrides))),
   };
 };
 

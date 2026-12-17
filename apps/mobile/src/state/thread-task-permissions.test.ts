@@ -95,7 +95,7 @@ vi.mock("gt-react-native", async (importOriginal) => {
     ...gt,
     useGT: () => sourceGT,
     useLocale: () => "en",
-    useMessages: () => gt.mFallback,
+    useMessages: () => gt.mSource,
   };
 });
 vi.mock("@t2code/client-runtime/state/context-window", async (importOriginal) => ({
@@ -264,8 +264,8 @@ import { useThreadComposerState } from "./use-thread-composer-state";
 import { useSelectedThreadRequests } from "./use-selected-thread-requests";
 import { appAtomRegistry } from "./atom-registry";
 import { questionAttachmentDraftKey, questionAttachmentPreparationAtom } from "./question-attachments";
-import { composerDraftsAtom } from "./use-composer-drafts";
-import { Alert } from "react-native";
+import { appendComposerDraftText, composerDraftsAtom } from "./use-composer-drafts";
+import { makeThreadRequestsResolvedAnnouncer } from "@t2code/client-runtime/state/thread-requests";
 
 const NO_SIDE_CHATS = { startSideChat: async () => false };
 
@@ -828,6 +828,45 @@ describe("mobile task permissions", () => {
         await useSelectedThreadRequests().onDismissUserInput();
         expect(state.dismiss).toHaveBeenCalledOnce();
       }
+      const announce = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
+      announce([{ id: requestId, status: "pending" }]);
+      announce([{ id: requestId, status }]);
+
+      const threadDraftWrites = [
+        state.draft.text,
+        ...vi.mocked(appendComposerDraftText).mock.calls,
+        ...state.mergeDraft.mock.calls,
+      ].filter((write) => JSON.stringify(write).includes(typed));
+      expect(threadDraftWrites).not.toEqual([]);
+    },
+  );
+
+  it.each(["cancelled", "expired"] as const)(
+    "returns a typed custom answer to the thread draft when its question is %s",
+    (status) => {
+      const requestId = RuntimeRequestId.make(`unsent-${status}`);
+      const environmentId = EnvironmentId.make("secondary");
+      const threadId = ThreadId.make("thread");
+      state.draft.text = "";
+      state.pendingRequests = {
+        approvals: [],
+        userInputs: [
+          {
+            requestId,
+            createdAt: "2026-09-05T00:00:00.000Z",
+            responseCapability: "live",
+            dismissible: false,
+            questions: [state.question],
+          },
+        ],
+      };
+      const typed = "A long answer I typed but did not send";
+      useSelectedThreadRequests().onChangeUserInputCustomAnswer(
+        requestId,
+        state.question.id,
+        typed,
+      );
+
       const announce = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
       announce([{ id: requestId, status: "pending" }]);
       announce([{ id: requestId, status }]);

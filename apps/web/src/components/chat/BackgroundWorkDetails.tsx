@@ -1,25 +1,34 @@
-import { type EnvironmentId, type OrchestrationV2PendingBackgroundTask, type OrchestrationV2RemoteTaskChild, type ScopedThreadRef, type ThreadId, type TurnItemId } from "@t2code/contracts";
-import type { SideThreadOpenIntent } from "@t2code/client-runtime/side-thread";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import type { ThreadStructure } from "@t2code/client-runtime/state/shell";
-import { backgroundWorkHoldsCompletion } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
-import { T, useGT } from "gt-react";
-import { useState } from "react";
 import type { CommandOutputView } from "@t2code/client-runtime/state/command-output";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2PendingBackgroundTask } from "@t2code/contracts/orchestrationV2";
+import { commandDisplayText } from "@t2code/client-runtime/work-log/command-label";
+import { formatSubagentDisplayTitle } from "@t2code/client-runtime/state/subagent-display";
+import { type EnvironmentId, type OrchestrationV2PendingBackgroundTask, type ThreadId, type TurnItemId } from "@t2code/contracts";
+import { backgroundWorkHoldsCompletion, isPullRequestWatchTask } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
+import * as DateTime from "effect/DateTime";
+import { T, useGT, useMessages, msg } from "gt-react";
+import { useId, useState, type ComponentProps } from "react";
 
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
-import { useLinkedThreadOpener } from "../../state/linkedThreadView";
+import { observeResize } from "../../lib/observeResize";
+import { useChildThreadInputs, useQuietThreadShell } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
-import { InlineButton, Button } from "../ui/button";
-import { DialogHeader, DialogPanel } from "../ui/dialog";
+import { InlineButton } from "../ui/button";
+import { ScrollArea } from "../ui/scroll-area";
+import { TooltipScrollDismissArea } from "../ui/tooltip";
+import { BackgroundWorkStatus } from "./AgentElapsed";
 import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPanel";
 import { ShellCommandBlock } from "./ShellCommandBlock";
 import { useThreadNowDisclosure } from "./ThreadNow";
+import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
+import { SubagentTurnItemLink } from "./V2LifecycleRow";
+import { WatchedPullRequests } from "./WatchedPullRequests";
 
 interface BackgroundWorkCommonProps {
   readonly environmentId: EnvironmentId;

@@ -14,6 +14,8 @@ import type { EnvironmentPresentation } from "../../state/environments";
 import { scopedThreadKey, scopeProjectRef, scopeThreadRef } from "@t2code/client-runtime/environment";
 import { createModelSelection } from "@t2code/shared/model";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t2code/contracts/settings";
+import { ThreadId } from "@t2code/contracts";
+import { threadContextRecord } from "@t2code/shared/composerContextReferences";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
@@ -37,6 +39,13 @@ const resources = vi.hoisted(() => ({
       ) => Atom.Atom<AsyncResult.AsyncResult<ProjectReadFileResult, never>>
     >(),
   refreshSelection: vi.fn<(ids: readonly EnvironmentId[]) => Promise<EnvironmentId | null>>(),
+  links: new Map<EnvironmentId, ReadonlyMap<EnvironmentId, string>>(),
+}));
+// The machines each environment links to, as the composer's send guard reads them.
+vi.mock(import("../../state/peerLinks"), async (original) => ({
+  ...(await original()),
+  useLinkedEnvironments: (environmentId: EnvironmentId | null) =>
+    (environmentId && resources.links.get(environmentId)) || new Map(),
 }));
 vi.mock("../../hooks/useLoadBalancedEnvironment", () => ({
   useLoadBalancedEnvironment: (
@@ -160,6 +169,7 @@ function setup() {
   resources.beforeRefs.mockReset().mockResolvedValue(undefined);
   resources.projects = [];
   resources.projectListeners.clear();
+  resources.links.clear();
   const a = EnvironmentId.make("machine-a");
   const b = EnvironmentId.make("machine-b");
   const draftId = DraftId.make("fresh-routing-draft");

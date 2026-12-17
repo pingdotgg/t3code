@@ -2,7 +2,7 @@ import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { visibleLinkedThreads } from "@t2code/client-runtime/state/threads";
-import { useGT, select } from "gt-react-native";
+import { useGT, select, useMessages } from "gt-react-native";
 import { settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import * as Dialog from "../../components/ui/Dialog";
 import { StackActions, useNavigation, useNavigationState, useRoute } from "@react-navigation/native";
@@ -28,7 +28,6 @@ import { createNewTaskDraft, getComposerDraftSnapshot, insertComposerDraftContex
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import { appendPullRequestAgentPrompt, pullRequestAgentPrompt, pullRequestComposerContext, type PullRequestAgentTask } from "@t2code/client-runtime/pull-request-agent-tasks";
-import { m } from "../../i18n/messages";
 
 type LinkedThread = PullRequestLinkedThreadsResult["threads"][number];
 
@@ -37,6 +36,7 @@ export function usePullRequestThreads(
   pr: PullRequestDetail | null,
   filePath?: string,
 ) {
+  const m = useMessages();
   const target = pullRequestTarget(params);
   const config = useEnvironmentServerConfig(target.environmentId);
   const supported = threadPullRequestLinkMode(config?.environment.capabilities) === "multiple";

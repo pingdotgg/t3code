@@ -384,8 +384,9 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         payload: { ...stoppedRun, status: "rolled_back" },
       });
 
+      const realEventSink = yield* EventSink.EventSinkV2;
       const committed = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
-      const layerCapture = CheckpointCaptureService.layer.pipe(
+      const layerCapture = Layer.fresh(CheckpointCaptureService.layer).pipe(
         Layer.provide(
           Layer.mergeAll(
             IdAllocator.layer,
@@ -398,6 +399,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
               commitCommand: (input) =>
                 Ref.set(committed, input.events).pipe(Effect.as({ committed: true } as never)),
             }),
+            observeEventSink(realEventSink, (events) => Ref.set(committed, events)),
           ),
         ),
       );

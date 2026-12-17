@@ -24,6 +24,7 @@ final class AppDelegate: NitroUIAppDelegate {
     nitroUIRegisterAppModules()
     registerDevLoader()
     T2AppEvents.shared.install()
+    T2IntentsBridge.install()
     // apps/mobile's GLASS_HEADER_OPTIONS: transparent bar with no hairline shadow and 18 pt heavy title.
     let barAppearance = UINavigationBarAppearance()
     if #available(iOS 26.0, *) {

@@ -1,3 +1,4 @@
+import { translatableMessage } from "@t2code/client-runtime/errors";
 import { msg } from "gt-react-native";
 
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
@@ -7,7 +8,6 @@ import { type CloudSpeechModelId, type CloudSpeechProvider, DEFAULT_SPEECH_TRANS
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpClient from "effect/http/HttpClient";
 import { voiceM4aMode } from "@t2code/shared/speech";
-import { m } from "../../i18n/messages";
 import { AuthOrchestrationOperateScope, type CloudSpeechModelId, type CloudSpeechProvider, type EnvironmentId, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, type VoiceTranscriptionDestination } from "@t2code/contracts";
 import { getEnvironmentSpeechModels, getCloudSpeechKeys, getCloudSpeechModels, requireCloudSpeechKey, transcribeCloudPcm, getEnvironmentSpeechStatus, prewarmEnvironmentSpeech, transcribeEnvironmentPcm, VoiceTranscriptionError } from "@t2code/client-runtime/voice-input";
 import type { PreparedConnection } from "@t2code/client-runtime/connection";
@@ -90,7 +90,7 @@ export function decodeRecording(uri: string) {
   if (!native?.decodeRecording)
     throw new VoiceTranscriptionError({
       code: "unavailable",
-      message: m(msg("Update T2 Code to transcribe on an environment.")),
+      ...translatableMessage(msg("Update T2 Code to transcribe on an environment.")),
     });
   return native.decodeRecording(uri);
 }
@@ -129,7 +129,7 @@ export function runSpeech<A, E>(
             if (signal?.aborted || !canSend())
               throw new VoiceTranscriptionError({
                 code: "cancelled",
-                message: m(msg("Your transcription choice changed.")),
+                ...translatableMessage(msg("Your transcription choice changed.")),
               });
             return expoFetch(url, { ...options, redirect: "error" });
           }),
@@ -180,7 +180,7 @@ function environmentTranscriber(
       if (status.state === "missing-model")
         throw new VoiceTranscriptionError({
           code: "unavailable",
-          message: m(
+          ...translatableMessage(
             msg(
               "Install a transcription model for this environment in Settings → Voice, then try again.",
             ),

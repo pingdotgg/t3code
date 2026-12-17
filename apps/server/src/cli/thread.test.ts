@@ -19,7 +19,9 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 import * as Command from "effect/cli/Command";
-import { CliError } from "effect/cli";
+import { vi } from "vite-plus/test";
+import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
+import { ThreadToolSessionConnector } from "./thread.ts";
 import { vi } from "vite-plus/test";
 
 import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
@@ -74,33 +76,6 @@ it.effect("list includes delegated threads across pages and still leaves out sub
       delegatedFrom: { environmentId: "env-1", threadId: "remote", title: "Remote" },
     };
     const subagent = { ...item("child"), parentThreadId: "root", relationshipToParent: "subagent" };
-    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
-      Effect.succeed({
-        call: (tool, args) => {
-          if (tool === "t2_project_list")
-            return Effect.succeed({
-              structuredContent: {
-                projects: [{ id: projectId, title: "Project", workspaceRoot: baseDir }],
-                nextCursor: null,
-              },
-            });
-          if (tool === "t2_thread_list") {
-            const all = args.includeSubagents ? [root, subagent, delegated] : [root];
-            const cursor = Number(args.cursor);
-            return Effect.succeed({
-              structuredContent: {
-                projectId,
-                currentThreadId: null,
-                threads: all.slice(cursor, cursor + 2),
-                nextCursor: cursor + 2 < all.length ? cursor + 2 : null,
-                total: all.length,
-              },
-            });
-          }
-          return Effect.die(`unexpected ${tool} call`);
-        },
-      }),
-    );
     yield* Command.runWith(threadCommand, { version: "0.0.0" })([
       "list",
       "--project",
@@ -256,7 +231,7 @@ it.effect("list --json lists every pull request linked to a thread, not the 5-en
         NodeServices.layer,
         NodeCrypto.layer,
         NetService.layer,
-        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T2CODE_PORT: "3773" } })),
       ),
     ),
   ),
@@ -338,7 +313,7 @@ it.effect("list shows that a thread is waiting for an answer, not only that it i
         NodeServices.layer,
         NodeCrypto.layer,
         NetService.layer,
-        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T2CODE_PORT: "3773" } })),
       ),
     ),
   ),
@@ -423,7 +398,7 @@ it.effect("send answers the question a thread waits on instead of queuing behind
     }
     assert.strictEqual((yield* TestConsole.logLines).at(-1), "Answered.");
 
-    const unanswered = `Thread ${threadId} is waiting on a question this message does not answer. Answer it in T3 Code.`;
+    const unanswered = `Thread ${threadId} is waiting on a question this message does not answer. Answer it in T2 Code.`;
     for (const { pending, message, detail } of [
       {
         pending: [
@@ -431,7 +406,7 @@ it.effect("send answers the question a thread waits on instead of queuing behind
           { id: "size", options: [] },
         ],
         message: "blue",
-        detail: `Thread ${threadId} is waiting on 2 questions. Answer them in T3 Code.`,
+        detail: `Thread ${threadId} is waiting on 2 questions. Answer them in T2 Code.`,
       },
       { pending: [fixed], message: "red", detail: unanswered },
       { pending: [fixed], message: "blue ", detail: unanswered },
@@ -475,7 +450,7 @@ it.effect("send answers the question a thread waits on instead of queuing behind
         NodeServices.layer,
         NodeCrypto.layer,
         NetService.layer,
-        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T2CODE_PORT: "3773" } })),
       ),
     ),
   ),
@@ -553,7 +528,7 @@ it.effect("list resolves external tracked folders without overriding registered 
     yield* list(path.join(external, "src", "not-created.ts"));
     assert.deepStrictEqual(calls, [first.id, first.id]);
     const notFound = yield* Effect.flip(list(unrelated));
-    assert.include(notFound.message, "No T3 Code project matches");
+    assert.include(notFound.message, "No T2 Code project matches");
 
     projects = [first, other];
     const ambiguous = yield* Effect.flip(list());
@@ -1049,7 +1024,7 @@ it.effect("settle and unsettle organize the named thread and report its new stat
         NodeServices.layer,
         NodeCrypto.layer,
         NetService.layer,
-        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T2CODE_PORT: "3773" } })),
       ),
     ),
   ),

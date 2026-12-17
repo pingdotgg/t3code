@@ -5,7 +5,7 @@ import type { OrchestrationV2DomainEvent } from "@t2code/contracts/orchestration
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ServerProvider } from "@t2code/contracts/server";
 import type { ThreadLinkedPullRequest } from "@t2code/contracts/threadPullRequest";
-import { NodeId, TurnItemId } from "@t2code/contracts";
+import { NodeId, TurnItemId, ProviderDriverKind, type ServerProvider } from "@t2code/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -22,12 +22,13 @@ import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t2code/shared/composerContext
 import { EXACT_PHRASE_GAP, PHRASE_WORD_ACCENTS } from "@t2code/shared/paletteSearch";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
-import { rebuildMessageSearch } from "./messageSearchIndex.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadSearch from "./ThreadSearch.ts";
 import { plainSearchText, readableSearchText, rebuildMessageSearch } from "./messageSearchIndex.ts";
-import { ScheduledTaskId } from "@t2code/contracts";
+import { resolveSearchThreadInput } from "../ws.ts";
 
 const layerTest = Layer.mergeAll(
   ThreadSearch.layer,
@@ -430,6 +431,39 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         (row) => row.opcode.includes("Function") && row.p4?.startsWith("json_extract("),
       );
       assert.isAtMost(payloadExtracts.length, 3);
+    }),
+  );
+
+  it.effect("reads unscoped eligible threads through the active shell index", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const plan = yield* sql<{
+        readonly detail: string;
+      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]" })}`;
+      assert.isTrue(
+        plan.some((row) =>
+          row.detail.includes("orchestration_v2_projection_threads_active_shell_idx"),
+        ),
+        plan.map((row) => row.detail).join("\n"),
+      );
+
+      // Older settled title search must reject rows on indexed settled and lineage columns
+      // before SQLite reads the table row and parses payload_json.
+      const olderSettled = yield* sql<{
+        readonly opcode: string;
+        readonly p1: number;
+        readonly p3: number;
+      }>`EXPLAIN ${ThreadSearch.olderSettledTitleCandidatesQuery(sql, { before: "2026-06-01T00:00:00.000Z", projectIds: null })}`;
+      const seekIndex = olderSettled.findIndex((row) => row.opcode === "DeferredSeek");
+      assert.isAtLeast(seekIndex, 0);
+      const seek = olderSettled[seekIndex]!;
+      const tableReadIndex = olderSettled.findIndex(
+        (row, index) => index > seekIndex && row.opcode === "Column" && row.p1 === seek.p3,
+      );
+      const indexReadsBeforeTable = olderSettled
+        .slice(seekIndex + 1, tableReadIndex)
+        .filter((row) => row.opcode === "Column" && row.p1 === seek.p1);
+      assert.isAtLeast(indexReadsBeforeTable.length, 4);
     }),
   );
 
@@ -1528,8 +1562,14 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         assert.sameMembers(yield* threadIds("res"), [threadId, addresses]);
         // Beside a two-character CJK word, an accented word still finds its plain spelling.
         const resume = ThreadId.make("thread:resume");
+        const decomposed = ThreadId.make("thread:decomposed");
         yield* Effect.forEach(
-          [thread(resume, project), message(resume, "resume", "user", "Review resume 部署")],
+          [
+            thread(resume, project),
+            message(resume, "resume", "user", "Review resume 部署"),
+            thread(decomposed, project),
+            message(decomposed, "decomposed", "user", "Review re\u0301sume\u0301 部署"),
+          ],
           projections.apply,
           { discard: true },
         );

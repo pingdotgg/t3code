@@ -13,6 +13,7 @@ import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Path from "effect/Path";
 import * as Command from "effect/cli/Command";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
@@ -24,9 +25,70 @@ import * as ProcessRunner from "../processRunner.ts";
 import { acquireServerOwnership } from "../serverOwnership.ts";
 import { makePersistedServerRuntimeState } from "../serverRuntimeState.ts";
 
-import * as SpacesDatabaseTools from "../spaces/SpacesDatabaseTools.ts";
-import * as SpacesSql from "../spaces/SpacesSql.ts";
-import * as SpacesSqlite from "../spaces/Sqlite.ts";
+const makeBootServiceLayer = (stateDir: string, calls: Array<string>) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homeDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-doctor-service-home-" });
+      const unitPath = path.join(
+        homeDir,
+        ".config",
+        "systemd",
+        "user",
+        BootService.BOOT_SERVICE_UNIT_FILE,
+      );
+      yield* fs.makeDirectory(path.dirname(unitPath), { recursive: true });
+      yield* fs.writeFileString(
+        unitPath,
+        BootService.renderBootServiceUnit({
+          program: ["/usr/bin/t3", "__service-launcher"],
+          baseDir: stateDir,
+          logPath: path.join(stateDir, BootService.BOOT_SERVICE_LOG_FILE),
+          unitPath,
+        }),
+      );
+      const runResult = (code: number) =>
+        Effect.succeed({
+          stdout: "",
+          stderr: "",
+          code: ChildProcessSpawner.ExitCode(code),
+          timedOut: false,
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          stdoutInvalidUtf8: false,
+          stderrInvalidUtf8: false,
+        });
+      const runner = ProcessRunner.ProcessRunner.of({
+        run: (input) => {
+          if (input.command === "busctl") return runResult(1);
+          if (input.command === "systemctl") {
+            if (input.args.includes("stop")) {
+              calls.push("pause");
+            } else if (input.args.includes("restart")) {
+              calls.push("resume");
+            }
+            return runResult(0);
+          }
+          return Effect.die(`unexpected boot service command: ${input.command}`);
+        },
+      });
+      return BootService.layer({
+        baseDir: stateDir,
+        logsDir: stateDir,
+        cliVersion: "0.0.0",
+      }).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(ProcessRunner.ProcessRunner, runner),
+            Layer.succeed(HostProcess.Platform, "linux"),
+            Layer.succeed(HostProcess.UserId, 1000),
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: { HOME: homeDir } })),
+          ),
+        ),
+      );
+    }),
+  );
 
 // An empty home, so no boot service unit installed on this machine is read.
 const layerHost = Layer.mergeAll(
@@ -157,13 +219,7 @@ it.effect(
         ).pipe(
           Effect.provide(
             Layer.mergeAll(
-              Layer.mock(BootService.BootService)({
-                withStopped: (operation) =>
-                  Effect.sync(() => calls.push("pause")).pipe(
-                    Effect.andThen(operation),
-                    Effect.ensuring(Effect.sync(() => calls.push("resume"))),
-                  ),
-              }),
+              makeBootServiceLayer(stateDir, calls),
               Layer.succeed(DatabaseMaintenance, {
                 inspect: () =>
                   Effect.succeed({
@@ -243,13 +299,7 @@ it.effect(
       ).pipe(
         Effect.provide(
           Layer.mergeAll(
-            Layer.mock(BootService.BootService)({
-              withStopped: (operation) =>
-                Effect.sync(() => calls.push("pause")).pipe(
-                  Effect.andThen(operation),
-                  Effect.ensuring(Effect.sync(() => calls.push("resume"))),
-                ),
-            }),
+            makeBootServiceLayer(stateDir, calls),
             Layer.succeed(DatabaseMaintenance, {
               inspect: () =>
                 Effect.succeed({

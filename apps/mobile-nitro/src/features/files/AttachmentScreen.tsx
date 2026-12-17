@@ -1,6 +1,7 @@
 import { threadErrorText } from "@t2code/client-runtime/state/threads";
 import { useAtomValue } from "@effect/atom-react";
 import { downloadError, downloadWithRetry, filePreviewResponseSize } from "@t2code/client-runtime/file-preview";
+import { scopedThreadKey } from "@t2code/client-runtime/environment";
 import { formatAttachmentSize } from "@t2code/client-runtime/state/attachments";
 import { voiceMessageDuration } from "@t2code/shared/speech";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t2code/shared/delimitedPreview";
@@ -11,14 +12,16 @@ import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
 
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { copyText } from "../../platform/native.ts";
+import { copyText, randomUUID, t2Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useShownAssetUrl } from "../../state/assets.ts";
+import { threadPendingMessageAtom } from "../../state/threadOutbox.ts";
+import { environmentThreadDetails } from "../../state/threads.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";

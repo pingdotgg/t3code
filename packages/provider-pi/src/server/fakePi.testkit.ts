@@ -13,7 +13,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { makePiAdapterV2, PI_PROVIDER, PiAdapterV2Driver, type PiAdapterV2Options } from "./adapter.ts";
+import { makePiAdapter, PI_PROVIDER, PiAdapterDriver, type PiAdapterOptions } from "./adapter.ts";
 import { PI_T2_COMPACTION_POINT_COMMAND, PI_T2_PREPARED_COMPACTION_COMMAND, PI_T2_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
 import type { PiRpcRecord } from "./rpc.ts";
 
@@ -627,13 +627,13 @@ export const makeSessionTreeFake = Effect.fn("FakePi.makeSessionTreeFake")(funct
   return { fake, sessions, sessionRequests, liveFile: () => liveFile };
 });
 
-export const makePiAdapter = Effect.fn("FakePi.makeAdapter")(function* (
+export const makeFakePiAdapter = Effect.fn("FakePi.makeAdapter")(function* (
   fake: FakePi,
   options: {
     readonly instanceId?: ProviderInstanceId;
     readonly forkFake?: FakePi;
     readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
-    readonly continuationRequests?: PiAdapterV2Options["continuationRequests"];
+    readonly continuationRequests?: PiAdapterOptions["continuationRequests"];
   } = {},
 ) {
   const instanceId = options.instanceId ?? PI_INSTANCE_ID;
@@ -648,7 +648,7 @@ export const makePiAdapter = Effect.fn("FakePi.makeAdapter")(function* (
             : fake.spawner.spawn(command),
         ));
   if (options.continuationRequests !== undefined) {
-    return yield* PiAdapterV2Driver.create({
+    return yield* PiAdapterDriver.create({
       instanceId,
       displayName: undefined,
       enabled: true,
@@ -663,7 +663,7 @@ export const makePiAdapter = Effect.fn("FakePi.makeAdapter")(function* (
       }),
     );
   }
-  return yield* makePiAdapterV2({ instanceId, settings: config, environment: {} }).pipe(
+  return yield* makePiAdapter({ instanceId, settings: config, environment: {} }).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
   );
 });

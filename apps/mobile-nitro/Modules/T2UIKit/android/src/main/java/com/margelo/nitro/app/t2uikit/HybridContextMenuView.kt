@@ -48,7 +48,7 @@ private constructor(
     val entries = resolveItems()
     if (entries.isEmpty()) return false
     val sections = contextMenuSections(entries.toList())
-    T3Menu.show(host, sections, title = menuTitle) { id -> onSelectListener?.callAndForget(id) }
+    T2Menu.show(host, sections, title = menuTitle) { id -> onSelectListener?.callAndForget(id) }
       ?: return false
     host.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     return true

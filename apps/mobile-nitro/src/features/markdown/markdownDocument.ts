@@ -1,7 +1,7 @@
 import { fileLinkLabel } from "@t2code/shared/fileLinks";
 import { markdownMathRanges, mayContainMath } from "@t2code/shared/markdownMath";
 import { resolveMarkdownFileIcon } from "@t2code/shared/markdownFileIcon";
-import { extractInlineCodeSpans, extractMarkdownLinkHrefs, INLINE_CODE_FILE_LINK_REGEX, normalizeMarkdownLinkDestination, parseMarkdownFileLink, inlineCodeFilePathCandidate, decodeMarkdownString, maskMultilineCodeSpans, visitMarkdownLines } from "@t2code/shared/markdownLinks";
+import { extractInlineCodeSpans, extractMarkdownLinkHrefs, INLINE_CODE_FILE_LINK_REGEX, normalizeMarkdownLinkDestination, parseMarkdownFileLink, decodeMarkdownString, maskMultilineCodeSpans, visitMarkdownLines, inlineCodeFileLinkRegexFor, isInlineCodeFileLink } from "@t2code/shared/markdownLinks";
 import { markdownWithNativeAutolinks as wrapNativeAutolinks, mayShareUnfinishedHtmlTag } from "@t2code/shared/markdownNativeAutolinks";
 import { createMarkdownBlockFold } from "@t2code/shared/markdownStreamBlocks";
 
@@ -40,7 +40,8 @@ export function joinLinksJson(first: string, second: string): string {
   if (second === "") return first;
   return `${first.slice(0, -1)},${second.slice(1)}`;
 }
-const SCHEME = /^[a-z][a-z\d+.-]*:/i;
+// A digit after the colon is a line (`Makefile:3`), not a scheme; drive paths (`C:/`) stay out.
+const SCHEME = /^[a-z][a-z\d+.-]*:(?!\d)/i;
 const MAX_CACHED = 256;
 
 /** Memoizes by markdown string: rows rebind the same messages as they scroll. */
@@ -97,12 +98,7 @@ export function androidMathJson(markdown: string): string {
 // Start only at the beginning of a backtick run; matches multiline code spans including blockquote `>`.
 const INLINE_CODE_SOURCE_CONTINUATION = /(?:\r\n|[\r\n])(?:[ \t]*>[ \t]?)*/g;
 
-function isInlineCodeFileLink(code: string): boolean {
-  return (
-    INLINE_CODE_FILE_LINK_REGEX.test(code) ||
-    (/\s/.test(code) && inlineCodeFilePathCandidate(code) !== null)
-  );
-}
+const multilineFileLinksByPattern = new Map<RegExp, (markdown: string) => string>();
 
 /**
  * Rewrites multiline inline code spans containing file paths (e.g. paths wrapped across lines or
@@ -208,7 +204,7 @@ function multilineFileLinks(
     if (/[\r\n]/.test(raw) && !inFence(close)) {
       const code = raw.replace(INLINE_CODE_SOURCE_CONTINUATION, " ").trim();
       if (
-        isInlineCodeFileLink(code) &&
+        isInlineCodeFileLink(code, fileLink) &&
         parseMarkdownFileLink(code) !== null &&
         !/[<>]/.test(code)
       ) {

@@ -1,8 +1,9 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import type { ManagedPolicySummary } from "@t2code/contracts/managedPolicy";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { TextGeneratorConfig } from "@t2code/contracts/settings";
-import * as SecretResolver from "@t2code/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -16,7 +17,7 @@ import * as TextGenerators from "./TextGenerators.ts";
 const ID = ProviderInstanceId.make("router");
 
 const layer = (generator: Partial<TextGeneratorConfig>, policy?: ManagedPolicySummary) =>
-  Layer.effect(TextGenerators.TextGenerators, TextGenerators.make).pipe(
+  TextGenerators.layer.pipe(
     Layer.provideMerge(
       ServerSettings.layerTest(
         {
@@ -28,7 +29,8 @@ const layer = (generator: Partial<TextGeneratorConfig>, policy?: ManagedPolicySu
       ),
     ),
     Layer.provide(FetchHttpClient.layer),
-    Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+    Layer.provide(NodeServices.layer),
+    Layer.provide(NodeCrypto.layer),
   );
 
 const request = {

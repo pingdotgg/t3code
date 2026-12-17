@@ -38,7 +38,7 @@ private constructor(
   private fun showPopup() {
     val sections = filterMenuSections(items.toList())
     val view = nativeState.view
-    val menu = T3Menu.show(view, sections, onDismiss = { feedback.open = false }) { id ->
+    val menu = T2Menu.show(view, sections, onDismiss = { feedback.open = false }) { id ->
       onSelectListener?.callAndForget(id)
     }
     if (menu != null) feedback.open = true

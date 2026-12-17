@@ -5,6 +5,7 @@ import { OrchestratorMcpThreadReadResult } from "@t2code/contracts/orchestratorM
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { SECRET_REQUEST_UNSAVED_NOTE } from "@t2code/contracts/secretRequest";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
+import { MessageId } from "@t2code/contracts";
 import { expandAssistantCitationsForProvider, serializeAssistantCitation } from "@t2code/shared/assistantCitations";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

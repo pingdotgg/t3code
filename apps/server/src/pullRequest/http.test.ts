@@ -4,6 +4,8 @@ import { AuthSessionId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { EnvironmentAuthenticatedAuth, EnvironmentAuthenticatedPrincipal, EnvironmentHttpApi } from "@t2code/contracts/environmentHttp";
 import { PullRequestDiffResult } from "@t2code/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import { ProjectId, SourceControlProviderKind } from "@t2code/contracts";
+import { fakePullRequestProvider } from "@t2code/source-control-testing/fakeSourceControlDriver";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -14,8 +16,8 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
+import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
 import * as PullRequestHttp from "./http.ts";
-import * as PullRequestService from "./PullRequestService.ts";
 
 class PullRequestTestApi extends HttpApi.make("environment").add(
   EnvironmentHttpApi.groups.pullRequests,
@@ -27,18 +29,44 @@ it.effect("returns 200 JSON without 304 on POST pull request diffs and enforces 
   Effect.scoped(
     Effect.gen(function* () {
       let allowed = true;
-      const currentDiff: PullRequestDiffResult = {
+      const currentDiff = {
         patch: "diff --git a/a.ts b/a.ts\n+export const x = 1;\n",
         truncated: false,
         nextCursor: null,
       };
+      const prHarness = yield* makePullRequestServiceHarness({
+        projects: [
+          {
+            id: ProjectId.make("project-1"),
+            title: "Project",
+            workspaceRoot: "/workspace/project-1",
+            defaultModelSelection: null,
+            scripts: [],
+            repositoryIdentity: {
+              canonicalKey: "github.com/owner/repo",
+              locator: {
+                source: "git-remote",
+                remoteName: "origin",
+                remoteUrl: "https://github.com/owner/repo.git",
+              },
+              provider: SourceControlProviderKind.make("github"),
+              displayName: "owner/repo",
+              owner: "owner",
+              name: "repo",
+            },
+            createdAt: "2026-08-01T00:00:00.000Z",
+            updatedAt: "2026-08-01T00:00:00.000Z",
+          },
+        ],
+        providers: [
+          fakePullRequestProvider("github", {
+            getDiff: () => Effect.succeed(currentDiff),
+          }),
+        ],
+      });
       const routes = HttpApiBuilder.layer(PullRequestTestApi).pipe(
         Layer.provide(PullRequestHttp.layer),
-        Layer.provide(
-          Layer.mock(PullRequestService.PullRequestService)({
-            diff: () => Effect.succeed(currentDiff),
-          }),
-        ),
+        Layer.provide(prHarness.layer),
         Layer.provide(
           Layer.succeed(EnvironmentAuthenticatedAuth, (effect) =>
             Effect.suspend(() =>

@@ -3,7 +3,7 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestActivity, PullRequestComment, PullRequestListEntry, PullRequestListResult } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { DEFAULT_PR_LIST_CONTROLS, filterPullRequestList } from "@t2code/client-runtime/pull-request-list";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 import { EnvironmentId, ProjectId, type PullRequestActivity, type PullRequestComment, type PullRequestListEntry, type PullRequestListResult, SourceControlProviderKind } from "@t2code/contracts";
 
 import { appendPullRequestListPage, EMPTY_PULL_REQUEST_STATS_CACHE, mergeEnvironmentPullRequestPages, nextPullRequestListInput, pullRequestListHead, pullRequestListInput, pullRequestListNotices, pullRequestStatKey, readPullRequestStat, withAnsweredPullRequestStats, withListedPullRequests, withShownPullRequestStats } from "./pullRequestList.ts";
@@ -269,13 +269,13 @@ describe("pullRequestReviewSummary", () => {
     });
     const reviewers = [{ login: "reviewer", name: null, avatarUrl: null }];
     expect(
-      pullRequestReviewSummary({ reviewers }, activity({ comments: [approval] }), mFallback).title,
+      pullRequestReviewSummary({ reviewers }, activity({ comments: [approval] }), mSource).title,
     ).toBe("Approved by reviewer");
     expect(
       pullRequestReviewSummary(
         { reviewers },
         activity({ comments: [approval], commits: [commit("late", "2026-11-01T02:00:00Z")] }),
-        mFallback,
+        mSource,
       ).title,
     ).toBe("Awaiting review");
   });

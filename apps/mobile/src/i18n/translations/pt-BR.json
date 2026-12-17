@@ -84,7 +84,7 @@
   "35325225704f953e": "Tente novamente ou remova o anexo com falha",
   "3b7e9f240a52a34f": "Este servidor não aceita envio de imagens.",
   "e2255e49d1938b75": "Este servidor não aceita anexos de arquivo.",
-  "56ef974c72b05473": "Tirar foto",
+  "f18e7c514079a1a3": "Toque para tirar uma foto ou mantenha pressionado para gravar um vídeo com som",
   "a8f24103897e078c": ["Você pode anexar até ", ["max"], " arquivos por mensagem."],
   "3c3a60f7ed588826": "Não foi possível ler esta gravação. Tente gravar novamente.",
   "b25c8e5689b78802": "Áudio",
@@ -6293,6 +6293,8 @@
     "."
   ],
   "bea831d808c58a30": "Falha ao atualizar o servidor:",
+  "806f44c2bf6a1aa6": "Ferramentas do T2 Code",
+  "4794fd5ae2302a97": ["Sempre permitidas: ", ["count"]],
   "7d58eea9b7b3617b": "Não foi possível sincronizar os dados do ambiente.",
   "9333b0820a073585": "Este servidor não pode adicionar blocos a uma página.",
   "29249c826bf7876d": "Este servidor não consegue restaurar versões anteriores.",
@@ -6344,6 +6346,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "Em cache",
   "37c2334897cd002b": ["Fase ", ["number"]],
   "8f87dd57633cf866": "Precisa de aprovação",
   "775c4a4f12684201": "Precisa da sua resposta",
@@ -6478,6 +6481,7 @@
   "89a13c7190850571": "Todos os repositórios",
   "ce2c6aa6b8e857c1": [["count", "plural", { "one": [["count"], " repositório"], "other": [["count"], " repositórios"] }]],
   "a413c99814db28ad": "Aprovação de hooks de push",
+  "c28f422543af48ca": "Sempre permitir neste projeto",
   "a27e1df3756e7612": "Executar os hooks de push deste repositório?",
   "cd0fd292769f4198": "Arquivo de hook",
   "86fd5e56fce46f08": "Hook configurado",

@@ -1,25 +1,17 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { appAtomRegistry } from "../state/registry.ts";
 
 import type { MessageResolver } from "../i18n/messages.ts";
-import { t3Platform } from "../platform/native.ts";
+import { t2Platform } from "../platform/native.ts";
 import { environmentPresentations } from "../state/environments.ts";
 import { serverEnvironment } from "../state/server.ts";
-import {
-  HomeWidgetCache,
-  HomeWidgetEdits,
-  unsyncedHomeWidgetEdits,
-  homeWidgetPayloadWidgets,
-  homeWidgetText,
-  mergeHomeWidgetCache,
-  type EnvironmentHomeWidgets,
-} from "./homeWidgets.ts";
+import { HomeWidgetCache, HomeWidgetEdits, unsyncedHomeWidgetEdits, homeWidgetPayloadWidgets, homeWidgetText, mergeHomeWidgetCache, type EnvironmentHomeWidgets } from "./homeWidgets.ts";
 import type { createWidgetTheme } from "./widgetTheme.ts";
 
 const CACHE_FILE = "home-widgets.json";
@@ -77,7 +69,7 @@ function loadCache(): HomeWidgetCache {
   if (cache !== undefined) return cache;
   let raw: string | undefined;
   try {
-    raw = t3Platform().readCacheFileSync(CACHE_FILE);
+    raw = t2Platform().readCacheFileSync(CACHE_FILE);
   } catch {
     raw = undefined;
   }
@@ -106,7 +98,7 @@ export function publishHomeWidgets(
     lastCacheJson = cacheJson;
     // Writes run in order; a failed one clears the marker so the next publish retries it.
     cacheWrite = cacheWrite
-      .then(() => t3Platform().writeCacheFile(CACHE_FILE, cacheJson))
+      .then(() => t2Platform().writeCacheFile(CACHE_FILE, cacheJson))
       .catch(() => {
         if (lastCacheJson === cacheJson) lastCacheJson = undefined;
       });
@@ -116,7 +108,7 @@ export function publishHomeWidgets(
     text: homeWidgetText(resolve),
     widgets: homeWidgetPayloadWidgets(cache),
   };
-  t3Platform().setWidgetSnapshot("HomeWidget", JSON.stringify(payload), []);
+  t2Platform().setWidgetSnapshot("HomeWidget", JSON.stringify(payload), []);
   void syncHomeWidgetEdits();
 }
 
@@ -155,7 +147,7 @@ async function syncHomeWidgetEditsOnce(): Promise<void> {
   if (cache === undefined) return;
   let raw: string;
   try {
-    raw = t3Platform().readHomeWidgetEdits();
+    raw = t2Platform().readHomeWidgetEdits();
   } catch {
     return;
   }
@@ -201,5 +193,5 @@ async function syncHomeWidgetEditsOnce(): Promise<void> {
     else if (outcome.value.updatedAt !== undefined) confirmFrom.set(key, outcome.value.updatedAt);
     else confirmFrom.delete(key);
   }
-  if (done.size > 0) t3Platform().removeHomeWidgetEdits([...done.keys()], [...done.values()]);
+  if (done.size > 0) t2Platform().removeHomeWidgetEdits([...done.keys()], [...done.values()]);
 }

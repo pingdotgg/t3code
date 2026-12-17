@@ -3,7 +3,7 @@ import { isActiveSubagentStatus, promptTitle, type RuntimeSubagent, type Subagen
 import { REASONING_EFFORT_OPTION_IDS } from "@t2code/client-runtime/state/thread-execution";
 import { orchestrationV2SubagentDisplayStatus, type OrchestrationV2Subagent } from "@t2code/contracts/orchestrationV2";
 import type { ServerProvider } from "@t2code/contracts/server";
-import type { OrchestrationV2Subagent, ServerProvider } from "@t2code/contracts";
+import { orchestrationV2SubagentDisplayStatus, type OrchestrationV2Subagent, type ServerProvider } from "@t2code/contracts";
 import { copySorted } from "@t2code/shared/Array";
 import { resolveSelectableModel } from "@t2code/shared/model";
 import { msg } from "gt-i18n";
@@ -50,7 +50,7 @@ function rowTone(status: OrchestrationV2Subagent["status"]): SubagentRowTone {
   return "stopped";
 }
 
-function rowStatusLabel(
+export function subagentStatusLabel(
   status: OrchestrationV2Subagent["status"],
   resolve: MessageResolver,
 ): string {
@@ -76,7 +76,14 @@ function rowStatusLabel(
 export function resolveSubagentRowPresentation(
   subagent: Pick<
     OrchestrationV2Subagent,
-    "title" | "prompt" | "status" | "progress" | "result" | "childThreadId" | "remoteChild"
+    | "title"
+    | "prompt"
+    | "status"
+    | "parked"
+    | "progress"
+    | "result"
+    | "childThreadId"
+    | "remoteChild"
   >,
   canOpenRemote = false,
   resolve: MessageResolver = m,
@@ -85,7 +92,7 @@ export function resolveSubagentRowPresentation(
   return {
     title: rowTitle(subagent, resolve),
     detail: subagentCardPreview(subagent),
-    statusLabel: rowStatusLabel(subagent.status, resolve),
+    statusLabel: subagentStatusLabel(orchestrationV2SubagentDisplayStatus(subagent), resolve),
     tone: rowTone(subagent.status),
     live,
     canOpenThread:

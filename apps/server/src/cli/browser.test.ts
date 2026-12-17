@@ -1,9 +1,13 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import type { ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ThreadId } from "@t2code/contracts";
 import * as HostProcess from "@t2code/shared/HostProcess";
+import * as NetService from "@t2code/shared/Net";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
@@ -14,7 +18,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
-import { browserCommand } from "./browser.ts";
+import { browserCommand, openBrowserUrl } from "./browser.ts";
 
 const USERNS_RESTRICTION = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
 const BROWSER_ROOT = "/home/me/.t2/tools/chrome-headless-shell";
@@ -58,11 +62,11 @@ const runSetupAsRoot = (input: {
         ? Effect.fail(notFound("readFileString", path))
         : Effect.succeed(content);
     },
-    readDirectory: (path) => {
+    readDirectoryEntries: (path) => {
       const entries = directories.get(path);
       return entries === undefined
-        ? Effect.fail(notFound("readDirectory", path))
-        : Effect.succeed(entries);
+        ? Effect.fail(notFound("readDirectoryEntries", path))
+        : Effect.succeed(entries.map((name) => ({ name, type: "Directory" as const })));
     },
     writeFileString: (path, content) => Effect.sync(() => void files.set(path, content)),
   });
@@ -124,7 +128,15 @@ const runSetupAsRoot = (input: {
     Effect.provideService(HostProcess.Environment, environment),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     Effect.provideService(FileSystem.FileSystem, fileSystem),
-    Effect.provide(Layer.mergeAll(NodeServices.layer, Layer.fresh(TestConsole.layer))),
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        FetchHttpClient.layer,
+        Layer.fresh(TestConsole.layer),
+      ),
+    ),
   );
 };
 

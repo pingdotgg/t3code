@@ -11,8 +11,8 @@ nonisolated struct ThreadEntity: AppEntity {
   let title: String
   let detail: String
 
-  init(_ thread: T3IntentCatalog.Thread) {
-    id = T3EntityID.make(thread.environmentId, thread.threadId)
+  init(_ thread: T2IntentCatalog.Thread) {
+    id = T2EntityID.make(thread.environmentId, thread.threadId)
     environmentId = thread.environmentId
     threadId = thread.threadId
     detail = [thread.projectTitle, thread.environmentLabel].compactMap { $0 }.joined(separator: " · ")
@@ -22,7 +22,7 @@ nonisolated struct ThreadEntity: AppEntity {
   /// For a widget button, which knows the thread but not its picker details.
   init(environmentId: String, threadId: String, title: String) {
     self.init(
-      T3IntentCatalog.Thread(
+      T2IntentCatalog.Thread(
         environmentId: environmentId, threadId: threadId, title: title, projectTitle: nil,
         environmentLabel: ""))
   }
@@ -33,17 +33,17 @@ nonisolated struct ThreadEntity: AppEntity {
 }
 
 nonisolated struct ThreadEntityQuery: EntityStringQuery {
-  private func all() -> [ThreadEntity] { T3IntentCatalog.load().threads.map(ThreadEntity.init) }
+  private func all() -> [ThreadEntity] { T2IntentCatalog.load().threads.map(ThreadEntity.init) }
 
   func entities(for identifiers: [ThreadEntity.ID]) async throws -> [ThreadEntity] {
-    T3EntityID.resolve(identifiers, known: all()) {
+    T2EntityID.resolve(identifiers, known: all()) {
       ThreadEntity(
-        T3IntentCatalog.Thread(environmentId: $0, threadId: $1, title: "Thread", environmentLabel: ""))
+        T2IntentCatalog.Thread(environmentId: $0, threadId: $1, title: "Thread", environmentLabel: ""))
     }
   }
 
   func entities(matching string: String) async throws -> [ThreadEntity] {
-    all().filter { t3Matches(string, $0.title, $0.detail) }
+    all().filter { t2Matches(string, $0.title, $0.detail) }
   }
 
   func suggestedEntities() async throws -> [ThreadEntity] { all() }
@@ -62,8 +62,8 @@ nonisolated struct ProjectEntity: AppEntity {
   let title: String
   let environmentLabel: String
 
-  init(_ project: T3IntentCatalog.Project) {
-    id = T3EntityID.make(project.environmentId, project.projectId)
+  init(_ project: T2IntentCatalog.Project) {
+    id = T2EntityID.make(project.environmentId, project.projectId)
     environmentId = project.environmentId
     projectId = project.projectId
     title = project.title
@@ -76,17 +76,17 @@ nonisolated struct ProjectEntity: AppEntity {
 }
 
 nonisolated struct ProjectEntityQuery: EntityStringQuery {
-  private func all() -> [ProjectEntity] { T3IntentCatalog.load().projects.map(ProjectEntity.init) }
+  private func all() -> [ProjectEntity] { T2IntentCatalog.load().projects.map(ProjectEntity.init) }
 
   func entities(for identifiers: [ProjectEntity.ID]) async throws -> [ProjectEntity] {
-    T3EntityID.resolve(identifiers, known: all()) {
+    T2EntityID.resolve(identifiers, known: all()) {
       ProjectEntity(
-        T3IntentCatalog.Project(environmentId: $0, projectId: $1, title: "Project", environmentLabel: ""))
+        T2IntentCatalog.Project(environmentId: $0, projectId: $1, title: "Project", environmentLabel: ""))
     }
   }
 
   func entities(matching string: String) async throws -> [ProjectEntity] {
-    all().filter { t3Matches(string, $0.title, $0.environmentLabel) }
+    all().filter { t2Matches(string, $0.title, $0.environmentLabel) }
   }
 
   func suggestedEntities() async throws -> [ProjectEntity] { all() }
@@ -102,8 +102,8 @@ nonisolated struct ScheduledTaskEntity: AppEntity {
   let title: String
   let environmentLabel: String
 
-  init(_ task: T3IntentCatalog.ScheduledTask) {
-    id = T3EntityID.make(task.environmentId, task.taskId)
+  init(_ task: T2IntentCatalog.ScheduledTask) {
+    id = T2EntityID.make(task.environmentId, task.taskId)
     environmentId = task.environmentId
     taskId = task.taskId
     title = task.title
@@ -112,7 +112,7 @@ nonisolated struct ScheduledTaskEntity: AppEntity {
 
   init(environmentId: String, taskId: String, title: String) {
     self.init(
-      T3IntentCatalog.ScheduledTask(
+      T2IntentCatalog.ScheduledTask(
         environmentId: environmentId, taskId: taskId, title: title, environmentLabel: ""))
   }
 
@@ -123,18 +123,18 @@ nonisolated struct ScheduledTaskEntity: AppEntity {
 
 nonisolated struct ScheduledTaskEntityQuery: EntityStringQuery {
   private func all() -> [ScheduledTaskEntity] {
-    T3IntentCatalog.load().scheduledTasks.map(ScheduledTaskEntity.init)
+    T2IntentCatalog.load().scheduledTasks.map(ScheduledTaskEntity.init)
   }
 
   func entities(for identifiers: [ScheduledTaskEntity.ID]) async throws -> [ScheduledTaskEntity] {
-    T3EntityID.resolve(identifiers, known: all()) {
+    T2EntityID.resolve(identifiers, known: all()) {
       ScheduledTaskEntity(
-        T3IntentCatalog.ScheduledTask(environmentId: $0, taskId: $1, title: "Scheduled task", environmentLabel: ""))
+        T2IntentCatalog.ScheduledTask(environmentId: $0, taskId: $1, title: "Scheduled task", environmentLabel: ""))
     }
   }
 
   func entities(matching string: String) async throws -> [ScheduledTaskEntity] {
-    all().filter { t3Matches(string, $0.title, $0.environmentLabel) }
+    all().filter { t2Matches(string, $0.title, $0.environmentLabel) }
   }
 
   func suggestedEntities() async throws -> [ScheduledTaskEntity] { all() }

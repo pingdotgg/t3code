@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { HomeWidget } from "@t3tools/contracts/homeWidget";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { HomeWidget } from "@t2code/contracts/homeWidget";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
@@ -14,7 +14,7 @@ import { addHomeWidgetToHomeScreen } from "../../widgets/addHomeWidget.ts";
 
 const MAX_PREVIEW_ELEMENTS = 5;
 
-/** A widget an agent saved with `t3_widget_set`, shown as it is now, with a way to place it. */
+/** A widget an agent saved with `t2_widget_set`, shown as it is now, with a way to place it. */
 export function HomeWidgetCard(props: {
   readonly environmentId: EnvironmentId;
   readonly widgetId: string;

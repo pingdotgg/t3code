@@ -5,7 +5,7 @@ import { isManagedSettingPath } from "@t2code/contracts/managedPolicy";
 import type { McpGatewayServer } from "@t2code/contracts/provider";
 import { codexMcpToolApprovalKey, type ServerSettings } from "@t2code/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
-import { T2_TOOLS_TITLE, alwaysAllowedCount } from "@t2code/client-runtime/state/shared-settings";
+import { T2_TOOLS_TITLE, alwaysAllowedCount, T2_TOOLS_TITLE } from "@t2code/client-runtime/state/shared-settings";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { writeAgentMcpServerOff } from "@t2code/client-runtime/state/server";
@@ -40,6 +40,7 @@ import { useMcpServerDialog } from "./McpServerDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { agentMcpServerList, ALL_AGENTS, classifyMcpServerGroup, configOf, formatAgentSourcesCompact, formatAgentSourcesDetail, GATEWAY_OFF_MESSAGES, gatewayOffImpact, groupMcpServers, isAgentMcpServerInT3, MCP_SERVER_GROUP_LABELS, mcpFailureKey, mcpFailureSettingPath, mcpFailureSource, mcpFailuresInScope, mcpServerNote, mcpServerNoteCopy, offersMcpSignIn, projectCheckouts, projectMcpServerConfigs, removeMcpServer, removeMcpServerCopy, saveMcpServerPatch, type McpServerNote, type McpServerNoteTone, type McpServerSource } from "@t2code/client-runtime/tools-settings";
+import { projectMcpServerConfigs } from "./toolsSettings.logic";
 
 const TOOLS_GRID_ACTIONS =
   "@min-[42rem]/tools-table:grid @min-[42rem]/tools-table:grid-cols-[13rem_minmax(0,1fr)_max-content_max-content]";
@@ -385,6 +386,20 @@ function McpServerRows({
       input: projectId === undefined ? {} : { projectId },
     }),
     m,
+  );
+  if (projectId !== undefined && query.data !== null) {
+    // An older server ignores the project and lists the environment's servers, shown below anyway.
+    if (query.data.projectId !== projectId || query.data.servers.length === 0) return null;
+  }
+  const section = (rows: ReactNode) => (
+    <SettingsSection
+      id={sectionId}
+      title={title}
+      description={description}
+      headerAction={headerAction}
+    >
+      {rows}
+    </SettingsSection>
   );
   if (projectId !== undefined && query.data !== null) {
     // An older server ignores the project and lists the environment's servers, shown below anyway.

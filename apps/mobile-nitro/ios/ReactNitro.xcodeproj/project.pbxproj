@@ -106,9 +106,9 @@
 			path = "ReactNitroShare";
 			sourceTree = "<group>";
 		};
-		D30000063080000000000001 /* T3Intents */ = {
+		D30000063080000000000001 /* T2Intents */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = "T3Intents";
+			path = "T2Intents";
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -141,7 +141,7 @@
 				B85AA9EA305B1D50002C8DF6 /* ReactNitro */,
 				D10000063080000000000001 /* ReactNitroWidgets */,
 				D20000063080000000000001 /* ReactNitroShare */,
-				D30000063080000000000001 /* T3Intents */,
+				D30000063080000000000001 /* T2Intents */,
 				B85AA9E9305B1D50002C8DF6 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -177,7 +177,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				B85AA9EA305B1D50002C8DF6 /* ReactNitro */,
-				D30000063080000000000001 /* T3Intents */,
+				D30000063080000000000001 /* T2Intents */,
 			);
 			name = "ReactNitro";
 			packageProductDependencies = (
@@ -201,7 +201,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				D10000063080000000000001 /* ReactNitroWidgets */,
-				D30000063080000000000001 /* T3Intents */,
+				D30000063080000000000001 /* T2Intents */,
 			);
 			name = "ReactNitroWidgets";
 			productName = "ReactNitroWidgets";

@@ -2,8 +2,8 @@ import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import { VcsProcessSpawnError } from "@t2code/contracts/vcs";
 import { assert, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -21,11 +21,10 @@ import { SpawnExecutableResolution } from "@t2code/shared/shell";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerConfig from "../config.ts";
-import type * as VcsDriver from "../vcs/VcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
 
-const TEST_EPOCH = DateTime.makeUnsafe("1970-01-01T00:00:00.000Z");
 const kind = SourceControlProviderKind.make;
 
 const linkSubject = (host: string) => () =>
@@ -85,21 +84,29 @@ function makeRegistry(input: {
   readonly run?: SourceControlHost.SourceControlHost["Service"]["process"]["run"];
   readonly settings?: Partial<ServerSettings.ServerSettingsService["Service"]>;
 }) {
-  const driver = {
-    listRemotes: () =>
-      Effect.succeed({
-        remotes: input.remotes.map((remote) => ({
-          ...remote,
-          pushUrl: Option.none(),
-          isPrimary: remote.name === "origin",
-        })),
-        freshness: {
-          source: "live-local" as const,
-          observedAt: TEST_EPOCH,
-          expiresAt: Option.none(),
-        },
-      }),
-  } satisfies Partial<VcsDriver.VcsDriver["Service"]>;
+  const vcsProcessLayer = Layer.succeed(
+    VcsProcess.VcsProcess,
+    VcsProcess.VcsProcess.of({
+      run: (processInput) => {
+        const args = processInput.args[0] === "-C" ? processInput.args.slice(2) : processInput.args;
+        if (args[0] === "rev-parse") {
+          return Effect.succeed(
+            TestSourceControlHost.processOutput(`true\n${processInput.cwd}\n\n`),
+          );
+        }
+        if (args[0] === "remote" && args[1] === "-v") {
+          const stdout = input.remotes
+            .map(
+              (remote) =>
+                `${remote.name}\t${remote.url} (fetch)\n${remote.name}\t${remote.url} (push)\n`,
+            )
+            .join("");
+          return Effect.succeed(TestSourceControlHost.processOutput(stdout));
+        }
+        return Effect.succeed(TestSourceControlHost.processOutput(""));
+      },
+    }),
+  );
 
   const discovery = input.discovery ?? [claimingCli("gitlab")];
   return SourceControlProviderRegistry.makeWithProviders(
@@ -122,30 +129,25 @@ function makeRegistry(input: {
   ).pipe(
     Effect.provide(
       Layer.mergeAll(
-        Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
-          resolve: () =>
-            Effect.succeed({
-              kind: "git",
-              repository: {
-                kind: "git",
-                rootPath: "/repo",
-                metadataPath: null,
-                freshness: {
-                  source: "live-local" as const,
-                  observedAt: TEST_EPOCH,
-                  expiresAt: Option.none(),
-                },
-              },
-              driver: driver as unknown as VcsDriver.VcsDriver["Service"],
-            }),
-        }),
+        VcsDriverRegistry.layer.pipe(
+          Layer.provide(vcsProcessLayer),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
         TestSourceControlHost.layer({
           process: {
             run: input.run ?? (() => Effect.succeed(TestSourceControlHost.processOutput(""))),
           },
         }),
         input.settings
-          ? Layer.mock(ServerSettings.ServerSettingsService)(input.settings)
+          ? Layer.effect(
+              ServerSettings.ServerSettingsService,
+              Effect.map(ServerSettings.ServerSettingsService, (base) =>
+                ServerSettings.ServerSettingsService.of({
+                  ...base,
+                  ...input.settings,
+                }),
+              ),
+            ).pipe(Layer.provide(ServerSettings.ServerSettingsService.layerTest()))
           : ServerSettings.ServerSettingsService.layerTest(),
         ServerConfig.layerTest(process.cwd(), {
           prefix: "t2-source-control-registry-test-",
@@ -155,7 +157,7 @@ function makeRegistry(input: {
   );
 }
 
-const signedIn = (host: string) => () =>
+const signedIn = (host: string) =>
   Effect.succeed(TestSourceControlHost.processOutput(`  ✓ Logged in to ${host} as user\n`));
 
 it.effect("routes an unknown remote to the integration that claims its server", () =>
@@ -165,7 +167,7 @@ it.effect("routes an unknown remote to the integration that claims its server", 
       remotes: [{ name: "origin", url: "git@self-hosted.example.test:group/project.git" }],
       run: (input) => {
         asked.push([input.command, ...input.args].join(" "));
-        return signedIn("self-hosted.example.test")();
+        return signedIn("self-hosted.example.test");
       },
     });
 
@@ -198,7 +200,7 @@ it.effect("asks only the host that claims a remote to place it", () =>
       ],
       run: (input) => {
         asked.push(input.command);
-        return signedIn("codeberg.org")();
+        return signedIn("codeberg.org");
       },
     });
 
@@ -228,17 +230,16 @@ it.effect("leaves an unknown remote at its server's address without running a mi
   }).pipe(Effect.provideService(SpawnExecutableResolution, () => undefined)),
 );
 
-it.effect.each([["github.com:team/project.git", "github"]] as const)(
-  "reads the host of an SSH remote that leaves its user to ssh config: %s",
-  ([url, expected]) =>
-    Effect.gen(function* () {
-      const registry = yield* makeRegistry({ remotes: [{ name: "origin", url }] });
+it.effect("reads the host of an SSH remote that leaves its user to ssh config", () =>
+  Effect.gen(function* () {
+    const url = "github.com:team/project.git";
+    const registry = yield* makeRegistry({ remotes: [{ name: "origin", url }] });
 
-      const handle = yield* registry.resolveHandle({ cwd: "/repo" });
+    const handle = yield* registry.resolveHandle({ cwd: "/repo" });
 
-      assert.strictEqual(handle.provider.kind, kind(expected));
-      assert.strictEqual(handle.context?.remoteUrl, url);
-    }),
+    assert.strictEqual(handle.provider.kind, kind("github"));
+    assert.strictEqual(handle.context?.remoteUrl, url);
+  }),
 );
 
 it.effect("refines the caller-selected remote instead of choosing another configured remote", () =>

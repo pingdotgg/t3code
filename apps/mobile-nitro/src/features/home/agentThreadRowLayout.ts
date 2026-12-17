@@ -1,4 +1,4 @@
-import { newestAgentSidebarRowLayout } from "@t3tools/client-runtime/thread-row-layout";
+import { newestAgentSidebarRowLayout } from "@t2code/client-runtime/thread-row-layout";
 
 import { readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";

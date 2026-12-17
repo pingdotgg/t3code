@@ -339,12 +339,12 @@ export function useReviewDiffData(input: {
         ? parsedDiff.fileCount - shownDiff.fileCount
         : 0,
   };
-  const nativeReviewDiffData = measureReviewWork("build-native-diff-data", () =>
-    getCachedNativeReviewDiffData({
-      parsedDiff: fileFilter.parsed,
-      comments: selectedSectionInlineComments,
-    }),
-  );
+  const nativeReviewDiffData = getCachedNativeReviewDiffData({
+    parsedDiff: fileFilter.parsed,
+    comments: selectedSectionInlineComments,
+    locale,
+    resolve: messages,
+  });
   const pendingReviewCommentCount = inlineReviewComments.length;
 
   // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- records review perf marks and diagnostic logs once a parsed diff has committed

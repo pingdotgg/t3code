@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import type * as Command from "effect/cli/Command";
+import * as Effect from "effect/Effect";
 
 import { makeCli } from "../binCli.ts";
 import { resolveFeedbackSubject } from "./FeedbackReport.ts";
@@ -19,11 +20,13 @@ const listedPaths = (command: Command.Command.Any, prefix: string): ReadonlyArra
 };
 
 describe("resolveFeedbackSubject", () => {
-  it("keeps every listed t2 command as the subject", () => {
-    const paths = listedPaths(makeCli({ cloudEnabled: true }), "");
-    expect(paths).toContain("t2 thread send");
-    expect(paths.filter((path) => resolveFeedbackSubject(path, []) !== path)).toEqual([]);
-  });
+  it.effect("keeps every listed t3 command as the subject", () =>
+    Effect.gen(function* () {
+      const paths = listedPaths(yield* makeCli({ cloudEnabled: true }), "");
+      expect(paths).toContain("t3 thread send");
+      expect(paths.filter((path) => resolveFeedbackSubject(path, []) !== path)).toEqual([]);
+    }),
+  );
 
   it("resolves an unlisted T2 tool under single- or double-underscore prefixes", () => {
     const tools = ["t2_feedback", "tool_search", "tool_call"];

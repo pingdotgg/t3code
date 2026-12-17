@@ -1,5 +1,5 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { msg, type M, mFallback } from "gt-i18n";
+import { msg, type M, mSource } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
@@ -378,7 +378,7 @@ export type ThreadDragSection = "pinned" | "active" | "snoozed" | "settled";
 export function threadDragAction(
   source: ThreadDragSection,
   destination: ThreadDragSection,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   if (destination === "snoozed") return null;
   if (destination === "settled")

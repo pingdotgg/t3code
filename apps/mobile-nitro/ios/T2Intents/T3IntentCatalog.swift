@@ -1,7 +1,7 @@
 import Foundation
 
 /// What JS publishes for intent pickers (`setIntentCatalog`). Read by the app and its extensions.
-nonisolated struct T3IntentCatalog: Codable, Sendable {
+nonisolated struct T2IntentCatalog: Codable, Sendable {
   struct Thread: Codable, Sendable {
     var environmentId: String
     var threadId: String
@@ -37,21 +37,21 @@ nonisolated struct T3IntentCatalog: Codable, Sendable {
   var projects: [Project] = []
   var scheduledTasks: [ScheduledTask] = []
 
-  static let appGroup = "group.com.t3tools.nitrotrial"
-  static let storageKey = "t3.intents.catalog"
+  static let appGroup = "group.com.t2tools.nitrotrial"
+  static let storageKey = "t2.intents.catalog"
 
-  static func load() -> T3IntentCatalog {
+  static func load() -> T2IntentCatalog {
     guard
       let raw = UserDefaults(suiteName: appGroup)?.string(forKey: storageKey),
       let data = raw.data(using: .utf8),
-      let catalog = try? JSONDecoder().decode(T3IntentCatalog.self, from: data)
-    else { return T3IntentCatalog() }
+      let catalog = try? JSONDecoder().decode(T2IntentCatalog.self, from: data)
+    else { return T2IntentCatalog() }
     return catalog
   }
 }
 
 /// Entity ids join the environment and the record, which are unique only per environment.
-nonisolated enum T3EntityID {
+nonisolated enum T2EntityID {
   static func make(_ environmentId: String, _ recordId: String) -> String {
     "\(environmentId)\u{1F}\(recordId)"
   }
@@ -76,7 +76,7 @@ nonisolated enum T3EntityID {
   }
 }
 
-nonisolated func t3Matches(_ query: String, _ fields: String?...) -> Bool {
+nonisolated func t2Matches(_ query: String, _ fields: String?...) -> Bool {
   let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
   if needle.isEmpty { return true }
   return fields.contains { $0?.localizedCaseInsensitiveContains(needle) == true }

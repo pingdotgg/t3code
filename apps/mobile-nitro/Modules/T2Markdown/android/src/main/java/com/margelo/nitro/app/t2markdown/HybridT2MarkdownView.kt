@@ -331,6 +331,7 @@ private constructor(
   private fun onImageBitmapLoaded() {
     if (!showsPlaceholder) return
     applyRenderedMarkdown(false)
+    nativeState.invalidateLayout()
     onLayoutInvalidatedListener?.callAndForget()
   }
 
@@ -341,6 +342,7 @@ private constructor(
     markdown = toggled.markdown
     dirty = false
     applyRenderedMarkdown(false)
+    nativeState.invalidateLayout()
     onLayoutInvalidatedListener?.callAndForget()
     onTaskListItemPressListener?.callAndForget(index.toDouble(), toggled.checked, toggled.text)
   }
@@ -368,6 +370,12 @@ private constructor(
     private val imageHttpClient = OkHttpClient()
     private val imageExecutor = Executors.newFixedThreadPool(3) { r ->
       Thread(r, "t2-md-image").apply { isDaemon = true }
+    }
+    private val prewarmExecutor = Executors.newSingleThreadExecutor { r ->
+      Thread(r, "t2-md-prewarm").apply {
+        isDaemon = true
+        priority = Thread.MIN_PRIORITY
+      }
     }
 
     override fun constructor(): HybridT2MarkdownView {
@@ -492,7 +500,7 @@ private constructor(
 
     private fun parseStyle(json: String): MarkdownStyle {
       if (json.isEmpty()) return MarkdownStyle.DEFAULT
-      styleCache[json]?.let { return it }
+      styleCache.get(json)?.let { return it }
       val parsed = try {
         val obj = JSONObject(json)
         val bodyColor = parseCssColor(obj.optString("paragraphColor")) ?: Color.DKGRAY
@@ -579,8 +587,7 @@ private constructor(
       } catch (_: Throwable) {
         MarkdownStyle.DEFAULT
       }
-      if (styleCache.size >= 16) styleCache.clear()
-      styleCache[json] = parsed
+      styleCache.put(json, parsed)
       return parsed
     }
 
@@ -1638,15 +1645,18 @@ private constructor(
       sb.append(label)
       val iconStart = label.indexOfFirst { !it.isWhitespace() }
       // A replacement reads as a neutral character, so right-to-left text keeps its words in order without one.
-      if (icon != null && iconStart >= 0 && !hasRightToLeft(label)) {
+      val drawIcon = icon != null && iconStart >= 0 && !hasRightToLeft(label)
+      // Keep underline off only when an icon span provides the non-color cue (pills returned above).
+      val underline = style.linkUnderline && !drawIcon
+      if (drawIcon && icon != null) {
         sb.setSpan(
-          MarkdownLinkIconSpan(icon, variant?.iconTint, color, style.linkUnderline),
+          MarkdownLinkIconSpan(icon, variant?.iconTint, color, underline),
           start + iconStart,
           start + iconRunEnd(label, iconStart, style.bodyFontSize * context.density),
           EXCLUSIVE,
         )
       }
-      sb.setSpan(MarkdownLinkSpan(url, color, style.linkUnderline), start, sb.length, EXCLUSIVE)
+      sb.setSpan(MarkdownLinkSpan(url, color, underline), start, sb.length, EXCLUSIVE)
     }
 
     /** Plain text, where the document's `textLinkPattern` (a `$skill` or a model mention) makes links. */
@@ -2320,7 +2330,7 @@ internal class TaskCheckboxSpan(
  */
 internal class MarkdownImageSpan(
   val url: String,
-  private val alt: String,
+  val alt: String,
   private val bitmap: Bitmap?,
   val block: Boolean,
   private val maxHeightPx: Float,
@@ -2512,6 +2522,7 @@ internal class MarkdownTextView(context: Context) : ViewGroup(context) {
   }
 
   private var callbacks: MarkdownCallbacks? = null
+  private var segment: TextSegment? = null
   private var boundStyle: MarkdownStyle? = null
   var renderedLayout: StaticLayout? = null
     private set
@@ -2547,27 +2558,13 @@ internal class MarkdownTextView(context: Context) : ViewGroup(context) {
     }
   }
 
-  init {
-    textSize = 16f
-    includeFontPadding = false
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
-    }
-  }
-
   fun bind(segment: TextSegment, style: MarkdownStyle, callbacks: MarkdownCallbacks) {
     this.callbacks = callbacks
-    if (boundStyle !== style) {
-      boundStyle = style
-      setTextColor(style.bodyColor)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, style.bodyFontSize)
-      setLinkTextColor(style.linkColor)
-    }
-    blockImages = segment.blockImages
-    // A view that already has a width lays the new text out at once, before it is measured again.
-    val known = width - paddingLeft - paddingRight
-    if (known > 0) for (image in blockImages) image.availablePx = known
-    text = segment.text
+    this.segment = segment
+    this.boundStyle = style
+    this.renderedLayout = null
+    requestLayout()
+    invalidate()
   }
 
   /** Lets go of the document before the view waits in the pool. */
@@ -2581,10 +2578,12 @@ internal class MarkdownTextView(context: Context) : ViewGroup(context) {
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-    if (blockImages.isNotEmpty()) {
-      val offered =
-        if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED) 0 else MeasureSpec.getSize(widthMeasureSpec)
-      for (image in blockImages) image.availablePx = offered
+    val seg = segment
+    val style = boundStyle
+    if (seg == null || style == null || seg.text.isEmpty()) {
+      renderedLayout = null
+      setMeasuredDimension(0, 0)
+      return
     }
     val mode = MeasureSpec.getMode(widthMeasureSpec)
     val available = if (mode == MeasureSpec.UNSPECIFIED) 0 else MeasureSpec.getSize(widthMeasureSpec)
@@ -2719,9 +2718,9 @@ internal class MarkdownTextView(context: Context) : ViewGroup(context) {
 
   /** Sets the link, image or task checkbox under the point as the touch's target. */
   private fun findTargetAt(spanned: Spanned, x: Float, y: Float) {
-    val layout = layout ?: return
-    val tx = (x - totalPaddingLeft + scrollX).toInt()
-    val ty = (y - totalPaddingTop + scrollY).toInt()
+    val layout = renderedLayout ?: return
+    val tx = x.toInt()
+    val ty = y.toInt()
     if (ty < 0 || ty > layout.height) return
     val line = layout.getLineForVertical(ty)
     if (tx < layout.getLineLeft(line) || tx > layout.getLineRight(line)) return

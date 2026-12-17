@@ -33,7 +33,7 @@ import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
 import { OpenCodeSettings } from "../settings.ts";
-import { advanceOpenCodePromptAdmission, makeOpenCodeAdapter, makeOpenCodeProtocolLogger, openCodeBoundaryAfterProviderTurn, openCodeChildPermissionRules, openCodePermissionRules, OPENCODE_PROVIDER, makeOpenCodeAdapterV2 } from "./adapter.ts";
+import { advanceOpenCodePromptAdmission, makeOpenCodeAdapter, makeOpenCodeProtocolLogger, openCodeBoundaryAfterProviderTurn, openCodeChildPermissionRules, openCodePermissionRules, OPENCODE_PROVIDER } from "./adapter.ts";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
 

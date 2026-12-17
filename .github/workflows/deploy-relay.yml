@@ -96,7 +96,7 @@ jobs:
           fi
         env:
           FORCE_DEPLOY: ${{ inputs.force && 'true' || 'false' }}
-          T3CODE_RELAY_CLIENT_CONFIG_ENV: ${{ runner.temp }}/relay-client-config.env
+          T2CODE_RELAY_CLIENT_CONFIG_ENV: ${{ runner.temp }}/relay-client-config.env
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           PLANETSCALE_API_TOKEN_ID: ${{ secrets.PLANETSCALE_API_TOKEN_ID }}
           PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
@@ -113,7 +113,7 @@ jobs:
     name: Verify staging relay (live E2E)
     needs: plan_prod
     if: needs.plan_prod.outputs.has_changes == 'true'
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       id-token: write
@@ -162,7 +162,7 @@ jobs:
       - name: Deploy staging relay stage
         run: vp run --filter t2code-relay deploy --stage "$STAGE" --yes --no-input
         env:
-          T3CODE_RELAY_CLIENT_CONFIG_ENV: ${{ runner.temp }}/relay-client-config.env
+          T2CODE_RELAY_CLIENT_CONFIG_ENV: ${{ runner.temp }}/relay-client-config.env
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           PLANETSCALE_API_TOKEN_ID: ${{ secrets.PLANETSCALE_API_TOKEN_ID }}
           PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
@@ -175,8 +175,8 @@ jobs:
         run: |
           set -euo pipefail
           relay_url=""
-          if [ -f "$T3CODE_RELAY_CLIENT_CONFIG_ENV" ]; then
-            relay_url=$(sed -n 's/^T3CODE_RELAY_URL=//p' "$T3CODE_RELAY_CLIENT_CONFIG_ENV" | tail -n 1)
+          if [ -f "$T2CODE_RELAY_CLIENT_CONFIG_ENV" ]; then
+            relay_url=$(sed -n 's/^T2CODE_RELAY_URL=//p' "$T2CODE_RELAY_CLIENT_CONFIG_ENV" | tail -n 1)
           fi
           if [ -z "$relay_url" ]; then
             zone="${RELAY_API_ZONE_NAME%.}"
@@ -186,7 +186,7 @@ jobs:
           echo "Running live E2E against $relay_url"
           RELAY_LIVE_URL="$relay_url" vp run --filter t2code-relay test:live
         env:
-          T3CODE_RELAY_CLIENT_CONFIG_ENV: ${{ runner.temp }}/relay-client-config.env
+          T2CODE_RELAY_CLIENT_CONFIG_ENV: ${{ runner.temp }}/relay-client-config.env
           ALCHEMY_STAGE: ${{ env.STAGE }}
           CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
           CLERK_JWT_TEMPLATE: ${{ vars.CLERK_JWT_TEMPLATE }}
@@ -201,7 +201,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       needs.plan_prod.result == 'success' &&
       (needs.verify_staging.result == 'success' || needs.verify_staging.result == 'skipped')
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       id-token: write

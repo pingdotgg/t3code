@@ -47,6 +47,7 @@ import { formatQueryError, pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { environmentProjects, environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
@@ -137,7 +138,6 @@ export type ComposerMenuEdit = (
 /** `:skill-name`: reads the local skill file and puts its instructions in place of the trigger. */
 export type ComposerSkillExpand = (trigger: ComposerTrigger, skillPath: string) => void;
 
-const IDLE_REFRESH = Atom.make<unknown>(null);
 const NO_PROJECT = Atom.make(null);
 const NO_WORKTREE = Atom.make<string | null>(null);
 const NO_ENTRIES = Atom.make(AsyncResult.initial<ProjectSearchEntriesResult, never>(false));
@@ -314,7 +314,12 @@ function slashItems(input: {
 }
 
 /** `$`: apps/mobile's skill ranking, 20 at most. */
-function skillItems(trigger: ComposerTrigger, provider: ServerProvider | null, cwd: string | null) {
+function skillItems(
+  trigger: ComposerTrigger,
+  provider: ServerProvider | null,
+  cwd: string | null,
+  expandsSkillText: boolean,
+) {
   const skills = dedupeProviderSkillsByName(
     (provider ? resolveProviderSkillsForCwd(provider, cwd) : []).filter(
       isProviderSkillUserInvocable,
@@ -710,6 +715,7 @@ function MenuPopover(props: {
   readonly mentionsEnvironments: boolean;
   readonly projectId: ProjectId | null;
   readonly repository: string | null;
+  readonly expandsSkillText: boolean;
   readonly onEdit: ComposerMenuEdit;
   readonly onExpandSkill: ComposerSkillExpand;
   readonly onAddSecret: (() => void) | null;
@@ -784,7 +790,7 @@ function MenuPopover(props: {
           resolve: m,
         })
       : trigger.kind === "skill"
-        ? skillItems(trigger, props.provider, props.cwd)
+        ? skillItems(trigger, props.provider, props.cwd, props.expandsSkillText)
         : trigger.kind === "pull-request"
           ? pullRequestSearch.entries.map((entry): CommandItem => ({
               id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
@@ -889,6 +895,12 @@ function MenuPopover(props: {
       case "pull-request":
         attach(pullRequestComposerContext(item.pullRequest, randomUUID()));
         return;
+      case "skill":
+        if (props.expandsSkillText) {
+          props.onExpandSkill(trigger, item.skill.path);
+          return;
+        }
+        break;
       default:
         break;
     }
@@ -976,9 +988,14 @@ function MenuPopover(props: {
 
 const NO_SHELL = Atom.make(null);
 
+const WORKSPACE_REFRESH_DEFER_MS = 500;
+
 /** The project a composer's thread belongs to and the checkout its files and skills come from. */
-export function useComposerWorkspace(threadRef: ScopedThreadRef, hasThread: boolean) {
-  const picks = useThreadPicks(threadRef);
+export function useComposerWorkspace(
+  threadRef: ScopedThreadRef,
+  hasThread: boolean,
+  picks: ReturnType<typeof useThreadPicks>,
+) {
   const environmentId = threadRef.environmentId;
   const project = useAtomValue(
     picks.projectId
@@ -1006,8 +1023,14 @@ export const ComposerCommandMenu = memo(
     readonly trigger: ComposerTrigger | null;
     /** Whether only whitespace comes before the trigger in the draft. */
     readonly atPromptStart: boolean;
+    /** Whether the trigger is `:skill-name`, which inserts a skill's text instead of invoking it. */
+    readonly expandsSkillText: boolean;
     /** Whether the composer is an existing thread's rather than a new-thread draft's. */
     readonly hasThread: boolean;
+    readonly picks: ReturnType<typeof useThreadPicks>;
+    readonly local: LocalCommands;
+    readonly project: ReturnType<typeof useComposerWorkspace>["project"];
+    readonly cwd: string | null;
     /** Must keep its identity across renders. */
     readonly onEdit: ComposerMenuEdit;
     /** Must keep its identity across renders. */
@@ -1015,10 +1038,8 @@ export const ComposerCommandMenu = memo(
     /** Null where `/secret` is unavailable; otherwise must keep its identity across renders. */
     readonly onAddSecret: (() => void) | null;
   }) {
-    const picks = useThreadPicks(props.threadRef);
-    const local = useComposerLocalCommands(props.threadRef, props.hasThread);
+    const { picks, local, project, cwd } = props;
     const environmentId = props.threadRef.environmentId;
-    const { project, cwd } = useComposerWorkspace(props.threadRef, props.hasThread);
     const providers = picks.config?.providers ?? [];
     const provider =
       providers.find((candidate) => candidate.instanceId === picks.selection?.instanceId) ?? null;
@@ -1060,6 +1081,7 @@ export const ComposerCommandMenu = memo(
         mentionsEnvironments={offersLinkedEnvironments(picks.config)}
         projectId={picks.config && project ? project.id : null}
         repository={project?.repositoryIdentity?.displayName ?? null}
+        expandsSkillText={props.expandsSkillText}
         onEdit={props.onEdit}
         onExpandSkill={props.onExpandSkill}
         onAddSecret={props.onAddSecret}

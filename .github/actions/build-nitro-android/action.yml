@@ -36,7 +36,7 @@ inputs:
     required: false
     default: ""
   google-services-json:
-    description: Firebase config for com.t3tools.nitrotrial. Empty builds without push.
+    description: Firebase config for com.t2tools.nitrotrial. Empty builds without push.
     required: false
     default: ""
 
@@ -51,7 +51,7 @@ runs:
     - name: Prepare Android build cache
       shell: bash
       run: |
-        cache="$HOME/.cache/t3-nitro-android-apk"
+        cache="$HOME/.cache/t2-nitro-android-apk"
         {
           echo "GRADLE_USER_HOME=$cache/gradle"
           echo "CCACHE_DIR=$cache/ccache"
@@ -62,18 +62,22 @@ runs:
           echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
         } >> "$GITHUB_ENV"
 
+    # Upstream mounts this cache with useblacksmith/stickydisk, which only works on its
+    # Blacksmith runners; this job stays on GitHub-hosted runners, so actions/cache it is.
     - name: Mount Android build cache
-      uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        key: ${{ github.repository }}-nitro-android-apk
-        path: ~/.cache/t3-nitro-android-apk
+        key: nitro-android-apk-${{ github.sha }}
+        restore-keys: |
+          nitro-android-apk-
+        path: ~/.cache/t2-nitro-android-apk
 
     - name: Configure Gradle and ccache
       shell: bash
       run: |
         mkdir -p "$GRADLE_USER_HOME" "$CCACHE_DIR"
         printf 'org.gradle.caching=true\norg.gradle.daemon=false\n' > "$GRADLE_USER_HOME/gradle.properties"
-        sudo sed -i 's|http://|https://|g' /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
+        sudo sed -i 's|http://|https://|g' /etc/apt/sources.list.d/ubuntu.sources
         sudo apt-get update -qq && sudo apt-get install -y -qq ccache ninja-build
         ccache --zero-stats
 
@@ -90,17 +94,17 @@ runs:
       uses: ./.github/actions/setup-ci-deps
       with:
         task-cache-read-token: ${{ inputs.task-cache-read-token }}
-        install-args: --filter=@t3tools/mobile-nitro...
+        install-args: --filter=@t2code/mobile-nitro...
 
-    - name: Cache T3Markdown vendor
+    - name: Cache T2Markdown vendor
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: apps/mobile-nitro/Modules/T3Markdown/vendor
-        key: nitro-t3markdown-vendor-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile-nitro/Modules/T3Markdown/scripts/vendor.sh', 'apps/mobile/deps/react-native-enriched-markdown-*.tgz', 'apps/mobile/assets/link-icons/**', 'apps/mobile/assets/file-icons/**') }}
+        path: apps/mobile-nitro/Modules/T2Markdown/vendor
+        key: nitro-t2markdown-vendor-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile-nitro/Modules/T2Markdown/scripts/vendor.sh', 'apps/mobile/deps/react-native-enriched-markdown-*.tgz', 'apps/mobile/assets/link-icons/**', 'apps/mobile/assets/file-icons/**') }}
 
     - name: Prepare native Android project
       shell: bash
-      run: vp run --filter @t3tools/mobile-nitro prepare:native
+      run: vp run --filter @t2code/mobile-nitro prepare:native
 
     - name: Write the Firebase config
       if: inputs.google-services-json != ''

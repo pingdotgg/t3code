@@ -1,12 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scheduledTaskBaseBranches, scheduledTaskWorktreeBaseRef } from "@t2code/client-runtime/scheduled-task-worktree";
+import { scheduledTaskDestinationRows } from "@t2code/client-runtime/scheduled-task-destination";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { trimAsciiWhitespace, type EnvironmentId, type ThreadId } from "@t2code/contracts/baseSchemas";
 import type { VcsListRefsResult, VcsRef } from "@t2code/contracts/git";
 import { sanitizeNewRefName } from "@t2code/shared/git";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { filterSearchableThreads, threadTitleMatchesQuery } from "@t2code/client-runtime/state/thread-search";
+import { quietThreadShellList } from "@t2code/client-runtime/state/threads";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -26,9 +27,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
 import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
-import { moveDraftToThread, scheduledTaskEditorAtom, unbindDraftFromThread, updateScheduledTaskEditorDraft } from "./scheduledTaskDraft.ts";
-
-export const NEW_THREAD_DESTINATION_LABEL = msg("New thread each run");
+import { scheduledTaskEditorAtom, updateScheduledTaskEditorDraft } from "./scheduledTaskDraft.ts";
 
 const NO_THREAD_SHELL = Atom.make(null);
 const NO_THREAD_FAMILY = Atom.make(AsyncResult.initial<never, never>());
@@ -42,7 +41,7 @@ export function useScheduledTaskThread(
 ) {
   const shell = useAtomValue(
     environmentId !== null && threadId !== null
-      ? environmentThreadShells.threadShellAtom({ environmentId, threadId })
+      ? environmentThreadShells.quietThreadShellAtom({ environmentId, threadId })
       : NO_THREAD_SHELL,
   );
   // The shell can omit older settled threads; their family read still carries the row.
@@ -64,7 +63,7 @@ export function useScheduledTaskDestinationLabel(
 ): string {
   const m = useMessages();
   const thread = useScheduledTaskThread(environmentId, threadId);
-  if (environmentId === null || threadId === null) return m(NEW_THREAD_DESTINATION_LABEL);
+  if (environmentId === null || threadId === null) return m(msg("Started by the first run"));
   return thread?.title.trim() || m(msg`Thread ${{ id: threadId }}`);
 }
 
@@ -285,12 +284,15 @@ export function ScheduledTaskBranchScreen() {
   );
 }
 
+// Only this screen reads it, so it reseeds from live rows each time the screen opens.
+const destinationThreadShellsAtom = quietThreadShellList(environmentThreadShells.threadShellsAtom);
+
 export function ScheduledTaskThreadScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation();
   const session = useAtomValue(scheduledTaskEditorAtom);
-  const shells = useAtomValue(environmentThreadShells.threadShellsAtom);
+  const shells = useAtomValue(destinationThreadShellsAtom);
   const [query, setQuery] = useState("");
 
   const environmentId = session?.environmentId ?? null;
@@ -308,30 +310,13 @@ export function ScheduledTaskThreadScreen() {
 
   if (session === null) return <MissingDraft />;
 
-  const needle = query.trim();
-  const rows = [
-    ...(needle
-      ? []
-      : [{ key: "new-thread", title: m(NEW_THREAD_DESTINATION_LABEL), thread: null }]),
-    ...(threadId !== null && threadTitleMatchesQuery(currentLabel, needle)
-      ? [{ key: threadId, title: currentLabel, thread: null }]
-      : []),
-    ...filterSearchableThreads(shells)
-      .filter(
-        (thread) =>
-          thread.environmentId === environmentId &&
-          thread.projectId === projectId &&
-          thread.id !== threadId &&
-          threadTitleMatchesQuery(thread.title, needle),
-      )
-      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
-      .map((thread) => ({
-        key: thread.id,
-        title: thread.title.trim() || m(msg("Untitled thread")),
-        thread,
-      })),
-  ];
-  const selectedKey = threadId ?? (session.draft.threadMode === "new_thread" ? "new-thread" : null);
+  const rows = scheduledTaskDestinationRows(shells, {
+    environmentId,
+    projectId,
+    current: threadId === null ? null : { id: threadId, title: currentLabel },
+    query,
+    untitledTitle: m(msg("Untitled thread")),
+  });
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -352,17 +337,19 @@ export function ScheduledTaskThreadScreen() {
             <GroupedSection>
               {rows.map((row) => (
                 <ChoiceRow
-                  key={row.key}
+                  key={row.id}
                   title={row.title}
-                  selected={row.key === selectedKey}
+                  selected={row.id === threadId}
                   onPress={() => {
                     dismissKeyboard();
-                    if (row.key !== selectedKey) {
-                      updateScheduledTaskEditorDraft((current) =>
-                        row.thread
-                          ? moveDraftToThread(current, row.thread)
-                          : { ...unbindDraftFromThread(current), threadMode: "new_thread" },
-                      );
+                    if (row.id !== threadId) {
+                      updateScheduledTaskEditorDraft((current) => ({
+                        ...current,
+                        threadId: row.id,
+                        // A live update can switch the task to a new thread each run while this is open.
+                        threadMode:
+                          current.threadMode === "new_thread" ? "continue" : current.threadMode,
+                      }));
                     }
                     navigation.goBack();
                   }}
