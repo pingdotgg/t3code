@@ -869,20 +869,36 @@ const make = Effect.gen(function* () {
           Effect.flatten,
         );
       });
-    const verifyCachedCache = new Map<
+    // Directory identity (device/inode/birthtime) can drift after checkpoint or filesystem
+    // migration while the same checkout paths remain a valid worktree. Only a path change proves
+    // replacement during recovery; inspection itself also compares paths against fresh identity.
+    const verifyPathsCachedCache = new Map<
       string,
       Exit.Exit<void, WorkspaceRepositoryResolver.WorkspaceRepositoryError>
     >();
-    const verifyCached = (identity: WorkspaceCheckoutIdentity) =>
+    const verifyPathsCached = (identity: WorkspaceCheckoutIdentity) =>
       Effect.suspend(() => {
-        const key = `${identity.checkoutRoot}\0${identity.gitDir}\0${identity.gitDirIdentity}\0${identity.commonDir}\0${identity.commonDirIdentity}`;
-        const cached = verifyCachedCache.get(key);
+        const key = `${identity.checkoutRoot}\0${identity.gitDir}\0${identity.commonDir}`;
+        const cached = verifyPathsCachedCache.get(key);
         if (cached !== undefined) return cached;
-        return resolver.verify(identity).pipe(
+        return Effect.gen(function* () {
+          const current = yield* resolver.inspect(identity.checkoutRoot);
+          if (
+            current.checkoutRoot !== identity.checkoutRoot ||
+            current.gitDir !== identity.gitDir ||
+            current.commonDir !== identity.commonDir
+          ) {
+            return yield* new WorkspaceRepositoryResolver.WorkspaceRepositoryError({
+              path: identity.checkoutRoot,
+              operation: "verify-identity",
+              cause: "The checkout was replaced or moved.",
+            });
+          }
+        }).pipe(
           Effect.exit,
           Effect.tap((exit) =>
             Effect.sync(() => {
-              verifyCachedCache.set(key, exit);
+              verifyPathsCachedCache.set(key, exit);
             }),
           ),
           Effect.flatten,
@@ -898,7 +914,7 @@ const make = Effect.gen(function* () {
       commitRefsByCommonDir,
       existsCached,
       verifyRepositoryCached,
-      verifyCached,
+      verifyPathsCached,
       idleSnapshot: yield* loadIdleSnapshot(resolveCanonical, threads, options?.targetThreadIds),
       managedRoots: yield* roots(resolveCanonical),
     };
@@ -961,6 +977,11 @@ const make = Effect.gen(function* () {
     }
     return false;
   });
+  const INSPECTION_FAILURE_WARNING_COOLDOWN_MS = 30 * 60_000;
+  const inspectionFailureWarnings = new Map<
+    string,
+    { readonly at: number; readonly message: string }
+  >();
   const inspect = Effect.fn("ManagedWorktrees.inspect")(function* (
     group: Group,
     context: Effect.Success<ReturnType<typeof inspectionContext>>,
@@ -1058,13 +1079,24 @@ const make = Effect.gen(function* () {
             if (!resource) continue;
             const expected = previous?.restoredIdentity ?? resource.identity;
             if (expected.checkoutRoot !== checkout) {
-              yield* context.verifyCached(expected);
+              yield* context.verifyPathsCached(expected);
               continue;
             }
             if (
               identity.checkoutRoot !== expected.checkoutRoot ||
               identity.gitDir !== expected.gitDir ||
-              identity.commonDir !== expected.commonDir ||
+              identity.commonDir !== expected.commonDir
+            ) {
+              return yield* new WorkspaceRepositoryResolver.WorkspaceRepositoryError({
+                path: expected.checkoutRoot,
+                operation: "verify-identity",
+                cause: "The checkout was replaced or moved.",
+              });
+            }
+            // The persisted snapshot keeps the old directory identity when only inode/birthtime
+            // drifted (for example after a checkpoint restore or migration). The current valid
+            // identity is recorded below, refreshing any future snapshot.
+            if (
               !sameDirectoryIdentity(identity.gitDirIdentity, expected.gitDirIdentity, platform) ||
               !sameDirectoryIdentity(
                 identity.commonDirIdentity,
@@ -1072,11 +1104,14 @@ const make = Effect.gen(function* () {
                 platform,
               )
             ) {
-              return yield* new WorkspaceRepositoryResolver.WorkspaceRepositoryError({
-                path: expected.checkoutRoot,
-                operation: "verify-identity",
-                cause: "The checkout was replaced or moved.",
-              });
+              yield* Effect.logDebug(
+                "Worktree directory identity drifted; using current identity",
+                {
+                  checkout,
+                  expectedIdentity: expected,
+                  currentIdentity: identity,
+                },
+              );
             }
           }
           // Blocked groups already cannot be removed; skip expensive status and submodule scans
@@ -1139,10 +1174,27 @@ const make = Effect.gen(function* () {
           resource.inspection = "unavailable";
           inspectionFailed = true;
           reason = "Could not inspect this checkout. Check the server logs and retry.";
-          yield* Effect.logWarning("Worktree inspection failed", {
-            checkout,
-            error: checked.failure,
-          });
+          const now = yield* Clock.currentTimeMillis;
+          const failure = checked.failure as unknown;
+          const message =
+            typeof failure === "object" && failure !== null && "message" in failure
+              ? String(failure.message)
+              : String(failure);
+          const previousWarning = inspectionFailureWarnings.get(checkout);
+          if (
+            previousWarning === undefined ||
+            previousWarning.message !== message ||
+            now < previousWarning.at ||
+            now - previousWarning.at >= INSPECTION_FAILURE_WARNING_COOLDOWN_MS
+          ) {
+            inspectionFailureWarnings.set(checkout, { at: now, message });
+            yield* Effect.logWarning("Worktree inspection failed", {
+              checkout,
+              error: checked.failure,
+            });
+          }
+        } else {
+          inspectionFailureWarnings.delete(checkout);
         }
       } else if (previous) {
         identities.push(previous);
@@ -1182,7 +1234,7 @@ const make = Effect.gen(function* () {
             (yield* context.existsCached(resource.identity.checkoutRoot)) &&
             (yield* context.existsCached(path.join(resource.identity.checkoutRoot, ".git")))
           )
-            yield* context.verifyCached(resource.restoredIdentity ?? resource.identity);
+            yield* context.verifyPathsCached(resource.restoredIdentity ?? resource.identity);
           const targetRef =
             resource.branch === null ? resource.ref : `refs/heads/${resource.branch}`;
           const prefetchedRefs = context.commitRefsByCommonDir.get(resource.identity.commonDir);

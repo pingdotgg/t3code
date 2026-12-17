@@ -5,6 +5,7 @@ import {
   type TerminalCwdNotFoundError,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Clock from "effect/Clock";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -54,6 +55,8 @@ const LEFTOVER_WORKTREE_ENTRIES = new Set(["node_modules", ".next"]);
 // A stopped turn can interrupt recovery after `git worktree add` and before the submodules are in.
 // Kept in the worktree's Git admin folder: it outlasts a restart and leaves with the worktree.
 const PENDING_SUBMODULES_MARK = "t3-submodules-pending";
+// Repeated silent recreation attempts for the same missing checkout stay paused after a failure.
+const RECREATE_FAILURE_COOLDOWN_MS = 5 * 60_000;
 export const makeRestoreMissingWorktree = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -121,6 +124,36 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
         ),
       );
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const recreateFailures = new Map<string, number>();
+  const recreateKey = (threadId: ThreadId, worktreePath: string) =>
+    `${threadId}\0${path.resolve(worktreePath)}`;
+  const isRecreateCoolingDown = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    worktreePath: string,
+  ) {
+    const key = recreateKey(threadId, worktreePath);
+    const until = recreateFailures.get(key);
+    if (until === undefined) return false;
+    const now = yield* Clock.currentTimeMillis;
+    if (now < until) return true;
+    recreateFailures.delete(key);
+    return false;
+  });
+  const recordRecreateFailure = (threadId: ThreadId, worktreePath: string) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const key = recreateKey(threadId, worktreePath);
+      recreateFailures.delete(key);
+      if (recreateFailures.size >= 256) {
+        const oldest = recreateFailures.keys().next().value;
+        if (oldest !== undefined) recreateFailures.delete(oldest);
+      }
+      recreateFailures.set(key, now + RECREATE_FAILURE_COOLDOWN_MS);
+    });
+  const clearRecreateFailure = (threadId: ThreadId, worktreePath: string) =>
+    Effect.sync(() => {
+      recreateFailures.delete(recreateKey(threadId, worktreePath));
+    });
 
   const pendingSubmodulesMark = Effect.fn("restoreMissingWorktree.pendingSubmodulesMark")(
     function* (worktreePath: string) {
@@ -315,8 +348,10 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
           ? Effect.void
           : recordPendingSubmodules(input.worktreePath).pipe(Effect.ignore({ log: true })),
       ),
+      Effect.tapError(() => recordRecreateFailure(input.thread.id, input.worktreePath)),
     );
     if (mark !== null) yield* fileSystem.remove(mark, { force: true });
+    yield* clearRecreateFailure(input.thread.id, input.worktreePath);
   });
 
   return Effect.fn("restoreMissingWorktree")(function* (
@@ -325,11 +360,21 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
       readonly beforeRecreate?: (
         recreated: RecreatedWorktree,
       ) => Effect.Effect<void, WorktreeRecreateError>;
+      readonly force?: boolean;
     },
   ) {
     const { worktreePath, branch } = thread;
     if (thread.workspace !== undefined || worktreePath === null) return;
     if (branch === null) return yield* recreateScratchFolder(thread, worktreePath);
+    // A deletion that keeps failing should not be retried (and logged) on every terminal/turn
+    // restore. Explicit force or a checkout reappearing clears the cooldown.
+    if (!options?.force) {
+      const exists = yield* fileSystem
+        .exists(path.resolve(worktreePath))
+        .pipe(Effect.orElseSucceed(() => false));
+      if (!exists && (yield* isRecreateCoolingDown(thread.id, worktreePath))) return;
+      if (exists) yield* clearRecreateFailure(thread.id, worktreePath);
+    }
     const notifyBeforeRecreate = (project: Project | undefined) =>
       project === undefined || options?.beforeRecreate === undefined
         ? Effect.void

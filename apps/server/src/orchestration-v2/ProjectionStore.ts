@@ -12642,25 +12642,32 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       let targetThreadRows = primaryThreadRows;
       if (worktreePath !== undefined && worktreeKey !== undefined) {
         // Multi-repository threads may share a secondary checkoutRoot that differs from worktreePath.
-        const matchingRevisions = yield* sql<{ readonly revision_id: string }>`
-          SELECT DISTINCT wr.revision_id
-          FROM orchestration_v2_projection_workspace_revisions wr,
-            json_each(wr.payload_json, '$.resources') r
-          WHERE lower(rtrim(replace(trim(json_extract(r.value, '$.checkoutRoot')), '\\', '/'), '/'))
-            = lower(rtrim(replace(trim(${worktreePath}), '\\', '/'), '/'))
+        // Look up only each live thread's referenced revision instead of scanning every stored
+        // workspace revision and then scanning all live threads again.
+        const candidateRows = yield* sql<{ readonly thread_id: ThreadId }>`
+          SELECT DISTINCT t.thread_id
+          FROM orchestration_v2_projection_threads t
+          WHERE t.deleted_at IS NULL
+            AND json_valid(t.payload_json)
+            AND json_extract(t.payload_json, '$.workspace.id') IS NOT NULL
+            AND EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_workspace_revisions wr
+                INDEXED BY sqlite_autoindex_orchestration_v2_projection_workspace_revisions_1
+              WHERE wr.revision_id = json_extract(t.payload_json, '$.workspace.id')
+                AND EXISTS (
+                  SELECT 1 FROM json_each(
+                    CASE WHEN json_valid(wr.payload_json) THEN wr.payload_json ELSE '{}' END,
+                    '$.resources'
+                  ) r
+                  WHERE lower(rtrim(replace(trim(json_extract(r.value, '$.checkoutRoot')), '\\', '/'), '/'))
+                    = lower(rtrim(replace(trim(${worktreePath}), '\\', '/'), '/'))
+                )
+            )
         `;
-        if (matchingRevisions.length > 0) {
+        if (candidateRows.length > 0) {
           const seenIds = new Set(primaryThreadRows.map((row) => row.thread_id));
           const allowedIds =
             options?.threadIds === undefined ? undefined : new Set(options.threadIds);
-          const candidateRows = yield* sql<{ readonly thread_id: ThreadId }>`
-            SELECT thread_id
-            FROM orchestration_v2_projection_threads
-            WHERE deleted_at IS NULL
-              AND json_extract(payload_json, '$.workspace.id') IN (
-                SELECT value FROM json_each(${encodeIdList(matchingRevisions.map((r) => r.revision_id))})
-              )
-          `;
           const extraThreadIds = candidateRows
             .map((row) => row.thread_id)
             .filter((id) => !seenIds.has(id) && (allowedIds === undefined || allowedIds.has(id)));
