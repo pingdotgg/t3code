@@ -866,7 +866,8 @@ const EffortColumn = (
   options: {
     readonly m: Messages;
     readonly descriptors: ReadonlyArray<ProviderOptionDescriptor>;
-    readonly modelLabel: string;
+    /** Null for a model its provider no longer lists, whose name would mislead. */
+    readonly modelLabel: string | null;
   },
 ) => {
   const { effort, others } = splitDescriptors(options.descriptors);
@@ -892,9 +893,10 @@ const EffortColumn = (
             )
             .children(
               h.span.class("text-muted-foreground").children(heading),
-              h.span
-                .class("ms-auto min-w-0 truncate text-xs text-muted-foreground")
-                .children(options.modelLabel),
+              options.modelLabel !== null &&
+                h.span
+                  .class("ms-auto min-w-0 truncate text-xs text-muted-foreground")
+                  .children(options.modelLabel),
             ),
         ),
       h.div
@@ -1748,7 +1750,7 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
           EffortColumn(h, {
             m: options.m,
             descriptors: options.descriptors,
-            modelLabel: options.triggerLabel,
+            modelLabel: options.unavailableModel ? null : options.triggerLabel,
           }),
         ),
         h.div
