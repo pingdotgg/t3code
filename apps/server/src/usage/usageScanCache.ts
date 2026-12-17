@@ -10,7 +10,7 @@ import { CLAUDE_SYNTHETIC_MODEL } from "../provider/Drivers/claudeUsage.ts";
 import { mergeUsageCopies } from "./usageAggregation.ts";
 import { GUARD_LENGTH, type TranscriptParsePosition } from "./usageTranscriptReader.ts";
 
-const USAGE_SCAN_CACHE_VERSION = 21 as const;
+const USAGE_SCAN_CACHE_VERSION = 22 as const;
 const SPEED_COMPATIBLE_SINCE_VERSION = 4;
 
 /**
@@ -402,10 +402,10 @@ export function decodeScanCache(
     // Keep history for deleted rollouts, but re-parse incompatible reducer state:
     // v13 1h cache writes, v14 Codex ledgers, v15 rewound Codex counters,
     // v17 time-keyed Grok turns, v18 Grok modelCalls, v19 Claude thinking tokens,
-    // v21 Grok negative model costs.
+    // v21 Grok negative model costs, v22 Grok model placeholders.
     const legacy =
       (entry.p === "claude" && version < 19) ||
-      (entry.p === "grok" && version < 21) ||
+      (entry.p === "grok" && version < 22) ||
       (format.state !== undefined &&
         (version < 6 ||
           (entry.p === "codex" && (version < 14 || (version < 15 && malformedCount > 0)))));
