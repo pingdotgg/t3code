@@ -27,6 +27,7 @@ import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointServi
 import {
   DEFAULT_SERVER_SETTINGS,
   WorkspaceRevisionId,
+  type ManagedWorktreeGroup,
   type WorktreeKeepWhen,
   type StorageCleanupSettings,
   type TerminalSummary,
@@ -442,6 +443,10 @@ const cleanupFixture = (
     let fetchCalls = 0;
     let workspaceRemovals = 0;
     let workspaceListCalls = 0;
+    let workspaceListInputs: ManagedWorktrees.ManagedWorktreesListOptions[] = [];
+    let workspaceGroupOverride:
+      | { readonly status: ManagedWorktreeGroup["status"]; readonly reason: string | null }
+      | undefined;
     let beforeWorkspaceRemoval: Effect.Effect<void> = Effect.void;
     const activated = yield* Deferred.make<void>();
     const context = yield* Layer.build(StorageCleanup.layer).pipe(
@@ -450,8 +455,9 @@ const cleanupFixture = (
         ManagedWorktrees.ManagedWorktrees.of({
           listResiduals: Effect.succeed({ directories: [], results: [] }),
           removeResiduals: () => Effect.succeed([]),
-          list: () => {
+          list: (input) => {
             workspaceListCalls += 1;
+            workspaceListInputs.push(input);
             return Effect.forEach(
               threads.filter((thread) => thread.workspace),
               (thread) =>
@@ -480,9 +486,9 @@ const cleanupFixture = (
                       )
                       .map(({ id, title }) => ({ id, title })),
                     resources,
-                    status: "ready" as const,
+                    status: workspaceGroupOverride?.status ?? ("ready" as const),
                     recoveryPending: false,
-                    reason: null,
+                    reason: workspaceGroupOverride?.reason ?? null,
                   };
                 }),
             ).pipe(Effect.orDie);
@@ -771,6 +777,10 @@ const cleanupFixture = (
       repo,
       workspaceRemovals: () => workspaceRemovals,
       workspaceListCalls: () => workspaceListCalls,
+      workspaceListInputs: () => [...workspaceListInputs],
+      setWorkspaceGroupOverride: (next: typeof workspaceGroupOverride) => {
+        workspaceGroupOverride = next;
+      },
       beforeWorkspaceRemoval: (effect: Effect.Effect<void>) => {
         beforeWorkspaceRemoval = effect;
       },
@@ -1341,6 +1351,66 @@ it.effect("reports a busy workspace thread without inspecting its worktrees", ()
     expect(fixture.workspaceListCalls()).toBe(0);
     expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
   }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+);
+
+it.effect(
+  "passes resolveKeepWhen and skips duplicate local/integration checks when managedWorktrees.list blocks on local changes",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const fixture = yield* cleanupFixture({
+        ...disabledCleanup,
+        worktreeUnchanged: true,
+        worktreeKeepWhen: "uncommitted-changes",
+      });
+      const second = `${fixture.config.worktreesDir}/second`;
+      yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "second", second]);
+      const base = workspaceFixture();
+      const workspace = {
+        ...base,
+        projectId: ProjectId.make("project-1"),
+        resources: base.resources.map((resource, index) => ({
+          ...resource,
+          checkoutRoot: index === 0 ? fixture.worktree : second,
+        })),
+        bindings: base.bindings.map((binding, index) => ({
+          ...binding,
+          sourcePathAtBind: fixture.repo,
+          executionPath: index === 0 ? fixture.worktree : second,
+          launchBranch: index === 0 ? "feature" : "second",
+        })),
+      };
+      fixture.setThreads([
+        shell({
+          branch: "feature",
+          worktreePath: fixture.worktree,
+          workspace,
+          status: "completed",
+          settledAt: at(-2 * DAY_MS),
+        }),
+      ]);
+      fixture.setWorkspaceGroupOverride({
+        status: "blocked",
+        reason: "This worktree has local changes or untracked files.",
+      });
+      const report = yield* fixture.service.runNow;
+      expect(fixture.workspaceListInputs()).toHaveLength(1);
+      const listInput = fixture.workspaceListInputs()[0]!;
+      expect(listInput.skipBlockedInspection).toBe(true);
+      expect(listInput.resolveKeepWhen?.(ProjectId.make("project-1"))).toBe("uncommitted-changes");
+      expect(report.entries).toContainEqual(
+        expect.objectContaining({
+          kind: "worktree",
+          outcome: "kept",
+          reason: "This worktree has local changes or untracked files.",
+        }),
+      );
+      expect(fixture.workspaceRemovals()).toBe(0);
+      expect(fixture.localChangesChecks()).toBe(0);
+      expect(fixture.integratedBranchChecks()).toBe(0);
+      expect(fixture.statusCommands()).toBe(0);
+      expect(fixture.branchChangedChecks()).toBe(0);
+    }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
 );
 
 const pausedMeasurementFixture = (storageCleanup?: StorageCleanupSettings) =>

@@ -1530,8 +1530,50 @@ it.live(
         assert.notInclude(operations, "ManagedWorktrees.submodules");
         assert.include(operations, "ManagedWorktrees.branch");
 
-        // Checkouts blocked inside the checked block (e.g. locked worktrees) also skip status and submodule scans.
+        // Checkouts blocked by local changes skip branch/submodule scans for automatic cleanup,
+        // stay ready for untracked-only under `tracked-changes`, and keep branch resolution manually.
         yield* persist(thread);
+        const untrackedFiles = resources.map((resource) =>
+          path.join(resource.checkoutRoot, "untracked.txt"),
+        );
+        for (const untrackedFile of untrackedFiles) {
+          yield* fs.writeFileString(untrackedFile, "draft");
+        }
+
+        operations.length = 0;
+        const [dirtyBlocked] = yield* service.list({
+          skipBlockedInspection: true,
+          resolveKeepWhen: () => "uncommitted-changes",
+        });
+        assert.equal(dirtyBlocked?.status, "blocked");
+        assert.equal(dirtyBlocked?.reason, "This worktree has local changes or untracked files.");
+        assert.include(operations, "ManagedWorktrees.inspect");
+        assert.notInclude(operations, "ManagedWorktrees.branch");
+        assert.notInclude(operations, "ManagedWorktrees.submodules");
+
+        operations.length = 0;
+        const [trackedOnly] = yield* service.list({
+          skipBlockedInspection: true,
+          resolveKeepWhen: () => "tracked-changes",
+        });
+        assert.equal(trackedOnly?.status, "ready");
+        assert.isTrue(trackedOnly?.resources.every((resource) => resource.branchSource === "git"));
+        assert.include(operations, "ManagedWorktrees.inspect");
+        assert.include(operations, "ManagedWorktrees.branch");
+
+        operations.length = 0;
+        const [manualDirty] = yield* service.list({});
+        assert.equal(manualDirty?.status, "blocked");
+        assert.equal(manualDirty?.reason, "This worktree has local changes or untracked files.");
+        assert.isTrue(manualDirty?.resources.every((resource) => resource.branchSource === "git"));
+        assert.include(operations, "ManagedWorktrees.inspect");
+        assert.include(operations, "ManagedWorktrees.branch");
+        assert.notInclude(operations, "ManagedWorktrees.submodules");
+        for (const untrackedFile of untrackedFiles) {
+          yield* fs.remove(untrackedFile);
+        }
+
+        // Checkouts blocked inside the checked block (e.g. locked worktrees) also skip status and submodule scans.
         for (const resource of resources) {
           yield* fs.writeFileString(path.join(resource.identity.gitDir, "locked"), "manual lock");
         }

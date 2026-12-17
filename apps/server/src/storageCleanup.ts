@@ -2389,6 +2389,8 @@ const make = Effect.gen(function* () {
             projectIds: [...new Set(automaticCandidates.map((member) => member.projectId))],
             threadIds: new Set(automaticCandidates.map((member) => member.id)),
             skipBlockedInspection: true,
+            resolveKeepWhen: (projectId) =>
+              resolveWorktreeCleanup(serverSettings, projectId).worktreeKeepWhen,
           });
           const workspaceGroup = workspaceInventory.find((group) =>
             group.threads.some((member) => member.id === thread.id),
@@ -2396,13 +2398,12 @@ const make = Effect.gen(function* () {
           if (!workspaceGroup || handledWorkspaces.has(workspaceGroup.id)) continue;
           handledWorkspaces.add(workspaceGroup.id);
           if (workspaceGroup.resources.every((resource) => !resource.present)) continue;
-          // Every blocker except untracked-only changes is final: the later checks below can
-          // only confirm local changes, so skip re-running the git integration/local checks.
+          // `ManagedWorktrees.list` already evaluated local-file blockers against each group's
+          // strictest `worktreeKeepWhen`, so any blocked or failed status here is final.
           const blocker = workspaceGroup.reason;
           if (
             (workspaceGroup.status === "blocked" || workspaceGroup.status === "failed") &&
-            blocker !== null &&
-            blocker !== "This worktree has local changes or untracked files."
+            blocker !== null
           ) {
             if (blocker === "Close this group's terminals before cleanup or recovery.")
               waitingOnTerminal = true;
