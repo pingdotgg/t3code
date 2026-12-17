@@ -10700,7 +10700,6 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
           "file",
         );
 
-        const afterStart = h.harness.eventsOf("turn_item.updated").length;
         yield* h.claude.emitAll([
           stream({
             type: "content_block_delta",
@@ -10736,13 +10735,6 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
             e.turnItem.fileName === "src/apiClient.ts",
         );
         assert.equal(named.turnItem.status, "running");
-        assert.lengthOf(
-          h.harness
-            .eventsOf("turn_item.updated")
-            .slice(afterStart)
-            .filter((e) => e.turnItem.id === started.turnItem.id),
-          1,
-        );
 
         yield* h.claude.emitAll([
           F.raw({
@@ -10782,10 +10774,21 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         ]);
 
         assert.equal((yield* h.awaitTerminal(1)).status, "completed");
-        const completed = h.harness
+        const toolUpdates = h.harness
           .eventsOf("turn_item.updated")
-          .findLast((e) => e.turnItem.id === started.turnItem.id);
-        assert.equal(completed?.turnItem.status, "completed");
+          .filter((e) => e.turnItem.id === started.turnItem.id);
+        assert.deepEqual(
+          toolUpdates.map((e) => [
+            e.turnItem.status,
+            e.turnItem.type === "file_change" ? e.turnItem.fileName : "",
+          ]),
+          [
+            ["running", "file"],
+            ["running", "src/apiClient.ts"],
+            ["running", "src/apiClient.ts"],
+            ["completed", "src/apiClient.ts"],
+          ],
+        );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });

@@ -3570,9 +3570,8 @@ describe("PiAdapter", () => {
         assistantMessageEvent: {
           type: "toolcall_start",
           contentIndex: 0,
-          partial: {
-            content: [{ type: "toolCall", id: "pi-edit-1", name: "edit", arguments: {} }],
-          },
+          id: "pi-edit-1",
+          toolName: "edit",
         },
       });
       const started = yield* awaitItem(harness, "dynamic_tool");
@@ -3580,24 +3579,24 @@ describe("PiAdapter", () => {
       assert.equal(started.toolName, "edit");
 
       const afterStart = afterEvents(harness);
-      yield* fake.emit({
-        type: "message_update",
-        assistantMessageEvent: {
-          type: "toolcall_delta",
-          contentIndex: 0,
-          delta: '"path":"src/app.ts"',
-          partial: {
-            content: [
-              {
-                type: "toolCall",
-                id: "pi-edit-1",
-                name: "edit",
-                arguments: { path: "src/app.ts" },
-              },
-            ],
+      yield* fake.emitAll(
+        {
+          type: "message_update",
+          assistantMessageEvent: {
+            type: "toolcall_delta",
+            contentIndex: 0,
+            delta: '{"path":"src/',
           },
         },
-      });
+        {
+          type: "message_update",
+          assistantMessageEvent: {
+            type: "toolcall_delta",
+            contentIndex: 0,
+            delta: 'app.ts","oldText":"a"}',
+          },
+        },
+      );
       const named = yield* awaitItem(harness, "file_change", undefined, afterStart);
       assert.equal(named.id, started.id);
       assert.equal(named.status, "running");

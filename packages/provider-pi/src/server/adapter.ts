@@ -312,6 +312,10 @@ interface ActivePiTurn {
   readonly toolArgs: Map<string, unknown>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
   readonly streamedToolCalls: Map<string, { readonly toolName: string; target: string }>;
+  readonly streamToolBlocks: Map<
+    number,
+    { readonly toolCallId: string; readonly toolName: string; partialJson: string }
+  >;
   readonly commandOutputBytes: Map<string, number>;
   interrupted: boolean;
   nativeAborted: boolean;
@@ -1459,29 +1463,21 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           });
         });
 
-      const PI_STREAMED_TOOL_TARGET_KEYS = [
-        "path",
-        "file_path",
-        "command",
-        "pattern",
-        "query",
-        "url",
-      ] as const;
+      const PI_STREAMED_TOOL_FIELD_PATTERN =
+        /"(path|file_path|command|pattern|query|url)"\s*:\s*"((?:[^"\\]|\\.)*)"/u;
+      const PI_STREAMED_TOOL_JSON_SCAN_LIMIT = 2048;
 
-      const piStreamedToolCallBlock = (
-        event: PiRpcRecord,
-        delta: unknown,
-        contentIndex: number,
-      ) => {
-        const partial = recordField(delta, "partial") ?? recordField(event, "message");
-        const content = recordField(partial, "content");
-        if (!Array.isArray(content)) return null;
-        const block = content[contentIndex];
-        if (recordString(block, "type") !== "toolCall") return null;
-        const toolCallId = recordString(block, "id");
-        const toolName = recordString(block, "name");
-        if (!toolCallId || !toolName) return null;
-        return { toolCallId, toolName, args: recordField(block, "arguments") ?? {} };
+      const extractPiStreamedToolField = (partialJson: string): Record<string, string> | null => {
+        const match = PI_STREAMED_TOOL_FIELD_PATTERN.exec(partialJson);
+        if (match === null) return null;
+        try {
+          const value = JSON.parse(`"${match[2]}"`);
+          return typeof value === "string" && value.trim().length > 0
+            ? { [match[1]!]: value }
+            : null;
+        } catch {
+          return null;
+        }
       };
 
       const emitToolItem = Effect.fnUntraced(function* (
@@ -2263,6 +2259,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           );
         }
         turn.streamedToolCalls.clear();
+        turn.streamToolBlocks.clear();
         if (turn.activeCompaction !== null) {
           const status = interrupted ? "cancelled" : turn.failure === null ? "completed" : "failed";
           yield* emitCompaction(turn, turn.activeCompaction, status);
@@ -2621,28 +2618,43 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               );
               return;
             }
-            if (deltaType === "toolcall_start" || deltaType === "toolcall_delta") {
-              const block = piStreamedToolCallBlock(event, delta, contentIndex);
-              if (block === null || block.toolName === "subagent") return;
-              const existing = turn.streamedToolCalls.get(block.toolCallId);
-              const target =
-                PI_STREAMED_TOOL_TARGET_KEYS.map((key) =>
-                  recordString(block.args, key)?.trim(),
-                ).find((value) => Boolean(value)) ?? "";
-              if (existing !== undefined && existing.target === target) return;
-              turn.streamedToolCalls.set(block.toolCallId, {
-                toolName: block.toolName,
-                target,
-              });
-              yield* emitToolItem(
-                turn,
-                {
-                  toolCallId: block.toolCallId,
-                  toolName: block.toolName,
-                  args: block.args,
-                },
-                "stream",
-              );
+            if (deltaType === "toolcall_start") {
+              const toolCallId = recordString(delta, "id");
+              const toolName = recordString(delta, "toolName");
+              if (!toolCallId || !toolName || toolName === "subagent") return;
+              turn.streamToolBlocks.set(contentIndex, { toolCallId, toolName, partialJson: "" });
+              turn.streamedToolCalls.set(toolCallId, { toolName, target: "" });
+              yield* emitToolItem(turn, { toolCallId, toolName, args: {} }, "stream");
+              return;
+            }
+            if (deltaType === "toolcall_delta") {
+              const block = turn.streamToolBlocks.get(contentIndex);
+              if (block === undefined) return;
+              block.partialJson += recordString(delta, "delta") ?? "";
+              const fields = extractPiStreamedToolField(block.partialJson);
+              if (fields !== null) {
+                turn.streamToolBlocks.delete(contentIndex);
+                const target = Object.values(fields)[0] ?? "";
+                turn.streamedToolCalls.set(block.toolCallId, { toolName: block.toolName, target });
+                yield* emitToolItem(
+                  turn,
+                  { toolCallId: block.toolCallId, toolName: block.toolName, args: fields },
+                  "stream",
+                );
+              } else if (block.partialJson.length >= PI_STREAMED_TOOL_JSON_SCAN_LIMIT) {
+                turn.streamToolBlocks.delete(contentIndex);
+              }
+              return;
+            }
+            if (deltaType === "toolcall_end") {
+              turn.streamToolBlocks.delete(contentIndex);
+              const toolCall = recordField(delta, "toolCall");
+              const toolCallId = recordString(toolCall, "id");
+              const toolName = recordString(toolCall, "name");
+              if (!toolCallId || !toolName || toolName === "subagent") return;
+              const args = recordField(toolCall, "arguments") ?? {};
+              turn.streamedToolCalls.set(toolCallId, { toolName, target: "done" });
+              yield* emitToolItem(turn, { toolCallId, toolName, args }, "stream");
               return;
             }
             return;
@@ -2668,6 +2680,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             if (turn === null) return;
             if (recordString(message, "role") !== "assistant") return;
             yield* completeOpenStreamItems(turn);
+            turn.streamToolBlocks.clear();
             const reportedProvider = recordString(message, "provider");
             const reportedModelId = recordString(message, "model");
             if (reportedProvider && reportedModelId) {
@@ -4332,6 +4345,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               toolArgs: new Map(),
               toolStartedAt: new Map(),
               streamedToolCalls: new Map(),
+              streamToolBlocks: new Map(),
               commandOutputBytes: new Map(),
               interrupted: false,
               nativeAborted: false,
