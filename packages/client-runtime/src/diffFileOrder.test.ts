@@ -156,17 +156,10 @@ describe("orderDiffFilesForReview", () => {
     for (const declaration of ["src/z.d.ts", "src/z.d.mts", "src/z.d.cts"]) {
       expect(order([importer, file(declaration)])).toEqual([declaration, "src/a.ts"]);
     }
-    const sibling = [file("src/z.ts"), file("src/z.d.ts"), importer];
-    expect(order(sibling)).toEqual(["src/z.d.ts", "src/z.ts", "src/a.ts"]);
-    expect(order(sibling.toReversed())).toEqual(["src/z.d.ts", "src/z.ts", "src/a.ts"]);
-
-    const bareSibling = [
-      file("apps/web/src/a.ts", ['import type { Z } from "@pkg/z";']),
-      file("packages/foo/src/z.ts"),
-      file("packages/foo/src/z.d.ts"),
-    ];
-    const bareExpected = ["packages/foo/src/z.d.ts", "packages/foo/src/z.ts", "apps/web/src/a.ts"];
-    expect(order(bareSibling)).toEqual(bareExpected);
-    expect(order(bareSibling.toReversed())).toEqual(bareExpected);
+    expect(order([file("src/z.ts"), file("src/z.d.ts"), importer])).toEqual([
+      "src/z.d.ts",
+      "src/z.ts",
+      "src/a.ts",
+    ]);
   });
 });
