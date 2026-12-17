@@ -8,8 +8,9 @@ import * as NodeUtil from "node:util";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 
-import { matchesTestPath, readRunSummary, writeCachedTestRequest } from "./lib/cached-tests.ts";
+import { matchesTestPath, readRunSummary } from "./lib/cached-tests.ts";
 import { shardedTestFiles } from "./lib/sharded-tests.ts";
 
 const root = NodePath.resolve(import.meta.dirname, "..");
@@ -71,16 +72,14 @@ console.log(
   `Cached tests: ${files.length} files, ${groupSize} per task, concurrency ${concurrency}`,
 );
 const run = NodeCrypto.randomBytes(16).toString("hex");
-function runCachedTests(requestDirectory: string) {
-  const env = {
-    ...process.env,
-    ...writeCachedTestRequest(requestDirectory, {
-      run,
-      files,
-      groupSize,
-      uncached: values.uncached.map((file) => NodePath.relative(root, NodePath.resolve(file))),
-    }),
-  };
+const request = JSON.stringify({
+  run,
+  files,
+  groupSize,
+  uncached: values.uncached.map((file) => NodePath.relative(root, NodePath.resolve(file))),
+});
+function runCachedTests(requestFile: string) {
+  const env = { ...process.env, T3_CACHED_TESTS_FILE: requestFile };
   const started = performance.now();
   const result = NodeChildProcess.spawnSync(
     NodePath.join(root, "node_modules/.bin/vp"),
@@ -150,5 +149,11 @@ function runCachedTests(requestDirectory: string) {
 // Hit verification re-reads the request through vite.config.ts, so the directory outlives the first run.
 await Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
-  runCachedTests(yield* fs.makeTempDirectoryScoped({ prefix: "t3-cached-tests-" }));
+  const path = yield* Path.Path;
+  const requestFile = path.join(
+    yield* fs.makeTempDirectoryScoped({ prefix: "t3-cached-tests-" }),
+    "request.json",
+  );
+  yield* fs.writeFileString(requestFile, request);
+  runCachedTests(requestFile);
 }).pipe(Effect.scoped, Effect.provide(NodeServices.layer), Effect.runPromise);
