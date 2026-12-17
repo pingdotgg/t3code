@@ -23,22 +23,23 @@ function textSidecars(path: string): [string, ...string[]] {
   // Keep sidecars under <attachment id>.<extension>.txt for the pending-upload sweep.
   const base = path.slice(0, -extension.length) + extension;
   const v2 = `${base}-v2.txt`;
-  if (extension === ".epub" || extension === ".docx")
-    return [`${base}-v5.txt`, `${base}-v4.txt`, `${base}-v3.txt`, v2, legacy];
-  if (extension === ".pptx")
+  if (extension === ".epub")
     return [`${base}-v6.txt`, `${base}-v5.txt`, `${base}-v4.txt`, `${base}-v3.txt`, v2, legacy];
+  if (extension === ".odt") return [`${base}-v4.txt`, `${base}-v3.txt`, v2, legacy];
   if (extension === ".ipynb" || extension === ".xlsx") return [`${base}-v3.txt`, v2, legacy];
-  return extension === ".rtf"
-    ? [
-        `${base}-v7.txt`,
-        `${base}-v6.txt`,
-        `${base}-v5.txt`,
-        `${base}-v4.txt`,
-        `${base}-v3.txt`,
-        v2,
-        legacy,
-      ]
-    : [v2, legacy];
+  if (extension === ".rtf" || extension === ".docx" || extension === ".pptx") {
+    const v7: [string, ...string[]] = [
+      `${base}-v7.txt`,
+      `${base}-v6.txt`,
+      `${base}-v5.txt`,
+      `${base}-v4.txt`,
+      `${base}-v3.txt`,
+      v2,
+      legacy,
+    ];
+    return extension === ".rtf" ? v7 : [`${base}-v8.txt`, ...v7];
+  }
+  return [v2, legacy];
 }
 
 export function extractedTextPath(path: string) {

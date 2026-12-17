@@ -45,7 +45,7 @@ const GitLabMergeRequestSchema = Schema.Struct({
   iid: PositiveInt,
   title: TrimmedNonEmptyString,
   web_url: TrimmedNonEmptyString,
-  source_branch: TrimmedNonEmptyString,
+  source_branch: GitRefName,
   target_branch: GitRefName,
   sha: Schema.optional(Schema.NullOr(Schema.String)),
   state: Schema.optional(Schema.NullOr(Schema.String)),
