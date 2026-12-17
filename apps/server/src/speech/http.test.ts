@@ -33,6 +33,7 @@ import * as HttpServer from "effect/http/HttpServer";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import type * as NetAddress from "effect/net/NetAddress";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as SpeechService from "./SpeechService.ts";
@@ -41,7 +42,12 @@ import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { speechHttpApiLayer } from "./http.ts";
 import * as MathSpeech from "./MathSpeech.ts";
 import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
@@ -68,12 +74,13 @@ const makeCloudSpeech = (overrides: Partial<CloudSpeech.CloudSpeech["Service"]> 
     CloudSpeech.CloudSpeech.of({
       synthesisModels: () => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
       stream: () => Stream.empty,
-      configured: Effect.succeed({
-        openai: false,
-        xai: false,
-        openrouter: false,
-        elevenlabs: false,
-      }),
+      configured: () =>
+        Effect.succeed({
+          openai: false,
+          xai: false,
+          openrouter: false,
+          elevenlabs: false,
+        }),
       models: Effect.succeed([]),
       setKey: () => Effect.void,
       transcribe: () => Effect.succeed(""),
@@ -136,6 +143,17 @@ const makeSpeechService = (overrides: Partial<SpeechService.SpeechService["Servi
 
 const serverConfigLayer = ServerConfig.layerTest(process.cwd(), { prefix: "t3-speech-http-" });
 const serverSettingsLayer = ServerSettings.ServerSettingsService.layerTest();
+const nodeLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+const sourceControlRegistryLayer = Layer.effect(
+  SourceControlProviderRegistry.SourceControlProviderRegistry,
+  SourceControlProviderRegistry.makeWithProviders([]),
+).pipe(
+  Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProcess.layer))),
+  Layer.provide(TestSourceControlHost.layer()),
+  Layer.provide(serverSettingsLayer),
+  Layer.provide(serverConfigLayer),
+  Layer.provide(nodeLayer),
+);
 const baseDependencies = Layer.mergeAll(
   ProviderRegistry.layerEmpty,
   serverSettingsLayer,
@@ -144,19 +162,15 @@ const baseDependencies = Layer.mergeAll(
     Layer.provide(ServerSecretStore.layer),
     Layer.provide(serverSettingsLayer),
     Layer.provide(serverConfigLayer),
-    Layer.provide(NodeCrypto.layer),
-    Layer.provide(NodeServices.layer),
+    Layer.provide(nodeLayer),
   ),
-  Layer.succeed(
-    TextGeneration.TextGeneration,
-    TextGeneration.TextGeneration.of({
-      generateCommitMessage: () => Effect.die("not used"),
-      generatePrContent: () => Effect.die("not used"),
-      generateBranchName: () => Effect.die("not used"),
-      generateThreadTitle: () => Effect.die("not used"),
-      generateReviewGuide: () => Effect.die("not used"),
-      generateTranscriptionPostProcessing: () => Effect.die("not used"),
-    }),
+  TextGeneration.layer.pipe(
+    Layer.provide(ProviderInstanceRegistry.layerEmpty),
+    Layer.provide(sourceControlRegistryLayer),
+    Layer.provide(ProviderInstallationGate.layer),
+    Layer.provide(FetchHttpClient.layer),
+    Layer.provide(serverSettingsLayer),
+    Layer.provide(nodeLayer),
   ),
 );
 
@@ -352,6 +366,7 @@ effectIt.effect(
         AuthOrchestrationOperateScope,
         AuthSettingsWriteScope,
       ]);
+      const configured = vi.fn();
       const save = vi.fn();
       const transcribe = vi.fn();
       const linkSynthesis = vi.fn();
@@ -375,7 +390,11 @@ effectIt.effect(
         makeVoiceRoutes({
           auth: principalWith(scopes),
           cloud: {
-            configured: Effect.sync(() => ({ openai: stored, xai: false })),
+            configured: (warm) =>
+              Effect.sync(() => {
+                configured(warm);
+                return { openai: stored, xai: false };
+              }),
             models: Effect.succeed([{ id: "acme/transcribe-1", name: "Acme Transcribe" }]),
             setKey: (provider, key) =>
               Effect.sync(() => {
@@ -442,6 +461,10 @@ effectIt.effect(
         openai: true,
         xai: false,
       });
+      expect(configured).toHaveBeenLastCalledWith(undefined);
+      const warmKeys = yield* call("keys?warm=openrouter");
+      expect(warmKeys.status).toBe(200);
+      expect(configured).toHaveBeenLastCalledWith("openrouter");
       const setReference = (key: unknown) =>
         call("xai/key", {
           method: "POST",

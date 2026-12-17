@@ -484,8 +484,15 @@ function completePatchSource(file: FileDiffMetadata, rawPatch: string | null | u
       return undefined;
     }
   }
-  if (lines[index++] !== `--- ${added ? "/dev/null" : a}`) return undefined;
-  if (lines[index++] !== `+++ ${added ? b : "/dev/null"}`) return undefined;
+  // Git ends the path header with a tab when the path contains a space.
+  const pathHeader = (line: string | undefined, expected: string) =>
+    line === expected || line === `${expected}\t`;
+  if (added ? lines[index++] !== "--- /dev/null" : !pathHeader(lines[index++], `--- ${a}`)) {
+    return undefined;
+  }
+  if (added ? !pathHeader(lines[index++], `+++ ${b}`) : lines[index++] !== "+++ /dev/null") {
+    return undefined;
+  }
   // Pierre repairs both underfull and overfull hunks. Its resulting counts cannot
   // prove that patch lines cover the whole file; read the original header instead.
   const header = lines[index++] ?? "";

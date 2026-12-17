@@ -34,6 +34,7 @@ import {
 } from "./runtime.ts";
 import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import type { PullRequestRefreshes } from "./pullRequestRefreshes.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { currentSession, request, requestInSession } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
@@ -149,7 +150,13 @@ export function mergeIssueListPage(
   const byKey = new Map<string, IssueListEntry>();
   for (const entry of held) byKey.set(issueEntryKey(entry), entry);
   for (const entry of page) byKey.set(issueEntryKey(entry), entry);
-  return [...byKey.values()].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  if (byKey.size < 2) return [...byKey.values()];
+  return Array.from(byKey.values(), (entry) => ({
+    entry,
+    updatedAt: Date.parse(entry.updatedAt),
+  }))
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .map(({ entry }) => entry);
 }
 
 /** Older comments go in front: the detail carries the newest page and pages walk backwards. */
@@ -259,7 +266,7 @@ type IssueListRefreshMode = "manual" | "background";
  * the page, which knows which listings it is showing.
  */
 export function createIssueEnvironmentAtoms<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | PullRequestRefreshes | R, E>,
 ) {
   const commandScheduler = createAtomCommandScheduler();
   const serialPerEnvironment = {

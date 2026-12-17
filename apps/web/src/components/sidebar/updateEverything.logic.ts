@@ -13,7 +13,8 @@ import {
 } from "@t3tools/contracts";
 import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
-import { type M, mSource, msg, plural, part } from "gt-react";
+import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
+import { getLocale, type M, mSource, msg, plural, part } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
 import {
@@ -465,7 +466,7 @@ function trackSwitchMove(
 }
 
 export interface UpdateEverythingSteps<Providers, Servers> {
-  readonly downloadLocal?: () => Promise<boolean>;
+  readonly prepareLocal: () => Promise<string | null>;
   readonly updateProviders: () => Promise<Providers>;
   readonly stageServers?: () => ReadonlyMap<EnvironmentId, Promise<unknown>>;
   readonly updateServers: (
@@ -473,26 +474,25 @@ export interface UpdateEverythingSteps<Providers, Servers> {
   ) => Promise<Servers>;
 }
 
-/** Finish provider installs before server restarts; servers stage meanwhile and each server's
- * update waits only on its own stage. Install this app last when localReady; failed downloads skip
- * only that install. */
+/** Providers finish before server restarts. Keep the prepared desktop version through
+ * server handoff so a later poll cannot substitute another build during the countdown. */
 export async function runUpdateEverything<Providers, Servers>(
   steps: UpdateEverythingSteps<Providers, Servers>,
 ): Promise<{
-  readonly localReady: boolean;
+  readonly localVersion: string | null;
   readonly providers: Providers;
   readonly servers: Servers;
 }> {
   const staged = new Map(
     Array.from(steps.stageServers?.() ?? [], ([id, stage]) => [id, stage.catch(() => undefined)]),
   );
-  const [localReady, remote] = await Promise.all([
-    steps.downloadLocal?.() ?? Promise.resolve(true),
+  const [localVersion, remote] = await Promise.all([
+    steps.prepareLocal(),
     steps
       .updateProviders()
       .then(async (providers) => ({ providers, servers: await steps.updateServers(staged) })),
   ]);
-  return { localReady, ...remote };
+  return { localVersion, ...remote };
 }
 
 export type UpdateRunMachineStatus =
@@ -522,6 +522,32 @@ export interface UpdateEverythingRun {
   readonly phase: "providers" | "servers" | "countdown" | "installing";
   readonly restartAt: number | null;
   readonly machines: ReadonlyArray<UpdateRunMachine>;
+}
+
+export function machineProviderFailure(
+  outcomes: readonly ProviderUpdateRunOutcome[],
+  resolve: MessageResolver = mSource,
+): string | null {
+  const failed = outcomes.find((outcome) => outcome.status === "failed");
+  if (failed) return failed.line;
+  return outcomes.some((outcome) => outcome.status === "interrupted")
+    ? resolve(msg("Provider update interrupted"))
+    : null;
+}
+
+export function finishMachineProviders(
+  machine: UpdateRunMachine,
+  failure: string | null,
+): UpdateRunMachine {
+  if (machine.server !== null) {
+    return { ...machine, updatesProviders: false, providerFailure: failure };
+  }
+  return {
+    ...machine,
+    updatesProviders: false,
+    result: failure === null ? "done" : "failed",
+    failure,
+  };
 }
 
 export function resolveUpdateRunMachineStatus(
@@ -748,7 +774,7 @@ export function getUpdateEverythingToastView(
     },
     m,
   );
-  const machines = result.restarting.length === 0 ? "" : joinList(result.restarting, m);
+  const machines = formatConjunctionList(result.restarting, getLocale(), m);
   const restarting =
     result.restarting.length === 0
       ? []
@@ -987,14 +1013,6 @@ function updateTargetsSentence(
         );
   }
   return null;
-}
-
-function joinList(parts: ReadonlyArray<string>, resolve: MessageResolver): string {
-  if (parts.length <= 1) return parts.join("");
-  if (parts.length === 2) {
-    return resolve(msg`${{ first: parts[0] }} and ${{ second: parts[1] }}`);
-  }
-  return resolve(msg`${{ items: parts.slice(0, -1).join(", ") }}, and ${{ last: parts.at(-1) }}`);
 }
 
 /** One row per machine: this app's machines first, then servers, provider-only, and skipped. */
