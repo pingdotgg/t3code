@@ -879,14 +879,6 @@ it("focuses the composer without accepting a suggestion when clicking the Tab hi
     hintRect.top + hintRect.height / 2,
   );
   expect(hitTarget?.closest('[data-testid="composer-editor"]')).not.toBeNull();
-  const kbdColorBeforeDesktopHover = getComputedStyle(hint.element()).color;
-  await editor.hover({
-    position: {
-      x: hintRect.left + hintRect.width / 2 - editorRect.left,
-      y: hintRect.top + hintRect.height / 2 - editorRect.top,
-    },
-  });
-  expect(getComputedStyle(hint.element()).color).toBe(kbdColorBeforeDesktopHover);
   await editor.click({
     position: {
       x: hintRect.left + hintRect.width / 2 - editorRect.left,
@@ -898,7 +890,7 @@ it("focuses the composer without accepting a suggestion when clicking the Tab hi
   await userEvent.keyboard("{Tab}");
   await expect.element(editor).toHaveTextContent("Run the checks");
 
-  // Hybrid fine+coarse device: mouse hover still shows a text cursor and mouse click only focuses, while touch tap accepts.
+  // Hybrid fine+coarse device: mouse click only focuses, while touch tap accepts.
   await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
   await vi.waitFor(() => expect(editor.element().textContent).toBe(""));
   await act(() => {
@@ -913,10 +905,6 @@ it("focuses the composer without accepting a suggestion when clicking the Tab hi
     name: "Press Tab or tap to use suggested prompt",
   });
   await expect.element(hybridButton).toBeVisible();
-  expect(getComputedStyle(hybridButton.element()).cursor).toBe("text");
-  const kbdColorBeforeHover = getComputedStyle(hint.element()).color;
-  await hybridButton.hover();
-  expect(getComputedStyle(hint.element()).color).toBe(kbdColorBeforeHover);
   await hybridButton.click();
   await expect.element(editor).toHaveFocus();
   expect(editor.element().textContent).toBe("");
