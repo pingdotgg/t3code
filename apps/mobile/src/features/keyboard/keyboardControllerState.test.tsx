@@ -17,9 +17,15 @@ vi.mock("react-native-keyboard-controller/src/bindings", () => ({
   },
   KeyboardControllerNative: { dismiss: () => {} },
 }));
+vi.mock("react-native-keyboard-controller", async () => ({
+  KeyboardController: (await import("react-native-keyboard-controller/src/module"))
+    .KeyboardController,
+  KeyboardEvents: (await import("react-native-keyboard-controller/src/bindings")).KeyboardEvents,
+}));
 
 import { useKeyboardState } from "react-native-keyboard-controller/src/hooks/useKeyboardState";
 import { KeyboardController } from "react-native-keyboard-controller/src/module";
+import { useSoftKeyboardShowing } from "./useSoftKeyboardShowing";
 
 function emit(name: string, height: number) {
   const event: KeyboardEventData = {
@@ -66,4 +72,22 @@ it("reports the keyboard shown after Android repairs the IME inset without keybo
     height: KeyboardController.state().height,
     hook: JSON.parse(screen.container.textContent ?? ""),
   }).toEqual({ isVisible: true, height: 376, hook: { isVisible: true, height: 376 } });
+});
+
+function SoftKeyboardShowing() {
+  return <output>{String(useSoftKeyboardShowing())}</output>;
+}
+
+// Android tab bars and the compose button hide while this reports the keyboard showing.
+it("reports the soft keyboard hidden after Android repairs the IME inset without keyboardWillHide", () => {
+  using _keyboard = setup();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  act(() => root.render(<SoftKeyboardShowing />));
+  using _screen = { [Symbol.dispose]: () => act(() => root.unmount()) };
+
+  emit("keyboardWillShow", 376);
+  emit("keyboardDidHide", 0);
+
+  expect(container.textContent).toBe("false");
 });
