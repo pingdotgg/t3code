@@ -107,6 +107,7 @@ type SecretCardSlot = {
 };
 interface MountedSecretCard {
   readonly kind: SecretCardSlot["kind"];
+  readonly accepts: () => boolean;
   /** Request cards take a value; a paste card gives its value up and closes. */
   readonly take: (value: string) => void;
   readonly yieldValue: () => string | null;
@@ -116,6 +117,9 @@ const secretCardSlotKey = (environmentId: EnvironmentId, threadId: string) =>
   `${environmentId}\u0000${threadId}`;
 const mountedOfKind = (key: string, kind: SecretCardSlot["kind"]) =>
   [...(mountedSecretCards.get(key) ?? [])].filter((card) => card.kind === kind);
+// A request card mid-save, or with no hidden field, leaves the paste to the composer's own card.
+const acceptingRequest = (key: string) =>
+  mountedOfKind(key, "request").findLast((card) => card.accepts());
 
 /** True when the thread's pending agent card took the pasted key, so no second card opens. */
 export function fillPendingSecretRequest(
@@ -123,7 +127,7 @@ export function fillPendingSecretRequest(
   threadId: string,
   value: string,
 ): boolean {
-  const request = mountedOfKind(secretCardSlotKey(environmentId, threadId), "request").at(-1);
+  const request = acceptingRequest(secretCardSlotKey(environmentId, threadId));
   request?.take(value);
   return request !== undefined;
 }
@@ -132,6 +136,7 @@ function useSecretCardSlot(
   slot: SecretCardSlot | undefined,
   card: Omit<MountedSecretCard, "kind">,
 ) {
+  const accepts = useEffectEvent(card.accepts);
   const take = useEffectEvent(card.take);
   const yieldValue = useEffectEvent(card.yieldValue);
   const kind = slot?.kind;
@@ -143,13 +148,14 @@ function useSecretCardSlot(
     const key = secretCardSlotKey(environmentId, threadId);
     const mounted: MountedSecretCard = {
       kind,
+      accepts: () => accepts(),
       take: (value) => take(value),
       yieldValue: () => yieldValue(),
     };
     const cards = mountedSecretCards.get(key) ?? new Set<MountedSecretCard>();
     mountedSecretCards.set(key, cards.add(mounted));
     // The agent asked while a pasted key was waiting above the composer: move it to the agent's card.
-    const request = mountedOfKind(key, "request").at(-1);
+    const request = acceptingRequest(key);
     if (request !== undefined) {
       for (const paste of mountedOfKind(key, "paste")) {
         const value = paste.yieldValue();
@@ -408,8 +414,8 @@ function SecretCardForm(props: {
   };
 
   useSecretCardSlot(props.slot, {
+    accepts: () => !inFlight.current && inputs.some((input) => input.secret),
     take: (value) => {
-      if (inFlight.current) return;
       const hidden = inputs.flatMap((input, index) => (input.secret ? [index] : []));
       const index =
         hidden.find((i) => secretRequestValue(values, inputs[i]?.key ?? "").length === 0) ??
