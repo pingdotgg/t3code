@@ -15,6 +15,7 @@ export function ThreadSearchRecents(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const horizontalPadding = Platform.OS === "ios" ? 30 : 20;
   return (
     <ScrollView layout={{ flex: 1 }}>
       <ScrollViewContent layout={{ paddingTop: 8, paddingBottom: 24 }}>
@@ -26,8 +27,8 @@ export function ThreadSearchRecents(props: {
                 alignItems: "center",
                 gap: 12,
                 minHeight: 48,
-                paddingLeft: 20,
-                paddingRight: 20,
+                paddingLeft: horizontalPadding,
+                paddingRight: horizontalPadding,
               }}
             >
               <Text fontSize={17} color={theme.foreground} numberOfLines={1} layout={{ flex: 1 }}>
@@ -43,7 +44,12 @@ export function ThreadSearchRecents(props: {
           </Pressable>
         ))}
         <View
-          layout={{ marginTop: 8, paddingLeft: 20, paddingRight: 20, alignItems: "flex-start" }}
+          layout={{
+            marginTop: 8,
+            paddingLeft: horizontalPadding,
+            paddingRight: horizontalPadding,
+            alignItems: "flex-start",
+          }}
         >
           <Pressable onPress={props.onClear} layout={{ paddingTop: 8, paddingBottom: 8 }}>
             <Text fontSize={15} color={theme.secondary} style={{ opacity: 0.75 }}>

@@ -26,7 +26,8 @@ export function RecentSearchList(props: {
   readonly horizontalPadding?: number;
 }) {
   const gt = useGT();
-  const horizontalPadding = props.horizontalPadding ?? 16;
+  const horizontalPadding =
+    props.horizontalPadding ?? (Platform.OS === "ios" && props.surface !== "drawer" ? 30 : 20);
 
   return (
     <View
