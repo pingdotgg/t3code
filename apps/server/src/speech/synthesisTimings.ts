@@ -165,8 +165,8 @@ export function alignedWords(text: string) {
           open = {
             start: open ? open.start : offset,
             end: offset + character.length,
-            startSeconds: open ? open.startSeconds : round(startSeconds),
-            endSeconds: round(endSeconds),
+            startSeconds: open && voiced ? open.startSeconds : round(startSeconds),
+            endSeconds: open && endSeconds === startSeconds ? open.endSeconds : round(endSeconds),
           };
           if (endSeconds > startSeconds) voiced = true;
         }

@@ -205,7 +205,14 @@ describe("openCodeToolTurnItem", () => {
         },
       },
     );
-    expect(item).toMatchObject({ type: "file_change", diffStr: patch, additions: 1, deletions: 1 });
+    expect(item).toMatchObject({
+      type: "file_change",
+      fileName: "sample.txt",
+      operation: "edit",
+      diffStr: patch,
+      additions: 1,
+      deletions: 1,
+    });
   });
 
   it("splits grep output into one result per matched line", () => {

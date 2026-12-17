@@ -70,6 +70,23 @@ describe("KeybindingsSettings.logic", () => {
     ).toBe("mod+shift+k");
   });
 
+  it("captures Insert like the other named keys", () => {
+    expect(
+      keybindingFromKeyboardEvent(
+        {
+          key: "Insert",
+          code: "Insert",
+          metaKey: false,
+          ctrlKey: true,
+          altKey: false,
+          shiftKey: false,
+        },
+        "Linux x86_64",
+        { layoutCharacter: true },
+      ),
+    ).toBe("mod+insert");
+  });
+
   it("keeps recording after a modifier, a bare dead key or AltGr text input", () => {
     const released = { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
     const altGraph = { ...released, getModifierState: (key: string) => key === "AltGraph" };

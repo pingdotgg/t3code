@@ -150,4 +150,31 @@ describe("orderDiffFilesForReview", () => {
       "pnpm-lock.yaml",
     ]);
   });
+
+  it("recognizes an apostrophe inside a double-quoted module path", () => {
+    const importer = file("src/a.ts", [`import "./user's theme.css";`]);
+    expect(order([importer, file("src/user's theme.css")])).toEqual([
+      "src/user's theme.css",
+      "src/a.ts",
+    ]);
+  });
+
+  it("distinguishes ES module fragments from literal hashes in CommonJS filenames", () => {
+    const commonJs = file("src/a.cjs", ['require("./z#v.cjs");']);
+    expect(order([commonJs, file("src/z#v.cjs")])).toEqual(["src/z#v.cjs", "src/a.cjs"]);
+    const importer = file("src/a.mjs", ['import "./worker.mjs#instance";']);
+    expect(order([importer, file("src/worker.mjs")])).toEqual(["src/worker.mjs", "src/a.mjs"]);
+  });
+
+  it("orders an imported declaration file first unless its real module also changed", () => {
+    const importer = file("src/a.ts", ['import type { Z } from "./z";']);
+    for (const declaration of ["src/z.d.ts", "src/z.d.mts", "src/z.d.cts"]) {
+      expect(order([importer, file(declaration)])).toEqual([declaration, "src/a.ts"]);
+    }
+    expect(order([file("src/z.ts"), file("src/z.d.ts"), importer])).toEqual([
+      "src/z.d.ts",
+      "src/z.ts",
+      "src/a.ts",
+    ]);
+  });
 });
