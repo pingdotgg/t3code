@@ -436,6 +436,18 @@ function sameListItem<Key extends keyof Rows & string>(
   );
 }
 
+/** Whether `next` is the current rows with some taken out, the rest in the same order. */
+function onlyRemovesRows(rows: ListDataSource<Rows>, next: ReadonlyArray<ListItem<Rows>>): boolean {
+  if (next.length === 0 || next.length >= rows.itemCount) return false;
+  let index = 0;
+  for (const item of next) {
+    while (index < rows.itemCount && rows.getItem(index).key !== item.key) index++;
+    if (index === rows.itemCount) return false;
+    index++;
+  }
+  return true;
+}
+
 const NO_MATCHES: ReadonlyMap<string, EnvironmentThreadSearchMatch> = new Map();
 const NO_PROJECT_TITLES: ReadonlyMap<string, string> = new Map();
 const labelCollator = new Intl.Collator();
@@ -1532,18 +1544,21 @@ function ChatsContent() {
       if (includesThread) markFirstThreadRowsSubmitted();
       return;
     }
+    // On Android a change that only drops rows (a thread swiped away, settled or snoozed) animates,
+    // so the rows below slide up into its place instead of jumping.
+    const animated = Platform.OS === "android" && onlyRemovesRows(rows, next);
     if (rows.itemCount > 0 && isListScrolling()) {
       let cancelled = false;
       void waitForScrollIdle().then(() => {
         if (cancelled) return;
-        rows.replaceData(next);
+        rows.replaceData(next, animated);
         if (includesThread) markFirstThreadRowsSubmitted();
       });
       return () => {
         cancelled = true;
       };
     }
-    rows.replaceData(next);
+    rows.replaceData(next, animated);
     if (includesThread) markFirstThreadRowsSubmitted();
   }, [
     focused,
