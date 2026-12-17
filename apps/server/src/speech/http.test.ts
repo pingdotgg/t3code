@@ -351,7 +351,7 @@ effectIt.live("transcribes chunked audio longer than five minutes", () =>
       );
       expect(response.status).toBe(200);
       expect(transcribe).toHaveBeenCalledWith(pcm, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, "float32");
-    }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeHttpServer.layerTest, nodeLayer)));
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest));
   }),
 );
 

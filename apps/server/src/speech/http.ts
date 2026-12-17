@@ -1,5 +1,5 @@
 import { SpeechSynthesisError } from "@t3tools/contracts";
-import { hasM4aHeader, makeVoiceDecoder } from "@t3tools/shared/m4a";
+import { hasM4aHeader } from "@t3tools/shared/m4a";
 import { decodeSpeechUpload } from "@t3tools/shared/speech";
 import {
   AuthFilesystemReadScope,
@@ -139,7 +139,6 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const speech = yield* SpeechService.SpeechService;
     const cloud = yield* CloudSpeech.CloudSpeech;
-    const decodeVoice = yield* makeVoiceDecoder;
     const openRouter = yield* OpenRouterSignIn.OpenRouterSignIn;
     const environment = yield* ServerEnvironment.ServerEnvironment;
     const local = yield* LocalSpeechSynthesis.LocalSpeechSynthesis;
@@ -493,14 +492,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           const decoded = parseAudio(args.payload);
           if (Option.isNone(decoded)) return yield* failEnvironmentInvalidRequest("invalid_audio");
           const { audio, encoding, options } = decoded.value;
-          const samples =
-            encoding === "m4a"
-              ? yield* decodeVoice(audio, MAX_TRANSCRIBE_BODY_BYTES / 2)
-              : Option.some(audio);
-          if (Option.isNone(samples)) return yield* failEnvironmentInvalidRequest("invalid_audio");
-          const text = yield* speech
-            .transcribe(samples.value, options, encoding === "m4a" ? "pcm16" : encoding)
-            .pipe(mapSpeechError);
+          const text = yield* speech.transcribe(audio, options, encoding).pipe(mapSpeechError);
           return { text };
         }),
       )
