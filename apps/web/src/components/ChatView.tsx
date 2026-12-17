@@ -310,7 +310,10 @@ import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { useEnvironmentScope } from "~/state/session";
 import { primaryServerKeybindingsAtom, providersIgnoringCheckedAtAtom } from "../state/server";
 import { holdBrowserTraceUploads } from "../state/browserTraceUpload";
-import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { projectEnvironment } from "../state/projects";
+import { waitForProject } from "../state/entities";
+import type { ImportProject } from "./chat/projectLink";
+import { localEnvironmentIdAtom, hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { environmentThreadDetails, threadEnvironment } from "../state/threads";
 import {
   resolveProviderSkillsForCwd,
@@ -619,6 +622,29 @@ export default function ChatView(props: ChatViewProps) {
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
   const handleNewThread = useNewThreadHandler();
+  const localId = useAtomValue(localEnvironmentIdAtom);
+  const canCreate = useAtomValue(projectEnvironment.createNew.permissionAtom(environmentId));
+  const canWrite = useAtomValue(projectEnvironment.writeFile.permissionAtom(environmentId));
+  const createShared = useAtomCommand(projectEnvironment.createNew, { reportFailure: false });
+  const writeShared = useAtomCommand(projectEnvironment.writeFile, { reportFailure: false });
+  const importProject: ImportProject = async (name, files) => {
+    const created = await createShared({ environmentId, input: { name } });
+    if (created._tag === "Failure") throw new Error("Project unavailable");
+    const { projectId, workspaceRoot } = created.value;
+    await waitForProject({ environmentId, projectId });
+    for (const { relativePath, createBase64 } of files) {
+      const result = await writeShared({
+        environmentId,
+        input: {
+          cwd: workspaceRoot,
+          relativePath: "shared/" + relativePath,
+          contents: { createBase64 },
+        },
+      });
+      if (result._tag === "Failure") throw new Error("Import failed");
+    }
+    return workspaceRoot;
+  };
   const routeThreadRef = scopeThreadRef(environmentId, threadId);
   const routeThreadKey = scopedThreadKey(routeThreadRef);
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
@@ -4123,6 +4149,9 @@ export default function ChatView(props: ChatViewProps) {
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
             <MultiplayerRoom
+              importProject={
+                localId === environmentId && canCreate && canWrite ? importProject : undefined
+              }
               key={routeThreadKey}
               latestReply={() =>
                 serverProjection?.messages.findLast((message) => message.role === "assistant")

@@ -1,4 +1,10 @@
 {
+  "fb49dd619c5e4b20": "Copiez des fichiers fiables dans un nouveau projet local. Les modifications restent locales. Maximum 100 fichiers de 4 Mo, 16 Mo au total.",
+  "369aef1fac300ff4": "Fichiers sélectionnés",
+  "737ee16a193d8d77": "Ajouter comme projet",
+  "3ec5fb24a1d31358": "Effacer",
+  "34e7ff534c3b5754": "Projet ajouté à la barre latérale",
+  "71e11d9c3eea7ce0": "Importation impossible. Vérifiez les tailles et cherchez un projet incomplet dans la barre latérale.",
   "2c4452a208408307": "Les noms ne sont pas vérifiés. Les messages reçus ne lancent jamais d’agent.",
   "cf022fee5e77cd2f": "Arrêter le partage",
   "a92a127d8a041fde": "Votre collègue pourra lire et enregistrer les fichiers du dossier et des sous-dossiers. Vérifiez d’abord qu’ils ne contiennent rien de privé.",

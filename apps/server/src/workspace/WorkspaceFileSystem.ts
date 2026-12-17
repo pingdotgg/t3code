@@ -657,10 +657,16 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => false));
     // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
     const keepsBom =
+      typeof input.contents === "string" &&
       replacesFile &&
       !input.contents.startsWith(UTF8_BOM) &&
       (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
-    const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
+    const contents =
+      typeof input.contents === "string"
+        ? keepsBom
+          ? UTF8_BOM + input.contents
+          : input.contents
+        : Buffer.from(input.contents.createBase64, "base64");
 
     yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
       Effect.mapError(
@@ -682,7 +688,9 @@ export const make = Effect.gen(function* () {
           flag:
             NodeFS.constants.O_WRONLY |
             NodeFS.constants.O_CREAT |
-            NodeFS.constants.O_TRUNC |
+            (typeof input.contents === "string"
+              ? NodeFS.constants.O_TRUNC
+              : NodeFS.constants.O_EXCL) |
             (NodeFS.constants.O_NOFOLLOW ?? 0),
         }),
       catch: (cause) =>

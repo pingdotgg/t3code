@@ -48,10 +48,11 @@ it("keeps agent drafts private and allows revocable, read-only project access", 
   onTestFinished,
 }) => {
   const quote = vi.fn(() => true);
+  const add = vi.fn(async () => "/projects/Project");
   await using screen = await render(
     <>
       <MultiplayerRoom latestReply={() => "Private answer"} onQuote={quote} />
-      <MultiplayerRoom latestReply={() => ""} onQuote={quote} />
+      <MultiplayerRoom importProject={add} latestReply={() => ""} onQuote={quote} />
     </>,
   );
   const open = (i: number) => screen.getByRole("button", { name: "Multiplayer" }).nth(i).click();
@@ -123,6 +124,15 @@ it("keeps agent drafts private and allows revocable, read-only project access", 
   await expect.element(page.getByText("First 32 KB only")).toBeVisible();
   await expect.element(page.getByText(".env")).not.toBeInTheDocument();
   await expect.element(page.getByText("private.pem")).not.toBeInTheDocument();
+  await page.getByRole("checkbox", { name: "Footage/notes.txt" }).click();
+  await click("Back");
+  expect(add).not.toHaveBeenCalled();
+  await click("Add as project");
+  await expect.element(page.getByText(/Project added to the sidebar/)).toBeVisible();
+  expect(add).toHaveBeenCalledWith("Project", [
+    { relativePath: "Footage/notes.txt", createBase64: btoa(contents) },
+  ]);
+  await click("Footage");
   await click("Save as");
   await expect.poll(async () => (await result.getFile()).size).toBe(contents.length);
   expect(await (await result.getFile()).text()).toBe(contents);

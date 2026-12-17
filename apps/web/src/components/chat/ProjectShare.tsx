@@ -1,10 +1,17 @@
-﻿import type { SharedProjectItem } from "@t3tools/contracts";
+import type { SharedProjectItem } from "@t3tools/contracts";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { useGT } from "gt-react";
 import { FolderIcon, FileIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../ui/button";
-import { readProjectFile, type ProjectLink } from "./projectLink";
+import { Checkbox } from "../ui/checkbox";
+import {
+  collectProjectFiles,
+  importPath,
+  type ImportProject,
+  readProjectFile,
+  type ProjectLink,
+} from "./projectLink";
 
 type Pickers = {
   showDirectoryPicker?: (options: { mode: "read" }) => Promise<FileSystemDirectoryHandle>;
@@ -13,11 +20,13 @@ type Pickers = {
 const pickers = window as Window & Pickers;
 
 export function ProjectShare({
+  importProject,
   link,
   shared,
   onShare,
   remote,
 }: {
+  importProject: ImportProject | undefined;
   link: ProjectLink;
   shared: string | undefined;
   onShare: (name: string | undefined) => void;
@@ -79,13 +88,27 @@ export function ProjectShare({
         </Button>
       ) : null}
       {error && <p role="alert">{gt`Please try again.`}</p>}
-      {remote && <RemoteFiles key={remote.id} root={remote} link={link} />}
+      {remote && (
+        <RemoteFiles importProject={importProject} key={remote.id} root={remote} link={link} />
+      )}
     </div>
   );
 }
 
-function RemoteFiles({ root, link }: { root: SharedProjectItem; link: ProjectLink }) {
+function RemoteFiles({
+  importProject,
+  root,
+  link,
+}: {
+  importProject: ImportProject | undefined;
+  root: SharedProjectItem;
+  link: ProjectLink;
+}) {
   const gt = useGT();
+  const [selection, setSelection] = useState(new Map<string, string>());
+  const [created, setCreated] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [path, navigate] = useState([root]);
   const [items, setItems] = useState<readonly SharedProjectItem[]>();
   const [offset, setOffset] = useState(0);
@@ -146,6 +169,26 @@ function RemoteFiles({ root, link }: { root: SharedProjectItem; link: ProjectLin
       if (data) setPreview({ ...data, name: item.name });
     });
   }
+  function addProject() {
+    if (!importProject || !selection.size) return;
+    void run(async (signal) => {
+      setCreated(undefined);
+      setFailed(false);
+      try {
+        const files = await collectProjectFiles(link, selection, signal);
+        if (signal.aborted) return;
+        setSaving(true);
+        setCreated(
+          await importProject(importPath([root.name])?.slice(0, 190).trim() || "Shared", files),
+        );
+        setSelection(new Map());
+      } catch {
+        if (!signal.aborted) setFailed(true);
+      } finally {
+        setSaving(false);
+      }
+    });
+  }
   function save(item: SharedProjectItem) {
     void run(async (signal) => {
       const target = await pickers.showSaveFilePicker?.({ suggestedName: item.name });
@@ -169,7 +212,12 @@ function RemoteFiles({ root, link }: { root: SharedProjectItem; link: ProjectLin
           {path.map((p) => p.name).join(" / ")}
         </span>
         {busy ? (
-          <Button variant="ghost" size="compact" onClick={cancel}>{gt`Cancel`}</Button>
+          <Button
+            disabled={saving}
+            variant="ghost"
+            size="compact"
+            onClick={cancel}
+          >{gt`Cancel`}</Button>
         ) : (
           <>
             {path.length > 1 && (
@@ -185,6 +233,38 @@ function RemoteFiles({ root, link }: { root: SharedProjectItem; link: ProjectLin
           </>
         )}
       </div>
+      {importProject && selection.size > 0 && (
+        <div className="space-y-1">
+          <p className="text-xs text-muted-foreground">{gt`Copy trusted files into a new project on this machine. Edits stay local. Up to 100 files, 4 MB each, 16 MB total.`}</p>
+          <details>
+            <summary className="cursor-pointer text-xs">
+              {gt`Selected files`} ({selection.size})
+            </summary>
+            <ul className="max-h-24 overflow-auto text-xs">
+              {[...selection.keys()].map((name) => (
+                <li key={name} className="break-all">
+                  {name}
+                </li>
+              ))}
+            </ul>
+          </details>
+          <Button disabled={busy} size="compact" onClick={addProject}>{gt`Add as project`}</Button>
+          <Button
+            disabled={busy}
+            variant="ghost"
+            size="compact"
+            onClick={() => setSelection(new Map())}
+          >{gt`Clear`}</Button>
+        </div>
+      )}
+      {created && (
+        <p role="status" className="break-all text-xs">
+          {gt`Project added to the sidebar`} · {created}/shared
+        </p>
+      )}
+      {failed && (
+        <p role="alert">{gt`Import failed. Check file sizes and the sidebar for a partial project.`}</p>
+      )}
       {progress !== undefined && <progress className="w-full" max={100} value={progress} />}
       {error && (
         <p
@@ -208,28 +288,44 @@ function RemoteFiles({ root, link }: { root: SharedProjectItem; link: ProjectLin
       {items && (
         <div className="max-h-40 overflow-y-auto">
           {items.length === 0 && <p className="text-muted-foreground">{gt`No files`}</p>}
-          {items.map((item) => (
-            <div key={item.id} className="flex items-center justify-between gap-1">
-              <Button
-                disabled={busy}
-                variant="ghost"
-                size="compact"
-                className="min-w-0"
-                onClick={() => open(item)}
-              >
-                {item.directory ? <FolderIcon /> : <FileIcon />}
-                <bdi className="truncate">{item.name}</bdi>
-              </Button>
-              {!item.directory && pickers.showSaveFilePicker && (
+          {items.map((item) => {
+            const relative = importPath([...path.slice(1).map((entry) => entry.name), item.name]);
+            return (
+              <div key={item.id} className="flex items-center justify-between gap-1">
+                {importProject && !item.directory && relative && (
+                  <Checkbox
+                    aria-label={relative}
+                    checked={selection.has(relative)}
+                    disabled={busy || (selection.size >= 100 && !selection.has(relative))}
+                    onCheckedChange={(checked) => {
+                      const next = new Map(selection);
+                      if (checked) next.set(relative, item.id);
+                      else next.delete(relative);
+                      setSelection(next);
+                    }}
+                  />
+                )}
                 <Button
                   disabled={busy}
+                  variant="ghost"
                   size="compact"
-                  variant="outline"
-                  onClick={() => save(item)}
-                >{gt`Save as`}</Button>
-              )}
-            </div>
-          ))}
+                  className="min-w-0"
+                  onClick={() => open(item)}
+                >
+                  {item.directory ? <FolderIcon /> : <FileIcon />}
+                  <bdi className="truncate">{item.name}</bdi>
+                </Button>
+                {!item.directory && pickers.showSaveFilePicker && (
+                  <Button
+                    disabled={busy}
+                    size="compact"
+                    variant="outline"
+                    onClick={() => save(item)}
+                  >{gt`Save as`}</Button>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
       <div className="flex gap-1">

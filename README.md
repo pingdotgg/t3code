@@ -24,6 +24,8 @@ Either participant can select **Share project folder** in Chrome or Edge. Choose
 
 The other person selects **Browse files**. Opening a directory lists its contents. Clicking a file requests its first 32 KB for text preview. **Save as** streams the selected file to a locally chosen destination. Large transfers can be slow because each chunk waits for a network round trip. Keep the dialog open while saving. **Refresh** requests the current directory again.
 
+To work with your own agent, open a thread on your own machine, connect to the room and check the files you trust. Selections carry across subfolders. Choose **Add as project**. T-Infinity creates a new project in your sidebar with the selected files under `shared/`. Open a thread there to use your configured provider. Switching threads ends the room. Your project remains editable offline and changes stay on your machine. Each import creates a separate project. Both clients and your server need the updated fork. Imports support 100 files, 4 MiB each and 16 MiB total. Use **Save as** for larger footage.
+
 **Stop sharing** revokes access for future reads. The peer may keep data already received. Hidden entries, dependencies and some common credential filenames are filtered, but ordinary files may contain secrets. Check all subfolders before sharing. Access does not include a remote shell, an agent, a writable mount or automatic project sync.
 
 ### Folder room

@@ -1,4 +1,10 @@
 {
+  "fb49dd619c5e4b20": "Skopiuj zaufane pliki do nowego projektu lokalnego. Zmiany pozostaną lokalne. Do 100 plików po 4 MB, łącznie 16 MB.",
+  "369aef1fac300ff4": "Wybrane pliki",
+  "737ee16a193d8d77": "Dodaj jako projekt",
+  "3ec5fb24a1d31358": "Wyczyść",
+  "34e7ff534c3b5754": "Dodano projekt do paska bocznego",
+  "71e11d9c3eea7ce0": "Błąd importu. Sprawdź rozmiary plików i poszukaj niepełnego projektu na pasku bocznym.",
   "2c4452a208408307": "Nazwy nie są weryfikowane. Przychodzące wiadomości nie uruchamiają agenta.",
   "cf022fee5e77cd2f": "Zakończ udostępnianie",
   "a92a127d8a041fde": "Druga osoba może czytać i zapisywać pliki z tego folderu i podfolderów. Najpierw sprawdź, czy są tam prywatne pliki.",

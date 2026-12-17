@@ -1,6 +1,6 @@
 import type { SharedProjectItem } from "@t3tools/contracts";
 import { ProjectShare } from "./ProjectShare";
-import type { ProjectLink } from "./projectLink";
+import type { ImportProject, ProjectLink } from "./projectLink";
 import { json, pattern, type Entry } from "@t3tools/shared/roomEntry";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
@@ -25,7 +25,11 @@ const encode = Schema.encodeSync(json);
 const decode = Schema.decodeUnknownOption(json);
 type Room = FileSystemDirectoryHandle & { values(): AsyncIterable<FileSystemHandle> };
 type Picker = { showDirectoryPicker?: (options: { mode: "readwrite" }) => Promise<Room> };
-type Props = { latestReply: () => string; onQuote: ((quote: string) => boolean) | undefined };
+type Props = {
+  importProject?: ImportProject | undefined;
+  latestReply: () => string;
+  onQuote: ((quote: string) => boolean) | undefined;
+};
 
 async function readRoom(room: Room, cache: Map<string, Entry>) {
   const names: string[] = [];
@@ -48,7 +52,7 @@ async function readRoom(room: Room, cache: Map<string, Entry>) {
   });
 }
 
-export function MultiplayerRoom({ latestReply, onQuote }: Props) {
+export function MultiplayerRoom({ importProject, latestReply, onQuote }: Props) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const [room, setRoom] = useState<Room>();
@@ -247,6 +251,7 @@ export function MultiplayerRoom({ latestReply, onQuote }: Props) {
                   </div>
                   {connected && files && (
                     <ProjectShare
+                      importProject={importProject}
                       link={files}
                       shared={shared}
                       onShare={setShared}

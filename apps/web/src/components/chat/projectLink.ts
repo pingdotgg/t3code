@@ -21,6 +21,55 @@ function allowed(name: string) {
   );
 }
 
+export function importPath(parts: string[]) {
+  if (
+    parts.some(
+      (name) =>
+        !name ||
+        !allowed(name) ||
+        name.trim() !== name ||
+        /[<>?"*|]|^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(name),
+    )
+  )
+    return null;
+  return parts.join("/");
+}
+
+export type ImportProject = (
+  name: string,
+  files: readonly { relativePath: string; createBase64: string }[],
+) => Promise<string>;
+
+export async function collectProjectFiles(
+  link: ProjectLink,
+  selection: Map<string, string>,
+  signal: AbortSignal,
+) {
+  const files = [];
+  let remaining = 16 * 1024 * 1024;
+  for (const [relativePath, id] of selection) {
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
+    await readProjectFile(
+      link,
+      id,
+      signal,
+      {
+        async write(bytes) {
+          chunks.push(bytes);
+          remaining -= bytes.length;
+        },
+      },
+      undefined,
+      Math.min(remaining, 4 * 1024 * 1024),
+    );
+    files.push({
+      relativePath,
+      createBase64: Encoding.encode(new Uint8Array(await new Blob(chunks).arrayBuffer())),
+    });
+  }
+  return files;
+}
+
 export function createProjectLink(
   channel: RTCDataChannel,
   changed: (root: SharedProjectItem | null) => void,
@@ -172,14 +221,16 @@ export async function readProjectFile(
   link: ProjectLink,
   id: string,
   signal: AbortSignal,
-  output?: FileSystemWritableFileStream,
+  output?: { write(bytes: Uint8Array<ArrayBuffer>): Promise<void> },
   progress?: (value: number) => void,
+  limit = Infinity,
 ) {
   let offset = 0;
   let version: string | undefined;
   while (!signal.aborted) {
     const packet = await link.request(id, offset);
-    if (packet.kind !== "data" || signal.aborted) throw new Error("File unavailable");
+    if (packet.kind !== "data" || packet.size > limit || signal.aborted)
+      throw new Error("File unavailable");
     const next = packet.size + "-" + packet.modified;
     if (version && version !== next) throw new Error("File changed");
     version = next;

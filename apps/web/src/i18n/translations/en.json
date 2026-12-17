@@ -1,4 +1,10 @@
 {
+  "fb49dd619c5e4b20": "Copy trusted files into a new project on this machine. Edits stay local. Up to 100 files, 4 MB each, 16 MB total.",
+  "369aef1fac300ff4": "Selected files",
+  "737ee16a193d8d77": "Add as project",
+  "3ec5fb24a1d31358": "Clear",
+  "34e7ff534c3b5754": "Project added to the sidebar",
+  "71e11d9c3eea7ce0": "Import failed. Check file sizes and the sidebar for a partial project.",
   "2c4452a208408307": "Names are unverified. Incoming messages never run an agent.",
   "cf022fee5e77cd2f": "Stop sharing",
   "a92a127d8a041fde": "Your teammate can read and save files in this folder and its subfolders. Check for private files first.",

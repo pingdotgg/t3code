@@ -157,6 +157,12 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           contents: bomRead.contents.replace("42", "43"),
         });
         const fs = yield* FileSystem.FileSystem;
+        const binary = { cwd, relativePath: "shared/clip.bin", contents: { createBase64: "AP8A" } };
+        yield* workspaceFileSystem.writeFile(binary);
+        yield* Effect.flip(
+          workspaceFileSystem.writeFile({ ...binary, contents: { createBase64: "" } }),
+        );
+        expect([...(yield* fs.readFile(`${cwd}/shared/clip.bin`))]).toEqual([0, 255, 0]);
         const saved = yield* fs.readFile(`${cwd}/bom.ts`);
         expect([...saved]).toEqual([...new TextEncoder().encode(bomContents.replace("42", "43"))]);
 

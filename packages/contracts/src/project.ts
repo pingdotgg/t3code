@@ -561,7 +561,16 @@ export class ProjectReadFileError extends Schema.TaggedError<ProjectReadFileErro
 export const ProjectWriteFileInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
-  contents: Schema.String,
+  contents: Schema.Union([
+    Schema.String,
+    Schema.Struct({
+      createBase64: Schema.String.check(
+        Schema.isMaxLength(5592408),
+        Schema.isPattern(/^[A-Za-z0-9+/]*={0,2}$/),
+        Schema.makeFilter((value) => value.length % 4 === 0),
+      ),
+    }),
+  ]),
 });
 export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;
 
