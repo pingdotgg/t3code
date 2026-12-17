@@ -629,7 +629,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
               }),
           ),
         );
-      const runStatuses = new Map(input.runs?.map((run) => [run.id, run.status]));
+      const runsById = new Map(input.runs?.map((run) => [run.id, run]));
       const coverage = handoffCoverage({
         ...input,
         threadId: input.sourceThreadId ?? input.threadId,
@@ -638,14 +638,20 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         messages: input.items.flatMap((item) => {
           if ("skipped" in item) return [];
           const message = historicalMessage(limitCommandOutput(withReplySources(item)));
-          return message === null
-            ? []
-            : [
-                {
-                  ...message,
-                  ...(item.runId === null ? {} : { runStatus: runStatuses.get(item.runId) }),
-                },
-              ];
+          if (message === null) return [];
+          const run = item.runId === null ? undefined : runsById.get(item.runId);
+          if (!run) return [message];
+          const usageLimitResume =
+            run.usageLimitContinuationOfRunId !== undefined &&
+            item.type === "user_message" &&
+            item.messageId === run.userMessageId;
+          return [
+            {
+              ...message,
+              runStatus: run.status,
+              ...(usageLimitResume ? { usageLimitResume: true } : {}),
+            },
+          ];
         }),
         coverage,
         budget: historyBudget,

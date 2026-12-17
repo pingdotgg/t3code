@@ -1670,7 +1670,7 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
         })).committed,
       );
       assert.isTrue(Option.isSome(yield* outbox.get(captureEffect.id)));
-      yield* outbox.awaitAvailable;
+      yield* outbox.awaitAvailable("housekeeping");
 
       const staleCaptureEffect = { ...captureEffect, id: "effect:foundation-stale-capture" };
       const reachedPrecommitGap = yield* Deferred.make<void>();
@@ -1938,10 +1938,10 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
             const delegate = yield* EffectOutbox.EffectOutboxV2;
             return EffectOutbox.EffectOutboxV2.of({
               ...delegate,
-              notifyAvailable: (count) =>
+              notifyAvailable: (lanes, count) =>
                 Deferred.succeed(firstCommitted, undefined).pipe(
                   Effect.andThen(Deferred.await(releaseFirst)),
-                  Effect.andThen(delegate.notifyAvailable(count)),
+                  Effect.andThen(delegate.notifyAvailable(lanes, count)),
                 ),
             });
           }),
@@ -2053,9 +2053,9 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
                         : Effect.void,
                     ),
                   ),
-              notifyAvailable: (count) =>
+              notifyAvailable: (lanes, count) =>
                 (committed ? pause : Effect.void).pipe(
-                  Effect.andThen(delegate.notifyAvailable(count)),
+                  Effect.andThen(delegate.notifyAvailable(lanes, count)),
                 ),
             });
           }),

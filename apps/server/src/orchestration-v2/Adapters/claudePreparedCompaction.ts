@@ -13,6 +13,22 @@ export const CLAUDE_COMPACTION_TITLE = "T3 Code (background compaction)";
 const queuedCommand = (entry: Entry) =>
   field(field(entry, "attachment"), "type") === "queued_command";
 
+const TASK_NOTIFICATION = "<task-notification>";
+
+const startsWithTaskNotification = (value: unknown) =>
+  typeof value === "string" && value.startsWith(TASK_NOTIFICATION);
+
+// Claude's own report on an inherited background task, written into the copy on resume.
+const isTaskNotificationEntry = (entry: Entry) =>
+  field(entry, "type") === "user" &&
+  field(field(entry, "origin"), "kind") === "task-notification" &&
+  field(entry, "promptSource") === "system" &&
+  field(entry, "queueTranscriptOnly") === true &&
+  startsWithTaskNotification(field(field(entry, "message"), "content"));
+
+const copiedOrSidechain = (entry: Entry) =>
+  field(entry, "forkedFrom") != null || field(entry, "isSidechain") === true;
+
 const uuidOf = (entry: Entry) => {
   const uuid = field(entry, "uuid");
   return typeof uuid === "string" ? uuid : undefined;
@@ -77,8 +93,19 @@ export function isUnusedClaudeCompaction(text: string, interruptedCut?: string) 
   const entries = parseTranscript(text);
   const title = entries?.findLast((entry) => field(entry, "type") === "custom-title");
   if (!entries || field(title, "customTitle") !== CLAUDE_COMPACTION_TITLE) return false;
+  // Only cleanup may accept Claude's queued task notification: a failed copy is still
+  // nobody else's work, but applying one would fold the copy's view of the task in.
+  // Each notification enqueue must be Claude's own, written back as a system entry in this copy.
+  const notifications = new Map<unknown, number>();
+  if (interruptedCut !== undefined) {
+    for (const entry of entries) {
+      if (copiedOrSidechain(entry) || !isTaskNotificationEntry(entry)) continue;
+      const content = field(field(entry, "message"), "content");
+      notifications.set(content, (notifications.get(content) ?? 0) + 1);
+    }
+  }
   return entries.every((entry, index) => {
-    if (field(entry, "forkedFrom") != null || field(entry, "isSidechain") === true) return true;
+    if (copiedOrSidechain(entry)) return true;
     if (queuedCommand(entry)) return false;
     if (field(entry, "type") === "assistant") {
       // Resuming a fork at a tool result can insert a synthetic assistant stop immediately
@@ -109,8 +136,14 @@ export function isUnusedClaudeCompaction(text: string, interruptedCut?: string) 
             field(boundary, "logicalParentUuid") === uuidOf(entry))
       );
     }
-    if (field(entry, "type") === "queue-operation" && field(entry, "operation") === "enqueue")
-      return field(entry, "content") === "/compact";
+    if (field(entry, "type") === "queue-operation" && field(entry, "operation") === "enqueue") {
+      const content = field(entry, "content");
+      if (content === "/compact") return true;
+      const unclaimed = notifications.get(content) ?? 0;
+      notifications.set(content, unclaimed - 1);
+      return unclaimed > 0;
+    }
+    if (interruptedCut !== undefined && isTaskNotificationEntry(entry)) return true;
     if (field(entry, "type") !== "user" || field(entry, "isCompactSummary") === true) return true;
     const content = field(field(entry, "message"), "content");
     return (

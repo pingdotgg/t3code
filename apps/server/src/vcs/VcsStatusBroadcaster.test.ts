@@ -2088,7 +2088,11 @@ it.effect(
       const summaryPull = yield* Stream.toPull(
         b.streamStatus({ cwd: "/repo", includeRemote: false, omitWorkingTreeFiles: true }),
       );
+      const secondSummaryPull = yield* Stream.toPull(
+        b.streamStatus({ cwd: "/repo", includeRemote: false, omitWorkingTreeFiles: true }),
+      );
       const [summarySnapshot] = yield* summaryPull;
+      const [secondSummarySnapshot] = yield* secondSummaryPull;
       assert.equal(summarySnapshot?._tag, "snapshot");
       if (summarySnapshot?._tag !== "snapshot") return;
       assert.deepEqual(summarySnapshot.local.workingTree.files, []);
@@ -2096,6 +2100,10 @@ it.effect(
       assert.equal(summarySnapshot.local.workingTree.fileCount, 2);
       assert.equal(summarySnapshot.local.workingTree.insertions, 5);
       assert.equal(summarySnapshot.local.workingTree.deletions, 1);
+      assert.equal(secondSummarySnapshot?._tag, "snapshot");
+      if (secondSummarySnapshot?._tag === "snapshot") {
+        assert.strictEqual(secondSummarySnapshot.local, summarySnapshot.local);
+      }
       const initialDigest = summarySnapshot.local.workingTree.filesDigest;
       assert.isDefined(initialDigest);
       assert.equal(state.localStatusCalls, 1);
@@ -2143,6 +2151,7 @@ it.effect(
       yield* b.refreshLocalStatus("/repo");
 
       const [summaryUpdate] = yield* summaryPull;
+      const [secondSummaryUpdate] = yield* secondSummaryPull;
       assert.equal(summaryUpdate?._tag, "localUpdated");
       if (summaryUpdate?._tag === "localUpdated") {
         assert.deepEqual(summaryUpdate.local.workingTree.files, []);
@@ -2150,6 +2159,10 @@ it.effect(
         assert.equal(summaryUpdate.local.workingTree.fileCount, 2);
         assert.isDefined(summaryUpdate.local.workingTree.filesDigest);
         assert.notEqual(summaryUpdate.local.workingTree.filesDigest, initialDigest);
+        assert.equal(secondSummaryUpdate?._tag, "localUpdated");
+        if (secondSummaryUpdate?._tag === "localUpdated") {
+          assert.strictEqual(secondSummaryUpdate.local, summaryUpdate.local);
+        }
       }
 
       const [fullUpdate] = yield* fullPull;

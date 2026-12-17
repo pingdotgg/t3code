@@ -437,6 +437,7 @@ it.effect("deletes a project without force once its imported threads were delete
           "runs",
           "attempts",
           "nodes",
+          "providerTurns",
           "runtimeRequests",
           "subagents",
           "providerSessions",
