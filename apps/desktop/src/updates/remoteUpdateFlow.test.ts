@@ -1,16 +1,16 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { DesktopUpdateState } from "@t3tools/contracts";
-import {
-  reduceDesktopUpdateStateOnCheckStart,
-  reduceDesktopUpdateStateOnDownloadStart,
-  reduceDesktopUpdateStateOnUpdateAvailable,
-} from "./updateMachine.ts";
 
 import {
   MAX_REMOTE_UPDATE_DOWNLOADS,
   nextRemoteDesktopUpdateStep,
   type RemoteDesktopUpdateAttempts,
 } from "./remoteUpdateFlow.ts";
+import {
+  reduceDesktopUpdateStateOnCheckStart,
+  reduceDesktopUpdateStateOnDownloadStart,
+  reduceDesktopUpdateStateOnUpdateAvailable,
+} from "./updateMachine.ts";
 
 const NO_ATTEMPTS: RemoteDesktopUpdateAttempts = { checks: 0, downloads: 0 };
 
@@ -37,7 +37,7 @@ function makeState(overrides: Partial<DesktopUpdateState> = {}): DesktopUpdateSt
 }
 
 describe("nextRemoteDesktopUpdateStep", () => {
-  it("allows a fresh check to replace a previously failed version", () => {
+  it("waits for an active check or download before refusing a failed version", () => {
     const failed = makeState({
       status: "error",
       availableVersion: "1.2.4",

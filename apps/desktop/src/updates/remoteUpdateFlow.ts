@@ -48,7 +48,7 @@ export function nextRemoteDesktopUpdateStep(
       reason: disabledReason ?? "Automatic updates are disabled on this machine.",
     };
   }
-  // The updater retains the previous offer while checking for a replacement.
+  // Checks and downloads keep the previous offer in state until they finish, so judge it only afterwards.
   if (state.status === "downloading" || state.status === "checking") {
     return { action: "wait" };
   }
