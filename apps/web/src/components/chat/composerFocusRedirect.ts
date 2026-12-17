@@ -123,7 +123,7 @@ export function shouldRedirectInputToComposer(event: Event): boolean {
 export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
   if (event.isComposing || event.keyCode === 229) return false;
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
-  if (event.key.length !== 1) return false;
+  if (!/^.$/u.test(event.key)) return false;
   if (!shouldRedirectInputToComposer(event)) return false;
   if (isSurfaceLauncherKey(event)) return false;
   if (isPendingUserInputOptionKey(event)) return false;
