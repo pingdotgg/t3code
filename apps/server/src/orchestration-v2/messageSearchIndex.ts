@@ -111,9 +111,14 @@ const indexLineBackticks = (text: string, start: number, limit: number) => {
   return runs;
 };
 
+// A fenced code block shows as written, so it keeps its escapes and link syntax.
+const FENCE_OPEN = / {0,3}(`{3,}(?![^`\r\n]*`)|~{3,})/y;
+
 const decodeSearchText = (text: string) => {
   const base = assistantCitationsToPlainText(text);
-  if (!base.includes("[")) return { plain: base, stored: base !== text ? base : null };
+  if (!base.includes("[") && !base.includes("\\")) {
+    return { plain: base, stored: base !== text ? base : null };
+  }
 
   // Resolve inline links and images on raw Markdown with a delimiter stack before decoding
   // escapes, treating matched inline code spans as opaque so nested syntax strips cleanly and
@@ -126,7 +131,7 @@ const decodeSearchText = (text: string) => {
   let scanDestination: ReturnType<typeof markdownLinkDestinationScanner> | undefined;
   let nextLf = -2;
   let nextCr = -2;
-  let decodedLink = false;
+  let decodedEscape = false;
   let sliceStart = 0;
 
   const flushRaw = (end: number) => {
@@ -146,6 +151,25 @@ const decodeSearchText = (text: string) => {
 
   for (let i = 0; i < base.length;) {
     const ch = base[i]!;
+    FENCE_OPEN.lastIndex = i;
+    const fence =
+      i === 0 || base[i - 1] === "\n" || base[i - 1] === "\r"
+        ? FENCE_OPEN.exec(base)?.[1]
+        : undefined;
+    if (fence !== undefined) {
+      const close = new RegExp(
+        `[\\r\\n] {0,3}${fence[0]}{${fence.length},}[ \\t]*(?=[\\r\\n]|$)`,
+        "g",
+      );
+      close.lastIndex = currentLineEnd(i);
+      const closed = close.exec(base);
+      flushRaw(i);
+      const end = closed === null ? base.length : closed.index + closed[0].length;
+      tokens.push({ text: base.slice(i, end), isRaw: false });
+      i = end;
+      sliceStart = i;
+      continue;
+    }
     if (ch === "\\" && i + 1 < base.length && base[i + 1] !== "\n" && base[i + 1] !== "\r") {
       i += 2;
       continue;
@@ -221,7 +245,7 @@ const decodeSearchText = (text: string) => {
           const token = tokens[t]!;
           if (token.isRaw) {
             const decoded = decodeLinkLabel(token.text);
-            if (decoded !== token.text) decodedLink = true;
+            if (decoded !== token.text) decodedEscape = true;
             resolved += decoded;
           } else {
             resolved += token.text;
@@ -246,8 +270,15 @@ const decodeSearchText = (text: string) => {
   }
 
   flushRaw(base.length);
-  const plain = tokens.map((token) => token.text).join("");
-  return { plain, stored: base !== text || decodedLink ? plain : null };
+  // Prose outside links reads with its escapes decoded too, as the thread shows it.
+  const plain = tokens
+    .map((token) => {
+      const decoded = token.isRaw ? decodeLinkLabel(token.text) : token.text;
+      if (decoded !== token.text) decodedEscape = true;
+      return decoded;
+    })
+    .join("");
+  return { plain, stored: base !== text || decodedEscape ? plain : null };
 };
 
 /**
