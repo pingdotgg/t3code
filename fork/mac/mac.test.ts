@@ -226,7 +226,7 @@ NodeTest.test(
 );
 
 NodeTest.test(
-  "electron-builder's afterPack runs upstream's, then names the Mac app, and only the Mac app",
+  "electron-builder's afterPack runs upstream's, then names the Mac app and bundles its workflows, and only for the Mac app",
   mac,
   async () => {
     const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "invincible-pack-"));
@@ -244,8 +244,24 @@ NodeTest.test(
       });
       await afterPack(context("linux"));
       NodeAssert.ok(!NodeFS.existsSync(NodePath.join(at, "Contents/Resources/en.lproj")));
+      NodeAssert.ok(!NodeFS.existsSync(NodePath.join(at, "Contents/Resources/fork/workflows")));
       await afterPack(context("darwin"));
       NodeAssert.deepEqual(names(at).shown, [DISPLAY_NAME, DISPLAY_NAME]);
+      const bundled = NodePath.join(at, "Contents/Resources/fork/workflows");
+      const source = NodePath.join(HERE, "../workflows");
+      for (const file of ["bot.ts", "pr-loop.ts", "team.ts", "lib/bot.mjs"]) {
+        NodeAssert.equal(
+          NodeFS.readFileSync(NodePath.join(bundled, file), "utf8"),
+          NodeFS.readFileSync(NodePath.join(source, file), "utf8"),
+          file,
+        );
+      }
+      for (const skipped of ["bot.test.ts", "BOTS.md", "TEAM.md", "tsconfig.json"]) {
+        NodeAssert.ok(!NodeFS.existsSync(NodePath.join(bundled, skipped)), skipped);
+      }
+      const signedNow = signed(at);
+      NodeAssert.equal(signedNow.status, 0, signedNow.stderr);
+      NodeAssert.equal(run("/usr/bin/codesign", ["--verify", "--deep", "--strict", at]).status, 0);
     } finally {
       if (before === undefined) delete process.env.T3CODE_DESKTOP_UNTRUSTED_BUNDLE;
       else process.env.T3CODE_DESKTOP_UNTRUSTED_BUNDLE = before;

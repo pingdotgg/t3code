@@ -5,8 +5,12 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PlatformError from "effect/PlatformError";
 
 import { loadDefinitions } from "../workflows/WorkflowRuntime.ts";
 import {
@@ -18,13 +22,30 @@ import {
 
 const BUNDLED = NodePath.resolve(import.meta.dirname, "../../../../fork/workflows");
 
+const IS_WINDOWS = HostProcess.Platform.defaultValue() === "win32";
+
 const tempFolder = Effect.acquireRelease(
   Effect.sync(() =>
     NodeFS.realpathSync.native(
       NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "bundled-workflows-")),
     ),
   ),
-  (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+  (dir) =>
+    Effect.sync(() => {
+      if (!IS_WINDOWS) {
+        const makeWritable = (at: string) => {
+          const stat = NodeFS.lstatSync(at);
+          if (stat.isDirectory()) {
+            NodeFS.chmodSync(at, 0o700);
+            for (const name of NodeFS.readdirSync(at)) makeWritable(NodePath.join(at, name));
+          } else if (stat.isFile()) {
+            NodeFS.chmodSync(at, 0o600);
+          }
+        };
+        if (NodeFS.existsSync(dir)) makeWritable(dir);
+      }
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }),
 );
 
 it.live("a fresh server's empty workflows folder gets the release's bots, and they register", () =>
@@ -110,6 +131,120 @@ it("finds the release's fork/workflows above the running server, in its source o
   assert.strictEqual(Option.getOrUndefined(found), BUNDLED);
   assert.isTrue(Option.isNone(bundledWorkflowsNear(NodePath.join(NodeOS.tmpdir(), "a", "b.mjs"))));
 });
+
+it.live(
+  "finds fork/workflows in a Mac app's Contents/Resources above app.asar/apps/server/dist",
+  () =>
+    Effect.gen(function* () {
+      const root = yield* tempFolder;
+      const resources = NodePath.join(root, "Invincible.app", "Contents", "Resources");
+      const workflows = NodePath.join(resources, "fork", "workflows");
+      NodeFS.mkdirSync(workflows, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(workflows, "bot.ts"), "// bundled bot\n");
+      const serverEntry = NodePath.join(resources, "app.asar", "apps", "server", "dist", "bin.mjs");
+      assert.strictEqual(Option.getOrUndefined(bundledWorkflowsNear(serverEntry)), workflows);
+    }).pipe(Effect.scoped),
+);
+
+it.live(
+  "upgrades read-only workflow files and installs new helpers into a read-only lib folder",
+  () =>
+    Effect.gen(function* () {
+      const root = yield* tempFolder;
+      const release = NodePath.join(root, "release");
+      NodeFS.mkdirSync(NodePath.join(release, "lib"), { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(release, "bot.ts"), "// bot v1\n");
+      NodeFS.writeFileSync(NodePath.join(release, "lib", "bot.mjs"), "// lib v1\n");
+      const into = NodePath.join(root, "workflows");
+      yield* installBundledWorkflows(release, into);
+
+      // Read-only copies left from a read-only release tree (0444 files inside a 0555 lib/).
+      NodeFS.chmodSync(NodePath.join(into, "bot.ts"), 0o444);
+      NodeFS.chmodSync(NodePath.join(into, "lib", "bot.mjs"), 0o444);
+      if (!IS_WINDOWS) {
+        NodeFS.chmodSync(NodePath.join(into, "lib"), 0o555);
+      }
+
+      NodeFS.writeFileSync(NodePath.join(release, "bot.ts"), "// bot v2\n");
+      NodeFS.writeFileSync(NodePath.join(release, "lib", "bot.mjs"), "// lib v2\n");
+      NodeFS.writeFileSync(NodePath.join(release, "lib", "extra.mjs"), "// extra v2\n");
+      const report = yield* installBundledWorkflows(release, into);
+
+      assert.deepStrictEqual(report.upgraded, ["bot.ts", "lib/bot.mjs"]);
+      assert.deepStrictEqual(report.installed, ["lib/extra.mjs"]);
+      assert.strictEqual(read(into, "bot.ts"), "// bot v2\n");
+      assert.strictEqual(read(into, "lib/bot.mjs"), "// lib v2\n");
+      assert.strictEqual(read(into, "lib/extra.mjs"), "// extra v2\n");
+      assert.deepStrictEqual(
+        NodeFS.readdirSync(into).filter((name) => name.endsWith(".tmp")),
+        [],
+      );
+      assert.deepStrictEqual(
+        NodeFS.readdirSync(NodePath.join(into, "lib")).filter((name) => name.endsWith(".tmp")),
+        [],
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.live(
+  "continues upgrading owned files when chmod is refused on a folder owned by another user",
+  () =>
+    Effect.gen(function* () {
+      const root = yield* tempFolder;
+      const release = NodePath.join(root, "release");
+      NodeFS.mkdirSync(NodePath.join(release, "lib"), { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(release, "bot.ts"), "// bot v1\n");
+      const into = NodePath.join(root, "workflows");
+      yield* installBundledWorkflows(release, into);
+      NodeFS.writeFileSync(NodePath.join(release, "bot.ts"), "// bot v2\n");
+
+      const baseFs = yield* FileSystem.FileSystem;
+      const foreignFolderFs = Layer.succeed(
+        FileSystem.FileSystem,
+        FileSystem.makeNoop({
+          ...baseFs,
+          stat: (target) =>
+            baseFs
+              .stat(target)
+              .pipe(
+                Effect.map((info) =>
+                  target === into ? { ...info, mode: info.mode & ~0o200 } : info,
+                ),
+              ),
+          chmod: (target, mode) =>
+            target === into
+              ? Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "chmod",
+                    pathOrDescriptor: target,
+                    description: "EPERM",
+                  }),
+                )
+              : baseFs.chmod(target, mode),
+          writeFile: (target, data, options) =>
+            NodePath.dirname(target) === into && target.endsWith(".tmp")
+              ? Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "writeFile",
+                    pathOrDescriptor: target,
+                    description: "EACCES",
+                  }),
+                )
+              : baseFs.writeFile(target, data, options),
+        }),
+      );
+
+      const report = yield* installBundledWorkflows(release, into).pipe(
+        Effect.provide(foreignFolderFs),
+      );
+      assert.deepStrictEqual(report.upgraded, ["bot.ts"]);
+      assert.strictEqual(read(into, "bot.ts"), "// bot v2\n");
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 it.live("a T3CODE_WORKFLOWS that names one file gets nothing put beside it", () =>
   Effect.gen(function* () {
