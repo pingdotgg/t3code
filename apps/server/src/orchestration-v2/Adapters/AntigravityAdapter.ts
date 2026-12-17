@@ -166,6 +166,9 @@ export function makeAntigravityAcpAdapterFlavor(
     ...extraRoots,
     options.host.paths.attachmentsDir,
   ];
+  // A thread can resolve to Auto from a remembered capability while its session runs agy's
+  // Default; that session's requests get Supervised approvals.
+  const sessionsWithoutNativeAuto = new Set<string>();
   const makeRuntime = Effect.fn("AntigravityAdapter.makeRuntime")(
     function* (input: AcpAdapterRuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
@@ -340,6 +343,23 @@ export function makeAntigravityAcpAdapterFlavor(
             }
             return yield* runtime.start();
           },
+          Effect.tap((started) =>
+            runtime.getModeState.pipe(
+              Effect.map((modeState) => {
+                if (modeState?.availableModes.some((mode) => mode.id === "auto") === true) {
+                  sessionsWithoutNativeAuto.delete(started.sessionId);
+                } else {
+                  sessionsWithoutNativeAuto.add(started.sessionId);
+                }
+              }),
+              Effect.andThen(
+                Scope.addFinalizer(
+                  scope,
+                  Effect.sync(() => sessionsWithoutNativeAuto.delete(started.sessionId)),
+                ),
+              ),
+            ),
+          ),
           Effect.tap(
             (started) =>
               options.onSessionStarted?.(started, input.cwd, {
@@ -436,7 +456,13 @@ export function makeAntigravityAcpAdapterFlavor(
           request,
         }),
     },
-    permissionDisposition: antigravityPermissionDisposition,
+    permissionDisposition: (policy, request) =>
+      antigravityPermissionDisposition(
+        policy.runtimeMode === "auto" && sessionsWithoutNativeAuto.has(request.sessionId)
+          ? { ...policy, runtimeMode: "approval-required" }
+          : policy,
+        request,
+      ),
     approvalOptions: antigravityApprovalOptions,
     approvalPresentation: antigravityApprovalPresentation,
     extractPermissionQuestion: (request) => {

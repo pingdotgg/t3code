@@ -3093,6 +3093,59 @@ describe("AntigravityAdapter runtime mode ceiling", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("asks about T3 tools under Auto while the session lacks agy's own Auto", () =>
+    Effect.gen(function* () {
+      const t3ToolCall = Effect.fn("t3ToolCall")(function* (nativeAuto: boolean) {
+        const reply = yield* Deferred.make<EffectAcpSchema.RequestPermissionResponse>();
+        const modes = agyModes();
+        const agy = yield* openAgyHarness({
+          runtimeMode: "auto",
+          runtime: {
+            modes: nativeAuto
+              ? {
+                  ...modes,
+                  availableModes: [...modes.availableModes, { id: "auto", name: "Auto" }],
+                }
+              : modes,
+            onSetMode: () => Effect.succeed({}),
+            onPrompt: (_payload, _options, ctrl) =>
+              ctrl
+                .requestPermission({
+                  sessionId: SESSION_ID,
+                  toolCall: {
+                    toolCallId: "t3-call",
+                    title: "Run mcp_t3-code_t3_thread_list?",
+                    kind: "execute",
+                    status: "pending",
+                  },
+                  options: [
+                    { optionId: "allow", name: "Allow", kind: "allow_once" },
+                    { optionId: "deny", name: "Deny", kind: "reject_once" },
+                  ],
+                })
+                .pipe(
+                  Effect.flatMap((response) => Deferred.succeed(reply, response)),
+                  Effect.as(END_TURN),
+                ),
+          },
+        });
+        const turn = yield* agy.thread.startTurn("list threads");
+        const asked = yield* Effect.raceFirst(
+          turn.awaitRequest().pipe(Effect.as(true)),
+          Deferred.await(reply).pipe(Effect.as(false)),
+        );
+        if (asked) {
+          const request = yield* turn.awaitRequest();
+          yield* turn.respond({ requestId: request.id, decision: "decline" });
+        }
+        yield* turn.awaitTerminal();
+        return asked;
+      });
+      assert.isTrue(yield* t3ToolCall(false));
+      assert.isFalse(yield* t3ToolCall(true));
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("leaving Plan keeps the permission mode the thread has now", () =>
     Effect.gen(function* () {
       const agy = yield* openAgyHarness({ runtimeMode: "full-access", interactionMode: "plan" });
