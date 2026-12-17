@@ -1,0 +1,81 @@
+# Desktop control
+
+Desktop control lets an agent in one of the owner's threads see the Mac the server runs on, use it
+like a person at the keyboard, and draw on the screen to show the person things. It exists only
+when the server starts with `T3CODE_FEATURE_FLAGS` containing `desktop_control`. With the flag, the
+`enableDesktopControl` server setting (Settings > Labs, on by default) turns it off and on again
+without a restart; turning it off ends the helper, which takes the agent's cursor and ink with it.
+
+There is one mode, and it is permissive on purpose: no dry runs, confirmations, refusals or waits.
+Add a limit only when the maintainers ask for one. A stop on the Mac (Escape twice, the pill's Stop, or Control-Option-Space) reaches the server as a helper event with no request id. It interrupts the thread that last used the desktop, and the server refuses that thread's desktop calls until its run changes, because a model may keep calling tools after its turn is interrupted. Those keys stop only while the agent is at work, so Escape stays Escape otherwise.
+
+The command grammar follows [freefall](https://github.com/walidboulanouar/freefall) by Walid
+Boulanouar (MIT, "Copyright (c) 2026 Freefall contributors"). The pointer handling follows what
+OpenAI's Skydive was observed to do. No code from either is copied; any freefall code copied in
+later keeps its notice in the file that holds it.
+
+## Shape
+
+- **Tools.** `desktop_observe` (a screenshot of one display, the front app, the pointer and every
+  ink mark) and `desktop_act` (one command per line). They live in the server so every client and
+  every provider gets them as MCP tools. The thread's own agent plans; frames go only to the
+  provider that thread already uses.
+- **Helper.** `native/desktop-control/DesktopControl.swift`, built like the Apple Speech helper and
+  shipped only in the macOS desktop app. The server starts it on first use and keeps it running,
+  because the overlay and a borrowed pointer outlive a single call. One JSON request per stdin
+  line, one reply per stdout line, strictly in order (see the file's header).
+- **Finding it.** `T3CODE_DESKTOP_CONTROL_HELPER`, then the path the desktop app passes in its
+  bootstrap (`desktopControlHelperPath`), then `native/desktop-control/build/<arch>/` in a dev
+  checkout (`node apps/desktop/scripts/build-desktop-control.mjs`). Without one, the tools fail
+  with a plain reason.
+- **Coordinates.** Screenshot pixels of one display, long edge at most 1568 (the size Claude reads
+  images at). The service maps them to global points; displays left of or above the main one have
+  negative origins. Ink comes back in the pixels of the display it is on.
+- **Click finder.** `click "the Send button"` (and the other pointer verbs) asks a Holo-3.1 server
+  for the point, set by `desktopControlClickFinderUrl` and its secret key. The agent plans; Holo
+  only grounds, so the agent's provider never changes. A described line is found on the screen as
+  the lines before it left it, so a batch runs in runs split at each description. Holo answers
+  0–1000 per axis on whatever image it gets; an ultrawide shrunk to 1568 is too small to read, so
+  above a 1.6× shrink it looks again at the half around its first guess. Its server and runbook:
+  [07_desktop-control-click-finder.md](../operations/07_desktop-control-click-finder.md).
+- **Frames.** One JPEG per look serves both the agent and the click finder. While an agent works
+  and a click finder is set, the service takes a quiet frame of its display every second and has
+  the click finder read it ahead (`truhub_prefetch`), so a click usually finds its image cached
+  (about 0.4 s instead of 1.1 s). Quiet frames don't touch the pill; they stop 20 s after the
+  agent's last call.
+
+## Traps
+
+- **The pointer is borrowed, not avoided.** Clicks, drags and scrolls hide the cursor, warp the
+  real pointer to each target, post ordinary HID events, and at the end of the batch warp it to
+  where the person's own movements left it (tracked by a listen-only tap that ignores events
+  tagged with field 42). Clicked windows come to the front; that is accepted. Sending clicks to a
+  background app by PID was tried and TextEdit ignores them.
+- **Hiding the cursor from a background process needs a private call**,
+  `CGSSetConnectionProperty(cid, cid, "SetsCursorInBackground", 1)`, resolved with `dlsym`. If it
+  is missing the cursor just stays visible. A one-second lease shows it again if a batch hangs;
+  macOS shows it when the helper exits.
+- **Why Swift, not `osascript`.** A JXA overlay was tried: it cannot override `drawRect:`, cannot
+  hand a `CGColor` to a layer, and its animation callbacks crashed `osascript`. The helper also
+  needs an event tap and ScreenCaptureKit.
+- **Permissions follow the responsible app.** macOS checks Screen Recording and Accessibility
+  against TruHub when the desktop app started the server, or the terminal otherwise. The helper
+  inherits them; it needs no grants of its own.
+- **Screenshots include the overlay on purpose**, so the agent sees its own cursor and ink; the
+  observe result also lists the marks with their ids. The pill is the exception: it is left out,
+  and the agent's own clicks on it are ignored.
+- **The pill and the menu bar item need a real app.** The helper runs as an accessory app, since a
+  prohibited one gets no clicks, and carries an embedded `Info.plist`: macOS 26 shows menu bar
+  items only for processes with a bundle identity.
+
+## Proving it
+
+- `Commands.test.ts`: the grammar, ink included, and that one bad line runs nothing.
+- `DesktopControl.test.ts`, with a fake `MacHelper` and click finder: pixel-to-point mapping on a
+  scaled secondary display, ink mapped both ways, line statuses after a failure, a stop ending the
+  turn, description clicks split into runs and zoomed on an ultrawide, and the turned-off and
+  non-macOS errors.
+- With the flag unset no tool is registered, so `AgentContextBudget.test.ts` is unchanged.
+- A real pass on a Mac with both permissions: click, double-click, drag, type and scroll in
+  TextEdit while the person's pointer ends where it started, and ink visible in the next
+  screenshot.

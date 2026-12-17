@@ -2467,6 +2467,8 @@
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
   "852caba091be79ab": "Auf einem Mac neue Worktrees aus einem im T3-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
+  "c873e51e3965beb2": "Desktop control",
+  "7be7f740600f9efc": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. On the Mac, press Escape twice, the Stop button or Control-Option-Space to stop an agent. Set up clicking by description in Settings on web or desktop.",
   "bfe8496c33b2169d": "Komprimierung im Hintergrund",
   "6bcab932555ed08c": "Berichte gehen an das T3-Team. Ein von dir angeforderter Bericht wird dir zuerst in einer Karte mit einer Übersicht der letzten Runden angezeigt. Aktiviere dort „Unterhaltung mitsenden“, um die Nachrichten der Runden hinzuzufügen, um die es im Bericht geht.",
   "e16a9dad2a2b646f": "Verbinde eine Umgebung, um ihre Betas auszuprobieren.",
@@ -5888,6 +5890,26 @@
       }
     ]
   ],
+  "6c3b2394d99eacaf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used your screen ", ["count"], " time"],
+        "other": ["Used your screen ", ["count"], " times"]
+      }
+    ]
+  ],
+  "737b50439e3649a4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use your screen ", ["count"], " time"],
+        "other": ["Tried to use your screen ", ["count"], " times"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -8115,6 +8137,8 @@
   "8f87dd57633cf866": "Genehmigung nötig",
   "775c4a4f12684201": "Braucht deine Eingabe",
   "7648cd8201317d85": "Fehlgeschlagen",
+  "3621b68bdaed7854": "Skipped",
+  "5e55e4da58af383f": ["Found at (", ["x"], ", ", ["y"], ")"],
   "cfc3f175863ddf0f": "Gestoppt",
   "914c456caa0095e0": [["provider"], "-Plugins werden geladen"],
   "51922e4821d3a5fd": [["provider"], "-MCP-Server werden gestartet"],
@@ -14309,6 +14333,15 @@
   "60c30249e2f08911": "kontingent",
   "d3763974939986f2": "prozent",
   "0f31682a17c49180": [["used"], " % verbraucht"],
+  "53ec1cebbb971918": "Looking at your screen",
+  "d53256adbb418272": "Looked at your screen",
+  "05df9cef0bf1764d": "Using your screen",
+  "59d00d0d503a1f46": "Acted on your screen",
+  "ab83ae0458ce774a": ["Display ", ["display"]],
+  "cc3c6ff3d14b4a93": "1 mark on screen",
+  "afef61656018669f": [["count"], " marks on screen"],
+  "5ba39b2ddc2f451b": "1 command",
+  "1d990ea9290fef93": [["count"], " commands"],
   "c7f781342da64658": ["Gleichmäßiges Tempo: jetzt ", ["elapsed"], " % verbraucht"],
   "e38451cf750023a4": [
     "Gleichmäßiges Tempo: ",

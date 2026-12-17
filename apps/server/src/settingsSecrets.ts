@@ -242,9 +242,16 @@ function mapSecretFieldGroups(
   );
 
   const kev = mapFields({ kevApiKey: settings.kevApiKey }, ["kevApiKey"], () => "kev-api-key");
+  const clickFinder = mapFields(
+    { desktopControlClickFinderKey: settings.desktopControlClickFinderKey },
+    ["desktopControlClickFinderKey"],
+    () => "desktop-control-click-finder-key",
+  );
   return {
     ...settings,
     kevApiKey: kev.kevApiKey as ServerSettings["kevApiKey"],
+    desktopControlClickFinderKey:
+      clickFinder.desktopControlClickFinderKey as ServerSettings["desktopControlClickFinderKey"],
     cloudSpeechCredentials: mapFields(
       settings.cloudSpeechCredentials,
       voiceSecretFields,
@@ -332,7 +339,12 @@ export function withoutRedirectedSecrets(
   };
   const simlockHosts = new Map(current.simlockDeviceHosts.map((host) => [host.id, host]));
   return {
-    ...rebound(next, current, "kevApiKey", "kevUrl"),
+    ...rebound(
+      rebound(next, current, "kevApiKey", "kevUrl"),
+      current,
+      "desktopControlClickFinderKey",
+      "desktopControlClickFinderUrl",
+    ),
     providerInstances: Object.fromEntries(
       Object.entries(next.providerInstances).map(([instanceId, instance]) => {
         const fields = providerSecretDestinations.get(instance.driver);

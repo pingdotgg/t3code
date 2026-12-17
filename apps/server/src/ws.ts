@@ -2449,6 +2449,7 @@ export const layerServerConfigWsRpc = (options: {
           secretRequestReferences: true,
           featureFlags: {
             secretProviders: featureFlags.secretProviders,
+            desktopControl: featureFlags.desktopControl,
           },
           ...Option.match(scratchWorkspaceRoot, {
             onNone: () => ({}),

@@ -1,3 +1,4 @@
+import { DesktopCallCard } from "./DesktopCallCard";
 import { readAloudController } from "../../speech/readAloud";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
@@ -2147,6 +2148,7 @@ const TimelineRowContent = memo(function TimelineRowContent({
                   row.kind === "html-render" ||
                   row.kind === "sent-message" ||
                   row.kind === "bot-message" ||
+                  row.kind === "desktop-call" ||
                   row.kind === "home-widget" ||
                   row.kind === "mcp-app" ||
                   row.kind === "viewed-images"
@@ -2202,6 +2204,7 @@ const TimelineRowContent = memo(function TimelineRowContent({
         <SentMessageTimelineRow row={row} continuesBot={continuesBot} />
       ) : null}
       {row.kind === "bot-message" ? <BotMessageTimelineRow row={row} /> : null}
+      {row.kind === "desktop-call" ? <DesktopCallCard row={row} /> : null}
       {row.kind === "home-widget" ? <HomeWidgetTimelineRow /> : null}
       {row.kind === "viewed-images" ? <ViewedImagesTimelineRow row={row} /> : null}
       {row.kind === "mcp-app" ? <McpAppTimelineRow row={row} /> : null}

@@ -1,0 +1,238 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { describe, expect, it } from "@effect/vitest";
+import { RunId, ThreadId } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+
+import * as ServerConfig from "../config.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
+import * as ClickFinder from "./ClickFinder.ts";
+import * as DesktopControl from "./DesktopControl.ts";
+
+const info: DesktopControl.HelperInfo = {
+  displays: [
+    { id: 1, x: 0, y: 0, width: 1728, height: 1117, main: true },
+    { id: 2, x: -3440, y: -407, width: 3440, height: 1440, main: false },
+  ],
+  front: { pid: 7, name: "TextEdit" },
+  pointer: { x: -1720, y: 313 },
+  accessibility: true,
+  screenRecording: true,
+  ink: [{ id: 4, shape: "circle", points: [{ x: -1720, y: 313 }], radius: 43 }],
+};
+
+const thread = { threadId: ThreadId.make("thread-a") };
+
+const setup = (options: {
+  readonly enabled?: boolean;
+  readonly platform?: NodeJS.Platform;
+  readonly act?: DesktopControl.HelperActOutput;
+  readonly stops?: Queue.Queue<DesktopControl.StopReason>;
+  /** What the click finder answers, in turn; unset means none is set up. */
+  readonly found?: ReadonlyArray<{ readonly x: number; readonly y: number }>;
+}) => {
+  const captures: Array<DesktopControl.CaptureOptions | undefined> = [];
+  const asked: Array<{ readonly width: number; readonly description: string }> = [];
+  const answers = [...(options.found ?? [])];
+  const finder = ClickFinder.ClickFinder.of({
+    configured: Effect.succeed(options.found !== undefined),
+    prefetch: () => Effect.void,
+    locate: (frame, description) =>
+      Effect.suspend(() => {
+        asked.push({ width: frame.width, description });
+        const answer = answers.shift();
+        return options.found === undefined || answer === undefined
+          ? Effect.fail(new ClickFinder.ClickFinderError({ reason: "No click finder." }))
+          : Effect.succeed(answer);
+      }),
+  });
+  const sent: Array<ReadonlyArray<DesktopControl.HelperStep>> = [];
+  const interrupted: Array<{ threadId: string; reason: string }> = [];
+  const shell = { run: RunId.make("run-1") };
+  const helper = DesktopControl.MacHelper.of({
+    info: Effect.succeed(info),
+    capture: (_display, _size, captureOptions) =>
+      Effect.sync(() => {
+        captures.push(captureOptions);
+        return `frame${captures.length}`;
+      }),
+    stop: Effect.void,
+    stops: options.stops === undefined ? Stream.never : Stream.fromQueue(options.stops),
+    act: (steps) =>
+      Effect.sync(() => {
+        sent.push(steps);
+        return options.act ?? { results: steps.map(() => ({ status: "done" as const })) };
+      }),
+  });
+  const turns = DesktopControl.Turns.of({
+    current: () => Effect.sync(() => ({ run: shell.run })),
+    interrupt: (threadId, reason) => Effect.sync(() => void interrupted.push({ threadId, reason })),
+  });
+  const layer = Layer.effect(DesktopControl.DesktopControl, DesktopControl.make()).pipe(
+    Layer.provide(Layer.succeed(DesktopControl.MacHelper, helper)),
+    Layer.provide(Layer.succeed(HostProcess.Platform, options.platform ?? "darwin")),
+    Layer.provide(Layer.succeed(DesktopControl.Turns, turns)),
+    Layer.provide(Layer.succeed(ClickFinder.ClickFinder, finder)),
+    Layer.provide(
+      ServerSettingsService.layerTest({ enableDesktopControl: options.enabled ?? true }),
+    ),
+    Layer.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "t3-desktop-control-test-" }).pipe(
+        Layer.provide(NodeServices.layer),
+      ),
+    ),
+  );
+  return { sent, interrupted, shell, captures, asked, layer };
+};
+
+describe("DesktopControl", () => {
+  it.effect("maps screenshot pixels to the display's global points and reports every line", () => {
+    const { sent, layer } = setup({
+      act: {
+        results: [{ status: "done" }, { status: "failed", detail: "no-such-app" }],
+      },
+    });
+    return Effect.gen(function* () {
+      const desktop = yield* DesktopControl.DesktopControl;
+      const observed = yield* desktop.observe({ display: 1 }, thread);
+      // 3440 points wide is scaled to 1568 pixels.
+      expect(observed.screenshot).toMatchObject({ width: 1568, height: 656 });
+      expect(observed.pointer).toEqual({ x: 784, y: 328 });
+      expect(observed.ink).toEqual([
+        { id: "#4", shape: "circle", display: 1, points: [{ x: 784, y: 328 }], radius: 20 },
+      ]);
+      expect(observed.displays.map((d) => [d.width, d.height])).toEqual([
+        [1568, 1014],
+        [1568, 656],
+      ]);
+
+      const result = yield* desktop.act(
+        { display: 1, commands: 'click 0 0\nopen "Nope"\ncircle 784 328 20 teal' },
+        thread,
+      );
+      const [click, , circle] = sent[0]!;
+      expect(click!.kind === "click" && click!.at.x).toBeCloseTo(-3440 + 0.5 / (1568 / 3440));
+      expect(circle).toMatchObject({
+        kind: "ink",
+        shape: "circle",
+        radius: 20 / (1568 / 3440),
+        color: "#30b0c7",
+      });
+      expect(result.results.map((r) => r.status)).toEqual(["done", "failed", "skipped"]);
+      expect(result.results[1]!.detail).toContain("No app by that name");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect(
+    "finds a description on the screen the lines before it left, closer on an ultrawide",
+    () => {
+      const { sent, captures, asked, layer } = setup({
+        found: [
+          { x: 500, y: 500 },
+          { x: 250, y: 100 },
+        ],
+      });
+      return Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        const result = yield* desktop.act(
+          { display: 1, commands: 'press cmd+n\nclick "the Send button"\ntype "hi"' },
+          thread,
+        );
+        // The press runs alone, then the frame is taken, then the click and typing run together.
+        expect(sent.map((steps) => steps.map((step) => step.kind))).toEqual([
+          ["press"],
+          ["click", "type"],
+        ]);
+        // The ultrawide frame is 1568 wide, so the finder looks again at the half around its guess.
+        expect(asked.map((question) => question.width)).toEqual([1568, 1568]);
+        expect(captures[1]).toEqual({ rect: { x: 860, y: 0, width: 1720, height: 1440 } });
+        const click = sent[1]![0]!;
+        expect(click.kind === "click" && click.at).toEqual({ x: -2150, y: -263 });
+        expect(result.results.map((line) => line.status)).toEqual(["done", "done", "done"]);
+        expect(result.results[1]!.found).toEqual({ x: 588, y: 65 });
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect("a description click without a click finder fails its line and skips the rest", () => {
+    const { sent, layer } = setup({});
+    return Effect.gen(function* () {
+      const desktop = yield* DesktopControl.DesktopControl;
+      const result = yield* desktop.act(
+        { commands: 'press cmd+n\nclick "Send"\ntype "hi"' },
+        thread,
+      );
+      expect(sent).toHaveLength(1);
+      expect(result.results).toEqual([
+        { line: "press cmd+n", status: "done", seconds: 0 },
+        { line: 'click "Send"', status: "failed", detail: "No click finder.", seconds: 0 },
+        { line: 'type "hi"', status: "skipped" },
+      ]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("runs nothing when a line does not parse, and says which", () => {
+    const { sent, layer } = setup({});
+    return Effect.gen(function* () {
+      const desktop = yield* DesktopControl.DesktopControl;
+      const error = yield* Effect.flip(
+        desktop.act({ commands: "click 1 1\nclick 99999 1" }, thread),
+      );
+      expect(error).toMatchObject({ _tag: "DesktopCommandError", line: 2 });
+      expect(sent).toEqual([]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect(
+    "a stop from the Mac ends the caller's turn and refuses that turn until a new one",
+    () =>
+      Effect.gen(function* () {
+        const stops = yield* Queue.unbounded<DesktopControl.StopReason>();
+        const { interrupted, shell, sent, layer } = setup({ stops });
+        yield* Effect.gen(function* () {
+          const desktop = yield* DesktopControl.DesktopControl;
+          yield* desktop.act({ commands: "click 1 1" }, thread);
+          yield* Queue.offer(stops, "escape");
+          yield* Effect.yieldNow;
+          expect(interrupted).toEqual([
+            {
+              threadId: "thread-a",
+              reason: "The user pressed Escape twice, which stops desktop control",
+            },
+          ]);
+          const refused = yield* Effect.flip(desktop.act({ commands: "click 2 2" }, thread));
+          expect(refused.message).toContain("stopped desktop control for this turn");
+          expect(sent).toHaveLength(1);
+
+          shell.run = RunId.make("run-2");
+          yield* desktop.act({ commands: "click 3 3" }, thread);
+          expect(sent).toHaveLength(2);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect("refuses while turned off in Settings, or off macOS", () => {
+    const off = setup({ enabled: false });
+    const linux = setup({ platform: "linux" });
+    return Effect.gen(function* () {
+      const turnedOff = yield* Effect.flip(
+        DesktopControl.DesktopControl.pipe(
+          Effect.flatMap((desktop) => desktop.observe({}, thread)),
+          Effect.provide(off.layer),
+        ),
+      );
+      expect(turnedOff.message).toContain("turned off in TruHub Settings");
+      const notMac = yield* Effect.flip(
+        DesktopControl.DesktopControl.pipe(
+          Effect.flatMap((desktop) => desktop.act({ commands: "click 1 1" }, thread)),
+          Effect.provide(linux.layer),
+        ),
+      );
+      expect(notMac.message).toContain("only when the TruHub server runs on macOS");
+      expect(linux.sent).toEqual([]);
+    });
+  });
+});

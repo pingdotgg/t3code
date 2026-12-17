@@ -1,3 +1,4 @@
+import { desktopToolOf } from "@t3tools/client-runtime/work-log/desktop-call";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -90,6 +91,7 @@ import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { Shimmer } from "../../ui/Shimmer.tsx";
+import { DesktopCallCard } from "./DesktopCallCard.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
@@ -1873,6 +1875,9 @@ const ActivityGroup = memo(function ActivityGroup(props: {
   }
   if (item.type === "proposed_plan")
     return <ProposedPlan planId={item.id} markdown={item.markdown} />;
+  if (item.type === "dynamic_tool" && desktopToolOf(item.toolName) !== null) {
+    return <DesktopCallCard item={item} />;
+  }
   if (item.type === "subagent") {
     return <Subagents entry={entry} />;
   }

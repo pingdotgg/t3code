@@ -2471,6 +2471,8 @@
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "eaa192350a5a77de": "Fast worktree checkout",
   "852caba091be79ab": "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+  "c873e51e3965beb2": "Desktop control",
+  "7be7f740600f9efc": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. On the Mac, press Escape twice, the Stop button or Control-Option-Space to stop an agent. Set up clicking by description in Settings on web or desktop.",
   "bfe8496c33b2169d": "Background compaction",
   "6bcab932555ed08c": "Reports go to the T3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "e16a9dad2a2b646f": "Connect an environment to try its betas.",
@@ -5806,6 +5808,26 @@
       }
     ]
   ],
+  "6c3b2394d99eacaf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used your screen ", ["count"], " time"],
+        "other": ["Used your screen ", ["count"], " times"]
+      }
+    ]
+  ],
+  "737b50439e3649a4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use your screen ", ["count"], " time"],
+        "other": ["Tried to use your screen ", ["count"], " times"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -7946,6 +7968,8 @@
   "8f87dd57633cf866": "Needs approval",
   "775c4a4f12684201": "Needs your input",
   "7648cd8201317d85": "Failed",
+  "3621b68bdaed7854": "Skipped",
+  "5e55e4da58af383f": ["Found at (", ["x"], ", ", ["y"], ")"],
   "cfc3f175863ddf0f": "Stopped",
   "914c456caa0095e0": ["Loading ", ["provider"], " plugins"],
   "51922e4821d3a5fd": ["Starting ", ["provider"], " MCP servers"],
@@ -14043,6 +14067,15 @@
   "60c30249e2f08911": "quota",
   "d3763974939986f2": "percent",
   "0f31682a17c49180": [["used"], "% used"],
+  "53ec1cebbb971918": "Looking at your screen",
+  "d53256adbb418272": "Looked at your screen",
+  "05df9cef0bf1764d": "Using your screen",
+  "59d00d0d503a1f46": "Acted on your screen",
+  "ab83ae0458ce774a": ["Display ", ["display"]],
+  "cc3c6ff3d14b4a93": "1 mark on screen",
+  "afef61656018669f": [["count"], " marks on screen"],
+  "5ba39b2ddc2f451b": "1 command",
+  "1d990ea9290fef93": [["count"], " commands"],
   "c7f781342da64658": ["Even pace: ", ["elapsed"], "% used by now"],
   "e38451cf750023a4": [
     "Even pace: ",

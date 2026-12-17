@@ -1518,6 +1518,26 @@
       }
     ]
   ],
+  "6c3b2394d99eacaf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used your screen ", ["count"], " time"],
+        "other": ["Used your screen ", ["count"], " times"]
+      }
+    ]
+  ],
+  "737b50439e3649a4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use your screen ", ["count"], " time"],
+        "other": ["Tried to use your screen ", ["count"], " times"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -10802,6 +10822,20 @@
   "5c40f1cc9782862d": "Нажмите, чтобы показать аккаунт",
   "e8077c880effb48e": "Нажмите, чтобы скрыть аккаунт",
   "6df4c22a9ae17336": "Управление использованием",
+  "53ec1cebbb971918": "Looking at your screen",
+  "d53256adbb418272": "Looked at your screen",
+  "05df9cef0bf1764d": "Using your screen",
+  "59d00d0d503a1f46": "Acted on your screen",
+  "8033aceca9685662": ["Display ", ["_gt_1"]],
+  "5ba39b2ddc2f451b": "1 command",
+  "5e783836c87fc2a6": [["_gt_1"], " commands"],
+  "3cffc69d7386aa18": [["_gt_1"], " done"],
+  "765fda6dbb820853": [["_gt_1"], " failed"],
+  "7676a71abe7ae9ee": [["_gt_1"], " skipped"],
+  "cc3c6ff3d14b4a93": "1 mark on screen",
+  "279df2e2e824006c": [["_gt_1"], " marks on screen"],
+  "3621b68bdaed7854": "Skipped",
+  "3a2f46bf51e86213": ["Found at (", ["_gt_1"], ", ", ["_gt_2"], ")"],
   "afdcf9a76edcdcff": ["Добавлено строк: ", ["additions"], ", удалено: ", ["deletions"]],
   "4c363d865e9f082e": "Выберите проект",
   "348af08b0abfeedd": "Добавьте проект",
@@ -19554,6 +19588,13 @@
   "a9a30551ce8c448f": "Хосты устройств Simlock",
   "852caba091be79ab": "На Mac клонировать новые рабочие деревья из копии, закешированной в домашней папке T3, вместо записи каждого файла. Если это невозможно, используется обычный checkout Git. При выключении кеш удаляется.",
   "eaa192350a5a77de": "Быстрый checkout рабочих деревьев",
+  "56a0bddcdf00e4e2": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. To stop an agent, press Escape twice, the Stop button at the top of its window, or Control-Option-Space.",
+  "c873e51e3965beb2": "Desktop control",
+  "ccf627a7ff271d53": "Click finder URL",
+  "031db09221cee2c2": "A Holo-3.1 server that finds things on screen from a description, so agents can click \"the Send button\" instead of guessing pixels. Leave empty to turn this off.",
+  "2653cc8bdd5727ea": "Click finder key",
+  "4a55f210ffc11a00": "Sent as a bearer token to the click finder above. Kept in this server's secret store.",
+  "a4721b5160a2b6dd": "Clear click finder key",
   "c883c4e2a030429c": "На выбранных компьютерах используются разные режимы обратной связи от агентов.",
   "81db114dcfa23e26": "Обратная связь от агентов",
   "ec7623deed751c05": [
@@ -24113,6 +24154,7 @@
   "6c09c8eca7fa5da8": "Хосты устройств Simlock (альфа)",
   "f64cfb78d6194173": "бета альфа simlock callstack симулятор эмулятор ios android пул аренда шлюз",
   "53893f6abff70b43": "бета быстрый checkout рабочего дерева клон apfs copy-on-write кеш macos скорость",
+  "3694b29d688f4f17": "computer use screen mouse keyboard click type agents control mac desktop screenshot",
   "7980d0b2268783f3": "отправить звук микрофона диктовка назначение речь голос stt расшифровка окружение компьютер согласие конфиденциальность облако OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "микрофон ввод звук устройство порядок приоритет предпочтительный",
   "a2fbf8687257120c": "речь голос клавиатура горячая клавиша удержание переключение авто",

@@ -2561,6 +2561,8 @@
   "7f4410b72f4ab572": ["Бета: ", ["feature"]],
   "eaa192350a5a77de": "Быстрый checkout рабочих деревьев",
   "852caba091be79ab": "На Mac клонировать новые рабочие деревья из копии, закешированной в домашней папке T3, вместо записи каждого файла. Если это невозможно, используется обычный checkout Git. При выключении кеш удаляется.",
+  "c873e51e3965beb2": "Desktop control",
+  "7be7f740600f9efc": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. On the Mac, press Escape twice, the Stop button or Control-Option-Space to stop an agent. Set up clicking by description in Settings on web or desktop.",
   "bfe8496c33b2169d": "Фоновое сжатие",
   "6bcab932555ed08c": "Отчёты отправляются команде T3. Запрошенный вами отчёт сначала показывается вам в карточке с обзором последних ходов. Чтобы добавить текст сообщений из ходов, к которым относится отчёт, включите в ней «Включить переписку».",
   "e16a9dad2a2b646f": "Подключите окружение, чтобы попробовать его бета-функции.",
@@ -6196,6 +6198,26 @@
       }
     ]
   ],
+  "6c3b2394d99eacaf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used your screen ", ["count"], " time"],
+        "other": ["Used your screen ", ["count"], " times"]
+      }
+    ]
+  ],
+  "737b50439e3649a4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use your screen ", ["count"], " time"],
+        "other": ["Tried to use your screen ", ["count"], " times"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -8812,6 +8834,8 @@
   "8f87dd57633cf866": "Нужно подтверждение",
   "775c4a4f12684201": "Нужен ваш ответ",
   "7648cd8201317d85": "Ошибка",
+  "3621b68bdaed7854": "Skipped",
+  "5e55e4da58af383f": ["Found at (", ["x"], ", ", ["y"], ")"],
   "cfc3f175863ddf0f": "Остановлено",
   "914c456caa0095e0": ["Загрузка плагинов ", ["provider"]],
   "51922e4821d3a5fd": ["Запуск MCP-серверов ", ["provider"]],
@@ -15121,6 +15145,15 @@
   "60c30249e2f08911": "квота",
   "d3763974939986f2": "процент",
   "0f31682a17c49180": ["Израсходовано ", ["used"], "%"],
+  "53ec1cebbb971918": "Looking at your screen",
+  "d53256adbb418272": "Looked at your screen",
+  "05df9cef0bf1764d": "Using your screen",
+  "59d00d0d503a1f46": "Acted on your screen",
+  "ab83ae0458ce774a": ["Display ", ["display"]],
+  "cc3c6ff3d14b4a93": "1 mark on screen",
+  "afef61656018669f": [["count"], " marks on screen"],
+  "5ba39b2ddc2f451b": "1 command",
+  "1d990ea9290fef93": [["count"], " commands"],
   "c7f781342da64658": [
     "При равномерном темпе: к этому моменту было бы израсходовано ",
     ["elapsed"],

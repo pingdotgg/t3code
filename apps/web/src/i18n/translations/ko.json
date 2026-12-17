@@ -1221,6 +1221,26 @@
       }
     ]
   ],
+  "6c3b2394d99eacaf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used your screen ", ["count"], " time"],
+        "other": ["Used your screen ", ["count"], " times"]
+      }
+    ]
+  ],
+  "737b50439e3649a4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use your screen ", ["count"], " time"],
+        "other": ["Tried to use your screen ", ["count"], " times"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -9287,6 +9307,20 @@
   "5c40f1cc9782862d": "클릭하여 계정 표시",
   "e8077c880effb48e": "클릭하여 계정 숨기기",
   "6df4c22a9ae17336": "사용량 관리",
+  "53ec1cebbb971918": "Looking at your screen",
+  "d53256adbb418272": "Looked at your screen",
+  "05df9cef0bf1764d": "Using your screen",
+  "59d00d0d503a1f46": "Acted on your screen",
+  "8033aceca9685662": ["Display ", ["_gt_1"]],
+  "5ba39b2ddc2f451b": "1 command",
+  "5e783836c87fc2a6": [["_gt_1"], " commands"],
+  "3cffc69d7386aa18": [["_gt_1"], " done"],
+  "765fda6dbb820853": [["_gt_1"], " failed"],
+  "7676a71abe7ae9ee": [["_gt_1"], " skipped"],
+  "cc3c6ff3d14b4a93": "1 mark on screen",
+  "279df2e2e824006c": [["_gt_1"], " marks on screen"],
+  "3621b68bdaed7854": "Skipped",
+  "3a2f46bf51e86213": ["Found at (", ["_gt_1"], ", ", ["_gt_2"], ")"],
   "afdcf9a76edcdcff": ["추가 ", ["additions"], "개, 삭제 ", ["deletions"], "개"],
   "4c363d865e9f082e": "프로젝트 선택",
   "348af08b0abfeedd": "프로젝트 추가",
@@ -17345,6 +17379,13 @@
   "a9a30551ce8c448f": "Simlock 기기 호스트",
   "852caba091be79ab": "Mac에서 모든 파일을 쓰는 대신 T3 홈 폴더에 캐시된 체크아웃에서 새 워크트리를 복제합니다. 불가능하면 Git의 일반 체크아웃을 사용합니다. 끄면 캐시가 삭제됩니다.",
   "eaa192350a5a77de": "빠른 워크트리 체크아웃",
+  "56a0bddcdf00e4e2": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. To stop an agent, press Escape twice, the Stop button at the top of its window, or Control-Option-Space.",
+  "c873e51e3965beb2": "Desktop control",
+  "ccf627a7ff271d53": "Click finder URL",
+  "031db09221cee2c2": "A Holo-3.1 server that finds things on screen from a description, so agents can click \"the Send button\" instead of guessing pixels. Leave empty to turn this off.",
+  "2653cc8bdd5727ea": "Click finder key",
+  "4a55f210ffc11a00": "Sent as a bearer token to the click finder above. Kept in this server's secret store.",
+  "a4721b5160a2b6dd": "Clear click finder key",
   "c883c4e2a030429c": "선택한 컴퓨터의 에이전트 피드백 모드가 서로 다릅니다.",
   "81db114dcfa23e26": "에이전트 피드백",
   "ec7623deed751c05": [
@@ -21669,6 +21710,7 @@
   "6c09c8eca7fa5da8": "Simlock 기기 호스트(알파)",
   "f64cfb78d6194173": "베타 알파 simlock callstack 시뮬레이터 에뮬레이터 iOS Android 풀 임대 게이트웨이",
   "53893f6abff70b43": "베타 빠른 워크트리 체크아웃 복제 apfs copy-on-write 캐시 macOS 속도",
+  "3694b29d688f4f17": "computer use screen mouse keyboard click type agents control mac desktop screenshot",
   "7980d0b2268783f3": "마이크 오디오 보내기 받아쓰기 대상 음성 stt 받아쓰기 환경 머신 동의 개인정보 클라우드 OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "마이크 입력 오디오 장치 순서 우선순위 선호",
   "a2fbf8687257120c": "음성 키보드 단축키 길게 누르기 전환 자동",

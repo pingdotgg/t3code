@@ -40,7 +40,8 @@ interface LabsEnvironment {
 type MachineBetaSetting =
   | "fastWorktreeCheckout"
   | "threadGroupsEnabled"
-  | "backgroundCompactionEnabled";
+  | "backgroundCompactionEnabled"
+  | "enableDesktopControl";
 
 const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly mode: AgentFeedbackMode;
@@ -182,6 +183,9 @@ function LabsSettings() {
   const feedback = environments.filter(
     (entry) => entry.config.environment.capabilities.agentFeedback === true,
   );
+  const desktopControl = environments.filter(
+    (entry) => entry.config.featureFlags?.desktopControl === true,
+  );
   return (
     <SettingsPage>
       <GroupedSection
@@ -237,6 +241,25 @@ function LabsSettings() {
               key={entry.environmentId}
               environment={entry}
               setting="fastWorktreeCheckout"
+            />
+          ))}
+        </GroupedSection>
+      )}
+      {desktopControl.length === 0 ? null : (
+        <GroupedSection
+          key="desktop-control"
+          title={m(msg`Beta: ${{ feature: m(msg("Desktop control")) }}`)}
+          footer={m(
+            msg(
+              "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. On the Mac, press Escape twice, the Stop button or Control-Option-Space to stop an agent. Set up clicking by description in Settings on web or desktop.",
+            ),
+          )}
+        >
+          {desktopControl.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="enableDesktopControl"
             />
           ))}
         </GroupedSection>

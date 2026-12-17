@@ -1,3 +1,8 @@
+import {
+  type DesktopCall,
+  desktopToolOf,
+  parseDesktopCall,
+} from "@t3tools/client-runtime/work-log/desktop-call";
 import * as DateTime from "effect/DateTime";
 import { type M, mSource, msg, plural, part } from "gt-react";
 import {
@@ -724,6 +729,13 @@ type MessagesTimelineRowContent =
       createdAt: string;
       status: "running" | "completed" | "failed";
     } & BotMessageCall)
+  | ({
+      /** A `desktop_observe` or `desktop_act` call, shown as a card of what the agent did. */
+      kind: "desktop-call";
+      id: string;
+      createdAt: string;
+      status: "running" | "completed" | "failed";
+    } & Omit<DesktopCall, "failed">)
   | {
       kind: "home-widget";
       id: string;
@@ -923,7 +935,7 @@ function deriveSupersededAttemptFolds(
       timelineEntryIsPersistentResourceCard(entry) ||
       liveSubagentEntryIds.has(entry.id) ||
       (entry.kind === "work" &&
-        (entry.entry.itemType === "system_notice" || botMessageCallOf(entry.entry) !== null))
+        (entry.entry.itemType === "system_notice" || standaloneToolCall(entry.entry)))
     ) {
       continue;
     }
@@ -1458,7 +1470,7 @@ function deriveTurnFolds(input: {
         continue;
       }
       if (entry.kind === "work" && entry.entry.questionAnswer !== undefined) continue;
-      if (entry.kind === "work" && botMessageCallOf(entry.entry) !== null) continue;
+      if (entry.kind === "work" && standaloneToolCall(entry.entry)) continue;
       hiddenEntryIds.add(entry.id);
     }
     if (hiddenEntryIds.size === 0) {
@@ -1781,6 +1793,47 @@ function botMessageRow(
   };
 }
 
+/** Rows that stand alone instead of folding into the tool-call log. */
+function standaloneToolCall(entry: WorkLogEntry): boolean {
+  return botMessageCallOf(entry) !== null || desktopCallOf(entry) !== null;
+}
+
+type ParsedDesktopCall = DesktopCall;
+
+const parsedDesktopCalls = new WeakMap<object, ParsedDesktopCall | null>();
+
+function desktopCallOf(entry: WorkLogEntry): ParsedDesktopCall | null {
+  const item = entry.projectedItem?.item ?? entry.structuredPayload;
+  if (item?.type !== "dynamic_tool") return null;
+  const tool = desktopToolOf(item.toolName);
+  if (tool === null) return null;
+  let parsed = parsedDesktopCalls.get(item);
+  if (parsed === undefined) {
+    parsed = parseDesktopCall(tool, item.input, item.output);
+    parsedDesktopCalls.set(item, parsed);
+  }
+  return parsed;
+}
+
+function desktopCallRow(
+  entry: Extract<TimelineEntry, { kind: "work" }>,
+  call: ParsedDesktopCall,
+  running: boolean,
+): Extract<MessagesTimelineRow, { kind: "desktop-call" }> {
+  const item = entry.entry.projectedItem?.item ?? entry.entry.structuredPayload;
+  const failed =
+    call.failed || workEntryDisplayIndicatesToolFailure(entry.entry) || item?.status === "failed";
+  const { failed: _failed, ...shown } = call;
+  return {
+    kind: "desktop-call",
+    id: entry.id,
+    historyEndOrdinal: timelineEntryHistoryOrdinal(entry),
+    createdAt: entry.createdAt,
+    status: failed ? "failed" : running && item?.status !== "completed" ? "running" : "completed",
+    ...shown,
+  };
+}
+
 // Hide delegation rows only when task ids identify durable child cards; prompts can repeat.
 function withoutSubagentDelegationRows(entries: ReadonlyArray<TimelineEntry>) {
   const childrenByRun = new Map<RunId, Set<string>>();
@@ -1843,7 +1896,7 @@ function workShownAsFinalAnswerOnly(
   const work = entry.entry;
   const item = work.projectedItem?.item;
   return (
-    botMessageCallOf(work) !== null ||
+    standaloneToolCall(work) ||
     (item?.type === "approval_request" &&
       pendingApprovalRequestIds?.has(item.requestId) === true) ||
     work.questionAnswer !== undefined ||
@@ -1959,7 +2012,7 @@ function timelineRowEntries(
       (entry) =>
         entry.kind !== "work" ||
         !workEntryHiddenByToolCallVisibility(entry.entry, visibility) ||
-        botMessageCallOf(entry.entry) !== null ||
+        standaloneToolCall(entry.entry) ||
         // Keep deferred-turn anchors so their fold stays reachable even when tool calls are hidden.
         entry.entry.projectedItem?.item.deferredWork?.deferredTurn === true,
     );
@@ -2233,7 +2286,7 @@ export function deriveMessagesTimelineRows(
       const entry = timelineEntries[index]!;
       if (
         entry.kind !== "work" ||
-        botMessageCallOf(entry.entry) !== null ||
+        standaloneToolCall(entry.entry) ||
         isHiddenDeferredTurnAnchor(entry.entry) ||
         entry.entry.tone === "error" ||
         entry.entry.sourceActivityKind === "runtime.error" ||
@@ -2577,6 +2630,13 @@ export function deriveMessagesTimelineRows(
         );
         continue;
       }
+      const desktopCall = desktopCallOf(timelineEntry.entry);
+      if (desktopCall !== null) {
+        nextRows.push(
+          desktopCallRow(timelineEntry, desktopCall, workEntryIsInActiveRun(timelineEntry.entry)),
+        );
+        continue;
+      }
       if (
         isPendingApproval(timelineEntry.entry) ||
         (timelineEntry.entry.itemType === "error" &&
@@ -2605,7 +2665,7 @@ export function deriveMessagesTimelineRows(
           if (
             !nextEntry ||
             nextEntry.kind !== "work" ||
-            botMessageCallOf(nextEntry.entry) !== null ||
+            standaloneToolCall(nextEntry.entry) ||
             standaloneTrailingWorkEntryIds.has(nextEntry.id) ||
             isHiddenDeferredTurnAnchor(nextEntry.entry) ||
             nextEntry.entry.sourceActivityKind === "context-compaction" ||
@@ -3451,6 +3511,11 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.text === bb.text &&
         a.error === bb.error
       );
+    }
+
+    case "desktop-call": {
+      const bd = b as typeof a;
+      return a.createdAt === bd.createdAt && a.status === bd.status && a.key === bd.key;
     }
 
     case "home-widget": {

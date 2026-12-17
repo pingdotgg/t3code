@@ -1350,6 +1350,26 @@
       }
     ]
   ],
+  "6c3b2394d99eacaf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used your screen ", ["count"], " time"],
+        "other": ["Used your screen ", ["count"], " times"]
+      }
+    ]
+  ],
+  "737b50439e3649a4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use your screen ", ["count"], " time"],
+        "other": ["Tried to use your screen ", ["count"], " times"]
+      }
+    ]
+  ],
   "2fdb19ea67ff5c1b": [
     [
       "count",
@@ -9917,6 +9937,20 @@
   "5c40f1cc9782862d": "Clique para revelar a conta",
   "e8077c880effb48e": "Clique para ocultar a conta",
   "6df4c22a9ae17336": "Gerenciar uso",
+  "53ec1cebbb971918": "Looking at your screen",
+  "d53256adbb418272": "Looked at your screen",
+  "05df9cef0bf1764d": "Using your screen",
+  "59d00d0d503a1f46": "Acted on your screen",
+  "8033aceca9685662": ["Display ", ["_gt_1"]],
+  "5ba39b2ddc2f451b": "1 command",
+  "5e783836c87fc2a6": [["_gt_1"], " commands"],
+  "3cffc69d7386aa18": [["_gt_1"], " done"],
+  "765fda6dbb820853": [["_gt_1"], " failed"],
+  "7676a71abe7ae9ee": [["_gt_1"], " skipped"],
+  "cc3c6ff3d14b4a93": "1 mark on screen",
+  "279df2e2e824006c": [["_gt_1"], " marks on screen"],
+  "3621b68bdaed7854": "Skipped",
+  "3a2f46bf51e86213": ["Found at (", ["_gt_1"], ", ", ["_gt_2"], ")"],
   "afdcf9a76edcdcff": [["additions"], " adições, ", ["deletions"], " remoções"],
   "4c363d865e9f082e": "Escolha um projeto",
   "348af08b0abfeedd": "Adicione um projeto",
@@ -18326,6 +18360,13 @@
   "a9a30551ce8c448f": "Hosts de dispositivos Simlock",
   "852caba091be79ab": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta T3 home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",
   "eaa192350a5a77de": "Checkout rápido de worktree",
+  "56a0bddcdf00e4e2": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. To stop an agent, press Escape twice, the Stop button at the top of its window, or Control-Option-Space.",
+  "c873e51e3965beb2": "Desktop control",
+  "ccf627a7ff271d53": "Click finder URL",
+  "031db09221cee2c2": "A Holo-3.1 server that finds things on screen from a description, so agents can click \"the Send button\" instead of guessing pixels. Leave empty to turn this off.",
+  "2653cc8bdd5727ea": "Click finder key",
+  "4a55f210ffc11a00": "Sent as a bearer token to the click finder above. Kept in this server's secret store.",
+  "a4721b5160a2b6dd": "Clear click finder key",
   "c883c4e2a030429c": "As máquinas selecionadas usam modos diferentes de feedback dos agentes.",
   "81db114dcfa23e26": "Feedback dos agentes",
   "ec7623deed751c05": [
@@ -22753,6 +22794,7 @@
   "6c09c8eca7fa5da8": "Hosts de dispositivos Simlock (alfa)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulador emulador ios android pool lease gateway",
   "53893f6abff70b43": "beta rápido worktree checkout clonar apfs copy-on-write cache macos velocidade",
+  "3694b29d688f4f17": "computer use screen mouse keyboard click type agents control mac desktop screenshot",
   "7980d0b2268783f3": "enviar áudio do microfone ditado destino fala voz stt transcrição ambiente máquina consentimento privacidade nuvem OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "microfone entrada áudio dispositivo ordem prioridade preferido",
   "a2fbf8687257120c": "fala voz teclado atalho manter pressionado alternar automático",

@@ -49,6 +49,7 @@ export const NEVER_FOR_BOTS: ReadonlySet<string> = new Set([
     "t3_messaging_contacts",
     "t3_messaging_send",
     "t3_messaging_read",
+    // Desktop control acts as the person at the Mac the server runs on.
   ].map((tool) => mcpToolName(T3_MCP_SERVER_NAME, tool)),
 ]);
 

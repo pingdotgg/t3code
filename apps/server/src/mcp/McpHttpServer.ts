@@ -22,6 +22,7 @@ import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effec
 import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
   AuthSessionId,
+  DesktopControlError,
   DeviceToolError,
   managedCapabilityDenial,
   OrchestratorMcpFailure,
@@ -93,6 +94,13 @@ import {
 } from "@t3tools/provider-core/server/mcpSession";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
+import {
+  DesktopActToolkit,
+  DesktopObserveTool,
+  DesktopObserveToolkit,
+} from "./toolkits/desktop/tools.ts";
+import * as DesktopHandlers from "./toolkits/desktop/handlers.ts";
+import * as DesktopControl from "../desktopControl/DesktopControl.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
 import { FeedbackToolkit } from "./toolkits/feedback/tools.ts";
@@ -1089,6 +1097,32 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
 
 const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
 const isDeviceToolError = Schema.is(DeviceToolError);
+const isDesktopControlError = Schema.is(DesktopControlError);
+
+const registerDesktopObserve = Effect.fn("McpHttpServer.registerDesktopObserve")(function* () {
+  const desktop = yield* DesktopControl.DesktopControl;
+  const bots = yield* BotThreads.BotThreads;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const built = yield* decodeAsAdvertised(DesktopObserveToolkit);
+  yield* registerImageTool(
+    DesktopObserveTool,
+    (payload) =>
+      built
+        .handle("desktop_observe", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(
+        Effect.provideService(DesktopControl.DesktopControl, desktop),
+        Effect.provideService(BotThreads.BotThreads, bots),
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+      ),
+    "screenshot",
+    (error) =>
+      isDesktopControlError(error) || isOrchestratorMcpFailure(error)
+        ? error.message
+        : (parameterValidationMessage(error) ?? "Desktop screenshot failed."),
+  );
+});
 
 const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(function* () {
   const htmlRender = yield* HtmlRender.HtmlRender;
@@ -1730,6 +1764,18 @@ export const layerDeviceToolkit = Layer.mergeAll(
   layerDeviceScreenshotRegistration,
 );
 
+/** Desktop control exists only with the `desktop_control` flag (docs/internals/19_desktop-control.md). */
+const layerDesktopToolkit = Layer.unwrap(
+  Effect.map(Effect.serviceOption(FeatureFlags.FeatureFlags), (flags) =>
+    Option.isSome(flags) && flags.value.desktopControl
+      ? Layer.mergeAll(
+          toolkitRegistration(DesktopActToolkit, DesktopHandlers.layerAct),
+          imageToolRegistration(registerDesktopObserve(), DesktopHandlers.layerObserve),
+        ).pipe(Layer.provide(DesktopControl.layer))
+      : Layer.empty,
+  ),
+);
+
 /**
  * `McpServer` for in-process calls, which provide `McpInvocationContext`
  * around `callTool` as the auth middleware does for each /mcp request.
@@ -1801,6 +1847,7 @@ export const layerTools = Layer.mergeAll(
   layerBotFleetToolkit,
   layerBotConfigureToolkit,
   layerMessagingToolkit,
+  layerDesktopToolkit,
   layerExtensionToolkit,
 );
 
