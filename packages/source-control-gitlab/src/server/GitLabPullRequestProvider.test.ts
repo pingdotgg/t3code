@@ -381,6 +381,7 @@ describe("getChangeRequest base freshness", () => {
     viewerCanMerge: true,
     reviewerIds: [],
     reviewerUsers: [],
+    headSha: "a".repeat(40),
   };
 
   const readWith = (
@@ -444,6 +445,7 @@ describe("merge request reads", () => {
     viewerCanMerge: true,
     reviewerIds: [],
     reviewerUsers: [],
+    headSha: "a".repeat(40),
   };
 
   const countingProvider = Effect.gen(function* () {
@@ -557,9 +559,12 @@ describe("merge request reads", () => {
       const granted = yield* provider.getViewerPermissions(reference);
       host.viewerCanMerge = false;
       const revoked = yield* provider.getViewerPermissions(reference);
+      const withHead = yield* provider.getViewerPermissions({ ...reference, includeHeadSha: true });
 
       expect(granted.actions).toContain("merge");
       expect(revoked.actions).not.toContain("merge");
+      expect("headSha" in granted).toBe(false);
+      expect(withHead.headSha).toBe("a".repeat(40));
     }),
   );
 
@@ -847,6 +852,7 @@ describe("review decisions", () => {
     viewerCanMerge: true,
     reviewerIds: [],
     reviewerUsers: [],
+    headSha: "a".repeat(40),
   };
   const providerWith = (
     getListStates: GitLabPullRequestCli.GitLabPullRequestCli["Service"]["getListStates"],

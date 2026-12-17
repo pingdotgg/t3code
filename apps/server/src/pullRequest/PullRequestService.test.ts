@@ -1890,6 +1890,82 @@ it.effect("refuses a merge or review whose head moved past expectedHeadSha and p
   }),
 );
 
+it.effect(
+  "reuses headSha from getViewerPermissions without calling getChangeRequest and checks permissions first",
+  () =>
+    Effect.gen(function* () {
+      const head = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
+      const permissionCalls: Array<{ readonly includeHeadSha?: boolean | undefined }> = [];
+      const pinned: Array<string | undefined> = [];
+      const reviewed: Array<string | undefined> = [];
+      let canMerge = true;
+      let allowedVerdicts: ReadonlyArray<"comment" | "approve" | "request-changes"> = [
+        "comment",
+        "approve",
+        "request-changes",
+      ];
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            getViewerPermissions: (input) =>
+              Effect.sync(() => {
+                permissionCalls.push({ includeHeadSha: input.includeHeadSha });
+                return {
+                  actions: canMerge ? ["merge"] : [],
+                  comment: true,
+                  resolve: true,
+                  verdicts: allowedVerdicts,
+                  requestReviewers: true,
+                  ...(input.includeHeadSha === true ? { headSha: head } : {}),
+                };
+              }),
+            getChangeRequest: () => Effect.die("Unexpected detail read"),
+            getChangeRequestSummary: () => Effect.succeed(changeRequest(1, "2026-09-03T00:00:00Z")),
+            runAction: (input) => Effect.sync(() => void pinned.push(input.expectedHeadSha)),
+            submitReview: (input) => Effect.sync(() => void reviewed.push(input.expectedHeadSha)),
+          }),
+        ],
+      });
+      const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+      const approval = { ...reference, verdict: "approve" as const, body: "", comments: [] };
+
+      yield* service.runAction({ ...reference, action: "merge", expectedHeadSha: "0a1b2c3d4" });
+      yield* service.submitReview({ ...approval, expectedHeadSha: "0a1b2c3d4" });
+      assert.deepStrictEqual(pinned, [head]);
+      assert.deepStrictEqual(reviewed, [head]);
+
+      const actionMismatch = yield* Effect.flip(
+        service.runAction({ ...reference, action: "merge", expectedHeadSha: "deadbeef" }),
+      );
+      assert.include(actionMismatch.message, `The head is now ${head}, not deadbeef.`);
+
+      const reviewMismatch = yield* Effect.flip(
+        service.submitReview({ ...approval, expectedHeadSha: "deadbeef" }),
+      );
+      assert.include(reviewMismatch.message, `The head is now ${head}, not deadbeef.`);
+
+      canMerge = false;
+      allowedVerdicts = ["comment"];
+      const forbiddenAction = yield* Effect.flip(
+        service.runAction({ ...reference, action: "merge", expectedHeadSha: "deadbeef" }),
+      );
+      assert.include(forbiddenAction.message, "write access");
+
+      const forbiddenReview = yield* Effect.flip(
+        service.submitReview({ ...approval, expectedHeadSha: "deadbeef" }),
+      );
+      assert.include(forbiddenReview.message, "write access");
+
+      assert.deepStrictEqual(
+        permissionCalls,
+        Array.from({ length: 6 }, () => ({ includeHeadSha: true })),
+      );
+    }),
+);
+
 it.effect("publishes a merge for immediate settlement only after host confirmation", () =>
   Effect.gen(function* () {
     const mergedAt = "2026-09-03T02:00:00.000Z";

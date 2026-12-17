@@ -572,4 +572,31 @@ describe("Meituan pull requests", () => {
         expect(authCalls).toBe(6);
       }),
   );
+
+  it.effect("returns headSha from getViewerPermissions only when includeHeadSha is true", () =>
+    Effect.gen(function* () {
+      const provider = yield* Provider.make.pipe(
+        Effect.provide(
+          layerFor((input) =>
+            Effect.succeed(
+              TestHost.processOutput(
+                input.args[0] === "auth"
+                  ? "Logged in to http://git.sankuai.com as reviewer (via CLI)"
+                  : JSON.stringify(pullRequest),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      const basePermissions = yield* provider.getViewerPermissions(repositoryRef);
+      const withHead = yield* provider.getViewerPermissions({
+        ...repositoryRef,
+        includeHeadSha: true,
+      });
+
+      expect("headSha" in basePermissions).toBe(false);
+      expect(withHead.headSha).toBe(pullRequest.fromRef.commitId);
+    }),
+  );
 });

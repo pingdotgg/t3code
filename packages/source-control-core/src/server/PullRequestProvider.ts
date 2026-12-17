@@ -367,6 +367,10 @@ export const PullRequestWebOrigin = Context.Reference<string | null>(
   { defaultValue: () => null },
 );
 
+export type ProviderViewerPermissions = PullRequestViewerPermissions & {
+  readonly headSha?: string | null | undefined;
+};
+
 export interface PullRequestProviderApi {
   readonly configuredWebOrigin?: (input: {
     readonly cwd: string;
@@ -537,8 +541,9 @@ export interface PullRequestProviderApi {
     input: ProviderRepositoryRef & {
       readonly number: number;
       readonly includeUpdateBranch?: boolean;
+      readonly includeHeadSha?: boolean;
     },
-  ) => Effect.Effect<PullRequestViewerPermissions, PullRequestProviderError>;
+  ) => Effect.Effect<ProviderViewerPermissions, PullRequestProviderError>;
 
   readonly getDiff: (
     input: ProviderRepositoryRef & {
