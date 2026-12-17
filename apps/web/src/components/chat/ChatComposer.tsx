@@ -1887,7 +1887,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     resetComposerTrigger,
   ]);
 
-  const composerSessionKey = `${draftId ?? ""}:${activeThreadId ?? ""}:${isLiteralPendingAnswer}`;
+  const composerIdentityKey = `${draftId ?? ""}:${activeThreadId ?? ""}`;
+  const [shownComposerIdentityKey, setShownComposerIdentityKey] = useState(composerIdentityKey);
+  // Only a draft or thread switch closes these; an answer-mode change in the same thread keeps them.
+  if (shownComposerIdentityKey !== composerIdentityKey) {
+    setShownComposerIdentityKey(composerIdentityKey);
+    setPreviewFileId(null);
+    setAddProviderRequest(null);
+  }
+  const composerSessionKey = `${composerIdentityKey}:${isLiteralPendingAnswer}`;
   const [shownComposerSessionKey, setShownComposerSessionKey] = useState(composerSessionKey);
   if (shownComposerSessionKey !== composerSessionKey) {
     setShownComposerSessionKey(composerSessionKey);
@@ -1895,8 +1903,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setComposerHighlightedSearchKey(null);
     setComposerSubmissionError(null);
     setProviderInputSubmissionError(null);
-    setPreviewFileId(null);
-    setAddProviderRequest(null);
     const pendingAnswer = activePendingProgress?.customAnswer;
     const { cursor, trigger } = composerStateAtPromptEnd(
       typeof pendingAnswer === "string" ? pendingAnswer : prompt,
