@@ -22,6 +22,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { withThreadRuntimeMode } from "@t3tools/client-runtime/state/resume-thread";
 import {
   type ChatAttachment,
   type EnvironmentId,
@@ -399,25 +400,26 @@ export function sendMessage(
         });
   const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
-  const compaction = input.compactFirst
-    ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
-        environmentId: input.environmentId,
-        input: {
-          threadId: input.threadId,
-          message: {
-            messageId: MessageId.make(randomUUID()),
-            role: "user",
-            text: "/compact",
-            attachments: [],
-            idleCompaction: "onReturn",
+  const sendCompaction = () =>
+    input.compactFirst
+      ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
+          environmentId: input.environmentId,
+          input: {
+            threadId: input.threadId,
+            message: {
+              messageId: MessageId.make(randomUUID()),
+              role: "user",
+              text: "/compact",
+              attachments: [],
+              idleCompaction: "onReturn",
+            },
+            ...(modelSelection ? { modelSelection } : {}),
+            runtimeMode,
+            interactionMode,
+            dispatchMode: "queue",
           },
-          ...(modelSelection ? { modelSelection } : {}),
-          runtimeMode,
-          interactionMode,
-          dispatchMode: "queue",
-        },
-      })
-    : null;
+        })
+      : null;
   const send = () =>
     runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
       environmentId: input.environmentId,
@@ -440,11 +442,23 @@ export function sendMessage(
         ...(input.freshContext ? { freshContext: true } : {}),
       },
     });
-  return (
-    compaction === null
-      ? send()
-      : compaction.then((result) => (result._tag === "Success" ? send() : result))
-  ).then((result) => {
+  return withThreadRuntimeMode({
+    thread: {
+      environmentId: input.environmentId,
+      id: input.threadId,
+      runtimeMode: thread.projection.thread.runtimeMode,
+    },
+    runtimeMode,
+    createdAt: new Date().toISOString(),
+    setRuntimeMode: (request) =>
+      runAtomCommand(appAtomRegistry, threadEnvironment.setRuntimeMode, request),
+    run: () => {
+      const compaction = sendCompaction();
+      return compaction === null
+        ? send()
+        : compaction.then((result) => (result._tag === "Success" ? send() : result));
+    },
+  }).then((result) => {
     if (result._tag === "Success" && pick !== undefined) {
       updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
         current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },

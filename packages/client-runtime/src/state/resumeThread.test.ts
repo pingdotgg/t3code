@@ -3,10 +3,71 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resumeThread } from "./resumeThread.ts";
+import { resumeThread, withThreadRuntimeMode } from "./resumeThread.ts";
 
 const runId = RunId.make("run-limited");
 const failure = AsyncResult.failure(Cause.fail(new Error("not connected")));
+
+describe("withThreadRuntimeMode", () => {
+  it("saves the selected permissions before sending on an existing thread", async () => {
+    const { calls, base } = setup();
+    await withThreadRuntimeMode({
+      thread: base.thread,
+      runtimeMode: "approval-required",
+      createdAt: base.createdAt,
+      setRuntimeMode: base.setRuntimeMode,
+      run: async () => {
+        calls.push({ command: "send", input: undefined });
+        return AsyncResult.success(undefined);
+      },
+    });
+
+    expect(calls).toEqual([
+      {
+        command: "setRuntimeMode",
+        input: {
+          threadId: base.thread.id,
+          runtimeMode: "approval-required",
+          createdAt: base.createdAt,
+        },
+      },
+      { command: "send", input: undefined },
+    ]);
+  });
+
+  it("does not send when the server rejects the permission change", async () => {
+    const { calls, base } = setup();
+    const result = await withThreadRuntimeMode({
+      thread: base.thread,
+      runtimeMode: "approval-required",
+      createdAt: base.createdAt,
+      setRuntimeMode: async () => failure,
+      run: async () => {
+        calls.push({ command: "send", input: undefined });
+        return AsyncResult.success(undefined);
+      },
+    });
+
+    expect(result).toEqual(failure);
+    expect(calls).toEqual([]);
+  });
+
+  it("sends without updating an unchanged runtime mode", async () => {
+    const { calls, base } = setup();
+    await withThreadRuntimeMode({
+      thread: base.thread,
+      runtimeMode: base.runtimeMode,
+      createdAt: base.createdAt,
+      setRuntimeMode: base.setRuntimeMode,
+      run: async () => {
+        calls.push({ command: "send", input: undefined });
+        return AsyncResult.success(undefined);
+      },
+    });
+
+    expect(calls.map((call) => call.command)).toEqual(["send"]);
+  });
+});
 
 function setup(options: { readonly startTurnFails?: boolean } = {}) {
   const calls: Array<{ readonly command: string; readonly input: unknown }> = [];

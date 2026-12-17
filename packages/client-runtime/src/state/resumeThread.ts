@@ -5,6 +5,7 @@ import type {
   StartThreadTurnInput,
 } from "../operations/index.ts";
 import type { AtomCommandResult } from "./runtime.ts";
+import { AsyncResult } from "effect/reactivity";
 import type {
   EnvironmentId,
   MessageId,
@@ -19,6 +20,32 @@ type Command<Input, E> = (request: {
   readonly environmentId: EnvironmentId;
   readonly input: Input;
 }) => Promise<AtomCommandResult<unknown, E>>;
+
+/** Existing threads use their saved runtime mode for each turn. */
+export async function withThreadRuntimeMode<A, E>(input: {
+  readonly thread: {
+    readonly environmentId: EnvironmentId;
+    readonly id: ThreadId;
+    readonly runtimeMode: RuntimeMode;
+  };
+  readonly runtimeMode: RuntimeMode;
+  readonly createdAt: string;
+  readonly setRuntimeMode: Command<SetThreadRuntimeModeInput, E>;
+  readonly run: () => Promise<AtomCommandResult<A, E>>;
+}): Promise<AtomCommandResult<A, E>> {
+  if (input.runtimeMode !== input.thread.runtimeMode) {
+    const saved = await input.setRuntimeMode({
+      environmentId: input.thread.environmentId,
+      input: {
+        threadId: input.thread.id,
+        runtimeMode: input.runtimeMode,
+        createdAt: input.createdAt,
+      },
+    });
+    if (saved._tag === "Failure") return AsyncResult.failure(saved.cause);
+  }
+  return input.run();
+}
 
 /** Resolves to the first failed command's result, or the last successful one. */
 export async function resumeThread<E>(input: {
