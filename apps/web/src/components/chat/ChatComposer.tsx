@@ -1343,6 +1343,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [isComposerModelPickerOpen, setIsComposerModelPickerOpen] = useState(false);
   const isMobileViewport = useMediaQuery("max-sm");
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
+  const suggestionHintMousePressRef = useRef(false);
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const hasSoftwareKeyboard = useHasSoftwareKeyboard();
   const [isComposerFocused, setIsComposerFocused] = useState(false);
@@ -4965,6 +4966,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (
+                        // The placeholder ignores pointer events so clicks reach the editor; only this hint opts back in.
                         <button
                           type="button"
                           tabIndex={-1}
@@ -4972,18 +4974,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           className="pointer-events-auto relative ms-2 -top-px inline-flex cursor-pointer rounded pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 [&:hover_kbd]:text-foreground"
                           onPointerDown={(event) => {
                             event.preventDefault();
-                            if (!isCoarsePointer && event.pointerType === "mouse") {
+                            // A mouse click here is usually aimed at the editor; inserting an agent-facing reply stays a deliberate Tab or tap.
+                            suggestionHintMousePressRef.current =
+                              !isCoarsePointer && event.pointerType === "mouse";
+                            if (suggestionHintMousePressRef.current) {
                               composerEditorRef.current?.focusAt(0);
                             }
                           }}
                           onClick={(event) => {
-                            if (
-                              !isCoarsePointer &&
-                              event.detail > 0 &&
-                              (!(event.nativeEvent instanceof PointerEvent) ||
-                                event.nativeEvent.pointerType === "mouse")
-                            )
-                              return;
+                            const focusOnly = suggestionHintMousePressRef.current;
+                            suggestionHintMousePressRef.current = false;
+                            if (focusOnly && event.detail > 0) return;
                             const accepted = promptSuggestionToAccept(
                               offeredPromptSuggestion,
                               promptRef.current,

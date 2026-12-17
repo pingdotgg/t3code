@@ -830,17 +830,11 @@ it("focuses the composer without accepting a suggestion when clicking the Tab hi
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
   await router.load();
-  await using _app = await render(<AppRoot router={router} />, { router: false });
-  const hint = page.getByText("⇥ Tab", { exact: true });
-  await expect.element(hint).toBeVisible();
-  hint.element().scrollIntoView({ block: "center" });
-  const bounds = hint.element().getBoundingClientRect();
-  const target = document.elementFromPoint(
-    bounds.x + bounds.width / 2,
-    bounds.y + bounds.height / 2,
-  );
-  expect(target).not.toBeNull();
-  await userEvent.click(target!);
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await page.getByRole("button", { name: "Use suggested prompt" }).click();
   const editor = page.getByTestId("composer-editor");
   await expect.element(editor).toHaveFocus();
   expect(editor.element().textContent).toBe("");
