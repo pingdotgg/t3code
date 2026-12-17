@@ -300,6 +300,7 @@ import {
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
   ClaudeAgentSdkQueryRunner,
   ClaudeAgentSdkQueryRunnerError,
+  claudeViewedIdlePolicy,
   ClaudeProviderCapabilities,
   ClaudeSettingsLaunchArgError,
   layerQueryRunner,
@@ -343,6 +344,7 @@ export {
   type ClaudePermissionRule,
 };
 
+const CLAUDE_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 const CLAUDE_AGENT_SDK_QUERY_PROTOCOL = "claude-agent-sdk.query" as const;
 
 interface ClaudeCacheCreation {
@@ -6840,6 +6842,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: adapterOptions.instanceId,
     driver: CLAUDE_PROVIDER,
+    viewedIdlePolicy: claudeViewedIdlePolicy,
     getCapabilities: Effect.fn("ClaudeAdapter.getCapabilities")(function () {
       return Effect.succeed(ClaudeProviderCapabilities);
     }),
@@ -17307,6 +17310,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           },
           getModelContextWindow: (selection) => claudeContextWindow(selection) ?? undefined,
           events: Stream.fromEffectRepeat(Queue.take(events)),
+          // Restarting the CLI and resuming costs seconds on the next message.
+          idleTimeoutMs: CLAUDE_IDLE_TIMEOUT_MS,
           backgroundTasksEndWithProcess: true,
           hasPendingBackgroundWork: Effect.gen(function* () {
             // A wakeup can be up to an hour out, past the idle timeout, and dies with the process.

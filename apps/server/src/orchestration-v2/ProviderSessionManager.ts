@@ -718,7 +718,11 @@ export const layerWithOptions = (
       }) => `${input.providerSessionId}\u0000${input.threadId}`;
       const isViewed = (entry: LiveSessionEntry, providerThreadId?: ProviderThreadId) => {
         if (providerThreadId === undefined) {
-          return [...entry.loadedProviderThreadKeyByThread.keys()].some(threadViewers.isViewed);
+          // A single-thread session belongs to the threads attached to it.
+          const threadIds = entry.supportsMultipleProviderThreads
+            ? entry.loadedProviderThreadKeyByThread.keys()
+            : entry.attachedThreadIds;
+          return [...threadIds].some(threadViewers.isViewed);
         }
         const pending = entry.idleThreadUnloads.get(providerThreadId);
         if (pending === undefined || !threadViewers.isViewed(pending.threadId)) return false;
@@ -740,8 +744,11 @@ export const layerWithOptions = (
           1,
           override ?? (canResume ? DEFAULT_IDLE_TIMEOUT_MS : NO_RESUME_IDLE_TIMEOUT_MS),
         );
+        // A test or caller override is exact; a runtime's own timeout still honours its viewed policy.
         const startedAt =
-          override === undefined && canResume ? yield* Clock.currentTimeMillis : undefined;
+          options.idleTimeoutMs === undefined && canResume
+            ? yield* Clock.currentTimeMillis
+            : undefined;
         const wait = Effect.gen(function* () {
           yield* Effect.sleep(Duration.millis(timeout));
           while (true) {
@@ -3844,7 +3851,7 @@ export const layerWithOptions = (
                     ? new Map()
                     : new Map([[input.threadId, mcpCredentialId]]),
                 supportsMultipleProviderThreads: shared,
-                viewedIdlePolicy: shared ? viewedIdlePolicy : undefined,
+                viewedIdlePolicy,
                 runtime,
                 exposedRuntime,
                 eventSubscribers,
