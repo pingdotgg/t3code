@@ -37,7 +37,7 @@ function textSidecars(path: string): [string, ...string[]] {
       v2,
       legacy,
     ];
-    return extension === ".rtf" ? v7 : [`${base}-v8.txt`, ...v7];
+    return extension === ".rtf" ? v7 : [`${base}-v9.txt`, `${base}-v8.txt`, ...v7];
   }
   return [v2, legacy];
 }
