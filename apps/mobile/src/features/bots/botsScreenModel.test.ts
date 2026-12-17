@@ -4,6 +4,7 @@ import { ProjectId, ThreadId, type BotsListResult } from "@t3tools/contracts";
 import {
   botCardSummary,
   botFormState,
+  botsProjectLinkItems,
   botsRouteProject,
   botsScreenState,
   canSetupMorningBrief,
@@ -12,7 +13,9 @@ import {
   morningBriefWallWarning,
   roomScheduleEditorDraft,
   roomSentSummary,
+  selectWorkflowsControlEnvironments,
 } from "./botsScreenModel";
+import { filterSettingsSections } from "../settings/settings-search";
 import { createDraft } from "../settings/scheduledTaskDraft";
 
 const list: BotsListResult = {
@@ -97,8 +100,45 @@ describe("the Bots screen's state", () => {
         isPending: false,
         canOperate: true,
         connected: true,
-      }).kind,
-    ).toBe("workflowsOff");
+        canWriteSettings: true,
+      }),
+    ).toEqual({
+      kind: "workflowsOff",
+      canEnable: true,
+      offline: false,
+      managedBy: null,
+    });
+    expect(
+      botsScreenState({
+        data: { ...list, workflowsEnabled: false },
+        error: null,
+        isPending: false,
+        canOperate: true,
+        connected: true,
+        canWriteSettings: false,
+      }),
+    ).toEqual({
+      kind: "workflowsOff",
+      canEnable: false,
+      offline: false,
+      managedBy: null,
+    });
+    expect(
+      botsScreenState({
+        data: { ...list, workflowsEnabled: false },
+        error: null,
+        isPending: false,
+        canOperate: true,
+        connected: true,
+        canWriteSettings: true,
+        managedWorkflowsBy: "Acme Corp",
+      }),
+    ).toEqual({
+      kind: "workflowsOff",
+      canEnable: false,
+      offline: false,
+      managedBy: "Acme Corp",
+    });
     expect(
       botsScreenState({
         data: { ...list, unregistered: "No project is registered at /repos/web." },
@@ -108,6 +148,54 @@ describe("the Bots screen's state", () => {
         connected: true,
       }),
     ).toEqual({ kind: "unregistered", message: "No project is registered at /repos/web." });
+  });
+
+  it("lists connected projects even while Workflows are off so mobile can turn them on", () => {
+    const configs = new Map([
+      ["env-on", { settings: { workflowsEnabled: true } }],
+      ["env-off", { settings: { workflowsEnabled: false } }],
+    ]);
+    const projects = [
+      { id: "p1", environmentId: "env-on", archivedAt: null },
+      { id: "p2", environmentId: "env-off", archivedAt: null },
+      { id: "p3", environmentId: "env-off", archivedAt: "2026-12-01T00:00:00Z" },
+      { id: "p4", environmentId: "env-disconnected", archivedAt: null },
+    ];
+    expect(botsProjectLinkItems(projects, configs)).toEqual([
+      { project: projects[0], workflowsEnabled: true },
+      { project: projects[1], workflowsEnabled: false },
+    ]);
+  });
+
+  it("selects connected servers for the Workflows toggle and matches Settings search to Labs", () => {
+    const environments = [
+      {
+        id: "on",
+        connection: { phase: "connected" },
+        serverConfig: { settings: { workflowsEnabled: true } },
+      },
+      {
+        id: "off",
+        connection: { phase: "connected" },
+        serverConfig: { settings: { workflowsEnabled: false } },
+      },
+      {
+        id: "offline",
+        connection: { phase: "disconnected" },
+        serverConfig: { settings: { workflowsEnabled: false } },
+      },
+      { id: "loading", connection: { phase: "connected" }, serverConfig: null },
+    ];
+    expect(selectWorkflowsControlEnvironments(environments, false).map((env) => env.id)).toEqual([
+      "on",
+      "off",
+    ]);
+    expect(selectWorkflowsControlEnvironments(environments, true).map((env) => env.id)).toEqual([
+      "off",
+    ]);
+    const sections = [{ rows: [{ id: "SettingsLabs", label: "Labs" }] }];
+    expect(filterSettingsSections(sections, "workflows")).toEqual(sections);
+    expect(filterSettingsSections(sections, "bots")).toEqual(sections);
   });
 
   it("opens a room only with the room workflow and the right to operate; sends once one is open", () => {

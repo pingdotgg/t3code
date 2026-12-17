@@ -36,6 +36,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
 import { BotsProjectLinks } from "../bots/BotsProjectLinks";
+import { WorkflowsLabsSection } from "../../fork/WorkflowsLabsSection";
 import { useProjects } from "../../state/entities";
 
 const TABS = [
@@ -354,6 +355,7 @@ export function WorkflowsScreen() {
           ))}
         </>
       )}
+      <WorkflowsLabsSection onlyWhenOff />
       <BotsProjectLinks projects={projects} />
     </ScreenScrollView>
   );

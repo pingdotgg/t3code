@@ -8,7 +8,12 @@ import {
   stopBotCommand,
 } from "@t3tools/client-runtime/bots";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentId, ThreadId, type BotListItem } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  isManagedSettingPath,
+  ThreadId,
+  type BotListItem,
+} from "@t3tools/contracts";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useRef, useState } from "react";
@@ -155,10 +160,16 @@ function BotsProjectScreen(props: { readonly environmentId: string; readonly pro
     serverEnvironment.botsList({ environmentId, input: { project } }),
   );
   const canOperate = useAtomValue(serverEnvironment.setBot.permissionAtom(environmentId));
+  const canWriteSettings = useAtomValue(
+    serverEnvironment.updateSettings.permissionAtom(environmentId),
+  );
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const environment = useEnvironmentPresentation(environmentId).presentation;
   const openBotRoom = useAtomCommand(serverEnvironment.openBotRoom, { reportFailure: false });
   const sendBotMessage = useAtomCommand(serverEnvironment.sendBotMessage, { reportFailure: false });
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const [opening, setOpening] = useState(false);
+  const [enablingWorkflows, setEnablingWorkflows] = useState(false);
   const stoppingRef = useRef(new Set<string>());
   const scrollRef = useRef<ScrollViewInstance>(null);
   const [editingRoom, setEditingRoom] = useState(false);
@@ -215,13 +226,34 @@ function BotsProjectScreen(props: { readonly environmentId: string; readonly pro
     draftRef.current = text;
     setDraftState(text);
   };
+  const managedWorkflowsBy = isManagedSettingPath(serverConfig?.managedPolicy, "workflowsEnabled")
+    ? (serverConfig?.managedPolicy?.organization ?? "your organization")
+    : null;
   const state = botsScreenState({
     data: query.data,
     error: query.error,
     isPending: query.isPending,
     canOperate,
     connected: environment?.connection.phase === "connected",
+    canWriteSettings,
+    managedWorkflowsBy,
   });
+
+  const enableWorkflows = () => {
+    if (enablingWorkflows) return;
+    setEnablingWorkflows(true);
+    void updateSettings({
+      environmentId,
+      input: { patch: { workflowsEnabled: true } },
+    }).then((result) => {
+      setEnablingWorkflows(false);
+      if (AsyncResult.isFailure(result)) {
+        Dialog.alert("Could not turn on Workflows", failureText(result));
+        return;
+      }
+      query.refresh();
+    });
+  };
 
   const roomText = async (text: string) => {
     if (sending) return;
@@ -367,7 +399,26 @@ function BotsProjectScreen(props: { readonly environmentId: string; readonly pro
           <EmptyState
             variant="plain"
             title="Workflows are off on this server"
-            detail="Turn on Workflows in Settings, then Labs, on the server's computer to use bots."
+            detail={
+              state.managedBy !== null
+                ? `Workflows are managed by ${state.managedBy} and cannot be changed here.`
+                : state.offline
+                  ? "Reconnect this server to turn on Workflows."
+                  : state.canEnable
+                    ? "Turn on Workflows to run project bots on this server."
+                    : "This session can't change server settings to turn on Workflows."
+            }
+            action={
+              state.canEnable ? (
+                <Button
+                  tone="primary"
+                  label={enablingWorkflows ? "Turning on…" : "Turn on Workflows"}
+                  loading={enablingWorkflows}
+                  disabled={enablingWorkflows}
+                  onPress={enableWorkflows}
+                />
+              ) : undefined
+            }
           />
         );
       case "unregistered":

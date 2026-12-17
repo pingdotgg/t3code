@@ -13,7 +13,12 @@ export type BotsScreenState =
   | { readonly kind: "offline" }
   | { readonly kind: "unsupported" }
   | { readonly kind: "error"; readonly message: string }
-  | { readonly kind: "workflowsOff" }
+  | {
+      readonly kind: "workflowsOff";
+      readonly canEnable: boolean;
+      readonly offline: boolean;
+      readonly managedBy: string | null;
+    }
   | { readonly kind: "unregistered"; readonly message: string }
   | {
       readonly kind: "ready";
@@ -36,6 +41,8 @@ export function botsScreenState(input: {
   readonly isPending: boolean;
   readonly canOperate: boolean;
   readonly connected: boolean;
+  readonly canWriteSettings?: boolean;
+  readonly managedWorkflowsBy?: string | null;
 }): BotsScreenState {
   if (input.data === null) {
     if (!input.connected) return { kind: "offline" };
@@ -48,7 +55,15 @@ export function botsScreenState(input: {
   }
   const list = input.data;
   if (list.unregistered !== undefined) return { kind: "unregistered", message: list.unregistered };
-  if (!list.workflowsEnabled) return { kind: "workflowsOff" };
+  if (!list.workflowsEnabled) {
+    const managedBy = input.managedWorkflowsBy ?? null;
+    return {
+      kind: "workflowsOff",
+      canEnable: input.connected && input.canWriteSettings === true && managedBy === null,
+      offline: !input.connected,
+      managedBy,
+    };
+  }
   return {
     kind: "ready",
     list,
@@ -63,6 +78,48 @@ export function botsScreenState(input: {
     canSend:
       input.canOperate && input.connected && list.room !== null && list.roomWorkflowRegistered,
   };
+}
+
+export interface BotsProjectLinkItem<P> {
+  readonly project: P;
+  readonly workflowsEnabled: boolean;
+}
+
+export interface WorkflowsEnvironmentCandidate {
+  readonly connection: { readonly phase: string };
+  readonly serverConfig: {
+    readonly settings: { readonly workflowsEnabled: boolean };
+  } | null;
+}
+
+/** Connected servers whose Workflows switch should show: all in Settings → Labs, or only off servers on the Workflows tab. */
+export function selectWorkflowsControlEnvironments<T extends WorkflowsEnvironmentCandidate>(
+  environments: readonly T[],
+  onlyWhenOff: boolean,
+): readonly T[] {
+  return environments.filter(
+    (environment) =>
+      environment.connection.phase === "connected" &&
+      environment.serverConfig != null &&
+      (!onlyWhenOff || environment.serverConfig.settings.workflowsEnabled !== true),
+  );
+}
+
+/** Non-archived projects on connected servers, including servers with Workflows off so mobile can enable them in one tap. */
+export function botsProjectLinkItems<
+  P extends { readonly environmentId: string; readonly archivedAt?: string | null },
+>(
+  projects: readonly P[],
+  configs: ReadonlyMap<string, { readonly settings: { readonly workflowsEnabled: boolean } }>,
+): ReadonlyArray<BotsProjectLinkItem<P>> {
+  const items: Array<BotsProjectLinkItem<P>> = [];
+  for (const project of projects) {
+    if (project.archivedAt != null) continue;
+    const config = configs.get(project.environmentId);
+    if (config === undefined) continue;
+    items.push({ project, workflowsEnabled: config.settings.workflowsEnabled === true });
+  }
+  return items;
 }
 
 /** The project a Bots link names, or null when `?project=` is missing or blank. */
