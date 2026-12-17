@@ -981,6 +981,8 @@ function checkThreadOperations(
 }
 
 const SIDEBAR_DRAG_DISTANCE = 6;
+// A group member's inset (`ps-5`).
+const SIDEBAR_GROUP_NEST_DISTANCE = 20;
 
 // dnd-kit's 20% edge zone at full speed runs the list away while the pointer rests near the bottom.
 const SIDEBAR_AUTO_SCROLL: AutoScrollOptions = { threshold: { x: 0, y: 0.05 }, acceleration: 3 };
@@ -1163,10 +1165,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     readonly activeKey: string;
     readonly activeSection: SidebarSection;
     readonly occurredAt: string;
+    readonly activationX: number | null;
     readonly activationY: number | null;
+    /** The pointer moved right by a member's indent, so the slot under a group joins it. */
+    readonly nest: boolean;
     readonly targetSection: SidebarSection | null;
     /** The group the dragged thread would join or stay in. */
     readonly targetGroup: string | null;
+    /** `targetGroup` when the drop nests. */
+    readonly nestedGroup: string | null;
     readonly contextDrag: boolean;
     /** How far drop hints and a row turning into a card can reach past the list end. */
     readonly reach: number;
@@ -2101,6 +2108,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (scroll.viewport.scrollTop !== scroll.top) scroll.viewport.scrollTop = scroll.top;
   };
   const moveThreadContextDrag = (point: { x: number; y: number }) => {
+    setDragState((current) => {
+      if (current === null || current.activationX === null) return current;
+      const nest = point.x - current.activationX >= SIDEBAR_GROUP_NEST_DISTANCE;
+      return current.nest === nest ? current : { ...current, nest };
+    });
     // Search results cannot reorder, so their context preview starts inside the list.
     const contextDrag = searchResultsListRef.current !== null || pointerOutsideThreadList(point);
     const scroll = dragScrollRef.current;
@@ -2388,6 +2400,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       activeSection,
       targetSection: activeSection,
       targetGroup: outlines.get(activeKey)?.group.id ?? null,
+      nestedGroup: outlines.get(activeKey)?.group.id ?? null,
       contextDrag: false,
       // Two labels, the hints, and a slim row turning into a card, less the space above the shelves
       // and the room the list gains for the labels.
@@ -2403,8 +2416,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             )
           : 0),
       occurredAt: new Date().toISOString(),
+      activationX:
+        event.activatorEvent instanceof PointerEvent ? event.activatorEvent.clientX : null,
       activationY:
         event.activatorEvent instanceof PointerEvent ? event.activatorEvent.clientY : null,
+      nest: false,
     });
   };
   const hasProjectFolders = projectFolders !== null && projectFolders.length > 0;
@@ -2555,17 +2571,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
   }, [listMotionPass, shelfLayoutKey]);
   const handleThreadDragOver = (event: DragOverEvent) => {
-    const target = event.over
-      ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
-      : null;
+    const activeKey = String(event.active.id);
+    const overId = event.over ? String(event.over.id) : null;
+    const resolve = (nest: boolean) =>
+      overId === null ? null : resolveSidebarDropTarget(sidebarListItems, activeKey, overId, nest);
+    const target = resolve(false);
     const targetSection = target?.section ?? null;
     const targetGroup = target?.group ?? null;
+    const nestedGroup = resolve(true)?.group ?? null;
     setDragState((current) =>
       current === null ||
-      current.activeKey !== String(event.active.id) ||
-      (current.targetSection === targetSection && current.targetGroup === targetGroup)
+      current.activeKey !== activeKey ||
+      (current.targetSection === targetSection &&
+        current.targetGroup === targetGroup &&
+        current.nestedGroup === nestedGroup)
         ? current
-        : { ...current, targetSection, targetGroup },
+        : { ...current, targetSection, targetGroup, nestedGroup },
     );
   };
 
@@ -2593,7 +2614,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const dragActivationY = dragState?.activationY;
   // What dropping the dragged row on `overId` does. Null when the drop changes nothing.
   const planDrop = (activeKey: string, overId: string) => {
-    const target = resolveSidebarDropTarget(sidebarListItems, activeKey, overId);
+    const target = resolveSidebarDropTarget(
+      sidebarListItems,
+      activeKey,
+      overId,
+      dragState?.nest === true,
+    );
     if (target === null) return null;
     const outline = groupOutlines.get(activeKey);
     if (outline) {
@@ -4046,7 +4072,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           dragInGroup={
                             dragState?.activeKey === threadKey && !isContextDrag
                               ? dragState.targetSection !== "settled" &&
-                                dragState.targetGroup !== null
+                                (dragState.nest ? dragState.nestedGroup : dragState.targetGroup) !==
+                                  null
                               : null
                           }
                           activeGroup={outline?.active}

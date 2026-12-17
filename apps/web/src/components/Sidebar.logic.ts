@@ -291,15 +291,16 @@ const hiddenIn = (item: SidebarListItem | undefined, group: string) =>
   item?.kind === "thread" && item.group === group && item.hidden === true;
 
 /**
- * Where a drag over `overId` puts the dragged row. A thread dropped under a group's heading,
- * between its members, or under the last member of an open group joins the group; dropped
- * anywhere else in Pinned or Active, it leaves its group. A heading moves with its members, within its section and never into another group.
- * In Active, groups list above ungrouped threads, so a drop across that line returns null.
+ * Where a drag over `overId` puts the dragged row. A thread joins a group under its heading, between
+ * its members, or with `nest` (pointer moved right) under an open group's last member; elsewhere it
+ * leaves its group. A heading moves with its members, never into another group. In Active, groups
+ * list above ungrouped threads, so a drop across that line returns null.
  */
 export function resolveSidebarDropTarget(
   items: readonly SidebarListItem[],
   activeKey: string,
   overId: string,
+  nest = false,
 ): SidebarDropTarget | null {
   const activeIndex = items.findIndex((item) => sidebarListItemId(item) === activeKey);
   const overIndex = items.findIndex((item) => sidebarListItemId(item) === overId);
@@ -358,8 +359,17 @@ export function resolveSidebarDropTarget(
   const before = moved[at - 1];
   const after = moved[at + block.length];
   const own = active.kind === "group" ? active.group : (active.group ?? null);
-  const opens = (group: string) =>
-    moved.some((item) => item.kind === "group" && item.group === group && !item.collapsed);
+  const nests = (group: string) =>
+    nest &&
+    over.kind !== "group" &&
+    (active.section === "pinned" || active.section === "active") &&
+    moved.some(
+      (item) =>
+        item.kind === "group" &&
+        item.group === group &&
+        item.section === section &&
+        !item.collapsed,
+    );
   const group =
     active.kind === "group" || section === "settled" || overIndex === activeIndex
       ? own
@@ -367,9 +377,7 @@ export function resolveSidebarDropTarget(
         ? before.group
         : before?.kind === "thread" &&
             before.group !== undefined &&
-            (inGroup(after, before.group) ||
-              before.group === own ||
-              (over.kind !== "group" && opens(before.group)))
+            (inGroup(after, before.group) || before.group === own || nests(before.group))
           ? before.group
           : null;
   const loose = (item: SidebarListItem | undefined) =>

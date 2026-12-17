@@ -716,10 +716,46 @@ describe("Working shelf (beta)", () => {
           row("b", "active"),
         ];
         // Up from below the group: the slot under g2 is the group's last place.
-        expect(resolveSidebarDropTarget(open, "b", "a")).toMatchObject({
+        expect(resolveSidebarDropTarget(open, "b", "a", true)).toMatchObject({
           group: "G",
           activeOrder: ["g1", "g2", "b", "a"],
         });
+        // Without the indent, the same slot is the first place after the group.
+        expect(resolveSidebarDropTarget(open, "b", "a")).toMatchObject({
+          group: null,
+          activeOrder: ["g1", "g2", "b", "a"],
+        });
+        const pinned: readonly SidebarListItem[] = [
+          marker("pinned-header"),
+          { kind: "group", key: "heading:P", section: "pinned", group: "P" },
+          { kind: "thread", key: "q1", section: "pinned", group: "P" },
+          row("p1", "pinned"),
+          row("p2", "pinned"),
+          marker("pinned-divider"),
+        ];
+        expect(resolveSidebarDropTarget(pinned, "p2", "p1")).toMatchObject({ group: null });
+        expect(resolveSidebarDropTarget(pinned, "p2", "p1", true)).toMatchObject({ group: "P" });
+        // A thread back from Settled keeps its own group, and only the target section's heading counts.
+        const shelved: readonly SidebarListItem[] = [
+          marker("pinned-divider"),
+          heading("G", true),
+          member("g1", "G", true),
+          row("a", "active"),
+          row("b", "active"),
+          marker("settled-header"),
+          { kind: "group", key: "heading:G:settled", section: "settled", group: "G" },
+          { kind: "thread", key: "s1", section: "settled", group: "G" },
+          row("s2", "settled"),
+        ];
+        expect(resolveSidebarDropTarget(shelved, "b", "a", true)).toMatchObject({ group: null });
+        expect(
+          resolveSidebarDropTarget(
+            [...open, marker("settled-header"), row("s", "settled")],
+            "s",
+            "a",
+            true,
+          ),
+        ).toMatchObject({ group: null });
       });
 
       it("offers a new thread only where one can start, and names machines when they differ", () => {
