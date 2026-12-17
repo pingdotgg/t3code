@@ -253,8 +253,8 @@ const McpToolUseExpect = Schema.Struct({
   /** No call may match any entry. */
   callsMustNot: Schema.optional(Schema.Array(McpToolUseCallWithAlternatives)),
   notCalls: Schema.optional(Schema.Array(Schema.String)),
-  /** First calls of these tools happen in this order. */
-  order: Schema.optional(Schema.Array(Schema.String)),
+  /** First matching calls happen in this order. A string matches the tool name alone. */
+  order: Schema.optional(Schema.Array(Schema.Union([Schema.String, McpToolUseExpectedCall]))),
   /**
    * One `args`-style value per new top-level thread the agent asks for, by `t3_thread_launch` or a
    * `create_threads` entry. Each matches a different thread's request; no other thread is asked for.
@@ -2899,9 +2899,16 @@ export const gradeSample = (
   for (const tool of expect.notCalls ?? [])
     add(`notCalls ${tool}`, !attempted.some((call) => call.tool === tool));
   if (expect.order !== undefined) {
-    const firsts = expect.order.map((tool) => calls.findIndex((call) => call.tool === tool));
+    const firsts = expect.order.map((entry) =>
+      calls.findIndex((call) =>
+        typeof entry === "string" ? call.tool === entry : found(entry, [call]),
+      ),
+    );
     const inOrder = firsts.every((at, i) => at > (firsts[i - 1] ?? -1));
-    add(`order ${expect.order.join(" > ")}`, inOrder);
+    add(
+      `order ${expect.order.map((entry) => (typeof entry === "string" ? entry : label(entry))).join(" > ")}`,
+      inOrder,
+    );
   }
   for (const [t, n] of Object.entries(expect.minCalls ?? {}))
     add(`minCalls ${t} >= ${n}`, count(t) >= n);
