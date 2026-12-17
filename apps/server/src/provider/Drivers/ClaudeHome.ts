@@ -12,6 +12,7 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
+import { readClaudeSettingsFile } from "./ClaudeSettingsFile.ts";
 import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
 
 const quotePath = Schema.encodeSync(Schema.fromJsonString(Schema.String));
@@ -150,6 +151,31 @@ export const claudeLocalSettingsDirectory = Effect.fn("claudeLocalSettingsDirect
     if (path.dirname(directory) === directory) return cwd;
   }
 });
+
+// The Claude SDK's resolveSettings reads these files synchronously on the event loop. Reading them
+// through the bounded reader first fails the caller before the SDK can block on one that hangs.
+export const ensureClaudeProjectSettingsAnswer = Effect.fn("ensureClaudeProjectSettingsAnswer")(
+  function* (cwd: string) {
+    const path = yield* Path.Path;
+    const localDirectory = yield* claudeLocalSettingsDirectory(cwd);
+    const files = new Set([
+      path.join(localDirectory, ".claude", "settings.local.json"),
+      path.join(cwd, ".claude", "settings.local.json"),
+      path.join(cwd, ".claude", "settings.json"),
+    ]);
+    yield* Effect.forEach(
+      files,
+      (file) =>
+        readClaudeSettingsFile(file).pipe(
+          Effect.catchIf(
+            (error) => error.reason === "unreadable",
+            () => Effect.undefined,
+          ),
+        ),
+      { concurrency: "unbounded", discard: true },
+    );
+  },
+);
 
 export const makeClaudeContinuationGroupKey = Effect.fn("makeClaudeContinuationGroupKey")(
   function* (

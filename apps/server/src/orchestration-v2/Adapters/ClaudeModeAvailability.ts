@@ -2,10 +2,11 @@ import type { ClaudeSettings, ProviderRuntimeModeLimitReason } from "@t3tools/co
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { resolveSettings as resolveClaudeSettings } from "@anthropic-ai/claude-agent-sdk";
 import * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
-import type * as Path from "effect/Path";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { ensureClaudeProjectSettingsAnswer } from "../../provider/Drivers/ClaudeHome.ts";
 import { readClaudeSettingsFile } from "../../provider/Drivers/ClaudeSettingsFile.ts";
 
 import {
@@ -108,6 +109,12 @@ export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapter.resolveMod
     // Keep the payload intact so the SDK also honors managedSourcesBehavior.
     const remote = yield* readBypassSettings(path.join(homePath, "remote-settings.json"));
     const home = customHome ? yield* readBypassSettings(path.join(homePath, "settings.json")) : {};
+    if (cwd !== null) {
+      yield* ensureClaudeProjectSettingsAnswer(cwd).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
+    }
     const resolved = yield* Effect.tryPromise({
       try: () =>
         resolveSettings({

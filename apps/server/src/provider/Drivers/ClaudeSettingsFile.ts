@@ -1,18 +1,18 @@
-// oxlint-disable effecttsgo/node-builtin-import -- settings reads open with O_NONBLOCK, which Effect's FileSystem cannot pass
+// oxlint-disable effecttsgo/node-builtin-import -- reads need O_NONBLOCK and a killable child, which Effect's FileSystem cannot give
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
-import * as Deferred from "effect/Deferred";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 
-// A settings file iCloud has evicted, or a FIFO, can hold a libuv pool thread in open(2) or read(2)
-// until the OS answers; no interruption frees it. Reads of one path share a single detached read, and
-// two lanes cap what stuck files can take from the four-thread pool. Callers stop waiting after the
-// timeout while the read finishes on its own.
-const READ_LANES = 2;
-const READ_TIMEOUT = "2 seconds";
+// On macOS, open(2) of a file iCloud has evicted waits for its download and holds whichever thread
+// made it; no interruption frees a libuv pool thread stuck there. So on macOS a child process does
+// the read and is killed at the deadline. stat does not open the file, so it rules out FIFOs and
+// other special files everywhere without blocking.
+const READ_DEADLINE_MS = 2_000;
+const MAX_READ_BYTES = 1024 * 1024;
 
 export class ClaudeSettingsFileError extends Schema.TaggedError<ClaudeSettingsFileError>()(
   "ClaudeSettingsFileError",
@@ -29,69 +29,74 @@ export class ClaudeSettingsFileError extends Schema.TaggedError<ClaudeSettingsFi
   }
 }
 
-type ReadResult =
-  | { readonly _tag: "Read"; readonly contents: string | undefined }
-  | { readonly _tag: "Unreadable"; readonly cause: unknown };
+const isMissing = (cause: unknown) => {
+  const code = (cause as NodeJS.ErrnoException).code;
+  return code === "ENOENT" || code === "ENOTDIR";
+};
 
-const readLanes = Semaphore.makeUnsafe(READ_LANES);
-const inFlight = new Map<string, Deferred.Deferred<ReadResult>>();
-
-const readRegularFile = (filePath: string) =>
-  Effect.promise(async (): Promise<ReadResult> => {
-    try {
+const readInProcess = (filePath: string) =>
+  Effect.tryPromise({
+    try: async () => {
       const handle = await NodeFSP.open(
         filePath,
         NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NONBLOCK ?? 0),
       );
       try {
-        if (!(await handle.stat()).isFile()) {
-          return { _tag: "Unreadable", cause: new Error("not a regular file") };
-        }
-        return { _tag: "Read", contents: await handle.readFile("utf8") };
+        return await handle.readFile("utf8");
       } finally {
         await handle.close();
       }
-    } catch (cause) {
-      const code = (cause as NodeJS.ErrnoException).code;
-      return code === "ENOENT" || code === "ENOTDIR"
-        ? { _tag: "Read", contents: undefined }
-        : { _tag: "Unreadable", cause };
-    }
+    },
+    catch: (cause) => new ClaudeSettingsFileError({ path: filePath, reason: "unreadable", cause }),
+  });
+
+const readInChild = (filePath: string) =>
+  Effect.callback<string, ClaudeSettingsFileError>((resume) => {
+    const child = NodeChildProcess.execFile(
+      "/bin/cat",
+      ["--", filePath],
+      {
+        encoding: "utf8",
+        timeout: READ_DEADLINE_MS,
+        killSignal: "SIGKILL",
+        maxBuffer: MAX_READ_BYTES,
+      },
+      (error, stdout) => {
+        if (error === null) return resume(Effect.succeed(stdout));
+        const timedOut = error.killed && error.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+        resume(
+          Effect.fail(
+            new ClaudeSettingsFileError({
+              path: filePath,
+              reason: timedOut ? "timeout" : "unreadable",
+              cause: error,
+            }),
+          ),
+        );
+      },
+    );
+    return Effect.sync(() => child.kill("SIGKILL"));
   });
 
 /**
  * A Claude settings file's text, or undefined when it does not exist. Fails when the path is not a
  * regular file, cannot be read, or does not answer in time.
  */
-export const readClaudeSettingsFile = (filePath: string) =>
-  Effect.suspend(() => {
-    let read = inFlight.get(filePath);
-    if (read === undefined) {
-      const deferred = Deferred.makeUnsafe<ReadResult>();
-      inFlight.set(filePath, deferred);
-      read = deferred;
-      Effect.runFork(
-        readLanes.withPermit(readRegularFile(filePath)).pipe(
-          Effect.flatMap((contents) => Deferred.succeed(deferred, contents)),
-          Effect.ensuring(Effect.sync(() => inFlight.delete(filePath))),
-        ),
-      );
-    }
-    return Deferred.await(read);
-  }).pipe(
-    Effect.timeoutOrElse({
-      duration: READ_TIMEOUT,
-      orElse: () => Effect.fail(new ClaudeSettingsFileError({ path: filePath, reason: "timeout" })),
-    }),
-    Effect.flatMap((result) =>
-      result._tag === "Read"
-        ? Effect.succeed(result.contents)
-        : Effect.fail(
-            new ClaudeSettingsFileError({
-              path: filePath,
-              reason: "unreadable",
-              cause: result.cause,
-            }),
-          ),
-    ),
+export const readClaudeSettingsFile = Effect.fn("readClaudeSettingsFile")(function* (
+  filePath: string,
+) {
+  const stat = yield* Effect.promise(() =>
+    NodeFSP.stat(filePath).catch((cause: unknown) => (isMissing(cause) ? undefined : { cause })),
   );
+  if (stat === undefined) return undefined;
+  if ("cause" in stat || !stat.isFile()) {
+    return yield* new ClaudeSettingsFileError({
+      path: filePath,
+      reason: "unreadable",
+      cause: "cause" in stat ? stat.cause : undefined,
+    });
+  }
+  return (yield* HostProcess.Platform) === "darwin"
+    ? yield* readInChild(filePath)
+    : yield* readInProcess(filePath);
+});

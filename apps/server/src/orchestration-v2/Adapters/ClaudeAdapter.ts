@@ -234,6 +234,7 @@ import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import {
   claudeLocalSettingsDirectory,
   claudeSignedOutMessage,
+  ensureClaudeProjectSettingsAnswer,
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
@@ -6585,14 +6586,26 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         adapterOptions.environment.CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL,
       );
       if (Option.isSome(fromEnvironment)) return fromEnvironment.value;
-      const resolved = yield* Effect.tryPromise({
-        try: () =>
-          resolveSettings({
-            ...(cwd === null ? {} : { cwd }),
-            settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
+      const resolved = yield* (
+        cwd === null
+          ? Effect.void
+          : ensureClaudeProjectSettingsAnswer(cwd).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            )
+      ).pipe(
+        Effect.andThen(
+          Effect.tryPromise({
+            try: () =>
+              resolveSettings({
+                ...(cwd === null ? {} : { cwd }),
+                settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
+              }),
+            catch: (cause) => queryRunnerError(cause, "resolveSettings"),
           }),
-        catch: (cause) => queryRunnerError(cause, "resolveSettings"),
-      }).pipe(Effect.orElseSucceed(() => undefined));
+        ),
+        Effect.orElseSucceed(() => undefined),
+      );
       const home = customHome
         ? yield* readClaudeSettingsFile(path.join(homePath, "settings.json")).pipe(
             Effect.flatMap(Effect.fromNullishOr),
