@@ -3679,8 +3679,6 @@
   "82da957e7e4f0b27": "Could not stop workflow",
   "00dc6c25d399e444": "Could not stop agent",
   "c0ba1ec68e4e3faf": "Command",
-  "56a4f42d7088ad75": "Monitor",
-  "51501c6c2d5a471e": "Background task",
   "d5fc26bc0e251a53": "Nothing running in the background.",
   "52dc93a40982a2a0": "Could not update thread",
   "2ac326714c36ea39": "Stop",
@@ -14188,5 +14186,10 @@
     "”."
   ],
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
-  "184a922d82984a2b": "These skill instructions would make the message too long to send. Shorten the draft or choose a shorter skill."
+  "184a922d82984a2b": "These skill instructions would make the message too long to send. Shorten the draft or choose a shorter skill.",
+  "0a0aefcbfebac904": [["hop"], " · Failed"],
+  "1200e62a6d540c14": [["hop"], " · Not checked"],
+  "35191466396e93e0": ["+", ["percent"], "% now"],
+  "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
+  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]]
 }

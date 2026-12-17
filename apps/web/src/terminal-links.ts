@@ -17,10 +17,8 @@ export interface TerminalLinkMatch {
    */
   fallback?: { text: string; end: number };
   /**
-   * The paths inside a quoted candidate whose first segment holds `,`, `&` or `!`. Only the
-   * filesystem can tell the name `'Q&A notes/file.md'` from the sentence
-   * `"Bad config, config/app.yaml:12"`, so the one under the pointer stands in when `text` is
-   * not a file.
+   * The paths inside a candidate that may also include prose or a build prefix.
+   * The one under the pointer stands in when `text` is not a file.
    */
   inner?: TerminalLinkMatch[];
 }
@@ -47,6 +45,13 @@ const LINK_CHAR = /(?:[^\s"'`<>“”‘’«»„‟‹›]|(?<=[\p{L}\p{N}])�
 const URL_PATTERN = new RegExp(String.raw`https?://${LINK_CHAR}+`, "giu");
 // The default PowerShell prompt delimits its unquoted path with `PS ` and `>`.
 const POWERSHELL_PROMPT_PATH_PATTERN = /^PS ((?:[A-Za-z]:[\\/]|\\\\|\/)[^>\r\n]*)>/u;
+// Node prints unquoted locations as `at fn (path:line:col)` or `at path:line:col`. Only the
+// complete frame tells us that spaces and apostrophes belong to the path.
+const NODE_LOCATION = String.raw`(?:\/(?!\/)|[A-Za-z]:[\\/]|file:\/\/\/(?:[A-Za-z]:)?)[^:]+:\d+:\d+`;
+const NODE_FRAME_PATTERN = new RegExp(
+  String.raw`^\s*at (?:[^(]+ \((${NODE_LOCATION})\)|(?:async )?(${NODE_LOCATION}))$`,
+  "du",
+);
 // The zero width (non-)joiner a word may hold between letters, as Persian `گزارش‌ها` does.
 const JOINER = /(?<=[\p{L}\p{M}])[\u200C\u200D](?=[\p{L}\p{M}])/u.source;
 // A bare path keeps ’ between letters or digits, as in `docs/team’s-notes.md`.
@@ -87,15 +92,40 @@ const XMLLINT_LOCATION_PATTERN = new RegExp(
   String.raw`^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:element [^:]+: )?(?:parser|namespace|(?:Schemas )?validity) error : )`,
   "u",
 );
+// hadolint names a Dockerfile as given, with the rule after the line, e.g. `Dockerfile:2 DL3014 warning: ...`.
+const HADOLINT_LOCATION_PATTERN = new RegExp(
+  String.raw`^(?!-:)${BARE_CHAR}+:\d+(?= (?:DL|SC)\d{4} )`,
+  "u",
+);
+// codespell names a file as given, with the typo and its fix after the line, e.g. `README.md:1: teh ==> the`.
+const CODESPELL_LOCATION_PATTERN = new RegExp(
+  String.raw`^(?!-:)${BARE_CHAR}+:\d+(?=: [^\s:]+ ==> )`,
+  "u",
+);
+// groff's troff and tbl and mandoc name a man page or document as given, after the program, e.g.
+// `troff:ls.1:3: warning: ...`, `troff: ls.1:3: warning: ...` (groff 1.22) and `mandoc: ls.1:3:2: ERROR: ...`.
+const ROFF_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=^(?:(?:troff|tbl): ?|mandoc: ))${BARE_CHAR}+:\d+(?::\d+)?(?=: )`,
+  "u",
+);
 // macOS `assert` and Swift runtime errors name the source as compiled, e.g. `..., file main.c, line 12.`.
 const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*`;
 const MACOS_ASSERT_LOCATION = String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+\.)`;
 // Swift's ends at the line number, which a row cut off by the viewport may not show whole.
 const SWIFT_ERROR_FILE_PATTERN = new RegExp(String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+$)`, "u");
+// `php -l` names the file as given, e.g. `Parse error: syntax error, ... in bad.php on line 3`.
+// Anchored with the name in a group: a lookbehind over `.* in ` would rescan the row at every ` in `.
+const PHP_ERROR_PATTERN = new RegExp(
+  String.raw`^(?:PHP )?(?:Parse error|Fatal error|Warning|Notice|Deprecated): .* in (${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*) on line \d+$`,
+  "du",
+);
 // The D compiler's `(12,5): Error:`, Free Pascal's `(12,5) Error:` and Nim's `(12, 5) Error:` after a path.
 const D_PASCAL_SEVERITY = String.raw`:? (?:Error|Warning|Deprecation|Fatal|Hint|Note): `;
 // The go command names a module or workspace file it cannot parse as `go.mod:4: unknown directive: x`.
 const GO_CONFIG_LOCATION_PATTERN = /^go\.(?:mod|work):\d+(?=: )/u;
+// tsc prints unquoted paths with spaces in both pretty and plain diagnostics.
+const TSC_SPACED_LOCATION_PATTERN =
+  /^(?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+(?::\d+:\d+(?= - (?:error|warning) TS\d+:)|\(\d+,\d+\)(?=: (?:error|warning) TS\d+:))/u;
 // Bare paths start only at a segment boundary: hover detection runs this on
 // every frame, so separator-free output must not be rescanned at every suffix.
 // A leading Expo group like `(home,search)` needs a location after the path. Inside a path,
@@ -509,12 +539,20 @@ export function extractTerminalLinks(
   folder?: string,
   continues = false,
 ): TerminalLinkMatch[] {
+  const frame = continues ? undefined : NODE_FRAME_PATTERN.exec(line)?.indices;
+  const location = frame?.[1] ?? frame?.[2];
+  if (location && !line.startsWith("file:", location[0])) {
+    const [start, end] = location;
+    return [{ kind: "path", text: line.slice(start, end), start, end }];
+  }
   const promptPath = POWERSHELL_PROMPT_PATH_PATTERN.exec(line)?.[1];
   const promptMatches: TerminalLinkMatch[] = promptPath
     ? [{ kind: "path", text: promptPath, start: 3, end: 3 + promptPath.length }]
     : [];
   const separatedLine = separateMarkdownLinkDestinations(line);
-  const schemes = [...separatedLine.matchAll(SCHEME_URL_PATTERN)];
+  const schemes = location
+    ? [{ 0: line.slice(...location), index: location[0] }]
+    : [...separatedLine.matchAll(SCHEME_URL_PATTERN)];
   const nonPathRanges = Array.from(
     [...line.matchAll(REQUEST_ROUTE_PATTERN), ...schemes],
     (match) => ({ start: match.index, end: match.index + match[0].length }),
@@ -547,12 +585,15 @@ export function extractTerminalLinks(
   const isPath = (match: TerminalLinkMatch) =>
     !nonPathRanges.some((range) => overlaps(match, range)) &&
     !remoteTails.some((tail) => match.start >= tail.start && match.end <= tail.end);
-  const isProse = (match: TerminalLinkMatch) => QUOTED_PROSE_PATTERN.test(match.text);
-  // Prose that cannot be a path leaves the paths inside it to link on their own.
-  const quotedMatches = collectMatches(line, "path", quotedPathCandidates(line), [
+  const tsc = TSC_SPACED_LOCATION_PATTERN.exec(line);
+  const quoted = quotedPathCandidates(line);
+  // Any space in a tsc path may instead separate a build prefix, so its bare paths stay fallbacks.
+  const mayIncludeProse = (match: TerminalLinkMatch) =>
+    match.start === tsc?.index || QUOTED_PROSE_PATTERN.test(match.text);
+  const delimitedMatches = collectMatches(line, "path", tsc ? [tsc, ...quoted] : quoted, [
     ...promptMatches,
     ...urlMatches,
-  ]).filter((match) => !isProse(match) || isPath(match));
+  ]).filter((match) => !mayIncludeProse(match) || isPath(match));
   const folderMatches =
     folder !== undefined && /\s/u.test(folder)
       ? collectMatches(
@@ -567,10 +608,17 @@ export function extractTerminalLinks(
   // A line cut off by the viewport does not show where its message ends.
   const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
   const swiftFile = continues ? null : SWIFT_ERROR_FILE_PATTERN.exec(separatedLine);
+  const phpError = continues ? null : PHP_ERROR_PATTERN.exec(separatedLine);
+  const phpFile = phpError?.indices?.[1]
+    ? { 0: phpError[1] ?? "", index: phpError.indices[1][0] }
+    : null;
   const includeFile = continues ? null : INCLUDE_LOCATION_PATTERN.exec(separatedLine);
   const gdbFrameFile = continues ? null : GDB_FRAME_LOCATION_PATTERN.exec(separatedLine);
   const psqlFile = continues ? null : PSQL_LOCATION_PATTERN.exec(separatedLine);
   const xmllintFile = continues ? null : XMLLINT_LOCATION_PATTERN.exec(separatedLine);
+  const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
+  const codespellFile = CODESPELL_LOCATION_PATTERN.exec(separatedLine);
+  const roffFile = ROFF_LOCATION_PATTERN.exec(separatedLine);
   const bareMatches = collectMatches(
     line,
     "path",
@@ -578,10 +626,14 @@ export function extractTerminalLinks(
       ...(goConfigFile ? [goConfigFile] : []),
       ...(dashScript ? [dashScript] : []),
       ...(swiftFile ? [swiftFile] : []),
+      ...(phpFile ? [phpFile] : []),
       ...(includeFile ? [includeFile] : []),
       ...(gdbFrameFile ? [gdbFrameFile] : []),
       ...(psqlFile ? [psqlFile] : []),
       ...(xmllintFile ? [xmllintFile] : []),
+      ...(hadolintFile ? [hadolintFile] : []),
+      ...(codespellFile ? [codespellFile] : []),
+      ...(roffFile ? [roffFile] : []),
       ...separatedLine.matchAll(FILE_PATH_PATTERN),
     ],
     [...promptMatches, ...urlMatches, ...folderMatches],
@@ -589,11 +641,11 @@ export function extractTerminalLinks(
   );
   const unquotedMatches: TerminalLinkMatch[] = [];
   for (const match of [...folderMatches, ...bareMatches]) {
-    const quoted = quotedMatches.find((other) => overlaps(match, other));
-    if (!quoted) unquotedMatches.push(match);
-    else if (isProse(quoted) && isPath(match)) (quoted.inner ??= []).push(match);
+    const delimited = delimitedMatches.find((other) => overlaps(match, other));
+    if (!delimited) unquotedMatches.push(match);
+    else if (mayIncludeProse(delimited) && isPath(match)) (delimited.inner ??= []).push(match);
   }
-  return [...promptMatches, ...urlMatches, ...quotedMatches, ...unquotedMatches]
+  return [...promptMatches, ...urlMatches, ...delimitedMatches, ...unquotedMatches]
     .filter(
       (match) =>
         (match.kind === "url" && !fileMatches.some((file) => overlaps(match, file))) ||
