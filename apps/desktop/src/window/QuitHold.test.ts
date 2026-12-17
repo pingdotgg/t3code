@@ -64,6 +64,22 @@ describe("makeQuitShortcutHandler", () => {
     vi.useRealTimers();
   });
 
+  it("does not count unrelated presses as a double press after a clock correction", async () => {
+    const harness = makeHarness({ mode: "double-click" });
+    vi.setSystemTime(120_000);
+    await harness.send(makeInput({}));
+    await harness.send(makeInput({ type: "keyUp" }));
+    vi.advanceTimersByTime(QUIT_DOUBLE_PRESS_MS + 100);
+    vi.setSystemTime(60_000);
+    await harness.send(makeInput({}));
+    expect(harness.quit).not.toHaveBeenCalled();
+
+    await harness.send(makeInput({ type: "keyUp" }));
+    vi.advanceTimersByTime(100);
+    await harness.send(makeInput({}));
+    expect(harness.quit).toHaveBeenCalledTimes(1);
+  });
+
   it("honors direct mode when the key is released before its mode read settles", async () => {
     let resolveMode: ((mode: QuitConfirmationMode) => void) | undefined;
     const harness = makeHarness({
