@@ -156,7 +156,11 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { projectScriptCwd, resolveProjectScripts } from "@t3tools/shared/projectScripts";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import {
+  providerSupportsAutoWorktree,
+  resolveProjectSettings,
+  withoutAutoEnvMode,
+} from "@t3tools/shared/projectSettings";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { useAtomValue } from "@effect/atom-react";
@@ -2766,9 +2770,20 @@ export default function ChatView(props: ChatViewProps) {
       setPendingServerThreadBranchEntry({ threadId: pendingBranchThreadId, branch });
     }
   };
-  const envMode: DraftThreadEnvMode = canOverrideServerThreadEnvMode
+  // Auto is a choice for a new thread on a provider that can hold back its edits.
+  const offersAutoWorktree =
+    isLocalDraftThread &&
+    serverConfig?.environment.capabilities.autoWorktree === true &&
+    providerSupportsAutoWorktree(selectedProvider);
+  const requestedEnvMode: DraftThreadEnvMode = canOverrideServerThreadEnvMode
     ? (pendingServerThreadEnvMode ?? draftThread?.envMode ?? derivedEnvMode)
     : derivedEnvMode;
+  const envMode: DraftThreadEnvMode =
+    isServerThread && activeThread?.autoWorktree === true && activeWorktreePath === null
+      ? "auto"
+      : offersAutoWorktree
+        ? requestedEnvMode
+        : withoutAutoEnvMode(requestedEnvMode);
   const activeThreadBranch =
     canOverrideServerThreadEnvMode && pendingServerThreadBranchEntryForThread !== null
       ? pendingServerThreadBranchEntryForThread.branch
@@ -4632,6 +4647,7 @@ export default function ChatView(props: ChatViewProps) {
                                   startFromOrigin={startFromOrigin}
                                   onStartFromOriginChange={onStartFromOriginChange}
                                   envMode={envMode}
+                                  offersAutoWorktree={offersAutoWorktree}
                                   {...(canOverrideServerThreadEnvMode
                                     ? {
                                         activeThreadBranchOverride: activeThreadBranch,
@@ -4769,6 +4785,7 @@ export default function ChatView(props: ChatViewProps) {
                     : {})}
                   onEnvModeChange={onEnvModeChangeStable}
                   envMode={envMode}
+                  offersAutoWorktree={offersAutoWorktree}
                   {...(canOverrideServerThreadEnvMode
                     ? {
                         activeThreadBranchOverride: activeThreadBranch,

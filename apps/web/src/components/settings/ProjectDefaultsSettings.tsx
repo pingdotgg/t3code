@@ -244,14 +244,14 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
         <Select
           value={mixedWorkspace ? null : (effective?.defaultThreadEnvMode ?? null)}
           onValueChange={(value) => {
-            if (value === "local" || value === "worktree")
+            if (value === "local" || value === "worktree" || value === "auto")
               updateSettings({ defaultThreadEnvMode: value });
           }}
         >
           <SelectTrigger size="sm" aria-label={gt`Default workspace`}>
             <SelectValue>
               {(value: string | null) =>
-                value === "local" || value === "worktree"
+                value === "local" || value === "worktree" || value === "auto"
                   ? resolveEnvModeLabel(value, m)
                   : unavailable
                     ? gt({ context: "setting value cannot be read" })`Unavailable`
@@ -262,6 +262,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
           <SelectPopup align="end" alignItemWithTrigger={false}>
             <SelectItem value="local">{resolveEnvModeLabel("local", m)}</SelectItem>
             <SelectItem value="worktree">{resolveEnvModeLabel("worktree", m)}</SelectItem>
+            <SelectItem value="auto">{resolveEnvModeLabel("auto", m)}</SelectItem>
           </SelectPopup>
         </Select>
       }

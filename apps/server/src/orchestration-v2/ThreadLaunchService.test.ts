@@ -340,6 +340,42 @@ it.live(
     ),
 );
 
+it.live("an Auto thread starts in the project checkout and creates no worktree on its own", () =>
+  withGitRepo("launch-auto-", ({ repo, git }) => {
+    const fixture = makeLaunchFixture({ workspaceRoot: repo });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const launched = yield* launches.launch({
+        ...launchInput({ command: "command:launch:auto", message: "What does this repo do?" }),
+        autoWorktree: true,
+      });
+      const settled = yield* preparationSettled(launched.threadId);
+      assert.equal(settled.runs[0]?.status, "starting");
+      assert.equal(settled.thread.worktreePath, null);
+      assert.equal(settled.thread.autoWorktree, true);
+      assert.equal(fixture.setupCalls.length, 0);
+      const worktrees = yield* git.execute({
+        operation: "launch-test",
+        cwd: repo,
+        args: ["worktree", "list", "--porcelain"],
+      });
+      assert.equal(worktrees.stdout.match(/^worktree /gm)?.length, 1);
+
+      // Only a thread that starts in the project checkout takes Auto.
+      const inWorktree = yield* launches.launch({
+        ...launchInput({
+          command: "command:launch:auto-worktree",
+          message: "Edit",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+        autoWorktree: true,
+      });
+      const worktreeThread = yield* preparationSettled(inWorktree.threadId);
+      assert.isUndefined(worktreeThread.thread.autoWorktree);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
 it.live("an agent's launch never starts work above the modes it asks for", () =>
   withGitRepo("launch-mode-ceiling-", ({ repo }) => {
     const fixture = makeLaunchFixture({ workspaceRoot: repo });

@@ -7195,6 +7195,7 @@
   "c9b52596d9e065c0": "Pomiń",
   "3156e97be5954f86": "Bieżący worktree",
   "cd3933c4d1740135": "Worktree",
+  "5735ab0b340f799b": "Lokalnie (auto)",
   "beb2286a4d9c291d": "Lokalny checkout",
   "b1c1e5a7e24221a9": ["Poprzedni worktree (", ["branch"], ")"],
   "f21a2cf51b1d4f5b": "Poprzedni worktree",

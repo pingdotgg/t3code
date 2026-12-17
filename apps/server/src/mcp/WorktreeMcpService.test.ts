@@ -10,6 +10,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  type RuntimeMode,
   ThreadId,
   WorktreeMcpHandoffInput,
 } from "@t3tools/contracts";
@@ -81,6 +82,8 @@ interface ThreadFixture {
   readonly linkOrigin?: OrchestrationV2ThreadProjection["thread"]["linkOrigin"];
   readonly branch?: string | null;
   readonly worktreePath?: string | null;
+  readonly runtimeMode?: RuntimeMode;
+  readonly autoWorktree?: boolean;
 }
 
 interface HarnessOptions {
@@ -256,10 +259,11 @@ const makeHarness = (options: HarnessOptions = {}) => {
         projectId,
         title: "Worktree test thread",
         modelSelection: { instanceId: claudeInstanceId, model: "claude-test" },
-        runtimeMode: "full-access",
+        runtimeMode: thread.runtimeMode ?? "full-access",
         interactionMode: "default",
         branch: thread.branch ?? null,
         worktreePath: thread.worktreePath ?? null,
+        ...(thread.autoWorktree === true ? { autoWorktree: true } : {}),
         ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
         createdBy: "user",
         creationSource: "web",
@@ -498,6 +502,25 @@ describe("t3_worktree_handoff", () => {
       expect(harness.runForThread).not.toHaveBeenCalled();
     });
   });
+
+  it.effect(
+    "runs the setup script for an Auto thread below Full access, as the user chose it",
+    () => {
+      const supervised = makeHarness({ thread: { runtimeMode: "approval-required" } });
+      const auto = makeHarness({
+        thread: { runtimeMode: "approval-required", autoWorktree: true },
+      });
+      return Effect.gen(function* () {
+        const skipped = yield* runHandoff(supervised, { branch: "feature/supervised" });
+        expect(skipped.setupScript).toEqual({ status: "skipped" });
+        expect(supervised.runForThread).not.toHaveBeenCalled();
+
+        const moved = yield* runHandoff(auto, { branch: "feature/auto" });
+        expect(moved.setupScript).toMatchObject({ status: "started" });
+        expect(auto.runForThread).toHaveBeenCalledTimes(1);
+      });
+    },
+  );
 
   it.effect("runs the setup script even when interrupted during the binding dispatch", () =>
     Effect.gen(function* () {

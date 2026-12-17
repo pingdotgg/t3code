@@ -438,7 +438,13 @@ const make = Effect.gen(function* () {
           .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach);
 
         let setupScript: WorktreeMcpSetupScriptStatus = { status: "skipped" };
-        const setupPermission = input.runSetupScript === false ? null : yield* projectCommandsNow;
+        // Choosing Auto is the user choosing a new worktree, setup included, as a send in New
+        // worktree mode is; only the move waits for the agent.
+        const setupCommandsNow =
+          projection.thread.autoWorktree === true
+            ? Effect.succeed(TaskFolders.projectCommandsForLink(projection.thread.linkOrigin))
+            : projectCommandsNow;
+        const setupPermission = input.runSetupScript === false ? null : yield* setupCommandsNow;
         if (setupPermission === "permitted") {
           setupScript = yield* setupScriptRunner
             .runForThread({
@@ -446,7 +452,7 @@ const make = Effect.gen(function* () {
               projectId: projection.thread.projectId,
               projectCwd,
               worktreePath,
-              canWriteCommand: projectCommandsNow.pipe(
+              canWriteCommand: setupCommandsNow.pipe(
                 Effect.map((policy) => policy === "permitted"),
               ),
               project: {

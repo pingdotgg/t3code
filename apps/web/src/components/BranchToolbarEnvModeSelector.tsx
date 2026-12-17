@@ -1,6 +1,6 @@
 import { ComposerSelectControl } from "./chat/ComposerControl";
 import { ComposerContextLabel } from "./ComposerContextLabel";
-import { FolderGit2Icon, FolderGitIcon, FolderIcon } from "lucide-react";
+import { FolderGit2Icon, FolderGitIcon, FolderIcon, FolderSyncIcon } from "lucide-react";
 import { memo, type MouseEvent as ReactMouseEvent } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
@@ -31,6 +31,7 @@ interface BranchToolbarEnvModeSelectorProps {
   forceNewWorktree?: boolean;
   envLocked: boolean;
   effectiveEnvMode: EnvMode;
+  offersAutoWorktree?: boolean;
   activeWorktreePath: string | null;
   onEnvModeChange: (mode: EnvMode) => void;
   previousWorktreeLabel?: string | null;
@@ -42,6 +43,7 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
   forceNewWorktree = false,
   envLocked,
   effectiveEnvMode,
+  offersAutoWorktree = false,
   activeWorktreePath,
   onEnvModeChange,
   previousWorktreeLabel,
@@ -62,6 +64,7 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
       label: resolveCurrentWorkspaceLabel(activeWorktreePath, m),
     },
     { value: "worktree", label: resolveEnvModeLabel("worktree", m) },
+    ...(offersAutoWorktree ? [{ value: "auto", label: resolveEnvModeLabel("auto", m) }] : []),
     ...(showPreviousWorktree && previousWorktreeLabel
       ? [{ value: PREVIOUS_WORKTREE_SELECT_VALUE, label: previousWorktreeLabel }]
       : []),
@@ -83,6 +86,8 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
           <FolderGitIcon className="size-3" />
         ) : effectiveEnvMode === "worktree" ? (
           <FolderGit2Icon className="size-3" />
+        ) : effectiveEnvMode === "auto" ? (
+          <FolderSyncIcon className="size-3" />
         ) : (
           <FolderIcon className="size-3" />
         )}
@@ -133,15 +138,17 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
         }
         label={
           <>
-            {effectiveEnvMode === "worktree"
-              ? resolveEnvModeLabel("worktree", m)
-              : resolveCurrentWorkspaceLabel(activeWorktreePath, m)}
+            {effectiveEnvMode === "local"
+              ? resolveCurrentWorkspaceLabel(activeWorktreePath, m)
+              : resolveEnvModeLabel(effectiveEnvMode, m)}
             {shortcutLabel ? ` · ${shortcutLabel}` : null}
           </>
         }
       >
         {effectiveEnvMode === "worktree" ? (
           <FolderGit2Icon className="size-3" />
+        ) : effectiveEnvMode === "auto" ? (
+          <FolderSyncIcon className="size-3" />
         ) : activeWorktreePath ? (
           <FolderGitIcon className="size-3" />
         ) : (
@@ -176,6 +183,14 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
               {resolveEnvModeLabel("worktree", m)}
             </span>
           </SelectItem>
+          {offersAutoWorktree ? (
+            <SelectItem value="auto">
+              <span className="inline-flex items-center gap-1.5">
+                <FolderSyncIcon className="size-3" />
+                {resolveEnvModeLabel("auto", m)}
+              </span>
+            </SelectItem>
+          ) : null}
           {showPreviousWorktree && previousWorktreeLabel ? (
             <SelectItem value={PREVIOUS_WORKTREE_SELECT_VALUE}>
               <PreviousWorktreeItemContent branch={previousWorktreeBranch} />

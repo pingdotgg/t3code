@@ -44,7 +44,23 @@ const decodeOrchestrationV2ProviderCapabilities = Schema.decodeUnknownSync(
   OrchestrationV2ProviderCapabilities,
 );
 
+const decodeThreadLaunchInput = Schema.decodeSync(OrchestrationV2RpcSchemas.launchThread.input);
+
 describe("orchestration V2 contracts", () => {
+  it("keeps Auto workspace mode on a thread launch", () => {
+    const launch = decodeThreadLaunchInput({
+      commandId: "command-auto",
+      projectId: "project-auto",
+      title: "Question",
+      modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      autoWorktree: true,
+    });
+    expect(launch.autoWorktree).toBe(true);
+  });
+
   it("decodes thread event types from a newer server as skippable items", () => {
     const decodeWireItems = Schema.decodeUnknownSync(
       Schema.toCodecJson(Schema.Array(OrchestrationV2RpcSchemas.subscribeThread.output)),

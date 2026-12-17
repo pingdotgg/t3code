@@ -1008,6 +1008,69 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     );
   });
 
+  it("refuses file edits in an Auto thread until it moves to a worktree, and lets reads through", async () => {
+    const preToolUse = (input: { readonly autoWorktree: boolean; readonly mcp: boolean }) =>
+      ClaudeAdapter.makeClaudeQueryOptions({
+        modelSelection: {
+          instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
+          model: "claude-opus-5-5",
+        },
+        nativeThreadId: "native-thread-claude-auto",
+        resume: false,
+        cwd: "/workspace",
+        ...(input.mcp
+          ? { mcpServers: { "t3-code": { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
+          : {}),
+        autoWorktree: input.autoWorktree,
+        environment: {},
+      }).hooks?.PreToolUse ?? [];
+    const decide = (matchers: ReturnType<typeof preToolUse>, toolName: string, agentId?: string) =>
+      Promise.all(
+        matchers.flatMap((matcher) =>
+          matcher.hooks.map((hook) =>
+            hook(
+              {
+                hook_event_name: "PreToolUse",
+                tool_name: toolName,
+                tool_input: { file_path: "/workspace/a.ts" },
+                tool_use_id: "tool-1",
+                session_id: "native-thread-claude-auto",
+                transcript_path: "/transcript.jsonl",
+                cwd: "/workspace",
+                ...(agentId === undefined ? {} : { agent_id: agentId }),
+              },
+              "tool-1",
+              { signal: new AbortController().signal },
+            ),
+          ),
+        ),
+      );
+
+    assert.deepEqual(preToolUse({ autoWorktree: false, mcp: true }), []);
+    const gated = preToolUse({ autoWorktree: true, mcp: true });
+    assert.deepEqual(
+      gated.map((matcher) => matcher.matcher),
+      ["Edit|MultiEdit|Write|NotebookEdit"],
+    );
+    for (const tool of ["Edit", "MultiEdit", "Write", "NotebookEdit"]) {
+      const decision = encodeJsonString(await decide(gated, tool));
+      assert.include(decision, '"hookEventName":"PreToolUse"');
+      assert.include(decision, '"permissionDecision":"deny"');
+      assert.include(decision, "t3_worktree_handoff");
+    }
+    for (const tool of ["Read", "Grep", "Glob", "Bash"]) {
+      assert.deepEqual(await decide(gated, tool), [{}]);
+    }
+    const subagent = encodeJsonString(await decide(gated, "Edit", "agent-1"));
+    assert.include(subagent, '"deny"');
+    assert.notInclude(subagent, "t3_worktree_handoff");
+    const withoutHandoff = encodeJsonString(
+      await decide(preToolUse({ autoWorktree: true, mcp: false }), "Write"),
+    );
+    assert.include(withoutHandoff, '"deny"');
+    assert.notInclude(withoutHandoff, "t3_worktree_handoff");
+  });
+
   it.effect(
     "sends append launch arguments after T3 instructions and merges --settings with user tools",
     () =>

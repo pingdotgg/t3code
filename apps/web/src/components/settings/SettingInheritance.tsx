@@ -99,7 +99,10 @@ function formatValue(
       : String(value);
   }
   if (typeof value === "string") {
-    if (key === "defaultThreadEnvMode" && (value === "local" || value === "worktree")) {
+    if (
+      key === "defaultThreadEnvMode" &&
+      (value === "local" || value === "worktree" || value === "auto")
+    ) {
       return resolveEnvModeLabel(value, resolve);
     }
     if (key === "worktreeSubmodules" && value in WORKTREE_SUBMODULES_LABELS) {

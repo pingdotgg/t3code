@@ -35,7 +35,7 @@ export interface EnvironmentOption {
 export const ADD_TO_MACHINE_LABEL_CLASS =
   "flex min-w-0 items-center gap-1.5 opacity-55 in-data-highlighted:opacity-100 in-data-popup-open:opacity-100";
 
-export const EnvMode = Schema.Literals(["local", "worktree"]);
+export const EnvMode = Schema.Literals(["local", "worktree", "auto"]);
 export type EnvMode = typeof EnvMode.Type;
 
 const GENERIC_LOCAL_ENVIRONMENT_LABELS = new Set(["local", "local environment"]);
@@ -115,7 +115,14 @@ export function resolveContextStripLabelsCompact(input: {
 }
 
 export function resolveEnvModeLabel(mode: EnvMode, resolve: MessageResolver = mSource): string {
-  return mode === "worktree" ? resolve(msg("New worktree")) : resolve(msg("Current checkout"));
+  switch (mode) {
+    case "worktree":
+      return resolve(msg("New worktree"));
+    case "auto":
+      return resolve(msg("Auto"));
+    case "local":
+      return resolve(msg("Current checkout"));
+  }
 }
 
 export const WORKTREE_SUBMODULES_LABELS: Record<WorktreeSubmodules, string> = {
@@ -140,9 +147,14 @@ export function resolveLockedWorkspaceLabel(
 ): string {
   if (activeWorktreePath)
     return activeWorktreePath.split(/[\\/]/).findLast(Boolean) ?? resolve(msg("Worktree"));
-  return effectiveEnvMode === "worktree"
-    ? resolveEnvModeLabel("worktree", resolve)
-    : resolve(msg("Local checkout"));
+  switch (effectiveEnvMode) {
+    case "worktree":
+      return resolveEnvModeLabel("worktree", resolve);
+    case "auto":
+      return resolve(msg("Local (auto)"));
+    case "local":
+      return resolve(msg("Local checkout"));
+  }
 }
 
 export interface PreviousWorktreeSeed {
@@ -203,7 +215,7 @@ export function resolveEffectiveEnvMode(input: {
     if (activeWorktreePath) {
       return "local";
     }
-    return draftThreadEnvMode === "worktree" ? "worktree" : "local";
+    return draftThreadEnvMode ?? "local";
   }
   return activeWorktreePath || preparingWorktree ? "worktree" : "local";
 }
@@ -220,7 +232,7 @@ export function resolveDraftEnvModeAfterBranchChange(input: {
   if (effectiveEnvMode === "worktree" && !currentWorktreePath) {
     return "worktree";
   }
-  return "local";
+  return effectiveEnvMode === "auto" ? "auto" : "local";
 }
 
 /** A remote base, or the default base each machine fills in for itself, resolves on any machine,
@@ -331,7 +343,7 @@ export function resolveLocalCheckoutBranchMismatch(input: {
   currentGitBranch: string | null;
 }): { threadBranch: string; currentBranch: string } | null {
   const { effectiveEnvMode, activeWorktreePath, activeThreadBranch, currentGitBranch } = input;
-  if (effectiveEnvMode !== "local" || activeWorktreePath !== null) {
+  if (effectiveEnvMode === "worktree" || activeWorktreePath !== null) {
     return null;
   }
   if (!activeThreadBranch || !currentGitBranch || activeThreadBranch === currentGitBranch) {

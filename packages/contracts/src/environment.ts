@@ -59,7 +59,8 @@ export const ExecutionEnvironmentPlatform = Schema.Struct({
 });
 
 // Kept outside settings.ts to avoid an orchestration import cycle.
-export const ThreadEnvMode = Schema.Literals(["local", "worktree"]);
+/** "auto" starts in the local checkout and moves to a new worktree before the agent's first edit. */
+export const ThreadEnvMode = Schema.Literals(["local", "worktree", "auto"]);
 export type ThreadEnvMode = typeof ThreadEnvMode.Type;
 
 export const WorktreeSubmodules = Schema.Literals(["recursive", "top-level", "none"]);
@@ -117,6 +118,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   inlineMessageContext: Schema.optionalKey(Schema.Boolean),
   requiredWorktreeBootstrap: Schema.optionalKey(Schema.Boolean),
   worktreeLaunchWithoutBaseRef: Schema.optionalKey(Schema.Boolean),
+  /** Launches take `autoWorktree`; older servers would start a plain local thread. */
+  autoWorktree: Schema.optionalKey(Schema.Boolean),
   threadSettlement: Schema.optionalKey(Schema.Boolean),
   threadAutoSettlement: Schema.optionalKey(Schema.Boolean),
   storageCleanup: Schema.optionalKey(Schema.Boolean),

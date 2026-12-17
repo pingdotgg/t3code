@@ -277,6 +277,19 @@ export function resolveSendEnvMode(input: {
   return input.isGitRepo || input.tracksGitRepositories === true ? input.requestedEnvMode : "local";
 }
 
+/** Drivers whose adapter refuses an Auto thread's edits until it has moved to a worktree. */
+export function providerSupportsAutoWorktree(driver: string | null | undefined): boolean {
+  return driver === "claudeAgent";
+}
+
+/**
+ * Where Auto cannot hold back edits (a provider or client without the gate), a new thread starts
+ * in a worktree instead, which keeps the isolation Auto was chosen for.
+ */
+export function withoutAutoEnvMode(mode: ThreadEnvMode): Exclude<ThreadEnvMode, "auto"> {
+  return mode === "auto" ? "worktree" : mode;
+}
+
 export function clearProjectSettingsOverrides(
   settings: Pick<ServerSettings, "projectSettingsOverrides">,
   projectId: ProjectId,

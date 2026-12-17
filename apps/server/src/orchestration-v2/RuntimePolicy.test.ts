@@ -236,6 +236,27 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       assert.equal(yield* modeFor(providerInstanceId, "auto-accept-edits"), "auto-accept-edits");
     }),
   );
+
+  it.effect("holds back an Auto thread's edits only until it has a worktree", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+      const gateFor = (thread: OrchestrationV2AppThread) =>
+        policy
+          .resolve({ thread, modelSelection, includeWorkspace: false })
+          .pipe(Effect.map((resolved) => resolved.autoWorktree));
+
+      const local = makeThread({ now, worktreePath: null });
+      assert.equal(yield* gateFor({ ...local, autoWorktree: true }), true);
+      assert.isUndefined(yield* gateFor(local));
+      assert.isUndefined(
+        yield* gateFor({
+          ...makeThread({ now, worktreePath: "/worktrees/a" }),
+          autoWorktree: true,
+        }),
+      );
+    }),
+  );
 });
 
 it.layer(layerTaskFolderPolicy)("RuntimePolicyV2 in a task folder", (it) => {
