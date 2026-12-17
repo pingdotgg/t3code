@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { deriveSonderMarkState, sonderSquares } from "./sonderMark.logic";
+import { deriveSonderMarkState, shellMarkState, sonderSquares } from "./sonderMark.logic";
 
 const base = { planSteps: null, working: false, needsUser: false, contextPercent: null };
 const steps = (done: number, total: number) =>
@@ -46,5 +46,36 @@ describe("sonderSquares", () => {
     expect(sonderSquares("master")).toHaveLength(8);
     expect(sonderSquares("master")[1]).toEqual({ x: 42.5, y: 10, size: 15 });
     expect(sonderSquares("small")[7]).toEqual({ x: 76.207, y: 76.207, size: 13.793 });
+  });
+});
+
+describe("shellMarkState", () => {
+  const shell = {
+    planProgress: null,
+    contextPercent: null,
+    runtime: null,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    pendingSubagentRequest: null,
+  };
+
+  it("is dim and empty for a shell with no plan, usage or request", () => {
+    expect(shellMarkState(shell)).toEqual({ lit: 0, pulse: false, diamond: "off", diamondFill: 0 });
+  });
+
+  it("lights squares from plan progress and fills the diamond from context percent", () => {
+    expect(
+      shellMarkState({ ...shell, planProgress: { done: 3, total: 4 }, contextPercent: 25 }),
+    ).toEqual({ lit: 6, pulse: false, diamond: "off", diamondFill: 0.25 });
+  });
+
+  it("needs the user for approvals, questions and subagent requests", () => {
+    for (const patch of [
+      { hasPendingApprovals: true },
+      { hasPendingUserInput: true },
+      { pendingSubagentRequest: "approval" as const },
+    ]) {
+      expect(shellMarkState({ ...shell, ...patch }).diamond).toBe("on");
+    }
   });
 });

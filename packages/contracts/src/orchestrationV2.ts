@@ -2766,6 +2766,10 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   ),
   /** Active subagents currently running on this thread, including during an active run. Absent when 0 with no pending subagent tasks, or from older servers. */
   runningSubagentCount: Schema.optional(NonNegativeInt),
+  /** Steps done of the latest todo list. Absent when the thread has none, or from older servers. */
+  planProgress: Schema.optional(Schema.Struct({ done: NonNegativeInt, total: PositiveInt })),
+  /** Percent (0-100) of the context window used. Absent when unknown, or from older servers. */
+  contextPercent: Schema.optional(NonNegativeInt),
   providerInstanceHistory: Schema.optional(Schema.Array(ProviderInstanceId)).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
@@ -2859,6 +2863,8 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   ),
   pendingBackgroundTasks: Schema.optionalKey(Schema.Array(OrchestrationV2PendingBackgroundTask)),
   runningSubagentCount: OrchestrationV2ThreadShell.fields.runningSubagentCount,
+  planProgress: OrchestrationV2ThreadShell.fields.planProgress,
+  contextPercent: OrchestrationV2ThreadShell.fields.contextPercent,
   providerInstanceHistory: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
   goal: OrchestrationV2ThreadShell.fields.goal,
   itemCount: Schema.optionalKey(OrchestrationV2ThreadShell.fields.itemCount),

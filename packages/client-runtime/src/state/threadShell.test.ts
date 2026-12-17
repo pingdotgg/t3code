@@ -1367,3 +1367,19 @@ describe("runningSubagentCount", () => {
     registry.dispose();
   });
 });
+
+describe("mark data", () => {
+  it("carries plan progress and context percent, or null without them", () => {
+    const withData = presentThreadShell(environmentId, {
+      ...v2ThreadShell,
+      planProgress: { done: 2, total: 5 },
+      contextPercent: 25,
+    });
+    expect(withData.planProgress).toEqual({ done: 2, total: 5 });
+    expect(withData.contextPercent).toBe(25);
+
+    const without = presentThreadShell(environmentId, v2ThreadShell);
+    expect(without.planProgress).toBeNull();
+    expect(without.contextPercent).toBeNull();
+  });
+});
