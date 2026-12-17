@@ -125,4 +125,8 @@ describe("resolveLocalVersionStatusLabel", () => {
       }),
     ).toBe(row.expected);
   });
+
+  it("does not claim Up to date in a browser, where no update check ran", () => {
+    expect(resolveLocalVersionStatusLabel(null)).not.toBe("Up to date");
+  });
 });
