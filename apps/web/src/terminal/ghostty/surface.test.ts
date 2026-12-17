@@ -323,6 +323,25 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData.mock.calls.map(([data]) => data)).toEqual(["日本"]);
   });
 
+  it("does not clear a new drag selection when an earlier Ctrl+C completes", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", { platform: "Linux x86_64", clipboard: { writeText } });
+    const harness = createHarness();
+    const surface = await harness.create({ beforeKey: () => true });
+    Object.assign(surface.input, { select() {} });
+    surface.write("hello world");
+    harness.flushFrame();
+    surface.selectAll();
+    key(surface, "c", "KeyC", { ctrlKey: true });
+    await Promise.resolve();
+    expect(writeText).toHaveBeenCalledWith("hello world");
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointermove", 37, 1);
+    harness.pointer("pointerup", 37, 0);
+    await Promise.resolve();
+    expect(surface.getSelection()).toBe("hello");
+  });
+
   it("copies on Ctrl+Shift+C when a non-Latin layout reports another letter on KeyC", async () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();

@@ -1472,6 +1472,7 @@ export class GhosttyTerminalSurface {
 
   private clearPrimedCopy(): void {
     clearPrimedTerminalCopyInput(this.input, this.primedCopySelection);
+    this.clearSelectionAfterCopy = false;
     this.primedCopySelection = "";
   }
 
@@ -1651,6 +1652,7 @@ export class GhosttyTerminalSurface {
 
   private beginSelection(event: { clientX: number; clientY: number }, clickCount: number): void {
     const cell = this.cellAt(event.clientX, event.clientY);
+    this.clearPrimedCopy();
     this.selectionMoved = false;
     this.selectionMode = clickCount >= 3 ? "line" : clickCount === 2 ? "word" : "cell";
     const range =
