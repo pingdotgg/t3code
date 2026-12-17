@@ -164,4 +164,5 @@ This checkout is `batchema/sanucode`, a personal fork of T3 Code that runs as Sa
 - `gh issue list --repo batchema/sanucode` shows open work.
 - A PR that finishes an issue says `Closes #N`; one that finishes part of it says `Part of #N`.
 - Call it Sanu Code in text people and agents read: agent prompts, fork docs, and the app's name. Code identifiers and tool names (`t3_*`, `mcp__t3-code__*`) keep upstream's names so syncs stay clean.
+- The web icons in `apps/web/public` and `assets/dev/blueprint-web-*` are Sanu Code's, drawn from `apps/web/public/icon.svg`. `vp run icons:export` would overwrite them with T3's from the Icon Composer projects, so put them back after running it.
 - Sanu Code runs beside an installed T3 Code, with its own data in `~/.sanucode`. `scripts/sanucode install` adds the `sanucode` and `sn` commands; `sn help` lists what they do. [Sanu Code](docs/operations/sanu-code.md) covers moving over from T3 Code and connecting devices.
