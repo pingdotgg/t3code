@@ -30,11 +30,11 @@ export function createShakeDetector({
     }
     if (sample.timestamp - lastShake < cooldown) return false;
     if (!armed || magnitude < threshold) return false;
+    armed = false;
     const previousJolt = jolts.at(-1);
     if (previousJolt !== undefined && sample.timestamp - previousJolt < minInterval) {
       return false;
     }
-    armed = false;
     jolts = [...jolts.filter((time) => sample.timestamp - time <= window), sample.timestamp];
     if (jolts.length < 2) return false;
     jolts = [];

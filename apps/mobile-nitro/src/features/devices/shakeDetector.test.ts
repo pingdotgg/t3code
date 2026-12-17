@@ -30,6 +30,7 @@ describe("createShakeDetector", () => {
     expect(bounced({ x: 2.0, y: 0, z: 0, timestamp: 100 })).toBe(false);
     expect(bounced({ x: 0, y: 1, z: 0, timestamp: 140 })).toBe(false);
     expect(bounced({ x: 1.9, y: 0, z: 0, timestamp: 160 })).toBe(false);
+    expect(bounced({ x: 2.0, y: 0, z: 0, timestamp: 210 })).toBe(false);
     expect(bounced({ x: 0, y: 1, z: 0, timestamp: 220 })).toBe(false);
     expect(bounced({ x: 2.0, y: 0, z: 0, timestamp: 280 })).toBe(true);
   });
