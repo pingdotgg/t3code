@@ -424,6 +424,7 @@ const cleanupFixture = (
     let branchChangedChecks = 0;
     let localChangesChecks = 0;
     const worktreeListCalls: Array<string> = [];
+    const worktreeListMatchPaths: Array<((path: string) => boolean) | undefined> = [];
     let snapshotReads = 0;
     let onSnapshotRead: Effect.Effect<void> = Effect.void;
     let terminalListener: ((event: TerminalMetadataStreamEvent) => Effect.Effect<void>) | undefined;
@@ -547,6 +548,7 @@ const cleanupFixture = (
         },
         listWorktreePaths: (cwd, options) => {
           worktreeListCalls.push(cwd);
+          worktreeListMatchPaths.push(options?.matchPath);
           return git.listWorktreePaths(cwd, options);
         },
       }),
@@ -940,6 +942,7 @@ const cleanupFixture = (
       branchChangedChecks: () => branchChangedChecks,
       localChangesChecks: () => localChangesChecks,
       worktreeListCalls: () => [...worktreeListCalls],
+      worktreeListMatchPaths: () => [...worktreeListMatchPaths],
       fullStatusCalls: () => fullStatusCalls,
       statusCommands: () => statusCommands,
       snapshotReads: () => snapshotReads,
@@ -5829,6 +5832,9 @@ describe("orphan worktree reports", () => {
         expect(fixture.worktreeListCalls().map((called) => path.resolve(called))).toEqual([
           path.resolve(repoSubdir),
         ]);
+        const [matchPath] = fixture.worktreeListMatchPaths();
+        expect(matchPath?.(yield* fixture.fs.realPath(fixture.repo))).toBe(false);
+        expect(matchPath?.(yield* fixture.fs.realPath(repoWorktree))).toBe(true);
         expect(
           report.entries.map((entry) => ({
             path: entry.path === null ? null : path.resolve(entry.path),

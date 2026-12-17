@@ -1061,8 +1061,12 @@ const make = Effect.gen(function* () {
     );
     const readRegistrations = yield* Effect.cached(
       Effect.gen(function* () {
-        const results = yield* Effect.forEach(yield* readGitRoots, (root) =>
-          git.listWorktreePaths(root).pipe(Effect.option),
+        const matchPath = (physical: string) =>
+          roots.some((managedRoot) => inside(managedRoot, physical));
+        const results = yield* Effect.forEach(
+          yield* readGitRoots,
+          (root) => git.listWorktreePaths(root, { matchPath }).pipe(Effect.option),
+          { concurrency: MERGED_BRANCH_PROJECT_CONCURRENCY },
         );
         return {
           complete: results.every(Option.isSome),
@@ -1092,14 +1096,17 @@ const make = Effect.gen(function* () {
     };
     const readRawRegistrations = yield* Effect.cached(
       Effect.gen(function* () {
-        const results = yield* Effect.forEach(yield* readGitRoots, (root) =>
-          git
-            .execute({
-              operation: "StorageCleanup.listWorktreeRegistrations",
-              cwd: root,
-              args: ["worktree", "list", "--porcelain"],
-            })
-            .pipe(Effect.option),
+        const results = yield* Effect.forEach(
+          yield* readGitRoots,
+          (root) =>
+            git
+              .execute({
+                operation: "StorageCleanup.listWorktreeRegistrations",
+                cwd: root,
+                args: ["worktree", "list", "--porcelain"],
+              })
+              .pipe(Effect.option),
+          { concurrency: MERGED_BRANCH_PROJECT_CONCURRENCY },
         );
         return {
           complete: results.every(Option.isSome),
