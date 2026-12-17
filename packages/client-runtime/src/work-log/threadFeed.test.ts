@@ -1713,6 +1713,45 @@ describe("buildThreadFeed", () => {
     expect(presented.some((entry) => entry.type === "thinking")).toBe(false);
   });
 
+  // regression: #58213 starting a subagent must not hide steps the reader could already see
+  it("keeps a working turn's earlier steps visible once it starts a subagent", () => {
+    const startedAt = "2026-06-20T00:00:01.000Z";
+    const latestRun = { runId, status: "running" as const, startedAt, completedAt: null };
+    const subagent: OrchestrationV2TurnItem = {
+      ...base("item-agent", "2026-06-20T00:00:04.000Z", 3),
+      status: "running",
+      completedAt: null,
+      type: "subagent",
+      subagentId: NodeId.make("item-agent"),
+      origin: "provider_native",
+      driver: ProviderDriverKind.make("claudeAgent"),
+      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      childThreadId: null,
+      prompt: "Review",
+      result: null,
+    };
+    const stepIds = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
+      deriveThreadFeedPresentation(
+        buildThreadFeed(items.map((item, index) => projected(item, index))),
+        latestRun,
+        new Set(),
+        new Set(),
+        startedAt,
+        false,
+        undefined,
+        { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
+      ).flatMap((entry) =>
+        entry.type === "activity-group"
+          ? entry.activities
+              .map((activity) => activity.projectedItem.item.id)
+              .filter((id) => id !== subagent.id)
+          : [],
+      );
+    const before = [userMessage(), command(), assistantMessage()];
+    expect(stepIds(before)).toEqual(["item-command"]);
+    expect(stepIds([...before, subagent])).toEqual(["item-command"]);
+  });
+
   // regression: #40551 a finished status after the children is the parent parking, not new work
   it("keeps waiting on running subagents after the parent's finished status", () => {
     const child = (
