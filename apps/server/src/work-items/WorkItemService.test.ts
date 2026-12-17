@@ -48,6 +48,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import {
   ThreadIssueService,
   type LinkThreadIssueInput,
+  type UnlinkThreadIssueInput,
 } from "../orchestration-v2/ThreadIssueService.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -145,6 +146,7 @@ function setup(
 ) {
   const projections = new Map<ThreadId, OrchestrationV2ThreadProjection>();
   const references: LinkThreadIssueInput[] = [];
+  const unreferences: UnlinkThreadIssueInput[] = [];
   const recordBarriers = new Map<ThreadId, Effect.Effect<void>>();
   const threadRecordReads: ThreadId[] = [];
   const launched: Array<Parameters<ThreadLaunch.ThreadLaunchService["Service"]["launch"]>[0]> = [];
@@ -215,6 +217,11 @@ function setup(
         Effect.sync(() => {
           references.push(input);
           return { alreadyLinked: false };
+        }),
+      unlink: (input) =>
+        Effect.sync(() => {
+          unreferences.push(input);
+          return { wasLinked: true };
         }),
     }),
     Layer.mock(ThreadManagement.ThreadManagementService)({
@@ -346,6 +353,7 @@ function setup(
     dependencies,
     projections,
     references,
+    unreferences,
     recordBarriers,
     threadRecordReads,
     launched,
@@ -562,6 +570,84 @@ it.effect("deduplicates issue conversations and preserves explicit unlinking acr
     assert.equal(shared.id, first.id);
     assert.equal(shared.sources.length, 2);
     assert.equal((yield* service.list({ projectId: otherProjectId })).items[0]?.id, first.id);
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect("syncs thread issue links and projects when linking and unlinking a task issue", () => {
+  const test = setup();
+  const threadId = ThreadId.make("issue-sync-thread");
+  test.projections.set(threadId, projection(threadId));
+  return Effect.gen(function* () {
+    const service = yield* WorkItems.WorkItemService;
+    const sql = yield* SqlClient.SqlClient;
+    const created = yield* service.mutate({
+      type: "create",
+      commandId: command("issue-sync-create"),
+      projectId,
+      title: "Issue sync",
+      description: "Track issue links",
+      constraints: [],
+      acceptanceCriteria: [],
+      priority: "P2",
+      sources: [{ threadId, title: "Linked conversation" }],
+    });
+    const linked = yield* service.mutate({
+      type: "link_issue",
+      commandId: command("issue-sync-link"),
+      id: created.item.id,
+      expectedVersion: created.item.version,
+      issue: {
+        provider: "github",
+        repository: "acme/app",
+        id: "77",
+        url: "https://github.com/acme/app/issues/77",
+      },
+    });
+    assert.deepEqual(test.references.at(-1), {
+      threadId,
+      ref: {
+        projectId,
+        tracker: IssueTrackerKind.make("github"),
+        host: "github.com",
+        scope: "acme/app",
+        key: "77",
+      },
+      url: "https://github.com/acme/app/issues/77",
+      displayKey: "#77",
+      title: "Linked conversation",
+      source: "manual",
+    });
+    const projectRows = yield* sql<{
+      project_id: string;
+    }>`SELECT project_id FROM work_item_issue_projects WHERE work_item_id = ${created.item.id}`;
+    assert.deepEqual(
+      projectRows.map((row) => row.project_id),
+      [projectId],
+    );
+    yield* service.mutate({
+      type: "unlink_issue_thread",
+      commandId: command("issue-sync-unlink"),
+      id: linked.item.id,
+      expectedVersion: linked.item.version,
+      threadId,
+    });
+    assert.deepEqual(test.unreferences.at(-1), {
+      threadId,
+      key: {
+        tracker: IssueTrackerKind.make("github"),
+        host: "github.com",
+        scope: "acme/app",
+        key: "77",
+        url: "https://github.com/acme/app/issues/77",
+      },
+    });
+    const projectsAfterUnlink = yield* sql<{
+      project_id: string;
+    }>`SELECT project_id FROM work_item_issue_projects WHERE work_item_id = ${created.item.id}`;
+    assert.deepEqual(
+      projectsAfterUnlink.map((row) => row.project_id),
+      [projectId],
+    );
   }).pipe(Effect.provide(test.layer), Effect.scoped);
 });
 
@@ -1546,6 +1632,98 @@ it.effect(
   },
 );
 
+it.effect("keeps work item events bounded to start and link_issue markers", () => {
+  const test = setup();
+  return Effect.gen(function* () {
+    const service = yield* WorkItems.WorkItemService;
+    const sql = yield* SqlClient.SqlClient;
+    const { item } = yield* create(service, "event-bounds");
+    yield* service.mutate({
+      type: "link_issue",
+      commandId: command("event-bounds-link"),
+      id: item.id,
+      expectedVersion: item.version,
+      issue: {
+        provider: "github",
+        repository: "acme/app",
+        id: "1",
+        url: "https://github.com/acme/app/issues/1",
+      },
+    });
+    const started = yield* service.mutate({
+      type: "start",
+      commandId: command("event-bounds-start"),
+      id: item.id,
+      specRevision: 1,
+      participants: [participant],
+    });
+    yield* service.drain();
+    const current = yield* service.get(item.id);
+    yield* service.recordDelivery(current.id, current.version, {
+      ...current.delivery!,
+      syncedRevision: 1,
+    });
+    yield* service.mutate({
+      type: "update",
+      commandId: command("event-bounds-update"),
+      id: item.id,
+      expectedVersion: (yield* service.get(item.id)).version,
+      title: "Updated",
+      description: item.description,
+      constraints: item.constraints,
+      acceptanceCriteria: item.acceptanceCriteria,
+      priority: item.priority,
+      sources: item.sources,
+    });
+    assert.equal(started.item.executions.length, 1);
+    const events = yield* sql<{
+      event_type: string;
+      payload_json: string;
+    }>`SELECT event_type, payload_json FROM work_item_events WHERE work_item_id = ${item.id} ORDER BY event_type`;
+    assert.deepEqual(
+      events.map((event) => event.event_type),
+      ["link_issue", "start"],
+    );
+    assert.isTrue(events.every((event) => event.payload_json === "{}"));
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect("prunes old work item command receipts while retaining delivery issue keys", () => {
+  const test = setup();
+  return Effect.gen(function* () {
+    const service = yield* WorkItems.WorkItemService;
+    const sql = yield* SqlClient.SqlClient;
+    const { item } = yield* create(service, "command-bounds");
+    yield* sql`WITH RECURSIVE newer(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM newer WHERE n < 550)
+      INSERT INTO work_item_commands (command_id, input_json, result_json)
+      SELECT 'seed:' || n, '{}', '{}' FROM newer`;
+    for (const index of [1, 2, 3])
+      yield* sql`INSERT INTO work_item_commands (command_id, input_json, result_json) VALUES (${`delivery:issue:keep-${index}`}, '{}', '{}')`;
+    yield* service.mutate({
+      type: "update",
+      commandId: command("command-bounds-update"),
+      id: item.id,
+      expectedVersion: item.version,
+      title: "Updated",
+      description: item.description,
+      constraints: item.constraints,
+      acceptanceCriteria: item.acceptanceCriteria,
+      priority: item.priority,
+      sources: item.sources,
+    });
+    const remaining = yield* sql<{
+      command_id: string;
+    }>`SELECT command_id FROM work_item_commands WHERE command_id NOT LIKE 'delivery:issue:%' ORDER BY rowid DESC`;
+    assert.equal(remaining.length, 500);
+    assert.equal(remaining[0]?.command_id, "task-test:command-bounds-update");
+    assert.isFalse(remaining.some((row) => row.command_id === "seed:1"));
+    const deliveryKeys = yield* sql<{
+      count: number;
+    }>`SELECT COUNT(*) AS count FROM work_item_commands WHERE command_id LIKE 'delivery:issue:%'`;
+    assert.equal(deliveryKeys[0]?.count, 3);
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
 it.effect(
   "freezes requirements and recovers durable launches with stable command and message identifiers",
   () => {
@@ -1898,6 +2076,196 @@ it.effect("retains uncertain launch and stop requests until reads recover", () =
     yield* service.drain();
     assert.equal((yield* service.get(item.id)).executions[0]?.status, "cancelled");
     assert.deepEqual(test.stopped, [execution.threadId]);
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect("clears lingering stop outbox rows for terminal and missing executions", () => {
+  const test = setup();
+  return Effect.gen(function* () {
+    const service = yield* WorkItems.WorkItemService;
+    const sql = yield* SqlClient.SqlClient;
+    const { item } = yield* create(service, "stale-stop");
+    const started = yield* service.mutate({
+      type: "start",
+      commandId: command("stale-stop-start"),
+      id: item.id,
+      specRevision: 1,
+      participants: [participant],
+    });
+    const execution = started.item.executions[0];
+    assert.ok(execution);
+    yield* service.drain();
+    const current = yield* service.get(item.id);
+    const cancelled: WorkItem = {
+      ...current,
+      executions: current.executions.map((entry) =>
+        entry.id === execution.id ? { ...entry, status: "cancelled" as const } : entry,
+      ),
+    };
+    yield* sql`UPDATE work_items SET item_json = ${yield* encodeWorkItemForTest(cancelled)} WHERE id = ${item.id}`;
+    yield* sql`INSERT INTO work_item_outbox (execution_id, work_item_id, effect_type, command_id, caller_thread_id, caller_limits_json) VALUES (${execution.id}, ${item.id}, 'stop', 'stale-stop', 'missing-caller', NULL)`;
+    yield* sql`INSERT INTO work_item_outbox (execution_id, work_item_id, effect_type, command_id) VALUES (${WorkItemExecutionId.make("missing-execution")}, ${item.id}, 'stop', 'orphan-stop')`;
+    yield* service.drain();
+    assert.equal((yield* service.get(item.id)).executions[0]?.status, "cancelled");
+    assert.equal(
+      (yield* sql<{
+        count: number;
+      }>`SELECT COUNT(*) AS count FROM work_item_outbox WHERE work_item_id = ${item.id}`)[0]?.count,
+      0,
+    );
+    assert.deepEqual(test.stopped, []);
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect(
+  "skips soft-deleted threads when syncing issue links and rejects associating them",
+  () => {
+    const test = setup();
+    const deletedThreadId = ThreadId.make("deleted-issue-source");
+    const aliveThreadId = ThreadId.make("alive-issue-source");
+    const deleted = projection(deletedThreadId);
+    test.projections.set(deletedThreadId, {
+      ...deleted,
+      thread: { ...deleted.thread, deletedAt: DateTime.makeUnsafe(now) },
+    });
+    test.projections.set(aliveThreadId, projection(aliveThreadId));
+    return Effect.gen(function* () {
+      const service = yield* WorkItems.WorkItemService;
+      const created = yield* service.mutate({
+        type: "create",
+        commandId: command("deleted-issue-create"),
+        projectId,
+        title: "Deleted source",
+        description: "Skip deleted conversations",
+        constraints: [],
+        acceptanceCriteria: [],
+        priority: "P2",
+        sources: [
+          { threadId: deletedThreadId, title: "Deleted conversation" },
+          { threadId: aliveThreadId, title: "Alive conversation" },
+        ],
+      });
+      const issue = {
+        provider: "github",
+        repository: "acme/app",
+        id: "88",
+        url: "https://github.com/acme/app/issues/88",
+      } as const;
+      const linked = yield* service.mutate({
+        type: "link_issue",
+        commandId: command("deleted-issue-link"),
+        id: created.item.id,
+        expectedVersion: created.item.version,
+        issue,
+      });
+      assert.deepEqual(
+        test.references.map((reference) => reference.threadId),
+        [aliveThreadId],
+      );
+      const unlinkedDeleted = yield* service.mutate({
+        type: "unlink_issue_thread",
+        commandId: command("deleted-issue-unlink-deleted"),
+        id: linked.item.id,
+        expectedVersion: linked.item.version,
+        threadId: deletedThreadId,
+      });
+      assert.equal(test.unreferences.length, 0);
+      const unlinkedAlive = yield* service.mutate({
+        type: "unlink_issue_thread",
+        commandId: command("deleted-issue-unlink-alive"),
+        id: unlinkedDeleted.item.id,
+        expectedVersion: unlinkedDeleted.item.version,
+        threadId: aliveThreadId,
+      });
+      assert.deepEqual(
+        test.unreferences.map((reference) => reference.threadId),
+        [aliveThreadId],
+      );
+      assert.equal(unlinkedAlive.item.sources.length, 0);
+      const rejected = yield* Effect.result(
+        service.associateIssue({
+          projectId,
+          threadId: deletedThreadId,
+          title: "Deleted conversation",
+          automatic: true,
+          issue: { ...issue, id: "89", url: "https://github.com/acme/app/issues/89" },
+        }),
+      );
+      assert.equal(rejected._tag, "Failure");
+      if (rejected._tag === "Failure") assert.equal(rejected.failure.code, "invalid_request");
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);
+
+it.effect("delivery_scope keeps a pending stop ceiling for a non-delivery execution", () => {
+  const test = setup();
+  return Effect.gen(function* () {
+    const service = yield* WorkItems.WorkItemService;
+    const sql = yield* SqlClient.SqlClient;
+    const created = yield* create(service, "scope-stop-limits");
+    const linked = yield* service.mutate({
+      type: "link_issue",
+      commandId: command("scope-stop-limits-link"),
+      id: created.item.id,
+      expectedVersion: created.item.version,
+      issue: {
+        provider: "github",
+        repository: "acme/app",
+        id: "55",
+        url: "https://github.com/acme/app/issues/55",
+      },
+    });
+    const started = yield* service.mutate({
+      type: "start",
+      commandId: command("scope-stop-limits-start"),
+      id: linked.item.id,
+      specRevision: linked.item.specRevision,
+      participants: [participant],
+    });
+    yield* service.drain();
+    const execution = started.item.executions[0];
+    assert.ok(execution);
+    const current = test.projections.get(execution.threadId);
+    assert.ok(current);
+    test.projections.set(execution.threadId, {
+      ...current,
+      thread: { ...current.thread, runtimeMode: "full-access" },
+    });
+    yield* service.mutate(
+      {
+        type: "stop",
+        commandId: command("scope-stop-limits-stop"),
+        id: linked.item.id,
+        executionId: execution.id,
+      },
+      undefined,
+      { runtimeMode: "approval-required", interactionMode: "default" },
+    );
+    yield* service.drain();
+    const before = yield* sql<{
+      command_id: string;
+      caller_limits_json: string;
+    }>`SELECT command_id, caller_limits_json FROM work_item_outbox WHERE effect_type = 'stop' AND execution_id = ${execution.id}`;
+    assert.equal(before.length, 1);
+    assert.ok(before[0]?.caller_limits_json.includes("approval-required"));
+    const item = yield* service.get(linked.item.id);
+    const scoped = yield* service.mutate(
+      {
+        type: "delivery_scope",
+        commandId: command("scope-stop-limits-scope"),
+        id: item.id,
+        expectedVersion: item.version,
+        requiredPullRequests: ["https://github.com/acme/app/pull/9"],
+        changedServices: [],
+      },
+      ThreadId.make("agent-thread"),
+    );
+    assert.equal(scoped.item.delivery?.scope.revision, 2);
+    const after = yield* sql<{
+      command_id: string;
+      caller_limits_json: string;
+    }>`SELECT command_id, caller_limits_json FROM work_item_outbox WHERE effect_type = 'stop' AND execution_id = ${execution.id}`;
+    assert.deepEqual(after, before);
   }).pipe(Effect.provide(test.layer), Effect.scoped);
 });
 

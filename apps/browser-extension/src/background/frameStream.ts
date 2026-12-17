@@ -12,6 +12,7 @@ export interface FrameStreamOptions {
   readonly resolveBrowserTab: (threadId: string, tabId: string) => number | undefined;
   readonly isPaused: () => boolean;
   readonly sendFrame: (frame: BridgeFrame) => void;
+  readonly canCaptureTab?: (threadId: string, tabId: string) => Promise<boolean> | boolean;
   readonly throttleMs?: number;
   readonly maxFrameChars?: number;
 }
@@ -48,23 +49,41 @@ export class FrameStream {
   setViewerState(message: ViewerStateMessage): void {
     const key = keyOf(message.threadId, message.tabId);
     const previous = this.states.get(key);
+    const activeViewers = Math.max(0, Math.round(message.activeViewers));
+    const paused = message.paused;
+    const maxWidth = Math.max(1, Math.round(message.maxWidth));
+    const maxHeight = Math.max(1, Math.round(message.maxHeight));
+    const quality = Math.min(100, Math.max(1, Math.round(message.quality)));
+    if (previous !== undefined) {
+      const wasCapturable = this.canCapture(previous);
+      previous.activeViewers = activeViewers;
+      previous.paused = paused;
+      previous.maxWidth = maxWidth;
+      previous.maxHeight = maxHeight;
+      previous.quality = quality;
+      if (!this.canCapture(previous)) {
+        this.cancel(previous);
+        return;
+      }
+      if (!wasCapturable) this.schedule(message.threadId, message.tabId, previous);
+      return;
+    }
     const state: ViewerState = {
-      activeViewers: Math.max(0, Math.round(message.activeViewers)),
-      paused: message.paused,
-      maxWidth: Math.max(1, Math.round(message.maxWidth)),
-      maxHeight: Math.max(1, Math.round(message.maxHeight)),
-      quality: Math.min(100, Math.max(1, Math.round(message.quality))),
-      timer: previous?.timer,
-      capturing: previous?.capturing ?? false,
-      queued: previous?.queued ?? false,
+      activeViewers,
+      paused,
+      maxWidth,
+      maxHeight,
+      quality,
+      timer: undefined,
+      capturing: false,
+      queued: false,
     };
     this.states.set(key, state);
     if (!this.canCapture(state)) {
       this.cancel(state);
       return;
     }
-    if (previous === undefined || !this.canCapture(previous))
-      this.schedule(message.threadId, message.tabId, state);
+    this.schedule(message.threadId, message.tabId, state);
   }
 
   requestCapture(threadId: string, tabId: string): void {
@@ -116,6 +135,16 @@ export class FrameStream {
     }, this.throttleMs);
   }
 
+  private async canCaptureTab(threadId: string, tabId: string): Promise<boolean> {
+    const check = this.options.canCaptureTab;
+    if (check === undefined) return true;
+    try {
+      return await check(threadId, tabId);
+    } catch {
+      return false;
+    }
+  }
+
   private async flush(threadId: string, tabId: string, state: ViewerState): Promise<void> {
     if (!this.canCapture(state)) {
       this.cancel(state);
@@ -123,21 +152,35 @@ export class FrameStream {
     }
     const browserTabId = this.options.resolveBrowserTab(threadId, tabId);
     if (browserTabId === undefined) return;
+    const key = keyOf(threadId, tabId);
+    const isCurrent = () => this.states.get(key) === state && this.canCapture(state);
     state.capturing = true;
     state.queued = false;
     try {
+      if (!(await this.canCaptureTab(threadId, tabId)) || !isCurrent()) {
+        this.cancel(state);
+        return;
+      }
       let data = await this.capture(browserTabId, state.quality);
       if (data === null) {
         const warmup = this.options.api.tabs.warmup;
         if (warmup !== undefined) {
           await warmup.call(this.options.api.tabs, browserTabId).catch(() => undefined);
         }
+        if (!isCurrent() || !(await this.canCaptureTab(threadId, tabId)) || !isCurrent()) return;
         data = await this.capture(browserTabId, state.quality);
       }
-      if (data !== null) this.deliver(threadId, tabId, data, state);
+      if (
+        data !== null &&
+        isCurrent() &&
+        (await this.canCaptureTab(threadId, tabId)) &&
+        isCurrent()
+      ) {
+        this.deliver(threadId, tabId, data, state);
+      }
     } finally {
       state.capturing = false;
-      if (state.queued && this.canCapture(state)) this.schedule(threadId, tabId, state);
+      if (state.queued && isCurrent()) this.schedule(threadId, tabId, state);
     }
   }
 

@@ -114,19 +114,17 @@ export function ConnectedBrowsersSettings() {
 
   const saveCdpEndpoint = () => {
     const endpoint = cdpEndpoint.trim();
-    updateSettings({
-      externalChromiumCdpEndpoint: endpoint.length === 0 ? null : endpoint,
-    });
+    updateSettings(
+      { externalChromiumCdpEndpoint: endpoint.length === 0 ? null : endpoint },
+      { onSaved: backends.refresh },
+    );
     setCdpEndpointDraft(null);
-    // The saved endpoint is discovered by the server on refresh; show it without a manual reload.
-    backends.refresh();
   };
 
   const resetCdpEndpoint = () => {
-    updateSettings({ externalChromiumCdpEndpoint: null });
+    updateSettings({ externalChromiumCdpEndpoint: null }, { onSaved: backends.refresh });
     setCdpEndpointDraft(null);
     setCdpProbe({ status: "idle" });
-    backends.refresh();
   };
 
   const discovered = backends.data?.backends ?? null;

@@ -332,9 +332,7 @@ const make = Effect.gen(function* () {
     for (const tab of tabs.values()) {
       if (tab.connection.connectionId !== connection.connectionId) continue;
       teardownTab(tab);
-      yield* manager
-        .close({ threadId: tab.threadId, tabId: tab.tabId })
-        .pipe(Effect.ignore, Effect.forkScoped);
+      yield* manager.close({ threadId: tab.threadId, tabId: tab.tabId }).pipe(Effect.ignore);
     }
   });
 
@@ -502,7 +500,7 @@ const make = Effect.gen(function* () {
           return handleTabEvent(message);
         case "bridge.frame": {
           const tab = tabs.get(tabKey(message.threadId, message.tabId));
-          if (!tab) return Effect.void;
+          if (!tab || tab.connection.connectionId !== connectionId) return Effect.void;
           const frame = {
             data: message.data,
             width: message.width,
@@ -682,27 +680,34 @@ const make = Effect.gen(function* () {
     requestSequence += 1;
     const requestId = `${connection.connectionId}:${requestSequence}`;
     connection.pending.set(requestId, { deferred });
-    yield* send(connection, {
-      type: "bridge.request",
-      requestId,
-      threadId: input.threadId as ThreadId,
-      ...(input.tabId === undefined ? {} : { tabId: input.tabId as PreviewTabId }),
-      operation: input.operation,
-      input: input.input,
-      timeoutMs: Math.max(1, Math.floor(input.timeoutMs)),
-    });
-    const settled = yield* Deferred.await(deferred).pipe(
-      Effect.timeoutOption(Math.max(1, Math.floor(input.timeoutMs))),
-    );
-    connection.pending.delete(requestId);
-    if (Option.isNone(settled)) {
-      return yield* operationError(
-        "PreviewAutomationTimeoutError",
-        `Preview automation ${input.operation} timed out after ${Math.max(1, Math.floor(input.timeoutMs))}ms.`,
-        { timeoutMs: Math.max(1, Math.floor(input.timeoutMs)) },
+    return yield* Effect.gen(function* () {
+      yield* send(connection, {
+        type: "bridge.request",
+        requestId,
+        threadId: input.threadId as ThreadId,
+        ...(input.tabId === undefined ? {} : { tabId: input.tabId as PreviewTabId }),
+        operation: input.operation,
+        input: input.input,
+        timeoutMs: Math.max(1, Math.floor(input.timeoutMs)),
+      });
+      const settled = yield* Deferred.await(deferred).pipe(
+        Effect.timeoutOption(Math.max(1, Math.floor(input.timeoutMs))),
       );
-    }
-    return settled.value;
+      if (Option.isNone(settled)) {
+        return yield* operationError(
+          "PreviewAutomationTimeoutError",
+          `Preview automation ${input.operation} timed out after ${Math.max(1, Math.floor(input.timeoutMs))}ms.`,
+          { timeoutMs: Math.max(1, Math.floor(input.timeoutMs)) },
+        );
+      }
+      return settled.value;
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          connection.pending.delete(requestId);
+        }),
+      ),
+    );
   });
 
   const requireOperation = (tab: ExtensionTabState, operation: string) =>
@@ -818,15 +823,31 @@ const make = Effect.gen(function* () {
         if (tab.handoffWaiter !== settle) return;
         tab.handoffWaiter = null;
         if (timer !== undefined) clearTimeout(timer);
+        timer = undefined;
         resume(Effect.succeed(value));
       };
       timer = setTimeout(() => settle("timed_out"), timeoutMs);
       tab.handoffWaiter = settle;
-    });
-    tab.handoff = null;
-    yield* manager
-      .setHandoff({ threadId: tab.threadId, tabId: tab.tabId, handoff: null })
-      .pipe(Effect.ignore);
+      return Effect.sync(() => {
+        if (timer !== undefined) clearTimeout(timer);
+        timer = undefined;
+        if (tab.handoffWaiter === settle) tab.handoffWaiter = null;
+      });
+    }).pipe(
+      Effect.ensuring(
+        Effect.gen(function* () {
+          tab.handoff = null;
+          if (tab.control.controller === HUMAN_VIEWER) {
+            yield* Effect.promise(() => tab.control.release(HUMAN_VIEWER).catch(() => {})).pipe(
+              Effect.ignore,
+            );
+          }
+          yield* manager
+            .setHandoff({ threadId: tab.threadId, tabId: tab.tabId, handoff: null })
+            .pipe(Effect.ignore);
+        }),
+      ),
+    );
     return {
       resumed: outcome === "resumed",
       outcome,
@@ -835,7 +856,11 @@ const make = Effect.gen(function* () {
     };
   });
 
-  const scriptHostFor = (tab: ExtensionTabState, signal: AbortSignal): ScriptPageHost => {
+  const scriptHostFor = (
+    tab: ExtensionTabState,
+    signal: AbortSignal,
+    deadlineMs: number,
+  ): ScriptPageHost => {
     const request = (operation: PreviewAutomationOperation, input: unknown, timeoutMs = 15_000) =>
       new Promise<unknown>((resolve, reject) => {
         if (signal.aborted) {
@@ -850,6 +875,7 @@ const make = Effect.gen(function* () {
             input,
             timeoutMs,
           }),
+          { signal },
         ).then(resolve, reject);
       });
     const targetOf = (target: ScriptTarget) => ({
@@ -880,7 +906,9 @@ const make = Effect.gen(function* () {
           // Script snapshots never need pixels; the compact tree is the point.
           pixelsRequired: false,
         };
-        return Effect.runPromise(takeSnapshot(tab, snapshotInput, snapshotInput, 15_000));
+        return Effect.runPromise(takeSnapshot(tab, snapshotInput, snapshotInput, 15_000), {
+          signal,
+        });
       },
       click: (target, options) =>
         request("click", {
@@ -907,10 +935,21 @@ const make = Effect.gen(function* () {
         }),
       waitFor: (options) => request("waitFor", options),
       eval: (expression) => request("evaluate", { expression }),
-      handoff: (reason, kind) =>
-        Effect.runPromise(
-          requestHandoff(tab, { reason, ...(kind === undefined ? {} : { kind: kind as never }) }),
-        ),
+      handoff: (reason, kind) => {
+        if (signal.aborted) {
+          return Promise.reject(
+            new BrowserControlInterrupted({ message: "Browser control changed." }),
+          );
+        }
+        return Effect.runPromise(
+          requestHandoff(tab, {
+            reason,
+            ...(kind === undefined ? {} : { kind: kind as never }),
+            timeoutMs: Math.max(1, Math.floor(deadlineMs - performance.now())),
+          }),
+          { signal },
+        );
+      },
     };
   };
 
@@ -988,31 +1027,36 @@ const make = Effect.gen(function* () {
         const runInput = input as PreviewAutomationRunInput;
         const controller = new AbortController();
         tab.scriptAborts.add(controller);
-        try {
-          const result = yield* Effect.tryPromise({
-            try: () =>
-              runScript({
-                script: runInput.script,
-                timeoutMs: runInput.timeoutMs,
-                signal: controller.signal,
-                host: scriptHostFor(tab, controller.signal),
-              }),
-            catch: (cause) =>
-              cause instanceof Error && cause.name === "PreviewAutomationTimeoutError"
-                ? operationError("PreviewAutomationTimeoutError", cause.message, {
-                    timeoutMs: runInput.timeoutMs ?? 30_000,
-                  })
-                : operationError(
-                    cause instanceof Error && cause.name === "PreviewScriptAbortedError"
-                      ? "PreviewAutomationControlInterruptedError"
-                      : "PreviewAutomationExecutionError",
-                    cause instanceof Error ? cause.message : String(cause),
-                  ),
-          });
-          return { ...result, url: tab.url ?? "", title: tab.title ?? "" };
-        } finally {
-          tab.scriptAborts.delete(controller);
-        }
+        const scriptTimeoutMs = Math.min(120_000, Math.max(1, runInput.timeoutMs ?? 30_000));
+        const scriptDeadlineMs = Math.min(deadlineMs, performance.now() + scriptTimeoutMs);
+        const result = yield* Effect.tryPromise({
+          try: () =>
+            runScript({
+              script: runInput.script,
+              timeoutMs: runInput.timeoutMs,
+              signal: controller.signal,
+              host: scriptHostFor(tab, controller.signal, scriptDeadlineMs),
+            }),
+          catch: (cause) =>
+            cause instanceof Error && cause.name === "PreviewAutomationTimeoutError"
+              ? operationError("PreviewAutomationTimeoutError", cause.message, {
+                  timeoutMs: runInput.timeoutMs ?? 30_000,
+                })
+              : operationError(
+                  cause instanceof Error && cause.name === "PreviewScriptAbortedError"
+                    ? "PreviewAutomationControlInterruptedError"
+                    : "PreviewAutomationExecutionError",
+                  cause instanceof Error ? cause.message : String(cause),
+                ),
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              controller.abort();
+              tab.scriptAborts.delete(controller);
+            }),
+          ),
+        );
+        return { ...result, url: tab.url ?? "", title: tab.title ?? "" };
       }
       case "handoff": {
         const handoffInput = input as PreviewAutomationHandoffInput;
@@ -1118,10 +1162,17 @@ const make = Effect.gen(function* () {
       },
       timeoutMs: 60_000,
     }).pipe(
-      Effect.tapError(() =>
+      Effect.onError(() =>
         Effect.gen(function* () {
           tabs.delete(tabKey(tab.threadId, tab.tabId));
           yield* manager.close({ threadId: tab.threadId, tabId: tab.tabId }).pipe(Effect.ignore);
+          yield* sendRequest(target.connection, {
+            threadId: tab.threadId,
+            tabId: tab.tabId,
+            operation: "close",
+            input: {},
+            timeoutMs: 5_000,
+          }).pipe(Effect.ignore);
         }),
       ),
     );

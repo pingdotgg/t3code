@@ -32,6 +32,10 @@ const registry = new TabRegistry({
   policy,
   emit: (event) => bridge?.sendTabEvent(event),
   onCapture: (threadId, tabId) => frames?.requestCapture(threadId, tabId),
+  onClosed: (tab) => {
+    frames?.release(tab.threadId, tab.tabId);
+    diagnostics.forget(tab.browserTabId);
+  },
 });
 
 frames = new FrameStream({
@@ -39,13 +43,28 @@ frames = new FrameStream({
   resolveBrowserTab: (threadId, tabId) => registry.browserTabIdFor(threadId, tabId),
   isPaused: () => policy.isPaused,
   sendFrame: (frame) => bridge?.send(frame),
+  canCaptureTab: async (threadId, tabId) => {
+    const tab = registry.find(threadId, tabId);
+    if (tab === undefined) return false;
+    const fresh = await api.tabs.get(tab.browserTabId).catch(() => undefined);
+    const currentUrl = fresh?.url ?? tab.url;
+    return policy.isContainerAuthorized(tab.cookieStoreId) && policy.isUrlAllowed(currentUrl);
+  },
 });
 
 const diagnostics = new DiagnosticsRecorder({
   api,
-  lookup: (browserTabId) => {
+  lookup: (browserTabId, requestUrl) => {
     const tab = registry.findManagedTab(browserTabId);
-    return tab === undefined ? undefined : { threadId: tab.threadId, tabId: tab.tabId };
+    if (
+      tab === undefined ||
+      policy.isPaused ||
+      !policy.isContainerAuthorized(tab.cookieStoreId) ||
+      !policy.isUrlAllowed(tab.url) ||
+      !policy.isUrlAllowed(requestUrl)
+    )
+      return undefined;
+    return { threadId: tab.threadId, tabId: tab.tabId };
   },
   emit: (target, entry) =>
     bridge?.sendTabEvent({
@@ -69,14 +88,27 @@ bridge = new BridgeClient({
       const fresh = await api.tabs.get(tab.browserTabId).catch(() => undefined);
       if (fresh?.url !== undefined) tab.url = fresh.url;
     }
+    const profileId = typeof input.profileId === "string" ? input.profileId : undefined;
+    const fallbackContainerId =
+      profileId === undefined &&
+      tab !== undefined &&
+      request.operation !== "close" &&
+      request.operation !== "status"
+        ? tab.cookieStoreId
+        : undefined;
     return {
       ...(typeof input.url === "string" ? { url: input.url } : {}),
-      ...(typeof input.profileId === "string" ? { containerId: input.profileId } : {}),
+      ...(profileId !== undefined
+        ? { containerId: profileId }
+        : fallbackContainerId !== undefined
+          ? { containerId: fallbackContainerId }
+          : {}),
       ...(tab === undefined ? {} : { currentUrl: tab.url }),
     };
   },
   dispatch: (request) => dispatch(request),
   onViewerState: (message) => frames?.setViewerState(message),
+  onDisconnect: () => frames?.stop(),
 });
 
 const client = bridge;

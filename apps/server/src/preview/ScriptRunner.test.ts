@@ -1,12 +1,74 @@
-// oxlint-disable effecttsgo/global-timers -- real abort latency and event-loop liveness are what these tests prove.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/node-builtin-import -- real abort latency, event-loop liveness and the SEA worker entry are what these tests prove.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeURL from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   PreviewAutomationTimeoutError,
   PreviewScriptAbortedError,
+  PreviewScriptExecutionError,
   runScript,
   type ScriptPageHost,
 } from "./ScriptRunner.ts";
+
+interface WorkerMessage {
+  readonly type?: unknown;
+  readonly value?: unknown;
+  readonly logs?: unknown;
+  readonly message?: unknown;
+}
+
+const binPath = NodeURL.fileURLToPath(new URL("../bin.ts", import.meta.url));
+const serverRoot = NodeURL.fileURLToPath(new URL("../../", import.meta.url));
+
+const runWorkerProcess = (
+  script: string,
+  options: { readonly permission: boolean },
+): Promise<{ readonly messages: ReadonlyArray<WorkerMessage>; readonly status: number | null }> =>
+  new Promise((resolve, reject) => {
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    if (options.permission) {
+      env.NODE_OPTIONS = "--permission --disallow-code-generation-from-strings";
+    } else {
+      delete env.NODE_OPTIONS;
+    }
+    // Source runs read the TypeScript modules; a SEA executable loads them from the embedded blob.
+    const args = options.permission
+      ? [`--allow-fs-read=${serverRoot}`, binPath, "__preview-script-runner"]
+      : [binPath, "__preview-script-runner"];
+    const child = NodeChildProcess.spawn(process.execPath, args, {
+      env,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const messages: Array<WorkerMessage> = [];
+    let output = "";
+    let stderr = "";
+    child.stdin?.on("error", () => {});
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      output += chunk;
+      let newline = output.indexOf("\n");
+      while (newline !== -1) {
+        const line = output.slice(0, newline);
+        output = output.slice(newline + 1);
+        if (line.length > 0) messages.push(JSON.parse(line) as WorkerMessage);
+        newline = output.indexOf("\n");
+      }
+    });
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (stderr.length > 0 && messages.length === 0) {
+        reject(new Error(`Preview script worker failed: ${stderr}`));
+        return;
+      }
+      resolve({ messages, status: code });
+    });
+    child.stdin?.end(`${JSON.stringify({ type: "start", script })}\n`);
+  });
 
 const baseHost = (calls: Array<{ method: string; args: Array<unknown> }>): ScriptPageHost => {
   const record =
@@ -155,5 +217,104 @@ describe("ScriptRunner", () => {
       globalProcess: "undefined",
       fs: "blocked",
     });
+  });
+
+  it("blocks host-function escapes and dynamic imports from the sandbox", async () => {
+    const calls: Array<{ method: string; args: Array<unknown> }> = [];
+    const result = await runScript({
+      script: `
+        const attempt = async (run) => {
+          try {
+            const value = await run();
+            return { blocked: false, value: typeof value };
+          } catch (error) {
+            return {
+              blocked: true,
+              code: typeof error?.code === "string" ? error.code : null,
+              name: typeof error?.name === "string" ? error.name : null,
+            };
+          }
+        };
+        return {
+          pageGoto: await attempt(() => page.goto.constructor("return process")()),
+          pageSnapshot: await attempt(() => page.snapshot.constructor("return process")()),
+          log: await attempt(() => log.constructor("return process")()),
+          consoleLog: await attempt(() => console.log.constructor("return process")()),
+          importFs: await attempt(() => import("node:fs")),
+          importProcess: await attempt(() => import("node:child_process")),
+          globalFetch: typeof globalThis.fetch,
+          globalWebSocket: typeof globalThis.WebSocket,
+          getBuiltinModule: typeof process === "undefined" ? "undefined" : "exposed",
+        };
+      `,
+      host: baseHost(calls),
+    });
+    const value = result.value as Record<string, unknown>;
+    for (const key of [
+      "pageGoto",
+      "pageSnapshot",
+      "log",
+      "consoleLog",
+      "importFs",
+      "importProcess",
+    ]) {
+      expect(value[key]).toMatchObject({ blocked: true });
+    }
+    expect(value.globalFetch).toBe("undefined");
+    expect(value.globalWebSocket).toBe("undefined");
+    expect(value.getBuiltinModule).toBe("undefined");
+    expect(JSON.stringify(result)).not.toContain("PATH");
+    expect(calls).toEqual([]);
+  });
+
+  it("runs the hidden worker entry under NODE_OPTIONS permissions and blocks escapes", async () => {
+    const result = await runWorkerProcess(
+      `
+        log("worker");
+        const blocked = (() => {
+          try {
+            page.goto.constructor("return process")();
+            return false;
+          } catch {
+            return true;
+          }
+        })();
+        return { sum: 40 + 2, blocked, fetch: typeof fetch, process: typeof process };
+      `,
+      { permission: true },
+    );
+    expect(result.status).toBe(0);
+    expect(result.messages).toEqual([
+      {
+        type: "done",
+        value: { sum: 42, blocked: true, fetch: "undefined", process: "undefined" },
+        logs: ["worker"],
+      },
+    ]);
+  });
+
+  it("fails closed in the hidden worker entry when the permission model is inactive", async () => {
+    const result = await runWorkerProcess('return "ran";', { permission: false });
+    expect(result.status).toBe(1);
+    expect(result.messages).toEqual([
+      {
+        type: "error",
+        message: "The preview script sandbox permission model is not active.",
+      },
+    ]);
+  });
+
+  it("reports the script error when the worker exits right after failing", async () => {
+    const cause = await runScript({
+      script: `
+        Promise.resolve().then(() => {
+          throw new Error("unhandled worker crash");
+        });
+        throw new Error("sync boom");
+      `,
+      host: baseHost([]),
+    }).catch((error: unknown) => error);
+    expect(cause).toBeInstanceOf(PreviewScriptExecutionError);
+    expect((cause as PreviewScriptExecutionError).message).toContain("sync boom");
   });
 });

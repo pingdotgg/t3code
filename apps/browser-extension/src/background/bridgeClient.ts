@@ -52,6 +52,7 @@ export interface BridgeClientOptions {
   readonly containers: () => Promise<BridgeContainer[]>;
   readonly onViewerState: (message: ViewerStateMessage) => void;
   readonly onStatus?: (status: BridgeStatus, detail?: string) => void;
+  readonly onDisconnect?: () => void;
   readonly fetchImpl?: typeof fetch;
   readonly WebSocketImpl?: BridgeSocketConstructor;
 }
@@ -210,6 +211,7 @@ export class BridgeClient {
     this.disposeSocket();
     await this.clearCredentials();
     this.setStatus("disconnected");
+    this.options.onDisconnect?.();
   }
 
   send(message: ClientMessage): void {
@@ -350,6 +352,7 @@ export class BridgeClient {
     socket.addEventListener("close", () => {
       if (this.socketGeneration !== generation) return;
       this.socket = null;
+      this.options.onDisconnect?.();
       if (this.userClosed || this.status === "revoked") return;
       this.scheduleReconnect("The browser bridge socket closed.");
     });

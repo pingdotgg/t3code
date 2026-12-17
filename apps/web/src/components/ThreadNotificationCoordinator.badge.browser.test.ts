@@ -2,7 +2,7 @@ import type { AnyRouter } from "@tanstack/react-router";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { getMessages } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -99,6 +99,31 @@ vi.mock(import("../threadNotifications"), async (original) => ({
   unlockNotificationAudio: state.unlock,
   setNotificationBadge: state.badge,
 }));
+const serverMocks = vi.hoisted(() => ({
+  workItemsLive: vi.fn(),
+  daxiangApproval: vi.fn(),
+}));
+const configAtomById = Atom.family((_id: string) => Atom.make<unknown>(null));
+const workItemsAtomById = Atom.family((_id: string) => Atom.make<unknown>(AsyncResult.initial()));
+const approvalAtomById = Atom.family((_id: string) => Atom.make<unknown>(AsyncResult.initial()));
+vi.mock(import("../state/server"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      configValueAtom: ((id: string) => configAtomById(id)) as never,
+      workItemsLive: ((target: { readonly environmentId: string }) => {
+        serverMocks.workItemsLive(target);
+        return workItemsAtomById(target.environmentId);
+      }) as never,
+      daxiangApproval: ((target: { readonly environmentId: string }) => {
+        serverMocks.daxiangApproval(target);
+        return approvalAtomById(target.environmentId);
+      }) as never,
+    },
+  };
+});
 
 import { useUiStateStore } from "../uiStateStore";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
@@ -570,6 +595,67 @@ it("follows this tab's project filter without replaying suppressed alerts", asyn
   useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
   expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
   expect(state.badge).toHaveBeenLastCalledWith(0);
+});
+
+it("keeps delivery alerts silent on the first snapshot and does not resubscribe on config refresh", async () => {
+  await using app = setup();
+  state.mode = "notifications-and-sound";
+  state.inApp = true;
+  focused = true;
+  const deliveryConfig = {
+    workItemDelivery: true,
+    environment: { capabilities: {} },
+    settings: {},
+  };
+  registry.set(configAtomById("one"), deliveryConfig);
+  app.start();
+  await vi.waitFor(() => expect(serverMocks.workItemsLive).toHaveBeenCalledTimes(1));
+  const item = (id: string) => ({
+    id,
+    projectId: "project",
+    title: `Task ${id}`,
+    archived: false,
+    issue: { provider: "github", id: "1", repository: "acme/app" },
+    deliverySummary: { revision: 1, progress: "delivery_exception", error: "boom" },
+  });
+  registry.set(workItemsAtomById("one"), AsyncResult.success({ items: [item("first")] }));
+  await Promise.resolve();
+  expect(state.toast).not.toHaveBeenCalled();
+
+  registry.set(configAtomById("one"), { ...deliveryConfig, providers: [] });
+  await Promise.resolve();
+  expect(serverMocks.workItemsLive).toHaveBeenCalledTimes(1);
+
+  registry.set(
+    workItemsAtomById("one"),
+    AsyncResult.success({ items: [item("first"), item("second")] }),
+  );
+  await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(1));
+  expect(state.toast).toHaveBeenCalledWith(expect.objectContaining({ description: "Task second" }));
+});
+
+it("does not resubscribe approval alerts on unrelated server config updates", async () => {
+  await using app = setup();
+  const approvalConfig = {
+    workItemDelivery: false,
+    environment: { capabilities: { daxiangApprovalMonitor: true } },
+    settings: {
+      meituanIntegrationEnabled: true,
+      daxiang: { approvalMonitor: { enabled: true } },
+    },
+  };
+  registry.set(configAtomById("one"), approvalConfig);
+  app.start();
+  await vi.waitFor(() => expect(serverMocks.daxiangApproval).toHaveBeenCalledTimes(1));
+  registry.set(configAtomById("one"), { ...approvalConfig, providers: [] });
+  await Promise.resolve();
+  expect(serverMocks.daxiangApproval).toHaveBeenCalledTimes(1);
+  registry.set(configAtomById("one"), {
+    ...approvalConfig,
+    settings: { ...approvalConfig.settings, meituanDaxiangEnabled: false },
+  });
+  await Promise.resolve();
+  expect(serverMocks.daxiangApproval).toHaveBeenCalledTimes(1);
 });
 
 it("notifies like the sidebar when the filtered project has not loaded", async () => {

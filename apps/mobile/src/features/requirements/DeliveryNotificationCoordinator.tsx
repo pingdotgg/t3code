@@ -21,6 +21,7 @@ export function DeliveryNotificationCoordinator() {
 function EnvironmentDeliveryNotifications({ environmentId }: { environmentId: EnvironmentId }) {
   const t = useUiTranslation();
   const announced = useRef(new Set<string>());
+  const initialized = useRef(false);
   const result = useEnvironmentQuery(
     serverEnvironment.workItemsLive({
       environmentId,
@@ -29,15 +30,18 @@ function EnvironmentDeliveryNotifications({ environmentId }: { environmentId: En
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- announces newly observed delivery exceptions through the native dialog service
   useEffect(() => {
+    if (result.data === undefined || result.data === null) return;
     const messages: string[] = [];
-    for (const item of result.data?.items ?? []) {
+    for (const item of result.data.items) {
       const summary = item.deliverySummary;
       if (item.archived || summary?.progress !== "delivery_exception") continue;
       const key = `${item.id}:${summary.revision}:${summary.error ?? ""}`;
       if (announced.current.has(key)) continue;
       announced.current.add(key);
+      if (!initialized.current) continue;
       messages.push(item.title);
     }
+    initialized.current = true;
     if (messages.length > 0) Dialog.alert(t("Delivery exception"), messages.join("\n"));
   }, [result.data, t]);
   return null;

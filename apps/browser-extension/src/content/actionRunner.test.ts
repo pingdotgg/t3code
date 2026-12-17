@@ -2,7 +2,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { clickElement } from "./actionRunner.ts";
+import { clickElement, pressKey } from "./actionRunner.ts";
 
 // jsdom's PointerEvent rejects the global `window` proxy as its `view`; the pointer events
 // themselves are irrelevant to the focus assertion, so dispatch a plain Event instead.
@@ -53,5 +53,17 @@ describe("clickElement", () => {
     clickElement({ selector: "#menu", button: "right" });
 
     expect(document.activeElement).not.toBe(button);
+  });
+});
+
+describe("pressKey", () => {
+  it("inserts uppercase letter keys such as F into the focused field", () => {
+    document.body.innerHTML = `<input id="field" />`;
+    const field = document.getElementById("field") as HTMLInputElement;
+    field.focus();
+
+    pressKey({ key: "F" });
+
+    expect(field.value).toBe("F");
   });
 });
