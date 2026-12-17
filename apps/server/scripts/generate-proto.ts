@@ -8,9 +8,30 @@ import * as Schema from "effect/Schema";
 import { Argument, Command } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+class SchemaRevisionMismatch extends Schema.TaggedError<SchemaRevisionMismatch>()(
+  "SchemaRevisionMismatch",
+  {},
+) {
+  override get message(): string {
+    return "Unexpected TrogonAI schema revision.";
+  }
+}
+
+const commands = {
+  "git-diff": "git",
+  "buf-build": "mise",
+  "buf-generate": "mise",
+  format: "vp",
+} as const;
+
 class GenerationError extends Schema.TaggedError<GenerationError>()("GenerationError", {
-  message: Schema.String,
-}) {}
+  stage: Schema.Literals(["git-diff", "buf-build", "buf-generate", "format"]),
+  exitCode: Schema.Int,
+}) {
+  override get message(): string {
+    return `${commands[this.stage]} failed with status ${this.exitCode}.`;
+  }
+}
 
 // The proto tree from TrogonStack/trogonai at 50c851f7803e9979808e952cafb65c3eefd238e0.
 const protoTree = "c792dd1db2f967bd2ec60cdc508ee161cdcf7965";
@@ -51,18 +72,20 @@ export const generate = Effect.fn("generateProto")(function* (checkout: string) 
   const tree = yield* spawner.string(
     ChildProcess.make("git", ["rev-parse", "HEAD:proto"], { cwd }),
   );
-  if (tree.trim() !== protoTree)
-    return yield* new GenerationError({ message: "Unexpected TrogonAI schema revision." });
-  const run = Effect.fn("generateProto.run")(function* (cmd: string, args: string[], dir: string) {
+  if (tree.trim() !== protoTree) return yield* new SchemaRevisionMismatch();
+  const run = Effect.fn("generateProto.run")(function* (
+    stage: GenerationError["stage"],
+    args: string[],
+    dir: string,
+  ) {
     const status = yield* spawner.exitCode(
-      ChildProcess.make(cmd, args, { cwd: dir, stderr: "inherit" }),
+      ChildProcess.make(commands[stage], args, { cwd: dir, stderr: "inherit" }),
     );
-    if (status !== 0)
-      return yield* new GenerationError({ message: `${cmd} failed with status ${status}.` });
+    if (status !== 0) return yield* new GenerationError({ stage, exitCode: status });
   });
-  yield* run("git", ["diff", "--quiet", "HEAD", "--", "../../../proto"], cwd);
+  yield* run("git-diff", ["diff", "--quiet", "HEAD", "--", "../../../proto"], cwd);
   yield* run(
-    "mise",
+    "buf-build",
     [
       "exec",
       "--",
@@ -77,7 +100,7 @@ export const generate = Effect.fn("generateProto")(function* (checkout: string) 
     cwd,
   );
   yield* run(
-    "mise",
+    "buf-generate",
     [
       "exec",
       "--",
@@ -102,7 +125,7 @@ export const generate = Effect.fn("generateProto")(function* (checkout: string) 
       source.replace(/^\/\/.*$|\/\*[\s\S]*?\*\//gm, "").replace(/\n\s*\n/g, "\n"),
     );
   }
-  yield* run("vp", ["fmt", output], import.meta.dirname);
+  yield* run("format", ["fmt", output], import.meta.dirname);
 });
 
 if (import.meta.main) {

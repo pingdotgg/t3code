@@ -26,8 +26,6 @@ export interface Binding {
   readonly active_from: string | null;
   readonly last_sequence: string;
   readonly last_at: string | null;
-  readonly running_sequence: string | null;
-  readonly running_at: string | null;
 }
 
 const TimingJson = Schema.fromJsonString(
@@ -137,7 +135,7 @@ export function makeReconciler({
     task: ScheduledTask,
     binding: Binding,
   ) {
-    if (task.lastRunStatus === "running" || binding.running_sequence !== null) return;
+    if (task.lastRunStatus === "running") return;
     const cached = projected.get(binding.schedule_id);
     if (cached && cached.lastAt === binding.last_at && cached.next === task.nextRunAt) return;
     const summary = yield* Effect.tryPromise({
@@ -165,7 +163,7 @@ export function makeReconciler({
         WHERE task_id = ${task.id} AND created_at = ${task.createdAt} AND updated_at = ${task.updatedAt}
           AND enabled = 1 AND last_run_status <> 'running' AND next_run_at IS ${task.nextRunAt}
           AND EXISTS (SELECT 1 FROM trogon_task_schedules WHERE schedule_id = ${binding.schedule_id}
-            AND retired = 0 AND last_sequence = ${binding.last_sequence} AND running_sequence IS NULL)
+            AND retired = 0 AND last_sequence = ${binding.last_sequence})
         RETURNING task_id`;
       if (updated.length === 0) return;
       yield* changed;
@@ -186,7 +184,7 @@ export function makeReconciler({
       (binding.retired ||
         binding.created_at !== task?.createdAt ||
         binding.definition !== definition ||
-        (finished && binding.running_sequence === null))
+        (finished && task.lastRunStatus !== "running"))
     ) {
       yield* change(binding, "remove");
       binding = undefined;

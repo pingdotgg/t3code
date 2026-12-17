@@ -25,6 +25,10 @@ const dropAfterSandboxes = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`DROP TRIGGER IF EXISTS trogon_task_deleted`;
   yield* sql`DROP TRIGGER IF EXISTS trogon_task_changed`;
+  yield* sql`DROP TRIGGER IF EXISTS trogon_attempt_edited`;
+  yield* sql`DROP TRIGGER IF EXISTS trogon_attempt_finished`;
+  yield* sql`DROP TRIGGER IF EXISTS trogon_attempt_deleted`;
+  yield* sql`DROP TABLE trogon_task_attempts`;
   yield* sql`DROP TABLE trogon_task_schedules`;
   yield* sql`DROP TABLE github_inbox_pages`;
   yield* sql`DROP TABLE github_inbox_outbox`;
@@ -41,6 +45,7 @@ const forkLedger: Array<readonly [number, string]> = [
   [7, "GitHubInbox"],
   [8, "GitHubInboxIndexes"],
   [9, "TrogonTaskSchedules"],
+  [10, "TrogonTaskAttempts"],
 ];
 
 describe("fork migrations", () => {

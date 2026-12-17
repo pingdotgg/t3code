@@ -2,6 +2,7 @@ import { ScheduledTaskError, ScheduledTaskId, type ScheduledTask } from "@t3tool
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import type * as SqlClient from "effect/sql/SqlClient";
 
 import { CATCHUP_WINDOW_MS } from "../Schedule.ts";
@@ -12,6 +13,19 @@ import type { Delivery } from "./Transport.ts";
 const receiptError = () =>
   new ScheduledTaskError({ message: "Could not record scheduler delivery." });
 
+const settle = (
+  sql: SqlClient.SqlClient,
+  id: string,
+  sequence: string,
+  at: string,
+  previous: string,
+) =>
+  sql`UPDATE trogon_task_schedules SET last_sequence = ${sequence}, last_at = ${at}
+    WHERE schedule_id = ${id} AND last_sequence = ${previous}`.pipe(
+    Effect.mapError(receiptError),
+    Effect.asVoid,
+  );
+
 function receipt(
   sql: SqlClient.SqlClient,
   binding: Binding,
@@ -20,36 +34,51 @@ function receipt(
   at: string,
 ): DeliveryReceipt {
   const id = binding.schedule_id;
+  // Both dispatch and missed-run decisions check the same generation inside their transaction.
+  const isCurrent = sql`SELECT 1 FROM trogon_task_schedules
+    WHERE schedule_id = ${id} AND state = 'active' AND retired = 0
+      AND last_sequence = ${binding.last_sequence} AND active_from IS ${binding.active_from}
+      AND EXISTS (SELECT 1 FROM scheduled_tasks WHERE task_id = ${task.id}
+        AND created_at = ${task.createdAt} AND updated_at = ${task.updatedAt}
+        AND enabled = 1 AND last_run_status <> 'running')`.pipe(
+    Effect.mapError(receiptError),
+    Effect.map((rows) => rows.length > 0),
+  );
   return {
     fireKey: `trogon:${id}:${sequence}`,
     slot: DateTime.makeUnsafe(at),
-    begin: sql`UPDATE trogon_task_schedules SET running_sequence = ${sequence}, running_at = ${at}
-      WHERE schedule_id = ${id} AND state = 'active' AND retired = 0
-        AND last_sequence = ${binding.last_sequence} AND active_from IS ${binding.active_from}
-        AND EXISTS (SELECT 1 FROM scheduled_tasks WHERE task_id = ${task.id}
-          AND updated_at = ${task.updatedAt} AND enabled = 1 AND last_run_status <> 'running')
-      RETURNING task_id`.pipe(
-      Effect.mapError(receiptError),
-      Effect.flatMap((rows) => (rows.length ? Effect.void : Effect.fail(receiptError()))),
-    ),
-    settle: sql`UPDATE trogon_task_schedules SET last_sequence = ${sequence}, last_at = ${at},
-        running_sequence = NULL, running_at = NULL
-      WHERE schedule_id = ${id} AND last_sequence = ${binding.last_sequence}`.pipe(
-      Effect.mapError(receiptError),
-      Effect.asVoid,
-    ),
+    isCurrent,
+    begin: Effect.fn("Trogon.begin")(function* (startedAt: string) {
+      if (!(yield* isCurrent)) return yield* receiptError();
+      yield* sql`INSERT INTO trogon_task_attempts (task_id, started_at, schedule_id, sequence, slot)
+        VALUES (${task.id}, ${startedAt}, ${id}, ${sequence}, ${at})`.pipe(
+        Effect.mapError(receiptError),
+      );
+    }),
+    settle: settle(sql, id, sequence, at, binding.last_sequence),
   };
 }
 
 export const interruptedDelivery = (sql: SqlClient.SqlClient) =>
   Effect.fn("Trogon.interruptedDelivery")(function* (task: ScheduledTask) {
-    const [binding] = yield* sql<Binding>`SELECT * FROM trogon_task_schedules
-      WHERE task_id = ${task.id} AND created_at = ${task.createdAt} AND running_sequence IS NOT NULL`.pipe(
+    const [attempt] = yield* sql<{
+      schedule_id: string;
+      sequence: string;
+      slot: string;
+      superseded: number;
+    }>`SELECT schedule_id, sequence, slot, superseded FROM trogon_task_attempts
+      WHERE task_id = ${task.id} AND started_at = ${task.lastRunAt}`.pipe(
       Effect.mapError(receiptError),
     );
-    return binding?.running_sequence && binding.running_at
-      ? receipt(sql, binding, task, binding.running_sequence, binding.running_at)
-      : undefined;
+    if (!attempt) return undefined;
+    const { schedule_id: id, sequence, slot, superseded } = attempt;
+    const instant = DateTime.make(slot);
+    if (Option.isNone(instant) || !/^[1-9]\d{0,19}$/.test(sequence)) return yield* receiptError();
+    return {
+      fireKey: `trogon:${id}:${sequence}`,
+      retrySlot: task.enabled && !superseded ? instant.value : null,
+      settle: settle(sql, id, sequence, slot, String(BigInt(sequence) - 1n)),
+    };
   });
 
 export const deliver = Effect.fn("Trogon.deliver")(function* <E, R>(

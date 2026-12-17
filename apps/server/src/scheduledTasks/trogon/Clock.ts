@@ -33,7 +33,9 @@ export const layer = Layer.effect(
     const config = yield* Transport.readConfig;
     const [prior] = yield* sql<{ owner: string }>`SELECT owner FROM trogon_task_schedules LIMIT 1`;
     const owner = config?.owner ?? prior?.owner;
-    if (owner === undefined) return local;
+    // A schedule edit can remove the final timer while a dispatch is still running.
+    const recovery = interruptedDelivery(sql);
+    if (owner === undefined) return TaskClock.of({ ...local, interruptedDelivery: recovery });
     // Even if cleanup is offline, a later opt-in must not replay slots already run locally.
     if (!config) yield* sql`UPDATE trogon_task_schedules SET retired = 1 WHERE retired = 0`;
     if (config && prior && config.owner !== prior.owner) {
@@ -47,7 +49,7 @@ export const layer = Layer.effect(
     const invalidate = Queue.offer(updates, undefined).pipe(Effect.asVoid);
     return TaskClock.of({
       ...local,
-      interruptedDelivery: interruptedDelivery(sql),
+      interruptedDelivery: recovery,
       invalidate: config ? invalidate : local.invalidate,
       register: Effect.fn("Trogon.register")(function* <E, R>(
         onOccurrence: OnOccurrence<E, R>,

@@ -1476,7 +1476,9 @@ export const layer = Layer.effect(
         if (receipt !== undefined) {
           yield* sql
             .withTransaction(
-              receipt.begin.pipe(Effect.andThen(markRunning(active.id, startedAtIso))),
+              receipt
+                .begin(startedAtIso)
+                .pipe(Effect.andThen(markRunning(active.id, startedAtIso))),
             )
             .pipe(
               Effect.mapError((cause) =>
@@ -1763,7 +1765,12 @@ export const layer = Layer.effect(
         ? update
         : sql
             .withTransaction(
-              update.pipe(Effect.tap((rows) => (rows.length > 0 ? receipt.settle : Effect.void))),
+              Effect.gen(function* () {
+                if (!(yield* receipt.isCurrent)) return [];
+                const rows = yield* update;
+                if (rows.length > 0) yield* receipt.settle;
+                return rows;
+              }),
             )
             .pipe(
               Effect.mapError((cause) =>
@@ -1789,9 +1796,9 @@ export const layer = Layer.effect(
               const receipt = yield* taskClock.interruptedDelivery?.(task) ?? Effect.undefined;
               const timing = taskClock.interruptedRunTiming(task, now);
               const { startedAt, next } = timing;
-              const retryAt = receipt ? Option.some(receipt.slot) : timing.retryAt;
+              const retryAt = receipt ? Option.fromNullishOr(receipt.retrySlot) : timing.retryAt;
               const accepted =
-                Option.isSome(retryAt) &&
+                (receipt !== undefined || Option.isSome(retryAt)) &&
                 Option.isSome(startedAt) &&
                 (yield* sql<{ readonly command_id: string }>`
                   SELECT command_id FROM orchestration_command_receipts
@@ -1813,11 +1820,20 @@ export const layer = Layer.effect(
               const keepCadence =
                 accepted !== false &&
                 accepted.some((id) => receipt !== undefined || id.endsWith(":scheduled"));
+              // An edit supersedes the slot, but the old command still counts if accepted.
+              const recoveredNext =
+                receipt?.retrySlot === null
+                  ? task.nextRunAt
+                  : retry && Option.isSome(retryAt)
+                    ? iso(retryAt.value)
+                    : keepCadence
+                      ? taskClock.nextRunAfterRun(task, now, task.nextRunAt)
+                      : next;
               const recover = sql`
                 UPDATE scheduled_tasks
                 SET last_run_status = 'failed',
                     last_run_error = 'Run was interrupted by a server restart.',
-                    next_run_at = ${retry && Option.isSome(retryAt) ? iso(retryAt.value) : keepCadence ? taskClock.nextRunAfterRun(task, now, task.nextRunAt) : next},
+                    next_run_at = ${recoveredNext},
                     updated_at = ${iso(now)},
                     run_count = run_count + CASE WHEN ${retry ? 1 : 0} = 1 THEN 0 WHEN EXISTS (
                       SELECT 1 FROM scheduled_task_webhook_pending
@@ -2092,10 +2108,8 @@ export const layer = Layer.effect(
         input.projectId,
         input.workspaceStrategy,
       );
-      const scheduleUnchanged =
-        existingTask !== null &&
-        existingTask.enabled === input.enabled &&
-        isSameSchedule(existingTask.schedule, schedule);
+      const sameTiming = existingTask !== null && isSameSchedule(existingTask.schedule, schedule);
+      const scheduleUnchanged = sameTiming && existingTask.enabled === input.enabled;
       const next = scheduleUnchanged
         ? existingTask.nextRunAt
         : yield* nextRunForSave({ enabled: input.enabled, schedule }, now, id);
@@ -2106,7 +2120,9 @@ export const layer = Layer.effect(
         title: input.title,
         prompt: input.prompt,
         enabled: input.enabled,
-        schedule,
+        // Keep the stored representation of equivalent timers so the binding stays live.
+        // Webhook settings can change independently of timing.
+        schedule: sameTiming && schedule.type !== "webhook" ? existingTask.schedule : schedule,
         projectId: input.projectId,
         threadId,
         threadMode,

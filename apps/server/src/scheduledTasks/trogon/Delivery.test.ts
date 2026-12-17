@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { ScheduledTaskUpsertInput, ThreadId } from "@t3tools/contracts";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,11 +13,13 @@ import {
   makeStubLaunchResult,
 } from "../../../testkit/ScheduledTaskHarness.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
+import * as SecretResolverTestkit from "../../secrets/SecretResolver.testkit.ts";
 import { ServerActivation } from "../../serverActivation.ts";
 import * as Service from "../ScheduledTaskService.ts";
 import { TaskClock, type OnOccurrence, type Tasks } from "../TaskClock.ts";
+import * as TrogonClock from "./Clock.ts";
 import { deliver, interruptedDelivery } from "./Delivery.ts";
-import { subjectFor } from "./Reconcile.ts";
+import { makeReconciler, subjectFor } from "./Reconcile.ts";
 import type { Delivery } from "./Transport.ts";
 
 const scheduleId = "a".repeat(32);
@@ -36,7 +39,10 @@ const input = Schema.decodeEffect(ScheduledTaskUpsertInput)({
 
 const setup = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const registered = yield* Deferred.make<(delivery: Delivery) => Effect.Effect<boolean>>();
+  const registered =
+    yield* Deferred.make<
+      (delivery: Delivery, beforeFind?: Effect.Effect<void>) => Effect.Effect<boolean>
+    >();
   const clock = Layer.effect(
     TaskClock,
     Effect.gen(function* () {
@@ -46,11 +52,18 @@ const setup = Effect.gen(function* () {
         interruptedDelivery: interruptedDelivery(sql),
         register: Effect.fnUntraced(function* <E, R>(run: OnOccurrence<E, R>, tasks: Tasks) {
           const context = yield* Effect.context<R>();
-          yield* Deferred.succeed(registered, (delivery) =>
-            deliver(sql, "west", tasks, run, delivery, Effect.void).pipe(
-              Effect.provideContext(context),
-              Effect.orDie,
-            ),
+          yield* Deferred.succeed(registered, (delivery, beforeFind = Effect.void) =>
+            deliver(
+              sql,
+              "west",
+              {
+                ...tasks,
+                find: (id) => beforeFind.pipe(Effect.andThen(tasks.find(id))),
+              },
+              run,
+              delivery,
+              Effect.void,
+            ).pipe(Effect.provideContext(context), Effect.orDie),
           );
         }),
       });
@@ -82,7 +95,7 @@ const seed = Effect.gen(function* () {
   const { task } = yield* service.upsert(yield* input);
   yield* sql`INSERT INTO trogon_task_schedules
     (task_id,owner,schedule_id,definition,created_at,state,command_id)
-    VALUES (${task.id},'west',${scheduleId},'{}',${task.createdAt},'active','create')`;
+    VALUES (${task.id},'west',${scheduleId},'{"type":"every","everyMs":60000}', ${task.createdAt},'active','create')`;
   return { subject: subjectFor("west", task.id), scheduleId, sequence: "1", expired: false, at };
 });
 
@@ -118,19 +131,180 @@ it.effect("commits one decision per slot, retries gaps and rejects stale revisio
   ),
 );
 
+it.effect("acknowledges disabled and deleted tasks without starting an attempt", () =>
+  Effect.gen(function* () {
+    const { layer, launches, receive } = yield* setup;
+    yield* Effect.gen(function* () {
+      const service = yield* Service.ScheduledTaskService;
+      const sql = yield* SqlClient.SqlClient;
+      const delivery = yield* seed;
+      const send = yield* receive;
+      const { id } = (yield* service.list()).tasks[0]!;
+      yield* service.setEnabled({ id, enabled: false });
+      yield* TestClock.setTime(75_000);
+      assert.isTrue(yield* send(delivery));
+      assert.deepEqual(yield* sql`SELECT last_sequence FROM trogon_task_schedules`, [
+        { last_sequence: "1" },
+      ]);
+      yield* service.setEnabled({ id, enabled: true });
+      assert.isTrue(
+        yield* send(
+          { ...delivery, sequence: "2" },
+          service.delete({ id }).pipe(Effect.asVoid, Effect.orDie),
+        ),
+      );
+      assert.deepEqual(yield* sql`SELECT * FROM trogon_task_attempts`, []);
+      assert.deepEqual(launches, []);
+    }).pipe(Effect.provide(layer));
+  }).pipe(
+    Effect.provide(Sqlite.layerMemory),
+    Effect.provideService(ServerActivation, Effect.never),
+  ),
+);
+
+it.effect("an expired delivery cannot skip a replacement saved after the binding read", () =>
+  Effect.gen(function* () {
+    const { layer, receive } = yield* setup;
+    yield* Effect.gen(function* () {
+      const service = yield* Service.ScheduledTaskService;
+      const delivery = yield* seed;
+      const send = yield* receive;
+      const { id } = (yield* service.list()).tasks[0]!;
+      const runAt = "1970-01-01T00:02:00.000Z";
+      yield* TestClock.setTime(75_000);
+      const replace = service
+        .upsert({
+          ...(yield* input),
+          id,
+          schedule: { type: "once", runAt },
+        })
+        .pipe(Effect.andThen(TestClock.setTime(121_000)), Effect.orDie);
+      assert.isTrue(yield* send({ ...delivery, expired: true }, replace));
+      const [task] = (yield* service.list()).tasks;
+      assert.equal(task?.nextRunAt, runAt);
+      assert.isNull(task?.lastRunError);
+    }).pipe(Effect.provide(layer));
+  }).pipe(
+    Effect.provide(Sqlite.layerMemory),
+    Effect.provideService(ServerActivation, Effect.never),
+  ),
+);
+
+const interrupt = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO trogon_task_attempts (task_id, started_at, schedule_id, sequence, slot)
+    SELECT task_id, ${at}, schedule_id, '1', ${at} FROM trogon_task_schedules`;
+  yield* sql`UPDATE scheduled_tasks SET last_run_status='running',last_run_at=${at}`;
+  yield* TestClock.setTime(75_000);
+});
+
+const accept = (commandId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO orchestration_command_receipts
+    (command_id, aggregate_kind, aggregate_id, command_type, accepted_at, result_sequence, status, error)
+    VALUES (${commandId}, 'thread', 'test-thread','thread.launch',${at},1,'accepted',NULL)`;
+  });
+
+const restartLocal = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const layer = Service.layer.pipe(
+    Layer.provide(TrogonClock.layer.pipe(Layer.provide(Service.layerLocalClock))),
+    Layer.provide(makeScheduledTaskDepsLayer({ sql })),
+    Layer.provide(SecretResolverTestkit.layerTest()),
+    Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
+  );
+  const { tasks } = yield* Service.ScheduledTaskService.use((service) => service.list()).pipe(
+    Effect.provide(layer),
+  );
+  return tasks[0]!;
+});
+
+it.effect.each([
+  { accepted: true, removed: true },
+  { accepted: false, removed: true },
+  { accepted: false, removed: false },
+])(
+  "keeps the edited schedule on restart (accepted = $accepted, timer removed = $removed)",
+  ({ accepted, removed }) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const runAt = "1970-01-02T00:01:00.000Z";
+      yield* Effect.gen(function* () {
+        const service = yield* Service.ScheduledTaskService;
+        yield* seed;
+        yield* interrupt;
+        if (accepted) yield* accept(`scheduled-task:trogon:${scheduleId}:1`);
+        const { id } = (yield* service.list()).tasks[0]!;
+        yield* service.upsert({ ...(yield* input), id, schedule: { type: "once", runAt } });
+        if (removed) {
+          const unexpected = () => Promise.reject(new Error("Unexpected timer command"));
+          yield* makeReconciler({
+            sql,
+            owner: "west",
+            changed: Effect.void,
+            wire: {
+              create: unexpected,
+              pause: unexpected,
+              resume: unexpected,
+              get: unexpected,
+              remove: () => Promise.resolve(),
+            },
+          }).sync([]);
+          assert.deepEqual(yield* sql`SELECT * FROM trogon_task_schedules`, []);
+          const [edited] = (yield* service.list()).tasks;
+          const receipt = yield* interruptedDelivery(sql)(edited!);
+          assert.equal(receipt?.fireKey, `trogon:${scheduleId}:1`);
+          assert.isNull(receipt?.retrySlot);
+        }
+      }).pipe(Effect.provide((yield* setup).layer));
+      const task = yield* restartLocal;
+      assert.equal(task.nextRunAt, runAt);
+      assert.equal(task.runCount, accepted ? 1 : 0);
+      assert.deepEqual(yield* sql`SELECT * FROM trogon_task_attempts`, []);
+    }).pipe(
+      Effect.provide(Sqlite.layerMemory),
+      Effect.provideService(ServerActivation, Effect.never),
+    ),
+);
+
+it.effect("a second local restart checks the accepted local retry while cleanup is offline", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* Effect.gen(function* () {
+      const service = yield* Service.ScheduledTaskService;
+      const { task } = yield* service.upsert({
+        ...(yield* input),
+        schedule: { type: "once", runAt: at },
+      });
+      yield* sql`INSERT INTO trogon_task_schedules
+        (task_id,owner,schedule_id,definition,created_at,state,command_id)
+        VALUES (${task.id},'west',${scheduleId},${JSON.stringify({ type: "at", at })},${task.createdAt},'active','create')`;
+      yield* interrupt;
+    }).pipe(Effect.provide((yield* setup).layer));
+    const first = yield* restartLocal;
+    assert.equal(first.nextRunAt, at);
+    assert.equal(first.runCount, 0);
+    assert.deepEqual(yield* sql`SELECT retired FROM trogon_task_schedules`, [{ retired: 1 }]);
+    assert.deepEqual(yield* sql`SELECT * FROM trogon_task_attempts`, []);
+    yield* sql`UPDATE scheduled_tasks SET last_run_status='running',last_run_at='1970-01-01T00:01:15.000Z'`;
+    yield* accept(`scheduled-task:${first.id}:75000:scheduled`);
+    const second = yield* restartLocal;
+    assert.isNull(second.nextRunAt);
+    assert.equal(second.runCount, 1);
+  }).pipe(
+    Effect.provide(Sqlite.layerMemory),
+    Effect.provideService(ServerActivation, Effect.never),
+  ),
+);
+
 it.effect.each([true, false])(
   "checks the stable command receipt on restart (accepted = %s)",
   (accepted) =>
     Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
       const first = yield* seed.pipe(Effect.provide((yield* setup).layer));
-      yield* TestClock.setTime(75_000);
-      yield* sql`UPDATE trogon_task_schedules SET running_sequence='1', running_at=${at}`;
-      yield* sql`UPDATE scheduled_tasks SET last_run_status='running',last_run_at=${at}`;
-      if (accepted)
-        yield* sql`INSERT INTO orchestration_command_receipts
-      (command_id, aggregate_kind, aggregate_id, command_type, accepted_at, result_sequence, status, error)
-      VALUES (${`scheduled-task:trogon:${scheduleId}:1`}, 'thread', 'test-thread','thread.launch',${at},1,'accepted',NULL)`;
+      yield* interrupt;
+      if (accepted) yield* accept(`scheduled-task:trogon:${scheduleId}:1`);
       const { layer, launches, receive } = yield* setup;
       yield* Effect.gen(function* () {
         const send = yield* receive;

@@ -19,7 +19,14 @@ export interface DeliveryReceipt {
   readonly fireKey: string;
   readonly slot: DateTime.DateTime;
   // These writes share the service's transactions with the corresponding run state.
-  readonly begin: Effect.Effect<void, ScheduledTaskError>;
+  readonly isCurrent: Effect.Effect<boolean, ScheduledTaskError>;
+  readonly begin: (startedAt: string) => Effect.Effect<void, ScheduledTaskError>;
+  readonly settle: Effect.Effect<void, ScheduledTaskError>;
+}
+
+export interface InterruptedDelivery {
+  readonly fireKey: string;
+  readonly retrySlot: DateTime.DateTime | null;
   readonly settle: Effect.Effect<void, ScheduledTaskError>;
 }
 
@@ -48,7 +55,7 @@ export class TaskClock extends Context.Service<
     readonly invalidate: Effect.Effect<void>;
     readonly interruptedDelivery?: (
       task: ScheduledTask,
-    ) => Effect.Effect<DeliveryReceipt | undefined, ScheduledTaskError>;
+    ) => Effect.Effect<InterruptedDelivery | undefined, ScheduledTaskError>;
     readonly register: <E, R>(
       onOccurrence: OnOccurrence<E, R>,
       tasks: Tasks,

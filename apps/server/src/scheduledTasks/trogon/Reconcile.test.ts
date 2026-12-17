@@ -3,6 +3,7 @@ import { ScheduledTaskId, ScheduledTaskUpsertInput } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import { makeScheduledTaskServiceLayer } from "../../../testkit/ScheduledTaskHarness.ts";
 import { ServerActivation } from "../../serverActivation.ts";
@@ -90,6 +91,18 @@ it.effect("replays an uncertain create across restarts and retires it before arm
     assert.notEqual(second.scheduleId, first.scheduleId);
     assert.equal(second.subject, first.subject);
     assert.include(second.timing, { type: "cron", expr: "0 30 8 * * 1,7" });
+    yield* TestClock.setTime(Date.parse(initial.nextRunAt) + 1_000);
+    const { task: equivalent } = yield* service.upsert({
+      ...original,
+      id: task.id,
+      schedule: { type: "fixed_time", timeOfDay: "08:30", weekdays: [0, 6] },
+    });
+    assert.equal(equivalent.nextRunAt, initial.nextRunAt);
+    yield* sync([equivalent]);
+    const [pending] = yield* sql<Binding>`SELECT * FROM trogon_task_schedules`;
+    assert.equal(pending?.schedule_id, second.scheduleId);
+    assert.isNull(pending?.active_from);
+    assert.equal(pending?.retired, 0);
     yield* sync([(yield* service.setEnabled({ id: task.id, enabled: false })).task]);
     yield* sync([(yield* service.setEnabled({ id: task.id, enabled: true })).task]);
     yield* makeReconciler({ ...options, owner: "east" })
@@ -179,8 +192,8 @@ it.effect("isolates a failed timer, keeps webhooks local and retains a recoverin
     yield* sync((yield* service.list()).tasks).pipe(Effect.flip);
     assert.equal(creates.length, 1);
     assert.deepEqual(creates[0]?.timing, { type: "at", at: initial.nextRunAt });
-    yield* sql`UPDATE scheduled_tasks SET next_run_at = NULL WHERE task_id = ${task.id}`;
-    yield* sql`UPDATE trogon_task_schedules SET running_sequence = '1' WHERE task_id = ${task.id}`;
+    yield* sql`UPDATE scheduled_tasks SET next_run_at = NULL, last_run_status = 'running',
+      last_run_at = ${initial.nextRunAt} WHERE task_id = ${task.id}`;
     yield* sync((yield* service.list()).tasks).pipe(Effect.flip);
     const bindings = yield* sql<Binding>`SELECT * FROM trogon_task_schedules ORDER BY task_id`;
     assert.deepEqual(
