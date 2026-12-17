@@ -77,6 +77,8 @@ export function usePullRequestDiff(params: PullRequestParams) {
   const refresh = useCallback(() => {
     setState({ key, cursor: null, pages: NO_PAGES });
     appAtomRegistry.refresh(pullRequests.diff(target));
+    // A read taken as the head moved can predate the host's new file revisions.
+    appAtomRegistry.refresh(pullRequests.filesViewed(target));
   }, [key, target]);
   return useMemo(
     () => ({
