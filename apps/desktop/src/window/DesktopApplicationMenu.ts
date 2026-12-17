@@ -217,7 +217,7 @@ export const make = Effect.gen(function* () {
   const checkLocalCli = Effect.gen(function* () {
     if (checking || frontend.current() !== undefined) return;
     checking = true;
-    try {
+    yield* Effect.gen(function* () {
       const dialog = yield* ElectronDialog.ElectronDialog;
       const result = yield* Effect.promise(() => checkOnePassword());
       yield* dialog.showMessageBox({
@@ -235,9 +235,13 @@ export const make = Effect.gen(function* () {
             : m(msg("Check the 1Password app and its CLI integration in Developer settings.")),
         buttons: [m(msg("OK"))],
       });
-    } finally {
-      checking = false;
-    }
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          checking = false;
+        }),
+      ),
+    );
   });
 
   const runMenuEffect = <E>(

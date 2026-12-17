@@ -17,6 +17,7 @@ import {
 import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { environmentSession } from "../../state/session";
 import { environmentThreadShells, environmentThreadStateAtom } from "../../state/threads";
 import { Button } from "../ui/button";
@@ -97,28 +98,38 @@ export function LoginChoice({
   const mounted = useRef(false);
   const pending = useRef(false);
   const interrupted = useRef<(() => void) | null>(null);
+  const lookup = useRef(0);
+  const refreshStatus = useStableCallback(() => {
+    if (pending.current) return;
+    const id = ++lookup.current;
+    void invoke({ scope: { environmentId, projectId, host, route }, action: { type: "status" } })
+      .then((result) => {
+        if (id === lookup.current) setLinked(result.type === "linked" ? result : null);
+      })
+      .catch(() => {
+        if (id === lookup.current) setLinked(null);
+      })
+      .finally(() => {
+        if (id === lookup.current) setBusy(false);
+      });
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read only the local label and invalidate outstanding native callbacks on card removal.
   useLayoutEffect(() => {
     mounted.current = true;
-    let ignore = false;
-    void invoke({ scope: { environmentId, projectId, host, route }, action: { type: "status" } })
-      .then((result) => {
-        if (!ignore && result.type === "linked") setLinked(result);
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!ignore) setBusy(false);
-      });
+    refreshStatus();
+    window.addEventListener("focus", refreshStatus);
     return () => {
+      window.removeEventListener("focus", refreshStatus);
       mounted.current = false;
-      ignore = true;
+      lookup.current++;
       interrupted.current?.();
       interrupted.current = null;
     };
-  }, [environmentId, host, route, projectId, invoke]);
+  }, [refreshStatus]);
   const unavailable = gt`Couldn’t use this login. Check 1Password and Touch ID on this Mac.`;
   async function run(action: DesktopPasswordAction["action"]) {
     if (pending.current || busy || !document.hasFocus()) return;
+    lookup.current++;
     pending.current = true;
     if (action.type === "send") interrupted.current = onInterrupted;
     setBusy(true);
@@ -129,6 +140,10 @@ export function LoginChoice({
     pending.current = false;
     interrupted.current = null;
     if (!mounted.current) return;
+    if (result.type === "cancelled") {
+      refreshStatus();
+      return;
+    }
     setBusy(false);
     if (result.type === "filled" && action.type === "send" && document.hasFocus()) {
       const problem = localPasswordError(result.value, m);

@@ -7,6 +7,8 @@ import { LoginChoice } from "./LocalPassword";
 it("requires a click for each send and discards a result arriving after the card closes", async () => {
   const answers: string[] = [];
   const pending = Promise.withResolvers<DesktopPasswordResult>();
+  let available = false;
+  let revision = "1";
   let clicks = 0;
   let interrupted = 0;
   const view = (
@@ -23,10 +25,14 @@ it("requires a click for each send and discards a result arriving after the card
       }
       invoke={async ({ action }) => {
         if (action.type === "status")
-          return { type: "linked", label: "Staging login", revision: "1" };
+          return available
+            ? { type: "linked", label: "Staging login " + revision, revision }
+            : { type: "unavailable" };
         if (action.type !== "send") throw new Error("unexpected action");
         clicks++;
-        return clicks === 1 ? { type: "filled", value: "demo-marker" } : pending.promise;
+        if (clicks === 1) revision = "2";
+        if (action.revision !== revision) return { type: "cancelled" };
+        return clicks === 2 ? { type: "filled", value: "demo-marker" } : pending.promise;
       }}
       onInterrupted={() => interrupted++}
       onSend={(secret) => answers.push(secret)}
@@ -34,10 +40,21 @@ it("requires a click for each send and discards a result arriving after the card
   );
   await using screen = await render(view, { router: false });
   const button = page.getByRole("button", { name: "Send once with Touch ID" });
+  await expect
+    .element(page.getByRole("button", { name: "Link 1Password on this Mac" }))
+    .toBeEnabled();
+  available = true;
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
   await expect.element(button).toBeEnabled();
   expect(screen.container.textContent).toContain("office.example");
   expect(screen.container.textContent).toContain("Staging login");
   expect(clicks).toBe(0);
+  await button.click();
+  await expect.element(page.getByText("Staging login 2")).toBeVisible();
+  expect(clicks).toBe(1);
+  expect(answers).toEqual([]);
   await button.click();
   expect(answers).toEqual(["demo-marker"]);
   expect(screen.container.textContent).not.toContain("demo-marker");
