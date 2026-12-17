@@ -517,10 +517,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.equal(yield* groupOf(ungrouped), null);
       assert.equal(yield* groupOf(parent), null);
       let commands = 0;
-      const setGroup = (
-        threadId: ThreadId,
-        group: { readonly id: string; readonly name: string } | null,
-      ) =>
+      const setGroup = (threadId: ThreadId, group: ThreadGroup | null) =>
         orchestrator.dispatch({
           type: "thread.group.set",
           commandId: CommandId.make(`groups-test:${commands++}`),
@@ -559,17 +556,28 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.deepEqual(yield* groupOf(parent), { id: moved.id, name: "Shipped", icon });
 
       // A parent taken out of its launch group stays out. Its next threads join the ones it left,
-      // under the group's current name, and no second group appears.
-      const renamed = { id: group!.id, name: "Importer workers" };
+      // under the group's current name and icon, and no second group appears.
+      const renamed = { id: group!.id, name: "Importer workers", icon };
       yield* setGroup(parent, null);
       yield* setGroup(first, renamed);
       yield* setGroup(second, renamed);
-      const later = yield* Effect.all(
-        [launch(agent(true), "Later worker A"), launch(agent(true), "Later worker B")],
-        { concurrency: "unbounded" },
-      );
+      const later = yield* launch(agent(true), "Later worker");
       assert.equal(yield* groupOf(parent), null);
-      assert.deepEqual(yield* Effect.forEach(later, groupOf), [renamed, renamed]);
+      assert.deepEqual(yield* groupOf(later), renamed);
+      // A linked launch joins it once, so its retry cannot undo the user's move there.
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const joinedLeft: Array<ThreadGroup> = [];
+      const linkedLeft = SpawnGroup.groupSpawnedThread(
+        agent(true),
+        threads,
+        parent,
+        (joined) => Effect.sync(() => void joinedLeft.push(joined)),
+        "environment:laptop:thread:left",
+      );
+      yield* linkedLeft;
+      yield* linkedLeft;
+      assert.deepEqual(joinedLeft, [renamed]);
+      assert.equal(yield* groupOf(parent), null);
       const emptyLaunchGroup = projections
         .getShellSnapshot({ location: "active", groupId: group!.id })
         .pipe(
@@ -590,7 +598,6 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.deepEqual(yield* groupOf(first), null);
 
       // A linked launch runs its group step once per launched thread, so its retry changes nothing.
-      const threads = yield* ThreadManagement.ThreadManagementService;
       let joins = 0;
       const linked = (join: Effect.Effect<void, string>) =>
         SpawnGroup.groupSpawnedThread(

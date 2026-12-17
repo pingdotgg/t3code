@@ -91,15 +91,20 @@ const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
     );
   });
 
-/** The parent's launch group as a thread it launched still shows it, if one does. */
+/**
+ * The parent's launch group as a thread it launched still shows it, or undefined. An open thread
+ * outranks a settled one, which a rename may have missed. Null when the threads cannot be read.
+ */
 const groupLeftBy = (threads: Threads, parentId: ThreadId) =>
   threads.getShellSnapshot({ location: "active", groupId: launchGroupId(parentId) }).pipe(
-    Effect.map(
-      (snapshot) =>
-        snapshot.threads.findLast((thread) => thread.id !== parentId && canShareGroup(thread))
-          ?.group ?? undefined,
-    ),
-    Effect.orElseSucceed(() => undefined),
+    Effect.map(({ threads }) => {
+      const members = threads.filter((thread) => thread.id !== parentId && canShareGroup(thread));
+      const open = members.filter(
+        (thread) => thread.settledAt === null && thread.settledOverride !== "settled",
+      );
+      return (open.at(-1) ?? members.at(-1))?.group ?? undefined;
+    }),
+    Effect.orElseSucceed(() => null),
   );
 
 /**
@@ -138,28 +143,20 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
   const parent = yield* threads.getThreadShell(parentId).pipe(Effect.orElseSucceed(() => null));
   // A subagent made before subagents stopped inheriting groups still carries its parent's.
   if (parent === null || !canShareGroup(parent)) return;
-  const join = (used: ThreadGroup) =>
-    joinChild(used).pipe(
-      Effect.onExit((exit) =>
-        Effect.sync(() => {
-          if (Exit.isSuccess(exit) || Exit.hasInterrupts(exit)) batch.joined.add(used.id);
-        }),
-      ),
-      Effect.ignore,
-    );
   const left = parent.group ? undefined : yield* groupLeftBy(threads, parentId);
-  if (left !== undefined) return yield* join(left);
-  const made = parent.group ? undefined : launchGroupFor(parent);
-  let group = parent.group ?? made;
+  if (left === null) return;
+  const made = parent.group || left ? undefined : launchGroupFor(parent);
+  let group = parent.group ?? left ?? made;
   if (group === undefined) return;
   if (made !== undefined || once !== undefined) {
-    // Not interruptible, so a cancelled launch still records the group that it made.
+    // Not interruptible, so a cancelled launch still records the group that it made. A parent
+    // that left its launch group stays out: its claim changes nothing but still runs `once`.
     const claim = yield* threads
       .dispatch({
         type: "thread.group.set",
         commandId: CommandId.make(`spawn-group:launch:${once ?? NodeCrypto.randomUUID()}`),
         threadId: parentId,
-        group,
+        group: left ? null : group,
         expectedGroup: parent.group ?? null,
       })
       .pipe(
@@ -185,5 +182,13 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
     }
     if (group === undefined) return;
   }
-  yield* join(group);
+  const used = group;
+  yield* joinChild(used).pipe(
+    Effect.onExit((exit) =>
+      Effect.sync(() => {
+        if (Exit.isSuccess(exit) || Exit.hasInterrupts(exit)) batch.joined.add(used.id);
+      }),
+    ),
+    Effect.ignore,
+  );
 });
