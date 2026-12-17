@@ -519,10 +519,11 @@ function ghosttyMouseButton(button: number): number | null {
       return 3;
     case 2:
       return 2;
+    // X11 reserves buttons 4–7 for scrolling; browser Back/Forward are 8 and 9.
     case 3:
-      return 4;
+      return 8;
     case 4:
-      return 5;
+      return 9;
     default:
       return null;
   }
@@ -2592,8 +2593,8 @@ export class GhosttyTerminalSurface {
     if ((buttons & 1) !== 0) return 1;
     if ((buttons & 4) !== 0) return 3;
     if ((buttons & 2) !== 0) return 2;
-    if ((buttons & 8) !== 0) return 4;
-    if ((buttons & 16) !== 0) return 5;
+    if ((buttons & 8) !== 0) return 8;
+    if ((buttons & 16) !== 0) return 9;
     return null;
   }
 }
