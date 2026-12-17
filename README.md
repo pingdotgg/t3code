@@ -4,19 +4,33 @@ Multiplayer T3 fork without sub sharing
 
 **Unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code).** Independent of T3 Tools, Inc., which does not maintain or endorse this project.
 
-## Development status
+## Join a conversation
 
-The first prototype separates a shared conversation from each participant's local agent. Two people can take turns with the same visible history in a test. Each turn uses only the sender's local runner. Receiving a teammate's messages never starts an agent.
+Open the T-Infinity checkout in your own T3 terminal. Both people need a local checkout, Node 24.13.1 or newer in the 24 series, and [Vite+](https://viteplus.dev/). Run `vp i` once in each checkout.
 
-This is an in-memory prototype. The app does not yet connect teammates or enforce separate subscriptions. Existing remote access can grant control of the host's agents. Do not use it to give a teammate access to your personal subscription.
+Create an empty, private folder outside the checkout and give only your teammate read and write access. A shared drive or synced folder works. You each use the path to that same folder on your own computer. Only conversation files need to sync.
 
-## Try the isolation tests
-
-With [Vite+](https://viteplus.dev/) installed, run these commands from the repository root.
-
-```sh
-vp i
-vp test run packages/shared/src/sharedConversation.test.ts
+```powershell
+node scripts/multiplayer.ts join --room "Z:\Team\Edit" --author Alice
 ```
+
+Your teammate runs the command with their own name and folder path. To try it alone, open two terminals and use the same folder with different names.
+
+| Type in the room                       | Result                                                                          |
+| -------------------------------------- | ------------------------------------------------------------------------------- |
+| Any ordinary message                   | Post it to the room without calling a model                                     |
+| `/ask Suggest three titles`            | Run your local Codex with just that request and share the prompt and reply      |
+| `/context Which title fits our brief?` | Include up to 12 recent entries, capped at 24,000 characters, with your request |
+| `/quit`                                | Leave the room                                                                  |
+
+Sign in to Codex separately on each machine before using the AI commands. Use `--codex` with an absolute path to a native executable if needed. Requests run in a temporary directory with a read-only sandbox. They have no project folder attached. If the runner fails, the request stays out of the room. Incoming messages never launch a runner.
+
+To read without posting, substitute `watch` or `history` for `join` and omit `--author`. Watch refreshes every second. Folder sync adds its own delay.
+
+## Trust and limitations
+
+This terminal preview relies on folder permissions. Messages are plaintext. Everyone with write access can change history or impersonate a display name. Use only with trusted teammates. Review the conversation before using `/context`, which sends recent messages to your provider. Revoke access through the folder owner. Copies already synced may remain.
+
+The native T3 chat and remote controls are unchanged. Do not pair someone to your agent host for this feature. There is no account verification, shared editor, media transfer or distributed rendering yet.
 
 The source is [MIT licensed](LICENSE). Upstream marks remain subject to the [branding policy](TRADEMARK.md). This repository has no T-Infinity binary release yet.
