@@ -139,10 +139,26 @@ const layerService = (input: {
   );
 
 describe("ModelManifest service", () => {
-  const flash = "gemini-3.8-flash-high";
-  const neon = "gemini-4-neon";
+  const fallback = "model-old";
+  const preferred = "model-new";
+  const remoteCatalog: ModelManifest.ModelManifestData = {
+    version: 1,
+    updatedAt: REMOTE_UPDATED_AT,
+    currentModels: { antigravity: [fallback, preferred] },
+    providers: {
+      antigravity: {
+        defaults: { chat: preferred },
+        profiles: {},
+        models: [
+          { slug: fallback, name: "Fallback", status: "current" },
+          { slug: preferred, name: "Preferred", status: "current" },
+        ],
+      },
+    },
+  };
+
   for (const availability of ["native", "absent", "custom-only"] as const) {
-    it.effect(`resolves Antigravity chat after refresh with ${availability} Neon`, () =>
+    it.effect(`resolves chat after refresh when the preferred model is ${availability}`, () =>
       Effect.gen(function* () {
         const service = yield* ModelManifest.make;
         const refreshed = yield* service.refresh;
@@ -152,11 +168,11 @@ describe("ModelManifest service", () => {
           ProviderDriverKind.make("antigravity"),
         );
         if (!catalog) throw new Error("Missing Antigravity catalog");
-        assert.strictEqual(catalog.defaultChatModel, neon);
+        assert.strictEqual(catalog.defaultChatModel, preferred);
         const runtime: ServerProviderModel[] = [
           {
-            slug: flash,
-            name: "Flash",
+            slug: fallback,
+            name: "Fallback",
             isCustom: false,
             capabilities: null,
             isDefault: true,
@@ -165,14 +181,14 @@ describe("ModelManifest service", () => {
         ];
         if (availability !== "absent") {
           runtime.push({
-            slug: neon,
-            name: "Neon",
+            slug: preferred,
+            name: "Preferred",
             isCustom: availability === "custom-only",
             capabilities: null,
           });
         }
         const models = ModelCatalog.applyCatalogDefault(runtime, catalog);
-        const expected = availability === "native" ? neon : flash;
+        const expected = availability === "native" ? preferred : fallback;
         assert.isTrue(catalog.models.some((entry) => entry.slug === expected));
         assert.deepStrictEqual(
           models.filter((model) => model.isDefault).map((model) => model.slug),
@@ -186,12 +202,8 @@ describe("ModelManifest service", () => {
         Effect.scoped,
         Effect.provide(
           layerService({
-            prefix: `model-manifest-neon-${availability}`,
-            response: () =>
-              Response.json({
-                ...ModelManifest.BUNDLED_MODEL_MANIFEST,
-                updatedAt: REMOTE_UPDATED_AT,
-              }),
+            prefix: `model-manifest-preferred-${availability}`,
+            response: () => Response.json(remoteCatalog),
           }),
         ),
       ),
