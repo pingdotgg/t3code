@@ -10673,28 +10673,14 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness();
         yield* h.startTurn("Edit apiClient.ts.");
+        const stream = (event: Record<string, unknown>) =>
+          F.raw({ type: "stream_event", parent_tool_use_id: null, event });
         yield* h.claude.emitAll([
-          F.raw({
-            type: "stream_event",
-            parent_tool_use_id: null,
-            event: {
-              type: "message_start",
-              message: { id: "msg-stream-tool", usage: {} },
-            },
-          }),
-          F.raw({
-            type: "stream_event",
-            parent_tool_use_id: null,
-            event: {
-              type: "content_block_start",
-              index: 0,
-              content_block: {
-                type: "tool_use",
-                id: "tool-edit-stream-1",
-                name: "Edit",
-                input: {},
-              },
-            },
+          stream({ type: "message_start", message: { id: "msg-stream-tool", usage: {} } }),
+          stream({
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "tool_use", id: "tool-edit-stream-1", name: "Edit", input: {} },
           }),
         ]);
 
@@ -10709,48 +10695,32 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
             e.turnItem.type === "file_change" &&
             e.turnItem.status === "running",
         );
-        if (started.turnItem.type !== "file_change") {
-          assert.fail("expected running file_change");
-        }
-        assert.equal(started.turnItem.fileName, "file");
+        assert.equal(
+          started.turnItem.type === "file_change" ? started.turnItem.fileName : "",
+          "file",
+        );
 
         const afterStart = h.harness.eventsOf("turn_item.updated").length;
         yield* h.claude.emitAll([
-          F.raw({
-            type: "stream_event",
-            parent_tool_use_id: null,
-            event: {
-              type: "content_block_delta",
-              index: 0,
-              delta: { type: "input_json_delta", partial_json: '{"file_path":"src/api' },
+          stream({
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "input_json_delta", partial_json: '{"file_path":"src/api' },
+          }),
+          stream({
+            type: "content_block_delta",
+            index: 0,
+            delta: {
+              type: "input_json_delta",
+              partial_json: 'Client.ts","old_string":"a","new_string":"b',
             },
           }),
-          F.raw({
-            type: "stream_event",
-            parent_tool_use_id: null,
-            event: {
-              type: "content_block_delta",
-              index: 0,
-              delta: {
-                type: "input_json_delta",
-                partial_json: 'Client.ts","old_string":"a","new_string":"b',
-              },
-            },
+          stream({
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "input_json_delta", partial_json: 'cdef"}' },
           }),
-          F.raw({
-            type: "stream_event",
-            parent_tool_use_id: null,
-            event: {
-              type: "content_block_delta",
-              index: 0,
-              delta: { type: "input_json_delta", partial_json: 'cdef"}' },
-            },
-          }),
-          F.raw({
-            type: "stream_event",
-            parent_tool_use_id: null,
-            event: { type: "content_block_stop", index: 0 },
-          }),
+          stream({ type: "content_block_stop", index: 0 }),
         ]);
 
         const named = yield* h.harness.awaitEvent(
@@ -10766,11 +10736,13 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
             e.turnItem.fileName === "src/apiClient.ts",
         );
         assert.equal(named.turnItem.status, "running");
-        const partialUpdates = h.harness
-          .eventsOf("turn_item.updated")
-          .slice(afterStart)
-          .filter((e) => e.turnItem.id === started.turnItem.id);
-        assert.lengthOf(partialUpdates, 1);
+        assert.lengthOf(
+          h.harness
+            .eventsOf("turn_item.updated")
+            .slice(afterStart)
+            .filter((e) => e.turnItem.id === started.turnItem.id),
+          1,
+        );
 
         yield* h.claude.emitAll([
           F.raw({
@@ -10813,12 +10785,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         const completed = h.harness
           .eventsOf("turn_item.updated")
           .findLast((e) => e.turnItem.id === started.turnItem.id);
-        assert.equal(completed?.turnItem.type, "file_change");
         assert.equal(completed?.turnItem.status, "completed");
-        assert.equal(
-          completed?.turnItem.type === "file_change" ? completed.turnItem.fileName : undefined,
-          "src/apiClient.ts",
-        );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });

@@ -4411,128 +4411,19 @@ function jsonStringifyForTool(value: unknown): string {
   return JSON.stringify(value) ?? String(value);
 }
 
-const CLAUDE_STREAMED_TOOL_DISPLAY_KEYS: ReadonlySet<string> = new Set([
-  "file_path",
-  "notebook_path",
-  "path",
-  "filename",
-  "fileName",
-  "command",
-  "cmd",
-  "script",
-  "description",
-  "pattern",
-  "glob",
-  "query",
-  "url",
-]);
-const CLAUDE_STREAMED_TOOL_JSON_SCAN_LIMIT = 16_384;
+const CLAUDE_STREAMED_TOOL_FIELD_PATTERN =
+  /"(file_path|notebook_path|path|filename|fileName|command|cmd|script|pattern|glob|query|url)"\s*:\s*"((?:[^"\\]|\\.)*)"/u;
+const CLAUDE_STREAMED_TOOL_JSON_SCAN_LIMIT = 2048;
 
-function readJsonStringLiteralEnd(source: string, openQuoteIndex: number): number {
-  let escaped = false;
-  for (let i = openQuoteIndex + 1; i < source.length; i += 1) {
-    const ch = source[i];
-    if (escaped) {
-      escaped = false;
-      continue;
-    }
-    if (ch === "\\") {
-      escaped = true;
-      continue;
-    }
-    if (ch === '"') return i;
+function extractStreamedClaudeToolField(partialJson: string): Record<string, string> | null {
+  const match = CLAUDE_STREAMED_TOOL_FIELD_PATTERN.exec(partialJson);
+  if (match === null) return null;
+  try {
+    const value = JSON.parse(`"${match[2]}"`);
+    return typeof value === "string" && value.trim().length > 0 ? { [match[1]!]: value } : null;
+  } catch {
+    return null;
   }
-  return -1;
-}
-
-function extractPartialJsonStringFields(
-  partialJson: string,
-  keys: ReadonlySet<string>,
-): Record<string, string> {
-  const result: Record<string, string> = {};
-  let i = 0;
-  while (i < partialJson.length && /\s/.test(partialJson[i]!)) i += 1;
-  if (partialJson[i] !== "{") return result;
-  i += 1;
-
-  let depth = 1;
-  let expectingKey = true;
-  let currentKey: string | null = null;
-  let afterColon = false;
-
-  while (i < partialJson.length && depth > 0) {
-    const ch = partialJson[i]!;
-    if (/\s/.test(ch)) {
-      i += 1;
-      continue;
-    }
-    if (ch === '"') {
-      const end = readJsonStringLiteralEnd(partialJson, i);
-      if (end < 0) break;
-      const literal = partialJson.slice(i, end + 1);
-      i = end + 1;
-      if (depth === 1 && expectingKey) {
-        try {
-          const parsed = JSON.parse(literal);
-          currentKey = typeof parsed === "string" ? parsed : null;
-        } catch {
-          currentKey = null;
-        }
-        expectingKey = false;
-      } else if (depth === 1 && afterColon && currentKey !== null) {
-        if (keys.has(currentKey)) {
-          try {
-            const parsed = JSON.parse(literal);
-            if (typeof parsed === "string" && parsed.trim().length > 0) {
-              result[currentKey] = parsed;
-            }
-          } catch {
-            // Incomplete or invalid escape; wait for the full assistant frame.
-          }
-        }
-        currentKey = null;
-        afterColon = false;
-      }
-      continue;
-    }
-    if (depth === 1) {
-      if (ch === ":") {
-        afterColon = true;
-        i += 1;
-        continue;
-      }
-      if (ch === ",") {
-        expectingKey = true;
-        currentKey = null;
-        afterColon = false;
-        i += 1;
-        continue;
-      }
-    }
-    if (ch === "{" || ch === "[") {
-      depth += 1;
-      if (depth === 2) {
-        currentKey = null;
-        afterColon = false;
-      }
-    } else if (ch === "}" || ch === "]") {
-      depth -= 1;
-    }
-    i += 1;
-  }
-  return result;
-}
-
-function streamedToolDisplayFingerprint(input: ClaudeNativeToolInput): string {
-  if (input.type !== "record") return "";
-  const parts: Array<string> = [];
-  for (const key of CLAUDE_STREAMED_TOOL_DISPLAY_KEYS) {
-    const value = input.value[key];
-    if (typeof value === "string" && value.trim().length > 0) {
-      parts.push(`${key}=${value.trim()}`);
-    }
-  }
-  return parts.join("\u0000");
 }
 
 function commandInputFromClaudeTool(
@@ -6013,7 +5904,6 @@ interface ActiveClaudeTurnContext {
       readonly nativeItemId: string;
       readonly toolName: string;
       partialJson: string;
-      emittedFingerprint: string;
     }
   >;
   // A successful status can precede the boundary that supplies its token counts.
@@ -13036,22 +12926,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ) {
               const toolName = event.content_block.name;
               if (toolName !== "Agent" && toolName !== "TodoWrite") {
-                const initialInput = claudeNativeToolInputFromUnknown(event.content_block.input);
                 context.streamToolBlocks.set(event.index, {
                   nativeItemId: event.content_block.id,
                   toolName,
                   partialJson: "",
-                  emittedFingerprint: streamedToolDisplayFingerprint(initialInput),
                 });
                 yield* ensureToolCallStarted({
                   context,
                   nativeItemId: event.content_block.id,
                   toolName,
-                  toolInput: initialInput,
+                  toolInput: claudeNativeToolInputFromUnknown(event.content_block.input),
                   parentToolUseId: null,
-                  presentation: mcpToolPresentation({
-                    toolName: toolName.replace(/^mcp__claude_ai_/u, "mcp__"),
-                  }),
                   streamed: true,
                 });
               }
@@ -13060,29 +12945,21 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               event.delta.type === "input_json_delta"
             ) {
               const block = context.streamToolBlocks.get(event.index);
-              if (
-                block !== undefined &&
-                block.partialJson.length < CLAUDE_STREAMED_TOOL_JSON_SCAN_LIMIT
-              ) {
+              if (block !== undefined) {
                 block.partialJson += event.delta.partial_json;
-                const fields = extractPartialJsonStringFields(
-                  block.partialJson,
-                  CLAUDE_STREAMED_TOOL_DISPLAY_KEYS,
-                );
-                if (Object.keys(fields).length > 0) {
-                  const partialInput = claudeNativeToolInputFromRecord(fields);
-                  const fingerprint = streamedToolDisplayFingerprint(partialInput);
-                  if (fingerprint !== block.emittedFingerprint) {
-                    block.emittedFingerprint = fingerprint;
-                    yield* ensureToolCallStarted({
-                      context,
-                      nativeItemId: block.nativeItemId,
-                      toolName: block.toolName,
-                      toolInput: partialInput,
-                      parentToolUseId: null,
-                      streamed: true,
-                    });
-                  }
+                const fields = extractStreamedClaudeToolField(block.partialJson);
+                if (fields !== null) {
+                  context.streamToolBlocks.delete(event.index);
+                  yield* ensureToolCallStarted({
+                    context,
+                    nativeItemId: block.nativeItemId,
+                    toolName: block.toolName,
+                    toolInput: claudeNativeToolInputFromRecord(fields),
+                    parentToolUseId: null,
+                    streamed: true,
+                  });
+                } else if (block.partialJson.length >= CLAUDE_STREAMED_TOOL_JSON_SCAN_LIMIT) {
+                  context.streamToolBlocks.delete(event.index);
                 }
               }
             } else if (event.type === "content_block_stop") {

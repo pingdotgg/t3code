@@ -311,10 +311,7 @@ interface ActivePiTurn {
   readonly streamItems: Map<string, PiStreamItemState>;
   readonly toolArgs: Map<string, unknown>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
-  readonly streamedToolCalls: Map<
-    string,
-    { readonly toolName: string; emittedFingerprint: string }
-  >;
+  readonly streamedToolCalls: Map<string, { readonly toolName: string; hasTarget: boolean }>;
   readonly commandOutputBytes: Map<string, number>;
   interrupted: boolean;
   nativeAborted: boolean;
@@ -1462,7 +1459,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           });
         });
 
-      const PI_STREAMED_TOOL_DISPLAY_KEYS = [
+      const PI_STREAMED_TOOL_TARGET_KEYS = [
         "path",
         "file_path",
         "command",
@@ -1471,24 +1468,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         "url",
       ] as const;
 
-      const piStreamedToolDisplayFingerprint = (args: unknown): string => {
-        const parts: Array<string> = [];
-        for (const key of PI_STREAMED_TOOL_DISPLAY_KEYS) {
-          const value = recordString(args, key)?.trim();
-          if (value) parts.push(`${key}=${value}`);
-        }
-        return parts.join("\u0000");
-      };
-
       const piStreamedToolCallBlock = (
         event: PiRpcRecord,
         delta: unknown,
         contentIndex: number,
-      ): {
-        readonly toolCallId: string;
-        readonly toolName: string;
-        readonly args: unknown;
-      } | null => {
+      ) => {
         const partial = recordField(delta, "partial") ?? recordField(event, "message");
         const content = recordField(partial, "content");
         if (!Array.isArray(content)) return null;
@@ -1536,7 +1520,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         const outputText = contentText(recordField(resultRecord, "content"));
         const status = completed
           ? isError
-            ? turn.interrupted
+            ? turn.interrupted || turn.nativeAborted
               ? "interrupted"
               : "failed"
             : "completed"
@@ -2640,14 +2624,15 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             if (deltaType === "toolcall_start" || deltaType === "toolcall_delta") {
               const block = piStreamedToolCallBlock(event, delta, contentIndex);
               if (block === null || block.toolName === "subagent") return;
-              const fingerprint = piStreamedToolDisplayFingerprint(block.args);
               const existing = turn.streamedToolCalls.get(block.toolCallId);
-              if (existing !== undefined && existing.emittedFingerprint === fingerprint) {
-                return;
-              }
+              if (existing?.hasTarget) return;
+              const hasTarget = PI_STREAMED_TOOL_TARGET_KEYS.some((key) =>
+                Boolean(recordString(block.args, key)?.trim()),
+              );
+              if (existing !== undefined && !hasTarget) return;
               turn.streamedToolCalls.set(block.toolCallId, {
                 toolName: block.toolName,
-                emittedFingerprint: fingerprint,
+                hasTarget,
               });
               yield* emitToolItem(
                 turn,
