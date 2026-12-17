@@ -37,6 +37,8 @@ export class ProviderHost extends Context.Service<
     readonly paths: ProviderHostPaths;
     readonly settings: {
       readonly get: Effect.Effect<ServerSettings, ServerSettingsError>;
+      /** Project grants outlive the session that requested them. */
+      readonly approvalScope: Scope.Scope;
       readonly rememberToolApproval: (
         approval: T3McpToolApproval,
       ) => Effect.Effect<void, ServerSettingsError>;

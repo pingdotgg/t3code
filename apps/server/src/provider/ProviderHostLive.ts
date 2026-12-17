@@ -52,6 +52,7 @@ export const layer = Layer.effect(
       },
       settings: {
         get: serverSettings.getSettings,
+        approvalScope: yield* Effect.scope,
         rememberToolApproval: (approval) =>
           serverSettings
             .updateSettings({ rememberCodexMcpToolApproval: approval })
