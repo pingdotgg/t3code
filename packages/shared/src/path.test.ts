@@ -50,6 +50,11 @@ describe("resolvePastedPath", () => {
   it.each([
     ["Finder, a space", "", "'/Users/me/Monarch Money'", "/Users/me/Monarch Money"],
     ["Finder, an apostrophe", "", "/Users/me/Bob\\'s\\ Stuff", "/Users/me/Bob's Stuff"],
+    ["Bash printf %q", "", "/work/Acme\\,\\ Inc", "/work/Acme, Inc"],
+    ["Bash escaped comma after the root", "", "/\\,work", "/,work"],
+    ["Bash escaped comma after three slashes", "", "///work/Acme\\,Inc", "///work/Acme,Inc"],
+    ["single-quoted literal backslash", "", "'/work/Acme\\,Inc'", "/work/Acme\\,Inc"],
+    ["double-quoted literal backslash", "", '"/work/Acme\\,Inc"', "/work/Acme\\,Inc"],
     ["Explorer, a drive", "", '"C:\\Users\\me\\My Code"', "C:\\Users\\me\\My Code"],
     ["after a prefilled folder", "~/", "~/'/Users/me/My Code'", "/Users/me/My Code"],
   ])("reads the path copied from %s", (_source, previous, next, expected) => {
@@ -59,6 +64,8 @@ describe("resolvePastedPath", () => {
   it.each([
     ["typing a separator", "/Users/me", "/Users/me/"],
     ["deleting", "/Users/me/", "/Users/me"],
+    ["mixed UNC separators", "", "//host/share/team\\,notes"],
+    ["mixed UNC share separator", "", "//host\\share\\team\\,notes"],
     ["Windows separators", "", "C:\\Users\\me\\code"],
   ])("keeps %s", (_case, previous, next) => {
     expect(resolvePastedPath(previous, next)).toBe(next);
