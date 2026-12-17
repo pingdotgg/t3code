@@ -45,8 +45,9 @@ function glideBy(timeline: HTMLElement, distance: number): void {
     frame: 0,
     interruptions: new AbortController(),
   };
+  const view = timeline.ownerDocument.defaultView ?? window;
   for (const type of ["pointerdown", "keydown"]) {
-    window.addEventListener(type, () => stopGlide(timeline), {
+    view.addEventListener(type, () => stopGlide(timeline), {
       capture: true,
       signal: glide.interruptions.signal,
     });
