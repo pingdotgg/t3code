@@ -52,6 +52,7 @@ describe("resolvePastedPath", () => {
     ["Finder, an apostrophe", "", "/Users/me/Bob\\'s\\ Stuff", "/Users/me/Bob's Stuff"],
     ["Bash printf %q", "", "/work/Acme\\,\\ Inc", "/work/Acme, Inc"],
     ["Bash escaped comma after three slashes", "", "///work/Acme\\,Inc", "///work/Acme,Inc"],
+    ["Bash escaped comma after the root", "", "/\\,work/repo", "/,work/repo"],
     ["Explorer, a drive", "", '"C:\\Users\\me\\My Code"', "C:\\Users\\me\\My Code"],
     ["after a prefilled folder", "~/", "~/'/Users/me/My Code'", "/Users/me/My Code"],
   ])("reads the path copied from %s", (_source, previous, next, expected) => {
@@ -62,6 +63,7 @@ describe("resolvePastedPath", () => {
     ["typing a separator", "/Users/me", "/Users/me/"],
     ["deleting", "/Users/me/", "/Users/me"],
     ["mixed UNC share separator", "", "//host\\share\\team\\,notes"],
+    ["mixed UNC prefix", "", "/\\host/share/team\\,notes/repo"],
     ["Windows separators", "", "C:\\Users\\me\\code"],
   ])("keeps %s", (_case, previous, next) => {
     expect(resolvePastedPath(previous, next)).toBe(next);

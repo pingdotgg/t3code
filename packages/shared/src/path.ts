@@ -253,9 +253,10 @@ export function resolvePastedPath(previous: string, next: string): string {
   if (!isPastedFolderPath(path)) return next;
   // `\` separates folders in Windows paths, so it only escapes in `/` and `~/` paths.
   if (isWindowsAbsolutePath(path)) return path;
-  // A well-formed //host/share is ambiguous without the destination platform.
-  // Preserve its existing treatment of \, rather than stripping a possible Windows separator.
-  const hasNetworkShare = /^\/\/[^/\\]+[/\\]+[^/\\]+(?:[/\\]|$)/.test(path);
+  // A //host/share (or /\host/share, as Windows reads either separator) is ambiguous without the
+  // destination platform, so keep its `\,` rather than strip a possible Windows separator.
+  // Host names cannot contain a comma, which keeps the POSIX `/\,dir` escape decoding.
+  const hasNetworkShare = /^\/[/\\][^/\\,]+[/\\]+[^/\\]+(?:[/\\]|$)/.test(path);
   return path.replace(SHELL_ESCAPE, (match, char: string) =>
     char === "," && hasNetworkShare ? match : char,
   );
