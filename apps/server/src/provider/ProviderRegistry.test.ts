@@ -5255,10 +5255,12 @@ it.layer(
             apiKeySource: "ANTHROPIC_API_KEY",
             apiProvider: "firstParty",
           }),
+          { ANTHROPIC_BASE_URL: "" },
         );
         assert.strictEqual(status.status, "ready");
         assert.strictEqual(status.auth.status, "authenticated");
         assert.strictEqual(status.auth.label, "Claude API Key");
+        assert.strictEqual(status.modelsIncomplete, undefined);
       }).pipe(
         Effect.provide(
           layerMockSpawner((args) => {

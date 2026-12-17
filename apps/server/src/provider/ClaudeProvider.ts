@@ -961,8 +961,11 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     ...(supportsSubscriptionUsageQuery ? { supportsSubscriptionUsageQuery: true } : {}),
   };
   // Claude Code lists gateway models only while its one gateway cache holds this base URL, and
-  // then all of them, including those already configured as custom models.
-  return hasNonCatalogModels ? provider : { ...provider, modelsIncomplete: true };
+  // then all of them, including those already configured as custom models. First-party
+  // Anthropic has no gateway cache, so its list is complete.
+  return customApiEndpoint && !hasNonCatalogModels
+    ? { ...provider, modelsIncomplete: true }
+    : provider;
 });
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
