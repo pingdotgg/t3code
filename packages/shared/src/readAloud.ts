@@ -476,13 +476,10 @@ const MAX_LEAD_IN = 400;
  * voice reads the word in context, unless that sentence runs too long before it.
  */
 export function readAloudSentenceStart(text: string, at: number) {
-  const ends = [
-    ...text
-      .slice(0, at)
-      .matchAll(/[.!?]["'”’)\]]*\s+|[؟۔।॥]\s+|[。！？]["'”’）」』]?[”’）」』]*\s*|\n/gu),
-  ];
-  const end = ends.at(-1);
-  const start = end ? end.index + end[0].length : 0;
+  const prefix = text.slice(0, at);
+  let start = 0;
+  const ends = /[.!?]["'”’)\]]*\s+|[؟۔।॥]\s+|[。！？]["'”’）」』]?[”’）」』]*\s*|\n/gu;
+  while (ends.test(prefix)) start = ends.lastIndex;
   return at - start > MAX_LEAD_IN ? at : start;
 }
 
