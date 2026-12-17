@@ -3985,16 +3985,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           toastManager.add({ type: "error", title: gt`Could not secure all keys. Try again.` });
           break;
         }
-        saved.push({ id: key.id, reference: pastedSecretReference(key.name, result.value.file) });
+        saved.push({ key, file: result.value.file });
       }
+      const liveNames = new Set(
+        pastedSecretReferenceFiles(promptRef.current).map((ref) => ref.name),
+      );
+      const ready = saved.filter(({ key }) => !liveNames.has(key.name));
+      const references = ready.map(({ key, file }) => pastedSecretReference(key.name, file));
       if (
-        saved.length &&
-        insertComposerTextAtEndStable(saved.map((key) => key.reference).join(" ") + " ", {
+        references.length &&
+        insertComposerTextAtEndStable(references.join(" ") + " ", {
           ensureLeadingBoundary: true,
+          reservedDraftKey: attachmentTargetKey,
         })
       ) {
-        const ids = new Set(saved.map((key) => key.id));
-        setPendingKeys((current) => current.filter((key) => !ids.has(key.id)));
+        const inserted = new Set(ready.map(({ key }) => key));
+        setPendingKeys((current) => current.filter((key) => !inserted.has(key)));
       }
     } catch {
       toastManager.add({ type: "error", title: gt`Could not secure all keys. Try again.` });
