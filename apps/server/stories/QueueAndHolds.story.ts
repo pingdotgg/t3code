@@ -341,6 +341,21 @@ describe("Spec: Queue and Holds", () => {
     );
   });
 
+  it.effect("a second editor cannot take over a queued message held for editing", () => {
+    const story = Story.make({ name: "queue-edit-hold-second-editor" });
+    const t1 = Thread.ref("edit-hold-second-editor");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "original"), Thread.holdQueued(t1, 0)),
+      // Another device opening the same edit is refused, so it has no hold to release later.
+      Story.when(Thread.holdQueued(t1, 0)),
+      Story.rejected("OrchestratorDispatchError", /already being edited/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "queued"]),
+      Story.projection(t1, (p) => assert.isTrue(p.runs[1]?.editHeld)),
+    );
+  });
+
   it.effect("Send now and a server start release a queued command held for editing", () => {
     const story = Story.make({ name: "queue-edit-hold-release" });
     const t1 = Thread.ref("edit-hold-release");

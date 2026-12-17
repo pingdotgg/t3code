@@ -14208,7 +14208,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Run ${command.runId} is not queued.`,
       });
     }
-    if ((queuedRun.editHeld === true) === command.held) return;
+    // A second editor would release the hold on cancel or disconnect while the first still edits.
+    if (command.held && queuedRun.editHeld === true) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Run ${command.runId} is already being edited.`,
+      });
+    }
+    if (!command.held && queuedRun.editHeld !== true) return;
     const { editHeld: _, ...released } = queuedRun;
     yield* emit(
       events,
