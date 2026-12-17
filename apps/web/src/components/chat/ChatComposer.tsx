@@ -1895,6 +1895,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setDialogsDraftScope(draftScope);
     setPreviewFileId(null);
     setAddProviderRequest(null);
+    setIsComposerModelPickerOpen(false);
   }
   const composerSessionKey = `${draftId ?? ""}:${activeThreadId ?? ""}:${isLiteralPendingAnswer}`;
   const [shownComposerSessionKey, setShownComposerSessionKey] = useState(composerSessionKey);
