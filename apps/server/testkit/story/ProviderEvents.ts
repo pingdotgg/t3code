@@ -974,10 +974,13 @@ export const ProviderEvents = {
       }),
     ),
 
-  /** The provider reports the thread's latest steer as queued (`pending`) or read (`completed`). */
+  /** The provider reports the thread's latest steer as queued (`pending`), read (`completed`) or dropped (`cancelled`). */
   steerUpdated: (
     threadId: ThreadId,
-    input: { readonly status: "pending" | "completed"; readonly atPromptStart?: true },
+    input: {
+      readonly status: "pending" | "completed" | "cancelled";
+      readonly atPromptStart?: true;
+    },
   ) =>
     builder(
       threadId,
@@ -985,7 +988,9 @@ export const ProviderEvents = {
       Effect.fn("Story.Provider.steerUpdated")(function* (turn, ctx) {
         const { turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
         const steer = turnItems.findLast(
-          (item) => item.type === "user_message" && item.inputIntent === "steer",
+          (item) =>
+            item.type === "user_message" &&
+            (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
         );
         if (steer?.type !== "user_message" || steer.runId === null) {
           return yield* new StepFailed({

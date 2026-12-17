@@ -49,6 +49,9 @@ import {
 } from "./legacyServerOwner.ts";
 
 const HANDOFF_DELAY_MS = 2_000;
+// The client stops listening after 30s. Leave time to persist the selection and send acceptance.
+const UPDATE_REPLY_TIMEOUT_MS = 30_000;
+const UPDATE_SELECTION_BUDGET_MS = UPDATE_REPLY_TIMEOUT_MS - 5_000;
 /**
  * Migrations count toward it and can scale with the database: tens of GB on a cold page cache
  * take minutes. A missed window rolls back the database, so the next attempt pays the same cost.
@@ -261,6 +264,8 @@ const SERVICE_UNIT_PROGRAMS = [
   /(<string>[^<]*?[\\/]runtime[\\/]versions[\\/])([^\\/<]+)([\\/]t3<\/string>\s*<string>__service-launcher<\/string>)/,
   /(<Arguments>--headless "[^"<]*?[\\/]runtime[\\/]versions[\\/])([^\\/"<]+)([\\/]t3\.exe" "__service-launcher")/,
 ] as const;
+const SERVICE_UNIT_LAUNCHER_COPY =
+  /[\\/]runtime[\\/]launcher[\\/]t3<\/string>\s*<string>__service-launcher<\/string>/;
 
 /**
  * The unit contents with their program pointed at `version`'s runtime. A unit
@@ -278,6 +283,25 @@ function repointServiceUnit(contents: string, version: string): string {
     return contents.replace(program, () => `${prefix}${version}${suffix}`);
   }
   return contents;
+}
+
+/**
+ * A launch agent's contents with its program on the fixed launcher copy, or `undefined` for
+ * any other unit. TCC keys the agent's privacy grants to that path, so a versioned program
+ * moves there once instead of changing with every update.
+ */
+function launcherCopyServiceUnit(contents: string, version: string): string | undefined {
+  const program = SERVICE_UNIT_PROGRAMS[1];
+  const match = program.exec(contents);
+  if (match === null) return SERVICE_UNIT_LAUNCHER_COPY.test(contents) ? contents : undefined;
+  const [, prefix = "", current = "", suffix = ""] = match;
+  if (isExactServiceVersion(current) && compareExactServiceVersions(current, version) > 0) {
+    return undefined;
+  }
+  return contents.replace(
+    program,
+    () => `${prefix.replace(/versions[\\/]$/, "launcher")}${suffix}`,
+  );
 }
 
 export const SERVICE_LOG_MAX_BYTES = 10 * 1024 * 1024;
@@ -351,6 +375,8 @@ export async function readServiceEnvironment(
     if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return environment;
     throw cause;
   }
+  // Windows PowerShell 5.1 saves UTF-8 with a byte order mark; the CLI's TextDecoder drops it too.
+  if (contents.startsWith("\uFEFF")) contents = contents.slice(1);
   for (const [name, value] of Object.entries(NodeUtil.parseEnv(contents))) {
     if (
       /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) &&
@@ -395,6 +421,7 @@ async function copyDatabaseFile(
   source: string,
   destination: string,
   signal?: AbortSignal,
+  fallback: (source: string, destination: string) => Promise<void> = NodeFSP.copyFile,
 ): Promise<void> {
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
   const platform = process.platform;
@@ -410,7 +437,7 @@ async function copyDatabaseFile(
         : undefined;
   if (args !== undefined && (await runCp(args, signal))) return;
   signal?.throwIfAborted();
-  await NodeFSP.copyFile(source, destination);
+  await fallback(source, destination);
 }
 
 const GIB = 1024 ** 3;
@@ -491,11 +518,11 @@ const filesystemBackupSpaceProbe: BackupSpaceProbe = {
   canClone: backupCanClone,
 };
 
-// A killed launcher skips the backup's cleanup, and retries only clear their own update's copy.
-// Update requests are refused while one is pending, so no staging directory is still in use here.
+// A new update request means the previous server got through startup. A local install can
+// clear the update record, so identify retained snapshots by name, never by exclusion.
 async function removeAbandonedBackupCopies(backupRoot: string): Promise<void> {
   for (const entry of await NodeFSP.readdir(backupRoot)) {
-    if (!entry.endsWith(".staging")) continue;
+    if (!entry.endsWith(".staging") && !entry.endsWith(".retained")) continue;
     await NodeFSP.rm(NodePath.join(backupRoot, entry), { recursive: true, force: true }).catch(
       () => undefined,
     );
@@ -536,8 +563,7 @@ async function copyWithoutOpening(source: string, destination: string): Promise<
 
 // Copies the main file while the server runs; an open read transaction stops SQLite resetting the WAL,
 // which `finish` copies after the stop and which overrides any page the copy caught mid-checkpoint.
-// `-shm` is left out: its backfill count would make SQLite trust those pages. Past the WAL size gate,
-// a write-heavy server's new writes wait, uncommitted, until the server stops.
+// Leave out `-shm`: its backfill count could make SQLite trust pages from a partial checkpoint.
 async function startOnlineDatabaseBackup(
   baseDir: string,
   pending: PendingServiceUpdate,
@@ -550,6 +576,22 @@ async function startOnlineDatabaseBackup(
     return undefined;
   const NodeSqlite = await import("node:sqlite").catch(() => undefined);
   if (NodeSqlite === undefined) return undefined;
+
+  // Reopen the copy as rollback would, with a fresh WAL index. A full integrity_check would
+  // read the entire history again while the server is down.
+  const databaseHead = (filename: string) => {
+    const db = new NodeSqlite.DatabaseSync(filename, { readOnly: true });
+    try {
+      return db
+        .prepare(`
+          SELECT page_count, (SELECT MAX(sequence) FROM orchestration_events) AS sequence
+          FROM pragma_page_count
+        `)
+        .get();
+    } finally {
+      db.close();
+    }
+  };
 
   const stagingDir = `${backupDir}.staging`;
   const discardStaging = () =>
@@ -564,6 +606,8 @@ async function startOnlineDatabaseBackup(
   let snapshot: InstanceType<typeof NodeSqlite.DatabaseSync> | undefined;
   // SQLite keeps -wal beside the resolved file, not beside a symlink to it.
   let dbPath = pending.dbPath;
+  const mainCopy = databaseBackupFile(stagingDir, "");
+  let originalSize: number;
   const release = () => {
     try {
       snapshot?.close();
@@ -579,7 +623,7 @@ async function startOnlineDatabaseBackup(
     if (mode.toLowerCase() !== "wal") throw new Error(`journal_mode is ${mode}, not wal.`);
     snapshot.exec("BEGIN");
     snapshot.prepare("SELECT count(*) FROM sqlite_schema").get();
-    const mainCopy = databaseBackupFile(stagingDir, "");
+    originalSize = (await NodeFSP.stat(dbPath)).size;
     await copyWithoutOpening(dbPath, mainCopy);
     await syncFile(mainCopy);
   } catch (cause) {
@@ -595,6 +639,22 @@ async function startOnlineDatabaseBackup(
       await copyWithoutOpening(wal, walCopy);
       await syncFile(walCopy);
       release();
+      // The WAL can supply both page one and the latest event even if older pages are missing.
+      if ((await NodeFSP.stat(mainCopy)).size < originalSize) {
+        throw new Error("The database copy is shorter than the original.");
+      }
+      const live = databaseHead(dbPath);
+      const copy = databaseHead(mainCopy);
+      if (
+        !live ||
+        !copy ||
+        live.page_count !== copy.page_count ||
+        live.sequence !== copy.sequence
+      ) {
+        throw new Error("The backup does not match the stopped database.");
+      }
+      await NodeFSP.rm(databaseBackupFile(stagingDir, "-shm"), { force: true });
+      await syncDirectory(stagingDir);
       await NodeFSP.rename(stagingDir, backupDir);
       await syncDirectory(NodePath.dirname(backupDir));
     } catch (cause) {
@@ -602,6 +662,27 @@ async function startOnlineDatabaseBackup(
       await fallBack(cause);
     }
   };
+}
+
+// A read transaction stops another process (a `t3` CLI command) closing the database from
+// checkpointing past the snapshot and deleting the WAL mid-copy. Leave out `-shm`, as the online
+// backup does: its backfill count could make SQLite trust pages the copy caught mid-checkpoint.
+async function openDatabaseSnapshot(
+  dbPath: string,
+): Promise<{ readonly close: () => void } | undefined> {
+  const { DatabaseSync } = await import("node:sqlite");
+  // Another process opening or closing the database holds its locks briefly; wait as servers do.
+  const snapshot = new DatabaseSync(dbPath, { readOnly: true, timeout: 5_000 });
+  try {
+    snapshot.exec("BEGIN");
+    snapshot.prepare("SELECT count(*) FROM sqlite_schema").get();
+    return snapshot;
+  } catch (cause) {
+    snapshot.close();
+    // SQLITE_NOTADB: nothing SQLite can lock, so copy the files as they are.
+    if (cause instanceof Error && "errcode" in cause && cause.errcode === 26) return undefined;
+    throw cause;
+  }
 }
 
 // Preserve completed backups; restarted trials may already have changed the live database.
@@ -619,14 +700,26 @@ async function backupDatabaseOnce(
   try {
     // SQLite keeps -wal and -shm beside the resolved file, not beside a symlink to it.
     const dbPath = await NodeFSP.realpath(pending.dbPath);
-    for (const suffix of DB_FILE_SUFFIXES) {
-      signal.throwIfAborted();
-      const source = `${dbPath}${suffix}`;
-      if (suffix !== "" && !(await pathExists(source))) continue;
-      const destination = databaseBackupFile(stagingDir, suffix);
-      await copyDatabaseFile(source, destination, signal);
-      await syncFile(destination);
+    const snapshot = await openDatabaseSnapshot(dbPath);
+    try {
+      for (const suffix of DB_FILE_SUFFIXES) {
+        signal.throwIfAborted();
+        if (suffix === "-shm" && snapshot !== undefined) continue;
+        const source = `${dbPath}${suffix}`;
+        if (suffix !== "" && !(await pathExists(source))) continue;
+        const destination = databaseBackupFile(stagingDir, suffix);
+        await copyDatabaseFile(
+          source,
+          destination,
+          signal,
+          snapshot === undefined ? undefined : copyWithoutOpening,
+        );
+        await syncFile(destination);
+      }
+    } finally {
+      snapshot?.close();
     }
+    await syncDirectory(stagingDir);
     await NodeFSP.rename(stagingDir, backupDir);
     await syncDirectory(NodePath.dirname(backupDir));
   } catch (cause) {
@@ -701,6 +794,10 @@ async function restoreDatabaseBackup(
       await copyDatabaseFile(source, target);
       await syncFile(target);
       directories.add(NodePath.dirname(target));
+    } else if (suffix === "") {
+      throw new Error(
+        `Cannot restore ${mainTarget}. The main database is missing from ${backupDir}. Stop the service and preserve that folder, ${mainTarget}, and its -wal and -shm files. Recover the matching backup before restarting.`,
+      );
     } else {
       await NodeFSP.rm(livePath, { force: true });
     }
@@ -785,9 +882,16 @@ async function installedRuntimeVersion(
   const unitVersion =
     unit === undefined
       ? undefined
-      : SERVICE_UNIT_PROGRAMS.map((program) => program.exec(unit)?.[2]).find(
-          (version) => version !== undefined,
-        );
+      : SERVICE_UNIT_LAUNCHER_COPY.test(unit)
+        ? (
+            await NodeFSP.readFile(
+              NodePath.join(serviceLauncherDir(baseDir), ".install-complete"),
+              "utf8",
+            ).catch(() => "")
+          ).trim()
+        : SERVICE_UNIT_PROGRAMS.map((program) => program.exec(unit)?.[2]).find(
+            (version) => version !== undefined,
+          );
   if (
     unitVersion !== undefined &&
     isExactServiceVersion(unitVersion) &&
@@ -901,6 +1005,48 @@ export const serviceTaskName = (domain: string, userName: string) => `t3code-${d
 
 export const serviceLauncherLockPath = (baseDir: string) =>
   NodePath.join(baseDir, "runtime", SERVICE_LAUNCHER_LOCK_FILE);
+
+/** The launch agent's program lives here, not in a versioned directory, so its path never changes. */
+export const serviceLauncherDir = (baseDir: string) =>
+  NodePath.join(baseDir, "runtime", "launcher");
+
+/**
+ * Copies `entryPath` into `launcherDir` as the program for `version`. Each file is renamed over its
+ * predecessor, so the program never goes missing and a running launcher keeps its old inode.
+ */
+export async function publishServiceLauncher(
+  launcherDir: string,
+  entryPath: string,
+  version: string,
+): Promise<void> {
+  await NodeFSP.mkdir(launcherDir, { recursive: true });
+  const staging = await NodeFSP.mkdtemp(NodePath.join(launcherDir, ".staging-"));
+  try {
+    const entry = NodePath.join(staging, NodePath.basename(entryPath));
+    const sentinel = NodePath.join(staging, ".install-complete");
+    // cp -c clones on APFS and copies where it cannot; fs.copyFile never clones on macOS.
+    if (!(await runCp(["-c", "-p", entryPath, entry]))) {
+      await NodeFSP.rm(entry, { force: true });
+      await NodeFSP.copyFile(entryPath, entry);
+      await NodeFSP.chmod(entry, (await NodeFSP.stat(entryPath)).mode);
+    }
+    await NodeFSP.writeFile(sentinel, `${version}\n`);
+    await NodeFSP.rename(entry, NodePath.join(launcherDir, NodePath.basename(entryPath)));
+    await NodeFSP.rename(sentinel, NodePath.join(launcherDir, ".install-complete"));
+  } finally {
+    await NodeFSP.rm(staging, { recursive: true, force: true });
+  }
+}
+
+/** Moves the launcher copy to `version` unless it is already there or newer, as for repointing. */
+async function refreshServiceLauncher(baseDir: string, version: string): Promise<void> {
+  const launcherDir = serviceLauncherDir(baseDir);
+  const current = (
+    await NodeFSP.readFile(NodePath.join(launcherDir, ".install-complete"), "utf8").catch(() => "")
+  ).trim();
+  if (isExactServiceVersion(current) && compareExactServiceVersions(current, version) >= 0) return;
+  await publishServiceLauncher(launcherDir, runtimePaths(baseDir, version).entryPath, version);
+}
 
 // An exclusive SQLite transaction, like the server's owner lock: the OS drops it when the holder dies.
 async function tryAcquireSqliteLock(
@@ -1226,7 +1372,7 @@ export class Launcher {
     return true;
   }
 
-  async #selectState(next: ServiceState): Promise<void> {
+  async #selectState(next: ServiceState, requestedAt?: number): Promise<void> {
     const release = await acquireServiceSelectionLock(this.#statePath);
     try {
       const selected = await readServiceState(this.#statePath);
@@ -1248,6 +1394,15 @@ export class Launcher {
           selected.update?.status !== this.#state.update?.status)
       ) {
         throw new Error("Service selection changed. Restart the service before updating.");
+      }
+      // Cleanup of a retained database or waiting for the selection lock can outlast the request.
+      if (
+        requestedAt !== undefined &&
+        performance.now() - requestedAt >= UPDATE_SELECTION_BUDGET_MS
+      ) {
+        throw new Error(
+          "Preparing the update took too long. The server was not stopped. Retry the update.",
+        );
       }
       await writeServiceState(this.#statePath, next);
       this.#state = next;
@@ -1292,8 +1447,11 @@ export class Launcher {
     }
     const update = this.#state.update;
     if (update?.status !== "pending") {
-      if (update !== undefined) {
+      if (update?.status === "committed") {
         await this.#discardDatabaseBackup(update.id).catch(() => undefined);
+      } else if (update !== undefined) {
+        // Recovery can land between recording the rollback and renaming the snapshot.
+        await this.#retainDatabaseBackup(update.id, update.reason ?? update.status);
       }
       try {
         await this.#startChild(this.#state.activeVersion, "active", update);
@@ -1317,9 +1475,12 @@ export class Launcher {
     if (await this.#deferForDiskSpace(() => this.#startTrial(pending))) return;
     try {
       await backupDatabaseOnce(this.#baseDir, pending, this.#stopSignal.signal);
-    } catch {
+    } catch (error) {
       // A stop aborts the copy and leaves the update pending for the next start.
       if (this.#stopRequested) return;
+      this.#log(
+        `[service-launcher] Backing up the database before the update failed: ${error instanceof Error ? error.message : String(error)}\n`,
+      );
       await this.#returnToPrevious(pending, "failed", "db-backup-failed");
       return;
     }
@@ -1386,7 +1547,9 @@ export class Launcher {
     this.#child = managed;
     child.on("message", (value) => {
       const message = decodeServiceLauncherChildMessage(value);
-      if (message !== undefined) this.#enqueue(() => this.#handleMessage(managed, message));
+      if (message === undefined) return;
+      const receivedAt = performance.now();
+      this.#enqueue(() => this.#handleMessage(managed, message, receivedAt));
     });
     child.once("exit", (code, signal) =>
       this.#enqueue(() => this.#handleExit(managed, code, signal)),
@@ -1400,10 +1563,14 @@ export class Launcher {
     }
   }
 
-  async #handleMessage(child: ManagedChild, message: ServiceLauncherChildMessage): Promise<void> {
+  async #handleMessage(
+    child: ManagedChild,
+    message: ServiceLauncherChildMessage,
+    receivedAt: number,
+  ): Promise<void> {
     if (this.#child !== child || this.#stopping) return;
     if (message.type === "request-update") {
-      await this.#handleUpdateRequest(child, message);
+      await this.#handleUpdateRequest(child, message, receivedAt);
       return;
     }
     await this.#handlePrepared(child, message.updateId);
@@ -1412,9 +1579,14 @@ export class Launcher {
   async #handleUpdateRequest(
     child: ManagedChild,
     message: Extract<ServiceLauncherChildMessage, { readonly type: "request-update" }>,
+    receivedAt: number,
   ): Promise<void> {
-    const reject = (reason: string) =>
-      sendMessage(child.process, { type: "update-rejected", reason });
+    // Replies have no request id. A late rejection could reach a subsequent retry.
+    const reject = async (reason: string) => {
+      if (performance.now() - receivedAt < UPDATE_REPLY_TIMEOUT_MS) {
+        await sendMessage(child.process, { type: "update-rejected", reason });
+      }
+    };
     if (child.role !== "active") {
       await reject("Only the active server can request an update.");
       return;
@@ -1467,7 +1639,7 @@ export class Launcher {
     };
     const next: ServiceState = { ...this.#state, update: pending };
     try {
-      await this.#selectState(next);
+      await this.#selectState(next, receivedAt);
     } catch (error) {
       await reject(error instanceof Error ? error.message : String(error));
       return;
@@ -1553,7 +1725,9 @@ export class Launcher {
         ) {
           return;
         }
-        const repointed = repointServiceUnit(contents, version);
+        const launchAgent = launcherCopyServiceUnit(contents, version);
+        if (launchAgent !== undefined) await refreshServiceLauncher(this.#baseDir, version);
+        const repointed = launchAgent ?? repointServiceUnit(contents, version);
         if (repointed !== contents) {
           await replaceFileDurably(
             unit.path,
@@ -1674,6 +1848,23 @@ export class Launcher {
     else await this.#startChild(this.#state.activeVersion, "active", update);
   }
 
+  // Only a durable rollback can retire the snapshot from crash recovery.
+  async #retainDatabaseBackup(updateId: string, reason: string): Promise<void> {
+    const backupDir = databaseBackupDir(this.#baseDir, updateId);
+    const retained = `${backupDir}.retained`;
+    try {
+      await NodeFSP.rename(backupDir, retained);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        this.#log(`[service-launcher] Could not mark ${backupDir} for cleanup after rollback.\n`);
+      }
+      return;
+    }
+    this.#log(
+      `[service-launcher] Update failed (${reason}). Kept the pre-update database in ${retained} until the next update request.\n`,
+    );
+  }
+
   async #returnToPrevious(
     pending: PendingServiceUpdate,
     status: "rolled-back" | "failed",
@@ -1694,7 +1885,7 @@ export class Launcher {
       update: outcome,
     };
     await this.#selectState(next);
-    await this.#discardDatabaseBackup(pending.id).catch(() => undefined);
+    await this.#retainDatabaseBackup(pending.id, reason);
     try {
       await this.#startChild(next.activeVersion, "active", outcome);
     } finally {

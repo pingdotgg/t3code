@@ -39,12 +39,23 @@ import {
 } from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
+import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { StackActions, useNavigation } from "@react-navigation/native";
-import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react-native";
+import {
+  type M,
+  mSource,
+  msg,
+  T,
+  useGT,
+  useMessages,
+  plural,
+  part,
+  type Msg,
+} from "gt-react-native";
 import {
   memo,
   useCallback,
@@ -238,6 +249,10 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListStatus, StatusLabel>> = {
     iconTintClassName: "accent-warning-foreground",
   },
 };
+// Android's Tabler glyphs fill 20 of their 24 units (the filled alarm only 18); SF Symbols and
+// Nitro's Pierre icons fill the whole box, so Android draws a size up to match them.
+const STATUS_ICON_SIZE = Platform.OS === "android" ? (13 * 24) / 20 : 13;
+const WOKE_ICON_SIZE = Platform.OS === "android" ? (13 * 24) / 18 : 13;
 /** A row whose environment is checking in, so its content can be out of date. */
 const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
 const FADED_CARD_STYLE = { opacity: 0.55 } as const;
@@ -319,7 +334,7 @@ export function ThreadRowStatus(props: {
       >
         <SymbolView
           name="alarm.fill"
-          size={13}
+          size={WOKE_ICON_SIZE}
           tintColorClassName={
             selected ? selectedThreadRowColors.iconTintClassName : "accent-adaptive-sky-600-400"
           }
@@ -342,7 +357,7 @@ export function ThreadRowStatus(props: {
     <View className="flex-row items-center gap-1">
       <SymbolView
         name={label.icon}
-        size={13}
+        size={STATUS_ICON_SIZE}
         tintColorClassName={
           selected ? selectedThreadRowColors.iconTintClassName : label.iconTintClassName
         }
@@ -737,6 +752,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   readonly onToggle: (heading: ThreadListGroupHeading) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { heading } = props;
   const { projectIconSize } = useThreadRowMetrics();
   const sidebarPane = props.pane === "sidebar";
@@ -767,8 +783,8 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
     },
   ];
   const onMenuAction = ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
-    if (nativeEvent.event === GROUP_MENU_ACTION_IDS.rename) renameThreadGroup(heading.group);
-    if (nativeEvent.event === GROUP_MENU_ACTION_IDS.ungroup) ungroupThreadGroup(heading.group);
+    if (nativeEvent.event === GROUP_MENU_ACTION_IDS.rename) renameThreadGroup(heading.group, m);
+    if (nativeEvent.event === GROUP_MENU_ACTION_IDS.ungroup) ungroupThreadGroup(heading.group, m);
   };
   const accessibilityLabel = [
     heading.group.name,
@@ -1712,9 +1728,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       ...(grouped ? [{ id: "group:remove", title: gt`Remove from group`, image: "minus" }] : []),
     ];
   }, [gt, props.canGroupThreads, props.threadGroups, thread.group]);
+  const canMarkUnread = canMarkThreadUnread(thread);
   const secondaryMetaItems = useMemo<MenuAction[]>(
     () => [
-      ...(thread.latestRun?.completedAt != null && threadCanArchive(thread.runtime)
+      ...(canMarkUnread
         ? [{ id: "mark-unread", title: gt`Mark unread`, image: "envelope.badge" }]
         : []),
       ...buildThreadTitleRegenerationMenuItems(
@@ -1725,14 +1742,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         m,
       ),
     ],
-    [
-      gt,
-      m,
-      props.titleRegenerationSupported,
-      thread.latestRun,
-      thread.runtime,
-      isRegeneratingTitle,
-    ],
+    [canMarkUnread, gt, m, props.titleRegenerationSupported, isRegeneratingTitle],
   );
   const menuActions = useMemo<MenuAction[]>(() => {
     const localized = (action: UnresolvedMenuAction): MenuAction => ({
@@ -1909,12 +1919,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         return;
       }
       if (nativeEvent.event === "new-thread-on-branch") onNewThreadOnBranch(thread);
-      if (nativeEvent.event === "group:new") addThreadToNewGroup(thread);
-      if (nativeEvent.event === "group:remove") removeThreadFromGroup(thread);
+      if (nativeEvent.event === "group:new") addThreadToNewGroup(thread, m);
+      if (nativeEvent.event === "group:remove") removeThreadFromGroup(thread, m);
       if (nativeEvent.event.startsWith("group:join:")) {
         const id = nativeEvent.event.slice("group:join:".length);
         const group = props.threadGroups?.find((candidate) => candidate.id === id);
-        if (group) joinThreadGroup(thread, group);
+        if (group) joinThreadGroup(thread, group, m);
       }
       if (nativeEvent.event === "settle") handleSettle();
       if (nativeEvent.event === "unsettle") handleUnsettle();
@@ -1974,12 +1984,15 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         setCustomSnoozeOpen(true);
         return;
       }
-      const snoozeSelection = resolveThreadListSnoozeMenuSelection({
-        event: nativeEvent.event,
-        displayedPresets: snoozePresets,
-        now: new Date(),
-        presets: props.snoozePresets,
-      });
+      const snoozeSelection = resolveThreadListSnoozeMenuSelection(
+        {
+          event: nativeEvent.event,
+          displayedPresets: snoozePresets,
+          now: new Date(),
+          presets: props.snoozePresets,
+        },
+        m,
+      );
       if (snoozeSelection._tag === "selected") {
         handleSnooze(snoozeSelection.preset.snoozedUntil);
       } else if (snoozeSelection._tag === "expired") {
@@ -2571,7 +2584,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             />
           ) : null}
           {showsSlimIssues
-            ? threadRowItemNode({ id: "issues", form: null, key: "issues" }, rowItemContent)
+            ? threadRowItemNode({ id: "issues", form: null, key: "issues" }, rowItemContent, m)
             : null}
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
           {inFolder && statusNode ? (
@@ -2775,6 +2788,7 @@ function ThreadWorktreeSymbol(props: {
 export function threadRowItemNode(
   token: SidebarRowToken,
   content: ThreadRowItemContent,
+  m: M = mSource,
 ): ReactNode {
   const { metrics, tone, project, pr, agents } = content;
   switch (token.id) {
@@ -2884,7 +2898,7 @@ export function threadRowItemNode(
                 ? PullRequestGlyph.stack
                 : pr.state === null
                   ? PullRequestGlyph.pullRequest
-                  : pullRequestStatus({ state: pr.state, isDraft: pr.isDraft }).icon
+                  : pullRequestStatus({ state: pr.state, isDraft: pr.isDraft }, m).icon
             }
             size={12}
             tintColorClassName={
@@ -2992,6 +3006,7 @@ export function ThreadRowLines(props: {
   readonly topTrailing?: ReactNode;
   readonly belowTitle?: ReactNode;
 }) {
+  const m = useMessages();
   const { content, layout } = props;
   const { metrics } = content;
   const status = props.status ?? null;
@@ -3008,7 +3023,7 @@ export function ThreadRowLines(props: {
             props.projectIconReplacement !== undefined &&
             content.project
           ? props.projectIconReplacement
-          : threadRowItemNode(token, content);
+          : threadRowItemNode(token, content, m);
     nodes.set(token, node);
     return node;
   };

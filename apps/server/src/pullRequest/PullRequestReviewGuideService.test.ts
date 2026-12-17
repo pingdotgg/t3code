@@ -12,10 +12,12 @@ import * as Tracer from "effect/Tracer";
 import {
   ProjectId,
   SourceControlProviderKind,
+  TextGenerationError,
   type PullRequestActivity,
   type PullRequestRef,
   type RepositoryIdentity,
 } from "@t3tools/contracts";
+import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import type {
   ProviderChangeRequestDetail,
   ProviderChangeRequestStack,
@@ -212,11 +214,14 @@ const makeService = (input: {
       ],
     });
     const textGeneration = TextGeneration.TextGeneration.of({
-      generateTranscriptionPostProcessing: () => Effect.die("unused"),
-      generateCommitMessage: () => Effect.die("unused"),
-      generatePrContent: () => Effect.die("unused"),
-      generateBranchName: () => Effect.die("unused"),
-      generateThreadTitle: () => Effect.die("unused"),
+      ...TextGenerationOperations.fromRunner("Test", (request) =>
+        Effect.fail(
+          new TextGenerationError({
+            operation: request.operation,
+            detail: `Test runner does not handle ${request.operation}.`,
+          }),
+        ),
+      ),
       generateReviewGuide: input.generate,
     });
     const baseLayer = PullRequestReviewGuideService.layer.pipe(

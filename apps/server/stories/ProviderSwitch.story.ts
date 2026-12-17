@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId, ScheduledTaskId } from "@t3tools/contracts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Provider Switch & Context Handoff", () => {
@@ -21,6 +21,47 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     },
   });
   const { codex, claude } = story.providers;
+
+  it.effect("keeps the scheduled question through a refused reply until acceptance", () => {
+    const t = Thread.ref("scheduled-question");
+    return story(
+      Story.runningTurn(t, "Check the draft"),
+      Story.emit(Provider.assistantMessage(t, "Should I publish the draft?")),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(
+        Thread.send(t, "Check the build", {
+          freshContext: true,
+          scheduledTaskId: ScheduledTaskId.make("task:build"),
+        }),
+      ),
+      Story.turnStarts(t, /Check the build/),
+      Story.emit(Provider.assistantMessage(t, "Should I retry the build?")),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.send(t, "yes")),
+      Story.call(codex.startTurn, {
+        threadId: t,
+        text: /Should I retry the build\?[\s\S]*User message:\nyes$/,
+      }),
+      Story.fail(
+        codex.startTurn,
+        Provider.startError("rate limit exceeded", { refusedBeforePrompt: true }),
+      ),
+      Story.runs(t, ["completed", "completed", "failed"]),
+      Story.when(Thread.send(t, "yes")),
+      Story.turnStarts(t, /Should I retry the build\?[\s\S]*yes$/),
+      Story.emit(Provider.assistantMessage(t, "Which action do you mean?")),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.send(t, "Retry the build")),
+      Story.turnStarts(t, "Retry the build"),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.projection(t, ({ runs }) => {
+        assert.notEqual(runs[0]?.providerThreadId, runs[1]?.providerThreadId);
+        assert.equal(runs[0]?.providerThreadId, runs[2]?.providerThreadId);
+        assert.equal(runs[0]?.providerThreadId, runs[3]?.providerThreadId);
+        assert.equal(runs[0]?.providerThreadId, runs[4]?.providerThreadId);
+      }),
+    );
+  });
 
   it.effect("hands conversation context to the new provider and back again across switches", () => {
     const t1 = Thread.ref("round-trip-switch");
@@ -243,6 +284,206 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
 
         Story.emit(Provider.turnCompleted(t1)),
         Story.runs(t1, ["completed"]),
+      );
+    },
+  );
+
+  it.effect(
+    "preserves inherited parent history and side-chat context across provider switches, parent rewinds, dropped prompts, forks, and /clear",
+    () => {
+      const parent = Thread.ref("side-chat-switch-parent");
+      const side = Thread.ref("side-chat-switch-child");
+      const promoted = Thread.ref("side-chat-switch-promoted");
+      return story(
+        Story.runningTurn(parent, "gather constraints"),
+        Story.emit(Provider.assistantMessage(parent, "PARENT_DECISION_ALPHA")),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.when(Thread.send(parent, "second parent step")),
+        Story.turnStarts(parent, "second parent step"),
+        Story.emit(Provider.assistantMessage(parent, "PARENT_TURN_TWO")),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        // Side chat forks natively on Codex and keeps parent rows out of its own timeline.
+        Story.when(Thread.fork(parent, side, { sideChat: true })),
+        Story.when(Thread.send(side, "check side detail")),
+        Story.call(codex.forkThread, { threadId: side }),
+        Story.succeed(codex.forkThread),
+        Story.turnStarts(
+          side,
+          /You are in a side chat beside the main thread\.[\s\S]*check side detail/,
+        ),
+        Story.emit(Provider.assistantMessage(side, "SIDE_ANSWER_BETA")),
+        Story.emit(Provider.turnCompleted(side)),
+        Story.projection(side, (p) => {
+          assert.isFalse(p.visibleTurnItems.some((row) => row.visibility === "inherited"));
+        }),
+
+        // Rewinding the parent after the side chat forked must not drop the inherited parent run.
+        Story.when(Thread.rollback(parent, 1, { restoreFiles: false })),
+        Story.call(codex.rollbackThread, { threadId: parent }),
+        Story.succeed(codex.rollbackThread),
+
+        // A scheduled fresh-session run must not act as a /clear boundary or block side-chat
+        // handoff redelivery when the side chat later switches providers.
+        Story.when(
+          Thread.send(side, "scheduled side check", {
+            freshContext: true,
+            scheduledTaskId: ScheduledTaskId.make("task:side-check"),
+          }),
+        ),
+        Story.turnStarts(side, /scheduled side check/),
+        Story.emit(Provider.assistantMessage(side, "SCHEDULED_SIDE_OK")),
+        Story.emit(Provider.turnCompleted(side)),
+
+        // Switching the side chat to Claude defers side-chat framing across a leading slash command
+        // and hands over parent history, side chat turns, and framing on the first real prompt.
+        Story.when(Thread.switchProvider(side, claudeModel)),
+        Story.when(Thread.send(side, "/status")),
+        Story.call(codex.unloadThread, { threadId: side }),
+        Story.succeed(codex.unloadThread),
+        Story.call(codex.unloadThread, { threadId: side }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(side, "/status", { provider: claude }),
+        Story.emit(Provider.turnCompleted(side)),
+        Story.projection(side, (p) => {
+          const manual = p.contextHandoffs.find((h) => h.strategy === "manual_context");
+          assert.isDefined(manual);
+          assert.isUndefined(manual!.delivery);
+        }),
+
+        Story.when(Thread.send(side, "follow up on claude")),
+        Story.turnStarts(
+          side,
+          /PARENT_DECISION_ALPHA[\s\S]*PARENT_TURN_TWO[\s\S]*SIDE_ANSWER_BETA[\s\S]*You are in a side chat beside the main thread\.[\s\S]*follow up on claude/,
+          { provider: claude },
+        ),
+        // Dropping the switched prompt restores the side-chat context as pending for the next turn.
+        Story.emit(Provider.turnInterrupted(side, { promptDropped: true })),
+        Story.projection(side, (p) => {
+          const manual = p.contextHandoffs.find((h) => h.strategy === "manual_context");
+          assert.isDefined(manual);
+          assert.isUndefined(manual!.delivery);
+        }),
+
+        Story.when(Thread.send(side, "retry on claude")),
+        Story.turnStarts(
+          side,
+          /PARENT_DECISION_ALPHA[\s\S]*PARENT_TURN_TWO[\s\S]*SIDE_ANSWER_BETA[\s\S]*You are in a side chat beside the main thread\.[\s\S]*retry on claude/,
+          { provider: claude },
+        ),
+        Story.emit(Provider.turnCompleted(side)),
+
+        // Forking the side chat into a regular thread on another provider also keeps parent history.
+        Story.when(Thread.fork(side, promoted, { title: "Promoted side chat" })),
+        Story.when(Thread.switchProvider(promoted, codexModel)),
+        Story.when(Thread.send(promoted, "continue as main thread")),
+        Story.turnStarts(
+          promoted,
+          /PARENT_DECISION_ALPHA[\s\S]*PARENT_TURN_TWO[\s\S]*SIDE_ANSWER_BETA[\s\S]*continue as main thread/,
+          { provider: codex },
+        ),
+        Story.emit(Provider.turnCompleted(promoted)),
+
+        // /clear retires the active side-chat handoff so fresh context starts cleanly.
+        Story.when(Thread.send(side, "fresh start", { freshContext: true })),
+        Story.turnStarts(side, "fresh start", { provider: claude }),
+        Story.emit(Provider.turnCompleted(side)),
+        Story.projection(side, (p) => {
+          const manual = p.contextHandoffs.find((h) => h.strategy === "manual_context");
+          assert.equal(manual?.status, "superseded");
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "preserves inherited parent history when a natively forked side chat rewinds all local turns before switching providers",
+    () => {
+      const parent = Thread.ref("side-chat-rewind-switch-parent");
+      const side = Thread.ref("side-chat-rewind-switch-child");
+      return story(
+        Story.runningTurn(parent, "gather constraints"),
+        Story.emit(Provider.assistantMessage(parent, "PARENT_DECISION_ALPHA")),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.when(Thread.fork(parent, side, { sideChat: true })),
+        Story.when(Thread.send(side, "first side question")),
+        Story.call(codex.forkThread, { threadId: side }),
+        Story.succeed(codex.forkThread),
+        Story.turnStarts(
+          side,
+          /You are in a side chat beside the main thread\.[\s\S]*first side question/,
+        ),
+        Story.emit(Provider.assistantMessage(side, "SIDE_ANSWER_ROLLED_BACK")),
+        Story.emit(Provider.turnCompleted(side)),
+
+        // Rewinding the first side-chat message leaves zero non-rolled-back local runs.
+        Story.when(Thread.rollback(side, 0, { restoreFiles: false })),
+        Story.call(codex.rollbackThread, { threadId: side }),
+        Story.succeed(codex.rollbackThread),
+
+        // Switching providers before re-sending must still hand over parent history and side-chat
+        // framing without replaying the rolled-back local turn.
+        Story.when(Thread.switchProvider(side, claudeModel)),
+        Story.when(Thread.send(side, "edited first question on claude")),
+        Story.call(codex.unloadThread, { threadId: side }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(
+          side,
+          /^(?![\s\S]*SIDE_ANSWER_ROLLED_BACK)[\s\S]*PARENT_DECISION_ALPHA[\s\S]*You are in a side chat beside the main thread\.[\s\S]*edited first question on claude/,
+          { provider: claude },
+        ),
+        Story.emit(Provider.turnCompleted(side)),
+      );
+    },
+  );
+
+  it.effect(
+    "preserves inherited parent history when a queued explicit-model provider switch starts after rewinding all local side-chat turns",
+    () => {
+      const parent = Thread.ref("side-chat-queued-rewind-parent");
+      const side = Thread.ref("side-chat-queued-rewind-child");
+      return story(
+        Story.runningTurn(parent, "gather constraints"),
+        Story.emit(Provider.assistantMessage(parent, "PARENT_DECISION_ALPHA")),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.when(Thread.fork(parent, side, { sideChat: true })),
+        Story.when(Thread.send(side, "first side question")),
+        Story.call(codex.forkThread, { threadId: side }),
+        Story.succeed(codex.forkThread),
+        Story.turnStarts(
+          side,
+          /You are in a side chat beside the main thread\.[\s\S]*first side question/,
+        ),
+
+        // Queue a follow-up with an explicit Claude model selection while Codex is still running.
+        Story.when(
+          Thread.queue(side, "queued explicit claude question", { modelSelection: claudeModel }),
+        ),
+
+        // Stop Codex (holding the queue) and rewind all local turns, leaving the explicit-model
+        // queued run intact.
+        Story.when(Thread.stop(side)),
+        Story.call(codex.interruptTurn, { threadId: side }),
+        Story.succeed(codex.interruptTurn),
+        Story.emit(Provider.turnInterrupted(side)),
+        Story.when(Thread.rollback(side, 0, { restoreFiles: false })),
+        Story.call(codex.rollbackThread, { threadId: side }),
+        Story.succeed(codex.rollbackThread),
+
+        // Starting the held explicit-model queued run must still hand over inherited parent history
+        // and side-chat framing.
+        Story.when(Thread.startQueued(side)),
+        Story.call(codex.unloadThread, { threadId: side }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(
+          side,
+          /PARENT_DECISION_ALPHA[\s\S]*You are in a side chat beside the main thread\.[\s\S]*queued explicit claude question/,
+          { provider: claude },
+        ),
+        Story.emit(Provider.turnCompleted(side)),
       );
     },
   );
