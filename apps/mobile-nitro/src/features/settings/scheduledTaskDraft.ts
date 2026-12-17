@@ -292,6 +292,7 @@ type Rebased<T> = { readonly base: T; readonly local: T };
 /**
  * A group follows the server until the user changes one of its fields. Its base stays behind from
  * then on, so a later server value that happens to match the user's does not release the group.
+ * A kept group's `saved*` field still follows the server: it decides what the save sends.
  */
 function rebaseFields<T extends object>(
   groups: FieldGroups<T>,
