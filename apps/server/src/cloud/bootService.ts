@@ -24,6 +24,7 @@ import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import {
   publishServiceLauncher,
+  restoreMarkerPath,
   serviceLauncherDir,
   serviceLauncherIsRunning,
   serviceLauncherLockPath,
@@ -715,9 +716,12 @@ export class BootServicePrerequisiteError extends Schema.TaggedError<BootService
 
 export class BootServiceUpdatePendingError extends Schema.TaggedError<BootServiceUpdatePendingError>()(
   "BootServiceUpdatePendingError",
-  {},
+  { recoveryCommand: Schema.optional(Schema.String) },
 ) {
   override get message(): string {
+    if (this.recoveryCommand !== undefined) {
+      return `A remote server update is still pending, but its service definition is missing. With the service stopped, run this on the server machine: ${this.recoveryCommand}\nWait for the update to finish or roll back, stop the foreground launcher with Ctrl-C, then retry the install.`;
+    }
     return "A remote server update is still pending. Wait for it to finish, then retry.";
   }
 }
@@ -1472,10 +1476,32 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           const previousStateText = yield* fs.readFileString(statePath).pipe(Effect.option);
           if (Option.isSome(previousStateText)) {
             const installedVersion = serviceStateActiveVersion(previousStateText.value);
-            // Without a unit no launcher can finish the update, and uninstall keeps the state
-            // file; this install's own preflight vouches for the database instead.
-            if (currentlyInstalled && serviceStateHasPendingUpdate(previousStateText.value)) {
-              return yield* new BootServiceUpdatePendingError();
+            // Uninstall keeps the state file, so without a unit nothing can finish the update and
+            // this install's preflight vouches for the database. An interrupted rollback is the
+            // exception: only the old launcher finishes restoring the snapshot.
+            const pendingUpdate = serviceStateHasPendingUpdate(previousStateText.value)
+              ? (parseServiceState(previousStateText.value)?.update ?? null)
+              : undefined;
+            if (
+              pendingUpdate !== undefined &&
+              (currentlyInstalled ||
+                pendingUpdate === null ||
+                (yield* fs.exists(restoreMarkerPath(input.baseDir, pendingUpdate.id))))
+            ) {
+              const windows = platform === "win32";
+              const quote = (word: string) => `'${word.replaceAll("'", windows ? "''" : "'\\''")}'`;
+              const launcher = (version: string) =>
+                quote(pinnedRuntimePaths(path, input.baseDir, version, platform).entryPath);
+              return yield* new BootServiceUpdatePendingError(
+                !currentlyInstalled && installedVersion !== undefined
+                  ? {
+                      // PowerShell has no inline variable assignment; the launcher takes a flag.
+                      recoveryCommand: windows
+                        ? `& ${launcher(installedVersion)} __service-launcher --base-dir ${quote(input.baseDir)}`
+                        : `T3CODE_HOME=${quote(input.baseDir)} ${launcher(installedVersion)} __service-launcher`,
+                    }
+                  : {},
+              );
             }
             // Read the final version after stopping the launcher; a remote update may finish after the status check.
             // Uninstall keeps the state file, so without a unit there is no service to downgrade.
