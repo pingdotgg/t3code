@@ -670,10 +670,17 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         path.join(fixtures.claudeHomePath, ".credentials.json"),
         '{"claudeAiOauth":{"accessToken":"fake-token"}}',
       );
-      yield* fs.writeFileString(
-        path.join(fixtures.claudeHomePath, ".claude.json"),
-        '{"oauthAccount":{"organizationUuid":"fake-org"}}',
-      );
+      const setProfile = (oauthAccount: Record<string, unknown>) =>
+        fs.writeFileString(
+          path.join(fixtures.claudeHomePath, ".claude.json"),
+          JSON.stringify({ oauthAccount: { organizationUuid: "fake-org", ...oauthAccount } }),
+        );
+      yield* setProfile({
+        emailAddress: "TEST@example.com",
+        organizationType: "claude_max",
+        organizationRateLimitTier: "default_claude_max_5x",
+        userRateLimitTier: null,
+      });
       const client = HttpClient.make((request) =>
         Effect.gen(function* () {
           if (request.url.endsWith("/api/oauth/usage")) {
@@ -712,20 +719,21 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         drivers: [ClaudeDriver],
         configMap: { [instanceId]: entry },
       }).pipe(Effect.provideService(HttpClient.HttpClient, client));
-      return { registry, mutator, instanceId, entry, usageReads: () => usageReads };
+      return { registry, mutator, instanceId, entry, usageReads: () => usageReads, setProfile };
     });
 
   it.live.skipIf(windowsHost)(
-    "reads Claude's sign-in for its organization and reset credits only once usage access is allowed",
+    "refreshes Claude's saved plan, organization and reset credits only with usage access",
     () =>
       Effect.gen(function* () {
-        const { registry, mutator, instanceId, entry, usageReads } =
+        const { registry, mutator, instanceId, entry, usageReads, setProfile } =
           yield* makeClaudeResetRegistry(undefined);
         const instance = yield* registry.getInstance(instanceId);
         const before = yield* instance!.snapshot.refresh;
         expect(before.usageLimits?.windows[0]?.usedPercent).toBe(100);
         expect(before.usageLimits?.resetCredits).toBeUndefined();
         expect(before.auth.workspaceId).toBeUndefined();
+        expect(before.auth.label).toBe("Claude Pro Subscription");
         expect(usageReads()).toBe(0);
 
         // The limits-only refresh waits for usage access too.
@@ -733,6 +741,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         const limitsOnly = yield* instance!.snapshot.getSnapshot;
         expect(limitsOnly.usageLimits?.resetCredits).toBeUndefined();
         expect(limitsOnly.auth.workspaceId).toBeUndefined();
+        expect(limitsOnly.auth.label).toBe("Claude Pro Subscription");
         expect(usageReads()).toBe(0);
 
         yield* mutator.reconcile({ [instanceId]: { ...entry, usageAccess: "allowed" } });
@@ -740,7 +749,51 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect(yield* registry.getInstance(instanceId)).toBe(instance);
         const after = yield* instance!.snapshot.refresh;
         expect(after.usageLimits?.resetCredits?.nextCreditId).toBe("grant_a");
-        expect(after.auth.workspaceId).toBe("fake-org");
+        expect(after.auth).toMatchObject({
+          workspaceId: "fake-org",
+          type: "max",
+          label: "Claude Max Subscription",
+        });
+
+        yield* setProfile({
+          organizationType: "claude_max",
+          organizationRateLimitTier: "default_claude_max_20x",
+        });
+        yield* instance!.snapshot.refreshUsage!();
+        expect((yield* instance!.snapshot.getSnapshot).auth).toMatchObject({
+          type: "ultra",
+          label: "Claude Ultra Subscription",
+        });
+
+        // The cached SDK usage is older than the limits-only probe, but the profile changed again.
+        yield* setProfile({
+          organizationType: "claude_max",
+          userRateLimitTier: "default_claude_max_5x",
+        });
+        expect((yield* instance!.snapshot.refresh).auth).toMatchObject({
+          type: "max",
+          label: "Claude Max Subscription",
+        });
+
+        yield* setProfile({
+          emailAddress: "other@example.com",
+          organizationType: "claude_team",
+          organizationUuid: "other-org",
+        });
+        yield* instance!.snapshot.refreshUsage!();
+        const mismatch = yield* instance!.snapshot.getSnapshot;
+        expect(mismatch.auth).toMatchObject({ type: "pro", label: "Claude Pro Subscription" });
+        expect(mismatch.auth.workspaceId).toBeUndefined();
+
+        yield* setProfile({ organizationType: "claude_enterprise" });
+        yield* instance!.snapshot.refreshUsage!();
+        expect((yield* instance!.snapshot.getSnapshot).auth.label).toBe(
+          "Claude Enterprise Subscription",
+        );
+        yield* mutator.reconcile({ [instanceId]: { ...entry, usageAccess: "denied" } });
+        const revoked = yield* instance!.snapshot.refresh;
+        expect(revoked.auth).toMatchObject({ type: "pro", label: "Claude Pro Subscription" });
+        expect(revoked.auth.workspaceId).toBeUndefined();
       }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.provide(layerTest)),
   );
 

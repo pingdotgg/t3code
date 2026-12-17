@@ -49,7 +49,11 @@ import {
   type CodexAppServerProviderSnapshot,
 } from "./CodexProvider.ts";
 import { BUNDLED_CLAUDE_MODEL_CATALOG } from "./ClaudeModelCatalog.ts";
-import { checkClaudeProviderStatus, probeClaudeWorkspaceSnapshot } from "./ClaudeProvider.ts";
+import {
+  checkClaudeProviderStatus,
+  probeClaudeWorkspaceSnapshot,
+  resolveClaudeAuth,
+} from "./ClaudeProvider.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import * as ModelManifest from "./ModelManifest.ts";
@@ -3347,6 +3351,104 @@ it.layer(
           }),
         ),
       ),
+    );
+
+    it.effect("never reads the saved Claude profile for external credentials or backends", () =>
+      Effect.gen(function* () {
+        const account = yield* claudeCapabilities({
+          subscriptionType: "Claude Pro",
+          apiProvider: "firstParty",
+          apiKeySource: "none",
+        })();
+        for (const [overrides, environment, label] of [
+          [
+            { subscriptionType: "Console", apiKeySource: "ANTHROPIC_API_KEY" },
+            {},
+            "Claude API Key",
+          ],
+          [{ tokenSource: "ANTHROPIC_AUTH_TOKEN" }, {}, "Claude API Key"],
+          [{ apiProvider: "bedrock" }, {}, "Amazon Bedrock"],
+          [{ settingsBaseUrl: "https://proxy.example" }, {}, "Custom API endpoint"],
+          [{}, { CLAUDE_CODE_OAUTH_TOKEN: "injected" }, "Claude Pro Subscription"],
+          [{ hasSettingsOAuthToken: true }, {}, "Claude Pro Subscription"],
+        ] as const) {
+          const result = yield* resolveClaudeAuth(
+            { ...account, ...overrides },
+            defaultClaudeSettings,
+            environment,
+            undefined,
+            Effect.die("Unexpected Claude profile read"),
+          );
+          assert.strictEqual(result.auth.label, label);
+          assert.isFalse(result.usesSavedOAuth);
+        }
+      }),
+    );
+
+    it.effect.each([
+      {
+        subscriptionType: "Claude Max 5x",
+        profile: { planDisplayName: "Claude Pro" },
+        plan: "Pro",
+      },
+      {
+        subscriptionType: "Claude Max",
+        profile: {
+          organizationType: "claude_max",
+          organizationRateLimitTier: "default_claude_max_20x",
+        },
+        plan: "Ultra",
+      },
+      {
+        subscriptionType: "Claude Pro",
+        profile: { organizationType: "claude_max", planDisplayName: "Claude Pro" },
+        plan: "Max",
+      },
+      {
+        subscriptionType: "Claude Team",
+        profile: {
+          organizationType: "claude_team",
+          organizationRateLimitTier: "default_claude_max_5x",
+          userRateLimitTier: "default_claude_max_5x",
+        },
+        plan: "Team",
+      },
+      {
+        subscriptionType: "claude_starter",
+        profile: { organizationType: "unknown", planDisplayName: "Claude Max" },
+        plan: "Starter",
+        type: "claude_starter",
+      },
+      {
+        subscriptionType: "Claude Max 5x",
+        profile: { organizationType: "console", planDisplayName: "Claude Pro" },
+        plan: "Max",
+      },
+      {
+        subscriptionType: "Claude Max 20x",
+        profile: { organizationRateLimitTier: "unknown" },
+        plan: "Ultra",
+      },
+    ])(
+      "resolves $subscriptionType to $plan using the current profile",
+      ({ subscriptionType, profile, plan, type = plan.toLowerCase() }) =>
+        Effect.gen(function* () {
+          const capabilities = yield* claudeCapabilities({
+            subscriptionType,
+            apiKeySource: "none",
+            apiProvider: "firstParty",
+          })();
+          const { auth, usesSavedOAuth } = yield* resolveClaudeAuth(
+            capabilities,
+            defaultClaudeSettings,
+            {},
+            undefined,
+            Effect.succeed(profile),
+          );
+          assert.isTrue(usesSavedOAuth);
+          assert.strictEqual(auth.type, type);
+          assert.strictEqual(auth.label, `Claude ${plan} Subscription`);
+        }),
     );
 
     it.effect("reports a logged-out CLI as unauthenticated", () =>

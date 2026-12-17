@@ -81,11 +81,7 @@ type UsageLimitsProbeResult =
   | ServerProvider["usageLimits"]
   | {
       readonly usageLimits: ServerProvider["usageLimits"];
-      readonly auth?: {
-        readonly email?: string | undefined;
-        readonly workspaceId?: string | undefined;
-        readonly label?: string | undefined;
-      };
+      readonly auth?: Pick<ServerProvider["auth"], "email" | "workspaceId" | "label" | "type">;
     };
 
 function unpackUsageLimitsProbe(result: UsageLimitsProbeResult) {
@@ -371,7 +367,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               ? undefined
               : state.snapshot.auth.workspaceId;
           const usageAuthLabel =
-            !switchedAccount && usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
+            !switchedAccount &&
+            probedSnapshot.auth.type === previous.type &&
+            usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
               ? state.usageAuthLabel
               : undefined;
           const labeledProbe =
@@ -381,8 +379,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
                   ...probedSnapshot,
                   auth: { ...probedSnapshot.auth, label: usageAuthLabel ?? undefined },
                 };
+          // A provider can explicitly clear its workspace when access to the login is revoked.
           const usageSnapshot = withUsageLimits(
-            workspaceId && !probedSnapshot.auth.workspaceId
+            workspaceId && !("workspaceId" in probedSnapshot.auth)
               ? { ...labeledProbe, auth: { ...labeledProbe.auth, workspaceId } }
               : labeledProbe,
             usageLimits,
@@ -540,28 +539,27 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           });
       const baseAuth = state.snapshot.auth;
       let nextAuth = baseAuth;
-      if (probedSwitched && probedAuth) {
-        const { email: _e, workspaceId: _w, label: _l, ...restAuth } = baseAuth;
-        nextAuth = {
-          ...restAuth,
-          ...(probedAuth.email ? { email: probedAuth.email } : {}),
-          ...(probedAuth.workspaceId ? { workspaceId: probedAuth.workspaceId } : {}),
-          ...(probedAuth.label ? { label: probedAuth.label } : {}),
-        };
-      } else if (probedAuth) {
-        const email = baseAuth.email ?? probedAuth.email;
-        const workspaceId = baseAuth.workspaceId ?? probedAuth.workspaceId;
-        const label = probedAuth.label ?? baseAuth.label;
+      if (probedAuth) {
+        const email = probedSwitched ? probedAuth.email : (baseAuth.email ?? probedAuth.email);
+        const workspaceId =
+          probedSwitched || "workspaceId" in probedAuth
+            ? probedAuth.workspaceId
+            : baseAuth.workspaceId;
+        const label = probedSwitched ? probedAuth.label : (probedAuth.label ?? baseAuth.label);
+        const type = probedAuth.type ?? baseAuth.type;
         if (
           email !== baseAuth.email ||
           workspaceId !== baseAuth.workspaceId ||
-          label !== baseAuth.label
+          label !== baseAuth.label ||
+          type !== baseAuth.type
         ) {
+          const { email: _e, workspaceId: _w, label: _l, ...restAuth } = baseAuth;
           nextAuth = {
-            ...baseAuth,
+            ...restAuth,
             ...(email ? { email } : {}),
             ...(workspaceId ? { workspaceId } : {}),
             ...(label ? { label } : {}),
+            ...(type ? { type } : {}),
           };
         }
       }
@@ -579,9 +577,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       ) {
         return [null, state] as const;
       }
-      // Enrichment still running for the previous account must not republish its auth.
-      const enrichmentGeneration = state.enrichmentGeneration + (probedSwitched ? 1 : 0);
-      const published = state.published || probedSwitched;
+      // An enrichment started before an account or subscription change cannot publish the old auth.
+      const changedAuth =
+        probedSwitched ||
+        nextAuth.type !== baseAuth.type ||
+        nextAuth.workspaceId !== baseAuth.workspaceId;
+      const enrichmentGeneration = state.enrichmentGeneration + (changedAuth ? 1 : 0);
+      const published = state.published || changedAuth;
       return [
         published ? snapshot : null,
         { ...state, snapshot, usageAuthLabel, enrichmentGeneration, published },

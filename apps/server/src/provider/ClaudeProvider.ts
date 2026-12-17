@@ -45,6 +45,7 @@ import {
   spawnAndCollect,
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
+import type { ClaudeOauthAccount } from "./claudeResetCredits.ts";
 import { resolveClaudeSdkExecutablePath } from "./Drivers/ClaudeExecutable.ts";
 import {
   claudeSignedOutMessage,
@@ -101,6 +102,7 @@ const CLAUDE_PRESENTATION = {
   showInteractionModeToggle: true,
   reportsContextWindow: true,
 } as const;
+
 function toTitleCaseWords(value: string): string {
   const parts: Array<string> = [];
   for (const part of value.split(/[\s_-]+/g)) {
@@ -111,29 +113,23 @@ function toTitleCaseWords(value: string): string {
   return parts.join(" ");
 }
 
-function claudeSubscriptionLabel(subscriptionType: string | undefined): string | undefined {
-  const normalized = subscriptionType?.toLowerCase().replace(/[\s_-]+/g, "");
-  if (!normalized) return undefined;
-
-  switch (normalized) {
-    case "claudemaxsubscription":
-    case "claudemax5xsubscription":
-      return "Max";
-    case "claudemax20xsubscription":
-      return "Ultra";
-    case "claudeenterprisesubscription":
-      return "Enterprise";
-    case "claudeteamsubscription":
-      return "Team";
-    case "claudeprosubscription":
-      return "Pro";
-    case "claudefreesubscription":
-      return "Free";
+// The SDK uses display names and Claude Code stores snake-case tiers. Max 20x is now Ultra.
+function claudeSubscriptionPlan(value: unknown) {
+  if (typeof value !== "string") return undefined;
+  const plan = value
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "")
+    .replace(/^(?:default)?claude/, "")
+    .replace(/subscription$/, "");
+  switch (plan) {
     case "max":
     case "maxplan":
     case "max5":
+    case "max5x":
       return "Max";
     case "max20":
+    case "max20x":
+    case "ultra":
       return "Ultra";
     case "enterprise":
       return "Enterprise";
@@ -144,8 +140,28 @@ function claudeSubscriptionLabel(subscriptionType: string | undefined): string |
     case "free":
       return "Free";
     default:
-      return toTitleCaseWords(subscriptionType!);
+      return undefined;
   }
+}
+
+function profileSubscriptionPlan(account: ClaudeOauthAccount) {
+  const organization = claudeSubscriptionPlan(account.organizationType);
+  // A Console/API organization must not inherit a consumer plan from another field.
+  if (!organization && nonEmptyProbeString(account.organizationType)) {
+    return undefined;
+  }
+  // Team and Enterprise seats can share Max quotas. Only Max uses the tier to distinguish Ultra.
+  if (organization !== undefined && organization !== "Max") {
+    return organization;
+  }
+  const tier =
+    claudeSubscriptionPlan(account.userRateLimitTier) ??
+    claudeSubscriptionPlan(account.organizationRateLimitTier) ??
+    claudeSubscriptionPlan(account.planDisplayName);
+  if (organization === "Max") {
+    return tier === "Ultra" ? "Ultra" : "Max";
+  }
+  return tier;
 }
 
 function normalizeClaudeAuthMethod(authMethod: string | undefined): string | undefined {
@@ -162,8 +178,7 @@ function normalizeClaudeAuthMethod(authMethod: string | undefined): string | und
 }
 
 function formatClaudeSubscriptionAuthLabel(subscriptionType: string): string {
-  const subscriptionLabel =
-    claudeSubscriptionLabel(subscriptionType) ?? toTitleCaseWords(subscriptionType);
+  const subscriptionLabel = toTitleCaseWords(subscriptionType);
   const normalized = subscriptionLabel.toLowerCase().replace(/[\s_-]+/g, "");
 
   if (normalized.startsWith("claude") && normalized.endsWith("subscription")) {
@@ -178,37 +193,84 @@ function formatClaudeSubscriptionAuthLabel(subscriptionType: string): string {
   return `Claude ${subscriptionLabel} Subscription`;
 }
 
+function claudeSubscriptionAuth(
+  sdkSubscriptionType: string | undefined,
+  profile: ClaudeOauthAccount | undefined,
+) {
+  if (!sdkSubscriptionType) return undefined;
+  const plan =
+    (profile && profileSubscriptionPlan(profile)) ?? claudeSubscriptionPlan(sdkSubscriptionType);
+  return {
+    type: plan?.toLowerCase() ?? sdkSubscriptionType,
+    label: formatClaudeSubscriptionAuthLabel(plan ?? sdkSubscriptionType),
+  };
+}
+
 function hasApiKey(apiKeySource: string | undefined): boolean {
   return Boolean(apiKeySource) && apiKeySource !== "none";
 }
 
-function claudeAuthMetadata(input: {
-  readonly subscriptionType: string | undefined;
-  readonly authMethod: string | undefined;
-  readonly apiKeySource: string | undefined;
-}): { readonly type: string; readonly label: string } | undefined {
-  if (normalizeClaudeAuthMethod(input.authMethod) === "apiKey" || hasApiKey(input.apiKeySource)) {
+function claudeExternalAuth(capabilities: ClaudeCapabilitiesProbe, baseUrl: string | undefined) {
+  if (capabilities.apiProvider === "bedrock") return { type: "bedrock", label: "Amazon Bedrock" };
+  // The SDK reports a proxy token as an API key. The endpoint identifies its destination.
+  if (customClaudeApiEndpointHost(baseUrl) !== undefined) {
+    const endpoint = URL.parse(baseUrl?.trim() ?? "")?.origin;
     return {
-      type: "apiKey",
-      label: "Claude API Key",
+      type: "customEndpoint",
+      label: "Custom API endpoint",
+      ...(endpoint ? { endpoint } : {}),
     };
   }
-
-  if (input.subscriptionType) {
-    return {
-      type: input.subscriptionType,
-      label: formatClaudeSubscriptionAuthLabel(input.subscriptionType),
-    };
+  if (
+    normalizeClaudeAuthMethod(capabilities.tokenSource) === "apiKey" ||
+    hasApiKey(capabilities.apiKeySource)
+  ) {
+    return { type: "apiKey", label: "Claude API Key" };
   }
-
   return undefined;
 }
 
-function apiProviderAuthMetadata(
-  apiProvider: string | undefined,
-): { readonly type: string; readonly label: string } | undefined {
-  return apiProvider === "bedrock" ? { type: "bedrock", label: "Amazon Bedrock" } : undefined;
-}
+export const resolveClaudeAuth = Effect.fn("ClaudeProvider.resolveClaudeAuth")(function* (
+  capabilities: ClaudeCapabilitiesProbe,
+  settings: ClaudeSettings,
+  environment: NodeJS.ProcessEnv,
+  cwd: string | undefined,
+  readAccount: Effect.Effect<
+    ClaudeOauthAccount | undefined,
+    never,
+    FileSystem.FileSystem
+  > = Effect.undefined,
+) {
+  const baseUrl =
+    capabilities.settingsBaseUrl ??
+    (yield* readClaudeSettingsEnv(settings, cwd, environment)).ANTHROPIC_BASE_URL ??
+    environment.ANTHROPIC_BASE_URL;
+  const external = claudeExternalAuth(capabilities, baseUrl);
+  const { email, apiProvider, tokenSource } = capabilities;
+  const sdkSubscriptionType = nonEmptyProbeString(capabilities.subscriptionType);
+  const usesSavedOAuth =
+    sdkSubscriptionType !== undefined &&
+    (apiProvider === undefined || apiProvider === "firstParty") &&
+    !external &&
+    !capabilities.hasSettingsOAuthToken &&
+    !environment.CLAUDE_CODE_OAUTH_TOKEN?.trim() &&
+    tokenSource !== "CLAUDE_CODE_OAUTH_TOKEN";
+  // Initialization and get_usage can both report the plan at the time the token was issued.
+  const account = usesSavedOAuth ? yield* readAccount : undefined;
+  const accountEmail = nonEmptyProbeString(account?.emailAddress)?.toLowerCase();
+  const sdkEmail = nonEmptyProbeString(email)?.toLowerCase();
+  const mismatch =
+    accountEmail !== undefined && sdkEmail !== undefined && accountEmail !== sdkEmail;
+  const profile = mismatch ? undefined : account;
+  const metadata = external ?? claudeSubscriptionAuth(sdkSubscriptionType, profile);
+  const auth: ServerProvider["auth"] = {
+    status: external?.type === "customEndpoint" ? "authenticated" : claudeAuthStatus(capabilities),
+    ...(email ? { email } : {}),
+    workspaceId: profile?.organizationUuid?.trim() || undefined,
+    ...metadata,
+  };
+  return { auth, usesSavedOAuth: usesSavedOAuth && !mismatch };
+});
 
 /** Probe completion only proves Claude started. Only tokenSource: "none" disproves auth. */
 function claudeAuthStatus(
@@ -311,7 +373,6 @@ function nonEmptyProbeString(value: unknown): string | undefined {
 
 export type ClaudeCapabilitiesProbe = {
   readonly email: string | undefined;
-  readonly workspaceId?: string | undefined;
   readonly subscriptionType: string | undefined;
   readonly tokenSource: string | undefined;
   readonly apiKeySource: string | undefined;
@@ -326,18 +387,23 @@ export type ClaudeCapabilitiesProbe = {
   readonly effortCapSources?: ReadonlyArray<ClaudeEffortCapSource>;
   /** `ANTHROPIC_BASE_URL` in Claude Code's merged settings (or the launch --settings one when unavailable), so launch and managed settings rank as the CLI ranks them. */
   readonly settingsBaseUrl?: string;
+  readonly hasSettingsOAuthToken?: boolean;
 };
 
-function claudeEffectiveBaseUrl(settings: { readonly effective?: unknown } | undefined) {
+function claudeEffectiveAuthEnv(settings: { readonly effective?: unknown } | undefined) {
   const env =
     settings?.effective && typeof settings.effective === "object" && "env" in settings.effective
       ? settings.effective.env
       : undefined;
-  return env && typeof env === "object" && "ANTHROPIC_BASE_URL" in env
-    ? typeof env.ANTHROPIC_BASE_URL === "string"
-      ? env.ANTHROPIC_BASE_URL
-      : undefined
-    : undefined;
+  if (!env || typeof env !== "object") return {};
+  return {
+    baseUrl:
+      "ANTHROPIC_BASE_URL" in env && typeof env.ANTHROPIC_BASE_URL === "string"
+        ? env.ANTHROPIC_BASE_URL
+        : undefined,
+    hasOAuthToken:
+      "CLAUDE_CODE_OAUTH_TOKEN" in env && Boolean(nonEmptyProbeString(env.CLAUDE_CODE_OAUTH_TOKEN)),
+  };
 }
 
 // `getSettings` exists at runtime but is missing from the SDK's `Query` type, and older CLIs
@@ -552,7 +618,7 @@ const probeClaudeCapabilities = (
   includeStatus: boolean | "usageOnly" = true,
 ) => {
   const includeUsage = includeStatus !== false;
-  const includeSettings = includeStatus === true;
+  const fullStatus = includeStatus === true;
   const abort = new AbortController();
   const abortProbe = Effect.sync(() => {
     if (!abort.signal.aborted) abort.abort();
@@ -566,7 +632,7 @@ const probeClaudeCapabilities = (
     );
     const managedMcpConfig = yield* hasClaudeManagedMcpConfig();
     // Workspace and usage-only probes discard models; the machine probe refreshes the shared cache.
-    const graceMs = includeSettings
+    const graceMs = fullStatus
       ? claudeGatewayDiscoveryGraceMs({
           ...claudeEnvironment,
           ...(yield* readClaudeSettingsEnv(claudeSettings, cwd, claudeEnvironment)),
@@ -634,7 +700,7 @@ const probeClaudeCapabilities = (
         // Usage has its own deadline so a slow optional request cannot discard initialization.
         // Only the rate limits are read, so skip the local transcript scan that fills
         // `behaviors`: with a few GB of transcripts it outlasts the deadline.
-        // The effort caps are read in parallel under the same deadline; workspace probes skip both.
+        // Both status and usage need the effective endpoint to decide whether saved OAuth applies.
         const usageCheckedAt = DateTime.formatIso(yield* DateTime.now);
         const { getSettings } = q as ClaudeSettingsQuery;
         const [usageResult, settingsResult] = yield* Effect.all(
@@ -649,7 +715,7 @@ const probeClaudeCapabilities = (
                     new ClaudeCapabilitiesProbeSdkError({ operation: "usage", cause }),
                 }).pipe(Effect.timeout(DEFAULT_TIMEOUT_MS), Effect.result)
               : Effect.undefined,
-            includeSettings && getSettings
+            includeUsage && getSettings
               ? Effect.tryPromise({
                   try: () => getSettings.call(q),
                   catch: (cause) =>
@@ -668,9 +734,10 @@ const probeClaudeCapabilities = (
             : undefined;
         const settings =
           settingsResult && Result.isSuccess(settingsResult) ? settingsResult.success : undefined;
-        const effortCapSources = parseClaudeEffortCapSources(settings);
+        const effortCapSources = fullStatus ? parseClaudeEffortCapSources(settings) : undefined;
         // Without the CLI's merged settings, the launch endpoint still outranks user files and env.
-        const settingsBaseUrl = settings ? claudeEffectiveBaseUrl(settings) : launchBaseUrl;
+        const authEnv = claudeEffectiveAuthEnv(settings);
+        const settingsBaseUrl = settings ? authEnv.baseUrl : launchBaseUrl;
         const account = init.account as
           | {
               readonly email?: string;
@@ -691,6 +758,7 @@ const probeClaudeCapabilities = (
           ...(usage ? { usage, usageCheckedAt } : {}),
           ...(effortCapSources ? { effortCapSources } : {}),
           ...(settingsBaseUrl === undefined ? {} : { settingsBaseUrl }),
+          ...(authEnv.hasOAuthToken ? { hasSettingsOAuthToken: true } : {}),
         } satisfies ClaudeCapabilitiesProbe;
       }).pipe(
         Effect.tap(() =>
@@ -761,11 +829,15 @@ export const probeClaudeWorkspaceSnapshot = Effect.fn("probeClaudeWorkspaceSnaps
   };
 });
 
+type ClaudeStatusProbe = ClaudeCapabilitiesProbe & {
+  readonly resolvedAuth?: Effect.Success<ReturnType<typeof resolveClaudeAuth>>;
+};
+
 export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(function* (
   claudeSettings: ClaudeSettings,
   resolveCapabilities?: (
     claudeSettings: ClaudeSettings,
-  ) => Effect.Effect<ClaudeCapabilitiesProbe | undefined, ClaudeCapabilitiesProbeError>,
+  ) => Effect.Effect<ClaudeStatusProbe | undefined, ClaudeCapabilitiesProbeError>,
   environment?: NodeJS.ProcessEnv,
   cwd?: string,
   modelCatalog: ClaudeModelCatalog = BUNDLED_CLAUDE_MODEL_CATALOG,
@@ -925,14 +997,10 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     });
   }
 
-  // First-party account fields cannot verify custom endpoint credentials.
-  const baseUrl =
-    capabilities.settingsBaseUrl ??
-    (yield* readClaudeSettingsEnv(claudeSettings, cwd, resolvedEnvironment)).ANTHROPIC_BASE_URL ??
-    resolvedEnvironment.ANTHROPIC_BASE_URL;
-  const customApiEndpoint = customClaudeApiEndpointHost(baseUrl) !== undefined;
-  const endpoint = customApiEndpoint ? URL.parse(baseUrl?.trim() ?? "")?.origin : undefined;
-  if (!customApiEndpoint && claudeAuthStatus(capabilities) === "unauthenticated") {
+  const { auth, usesSavedOAuth } =
+    capabilities.resolvedAuth ??
+    (yield* resolveClaudeAuth(capabilities, claudeSettings, resolvedEnvironment, cwd));
+  if (auth.status === "unauthenticated") {
     const path = yield* Path.Path;
     const configDir = (yield* makeClaudeEnvironment(claudeSettings, resolvedEnvironment))
       .CLAUDE_CONFIG_DIR;
@@ -957,17 +1025,6 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     });
   }
 
-  // A proxy's ANTHROPIC_AUTH_TOKEN reads as an API key; the endpoint is what the token is for.
-  const authMetadata =
-    apiProviderAuthMetadata(capabilities.apiProvider) ??
-    (customApiEndpoint
-      ? { type: "customEndpoint", label: "Custom API endpoint", ...(endpoint ? { endpoint } : {}) }
-      : undefined) ??
-    claudeAuthMetadata({
-      subscriptionType: capabilities.subscriptionType,
-      authMethod: capabilities.tokenSource,
-      apiKeySource: capabilities.apiKeySource,
-    });
   const usageCheckedAt = capabilities.usageCheckedAt ?? checkedAt;
   const usageLimits = !capabilities.usage
     ? makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" })
@@ -981,10 +1038,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
           checkedAt: usageCheckedAt,
         }).limits;
   const resetCredits =
-    resolveResetCredits &&
-    capabilities.subscriptionType &&
-    !usageLimits.unavailable &&
-    parsedVersion
+    resolveResetCredits && usesSavedOAuth && !usageLimits.unavailable && parsedVersion
       ? yield* resolveResetCredits(parsedVersion)
       : undefined;
   const provider = buildServerProvider({
@@ -999,12 +1053,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       installed: true,
       version: parsedVersion,
       status: "ready",
-      auth: {
-        status: "authenticated",
-        ...(capabilities.email ? { email: capabilities.email } : {}),
-        ...(capabilities.workspaceId ? { workspaceId: capabilities.workspaceId } : {}),
-        ...(authMetadata ? authMetadata : {}),
-      },
+      auth,
       ...(versionUpgradeMessage ? { message: versionUpgradeMessage } : {}),
       usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
     },
