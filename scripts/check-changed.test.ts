@@ -136,7 +136,7 @@ const env = {
   ),
 };
 
-function launcherFixture() {
+function launcherFixture(tracked: ReadonlyArray<readonly [string, string]> = []) {
   const root = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3 checks & (fixture) ")),
   );
@@ -159,6 +159,7 @@ function launcherFixture() {
   write("packages/web/package.json", JSON.stringify({ name: "@t3tools/web" }));
   const source = "packages/example/space & (draft) %PATH% ! 研究.ts";
   write(source, "export const value = 1;\n");
+  for (const [file, content] of tracked) write(file, content);
   write(
     "node_modules/vite-plus/package.json",
     JSON.stringify({ type: "module", exports: { "./bin": "./cli.js" } }),
@@ -279,6 +280,26 @@ it("invalidates cached checks for same-size tracked binary edits", () => {
   expect(run()).toContain("cache: hit");
   project.write(project.source, "a\0c");
   expect(run()).toContain("cache: updated");
+});
+
+it("checks surviving sibling tests when their source was deleted", () => {
+  const sibling = "packages/example/removed.test.ts";
+  const folder = "packages/example/removed-directory";
+  using project = launcherFixture([
+    ["packages/example/removed.ts", "export {};"],
+    [sibling, "export {};"],
+    [`${folder}/old.ts`, "export {};"],
+  ]);
+  NodeFS.unlinkSync(NodePath.join(project.root, "packages/example/removed.ts"));
+  NodeFS.unlinkSync(NodePath.join(project.root, folder, "old.ts"));
+  NodeFS.rmdirSync(NodePath.join(project.root, folder));
+
+  const result = project.run("test");
+  expect(result.status, result.stdout + result.stderr).toBe(1);
+  expect(
+    project.calls().find(({ args }) => args[0] === "test")?.args,
+    result.stdout + result.stderr,
+  ).toEqual(["test", "run", "--passWithNoTests", sibling]);
 });
 
 it("checks changed source paths through the Windows launcher", () => {
