@@ -346,6 +346,24 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks("bad.xml:3: parser error : x", undefined, true)).toEqual([]);
   });
 
+  it.each([
+    [
+      "Dockerfile:2 DL3014 warning: Use the `-y` switch to avoid manual input `apt-get -y install <package>`",
+      "Dockerfile:2",
+    ],
+    ["Containerfile:3 SC2046 warning: Quote this to prevent word splitting.", "Containerfile:3"],
+  ])("opens the Dockerfile of the hadolint rule %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it("links nothing for hadolint's standard input", () => {
+    expect(extractTerminalLinks("-:2 DL3008 warning: Pin versions in apt get install.")).toEqual(
+      [],
+    );
+  });
+
   it("leaves a bare name before other text after a line number unlinked", () => {
     expect(extractTerminalLinks("notes.md:3: parser error in the plan")).toEqual([]);
   });
