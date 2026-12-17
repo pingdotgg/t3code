@@ -24,9 +24,17 @@ const missingFrom = (from: Catalog, catalog: Catalog) =>
 
 const root = NodePath.resolve(import.meta.dirname, "..");
 const problems: string[] = [];
+let drifted = false;
 
 for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
   const appDir = NodePath.join(root, app);
+  const scriptPath = args[0];
+  if (scriptPath && !NodeFS.existsSync(NodePath.join(appDir, scriptPath))) {
+    problems.push(
+      `${app}: GT CLI is missing. Install this app's dependencies before checking catalogs.`,
+    );
+    continue;
+  }
   const config = readJson(NodePath.join(appDir, "gt.config.json"));
   const catalogDir = NodePath.join(appDir, NodePath.dirname(config.files.gt.output));
   const source: Catalog = readJson(NodePath.join(catalogDir, `${config.defaultLocale}.json`));
@@ -44,20 +52,28 @@ for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
       encoding: "utf8",
     });
     if (gt.status !== 0) {
-      problems.push(`${app}: gt generate failed\n${gt.stdout}${gt.stderr}`);
+      if (gt.error || gt.signal) {
+        problems.push(`${app}: GT check did not complete: ${gt.error?.message ?? gt.signal}`);
+      } else {
+        drifted = true;
+        problems.push(`${app}: gt generate failed\n${gt.stdout}${gt.stderr}`);
+      }
       continue;
     }
     const generated: Catalog = readJson(NodePath.join(tmp, `${config.defaultLocale}.json`));
     for (const [key, text] of Object.entries(generated)) {
       if (!Object.hasOwn(source, key)) {
+        drifted = true;
         problems.push(`${app}: ${key} ${JSON.stringify(text)} is missing from en.json`);
       } else if (JSON.stringify(source[key]) !== JSON.stringify(text)) {
+        drifted = true;
         problems.push(
           `${app}: en.json has ${key} ${JSON.stringify(source[key])}, source says ${JSON.stringify(text)}`,
         );
       }
     }
     for (const key of missingFrom(source, generated)) {
+      drifted = true;
       problems.push(`${app}: ${key} ${JSON.stringify(source[key])} in en.json is stale`);
     }
   } finally {
@@ -67,9 +83,11 @@ for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
   for (const locale of config.locales) {
     const catalog: Catalog = readJson(NodePath.join(catalogDir, `${locale}.json`));
     for (const key of missingFrom(source, catalog)) {
+      drifted = true;
       problems.push(`${app}: ${locale}.json is missing ${key} ${JSON.stringify(source[key])}`);
     }
     for (const key of missingFrom(catalog, source)) {
+      drifted = true;
       problems.push(`${app}: ${locale}.json has ${key}, which en.json lacks`);
     }
   }
@@ -77,9 +95,11 @@ for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
 
 if (problems.length > 0) {
   console.error(problems.join("\n"));
-  console.error(
-    "\nRun `vp run i18n:generate` in the app, then translate any new keys in every locale catalog.",
-  );
+  if (drifted) {
+    console.error(
+      "\nRun `vp run i18n:generate` in the app, then translate any new keys in every locale catalog.",
+    );
+  }
   process.exitCode = 1;
 } else {
   console.log(`i18n catalogs match the source in ${APPS.join(", ")}.`);
