@@ -18,6 +18,7 @@ import { omitLocalVisibleTurnItems } from "@t3tools/shared/orchestrationV2Bounde
 import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 
 import { extendsPrefix } from "./assistantStreaming.ts";
+import { estimateSerializedBytes } from "./LiveStreamBudget.ts";
 import {
   buildBoundedThreadProjection,
   type BoundedProjectionResult,
@@ -46,8 +47,12 @@ export function threadReplayEncodedBytes(
 ): number {
   let total = 0;
   for (const item of items) {
-    const encoded = JSON.stringify(item);
-    total += Buffer.byteLength(encoded ?? "", "utf8");
+    if (item !== null && typeof item === "object") {
+      total += estimateSerializedBytes(item);
+    } else {
+      const encoded = JSON.stringify(item);
+      total += Buffer.byteLength(encoded ?? "", "utf8");
+    }
     if (total > limit) break;
   }
   return total;

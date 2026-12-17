@@ -204,7 +204,7 @@ describe("DocumentText", () => {
       const cases = [
         [
           "symbols-and-hidden",
-          String.raw`{\rtf1\ansi{\fonttbl hidden}Pages 1\endash 5\emdash\lquote left\rquote\ldblquote right\rdblquote\bullet\tab\u945?{\*\secret hidden}}`,
+          String.raw`{\rtf1\ansi{\fonttbl hidden}\tab Pages 1\endash 5\emdash\lquote left\rquote\ldblquote right\rdblquote\bullet\tab\u945?{\*\secret hidden}}`,
           "Pages 1–5—‘left’“right”•\tα",
         ],
         [
@@ -219,8 +219,18 @@ describe("DocumentText", () => {
         ],
         [
           "tables",
-          String.raw`{\rtf1\ansi Stock\par\trowd\cellx2000\cellx4000\pard\intbl Item\cell Qty\cell\row\trowd\cellx2000\cellx4000\pard\intbl Apples\par\pard\intbl green\cell 3\cell\row\pard After\par}`,
-          "Stock\nItem\tQty\t\nApples green\t3\t\nAfter",
+          String.raw`{\rtf1\ansi Stock\par\trowd\cellx2000\cellx4000\pard\intbl Item\cell Qty\cell\row\trowd\cellx2000\cellx4000\pard\intbl Granny\tab Smith\par\pard\intbl apples\cell 3\cell\row\pard Total\tab 3\par}`,
+          "Stock\nItem\tQty\t\nGranny Smith apples\t3\t\nTotal\t3",
+        ],
+        [
+          "leading-empty-cell",
+          String.raw`{\rtf1\ansi\trowd\cellx2000\cellx4000\cellx6000\pard\intbl\cell Q1\cell Q2\cell\row\trowd\cellx2000\cellx4000\cellx6000\pard\intbl Revenue\cell 100\cell 200\cell\row}`,
+          "\tQ1\tQ2\t\nRevenue\t100\t200",
+        ],
+        [
+          "nested-table",
+          String.raw`{\rtf1\ansi\trowd\cellx4000\cellx8000\pard\intbl\itap2 A\nestcell B\nestcell{\*\nesttableprops\trowd\cellx2000\cellx4000\nestrow}\cell Outer\cell\row\pard Done\par}`,
+          "A B\tOuter\t\nDone",
         ],
         [
           "placeholder-fields",
@@ -317,6 +327,14 @@ describe("DocumentText", () => {
                 },
                 {
                   output_type: "display_data",
+                  data: {
+                    "text/plain": ["<IPython.core.display.Math object>"],
+                    "text/latex": ["$x=42$"],
+                  },
+                  metadata: {},
+                },
+                {
+                  output_type: "display_data",
                   data: { "image/png": "iVBORw0KGgo=", "text/html": "<script>chart()</script>" },
                   metadata: {},
                 },
@@ -351,7 +369,7 @@ describe("DocumentText", () => {
       expect(extracted).toContain("100%|##########|\n");
       expect(extracted).not.toContain("10%|#");
       expect(extracted).toContain("| Region | Tonnes |\n| North | 120 |\n");
-      expect(extracted).toContain(`**Total: 120**\n${placeholder}\n`);
+      expect(extracted).toContain(`**Total: 120**\n${placeholder}\n$x=42$\n`);
       expect(extracted).toContain("Plain summary\nZeroDivisionError: division by zero");
       expect(extracted).not.toContain("*Markdown summary*");
       expect(extracted).not.toContain("iVBORw0KGgo");
@@ -411,6 +429,22 @@ describe("DocumentText", () => {
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const documents = yield* DocumentText.DocumentText;
+      const picture = (properties: string) =>
+        '<w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">' +
+        properties +
+        '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+        '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr descr="./icon.png"/></pic:nvPicPr></pic:pic>' +
+        "</a:graphicData></a:graphic></wp:inline></w:drawing>";
+      const mathRun = (value: string) => `<eq:r><eq:t>${value}</eq:t></eq:r>`;
+      const fraction = (numerator: string, denominator: string, properties = "") =>
+        `<eq:f>${properties}<eq:num>${numerator}</eq:num><eq:den>${denominator}</eq:den></eq:f>`;
+      const power = (base: string, exponent: string) =>
+        `<eq:sSup><eq:e>${base}</eq:e><eq:sup>${exponent}</eq:sup></eq:sSup>`;
+      const half = fraction(mathRun("1"), mathRun("2"));
+      const compound = fraction(mathRun("a+b"), mathRun("2c"));
+      const odtSalesTable =
+        "<table:table><table:table-row><table:table-cell><text:p>Item</text:p></table:table-cell><table:table-cell><text:p>Q1</text:p></table:table-cell><table:table-cell><text:p>Q2</text:p></table:table-cell></table:table-row>" +
+        "<table:table-row><table:table-cell><text:p>Revenue</text:p></table:table-cell><table:table-cell><text:p>100</text:p></table:table-cell><table:table-cell><text:p>200</text:p></table:table-cell></table:table-row></table:table>";
       const cases: ReadonlyArray<{
         readonly ext: string;
         readonly parts: Readonly<Record<string, string>>;
@@ -421,23 +455,68 @@ describe("DocumentText", () => {
           ext: "docx",
           parts: {
             "word/document.xml":
-              '<w:document xmlns:w="urn:w" xmlns:wps="urn:wps"><w:body>' +
+              '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wps="urn:wps" xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>' +
               '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Report &amp; totals</w:t></w:r></w:p>' +
               "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>North</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>12</w:t></w:r></w:p><w:p><w:r><w:t>34</w:t></w:r></w:p></w:tc></w:tr></w:tbl>" +
               "<w:p><w:r><w:t>Fee </w:t></w:r><w:del><w:r><w:delText>$500</w:delText></w:r></w:del><w:ins><w:r><w:t>$700</w:t></w:r></w:ins></w:p>" +
               "<w:p><w:r><w:drawing><wps:wsp><wps:txbx><w:txbxContent><w:p><w:r><w:t>Callout box</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
+              "<w:p><w:r><w:t>Open</w:t>" +
+              picture('<wp:docPr name="Picture" descr="T3 &amp; Co"/>') +
+              picture('<wp:docPr descr="./icon.png"/>') +
+              picture('<wp:docPr hidden="1" descr="Hidden"/>') +
+              picture(
+                '<wp:docPr descr="Decoration"><a:extLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ext><adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext></a:extLst></wp:docPr>',
+              ) +
+              "<w:t>first.</w:t></w:r></w:p>" +
+              "<w:p><w:r>" +
+              picture(
+                '<wp:docPr descr="Divider"><a:extLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ext><adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext></a:extLst></wp:docPr>',
+              ) +
+              picture('<wp:docPr descr="Logo"/>') +
+              "</w:r></w:p>" +
+              '<w:p><w:pPr><w:pStyle w:val="ImageCaption"/></w:pPr><w:r><w:t>Logo</w:t></w:r></w:p>' +
+              "<w:p><w:r>" +
+              picture('<wp:docPr descr="Yield 1/2; scale by (a+b)/(2c)"/>') +
+              "</w:r></w:p>" +
+              `<w:p><w:pPr><w:pStyle w:val="Caption"/></w:pPr><w:r><w:t>Yield </w:t></w:r><eq:oMath>${half}${mathRun("; scale by ")}${compound}</eq:oMath></w:p>` +
+              `<w:p><w:r><w:t>Add 2</w:t></w:r><eq:oMath>${half}</eq:oMath><w:r><w:t> cups</w:t></w:r></w:p>` +
+              `<w:p><eq:oMath>${fraction(half, mathRun("3"))}${mathRun("; stack ")}${fraction(mathRun("n"), mathRun("k"), '<eq:fPr><eq:type eq:val="noBar"/></eq:fPr>')}</eq:oMath></w:p>` +
+              `<w:p><eq:oMath>${fraction(mathRun("1"), mathRun("x"))}${mathRun("y vs ")}${fraction(mathRun("1"), mathRun("xy"))}</eq:oMath></w:p>` +
+              `<w:p><eq:oMath xmlns:eq="urn:other">${half}</eq:oMath></w:p>` +
+              `<w:p><eq:oMath>${mathRun("2")}<eq:rad><eq:radPr><eq:degHide/></eq:radPr><eq:deg>${mathRun("3")}</eq:deg><eq:e>${half}</eq:e></eq:rad></eq:oMath></w:p>` +
+              `<w:p><eq:oMath>${power(mathRun("10"), mathRun("3"))}${mathRun(" vs 103")}</eq:oMath></w:p>` +
+              '<w:p><w:r><w:t>log</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r>' +
+              '<w:r><w:t>16 = 4; 10</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>-3</w:t></w:r></w:p>' +
               "</w:body></w:document>",
             "word/media/black.bmp": "\0".repeat(64 * 1024),
             "word/embeddings/unused.bin": "\0".repeat(33 * 1024 * 1024),
           },
-          expected: ["## Report & totals", "North\t12 34", "Fee $700", "Callout box"],
-          absent: ["$500", "[Extracted text truncated"],
+          expected: [
+            "## Report & totals",
+            "North\t12 34",
+            "Fee $700",
+            "Callout box",
+            "Open T3 & Co first.\n\nLogo",
+            "Yield 1/2; scale by (a+b)/(2c)\nAdd 2 1/2 cups\n(1/2)/3; stack (n, k)\n1/x y vs 1/xy\n12",
+            "2 sqrt(1/2)",
+            "10^3 vs 103",
+            "log₂16 = 4; 10⁻³",
+          ],
+          absent: [
+            "$500",
+            "icon.png",
+            "Picture",
+            "Divider",
+            "Logo\n\nLogo",
+            "Yield 1/2; scale by (a+b)/(2c)\n\nYield",
+            "[Extracted text truncated",
+          ],
         },
         {
           ext: "xlsx",
           parts: {
             "xl/workbook.xml":
-              '<workbook><sheets><sheet name="Inventory" r:id="a"/><sheet name="Flags" r:id="b"/></sheets></workbook>',
+              '<workbook><sheets><sheet name="Inventory_x000A_West&#x9;9" r:id="a"/><sheet name="Flags" r:id="b"/></sheets></workbook>',
             "xl/_rels/workbook.xml.rels":
               '<Relationships><Relationship Id="a" Target="worksheets/a.xml"/><Relationship Id="b" Target="worksheets/b.xml"/><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>',
             "xl/sharedStrings.xml": "<sst><si><t>Lantern</t></si></sst>",
@@ -450,8 +529,7 @@ describe("DocumentText", () => {
               '<row><c s="1"><v>46023.5</v></c><c><v>3</v></c></row></worksheet>',
           },
           expected: [
-            "## Sheet: Inventory",
-            "Lantern\t33",
+            "## Sheet: Inventory West 9\nLantern\t33",
             "## Sheet: Flags",
             "true\tfalse",
             "46023.5 [Excel numFmtId=164; format=yyyy-mm-dd hh:mm; date system 1900]\t3",
@@ -465,25 +543,48 @@ describe("DocumentText", () => {
             "ppt/_rels/presentation.xml.rels":
               '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
             "ppt/slides/slide1.xml":
-              '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Title One</a:t></a:r></a:p><a:p><a:r><a:t>Invoice INV-0042</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>',
+              '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:eq="http://purl.oclc.org/ooxml/officeDocument/math"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Title One</a:t></a:r></a:p><a:p><a:r><a:t>Invoice INV-0042</a:t></a:r></a:p>' +
+              '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>6</a:t></a:r><a:r><a:t> vs 106 requests</a:t></a:r></a:p>' +
+              '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>−</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>3</a:t></a:r><a:r><a:t> vs 10−3</a:t></a:r></a:p>' +
+              `<a:p><a:r><a:t>Scale by </a:t></a:r><eq:oMath>${compound}</eq:oMath></a:p>` +
+              `<a:p><eq:oMath>${power(mathRun("2"), half)}${mathRun("x")}</eq:oMath></a:p>` +
+              `<a:p><eq:oMath><eq:rad><eq:deg>${mathRun("3")}</eq:deg><eq:e>${mathRun("125")}</eq:e></eq:rad></eq:oMath></a:p>` +
+              `<a:p><eq:oMath>${fraction(mathRun("1"), mathRun("𝑥"))}${mathRun("𝑦 vs ")}${fraction(mathRun("1"), mathRun("𝑥𝑦"))}</eq:oMath></a:p></p:txBody></p:sp>` +
+              '<p:pic><p:nvPicPr><p:cNvPr id="3" name="Delivery trend" descr="Weekly deliveries rose from 22 to 31"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr></p:pic>' +
+              '<p:pic><p:nvPicPr><p:cNvPr id="4" name="Hidden chart" descr="Hidden numbers" hidden="1"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr></p:pic>' +
+              '<p:pic><p:nvPicPr><p:cNvPr id="5" name="Separator" descr="Only decoration"><a:extLst><a:ext uri="{C183D7F6-B498-43B3-948B-1728B52AA6E4}"><adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext></a:extLst></p:cNvPr><p:cNvPicPr/><p:nvPr/></p:nvPicPr></p:pic>' +
+              '<p:pic><p:nvPicPr><p:cNvPr id="6" name="UnnamedImage.png"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr></p:pic></p:spTree></p:cSld></p:sld>',
             "ppt/slides/_rels/slide1.xml.rels":
               '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="notes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notes1.xml"/></Relationships>',
             "ppt/notesSlides/notes1.xml":
               '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Confirm the due date.</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>',
           },
-          expected: ["## Slide 1\nTitle One\nInvoice INV-0042\nNotes:\nConfirm the due date."],
+          expected: [
+            "## Slide 1\nTitle One\nInvoice INV-0042\n10⁶ vs 106 requests\n10⁻³ vs 10−3\nScale by (a+b)/(2c)\n2^(1/2) x\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nWeekly deliveries rose from 22 to 31\nNotes:\nConfirm the due date.",
+          ],
+          absent: ["Hidden numbers", "Only decoration", "UnnamedImage.png"],
         },
         {
           ext: "odt",
           parts: {
             "content.xml":
-              '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
+              '<office:document-content xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0">' +
+              '<office:automatic-styles><style:style style:name="Raised" style:family="text"><style:text-properties style:text-position="super 58%"/></style:style>' +
+              '<style:style style:name="Shift" style:family="text"><style:text-properties style:text-position="33% 80%"/></style:style>' +
+              '<style:style style:name="Hidden" style:family="text"><style:text-properties text:display="none" style:text-position="super"/></style:style></office:automatic-styles>' +
               "<office:body><office:text>" +
               "<text:tracked-changes><text:changed-region><text:deletion><text:p>$500</text:p></text:deletion></text:changed-region></text:tracked-changes>" +
               '<text:p>Fee <office:annotation><text:p>Reviewer note</text:p></office:annotation>$700<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>Includes freight.</text:p></text:note-body></text:note></text:p>' +
+              '<text:p>10<text:span text:style-name="Raised">3</text:span><text:span text:style-name="Hidden">4</text:span> L vs 103 L and 10<text:span text:style-name="Shift">−12</text:span> L, ' +
+              '10<text:span text:style-name="Raised"><text:a>2</text:a></text:span> m and 10<text:span text:style-name="Raised">−</text:span><text:span text:style-name="Raised">6</text:span> m</text:p>' +
+              `<text:p>Before <draw:frame text:anchor-type="as-char"><draw:text-box><text:p>Sales</text:p>${odtSalesTable}<text:p>Net sales.</text:p></draw:text-box></draw:frame> after.</text:p>` +
               "</office:text></office:body></office:document-content>",
           },
-          expected: ["Fee $700[1: Includes freight.]"],
+          expected: [
+            "Fee $700[1: Includes freight.]",
+            "10³ L vs 103 L and 10⁻¹² L, 10² m and 10⁻⁶ m",
+            "Before Sales\nItem\tQ1\tQ2\nRevenue\t100\t200\nNet sales. after.",
+          ],
           absent: ["$500", "Reviewer note"],
         },
         {
@@ -491,11 +592,11 @@ describe("DocumentText", () => {
           parts: {
             "content.xml":
               '<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
-              '<table:table table:name="Cargo"><table:table-row><table:table-cell><text:p>Violet</text:p></table:table-cell><table:table-cell office:value="19"/></table:table-row><table:table-row table:number-rows-repeated="1048575"><table:table-cell/></table:table-row></table:table>' +
+              '<table:table table:name="Cargo&#xD;&#xA;East"><table:table-row><table:table-cell><text:p>Violet</text:p></table:table-cell><table:table-cell office:value="19"/></table:table-row><table:table-row table:number-rows-repeated="1048575"><table:table-cell/></table:table-row></table:table>' +
               '<table:table table:name="Second"><table:table-row><table:table-cell><text:p>South</text:p></table:table-cell></table:table-row></table:table>' +
               "</office:document>",
           },
-          expected: ["## Sheet: Cargo\nViolet\t19", "## Sheet: Second\nSouth"],
+          expected: ["## Sheet: Cargo East\nViolet\t19", "## Sheet: Second\nSouth"],
           absent: ["[Extracted text truncated"],
         },
         {
@@ -524,8 +625,18 @@ describe("DocumentText", () => {
             "OEBPS/book.opf":
               '<package><manifest><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/></manifest><spine><itemref idref="b"/><itemref idref="a"/></spine></package>',
             "OEBPS/b.xhtml":
-              '<!DOCTYPE html><html><head><title>My Novel</title></head><body><h1>First chapter</h1><p>Map: <img src="map.png" alt="North &amp; south piers"/>.</p><table><tr><th>Heading</th><th>Total</th></tr><tr><td>Value</td><td>731</td></tr></table><p hidden="">Draft note</p><p style="display:none!important">Hidden styled</p><template><p>Template text</p></template></body></html>',
-            "OEBPS/a.xhtml": "<html><body><p>Last chapter</p></body></html>",
+              '<!DOCTYPE html><html><head><title>My Novel</title></head><body><h1>First chapter</h1><p>Map: <img src="map.png" alt="North &amp; south piers"/>.</p><table><tr><th>Heading</th><th>Total</th></tr><tr><td>Value</td><td>731</td></tr></table><p hidden="">Draft note</p><p style="display:none!important">Hidden styled</p><template><p>Template text</p></template>' +
+              '<p>Use <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mfrac><mn>1</mn><mn>2</mn></mfrac><annotation encoding="application/x-tex">\\frac{1}{2}</annotation></semantics></math> cup per batch.</p>' +
+              '<p>Add <m:math xmlns:m="http://www.w3.org/1998/Math/MathML"><m:mn>2</m:mn><m:mfrac><m:mrow><m:mn>1</m:mn></m:mrow><m:mrow><m:mi>x</m:mi><m:mo>+</m:mo><m:mn>4</m:mn></m:mrow></m:mfrac><m:mtext>kg</m:mtext></m:math>.</p>' +
+              '<p>Choose <math xmlns="http://www.w3.org/1998/Math/MathML"><mo>(</mo><mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac><mo>)</mo></math> ways.</p>' +
+              '<p>Capacity: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mn>10</mn></msup></math> values.</p>' +
+              '<p>Scale: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mfrac><mn>1</mn><mn>2</mn></mfrac></msup><mi>x</mi></math>.</p>' +
+              '<p>Slope: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mi>f</mi><mo>′</mo></msup><mo>(</mo><mi>x</mi><mo>+</mo><mn>1</mn><msup><mo>)</mo><mn>2</mn></msup></math>.</p>' +
+              '<p>Length: <math xmlns="http://www.w3.org/1998/Math/MathML"><mn>2</mn><msqrt><mi>x</mi><mo>+</mo><mn>1</mn></msqrt></math>.</p>' +
+              '<p>Side: <math xmlns="http://www.w3.org/1998/Math/MathML"><mroot><mn>125</mn><mn>3</mn></mroot></math>.</p>' +
+              "</body></html>",
+            "OEBPS/a.xhtml":
+              '<html><body><p>Last chapter</p><pre><code>payload = """A\n<span></span>\n\nB"""</code></pre><p>One\n\n\nTwo</p></body></html>',
           },
           expected: [
             "## Chapter 1",
@@ -533,10 +644,18 @@ describe("DocumentText", () => {
             "Map: North & south piers.",
             "Heading\tTotal",
             "Value\t731",
+            "Use 1/2 cup per batch.",
+            "Add 2 1/(x+4) kg.",
+            "Choose (n, k) ways.",
+            "Capacity: 2^10 values.",
+            "Scale: 2^(1/2) x.",
+            "Slope: f′(x+1)^2.",
+            "Length: 2 sqrt(x+1).",
+            "Side: root[3](125).",
             "## Chapter 2",
-            "Last chapter",
+            'Last chapter\npayload = """A\n\n\nB"""\nOne\n\nTwo',
           ],
-          absent: ["My Novel", "Draft note", "Hidden styled", "Template text"],
+          absent: ["My Novel", "Draft note", "Hidden styled", "Template text", "\\frac{1}{2}"],
         },
         {
           ext: "docx",
@@ -567,10 +686,43 @@ describe("DocumentText", () => {
 
         if (!verifiedViaWorker.has(item.ext)) {
           verifiedViaWorker.add(item.ext);
+          if (item.ext === "docx") {
+            NodeFS.writeFileSync(path + ".txt", "Openfirst.");
+            NodeFS.writeFileSync(path + "-v2.txt", "Yield 12");
+            NodeFS.writeFileSync(path + "-v3.txt", "23 1/2");
+            NodeFS.writeFileSync(path + "-v4.txt", "103 vs 103");
+            NodeFS.writeFileSync(path + "-v5.txt", "log216 = 4; 10-3");
+          }
+          if (item.ext === "odt") {
+            NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
+            NodeFS.writeFileSync(path + "-v2.txt", "Revenue100200");
+          }
           if (item.ext === "odp") NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
-          if (item.ext === "xlsx") NodeFS.writeFileSync(path + ".txt", "Stale text");
-          expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
-          expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(extracted);
+          if (item.ext === "xlsx" || item.ext === "ods")
+            NodeFS.writeFileSync(path + ".txt", "Stale text");
+          if (item.ext === "xlsx")
+            NodeFS.writeFileSync(path + "-v2.txt", "## Sheet: Inventory\nWest\t9");
+          if (item.ext === "pptx") {
+            NodeFS.writeFileSync(path + ".txt", "106 vs 106 requests");
+            NodeFS.writeFileSync(path + "-v2.txt", "10−3 vs 10−3");
+            NodeFS.writeFileSync(path + "-v3.txt", "3125");
+            NodeFS.writeFileSync(path + "-v4.txt", "Slide without a picture description.");
+            NodeFS.writeFileSync(path + "-v5.txt", "2 1/2 x");
+          }
+          if (item.ext === "epub") {
+            NodeFS.writeFileSync(path + ".txt", 'payload = """A\n\nB"""');
+            NodeFS.writeFileSync(path + "-v2.txt", "Use 12 cup per batch.");
+            NodeFS.writeFileSync(path + "-v3.txt", "Capacity: 210 values.");
+            NodeFS.writeFileSync(path + "-v4.txt", "Side: 1253.");
+          }
+          const sidecar =
+            item.ext === "epub"
+              ? path + "-v5.txt"
+              : item.ext === "pptx" || item.ext === "docx"
+                ? path + "-v6.txt"
+                : extractedTextPath(path);
+          expect(yield* documents.ensure(path)).toBe(sidecar);
+          expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
         }
 
         if (caseIndex === 0) {
