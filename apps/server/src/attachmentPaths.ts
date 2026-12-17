@@ -6,6 +6,7 @@ export function hasVersionedText(extension: string) {
     extension === ".rtf" ||
     extension === ".pptx" ||
     extension === ".odp" ||
+    extension === ".odt" ||
     extension === ".ipynb" ||
     extension === ".xlsx" ||
     extension === ".docx" ||
@@ -21,7 +22,8 @@ function textSidecars(path: string): [string, ...string[]] {
   // Keep sidecars under <attachment id>.<extension>.txt for the pending-upload sweep.
   const base = path.slice(0, -extension.length) + extension;
   const v2 = `${base}-v2.txt`;
-  if (extension === ".docx" || extension === ".ipynb" || extension === ".epub")
+  if (extension === ".epub") return [`${base}-v4.txt`, `${base}-v3.txt`, v2, legacy];
+  if (extension === ".docx" || extension === ".ipynb" || extension === ".pptx")
     return [`${base}-v3.txt`, v2, legacy];
   return extension === ".rtf"
     ? [
