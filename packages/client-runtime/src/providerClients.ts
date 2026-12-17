@@ -54,6 +54,8 @@ export const providerClients = makeProviderClientRegistry([
     modelFamilies: ["GPT-", "GPT "],
     acpRegistryAgentIds: ["codex-acp"],
     settingsSchema: CodexSettings,
+    sharedModelScope: (auth) =>
+      auth.type === "chatgpt" || auth.type === "chatgptAuthTokens" ? auth.workspaceId : undefined,
   },
   {
     driverKind: ProviderDriverKind.make("claudeAgent"),
@@ -61,6 +63,11 @@ export const providerClients = makeProviderClientRegistry([
     modelFamilies: ["Claude "],
     acpRegistryAgentIds: ["claude-acp"],
     settingsSchema: ClaudeSettings,
+    sharedModelScope: (auth) =>
+      auth.type &&
+      !["apiKey", "api-key", "api_key", "customEndpoint", "bedrock"].includes(auth.type)
+        ? auth.workspaceId
+        : undefined,
   },
   cursorClient,
   fxClient,
@@ -71,6 +78,10 @@ export const providerClients = makeProviderClientRegistry([
     modelFamilies: ["Gemini "],
     acpRegistryAgentIds: ["antigravity-acp"],
     settingsSchema: AntigravitySettings,
+    sharedModelScope: (auth) =>
+      auth.status === "authenticated" && auth.type === "oauth-personal" && auth.email?.trim()
+        ? "personal"
+        : undefined,
     nativeCommandsShadowSkills: true,
   },
   kiroClient,

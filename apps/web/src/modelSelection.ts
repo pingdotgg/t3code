@@ -32,6 +32,7 @@ import {
 import { ModelEsque } from "./components/chat/providerIconUtils";
 import {
   type ProviderInstanceEntry,
+  type ScopedModelTarget,
   deriveProviderInstanceEntries,
   NO_PROVIDER_MODEL_SELECTION,
   matchingProviderInstance,
@@ -327,15 +328,14 @@ export function resolveEffectiveDefaultModelSelection(
 /** Compare the model and all options in the destination's instance namespace. */
 export function sameScopedModelSelection(
   selection: ModelSelection | null,
-  providers: readonly ServerProvider[],
+  from: ScopedModelTarget,
   other: ModelSelection | null,
-  otherProviders: readonly ServerProvider[],
+  to: ScopedModelTarget,
 ): boolean {
   if (!selection || !other || selection.instanceId === other.instanceId) {
     return Equal.equals(selection, other);
   }
-  const source = providers.find((provider) => provider.instanceId === selection.instanceId);
-  const local = source && matchingProviderInstance(source, otherProviders);
+  const local = matchingProviderInstance(selection, from, to);
   return (
     local?.instanceId === other.instanceId &&
     Equal.equals({ ...selection, instanceId: local.instanceId }, other)
@@ -359,6 +359,7 @@ export function defaultModelSelectionsAreMixed(
         : resolveDefaultProviderModelSelection(providers, stored);
     return {
       providers,
+      settings,
       stored,
       effective: selection
         ? resolveEffectiveDefaultModelSelection(
@@ -378,9 +379,9 @@ export function defaultModelSelectionsAreMixed(
   return (
     first !== undefined &&
     selections.some(
-      ({ stored, effective, providers }) =>
-        !sameScopedModelSelection(first.stored, first.providers, stored, providers) ||
-        !sameScopedModelSelection(first.effective, first.providers, effective, providers),
+      (other) =>
+        !sameScopedModelSelection(first.stored, first, other.stored, other) ||
+        !sameScopedModelSelection(first.effective, first, other.effective, other),
     )
   );
 }

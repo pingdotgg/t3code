@@ -1,4 +1,6 @@
 import { pipe } from "effect/Function";
+import { isObject } from "effect/Predicate";
+import { getProviderClient } from "@t3tools/client-runtime/provider-clients";
 import {
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
@@ -44,38 +46,65 @@ export interface ProviderInstanceEntry {
   readonly models: ReadonlyArray<ServerProviderModel>;
 }
 
-/** Keep explicit IDs authoritative. Independently added accounts have machine-local IDs. */
-export function matchingProviderInstance(
-  source: ServerProvider,
-  providers: readonly ServerProvider[],
-): ServerProvider | undefined {
-  const exact = providers.find((provider) => provider.instanceId === source.instanceId);
-  if (exact) return exact.driver === source.driver ? exact : undefined;
-  const { auth } = source;
-  const email = auth.email?.trim().toLowerCase();
-  // An API key can report its owner's email, and a failed usage probe can omit the workspace.
-  if (
-    auth.status !== "authenticated" ||
-    !email ||
-    !auth.workspaceId ||
-    !auth.type ||
-    auth.type === "apiKey" ||
-    auth.type === "api-key" ||
-    auth.type === "customEndpoint" ||
-    auth.type === "bedrock"
-  ) {
+export interface ScopedModelTarget {
+  readonly providers: readonly ServerProvider[];
+  readonly settings: Pick<ServerSettings, "providerInstances">;
+}
+
+function sharedModelScope(provider: ServerProvider, target: ScopedModelTarget, model: string) {
+  const instance = target.settings.providerInstances[provider.instanceId];
+  const { auth } = provider;
+  if (auth.endpoint || auth.status === "unauthenticated") return undefined;
+  if (auth.workspaceId) {
+    if (auth.status !== "authenticated" || !auth.email?.trim() || !auth.type) return undefined;
+  } else if (!instance || instance.environment?.length || auth.profileId) {
     return undefined;
   }
-  const matches = providers.filter(
-    (provider) =>
-      provider.driver === source.driver &&
-      provider.auth.status === "authenticated" &&
-      provider.auth.type === auth.type &&
-      provider.auth.endpoint === auth.endpoint &&
-      provider.auth.workspaceId === auth.workspaceId &&
-      provider.auth.email?.trim().toLowerCase() === email,
-  );
-  return matches.length === 1 ? matches[0] : undefined;
+  if (instance && instance.driver !== provider.driver) return undefined;
+  const config = instance?.config ?? {};
+  if (!isObject(config)) return undefined;
+  return getProviderClient(provider.driver)?.sharedModelScope?.(auth, config, model);
+}
+
+/** Match a setting, never a session or credentials. Explicit IDs take precedence. */
+export function matchingProviderInstance(
+  selection: Pick<ModelSelection, "instanceId" | "model">,
+  from: ScopedModelTarget,
+  to: ScopedModelTarget,
+): ServerProvider | undefined {
+  const source = from.providers.find((provider) => provider.instanceId === selection.instanceId);
+  if (!source) return undefined;
+  const exact = to.providers.find((provider) => provider.instanceId === source.instanceId);
+  if (exact) return exact.driver === source.driver ? exact : undefined;
+  const scope = sharedModelScope(source, from, selection.model);
+  if (!scope) return undefined;
+  const { auth } = source;
+  const email = auth.email?.trim().toLowerCase();
+  const candidatesFor = (target: ScopedModelTarget) =>
+    target.providers.filter(
+      (provider) =>
+        provider.driver === source.driver &&
+        (!auth.workspaceId || provider.auth.type === auth.type) &&
+        provider.auth.workspaceId === auth.workspaceId &&
+        provider.auth.email?.trim().toLowerCase() === email &&
+        sharedModelScope(provider, target, selection.model) === scope,
+    );
+  const candidates = candidatesFor(to);
+  if (candidates.length !== 1) return undefined;
+  const local = candidates[0]!;
+  if (auth.workspaceId) return local;
+
+  // Catalog-only providers can share a model choice, not an account. Do not infer
+  // an instance from a custom alias or break ties by which catalog loaded first.
+  if (candidatesFor(from).length !== 1) return undefined;
+  const listed = (provider: ServerProvider) =>
+    provider.enabled &&
+    provider.installed &&
+    provider.status === "ready" &&
+    provider.availability !== "unavailable" &&
+    !provider.modelsRetained &&
+    provider.models.some((model) => !model.isCustom && model.slug === selection.model);
+  return listed(source) && listed(local) ? local : undefined;
 }
 
 /** Status dots share one corner per user, so a badge on one row can't move only that row's dot. */

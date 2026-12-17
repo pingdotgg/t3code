@@ -52,6 +52,27 @@ const model = (slug: string, isCustom = false, isDefault = false) => ({
 });
 
 describe("matchingProviderInstance", () => {
+  it("only shares a registry model with the same agent, even when other agents list its slug", () => {
+    const driver = ProviderDriverKind.make("acpRegistry");
+    const target = (instanceId: string, agentId: string, source = "registry") => {
+      const entry = {
+        ...provider({ provider: driver, instanceId, models: [model("default")] }),
+        auth: { status: "unknown" as const },
+      };
+      return {
+        providers: [entry],
+        settings: { providerInstances: { [instanceId]: { driver, config: { agentId, source } } } },
+      };
+    };
+    const from = target("laptop", "mistral-vibe");
+    const selection = { instanceId: ProviderInstanceId.make("laptop"), model: "default" };
+    const match = (to: ReturnType<typeof target>) => matchingProviderInstance(selection, from, to);
+    const server = target("server", "mistral-vibe");
+    expect(match(server)).toBe(server.providers[0]);
+    expect(match(target("server", "another-agent"))).toBeUndefined();
+    expect(match(target("server", "mistral-vibe", "local"))).toBeUndefined();
+  });
+
   it.each([
     ["codex", "chatgpt", undefined],
     ["claudeAgent", "apiKey", "org"],
@@ -64,8 +85,15 @@ describe("matchingProviderInstance", () => {
       });
       const source = account("laptop");
       const exact = account("laptop");
-      expect(matchingProviderInstance(source, [account("server")])).toBeUndefined();
-      expect(matchingProviderInstance(source, [exact])).toBe(exact);
+      const settings = { providerInstances: {} };
+      const match = (other: ServerProvider) =>
+        matchingProviderInstance(
+          { instanceId: source.instanceId, model: "test" },
+          { settings, providers: [source] },
+          { settings, providers: [other] },
+        );
+      expect(match(account("server"))).toBeUndefined();
+      expect(match(exact)).toBe(exact);
     },
   );
 });

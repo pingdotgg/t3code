@@ -6,6 +6,8 @@ import {
   globalIdleCompaction,
   idleCompactionPatch,
   isNullableProjectSettingsOverride,
+  isProviderCheckoutInvestigationCapable,
+  resolveProjectProviderInstanceEnabled,
   readsIdleCompactionModes,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectId,
@@ -30,7 +32,7 @@ import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
 import { type M, mSource, getMessages, msg } from "gt-react";
 
-import { matchingProviderInstance } from "../../providerInstances";
+import { matchingProviderInstance, type ScopedModelTarget } from "../../providerInstances";
 import { resolveVersionMismatch } from "../../versionSkew";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
@@ -328,8 +330,7 @@ export function planScopedSettingsPatch(
   patch: ScopedSettingsPatch,
   options?: {
     readonly deviceOnly?: boolean;
-    readonly modelSource?: {
-      readonly providers: readonly ServerProvider[];
+    readonly modelSource?: ScopedModelTarget & {
       readonly providersFor: (id: EnvironmentId) => readonly ServerProvider[] | undefined;
     };
   },
@@ -364,12 +365,31 @@ export function planScopedSettingsPatch(
       if (!selection?.instanceId) continue;
       const provider = source.providers.find((entry) => entry.instanceId === selection.instanceId);
       if (!provider) continue; // Text generators do not have a provider snapshot.
-      for (const { environmentId, label } of connectedEnvironments) {
+      const needsTextGeneration =
+        key !== "defaultModelSelection" && key !== "fallbackModelSelection";
+      for (const { environmentId, label, projectId, settings } of resolveScopedSettingsTargets(
+        scope,
+        connectedEnvironments,
+      )) {
         // Like the picker's availability check, providers that have not loaded yet do not refuse the save.
         const providers = source.providersFor(environmentId);
         if (!providers) continue;
-        const local = matchingProviderInstance(provider, providers);
-        if (!local) {
+        const local = matchingProviderInstance(
+          { instanceId: selection.instanceId, model: selection.model ?? "" },
+          source,
+          { providers, settings },
+        );
+        if (
+          !local ||
+          (settings.providerInstances[local.instanceId] &&
+            !resolveProjectProviderInstanceEnabled(settings, projectId, local.instanceId)) ||
+          (needsTextGeneration &&
+            (local.supportsTextGeneration === false ||
+              local.models.some(
+                (model) => model.slug === selection.model && model.supportsTextGeneration === false,
+              ))) ||
+          (key === "reviewGuideModelSelection" && !isProviderCheckoutInvestigationCapable(local))
+        ) {
           return {
             clientPatch: {},
             hasClientWrite: false,

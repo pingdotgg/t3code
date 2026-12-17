@@ -155,6 +155,7 @@ export function useUpdateScopedSettings() {
     const modelSource =
       target && scope.environmentIds.length > 1
         ? {
+            settings: target.settings,
             providers: readEnvironmentProviders(target.environmentId) ?? [],
             providersFor: readEnvironmentProviders,
           }

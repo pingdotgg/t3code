@@ -925,6 +925,7 @@ describe("model selections across environments", () => {
   const onServer = { ...selection, instanceId: remote.instanceId };
   const options = (providers: readonly ServerProvider[]) => ({
     modelSource: {
+      settings: DEFAULT_SERVER_SETTINGS,
       providers: [local],
       providersFor: (id: EnvironmentId) => (id === laptop.environmentId ? [local] : providers),
     },

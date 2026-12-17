@@ -7,6 +7,15 @@ export const acpRegistryClient = defineProviderClient({
   driverKind: ProviderDriverKind.make("acpRegistry"),
   label: "ACP Registry",
   settingsSchema: AcpRegistrySettings,
+  // Successful ACP discovery reports unknown auth. The registered agent identifies the catalog.
+  sharedModelScope: (auth, config) =>
+    !auth.type &&
+    (config.source === undefined || config.source === "registry") &&
+    !config.commandPath &&
+    !config.authMethodId &&
+    typeof config.agentId === "string"
+      ? config.agentId.trim() || undefined
+      : undefined,
   hasDefaultInstance: false,
   icon: {
     viewBox: "0 0 576 220",

@@ -31,9 +31,9 @@ export function useScopedModelMixed(key: ScopedModelKey): boolean {
       (other) =>
         !sameScopedModelSelection(
           target.settings[key],
-          byEnvironment.get(target.environmentId) ?? [],
+          { settings: target.settings, providers: byEnvironment.get(target.environmentId) ?? [] },
           other.settings[key],
-          byEnvironment.get(other.environmentId) ?? [],
+          { settings: other.settings, providers: byEnvironment.get(other.environmentId) ?? [] },
         ),
     )
   );
@@ -46,11 +46,16 @@ export function useScopedModelDisabledReason(
   requireCheckoutInvestigation = false,
 ) {
   const gt = useGT();
-  const { targets } = useSettingsScope();
+  const { target, targets } = useSettingsScope();
   const { environments } = useEnvironments();
   const providersByEnvironment = useEnvironmentProviders();
+  const from = {
+    settings,
+    providers:
+      (target && providersByEnvironment.get(target.environmentId)) ??
+      entries.map((entry) => entry.snapshot),
+  };
   return (instanceId: ProviderInstanceId, model: string): string | null => {
-    const sourceEntry = entries.find((entry) => entry.instanceId === instanceId);
     const shownGenerator = textGeneratorForSelection(settings, instanceId);
     for (const candidate of targets) {
       const environment = environments.find(
@@ -73,9 +78,11 @@ export function useScopedModelDisabledReason(
       }
       const providers = providersByEnvironment.get(candidate.environmentId);
       if (!environment?.serverConfig || !providers) continue;
-      if (!sourceEntry) return unavailable;
-      const local = matchingProviderInstance(sourceEntry.snapshot, providers);
-      if (!local) return unavailable;
+      const local = matchingProviderInstance({ instanceId, model }, from, {
+        settings: candidate.settings,
+        providers,
+      });
+      if (!local || !entries.some((entry) => entry.instanceId === instanceId)) return unavailable;
       const eligibleProviders = requireCheckoutInvestigation
         ? providers.filter(isProviderCheckoutInvestigationCapable)
         : providers;
