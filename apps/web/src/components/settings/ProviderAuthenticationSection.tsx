@@ -1,5 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { hasSharedClaudeConfigDirectory } from "@t3tools/client-runtime/claude-config-sharing";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -15,21 +16,22 @@ import type {
 } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { lazy, Suspense, useRef, useState } from "react";
-import { CopyIcon } from "lucide-react";
+import { CopyIcon, InfoIcon } from "lucide-react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { isWebUrl } from "../../browser/webUrl";
 import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
+import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsRow } from "./settingsLayout";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { readProviderAuthCallbackMode } from "./providerSignInRouting";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const ProviderAuthTerminal = lazy(() => import("./ProviderAuthTerminal"));
 
@@ -48,6 +50,8 @@ export function ProviderAuthenticationSection({
 }) {
   const m = useMessages();
   const gt = useGT();
+  const providers = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
+  const sharesClaudeConfigDirectory = hasSharedClaudeConfigDirectory(provider, providers);
   const target = { environmentId, input: { instanceId } };
   const query = useEnvironmentQuery(serverEnvironment.providerAuthState(target), useMessages());
   const commands = { reportFailure: false, reportDefect: false };
@@ -113,6 +117,14 @@ export function ProviderAuthenticationSection({
     interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
       : auth?.authorizationUrl;
+  const hasAuthDetails = Boolean(
+    interaction?.type === "terminal" ||
+    interaction?.type === "credentials" ||
+    interaction?.type === "deviceCode" ||
+    (url && (interaction?.type === "browser" ? interaction.acceptsCallback : !interaction)) ||
+    error ||
+    query.error,
+  );
 
   async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
     if (pendingRef.current) return false;
@@ -357,137 +369,154 @@ export function ProviderAuthenticationSection({
         </div>
       }
     >
-      {interaction?.type === "terminal" ||
-      interaction?.type === "credentials" ||
-      interaction?.type === "deviceCode" ||
-      (url && (interaction?.type === "browser" ? interaction.acceptsCallback : !interaction)) ||
-      error ||
-      query.error ? (
+      {sharesClaudeConfigDirectory || hasAuthDetails ? (
         <>
-          {interaction?.type === "deviceCode" ? (
-            <p className="py-2 text-sm text-muted-foreground">
-              <T>
-                Enter code{" "}
-                <code className="select-all font-mono text-foreground">
-                  <Var>{interaction.userCode}</Var>
-                </code>{" "}
-                in your browser.
-              </T>
-            </p>
-          ) : null}
-          {interaction?.type === "terminal" ? (
+          {sharesClaudeConfigDirectory ? (
             <div className="py-2">
-              <Suspense
-                fallback={
-                  <p className="text-xs text-muted-foreground">
-                    <T>Loading sign-in terminal…</T>
+              <Alert variant="info" role="note">
+                <InfoIcon aria-hidden />
+                <AlertDescription>
+                  <p className="m-0">
+                    <T>
+                      Claude instances that use this config directory share one sign-in and
+                      auto-memory. Signing in, changing accounts, or signing out here affects every
+                      instance that uses it. Set a different <code>CLAUDE_CONFIG_DIR</code> path in
+                      this instance's settings to use a separate account.
+                    </T>
                   </p>
-                }
-              >
-                <ProviderAuthTerminal
-                  key={`${auth?.flowId}:${interaction.id}`}
-                  output={interaction.output}
-                  outputOffset={interaction.outputOffset}
-                  onResponse={(response) => {
-                    if (readOnly || !auth?.flowId) return;
-                    for (
-                      let offset = 0;
-                      offset < Math.max(1, response.data.length);
-                      offset += 4_096
-                    ) {
-                      terminalQueue.current.push({
-                        instanceId,
-                        flowId: auth.flowId,
-                        interactionId: interaction.id,
-                        response: {
-                          ...response,
-                          data: response.data.slice(offset, offset + 4_096),
-                        },
-                      });
-                    }
-                    if (terminalSending.current) return;
-                    terminalSending.current = true;
-                    void (async () => {
-                      while (terminalQueue.current.length > 0) {
-                        const input = terminalQueue.current.shift()!;
-                        const result = await respond({ environmentId, input });
-                        if (result._tag !== "Success") {
-                          terminalQueue.current = [];
-                          if (!isAtomCommandInterrupted(result))
-                            setError(gt`The provider sign-in terminal is no longer available.`);
-                          break;
-                        }
-                      }
-                    })()
-                      .catch(() => {
-                        terminalQueue.current = [];
-                        setError(gt`Could not send input to the provider sign-in terminal.`);
-                      })
-                      .finally(() => {
-                        terminalSending.current = false;
-                      });
-                  }}
-                />
-              </Suspense>
+                </AlertDescription>
+              </Alert>
             </div>
           ) : null}
-          {interaction?.type === "credentials" ? (
-            <ProviderAuthCredentialsForm
-              key={draftId}
-              fields={interaction.fields}
-              disabled={disabled}
-              onSubmit={(credentials) => send({ type: "credentials", values: credentials })}
-            />
-          ) : null}
-          {url && (interaction?.type === "browser" ? interaction.acceptsCallback : !interaction) ? (
-            <form
-              className="grid gap-2 py-2 text-sm leading-normal"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (!auth?.flowId || !values.callback?.trim()) return;
-                void run(() =>
-                  complete({
-                    environmentId,
-                    input: { instanceId, flowId: auth.flowId!, callbackUrl: values.callback! },
-                  }),
-                ).then((sent) => {
-                  if (sent) setDraft({ id: "", values: {} });
-                });
-              }}
-            >
-              <label className="grid gap-1">
-                {/* Claude Code's remote sign-in ends on claude.ai's code page, not a localhost URL. */}
-                {provider.driver === "claudeAgent" ? (
-                  gt`Paste the code`
-                ) : (
-                  <T>If the final localhost page does not load, paste its full URL here.</T>
-                )}
-                <Input
-                  size="sm"
-                  id={`provider-callback-${instanceId}`}
-                  type={provider.driver === "claudeAgent" ? "password" : "url"}
-                  autoComplete="off"
-                  value={values.callback ?? ""}
+          {hasAuthDetails ? (
+            <>
+              {interaction?.type === "deviceCode" ? (
+                <p className="py-2 text-sm text-muted-foreground">
+                  <T>
+                    Enter code{" "}
+                    <code className="select-all font-mono text-foreground">
+                      <Var>{interaction.userCode}</Var>
+                    </code>{" "}
+                    in your browser.
+                  </T>
+                </p>
+              ) : null}
+              {interaction?.type === "terminal" ? (
+                <div className="py-2">
+                  <Suspense
+                    fallback={
+                      <p className="text-xs text-muted-foreground">
+                        <T>Loading sign-in terminal…</T>
+                      </p>
+                    }
+                  >
+                    <ProviderAuthTerminal
+                      key={`${auth?.flowId}:${interaction.id}`}
+                      output={interaction.output}
+                      outputOffset={interaction.outputOffset}
+                      onResponse={(response) => {
+                        if (readOnly || !auth?.flowId) return;
+                        for (
+                          let offset = 0;
+                          offset < Math.max(1, response.data.length);
+                          offset += 4_096
+                        ) {
+                          terminalQueue.current.push({
+                            instanceId,
+                            flowId: auth.flowId,
+                            interactionId: interaction.id,
+                            response: {
+                              ...response,
+                              data: response.data.slice(offset, offset + 4_096),
+                            },
+                          });
+                        }
+                        if (terminalSending.current) return;
+                        terminalSending.current = true;
+                        void (async () => {
+                          while (terminalQueue.current.length > 0) {
+                            const input = terminalQueue.current.shift()!;
+                            const result = await respond({ environmentId, input });
+                            if (result._tag !== "Success") {
+                              terminalQueue.current = [];
+                              if (!isAtomCommandInterrupted(result))
+                                setError(gt`The provider sign-in terminal is no longer available.`);
+                              break;
+                            }
+                          }
+                        })()
+                          .catch(() => {
+                            terminalQueue.current = [];
+                            setError(gt`Could not send input to the provider sign-in terminal.`);
+                          })
+                          .finally(() => {
+                            terminalSending.current = false;
+                          });
+                      }}
+                    />
+                  </Suspense>
+                </div>
+              ) : null}
+              {interaction?.type === "credentials" ? (
+                <ProviderAuthCredentialsForm
+                  key={draftId}
+                  fields={interaction.fields}
                   disabled={disabled}
-                  maxLength={16_384}
-                  onChange={(event) => updateDraft("callback", event.target.value)}
+                  onSubmit={(credentials) => send({ type: "credentials", values: credentials })}
                 />
-              </label>
-              <Button
-                type="submit"
-                size="sm"
-                variant="outline"
-                className="w-fit"
-                disabled={disabled || !values.callback?.trim()}
-              >
-                <T>Continue</T>
-              </Button>
-            </form>
-          ) : null}
-          {error || query.error ? (
-            <p role="alert" className="py-2 text-xs text-destructive">
-              {error ?? query.error}
-            </p>
+              ) : null}
+              {url &&
+              (interaction?.type === "browser" ? interaction.acceptsCallback : !interaction) ? (
+                <form
+                  className="grid gap-2 py-2 text-sm leading-normal"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (!auth?.flowId || !values.callback?.trim()) return;
+                    void run(() =>
+                      complete({
+                        environmentId,
+                        input: { instanceId, flowId: auth.flowId!, callbackUrl: values.callback! },
+                      }),
+                    ).then((sent) => {
+                      if (sent) setDraft({ id: "", values: {} });
+                    });
+                  }}
+                >
+                  <label className="grid gap-1">
+                    {/* Claude Code's remote sign-in ends on claude.ai's code page, not a localhost URL. */}
+                    {provider.driver === "claudeAgent" ? (
+                      gt`Paste the code`
+                    ) : (
+                      <T>If the final localhost page does not load, paste its full URL here.</T>
+                    )}
+                    <Input
+                      size="sm"
+                      id={`provider-callback-${instanceId}`}
+                      type={provider.driver === "claudeAgent" ? "password" : "url"}
+                      autoComplete="off"
+                      value={values.callback ?? ""}
+                      disabled={disabled}
+                      maxLength={16_384}
+                      onChange={(event) => updateDraft("callback", event.target.value)}
+                    />
+                  </label>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    variant="outline"
+                    className="w-fit"
+                    disabled={disabled || !values.callback?.trim()}
+                  >
+                    <T>Continue</T>
+                  </Button>
+                </form>
+              ) : null}
+              {error || query.error ? (
+                <p role="alert" className="py-2 text-xs text-destructive">
+                  {error ?? query.error}
+                </p>
+              ) : null}
+            </>
           ) : null}
         </>
       ) : null}

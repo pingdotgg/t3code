@@ -15877,6 +15877,16 @@
   "100e99f08fd3ab4b": "Affiché dans la liste des fournisseurs.",
   "e628a0c1626b11b1": "ID d’instance",
   "dc87902396b8ade4": "Lettres, chiffres, '-' ou '_'.",
+  "d91d67b41f5515ab": [
+    "Par défaut, les instances Claude utilisent le même dossier de configuration et partagent la même connexion et la mémoire automatique. Pour utiliser un compte séparé, saisissez un chemin différent pour",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "CLAUDE_CONFIG_DIR"
+    },
+    "."
+  ],
   "251dfec07b7c3612": "Ce driver n’a aucune configuration requise. Vous pouvez ajouter l’instance maintenant.",
   "08fe32f007e788f1": "Configurer manuellement",
   "bc6f486ec0d07be1": "Jeton Bearer (facultatif)",
@@ -18221,6 +18231,15 @@
   "50c877d9fa8db3ec": "Copier le lien de connexion",
   "663df6ba60de573b": "Ouvrir la documentation",
   "78a1a02732fc74e8": "Se déconnecter",
+  "1c9949da16504d63": [
+    "Les instances Claude qui utilisent ce dossier de configuration partagent la même connexion et la même mémoire automatique. Se connecter, changer de compte ou se déconnecter ici affecte toutes les instances qui l’utilisent. Définissez un chemin ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "CLAUDE_CONFIG_DIR"
+    },
+    " différent dans les réglages de cette instance pour utiliser un compte séparé."
+  ],
   "cc3ba9e67fbfaf2b": [
     "Saisissez le code",
     " ",

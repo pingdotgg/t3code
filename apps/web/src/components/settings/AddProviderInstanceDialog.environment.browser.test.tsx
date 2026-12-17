@@ -135,6 +135,22 @@ function setup() {
 }
 
 describe("AddProviderInstanceDialog environment routing", () => {
+  it("explains shared Claude config directories before adding an instance", async () => {
+    setup();
+    await using screen = await render(dialog());
+    await userEvent.click(screen.getByRole("radio", { name: "Claude" }));
+    await click("Next");
+    await click("Next");
+
+    const note = screen.getByRole("note");
+    await expect.element(note).toBeVisible();
+    await expect
+      .element(note)
+      .toHaveTextContent(
+        "By default, Claude instances use the same config directory and share one sign-in and auto-memory. Enter a different CLAUDE_CONFIG_DIR path to use a separate account.",
+      );
+  });
+
   it("chooses an unused identity for another account without replacing configured instances", async () => {
     setup();
     settingsHooks.read.mockReturnValue({

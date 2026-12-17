@@ -17185,6 +17185,16 @@
   "100e99f08fd3ab4b": "Wyświetlane na liście dostawców.",
   "e628a0c1626b11b1": "Identyfikator instancji",
   "dc87902396b8ade4": "Litery, cyfry, \\\"-\\\" lub \\\"_\\\".",
+  "d91d67b41f5515ab": [
+    "Domyślnie instancje Claude używają tego samego katalogu konfiguracji i współdzielą jedno logowanie oraz pamięć automatyczną. Aby używać osobnego konta, ustaw inną ścieżkę dla",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "CLAUDE_CONFIG_DIR"
+    },
+    "."
+  ],
   "251dfec07b7c3612": "Ten sterownik nie ma wymaganej konfiguracji. Możesz teraz dodać instancję.",
   "08fe32f007e788f1": "Skonfiguruj ręcznie",
   "bc6f486ec0d07be1": "Token Bearer (opcjonalnie)",
@@ -19601,6 +19611,15 @@
   "50c877d9fa8db3ec": "Skopiuj link logowania",
   "663df6ba60de573b": "Otwórz dokumentację",
   "78a1a02732fc74e8": "Wyloguj się",
+  "1c9949da16504d63": [
+    "Instancje Claude korzystające z tego katalogu konfiguracji współdzielą jedno logowanie i pamięć automatyczną. Zalogowanie, zmiana konta lub wylogowanie tutaj wpłynie na każdą korzystającą z niego instancję. Aby używać osobnego konta, ustaw inną ścieżkę ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "CLAUDE_CONFIG_DIR"
+    },
+    " w ustawieniach tej instancji."
+  ],
   "cc3ba9e67fbfaf2b": [
     "Wpisz kod",
     " ",

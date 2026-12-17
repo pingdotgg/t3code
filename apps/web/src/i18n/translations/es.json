@@ -15800,6 +15800,16 @@
   "100e99f08fd3ab4b": "Se muestra en la lista de proveedores.",
   "e628a0c1626b11b1": "ID de instancia",
   "dc87902396b8ade4": "Letras, dígitos, '-' o '_'.",
+  "d91d67b41f5515ab": [
+    "De forma predeterminada, las instancias de Claude usan el mismo directorio de configuración y comparten una sesión y la memoria automática. Para usar una cuenta separada, introduce una ruta distinta para",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "CLAUDE_CONFIG_DIR"
+    },
+    "."
+  ],
   "251dfec07b7c3612": "Este driver no tiene configuración obligatoria. Puedes añadir la instancia ahora.",
   "08fe32f007e788f1": "Configurar manualmente",
   "bc6f486ec0d07be1": "Token de portador (opcional)",
@@ -18130,6 +18140,15 @@
   "50c877d9fa8db3ec": "Copiar enlace de inicio de sesión",
   "663df6ba60de573b": "Abrir documentación",
   "78a1a02732fc74e8": "Cerrar sesión",
+  "1c9949da16504d63": [
+    "Las instancias de Claude que usan este directorio de configuración comparten una misma sesión y la memoria automática. Iniciar sesión, cambiar de cuenta o cerrar sesión aquí afecta a todas las instancias que lo usan. Configura una ruta de ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "CLAUDE_CONFIG_DIR"
+    },
+    " distinta en los ajustes de esta instancia para usar una cuenta separada."
+  ],
   "cc3ba9e67fbfaf2b": [
     "Introduce el código",
     " ",

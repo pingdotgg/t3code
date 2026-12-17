@@ -816,6 +816,10 @@
       "types": "./src/providerInstanceIds.ts",
       "default": "./src/providerInstanceIds.ts"
     },
+    "./claude-config-sharing": {
+      "types": "./src/claudeConfigSharing.ts",
+      "default": "./src/claudeConfigSharing.ts"
+    },
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"

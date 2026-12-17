@@ -15725,6 +15725,16 @@
   "100e99f08fd3ab4b": "Visas i leverantörslistan.",
   "e628a0c1626b11b1": "Instans-ID",
   "dc87902396b8ade4": "Bokstäver, siffror, '-' eller '_'.",
+  "d91d67b41f5515ab": [
+    "Som standard använder Claude-instanser samma konfigurationsmapp och delar inloggning och automatiskt minne. Ange en annan sökväg för",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "CLAUDE_CONFIG_DIR"
+    },
+    " om du vill använda ett separat konto."
+  ],
   "251dfec07b7c3612": "Den här drivrutinen har ingen obligatorisk konfiguration. Du kan lägga till instansen nu.",
   "08fe32f007e788f1": "Konfigurera manuellt",
   "bc6f486ec0d07be1": "Bearer-token (valfritt)",
@@ -18034,6 +18044,15 @@
   "50c877d9fa8db3ec": "Kopiera inloggningslänk",
   "663df6ba60de573b": "Öppna dokumentation",
   "78a1a02732fc74e8": "Logga ut",
+  "1c9949da16504d63": [
+    "Claude-instanser som använder den här konfigurationsmappen delar inloggning och automatiskt minne. Om du loggar in, byter konto eller loggar ut här påverkas alla instanser som använder mappen. Ange en annan ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "CLAUDE_CONFIG_DIR"
+    },
+    "-sökväg i inställningarna för den här instansen om du vill använda ett separat konto."
+  ],
   "cc3ba9e67fbfaf2b": [
     "Ange koden",
     " ",

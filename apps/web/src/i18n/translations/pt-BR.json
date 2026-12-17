@@ -15840,6 +15840,16 @@
   "100e99f08fd3ab4b": "Exibido na lista de provedores.",
   "e628a0c1626b11b1": "ID da instância",
   "dc87902396b8ade4": "Letras, dígitos, '-' ou '_'.",
+  "d91d67b41f5515ab": [
+    "Por padrão, as instâncias do Claude usam o mesmo diretório de configuração e compartilham o mesmo login e a memória automática. Para usar uma conta separada, defina outro caminho para",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "CLAUDE_CONFIG_DIR"
+    },
+    "."
+  ],
   "251dfec07b7c3612": "Este driver não exige configuração. Você pode adicionar a instância agora.",
   "08fe32f007e788f1": "Configurar manualmente",
   "bc6f486ec0d07be1": "Token Bearer (opcional)",
@@ -18169,6 +18179,15 @@
   "50c877d9fa8db3ec": "Copiar link de login",
   "663df6ba60de573b": "Abrir documentação",
   "78a1a02732fc74e8": "Sair",
+  "1c9949da16504d63": [
+    "As instâncias do Claude que usam este diretório de configuração compartilham o mesmo login e a memória automática. Fazer login, trocar de conta ou sair aqui afeta todas as instâncias que o usam. Para usar uma conta separada, defina outro caminho de ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "CLAUDE_CONFIG_DIR"
+    },
+    " nas configurações desta instância."
+  ],
   "cc3ba9e67fbfaf2b": [
     "Digite o código",
     " ",

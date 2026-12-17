@@ -170,6 +170,7 @@ vi.mock(import("../ProviderUpdatesAction"), async (original) => ({
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { providerManualRefreshStampAtom } from "../../state/server";
+import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
 
 const environmentId = EnvironmentId.make("remote-device");
@@ -247,6 +248,44 @@ async function setup() {
   state.acceptUrlAuth.mockReset().mockResolvedValue(AsyncResult.success({ accepted: true }));
   await setProviders([]);
 }
+
+describe("ProviderAuthenticationSection shared Claude config directory", () => {
+  it("explains shared account changes when Claude instances share a config directory", async () => {
+    await setup();
+    const sharedHome = "claude:home:/tmp/claude-shared";
+    const existing = {
+      ...provider(),
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      continuation: { groupKey: sharedHome },
+    };
+    const added = {
+      ...provider(),
+      instanceId: ProviderInstanceId.make("claude_work"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      continuation: { groupKey: sharedHome },
+    };
+    await setProviders([existing, added]);
+
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <ProviderAuthenticationSection
+          environmentId={environmentId}
+          environmentLabel="Remote device"
+          instanceId={added.instanceId}
+          provider={added}
+          readOnly={false}
+        />
+      </RegistryContext.Provider>,
+    );
+
+    await expect
+      .element(screen.getByRole("note"))
+      .toHaveTextContent(
+        "Claude instances that use this config directory share one sign-in and auto-memory. Signing in, changing accounts, or signing out here affects every instance that uses it. Set a different CLAUDE_CONFIG_DIR path in this instance's settings to use a separate account.",
+      );
+  });
+});
 
 describe("EnvironmentProviderSettings routing", () => {
   it("does not substitute another account when the requested instance was removed", async () => {

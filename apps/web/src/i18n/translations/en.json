@@ -15609,6 +15609,16 @@
   "100e99f08fd3ab4b": "Shown in the provider list.",
   "e628a0c1626b11b1": "Instance ID",
   "dc87902396b8ade4": "Letters, digits, '-', or '_'.",
+  "d91d67b41f5515ab": [
+    "By default, Claude instances use the same config directory and share one sign-in and auto-memory. Enter a different",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "CLAUDE_CONFIG_DIR"
+    },
+    " path to use a separate account."
+  ],
   "251dfec07b7c3612": "This driver has no required configuration. You can add the instance now.",
   "08fe32f007e788f1": "Configure manually",
   "bc6f486ec0d07be1": "Bearer token (optional)",
@@ -17918,6 +17928,15 @@
   "50c877d9fa8db3ec": "Copy sign-in link",
   "663df6ba60de573b": "Open docs",
   "78a1a02732fc74e8": "Sign out",
+  "1c9949da16504d63": [
+    "Claude instances that use this config directory share one sign-in and auto-memory. Signing in, changing accounts, or signing out here affects every instance that uses it. Set a different ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "CLAUDE_CONFIG_DIR"
+    },
+    " path in this instance's settings to use a separate account."
+  ],
   "cc3ba9e67fbfaf2b": [
     "Enter code",
     " ",
