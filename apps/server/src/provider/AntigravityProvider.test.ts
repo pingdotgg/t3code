@@ -684,6 +684,24 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect(
           updatedAfterFresh.models.find((model) => model.slug === "carbon")?.aliases,
         ).toContain(ANTIGRAVITY_DEFAULT_MODEL);
+
+        // An authoritative catalog probe that observes a model without `thought_level`
+        // clears stale cached thinking levels while unobserved models keep theirs.
+        yield* restarted.provider.onConfigOptionsUpdated([switchedToCarbon], {
+          fromCatalogProbe: true,
+        });
+        const clearedAfterProbe = mergeProviderSnapshot(
+          updatedAfterFresh,
+          yield* restarted.provider.snapshot.getSnapshot,
+        );
+        expect(
+          clearedAfterProbe.models.find((model) => model.slug === "carbon")?.capabilities
+            ?.optionDescriptors,
+        ).toEqual([]);
+        expect(
+          clearedAfterProbe.models.find((model) => model.slug === "neon")?.capabilities
+            ?.optionDescriptors?.[0],
+        ).toMatchObject({ id: "thought_level", currentValue: "medium" });
       }),
   );
 

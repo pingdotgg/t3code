@@ -32,7 +32,8 @@ import {
   isAcpRegistryCacheValid,
   updateAcpRegistryEnrichmentCache,
 } from "./driver.ts";
-import { normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
+import { withAcpRegistryLearnedModelOptions } from "./learnedModelOptions.ts";
+import { acpRegistryProbeResult, normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 const identity = {
@@ -333,6 +334,69 @@ describe("acpRegistrySnapshotReadiness", () => {
         },
       ],
     ]);
+  });
+
+  it("keeps cached options unless the agent reports the current model has none", () => {
+    const listed = {
+      currentModelId: "current",
+      availableModels: [
+        { modelId: "current", name: "Current" },
+        { modelId: "other", name: "Other" },
+      ],
+    };
+    const optionsFor = (provider: ServerProvider, slug: string) =>
+      provider.models.find((model) => model.slug === slug)?.capabilities;
+    const base = providerWithModels([], null);
+
+    // Session setup that omits `configOptions` says nothing about the current model.
+    const omitted = applyAcpRegistryLiveConfiguration(
+      base,
+      normalizeAcpRegistryLiveConfiguration([], undefined, listed),
+      [],
+    );
+    expect(optionsFor(omitted, "current")).toBeNull();
+    expect(optionsFor(omitted, "other")).toBeNull();
+
+    const modelSelect = {
+      id: "model",
+      name: "Model",
+      category: "model" as const,
+      type: "select" as const,
+      currentValue: "current",
+      options: [
+        { value: "current", name: "Current" },
+        { value: "other", name: "Other" },
+      ],
+    };
+    const reported = applyAcpRegistryLiveConfiguration(
+      base,
+      normalizeAcpRegistryLiveConfiguration([modelSelect], undefined, null),
+      [],
+    );
+    expect(optionsFor(reported, "current")).toEqual({ optionDescriptors: [] });
+    expect(
+      optionsFor(withAcpRegistryLearnedModelOptions(reported, new Map([["other", []]])), "other"),
+    ).toEqual({ optionDescriptors: [] });
+
+    // The catalog probe says the same through its own snapshot.
+    const probed = buildCheckedAcpRegistrySnapshot({
+      ...identity,
+      settings: decodeSettings({ agentId: "test-agent" }),
+      checkedAt: "2026-08-13T10:00:00.000Z",
+      inspection: { status: "ready", agentId: "test-agent", version: "1.0.0", distribution: "npx" },
+      probe: {
+        probe: acpRegistryProbeResult(identity.instanceId, {
+          sessionId: "probe",
+          initializeResult: { protocolVersion: 1 },
+          sessionSetupResult: { sessionId: "probe", configOptions: [modelSelect] },
+          modelConfigId: "model",
+        }),
+        slashCommands: [],
+        skills: [],
+        modelsFromModelSelect: true,
+      },
+    });
+    expect(optionsFor(probed, "current")).toEqual({ optionDescriptors: [] });
   });
 
   it("projects discovery without claiming authentication when no login methods are advertised", () => {
@@ -814,7 +878,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           Stream.filter((snapshot) => effortBySlug(snapshot) === expected),
           Stream.runHead,
         );
-      const session = (currentModelId: string) =>
+      const session = (currentModelId: string, modelBDeclinesReasoning = false) =>
         normalizeAcpRegistryLiveConfiguration(
           [
             {
@@ -834,7 +898,11 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
             currentModelId,
             availableModels: [
               { modelId: "model-a", name: "model-a" },
-              { modelId: "model-b", name: "model-b" },
+              {
+                modelId: "model-b",
+                name: "model-b",
+                ...(modelBDeclinesReasoning ? { _meta: { supportsReasoningEffort: false } } : {}),
+              },
             ],
           },
         );
@@ -855,6 +923,13 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       expect(effortBySlug(yield* instance.snapshot.getSnapshot)).toBe(
         "model-a:effort,model-b:effort",
       );
+
+      // A model that now declines reasoning loses the levels learned for it.
+      const declined = yield* waitFor("model-a:effort,model-b:").pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* coordinator.publishLiveConfiguration(identity.instanceId, session("model-a", true));
+      yield* Fiber.join(declined);
     }),
   );
 

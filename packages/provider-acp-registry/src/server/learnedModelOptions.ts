@@ -1,5 +1,6 @@
 import {
   ProviderOptionDescriptor,
+  type AcpRegistryProbeModel,
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderModel,
@@ -44,6 +45,9 @@ const hash = Effect.fn("AcpRegistryLearnedModelOptions.hash")(function* (value: 
     .pipe(Effect.orDie);
   return Hex.encode(digest);
 });
+
+const isReasoningSelect = (option: ProviderOptionDescriptor) =>
+  option.type === "select" && option.role === "reasoning";
 
 interface LearnedState {
   readonly version: string | null;
@@ -140,6 +144,21 @@ export const makeAcpRegistryLearnedModelOptionsStore = Effect.fn(
         }
         return { ...current, models: new Map(current.models).set(modelId, options) };
       }),
+    /** A model listed with `supportsReasoningEffort: false` drops the levels learned for it. */
+    forgetDeclinedReasoning: (models: ReadonlyArray<AcpRegistryProbeModel>) =>
+      update((current) => {
+        let next: Map<string, ReadonlyArray<ProviderOptionDescriptor>> | undefined;
+        for (const model of models) {
+          if (model.reasoningEffort !== null) continue;
+          const learned = (next ?? current.models).get(model.id);
+          const kept = learned?.filter((option) => !isReasoningSelect(option));
+          if (learned === undefined || kept === undefined || kept.length === learned.length) {
+            continue;
+          }
+          next = new Map(next ?? current.models).set(model.id, kept);
+        }
+        return next === undefined ? current : { ...current, models: next };
+      }),
     clear: update((current) => ({ ...current, models: new Map(), saved: undefined })),
   };
 });
@@ -177,7 +196,14 @@ export function withAcpRegistryLearnedModelOptions(
     const current = model.capabilities?.optionDescriptors ?? [];
     // Levels the model advertises itself (`_meta`) keep their place.
     const missing = options.filter((option) => !current.some(({ id }) => id === option.id));
-    if (missing.length === 0) return model;
+    if (missing.length === 0) {
+      if (model.capabilities !== null) return model;
+      changed = true;
+      return {
+        ...model,
+        capabilities: createModelCapabilities({ optionDescriptors: [] }),
+      };
+    }
     changed = true;
     return {
       ...model,
@@ -217,9 +243,7 @@ export function acpRegistryModelsToDiscover(input: {
         model.isDefault !== true &&
         !hidden.has(model.slug) &&
         !learned.has(model.slug) &&
-        !(model.capabilities?.optionDescriptors ?? []).some(
-          (option) => option.type === "select" && option.role === "reasoning",
-        ),
+        !(model.capabilities?.optionDescriptors ?? []).some(isReasoningSelect),
     )
     .map((model) => model.slug)
     .toSorted(

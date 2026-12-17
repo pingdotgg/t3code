@@ -6,12 +6,13 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { checkKiroProviderStatus } from "@t3tools/provider-kiro/testing";
+import { checkKiroProviderStatus, type KiroAgentProbe } from "@t3tools/provider-kiro/testing";
 
 const encoder = new TextEncoder();
 const settings = Schema.decodeSync(KiroSettings)({ enabled: true });
@@ -118,13 +119,19 @@ function kiroCli(outputs: Record<string, CliOutput>, template?: unknown) {
 
 const check = (
   outputs: Record<string, CliOutput>,
-  options: { readonly template?: unknown; readonly settings?: KiroSettings } = {},
+  options: {
+    readonly template?: unknown;
+    readonly settings?: KiroSettings;
+    readonly lastAgents?: Ref.Ref<KiroAgentProbe>;
+  } = {},
 ) =>
   Effect.gen(function* () {
     const cli = kiroCli(outputs, options.template);
-    const snapshot = yield* checkKiroProviderStatus(options.settings ?? settings, {}).pipe(
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, cli.spawner),
-    );
+    const snapshot = yield* checkKiroProviderStatus(
+      options.settings ?? settings,
+      {},
+      options.lastAgents,
+    ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, cli.spawner));
     return { snapshot, invoked: cli.invoked };
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
@@ -182,6 +189,75 @@ describe("KiroProvider", () => {
           ["claude-haiku-4.5", "claude-haiku-4.5", false],
         ],
       );
+    }),
+  );
+
+  it.effect("clears cached agents only when Kiro's template lists none", () =>
+    Effect.gen(function* () {
+      const capabilitiesFor = (template: unknown) =>
+        check(
+          {
+            "--version": { stdout: "kiro-cli 2.27.0\n", code: 0 },
+            "whoami --format json": { stdout: '{"accountType":"SocialGitHub"}\n', code: 0 },
+            "chat --list-models --format json": { stdout: `${KIRO_MODEL_LIST}\n`, code: 0 },
+          },
+          { template },
+        ).pipe(
+          Effect.map(
+            ({ snapshot }) =>
+              snapshot.models.find((model) => model.slug === "default")?.capabilities,
+          ),
+        );
+      assert.isNull(yield* capabilitiesFor(undefined));
+      assert.isNull(yield* capabilitiesFor({ configOptions: "not a list" }));
+      assert.deepEqual(yield* capabilitiesFor({ configOptions: [] }), { optionDescriptors: [] });
+    }),
+  );
+
+  it.effect("keeps the last agents beside a model's effort when the template cannot be read", () =>
+    Effect.gen(function* () {
+      const lastAgents = yield* Ref.make<KiroAgentProbe>("unprobed");
+      const sonnetOptionsFor = (template: unknown) =>
+        check(
+          {
+            "--version": { stdout: "kiro-cli 2.27.0\n", code: 0 },
+            "whoami --format json": { stdout: '{"accountType":"SocialGitHub"}\n', code: 0 },
+            "chat --list-models --format json": {
+              stdout: JSON.stringify({
+                models: [{ model_id: "auto" }, { model_id: "claude-sonnet-4.6" }],
+                default_model: "auto",
+              }),
+              code: 0,
+            },
+          },
+          { template, lastAgents },
+        ).pipe(
+          Effect.map(({ snapshot }) =>
+            snapshot.models
+              .find((model) => model.slug === "claude-sonnet-4.6")
+              ?.capabilities?.optionDescriptors?.map((descriptor) => descriptor.id),
+          ),
+        );
+      const agents = {
+        configOptions: [
+          {
+            type: "select",
+            id: "mode",
+            name: "Mode",
+            currentValue: "vibe",
+            options: [
+              { value: "vibe", name: "Default" },
+              { value: "reviewer", name: "reviewer" },
+            ],
+          },
+        ],
+      };
+      assert.deepEqual(yield* sonnetOptionsFor(agents), ["reasoningEffort", "mode"]);
+      assert.deepEqual(yield* sonnetOptionsFor({ configOptions: "not a list" }), [
+        "reasoningEffort",
+        "mode",
+      ]);
+      assert.deepEqual(yield* sonnetOptionsFor({ configOptions: [] }), ["reasoningEffort"]);
     }),
   );
 

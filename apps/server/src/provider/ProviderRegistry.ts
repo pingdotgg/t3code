@@ -184,9 +184,6 @@ const makeManualProviderMaintenanceCapabilities = (provider: ProviderDriverKind)
     packageName: null,
   });
 
-const hasModelCapabilities = (model: ServerProvider["models"][number]): boolean =>
-  (model.capabilities?.optionDescriptors?.length ?? 0) > 0;
-
 /** A select that arrives without a default keeps the cached one while it is still offered. */
 const retainSelectDefaults = (
   capabilities: ServerProvider["models"][number]["capabilities"],
@@ -355,7 +352,7 @@ const mergeProviderModels = (
       return model;
     }
     const capabilities =
-      !hasModelCapabilities(model) && hasModelCapabilities(previousModel)
+      model.capabilities === null && previousModel.capabilities !== null
         ? previousModel.capabilities
         : retainSelectDefaults(model.capabilities, previousModel.capabilities);
     const retainDefault = preserveDefault && previousModel.isDefault === true;

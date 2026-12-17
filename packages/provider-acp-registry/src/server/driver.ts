@@ -179,17 +179,22 @@ function modelsFromDiscovery(
   discovery:
     | Pick<
         AcpRegistryLiveConfiguration,
-        "models" | "currentModelId" | "configOptions" | "modelOptionIds"
+        "models" | "currentModelId" | "configOptions" | "modelOptionIds" | "modelsFromModelSelect"
       >
     | undefined,
   customModels: ReadonlyArray<CustomModelSetting>,
   previousModels: ReadonlyArray<ServerProviderModel> = [],
 ): ReadonlyArray<ServerProviderModel> {
   const discovered = discovery?.models ?? [];
+  // As in `acpRegistryCurrentModelOptions`, an empty report without a model select is a
+  // placeholder (setup may omit `configOptions`), so cached options stay.
   const capabilities =
-    discovery === undefined || discovery.configOptions.length === 0
-      ? EMPTY_CAPABILITIES
-      : createModelCapabilities({ optionDescriptors: discovery.configOptions });
+    discovery === undefined ||
+    (discovery.configOptions.length === 0 && discovery.modelsFromModelSelect !== true)
+      ? null
+      : discovery.configOptions.length === 0
+        ? EMPTY_CAPABILITIES
+        : createModelCapabilities({ optionDescriptors: discovery.configOptions });
   // Model-specific options describe only the session's current model; other
   // models keep the shared ones plus what an earlier session reported for them.
   const modelOptionIds = new Set(discovery?.modelOptionIds ?? []);
@@ -211,7 +216,9 @@ function modelsFromDiscovery(
     );
     const optionDescriptors = [...shared, ...own, ...(reasoningEffort ? [reasoningEffort] : [])];
     return optionDescriptors.length === 0
-      ? EMPTY_CAPABILITIES
+      ? reasoningEffort === null
+        ? EMPTY_CAPABILITIES
+        : null
       : createModelCapabilities({ optionDescriptors });
   };
   const builtInModels: ReadonlyArray<ServerProviderModel> =
@@ -354,7 +361,13 @@ function baseSnapshot(
     },
     ...(input.message ? { message: input.message } : {}),
     models: withAudioInput(
-      modelsFromDiscovery(input.probe?.probe, input.settings.customModels),
+      modelsFromDiscovery(
+        input.probe && {
+          ...input.probe.probe,
+          modelsFromModelSelect: input.probe.modelsFromModelSelect === true,
+        },
+        input.settings.customModels,
+      ),
       input.probe?.supportsAudioInput === true,
     ),
     ...(input.probe === undefined
@@ -752,6 +765,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       if (reported !== undefined) {
         yield* learnedModelOptions.learn(reported.modelId, reported.options, "live");
       }
+      yield* learnedModelOptions.forgetDeclinedReasoning(configuration.models);
       return withAcpRegistryLearnedModelOptions(
         applyAcpRegistryLiveConfiguration(provider, configuration, effectiveConfig.customModels),
         yield* learnedModelOptions.get,
@@ -898,7 +912,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
               probeAcpRegistryConfiguration(input),
             ),
             Effect.tap((result) =>
-              Ref.set(modelsFromSelectRef, result.modelsFromModelSelect === true),
+              Ref.set(modelsFromSelectRef, result.modelsFromModelSelect === true).pipe(
+                Effect.andThen(learnedModelOptions.forgetDeclinedReasoning(result.probe.models)),
+              ),
             ),
           ),
       ).pipe(

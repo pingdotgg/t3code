@@ -14,6 +14,7 @@ import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Ref from "effect/Ref";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -48,11 +49,13 @@ const KIRO_BUILT_IN_MODELS: ReadonlyArray<ServerProviderModel> = [
     slug: KIRO_DEFAULT_MODEL_SLUG,
     name: "Kiro default",
     isCustom: false,
-    capabilities: EMPTY_CAPABILITIES,
+    capabilities: null,
   },
 ];
 const KIRO_API_KEY_ENV = "KIRO_API_KEY";
 const VERSION_PROBE_TIMEOUT_MS = 10_000;
+
+export type KiroAgentProbe = ProviderOptionDescriptor | "none" | "unprobed";
 
 /**
  * The agent picker is not a model trait, but the composer reads options per
@@ -61,11 +64,23 @@ const VERSION_PROBE_TIMEOUT_MS = 10_000;
 const kiroModels = (
   settings: KiroSettings,
   listed: ReadonlyArray<ServerProviderModel> = KIRO_BUILT_IN_MODELS,
-  agents?: ProviderOptionDescriptor,
+  agents: KiroAgentProbe = "unprobed",
 ) =>
-  providerModelsFromSettings(listed, settings.customModels, EMPTY_CAPABILITIES).map((model) => {
+  providerModelsFromSettings(
+    listed,
+    settings.customModels,
+    agents === "unprobed" ? null : EMPTY_CAPABILITIES,
+  ).map((model) => {
+    if (agents === "unprobed") {
+      return !model.isCustom && (model.capabilities?.optionDescriptors?.length ?? 0) === 0
+        ? { ...model, capabilities: null }
+        : model;
+    }
+    if (agents === "none") {
+      return model.capabilities === null ? { ...model, capabilities: EMPTY_CAPABILITIES } : model;
+    }
     const descriptors = model.capabilities?.optionDescriptors ?? [];
-    return agents === undefined || descriptors.some((descriptor) => descriptor.id === agents.id)
+    return descriptors.some((descriptor) => descriptor.id === agents.id)
       ? model
       : {
           ...model,
@@ -78,7 +93,7 @@ const snapshot = (
   checkedAt: string,
   probe: ProviderProbeResult,
   listed?: ReadonlyArray<ServerProviderModel>,
-  agents?: ProviderOptionDescriptor,
+  agents: KiroAgentProbe = "unprobed",
 ) =>
   buildServerProvider({
     // Gives the snapshot its version advisory; Kiro runs no enrichment pass.
@@ -300,9 +315,11 @@ const decodeKiroConfigTemplate = Schema.decodeUnknownOption(KiroConfigTemplate);
  * opening a session. The template reads no workspace, so a project's
  * `.kiro/agents` are not offered.
  */
-function kiroAgentDescriptor(template: unknown): ProviderOptionDescriptor | undefined {
+function kiroAgentDescriptor(template: unknown): KiroAgentProbe {
   const decoded = Option.getOrUndefined(decodeKiroConfigTemplate(template));
-  const mode = decoded?.configOptions.find(
+  // An unreadable template says nothing about the agents, so cached ones stay.
+  if (decoded === undefined) return "unprobed";
+  const mode = decoded.configOptions.find(
     (option) => option.id === KIRO_AGENT_CONFIG_ID && option.type === "select",
   );
   const defaultAgent = typeof mode?.currentValue === "string" ? mode.currentValue : undefined;
@@ -322,7 +339,7 @@ function kiroAgentDescriptor(template: unknown): ProviderOptionDescriptor | unde
         ];
   });
   // One agent is nothing to choose between.
-  if (choices.length < 2) return undefined;
+  if (choices.length < 2) return "none";
   return {
     id: KIRO_AGENT_CONFIG_ID,
     label: "Agent",
@@ -357,6 +374,8 @@ const probeKiroAgents = Effect.fn("KiroProvider.probeKiroAgents")(function* (
 export const checkKiroProviderStatus = Effect.fn("checkKiroProviderStatus")(function* (
   settings: KiroSettings,
   environment: NodeJS.ProcessEnv,
+  // The last agent list Kiro answered with, offered again when a refresh gets none.
+  lastAgents?: Ref.Ref<KiroAgentProbe>,
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
@@ -428,7 +447,7 @@ export const checkKiroProviderStatus = Effect.fn("checkKiroProviderStatus")(func
   // Signed out, `--list-models` starts a browser login instead, and the agent
   // probe fails to start, so both run only once `whoami` has confirmed the
   // account. Without an agent list the composer shows no agent picker.
-  const [listed, agents] =
+  const [listed, probedAgents] =
     auth.status === "authenticated"
       ? yield* Effect.all(
           [
@@ -447,13 +466,20 @@ export const checkKiroProviderStatus = Effect.fn("checkKiroProviderStatus")(func
               Effect.timeoutOption(
                 resolveProviderProbeTimeoutMs("kiro", AUTH_PROBE_TIMEOUT_MS, environment),
               ),
-              Effect.map(Option.getOrUndefined),
-              Effect.orElseSucceed(() => undefined),
+              Effect.map(Option.getOrElse((): KiroAgentProbe => "unprobed")),
+              Effect.orElseSucceed((): KiroAgentProbe => "unprobed"),
             ),
           ],
           { concurrency: "unbounded" },
         )
-      : [undefined, undefined];
+      : [undefined, "unprobed" as const];
+  if (lastAgents !== undefined && probedAgents !== "unprobed") {
+    yield* Ref.set(lastAgents, probedAgents);
+  }
+  const agents =
+    probedAgents === "unprobed" && lastAgents !== undefined
+      ? yield* Ref.get(lastAgents)
+      : probedAgents;
   return snapshot(
     settings,
     checkedAt,
