@@ -1,3 +1,5 @@
+import { countGraphemes } from "unicode-segmenter/grapheme";
+
 // One ideograph or syllable block already reads as a compact mark; two look bulky.
 const SINGLE_GLYPH_SCRIPT = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u;
 const TAI_THAM_CONSONANT = "[\u1A20-\u1A54]";
@@ -58,9 +60,7 @@ export function countProjectMonogramGraphemes(text: string, segmenter?: Intl.Seg
     .replace(EXCLUDED_SPACING_MARKS, "")
     // NFKC spells Thai ำ and Lao ຳ as nikhahit plus aa, still one vowel of the letter.
     .replace(/(?<=[\u0E4D\u0ECD])[\u0E32\u0EB2]/gu, "");
-  return segmenter
-    ? Array.from(segmenter.segment(normalized)).length
-    : splitGlyphs(normalized).filter((glyph) => !/^[\u200C\u200D]/u.test(glyph)).length;
+  return segmenter ? Array.from(segmenter.segment(normalized)).length : countGraphemes(normalized);
 }
 
 function splitGlyphs(value: string) {
