@@ -154,6 +154,7 @@ describe("makeQuitShortcutHandler", () => {
     ["й", "KeyQ", true],
     ["q", "KeyA", true],
     ["a", "KeyQ", false],
+    ["'", "KeyQ", false],
   ] as const)(
     "holds Ctrl+%s (%s) by its layout letter, then its physical key",
     async (key, code, holds) => {

@@ -92,15 +92,18 @@ export function makeQuitShortcutHandler(
 
   return (event, input) => {
     const key = input.key.toLowerCase();
-    // A non-Latin layout's Q falls back to its physical key, as the menu's quit accelerator does.
-    const isQ = resolveEventKeys({
-      key: input.key,
-      code: input.code,
-      metaKey: input.meta,
-      ctrlKey: input.control,
-      shiftKey: input.shift,
-      altKey: input.alt,
-    }).has("q");
+    // A non-Latin letter falls back to its physical key, as the menu's quit accelerator does.
+    // Punctuation on the Q key (Dvorak's ') does not.
+    const isQ =
+      /^\p{L}$/u.test(input.key) &&
+      resolveEventKeys({
+        key: input.key,
+        code: input.code,
+        metaKey: input.meta,
+        ctrlKey: input.control,
+        shiftKey: input.shift,
+        altKey: input.alt,
+      }).has("q");
     if (input.type === "keyUp") {
       if (isQ) {
         const shouldQuit = quitOnRelease;
