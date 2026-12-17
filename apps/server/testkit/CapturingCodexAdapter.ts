@@ -16,7 +16,7 @@ import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
-import * as CodexAdapter from "../src/orchestration-v2/Adapters/CodexAdapter.ts";
+import * as CodexAdapterSupport from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 /** A turn the adapter was asked to run: its thread and the text the provider got. */
@@ -48,7 +48,7 @@ export const makeCapturingCodexAdapter = (
   ({
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(CodexAdapter.CodexProviderCapabilities),
+    getCapabilities: () => Effect.succeed(CodexAdapterSupport.CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (sessionInput) =>
       Effect.gen(function* () {
@@ -61,7 +61,7 @@ export const makeCapturingCodexAdapter = (
           status: "ready",
           cwd: sessionInput.runtimePolicy.cwd ?? process.cwd(),
           model: options.modelSelection.model,
-          capabilities: CodexAdapter.CodexProviderCapabilities,
+          capabilities: CodexAdapterSupport.CodexProviderCapabilities,
           createdAt: now,
           updatedAt: now,
           lastError: null,

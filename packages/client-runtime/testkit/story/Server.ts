@@ -35,6 +35,7 @@ import { errorDisplayMessage, errorI18nMessage } from "../../src/errors/translat
 import { EnvironmentRpcSubscriptionObserver } from "../../src/rpc/client.ts";
 import { bumpMcpGatewayRevision } from "../../src/state/mcpGatewayRevision.ts";
 import { runAtomCommand } from "../../src/state/runtime.ts";
+import * as EnvironmentServers from "../../src/state/environmentServers.ts";
 import {
   createServerEnvironmentAtoms,
   serverUpdateFailureText,
@@ -78,7 +79,8 @@ type ServerAtoms = ReturnType<typeof createServerEnvironmentAtoms>;
 type ServerAtomOptions = Omit<
   Parameters<typeof createServerEnvironmentAtoms>[1],
   "initialConfigValueAtom"
->;
+> &
+  EnvironmentServers.ServerConfigSubscriptionOptions;
 type UpdateLossMode =
   | "cancel"
   | "no_progress"
@@ -258,10 +260,20 @@ const bootAtomsImpl = Effect.fn("ServerStory.bootAtoms")(function* (
         })
       : undefined;
 
-  const atomRuntime = yield* makeAtomRuntime(state, observerLayer);
+  const { omitRefreshedProviders, ...subscription } = options?.atomOptions ?? {};
+  // The config subscription opens with these options, as an app's EnvironmentServers layer does.
+  // Provide the observer into EnvironmentServers so its RcMap lookups capture it in context.
+  const serversLayer =
+    observerLayer === undefined
+      ? EnvironmentServers.layer(subscription)
+      : EnvironmentServers.layer(subscription).pipe(Layer.provide(observerLayer));
+  const atomRuntime = yield* makeAtomRuntime(
+    state,
+    observerLayer === undefined ? serversLayer : Layer.mergeAll(serversLayer, observerLayer),
+  );
   const sessions = createEnvironmentSessionAtoms(atomRuntime);
   const atoms = createServerEnvironmentAtoms(atomRuntime, {
-    ...options?.atomOptions,
+    ...(omitRefreshedProviders === undefined ? {} : { omitRefreshedProviders }),
     initialConfigValueAtom: sessions.initialConfigValueAtom,
   });
   const registry = yield* atomRegistry(
