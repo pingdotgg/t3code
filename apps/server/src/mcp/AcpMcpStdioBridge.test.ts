@@ -203,6 +203,46 @@ describe("AcpMcpStdioBridge", () => {
     }),
   );
 
+  it.effect(
+    "sends a 2026-07-28 client's protocol version and method headers from its first request",
+    () =>
+      Effect.gen(function* () {
+        const { input, requests, bridge } = makeHarness((request) => {
+          const body = JSON.parse(String(requests.at(-1)?.body ?? "{}")) as { id?: number };
+          void request;
+          return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id ?? null, result: {} }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        });
+        const fiber = yield* Effect.forkChild(bridge);
+        const _meta = {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientCapabilities": {},
+          "io.modelcontextprotocol/clientInfo": { name: "agent", version: "1.0.0" },
+        };
+
+        input.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta } })}\n`,
+        );
+        input.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta } })}\n`,
+        );
+        input.end();
+        yield* Fiber.join(fiber);
+
+        expect(
+          requests.map(({ headers }) => [
+            headers.get("mcp-protocol-version"),
+            headers.get("mcp-method"),
+          ]),
+        ).toEqual([
+          ["2026-07-28", "server/discover"],
+          ["2026-07-28", "tools/list"],
+        ]);
+      }),
+  );
+
   it.effect("acknowledges notifications silently and synthesizes errors for failed requests", () =>
     Effect.gen(function* () {
       let call = 0;
