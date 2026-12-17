@@ -63,6 +63,14 @@ describe("parseAppLink", () => {
       kind: "settings",
       screen: { name: "NavigationTabs" },
     });
+    expect(parseAppLink("t3code://settings/navigation-tabs")).toEqual({
+      kind: "settings",
+      screen: { name: "NavigationTabs" },
+    });
+    expect(parseAppLink("t3code://settings/organization")).toEqual({
+      kind: "settings",
+      screen: { name: "General" },
+    });
     expect(parseAppLink("t3nitro://settings/diagnostics")).toEqual({
       kind: "settings",
       screen: { name: "Diagnostics" },
@@ -195,6 +203,7 @@ describe("parseAppLink", () => {
     expect(parseAppLink("t3nitro://unknown/env/run")).toBeNull();
     expect(parseAppLink("t3nitro://workflows/env")).toBeNull();
     expect(parseAppLink("t3nitro://pull-requests/env/proj/repo/abc")).toBeNull();
+    expect(parseAppLink("t3code://settings/constructor")).toBeNull();
   });
 });
 

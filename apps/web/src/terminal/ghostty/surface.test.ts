@@ -332,9 +332,21 @@ describe("GhosttyTerminalSurface visibility", () => {
     Object.assign(document, { execCommand });
     surface.write("SELECTED_OUTPUT");
     surface.selectAll();
+    const format = vi.spyOn(GhosttyTerminalCore.prototype, "selectionText");
     // Russian layout: Cyrillic Es (U+0421) on the physical C key.
     key(surface, "С", "KeyC", { ctrlKey: true, shiftKey: true });
     expect(execCommand).toHaveBeenCalledWith("copy");
+    expect(format).toHaveBeenCalledTimes(1);
+
+    format.mockClear();
+    const setData = vi.fn();
+    surface.input.dispatchEvent(
+      Object.assign(new Event("copy", { cancelable: true }), {
+        clipboardData: { setData },
+      }),
+    );
+    expect(setData).toHaveBeenCalledWith("text/plain", "SELECTED_OUTPUT");
+    expect(format).toHaveBeenCalledTimes(1);
     expect(harness.onData).not.toHaveBeenCalled();
   });
 
@@ -469,6 +481,36 @@ describe("GhosttyTerminalSurface visibility", () => {
     },
   );
 
+  it.each(["hidden", "blurred"])(
+    "drops an unfinished paste shortcut when the terminal is %s",
+    async (leave) => {
+      const harness = createHarness();
+      let resolve!: (text: string) => void;
+      const clipboard = new Promise<string>((done) => {
+        resolve = done;
+      });
+      vi.stubGlobal("navigator", {
+        platform: "MacIntel",
+        clipboard: { readText: () => clipboard },
+      });
+      const surface = await harness.create({ beforeKey: () => true });
+      key(surface, "v", "KeyV", { metaKey: true });
+
+      if (leave === "hidden") {
+        surface.setVisible(false);
+        surface.setVisible(true);
+      } else {
+        surface.input.dispatchEvent(new Event("blur"));
+      }
+      resolve("old clipboard");
+      await clipboard;
+      expect(harness.onData).not.toHaveBeenCalled();
+
+      paste(surface, "new clipboard");
+      expect(harness.onData.mock.calls).toEqual([["new clipboard"]]);
+    },
+  );
+
   it("keeps a selection through redraws until the selected text changes", async () => {
     const harness = createHarness();
     const surface = await harness.create();
@@ -515,6 +557,30 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(surface.getSelectionPosition()).toBeNull();
   });
 
+  it("reuses terminal search across selections but refreshes it after output and reflow", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    const scan = vi.spyOn(GhosttyTerminalCore.prototype, "selectAll");
+    surface.write("build error\r\nerror");
+    const matches = surface.findMatches("error");
+    expect(matches).toHaveLength(2);
+    surface.revealMatch(matches[0]!, "error");
+    expect(surface.findMatches("error")).toEqual(matches);
+    expect(surface.findMatches("build error")).toEqual([{ row: 0, index: 0 }]);
+    expect(surface.getSelection()).toBe("error");
+    expect(surface.findMatches("not present")).toHaveLength(0);
+    expect(scan).toHaveBeenCalledTimes(1);
+    surface.clearFindCache();
+    expect(surface.findMatches("build")).toHaveLength(1);
+    expect(scan).toHaveBeenCalledTimes(2);
+    surface.write("\r\nerror");
+    expect(surface.findMatches("error")).toHaveLength(3);
+    surface.resetAndWrite("12345678error");
+    expect(surface.findMatches("error")).toHaveLength(1);
+    surface.setSharedGrid({ cols: 10, rows: 4 });
+    expect(surface.findMatches("error")).toHaveLength(0);
+  });
+
   it("keeps a drag anchored to its text when output scrolls it mid-drag", async () => {
     const harness = createHarness();
     const surface = await harness.create();
@@ -531,6 +597,33 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(surface.getSelection()).toBe("row 6\nrow 7\nrow 8");
   });
 
+  it("reuses an OSC 8 hover range until output changes the viewport", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    const link = (label: string) => `\x1b]8;;https://t3.codes\x1b\\${label}\x1b]8;;\x1b\\`;
+    surface.write(link("terminal link"));
+    harness.flushFrame();
+    const lookup = vi.spyOn(GhosttyTerminalCore.prototype, "hyperlinkAt");
+    harness.pointer("pointermove", 5, 0);
+    lookup.mockClear();
+    harness.pointer("pointermove", 21, 0);
+    expect(lookup).toHaveBeenCalledTimes(1);
+
+    // Still the same URI and pointer cell, but the output shortened its range.
+    surface.write("\r\x1b[2K" + link("short"));
+    lookup.mockClear();
+    harness.pointer("pointermove", 21, 0);
+    expect(lookup.mock.calls.length).toBeGreaterThan(1);
+    harness.flushFrame();
+    harness.pointer("pointermove", 85, 0);
+    expect(harness.canvas.style.cursor).toBe("");
+
+    harness.pointer("pointermove", 5, 0);
+    lookup.mockClear();
+    harness.pointer("pointermove", 21, 0);
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
   it("scrolls when the wheel turns over the scrollbar", async () => {
     const harness = createHarness();
     const surface = await harness.create();
@@ -545,6 +638,23 @@ describe("GhosttyTerminalSurface visibility", () => {
     surface.scrollbar.dispatchEvent(wheel);
     expect(wheel.defaultPrevented).toBe(true);
     expect(harness.onData).toHaveBeenCalledWith(expect.stringContaining("\x1b[B"));
+  });
+
+  it("reports browser Back and Forward as side buttons rather than scrolls", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("\x1b[?1000h\x1b[?1006h");
+    harness.flushFrame();
+    harness.pointer("pointerdown", 5, 8, {}, 3);
+    harness.pointer("pointerup", 5, 0, {}, 3);
+    harness.pointer("pointerdown", 5, 16, {}, 4);
+    harness.pointer("pointerup", 5, 0, {}, 4);
+    expect(harness.onData.mock.calls).toEqual([
+      ["\x1b[<128;1;1M"],
+      ["\x1b[<128;1;1m"],
+      ["\x1b[<129;1;1M"],
+      ["\x1b[<129;1;1m"],
+    ]);
   });
 
   it.each([
@@ -639,6 +749,7 @@ describe("terminalLinkAtPositionWithRange", () => {
       row("PS C:\\repo\\dir 1", false, true),
       row("\\test> ", true),
       row("'Q&A no/f.md'", false),
+      row("./a.log: 3: x: not found", false, true),
     ];
 
     expect(terminalLinkAtPositionWithRange(rows, 0, 8)?.text).toBe("https://example.com/reference");
@@ -657,6 +768,10 @@ describe("terminalLinkAtPositionWithRange", () => {
       fallback: { text: "no/f.md", range: { start: { x: 5, y: 6 }, end: { x: 11, y: 6 } } },
     });
     expect(terminalLinkAtPositionWithRange(rows, 6, 2)?.fallback).toBeUndefined();
+    // The rest of the last row is below the viewport, so it cannot be told from a dash error yet.
+    expect(terminalLinkAtPositionWithRange(rows, 7, 2)?.text).toBe("./a.log");
+    const scrolled = [...rows, row(" in cache", true)];
+    expect(terminalLinkAtPositionWithRange(scrolled, 7, 2)?.text).toBe("./a.log");
     expect(terminalLinkAtPositionWithRange(rows, 1, 4)).toEqual({
       text: "https://example.com/reference",
       range: {

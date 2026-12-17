@@ -1,3 +1,4 @@
+import { ensureDeviceDirectory } from "./DeviceDirectory.ts";
 import { pruneLocalDeviceTools } from "./deviceToolMaintenance.ts";
 import { deviceToolInstallMessage } from "@t3tools/contracts";
 // The hub runs at origin root; T3 strips its prefix and the Device panel derives stream URLs from it.
@@ -430,6 +431,20 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     return `${Option.getOrUndefined(info.value.mtime)?.getTime()}:${info.value.size}`;
   });
 
+  const prepareDirectory = (directory: string) =>
+    ensureDeviceDirectory(config.stateDir, directory).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.mapError(
+        (cause) =>
+          new DeviceHost.DeviceHostError({
+            hostId,
+            step: "preparing the device state directory",
+            cause,
+          }),
+      ),
+    );
+
   const spawnHub = Effect.fn("LocalDeviceHost.spawnHub")(function* (
     hubTool: DeviceToolPaths,
     nodePath: string,
@@ -437,12 +452,10 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   ): Effect.fn.Return<HubProcess, DeviceHost.DeviceHostError> {
     yield* reapStaleHub;
     const stamp = yield* emulatorStamp;
-    yield* fs
-      .makeDirectory(agentDeviceStateDir(path, config.stateDir), { recursive: true })
-      .pipe(Effect.ignore);
+    yield* prepareDirectory(agentDeviceStateDir(path, config.stateDir));
     // The hub records its token in this folder, kept with the rest of the server's state.
     const hubStateDir = path.join(config.stateDir, "device", "hub");
-    yield* fs.makeDirectory(hubStateDir, { recursive: true, mode: 0o700 }).pipe(Effect.ignore);
+    yield* prepareDirectory(hubStateDir);
     const port = yield* net.reserveLoopbackPort("127.0.0.1").pipe(
       Effect.mapError(
         (cause) =>
@@ -613,19 +626,15 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     | DeviceHost.AgentDeviceStartError
   > {
     const stateDir = agentDeviceStateDir(path, config.stateDir);
-    yield* fs.makeDirectory(stateDir, { recursive: true }).pipe(Effect.ignore);
-    // agent-device refuses a state directory below one that group or others can write, and a 002
-    // umask creates ours that way. A --base-dir, T3CODE_HOME or linked folder may be shared on
-    // purpose, so only real default folders are closed; the start error names any other.
-    const repairDirs = [path.dirname(stateDir)];
+    yield* prepareDirectory(stateDir);
+    // agent-device also refuses a state directory below a base directory that group or others can
+    // write, and a 002 umask creates ~/.t3 that way. A --base-dir, T3CODE_HOME or linked folder may
+    // be shared on purpose, so only the real default is closed; the start error names any other.
     if (config.baseDir === path.join(yield* HostProcess.HomeDirectory, ".t3")) {
-      repairDirs.push(config.baseDir);
-    }
-    for (const dir of repairDirs) {
-      yield* fs.lstat(dir).pipe(
+      yield* fs.lstat(config.baseDir).pipe(
         Effect.flatMap((info) =>
           info.type === "Directory" && info.mode & 0o022
-            ? fs.chmod(dir, info.mode & 0o7755)
+            ? fs.chmod(config.baseDir, info.mode & 0o7755)
             : Effect.void,
         ),
         Effect.ignore,
@@ -1015,9 +1024,12 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     }),
   );
 
+  let stopped = false;
   const stop: DeviceHost.DeviceHost["Service"]["stop"] = startLock.withPermits(1)(
     Effect.gen(function* () {
       const running = yield* Ref.getAndSet(runningRef, null);
+      // The scope finalizer follows early shutdown. The first stop still reaps an inherited daemon.
+      if (!running && stopped) return;
       // Hub cleanup waits for its exit unbounded; it must not strand the detached agent daemon.
       yield* Effect.all(
         [
@@ -1028,6 +1040,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
         ],
         { concurrency: "unbounded", discard: true },
       );
+      stopped = true;
     }),
   );
 

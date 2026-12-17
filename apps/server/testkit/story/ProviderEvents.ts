@@ -34,14 +34,14 @@ export interface EventContext {
 }
 
 export interface BuiltProviderEvents {
-  readonly events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
+  readonly events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
   /**
    * The committed domain event that shows the server finished ingesting `events`. Unset when
    * the server may store nothing, such as for an event it ignores; the step then only settles.
    */
   readonly ingested?: (event: OrchestrationV2DomainEvent) => boolean;
   /** Ends the session's event stream after `events`: at EOF, or failed as a process exit does. */
-  readonly end?: "eof" | ProviderAdapter.ProviderAdapterV2Error;
+  readonly end?: "eof" | ProviderAdapter.ProviderAdapterError;
 }
 
 /** `build` receives the latest turn of the (alias-resolved) thread. */
@@ -60,7 +60,7 @@ const providerTurn = (
   status: OrchestrationV2ProviderTurn["status"],
   completedAt: DateTime.Utc | null,
   usedTokens?: number,
-): Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: "provider_turn.updated" }> => ({
+): Extract<ProviderAdapter.ProviderAdapterEvent, { readonly type: "provider_turn.updated" }> => ({
   type: "provider_turn.updated",
   driver: turn.driver,
   providerTurn: {
@@ -120,7 +120,7 @@ const runtimeRequest = (
   kind: OrchestrationV2RuntimeRequest["kind"],
   responseCapability: OrchestrationV2RuntimeRequest["responseCapability"],
   createdAt: DateTime.Utc,
-): ProviderAdapter.ProviderAdapterV2Event => ({
+): ProviderAdapter.ProviderAdapterEvent => ({
   type: "runtime_request.updated",
   driver: turn.driver,
   threadId: turn.threadId,
@@ -182,6 +182,23 @@ export const ProviderEvents = {
       Effect.succeed({
         events: [providerTurn(turn, "running", null, usedTokens)],
         ingested: providerTurnIs(turn, "running"),
+      }),
+    ),
+
+  /** Running snapshots of one turn whose usage climbs from `from`, against a known compaction point. */
+  usageTicks: (threadId: ThreadId, from: number, count: number, autoCompactThreshold: number) =>
+    builder(threadId, `${count} usage ticks from ${from}`, (turn) =>
+      Effect.succeed({
+        events: Array.from({ length: count }, (_, tick) => {
+          const event = providerTurn(turn, "running", null, from + tick);
+          return {
+            ...event,
+            providerTurn: {
+              ...event.providerTurn,
+              tokenUsage: { ...event.providerTurn.tokenUsage!, autoCompactThreshold },
+            },
+          };
+        }),
       }),
     ),
 
@@ -974,10 +991,13 @@ export const ProviderEvents = {
       }),
     ),
 
-  /** The provider reports the thread's latest steer as queued (`pending`) or read (`completed`). */
+  /** The provider reports the thread's latest steer as queued (`pending`), read (`completed`) or dropped (`cancelled`). */
   steerUpdated: (
     threadId: ThreadId,
-    input: { readonly status: "pending" | "completed"; readonly atPromptStart?: true },
+    input: {
+      readonly status: "pending" | "completed" | "cancelled";
+      readonly atPromptStart?: true;
+    },
   ) =>
     builder(
       threadId,
@@ -985,7 +1005,9 @@ export const ProviderEvents = {
       Effect.fn("Story.Provider.steerUpdated")(function* (turn, ctx) {
         const { turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
         const steer = turnItems.findLast(
-          (item) => item.type === "user_message" && item.inputIntent === "steer",
+          (item) =>
+            item.type === "user_message" &&
+            (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
         );
         if (steer?.type !== "user_message" || steer.runId === null) {
           return yield* new StepFailed({
