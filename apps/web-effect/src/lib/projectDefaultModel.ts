@@ -3,7 +3,7 @@ import {
   defaultInstanceIdForDriver,
   type ModelSelection,
   type ProjectId,
-  resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
   type ServerProvider,
   type ServerSettings,
 } from "@t3tools/contracts";
@@ -20,7 +20,7 @@ export function projectDefaultProviderSelection(
 ): ModelSelection | null {
   const entries = providers.map((provider) => ({
     provider,
-    enabled: resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId),
+    enabled: resolveReportedProviderEnabled(settings, projectId, provider),
     isDefault: provider.instanceId === defaultInstanceIdForDriver(provider.driver),
   }));
   const drivers = [...new Set(entries.map((entry) => entry.provider.driver))];

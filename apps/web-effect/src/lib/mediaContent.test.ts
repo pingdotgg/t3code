@@ -46,3 +46,12 @@ it("decodes inline media without fetching it", async () => {
   assert.strictEqual(blob.type, "image/png");
   assert.deepStrictEqual(new Uint8Array(await blob.arrayBuffer()), png);
 });
+
+it("decodes data URL escapes as raw bytes and keeps malformed ones literal, as apps/web", async () => {
+  const { readMediaBlob } = await load();
+  const blob = await readMediaBlob("data:text/plain,%89a%2%zzé%4%41");
+  assert.deepStrictEqual(
+    [...new Uint8Array(await blob.arrayBuffer())],
+    [0x89, 0x61, 0x25, 0x32, 0x25, 0x7a, 0x7a, 0xc3, 0xa9, 0x25, 0x34, 0x41],
+  );
+});

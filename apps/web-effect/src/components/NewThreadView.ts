@@ -10,7 +10,7 @@ import {
   EnvironmentMachineKind,
   ProjectId,
   ProviderInstanceId,
-  resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
   type ServerConfig as ServerConfigValue,
   type VcsStatusResult,
   EnvironmentId,
@@ -918,10 +918,10 @@ export class CheckMachines extends Command.Service<CheckMachines>()("t3/NewThrea
                     (provider) =>
                       provider.instanceId === instanceId &&
                       (driver === null || provider.driver === driver) &&
-                      resolveProjectProviderInstanceEnabled(
+                      resolveReportedProviderEnabled(
                         value.settings,
                         candidate.projectId,
-                        provider.instanceId,
+                        provider,
                       ) &&
                       provider.installed &&
                       provider.status !== "error" &&
@@ -1479,7 +1479,7 @@ function resolveModel(
   const selectable = (choice: ModelChoice | null) => {
     const provider = choice === null ? undefined : providerOf(choice);
     return provider === undefined ||
-      (resolveProjectProviderInstanceEnabled(config.settings, project.id, provider.instanceId) &&
+      (resolveReportedProviderEnabled(config.settings, project.id, provider) &&
         provider.availability !== "unavailable")
       ? choice
       : null;

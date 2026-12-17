@@ -60,6 +60,9 @@ export class CloseAppModal extends Command.Service<CloseAppModal>()("t3/CloseApp
       let returnIndex: number | null = null;
       let modalEntries: Array<HistoryEntry> = [];
       let previous: Router.Location | null = null;
+      // The project importer opened straight from a modal, and the page that modal opened over.
+      let importerOverModal: { readonly index: number; readonly returnIndex: number } | null = null;
+      let pendingPush: { readonly index: number; readonly url: string } | null = null;
       let dismissed = dismissedEntries.readOr([]);
       const dismiss = (entries: ReadonlyArray<HistoryEntry>) => {
         dismissed = entries.slice(-50);
@@ -81,17 +84,51 @@ export class CloseAppModal extends Command.Service<CloseAppModal>()("t3/CloseApp
               ? dismissed.filter((e) => e.index !== entry.index)
               : dismissed;
         if (kept.length !== dismissed.length) dismiss(kept);
+        const tag = location.route._tag;
+        const importer = importerOverModal;
+        // A hash change within the importer keeps it.
+        importerOverModal =
+          importer !== null && location.index === importer.index && tag === "Welcome"
+            ? importer
+            : null;
+        if (pendingPush !== null) {
+          const { index, url } = pendingPush;
+          pendingPush = null;
+          if (location.index === index) {
+            yield* router.navigate(url);
+            return;
+          }
+        }
+        // Leaving that importer forward closes the modal too: step back to the page it opened
+        // over and push again, so the modal's entries are dropped as when it closes.
+        if (
+          importer !== null &&
+          location.action === "replace" &&
+          location.index === importer.index &&
+          tag !== "Welcome"
+        ) {
+          pendingPush = { index: importer.returnIndex, url: entry.url };
+          yield* moveTo(importer.returnIndex);
+          return;
+        }
         // Forward onto a dismissed modal returns to the page it closed to instead of reopening it.
         if (location.action === "pop" && from !== null && dismissed.some(sameEntry(entry))) {
           yield* moveTo(from.index);
           return;
         }
-        const tag = location.route._tag;
         if (MODAL_PAGES.has(tag)) {
           modalEntries.push(entry);
           return;
         }
         if (SHELL_LESS_PAGES.has(tag)) return;
+        if (
+          tag === "Welcome" &&
+          modalEntries.length > 0 &&
+          returnIndex !== null &&
+          returnIndex >= initialIndex
+        ) {
+          importerOverModal = { index: entry.index, returnIndex };
+        }
         modalEntries = [];
         const hash = withoutCitationHash(location.hash);
         returnUrl = location.url + hash;

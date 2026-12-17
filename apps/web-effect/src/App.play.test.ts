@@ -14,6 +14,7 @@ import { Locator, TestHost } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -199,6 +200,37 @@ it.effect("closing Settings steps back to the page it opened over, adding no Bac
     assert.deepStrictEqual(history.entries().slice(1), ["/local/thread-1"]);
   }).pipe(Effect.provide(LayersFixtures.makeTest({ history })));
 });
+
+it.effect(
+  "Back after Start from the Settings importer skips Settings, as apps/web (#57692)",
+  () => {
+    const history = Router.memoryHistory("/");
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      yield* play.click(HtmlLocator.role("button", { name: /^Try Effect UI/ }));
+      assert.strictEqual(router.location().url, "/local/thread-1");
+
+      yield* router.push(AppRoute.SettingsSection({ params: { section: "about" } }));
+      yield* router.navigate("/welcome#agents:local");
+      // Settings' entry gives way to the page Start opens.
+      const reopened = yield* router.changes.pipe(
+        Stream.filter((location) => location.index === 2 && location.action === "push"),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      // The importer's Start replaces its entry, as Welcome's finish does.
+      yield* router.replace(AppRoute.Home());
+      yield* Fiber.join(reopened);
+      assert.deepStrictEqual(history.entries().slice(1, 2), ["/local/thread-1"]);
+      assert.strictEqual(history.entries().length, 3);
+
+      yield* router.back;
+      assert.strictEqual(router.location().url, "/local/thread-1");
+    }).pipe(Effect.provide(LayersFixtures.makeTest({ history })));
+  },
+);
 
 it.effect(
   "closing Settings on the document's first entry leaves it a Forward stop that stays closed",

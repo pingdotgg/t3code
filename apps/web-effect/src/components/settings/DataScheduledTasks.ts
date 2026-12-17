@@ -5,6 +5,8 @@ import {
   parseWebhookFilterDrafts,
   WEBHOOK_FILTER_OPS,
   webhookFilterDrafts,
+  webhookDedupeDraft,
+  webhookDedupeDraftChanged,
   webhookFilterDraftsChanged,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
@@ -110,6 +112,10 @@ export const TaskDraft = Schema.Struct({
   replayKey: Schema.String,
   coalesceKey: Schema.String,
   coalesceWindowSeconds: Schema.String,
+  /** The dedupe fields the form opened with: a save sends only edited ones. */
+  savedReplayKey: Schema.String,
+  savedCoalesceKey: Schema.String,
+  savedCoalesceWindowSeconds: Schema.String,
   filters: Schema.Array(FilterDraft),
   savedFilters: Schema.Array(FilterDraft),
   gateScript: Schema.String,
@@ -169,6 +175,9 @@ export function newTaskDraft(project: ProjectItem | undefined): TaskDraft {
     replayKey: "",
     coalesceKey: "",
     coalesceWindowSeconds: "",
+    savedReplayKey: "",
+    savedCoalesceKey: "",
+    savedCoalesceWindowSeconds: "",
     filters: [],
     savedFilters: [],
     gateScript: "",
@@ -187,7 +196,7 @@ export const workspaceDraft = (strategy: ScheduledTask["workspaceStrategy"]) =>
 export function taskToDraft(task: ScheduledTask, threadTitle = ""): TaskDraft {
   const schedule = task.schedule;
   const filters = webhookFilterDrafts(schedule.type === "webhook" ? schedule.filters : undefined);
-  const dedupe = schedule.type === "webhook" ? schedule.dedupe : undefined;
+  const dedupe = webhookDedupeDraft(schedule.type === "webhook" ? schedule.dedupe : undefined);
   const strategy = task.workspaceStrategy;
   const signature = schedule.type === "webhook" ? schedule.signature : null;
   return {
@@ -227,10 +236,12 @@ export function taskToDraft(task: ScheduledTask, threadTitle = ""): TaskDraft {
       schedule.type === "webhook" && schedule.maxDeliveryAgeMinutes != null
         ? String(schedule.maxDeliveryAgeMinutes)
         : "",
-    replayKey: dedupe?.replayKey ?? "",
-    coalesceKey: dedupe?.coalesceKey ?? "",
-    coalesceWindowSeconds:
-      dedupe?.coalesceWindowSeconds === undefined ? "" : String(dedupe.coalesceWindowSeconds),
+    replayKey: dedupe.replayKey,
+    coalesceKey: dedupe.coalesceKey,
+    coalesceWindowSeconds: dedupe.coalesceWindowSeconds,
+    savedReplayKey: dedupe.replayKey,
+    savedCoalesceKey: dedupe.coalesceKey,
+    savedCoalesceWindowSeconds: dedupe.coalesceWindowSeconds,
     filters,
     savedFilters: filters,
     gateScript: task.gateScript ?? "",
@@ -323,11 +334,16 @@ function scheduleFromDraft(
             }
           : null,
         maxDeliveryAgeMinutes: parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes) ?? null,
-        dedupe: {
-          ...(replayKey ? { replayKey } : {}),
-          ...(coalesceKey ? { coalesceKey } : {}),
-          ...(windowText ? { coalesceWindowSeconds: Number(windowText) } : {}),
-        },
+        // Untouched dedupe settings are left out; the server keeps the stored ones.
+        ...(webhookDedupeDraftChanged(draft)
+          ? {
+              dedupe: {
+                ...(replayKey ? { replayKey } : {}),
+                ...(coalesceKey ? { coalesceKey } : {}),
+                ...(windowText ? { coalesceWindowSeconds: Number(windowText) } : {}),
+              },
+            }
+          : {}),
         // Only edited filters are sent; the server keeps the stored ones otherwise.
         ...(webhookFilterDraftsChanged(draft.savedFilters, draft.filters) ? { filters } : {}),
       };

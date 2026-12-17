@@ -28,8 +28,10 @@ export function collapsedPlanPreview(planMarkdown: string, maxLines: number, res
     return proposedPlanTitleMarkdown(planMarkdown) ?? resolve(msg("Plan preview unavailable."));
   }
   if (hasMore) {
-    const closingFence = planCodeFenceOpenAfterLine(markdown, preview.length - 1);
-    if (closingFence !== null) preview.push(closingFence);
+    if (preview.some((line) => line.includes("```") || line.includes("~~~"))) {
+      const closingFence = planCodeFenceOpenAfterLine(markdown, preview.length - 1);
+      if (closingFence !== null) preview.push(closingFence);
+    }
     preview.push("", "...");
   }
   return preview.join("\n");

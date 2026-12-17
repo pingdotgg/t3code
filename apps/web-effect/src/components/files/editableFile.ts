@@ -18,6 +18,7 @@ import {
   PREFERRED_HIGHLIGHTER,
   toLineRange,
 } from "../../lib/pierreDiff.ts";
+import { countLineBreaks } from "./lineBreaks.ts";
 
 /** Marks the panel's focus target that hands focus to the editor, as apps/web's. */
 export const FILE_CONTENT_FOCUS_ATTRIBUTE = "data-file-content-focus";
@@ -304,7 +305,7 @@ export const RenderEditableFile = Mount.makeStream(
               ? null
               : editorSelectedLineRange(
                   editor.getViewState().selections,
-                  text.split(/\r\n|\r|\n/).length,
+                  countLineBreaks(text) + 1,
                 );
           if (range === null || root === null) return clearText();
           const bounds = scroller.getBoundingClientRect();

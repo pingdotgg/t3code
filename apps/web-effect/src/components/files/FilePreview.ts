@@ -133,6 +133,7 @@ import {
 import { MediaFilePreview } from "./MediaFilePreview.ts";
 import { NotebookPreview } from "./NotebookPreview.ts";
 import { PreviewImage } from "./PreviewImage.ts";
+import { countLineBreaks } from "./lineBreaks.ts";
 import { SurfaceFailure, SurfaceLoading, SurfaceNotice, UnsupportedFile } from "./previewShared.ts";
 import { type PreviewText, ReadUndecodedFileText } from "./previewText.ts";
 
@@ -976,7 +977,7 @@ export const FilePreviewNoDeps = Html.component({
             base: file.contents,
             edited: null,
             commentDraft: (draft) =>
-              draft !== null && draft.end > file.contents.split(/\r\n|\r|\n/).length ? null : draft,
+              draft !== null && draft.end > countLineBreaks(file.contents) + 1 ? null : draft,
           })
         : $;
       return isLargeText($.props.relativePath, file) && $.model.mediaUrl === null

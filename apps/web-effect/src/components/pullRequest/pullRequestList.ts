@@ -311,12 +311,15 @@ export function rankPullRequestMatches(
   query: string,
 ): ReadonlyArray<SourceControlApi.ListedPullRequest> {
   if (query.trim().length === 0) return entries;
-  return entries.toSorted(
-    (left, right) =>
-      scorePullRequestMatch(right, query) - scorePullRequestMatch(left, query) ||
+  return entries
+    .map((entry) => ({
+      entry,
+      score: scorePullRequestMatch(entry, query),
       // Host UTC offsets make lexical timestamp sorting unsafe.
-      (Date.parse(right.updatedAt) || 0) - (Date.parse(left.updatedAt) || 0),
-  );
+      updatedAt: Date.parse(entry.updatedAt) || 0,
+    }))
+    .sort((a, b) => b.score - a.score || b.updatedAt - a.updatedAt)
+    .map(({ entry }) => entry);
 }
 
 const GROUP_LABEL = {

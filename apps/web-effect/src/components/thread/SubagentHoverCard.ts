@@ -128,10 +128,10 @@ export function subagentMark<Msg>(
     readonly size: number;
     readonly badge: "initials" | "dot";
     /**
-     * Where the initials tab sits: over the logo's corner (default), or hanging outside it, for
-     * round avatar slots.
+     * Where the initials tab sits: beside the logo, taking its own room (default), as a tab on a
+     * compact logo would cover most of it; or hanging outside it, for round avatar slots.
      */
-    readonly placement?: "overlap" | "corner";
+    readonly placement?: "inline" | "corner";
     /** The surface behind the mark, which rings the tab off the logo. */
     readonly surface?: string;
   },
@@ -156,11 +156,7 @@ export function subagentMark<Msg>(
   if (!brand.showBadge || brand.driver === "openaiCompatible") return icon;
   const corner = options.placement === "corner";
   return h.span
-    .class(
-      "relative isolate inline-flex shrink-0 items-center justify-center overflow-visible",
-      // A work row clips its icon to 1.5rem, and the tab would end 0.0625rem past that.
-      options.badge === "initials" && !corner ? "right-0.25 whitespace-nowrap" : "",
-    )
+    .class("relative isolate inline-flex shrink-0 items-center justify-center overflow-visible")
     .attr(
       "style",
       accent === undefined
@@ -196,7 +192,8 @@ function initialsTab<Msg>(
   return h.span
     .attr("aria-hidden", "true")
     .class(
-      "pointer-events-none absolute z-30 flex shrink-0 items-center justify-center font-bold leading-none tracking-wide",
+      "pointer-events-none z-30 flex shrink-0 items-center justify-center font-bold leading-none tracking-wide whitespace-nowrap",
+      options.corner ? "absolute" : "relative self-end",
       accented ? "bg-(--provider-accent) text-(--provider-accent-foreground)" : "text-foreground",
     )
     .attr(
@@ -210,7 +207,7 @@ function initialsTab<Msg>(
         accented ? "" : "background:color-mix(in srgb, var(--foreground) 24%, var(--background))",
         options.corner
           ? `left:calc(100% - ${rem(tab.overlap)});bottom:${rem(-tab.drop)}`
-          : `right:${rem(-5)};bottom:${rem(-4)}`,
+          : `margin-left:${rem(-tab.overlap)};margin-bottom:${rem(-tab.drop)}`,
       ]
         .filter(Boolean)
         .join(";"),
