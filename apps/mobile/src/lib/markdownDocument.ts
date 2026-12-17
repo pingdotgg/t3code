@@ -186,11 +186,25 @@ function rubyMarkdown(tags: readonly string[]): string[] {
     if (name !== "ruby" || !closing) return;
     if (!ruby.fallback)
       ruby.readings.forEach((tagIndex, position) => {
-        replacements[tagIndex] = position % 2 ? ") " : " (";
+        replacements[tagIndex] = position % 2 ? ")" : " (";
       });
     ruby = undefined;
   });
   return replacements;
+}
+
+const RUBY_TAGS = /(?:<\/?(?:ruby|rt|rp)(?:[\s/][^>]*)?>)*/iy;
+
+// A space before a closing `**`, `*` or `~~` would stop it closing, and so would `)` before
+// a letter, so a zero-width space stands between them.
+function readingEnd(text: string, index: number, following?: { text: string; index: number }) {
+  RUBY_TAGS.lastIndex = index;
+  RUBY_TAGS.test(text);
+  if (RUBY_TAGS.lastIndex >= text.length && following)
+    return readingEnd(following.text, following.index);
+  const next = text[RUBY_TAGS.lastIndex];
+  if (next === undefined || /\s/.test(next)) return ")";
+  return /[*_~]/.test(next) ? ")\u200B" : ") ";
 }
 
 const REST_OF_LINE_BLANK = /[^\S\r\n]*(?:\r|\n|$)/y;
@@ -278,6 +292,8 @@ export function markdownHtmlContent(
   options: {
     readonly anchors?: AnchorState;
     readonly ruby?: string[];
+    /** Where the source continues after `content`. */
+    readonly following?: { text: string; index: number };
     readonly inTableCell?: boolean;
   } = {},
 ): string {
@@ -292,7 +308,9 @@ export function markdownHtmlContent(
   for (const match of tags) {
     const text = content.slice(end, match.index);
     result += anchors.open > 0 ? labelOutput(escapeLinkLabel(text), anchors) : text;
-    const replacement = htmlTagMarkdown(match[0], anchors, ruby, options);
+    let replacement = htmlTagMarkdown(match[0], anchors, ruby, options);
+    if (replacement === ")" && RUBY_TAG.test(match[0]))
+      replacement = readingEnd(content, match.index + match[0].length, options.following);
     if (replacement === "[" && bangBefore(result, result.length))
       result = `${result.slice(0, -1)}\\!`;
     result +=
@@ -384,7 +402,8 @@ export function markdownWithHtml(markdown: string): string {
         visit(child, inTableCell, linkLabel);
         continue;
       }
-      const content = markdownHtmlContent(child.value, { anchors, ruby, inTableCell });
+      const following = end === undefined ? undefined : { text: source, index: end };
+      const content = markdownHtmlContent(child.value, { anchors, ruby, inTableCell, following });
       if (start === undefined || end === undefined) continue;
       // Text before an outermost link is never edited, so this edit cannot overlap another.
       if (content.startsWith("[") && !linkLabel && bangBefore(source, start))

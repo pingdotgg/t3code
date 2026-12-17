@@ -34,3 +34,12 @@ describe("ruby annotations", () => {
     );
   });
 });
+
+describe("ruby annotations inside emphasis", () => {
+  it.each([
+    ["**<ruby>茶<rt>ちゃ</rt></ruby>**を", "**茶 (ちゃ)​**を"],
+    ["~~<ruby>茶<rt>ちゃ</rt></ruby>~~", "~~茶 (ちゃ)​~~"],
+  ])("keep the closing delimiter able to close: %s", (markdown, expected) => {
+    expect(render(markdown)).toBe(expected);
+  });
+});
