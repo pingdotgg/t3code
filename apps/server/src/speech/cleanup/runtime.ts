@@ -36,6 +36,8 @@ const workerEntry = `(async () => {
       graphOptimizationLevel: "all",
       intraOpNumThreads: 1,
       interOpNumThreads: 1,
+      // x64 CPUs without VNNI overflow on int8 weights, and every score comes back near zero.
+      extra: { session: { x64quantprecision: "1" } },
     });
   } catch (error) {
     parentPort.postMessage({ type: "failed", error: String(error?.message ?? error) });

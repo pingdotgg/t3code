@@ -14,7 +14,7 @@ import { pipeArguments } from "../Pipeable.ts"
 import { hasProperty } from "../Predicate.ts"
 import * as Result from "../Result.ts"
 import type { NoInfer } from "../Types.ts"
-import { backEdges } from "./hash.ts"
+import { backEdges } from "./equal.ts"
 
 /** @internal */
 export const HashMapTypeId = "~effect/HashMap"
@@ -56,6 +56,25 @@ const popcount = (n: number): number => {
 
 /** @internal */
 const mask = (hash: number, shift: number): number => (hash >>> shift) & BITMAP_INDEX_MASK
+
+// Copies of `array` with an item inserted or removed at `index`, made in one
+// pass: `slice` followed by `splice` moves the tail twice.
+const insertAt = <A>(array: ReadonlyArray<A>, index: number, value: A): Array<A> => {
+  const out = new Array<A>(array.length + 1)
+  let i = 0
+  for (; i < index; i++) out[i] = array[i]
+  out[index] = value
+  for (; i < array.length; i++) out[i + 1] = array[i]
+  return out
+}
+
+const removeAt = <A>(array: ReadonlyArray<A>, index: number): Array<A> => {
+  const out = new Array<A>(array.length - 1)
+  let i = 0
+  for (; i < index; i++) out[i] = array[i]
+  for (i++; i < array.length; i++) out[i - 1] = array[i]
+  return out
+}
 
 /** @internal */
 const bitpos = (hash: number, shift: number): number => 1 << mask(hash, shift)
@@ -385,7 +404,7 @@ class CollisionNode<K, V> extends Node<K, V> {
           this.entries[i] = [key, value]
           return this
         }
-        const newEntries = [...this.entries]
+        const newEntries = this.entries.slice()
         newEntries[i] = [key, value]
         return new CollisionNode(edit, this.hash, newEntries)
       }
@@ -432,9 +451,7 @@ class CollisionNode<K, V> extends Node<K, V> {
       return this
     }
 
-    const newEntries = [...this.entries]
-    newEntries.splice(idx, 1)
-    return new CollisionNode(edit, this.hash, newEntries)
+    return new CollisionNode(edit, this.hash, removeAt(this.entries, idx))
   }
 
   computeHash(): number {
@@ -517,7 +534,7 @@ class IndexedNode<K, V> extends Node<K, V> {
         return this
       }
 
-      const newChildren = [...this.children]
+      const newChildren = this.children.slice()
       newChildren[idx] = newChild
       return new IndexedNode(edit, this.bitmap, newChildren)
     } else {
@@ -537,8 +554,7 @@ class IndexedNode<K, V> extends Node<K, V> {
         return this
       }
 
-      const newChildren = [...this.children]
-      newChildren.splice(idx, 0, newChild)
+      const newChildren = insertAt(this.children, idx, newChild)
 
       if (newChildren.length > MAX_INDEX_NODE) {
         return this.expand(edit, newBitmap, newChildren)
@@ -589,9 +605,7 @@ class IndexedNode<K, V> extends Node<K, V> {
         return this
       }
 
-      const newChildren = [...this.children]
-      newChildren.splice(idx, 1)
-      return new IndexedNode(edit, newBitmap, newChildren)
+      return new IndexedNode(edit, newBitmap, removeAt(this.children, idx))
     }
 
     if (child === newChild) {
@@ -603,7 +617,7 @@ class IndexedNode<K, V> extends Node<K, V> {
       return this
     }
 
-    const newChildren = [...this.children]
+    const newChildren = this.children.slice()
     newChildren[idx] = newChild
     return new IndexedNode(edit, this.bitmap, newChildren)
   }
@@ -686,7 +700,7 @@ class ArrayNode<K, V> extends Node<K, V> {
         return this
       }
 
-      const newChildren = [...this.children]
+      const newChildren = this.children.slice()
       newChildren[idx] = newChild
       return new ArrayNode(edit, this.count, newChildren)
     } else {
@@ -700,7 +714,7 @@ class ArrayNode<K, V> extends Node<K, V> {
         return this
       }
 
-      const newChildren = [...this.children]
+      const newChildren = this.children.slice()
       newChildren[idx] = newChild
       return new ArrayNode(edit, this.count + 1, newChildren)
     }
@@ -746,7 +760,7 @@ class ArrayNode<K, V> extends Node<K, V> {
       return this
     }
 
-    const newChildren = [...this.children]
+    const newChildren = this.children.slice()
     newChildren[idx] = newChild
     return new ArrayNode(edit, newCount, newChildren)
   }

@@ -16,7 +16,6 @@ import {
   createDraft,
   editDraft,
   hasScheduledTaskDraftChanges,
-  moveDraftToThread,
   rebaseScheduledTaskEditorSession,
   scheduledTaskDefaultModel,
   unbindDraftFromThread,
@@ -37,6 +36,7 @@ const task = {
   projectId: projectA,
   threadId: thread1,
   threadMode: "continue",
+  sendMode: "queue",
   workspaceStrategy: { type: "existing_worktree", worktreePath: "/repo/wt" },
   modelSelection: selection,
   runtimeMode: "full-access",
@@ -66,17 +66,11 @@ describe("scheduledTaskDraft", () => {
     expect(draft.runtimeMode).toBe("full-access");
   });
 
-  it("binds a thread and switches new_thread mode to continue", () => {
-    const draft = createDraft(projectA, selection);
-    const bound = moveDraftToThread(draft, { id: thread1, projectId: projectB });
-    expect(bound.threadId).toBe(thread1);
-    expect(bound.projectId).toBe(projectB);
-    expect(bound.threadMode).toBe("continue");
-  });
-
   it("unbinds a thread and moves root checkouts back to a fresh worktree", () => {
     const bound = {
-      ...moveDraftToThread(createDraft(projectA, selection), { id: thread1, projectId: projectA }),
+      ...createDraft(projectA, selection),
+      threadId: thread1,
+      threadMode: "continue" as const,
       workspace: "root" as const,
       startFromOrigin: false,
     };
@@ -88,7 +82,9 @@ describe("scheduledTaskDraft", () => {
 
   it("clears branch, checkout path, and thread when changing projects", () => {
     const draft = {
-      ...moveDraftToThread(createDraft(projectA, selection), { id: thread1, projectId: projectA }),
+      ...createDraft(projectA, selection),
+      threadId: thread1,
+      threadMode: "continue" as const,
       baseRef: "develop",
       checkoutPath: "/repo/wt",
     };
@@ -167,10 +163,12 @@ describe("scheduledTaskDraft", () => {
       ...task,
       enabled: false,
       title: "Triage",
+      sendMode: "auto",
     });
     expect(paused.draft).toMatchObject({
       prompt: "Check all open tickets",
       title: "Triage",
+      sendMode: "auto",
       enabled: false,
       threadId: thread1,
     });
@@ -201,7 +199,7 @@ describe("scheduledTaskDraft", () => {
     });
   });
 
-  it("takes a webhook limit saved elsewhere while its filters are being edited", () => {
+  it("keeps webhook settings saved elsewhere while its filters are being edited", () => {
     const webhook = {
       ...task,
       schedule: {
@@ -215,12 +213,19 @@ describe("scheduledTaskDraft", () => {
       ...filter,
       value: "reopened",
     }));
+    const dedupe = { replayKey: "{{headers.delivery-id}}" };
     const rebased = rebaseScheduledTaskEditorSession(
       { ...opened, draft: { ...opened.draft, schedule: { ...opened.draft.schedule, filters } } },
-      { ...webhook, schedule: { ...webhook.schedule, maxDeliveryAgeMinutes: 5 } },
+      { ...webhook, schedule: { ...webhook.schedule, maxDeliveryAgeMinutes: 5, dedupe } },
     );
-    expect(rebased.draft.schedule).toMatchObject({ maxDeliveryAgeMinutes: "5", filters });
-    expect(scheduleFromDraft(rebased.draft.schedule)).toMatchObject({
+    expect(rebased.draft.schedule).toMatchObject({
+      maxDeliveryAgeMinutes: "5",
+      replayKey: dedupe.replayKey,
+      filters,
+    });
+    expect(scheduleFromDraft(rebased.draft.schedule)).toStrictEqual({
+      type: "webhook",
+      signature: null,
       maxDeliveryAgeMinutes: 5,
       filters: [{ path: "body.action", op: "equals", value: "reopened" }],
     });

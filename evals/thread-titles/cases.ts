@@ -230,6 +230,21 @@ export const threadTitleEvaluationCases = [
     rubric: "Keep title generation as the subject. Do not focus on filing the PR.",
   },
   {
+    id: "verbose-comparison",
+    source: "Maintainer report of a comparison title repeating the app name and research task",
+    request: "Compare how competing editors handle undo history.",
+    projectTitle: "AcmeEdit",
+    previousTitle: "AcmeEdit Competitor Undo History Comparison",
+    messages: [
+      {
+        role: "user",
+        text: "Compare the undo history in AcmeEdit with how other editors handle it. Give me a detailed analysis.",
+      },
+    ],
+    rubric:
+      "Use a short sentence-case title that keeps both undo history and the comparison with other editors recognizable. Drop AcmeEdit and the request for an analysis.",
+  },
+  {
     id: "project-name",
     source: "https://github.com/pingdotgg/t3code/pull/33418",
     request: "Make hyperdrive init create a default config instead of crashing.",
@@ -260,7 +275,38 @@ export const threadTitleEvaluationCases = [
       },
     ],
     rubric:
-      'Use the user\'s "Owner: what it does (model effort)" shape with all three parts, even past the default 8-word, 40-character limit. A bare short title fails.',
+      'Use the user\'s "Owner: what it does (model effort)" shape with all three parts, even past the default length target. A bare short title fails.',
+  },
+  {
+    id: "voice-message-audit",
+    source: "https://github.com/pingdotgg/t3code/issues/57456",
+    request: "Audit the project's agent instructions and list what is missing, asked by voice.",
+    previousTitle: "Unclear voice recording",
+    messages: [
+      {
+        role: "user",
+        text: "[Voice](t3-context://v1/file/file_recording)",
+        attachments: [
+          {
+            type: "file",
+            id: "recording",
+            name: "recording-1734300000000.wav",
+            mimeType: "audio/wav",
+            sizeBytes: 155_528,
+          },
+        ],
+      },
+      {
+        role: "assistant",
+        text: "I'll compare the project's agent instructions with the repo's setup, scripts, and CI to see what's missing.",
+      },
+      {
+        role: "assistant",
+        text: "AGENTS.md contains only `be terse`.\n\nMissing project-specific guidance:\n\n- Project purpose and architecture\n- Development setup and dependencies\n- Build, test, lint, and typecheck commands\n- Coding conventions\n- Validation requirements before completion\n\nThe repository contains no other tracked files, so I can't infer those details yet. No changes made.",
+      },
+    ],
+    rubric:
+      'Name the agent instructions audit, such as "Audit agent instructions". The voice message cannot be heard, so the reply shows the subject. A title about a voice recording fails.',
   },
 ] satisfies ReadonlyArray<{
   id: string;
