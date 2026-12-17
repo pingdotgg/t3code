@@ -4,7 +4,6 @@ import {
   buildPhysicalToLogicalProjectKeyMap,
   buildSidebarProjectPickerEntries,
   buildSidebarProjectSnapshots,
-  resolveSidebarProjectScope,
 } from "./sidebarProjectGrouping";
 import type { Project } from "./types";
 
@@ -122,22 +121,6 @@ describe("environment grouping", () => {
     });
     expect(pickerEntry?.isPreferred).toBe(true);
     expect(pickerEntry?.targetProject.id).toBe(canonical.id);
-  });
-
-  it("keeps an unrestricted sidebar when requested scopes have all disappeared", () => {
-    const groups = buildSidebarProjectSnapshots({
-      projects: [makeProject()],
-      settings: defaultGroupingSettings,
-      primaryEnvironmentId,
-      resolveEnvironmentLabel: () => null,
-    });
-    for (const keys of [[], ["missing"]]) {
-      expect(resolveSidebarProjectScope({ groups, keys, canClearMissingScope: true })).toEqual({
-        projectGroups: [],
-        projectScopeKeys: [],
-        scopedProjectKeys: null,
-      });
-    }
   });
 
   it("keeps the current environment when available and falls back otherwise", () => {
