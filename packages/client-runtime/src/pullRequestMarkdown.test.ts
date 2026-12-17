@@ -300,6 +300,23 @@ describe("pull request body segmentation", () => {
     ]);
   });
 
+  it("settles a comment without spending the parse budget of a later code span", () => {
+    const old = "https://example.org/old.mp4";
+    const opener = String.raw`Preview \<!--`;
+    // Past the budget's size the body parses in pieces, and the example fills the budget alone.
+    const example = `${"x".repeat(16320)} Example \`\nhttps://example.org/new.mp4\n\``;
+    expect(split(`${opener}\n${old}\n\n${example}`)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: opener, sourceOffset: 0 },
+      { id: "attachment:1", kind: "attachment", url: old, media: "video" },
+      {
+        id: "markdown:2",
+        kind: "markdown",
+        text: example,
+        sourceOffset: opener.length + old.length + 3,
+      },
+    ]);
+  });
+
   it.each([["a whitespace run inside a line", `a${" ".repeat(1_000_000)}b`]])(
     "splits %s in one pass",
     (_case, body) => {

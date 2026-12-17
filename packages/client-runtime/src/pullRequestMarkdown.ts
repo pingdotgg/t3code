@@ -490,6 +490,8 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
 
   const lines = body.replace(/\r(?!\n)/gu, "\n").split("\n");
   let flowLine: ReturnType<typeof markdownFlowLineLookup> | undefined;
+  // A lookup of its own, so settling a comment never spends the parse budget of the checks above.
+  let commentLine: ReturnType<typeof markdownFlowLineLookup> | undefined;
   let tableScannedThrough = -1;
   let lineStart = baseOffset;
   for (let index = 0; index < lines.length; lineStart += lines[index]!.length + 1, index += 1) {
@@ -628,7 +630,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       (bareAttachment !== null || isVideoTag) &&
       afterCommentOpener &&
       (commentParseBounded ??= declarationScanFits(body)) &&
-      (flowLine ??= markdownFlowLineLookup(body))(index + 1) === "comment"
+      (commentLine ??= markdownFlowLineLookup(body))(index + 1) === "comment"
     ) {
       openComment = !line.includes("-->");
       markdown.push(line);
