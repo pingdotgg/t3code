@@ -10211,9 +10211,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (!(yield* awaitRequestTurn(handlerGeneration)))
                   return { outcome: { outcome: "cancelled" } } as const;
               }
+              let lookup:
+                | {
+                    key: string;
+                    remembered: boolean;
+                    context: ActiveAcpTurn;
+                  }
+                | undefined;
               const admit = runRuntimeCallbackAtGeneration(
                 handlerGeneration,
                 Effect.gen(function* () {
+                  if (lookup && lookup.context !== (yield* Ref.get(activeTurn))) {
+                    return {
+                      _tag: "Immediate" as const,
+                      response: { outcome: { outcome: "cancelled" } } as const,
+                    };
+                  }
                   const context = followsAgentWorkState
                     ? yield* Ref.get(activeTurn)
                     : yield* activeContext;
@@ -10246,7 +10259,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     };
                   }
                   const approvalContext = yield* activeContext;
-                  yield* applySteerBoundaryPermissionRequest(approvalContext, params);
+                  if (!lookup) yield* applySteerBoundaryPermissionRequest(approvalContext, params);
                   let approvalOptions = flavor.approvalOptions?.(params);
                   const once = selectPermissionOptionId(answerableParams, "accept");
                   const projectApproval = once?.trim()
@@ -10257,13 +10270,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     once !== undefined &&
                     approvalOptions !== undefined
                   ) {
-                    const saving = approvalSaves.get(t3McpToolApprovalKey(projectApproval));
-                    if (saving) return { _tag: "Saving" as const, saving };
-                    const remembered = yield* host.settings.get.pipe(
-                      Effect.map((settings) => hasT3McpToolApproval(settings, projectApproval)),
-                      Effect.orElseSucceed(() => false),
-                    );
-                    if (remembered) {
+                    const key = t3McpToolApprovalKey(projectApproval);
+                    const saving = approvalSaves.get(key);
+                    if (saving || lookup?.key !== key) {
+                      return {
+                        _tag: "Lookup" as const,
+                        key,
+                        projectApproval,
+                        saving,
+                        context: approvalContext,
+                      };
+                    }
+                    if (lookup.remembered) {
                       return {
                         _tag: "Immediate" as const,
                         response: { outcome: { outcome: "selected", optionId: once } } as const,
@@ -10292,9 +10310,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 }),
               );
               let admitted = Option.getOrUndefined(yield* admit);
-              while (admitted?._tag === "Saving") {
-                // Release the callback permit while settings are written so Stop can still run.
-                yield* Fiber.await(admitted.saving);
+              while (admitted?._tag === "Lookup") {
+                // Stop needs the callback permit. Recheck the generation, turn and policy after I/O.
+                const { saving, key, projectApproval, context } = admitted;
+                if (saving) yield* Fiber.await(saving);
+                const remembered = yield* host.settings.get.pipe(
+                  Effect.map((settings) => hasT3McpToolApproval(settings, projectApproval)),
+                  Effect.orElseSucceed(() => false),
+                );
+                lookup = { key, remembered, context };
                 admitted = Option.getOrUndefined(yield* admit);
               }
               if (admitted === undefined) {
