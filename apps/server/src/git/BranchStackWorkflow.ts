@@ -51,6 +51,7 @@ type AfterPush = (cwd: string, branch: string) => Effect.Effect<void, GitManager
 interface UpdateOptions {
   readonly stack?: Stack;
   readonly publishThrough?: string;
+  readonly forceWithLease?: boolean | undefined;
   readonly includeLatestBase?: boolean | undefined;
   readonly mergedBranches?: readonly string[];
   readonly report?: (branch: string) => Effect.Effect<void>;
@@ -1381,6 +1382,7 @@ export const make = Effect.gen(function* () {
             );
         }
         if (
+          !options.forceWithLease &&
           remoteHead !== layer.remoteHead &&
           remoteHead !== localHead &&
           !(remoteHead && (yield* isAncestor(cwd, localHead, remoteHead)))

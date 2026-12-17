@@ -1167,6 +1167,99 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
+  it.effect.each([
+    { action: "push", remoteMoved: false },
+    { action: "commit_push", remoteMoved: false },
+    { action: "push", remoteMoved: true },
+  ] as const)(
+    "applies confirmed force pushes to stack publication with atomic leases: %j",
+    ({ action, remoteMoved }) =>
+      Effect.gen(function* () {
+        const cwd = yield* createStackedBranches();
+        const branches = ["stack/first", "stack/second", "stack/feature"];
+        const remote = (yield* runGit(cwd, ["remote", "get-url", "origin"])).stdout.trim();
+        const base = (yield* runGit(cwd, ["rev-parse", "main"])).stdout.trim();
+        const top = (yield* runGit(cwd, ["rev-parse", "stack/feature"])).stdout.trim();
+        const realProcess = yield* VcsProcess.VcsProcess;
+        const { manager } = yield* makeManager({
+          vcsProcess: {
+            run: (input) =>
+              Effect.gen(function* () {
+                if (remoteMoved && input.args.includes("push") && input.args.includes("--atomic"))
+                  yield* realProcess.run({
+                    ...input,
+                    args: [`--git-dir=${remote}`, "update-ref", "refs/heads/stack/second", top],
+                  });
+                return yield* realProcess.run(input);
+              }),
+          },
+        });
+        yield* manager.manageStack({ cwd, action: "adopt", base: "main", branches });
+        yield* runGit(cwd, ["checkout", "stack/second"]);
+        for (const branch of branches.slice(0, 2))
+          yield* runGit(cwd, [`--git-dir=${remote}`, "update-ref", `refs/heads/${branch}`, base]);
+        const rejected = yield* runStackedAction(manager, { cwd, action: "push" }).pipe(
+          Effect.result,
+        );
+        expect(Result.isFailure(rejected)).toBe(true);
+        if (Result.isFailure(rejected))
+          expect(rejected.failure.message).toContain("changed since the last stack sync");
+        expect((yield* manager.stackStatus({ cwd, localOnly: true })).operation).toBeNull();
+        for (const branch of branches.slice(0, 2))
+          expect(
+            (yield* runGit(cwd, [`--git-dir=${remote}`, "rev-parse", branch])).stdout.trim(),
+          ).toBe(base);
+        if (action === "commit_push")
+          NodeFS.writeFileSync(
+            NodePath.join(cwd, "pending.txt"),
+            "Commit before publishing the stack\n",
+          );
+        const result = yield* runStackedAction(manager, {
+          cwd,
+          action,
+          forceWithLease: true,
+          ...(action === "commit_push"
+            ? { commitMessage: "Commit pending stack changes", splitCommits: false }
+            : {}),
+        }).pipe(Effect.result);
+        expect(Result.isFailure(result)).toBe(remoteMoved);
+        if (Result.isSuccess(result)) expect(result.success.push.status).toBe("pushed");
+        if (remoteMoved) {
+          expect(
+            (yield* runGit(cwd, [`--git-dir=${remote}`, "rev-parse", "stack/first"])).stdout.trim(),
+          ).toBe(base);
+          expect(
+            (yield* runGit(cwd, [
+              `--git-dir=${remote}`,
+              "rev-parse",
+              "stack/second",
+            ])).stdout.trim(),
+          ).toBe(top);
+          expect((yield* manager.stackStatus({ cwd, localOnly: true })).operation?.phase).toBe(
+            "push",
+          );
+        } else {
+          for (const branch of branches.slice(0, 2)) {
+            const localHead = (yield* runGit(cwd, ["rev-parse", branch])).stdout.trim();
+            expect(
+              (yield* runGit(cwd, [`--git-dir=${remote}`, "rev-parse", branch])).stdout.trim(),
+            ).toBe(localHead);
+          }
+          expect((yield* manager.stackStatus({ cwd, localOnly: true })).operation).toBeNull();
+        }
+        if (action === "commit_push")
+          expect((yield* runGit(cwd, ["show", "stack/second:pending.txt"])).stdout.trim()).toBe(
+            "Commit before publishing the stack",
+          );
+        expect(
+          (yield* runGit(cwd, [`--git-dir=${remote}`, "rev-parse", "stack/feature"])).stdout.trim(),
+        ).toBe(top);
+        expect((yield* runGit(cwd, ["branch", "--show-current"])).stdout.trim()).toBe(
+          "stack/second",
+        );
+      }),
+  );
+
   it.effect("status skips PR inspection when the provider executable is unavailable", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");

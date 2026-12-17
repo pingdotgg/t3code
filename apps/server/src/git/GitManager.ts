@@ -6890,6 +6890,7 @@ export const make = Effect.gen(function* () {
           let reviewSteps: readonly GitWorkflowStep[] = [];
           yield* branchStacks.update(input.cwd, {
             publishThrough: currentBranch!,
+            forceWithLease: input.forceWithLease,
             mergedBranches,
             afterPush: (cwd, branch) => completeActionPush(cwd, branch, localStack.remote),
             onProgress: (update) => {
