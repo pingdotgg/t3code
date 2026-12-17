@@ -2,6 +2,7 @@ internal import Foundation
 internal import NitroModules
 
 final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
+  private let session: URLSession
   private let task: URLSessionWebSocketTask
   private let delegate: T3WebSocketDelegate?
   private let preconnected: T3PreconnectedWebSocket?
@@ -28,6 +29,7 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
     }
     let reused = T3StartupPrefetch.shared.takePreconnectedWebSocket(url: url, headers: headers)
     if let reused {
+      self.session = reused.session
       self.task = reused.task
       self.delegate = nil
       self.preconnected = reused
@@ -56,7 +58,8 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
       request.setValue(value, forHTTPHeaderField: name)
     }
     let freshDelegate = T3WebSocketDelegate()
-    self.task = T3StartupNetwork.session.webSocketTask(with: request)
+    self.session = T3StartupNetwork.makeWebSocketSession()
+    self.task = session.webSocketTask(with: request)
     self.task.maximumMessageSize = 16 * 1024 * 1024
     self.delegate = freshDelegate
     self.preconnected = nil
@@ -69,6 +72,7 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
   deinit {
     receiveTask?.cancel()
     task.cancel(with: .goingAway, reason: nil)
+    session.invalidateAndCancel()
   }
 
   func send(data: Variant_ArrayBuffer_String) throws -> any Promise<Void> {
@@ -223,6 +227,7 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
     pendingMessages.removeAll()
     pendingByteCount = 0
     task.cancel(with: .normalClosure, reason: nil)
+    session.invalidateAndCancel()
     if let errorMessage {
       terminalError = errorMessage
       onError?.callAndForget(errorMessage)
