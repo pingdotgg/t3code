@@ -574,6 +574,15 @@ const make = Effect.gen(function* () {
       readonly seenInMergedPrList: boolean;
     }
   >();
+  // Unmerged (repo, commit) PR proofs reused across automatic sweeps until TTL, merge, or manual run.
+  const unmergedCommitPrCache = new Map<
+    string,
+    {
+      readonly pullRequest: GitManager.GitBranchPullRequest | null;
+      readonly checkedAt: number;
+      readonly expiresAt: number;
+    }
+  >();
 
   const pathKey = (target: string) => path.resolve(target);
   const inside = (root: string, target: string) => {
@@ -1983,6 +1992,17 @@ const make = Effect.gen(function* () {
         const key = `${repoKey}\0${commit}`;
         const cached = commitPullRequestsByRepositoryCommit.get(key);
         if (cached !== undefined) return Effect.succeed(cached);
+        if (trigger !== "manual") {
+          const crossSweepCached = unmergedCommitPrCache.get(key);
+          if (
+            crossSweepCached !== undefined &&
+            crossSweepCached.checkedAt <= now &&
+            now < crossSweepCached.expiresAt
+          ) {
+            commitPullRequestsByRepositoryCommit.set(key, crossSweepCached.pullRequest);
+            return Effect.succeed(crossSweepCached.pullRequest);
+          }
+        }
         const refresh = trigger === "manual" && !refreshedCommitPullRequestRepos.has(repoKey);
         return Effect.tap(
           gitManager.commitPullRequest(
@@ -1993,6 +2013,24 @@ const make = Effect.gen(function* () {
             Effect.sync(() => {
               commitPullRequestsByRepositoryCommit.set(key, pullRequest);
               if (refresh) refreshedCommitPullRequestRepos.add(repoKey);
+              if (pullRequest === null || pullRequest.state !== "merged") {
+                const ttlMs =
+                  pullRequest === null
+                    ? UNMERGED_BRANCH_PR_CACHE_TTL_MS
+                    : RECENT_UNMERGED_BRANCH_PR_CACHE_TTL_MS;
+                unmergedCommitPrCache.delete(key);
+                if (unmergedCommitPrCache.size >= MAX_UNMERGED_BRANCH_PR_CACHE_ENTRIES) {
+                  const oldest = unmergedCommitPrCache.keys().next().value;
+                  if (oldest !== undefined) unmergedCommitPrCache.delete(oldest);
+                }
+                unmergedCommitPrCache.set(key, {
+                  pullRequest,
+                  checkedAt: now,
+                  expiresAt: now + ttlMs,
+                });
+              } else {
+                unmergedCommitPrCache.delete(key);
+              }
             }),
         );
       });
@@ -5586,10 +5624,15 @@ const make = Effect.gen(function* () {
     // cross-sweep negative cache so the user sees fresh answers.
     sweepPullRequests.clear();
     sweepRefreshedDefaultRefs.clear();
-    if (trigger === "manual") unmergedBranchPrCache.clear();
+    if (trigger === "manual") {
+      unmergedBranchPrCache.clear();
+      unmergedCommitPrCache.clear();
+    }
     for (const [key, entry] of unmergedBranchPrCache)
       // A backwards wall-clock jump would otherwise keep the entry forever.
       if (entry.checkedAt > now || now >= entry.expiresAt) unmergedBranchPrCache.delete(key);
+    for (const [key, entry] of unmergedCommitPrCache)
+      if (entry.checkedAt > now || now >= entry.expiresAt) unmergedCommitPrCache.delete(key);
     const serverSettings = yield* settingsService.getSettings;
     const settings = serverSettings.storageCleanup;
     const entries: StorageCleanupReportEntry[] = [];
@@ -5781,6 +5824,7 @@ const make = Effect.gen(function* () {
   // Inner git.execute traces actual repo lookups; avoid empty-cache wrapper spans on PR merges.
   const invalidateUnmergedBranchPrCacheForMerge = Effect.fnUntraced(
     function* (merge: MergedBase) {
+      unmergedCommitPrCache.clear();
       if (unmergedBranchPrCache.size === 0) return;
       const mergedBranch = merge.headBranch?.trim() || null;
       if (mergedBranch !== null) {
