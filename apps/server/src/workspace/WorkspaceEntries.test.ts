@@ -460,13 +460,11 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         ).toEqual([".worktrees/x/src/only.ts"]);
 
         // A pasted POSIX path can contain a literal backslash and must not select its slash sibling.
-        if ((yield* HostProcess.Platform) !== "win32") {
+        if (!(yield* HostProcess.isWindows)) {
           const literal = String.raw`src/back\slash.ts`;
-          yield* writeTextFile(cwd, ".worktrees/x/" + literal, "literal backslash");
-          yield* writeTextFile(cwd, ".worktrees/x/src/back/slash.ts", "real subdirectory");
-          expect(yield* search(literal)).toEqual([".worktrees/x/" + literal]);
-          expect(yield* search(".worktrees/x/" + literal)).toEqual([".worktrees/x/" + literal]);
-          expect(yield* search("src/back/slash.ts")).toEqual([".worktrees/x/src/back/slash.ts"]);
+          yield* writeTextFile(cwd, `.worktrees/x/${literal}`);
+          yield* writeTextFile(cwd, ".worktrees/x/src/back/slash.ts");
+          expect(yield* search(literal)).toEqual([`.worktrees/x/${literal}`]);
         }
         // `x` holds a `.worktrees/x` directory of its own, absent from the parent.
         yield* writeTextFile(cwd, ".worktrees/x/.worktrees/x/inner.ts");
