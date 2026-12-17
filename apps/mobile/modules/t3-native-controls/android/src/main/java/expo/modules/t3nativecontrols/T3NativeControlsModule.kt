@@ -11,6 +11,8 @@ import android.text.format.DateFormat
 import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
+import com.t3tools.links.driveLinkUrl
+import com.t3tools.links.openDriveLink
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
@@ -43,6 +45,13 @@ class T3NativeControlsModule : Module() {
     }
 
     AsyncFunction("consumeLaunchIntent", ::consumeLaunchIntent).runOnQueue(Queues.MAIN)
+
+    Function("driveLinkUrl") { url: String -> driveLinkUrl(url, BuildConfig.T3CODE_DRIVE_DOMAIN) }
+
+    AsyncFunction("openDriveLink") { url: String ->
+      val drive = driveLinkUrl(url, BuildConfig.T3CODE_DRIVE_DOMAIN)
+      drive != null && appContext.reactContext?.openDriveLink(drive) == true
+    }
 
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 

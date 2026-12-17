@@ -448,6 +448,7 @@ jobs:
       - name: Build release APK
         working-directory: apps/mobile/android
         env:
+          T3CODE_DRIVE_DOMAIN: ${{ secrets.T3CODE_DRIVE_DOMAIN }}
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}

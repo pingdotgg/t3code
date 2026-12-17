@@ -1,5 +1,11 @@
 import * as Schema from "effect/Schema";
 import { Linking } from "react-native";
+import { driveLinkControls } from "../native/driveLinks";
+
+export function androidDriveLinkUrl(url: string): string | null {
+  if (!/^https:\/\/drive/i.test(url)) return null;
+  return driveLinkControls?.driveLinkUrl?.(url) ?? null;
+}
 
 const ExternalUrlTarget = Schema.Literals([
   "file-preview",
@@ -46,7 +52,9 @@ export async function tryOpenExternalUrl(
   target: ExternalUrlTarget = "external-link",
 ): Promise<boolean> {
   try {
-    await Linking.openURL(url);
+    const drive = androidDriveLinkUrl(url);
+    if (drive && (await driveLinkControls?.openDriveLink?.(drive))) return true;
+    await Linking.openURL(drive ?? url);
     return true;
   } catch (cause) {
     const error = new ExternalUrlOpenError({ target, ...externalUrlMetadata(url), cause });

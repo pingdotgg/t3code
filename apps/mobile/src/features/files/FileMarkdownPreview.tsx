@@ -16,7 +16,7 @@ import {
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 
-import { tryOpenWebLink } from "../../lib/openExternalUrl";
+import { androidDriveLinkUrl, tryOpenWebLink } from "../../lib/openExternalUrl";
 import { resolveNativeMarkdownTypography } from "../../lib/appearancePreferences";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import {
@@ -241,7 +241,8 @@ export function FileMarkdownPreview(props: {
     openMedia(href, true);
   };
   const onLinkPress = (href: string) => {
-    if (!openMedia(href)) void tryOpenWebLink(href, "markdown-link");
+    const drive = androidDriveLinkUrl(normalizeNativeMarkdownUrl(href));
+    if (drive || !openMedia(href)) void tryOpenWebLink(drive ?? href, "markdown-link");
   };
 
   const refreshControl = props.onRefresh ? (

@@ -1,3 +1,8 @@
+android.defaultConfig {
+  buildConfigField 'String', 'T3CODE_DRIVE_DOMAIN',
+    groovy.json.JsonOutput.toJson(providers.environmentVariable('T3CODE_DRIVE_DOMAIN').getOrElse(''))
+}
+
 dependencies {
   implementation("com.squareup.okhttp3:okhttp:4.12.0")
   implementation("com.google.firebase:firebase-messaging:24.1.0")

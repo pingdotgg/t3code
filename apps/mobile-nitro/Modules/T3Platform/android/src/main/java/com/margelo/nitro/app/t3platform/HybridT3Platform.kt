@@ -42,6 +42,9 @@ import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.Promise
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
+import com.margelo.nitroui.runtime.BuildConfig
+import com.t3tools.links.driveLinkUrl
+import com.t3tools.links.openDriveLink
 import java.io.File
 import java.math.BigInteger
 import java.net.URI
@@ -285,7 +288,9 @@ class HybridT3Platform : HybridT3PlatformSpec() {
   override fun openURL(url: String): Promise<Boolean> =
     Promise.async {
       try {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        val drive = driveLinkUrl(url, BuildConfig.T3CODE_DRIVE_DOMAIN)
+        if (drive != null && AndroidHost.context.openDriveLink(drive)) return@async true
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(drive ?: url)).apply {
           addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         AndroidHost.context.startActivity(intent)
