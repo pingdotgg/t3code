@@ -439,7 +439,6 @@ const PUBLIC_ENV_PREFIXES = [
 ];
 
 const PASTED_ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]{0,63})=(["']?)([^\s"']+)\2$/;
-const PASTED_SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
 export interface PastedSecret {
   /** The key alone, without a `NAME=` the paste carried. */
@@ -486,8 +485,6 @@ export function detectPastedSecret(text: string): PastedSecret | null {
     masked: `${key.prefix}${"•".repeat(8)}${value.slice(-4)}`,
   };
 }
-
-export const isPastedSecretName = (name: string) => PASTED_SECRET_NAME.test(name);
 
 /** What the message carries in place of a stored key; the file path is all the agent needs. */
 export const pastedSecretReference = (name: string, file: string) =>

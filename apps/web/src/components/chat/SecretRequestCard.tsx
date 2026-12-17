@@ -10,7 +10,6 @@ import {
   secretRequestReference,
   secretRequestSources,
   secretRequestValue,
-  isPastedSecretName,
   pastedSecretReference,
   type PastedSecret,
   type SecretRequestInput,
@@ -182,12 +181,9 @@ export function useCanStorePastedSecrets(environmentId: EnvironmentId): boolean 
   return permitted && config?.pastedSecretFiles === true;
 }
 
-const PASTED_NAME = "name";
-const PASTED_VALUE = "value";
-
 /**
- * The same card for a key pasted into the composer, saved the way a `file` request is. Two fields
- * keep it typed, so no secret provider is offered: the key is already in hand.
+ * The same card for a key pasted into the composer, saved the way a `file` request is. No secret
+ * provider is offered: the key is already in hand.
  */
 export function PastedSecretCard(props: {
   readonly environmentId: EnvironmentId;
@@ -199,7 +195,6 @@ export function PastedSecretCard(props: {
   /** Text for the composer in place of the paste, or null to insert nothing. */
   readonly onClose: (text: string | null) => void;
 }) {
-  const gt = useGT();
   const messages = useMessages();
   const store = useAtomCommand(serverEnvironment.storePastedSecret, {
     label: "store pasted secret",
@@ -207,21 +202,17 @@ export function PastedSecretCard(props: {
     reportFailure: false,
     reportDefect: false,
   });
-  const inputs: ReadonlyArray<SecretRequestInput> = [
-    { key: PASTED_NAME, label: gt`Name`, placeholder: "", secret: false, optional: false },
-    { key: PASTED_VALUE, label: gt`API key`, placeholder: "", secret: true, optional: false },
-  ];
-  const answer = (values: Readonly<Record<string, string>>) => {
-    const name = secretRequestValue(values, PASTED_NAME).trim();
-    const value = secretRequestValue(values, PASTED_VALUE).trim();
-    return isPastedSecretName(name) && value.length > 0 ? { name, value } : null;
-  };
+  const { name } = props.secret;
+  const inputs = secretRequestInputs({ label: name }, messages);
+  const valueKey = inputs[0]?.key ?? "";
+  const pastedValue = (values: Readonly<Record<string, string>>) =>
+    secretRequestValue(values, valueKey).trim();
 
   return (
     <SecretCardForm
       framed={false}
       autoFocus
-      label={gt`Keep this API key out of chat?`}
+      label={name}
       reason={
         <T>
           T3 Code saves it in a private file that this thread's agent can read for 24 hours. Your
@@ -231,23 +222,23 @@ export function PastedSecretCard(props: {
       privacyLabel={secretRequestPrivacyLabel({ delivery: "file" }, messages)}
       privacyNote={secretRequestPrivacyNote({ delivery: "file" }, messages)}
       inputs={inputs}
-      multiple
+      multiple={false}
       sources={NO_SOURCES}
-      prefix={null}
-      initialValues={{ [PASTED_NAME]: props.secret.name, [PASTED_VALUE]: props.secret.value }}
-      canSave={(values) => answer(values) !== null}
+      prefix={VARIABLE_NAME.test(name) ? name : null}
+      initialValues={{ [valueKey]: props.secret.value }}
+      canSave={(values) => pastedValue(values).length > 0}
       onReply={(reply) => {
-        const pasted = reply.type === "save" ? answer(reply.values) : null;
-        if (pasted === null) return null;
+        const value = reply.type === "save" ? pastedValue(reply.values) : "";
+        if (value.length === 0) return null;
         const { draftKey } = props;
         pendingDraftWork.begin(draftKey);
         return store({
           environmentId: props.environmentId,
-          input: { threadId: props.threadId, value: pasted.value },
+          input: { threadId: props.threadId, value },
         })
           .then((result) => {
             if (result._tag === "Success") {
-              props.onClose(pastedSecretReference(pasted.name, result.value.file));
+              props.onClose(pastedSecretReference(name, result.value.file));
             }
             return result;
           })
