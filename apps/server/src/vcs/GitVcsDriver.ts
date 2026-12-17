@@ -2684,21 +2684,39 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         // Checkout also reads .gitattributes from the worktree, so a turn's new eol rule would
         // convert the files restored below. Settle the checkpoint's attributes first.
         const attributes = [":(glob)**/.gitattributes", ...excludedPathspecs(input.excludePaths)];
-        const knownAttributes = yield* execute({
-          operation,
-          cwd: input.cwd,
-          args: ["ls-files", "--cached", `--with-tree=${commitOid}`, "-z", "--", ...attributes],
-          maxOutputBytes: 1,
-          outputMode: "truncate",
-        });
-        if (knownAttributes.stdout.length > 0) yield* restorePaths(attributes);
+        // A sparse restore cannot match excluded attributes; the full restore still settles those.
+        const knownAttributes = sparseCheckout
+          ? false
+          : (yield* execute({
+              operation,
+              cwd: input.cwd,
+              args: ["ls-files", "--cached", `--with-tree=${commitOid}`, "-z", "--", ...attributes],
+              maxOutputBytes: 1,
+              outputMode: "truncate",
+            })).stdout.length > 0;
+        if (knownAttributes) {
+          yield* restorePaths(attributes);
+          yield* recreateWorkspace;
+        }
+        // One Git cannot remove fails the full clean below, which resets the index.
         yield* execute({
           operation,
           cwd: input.cwd,
           args: [...longPaths, "clean", "-f", "--", ...attributes],
+          allowNonZeroExit: true,
           onSpawn,
         });
-        yield* restoreAll;
+        // That restore can drop the only path Git knew, and restore fails on an unmatched pathspec.
+        const remaining = knownAttributes
+          ? yield* execute({
+              operation,
+              cwd: input.cwd,
+              args: ["ls-files", "--cached", `--with-tree=${commitOid}`, "-z", "--", ...scope],
+              maxOutputBytes: 1,
+              outputMode: "truncate",
+            })
+          : tracked;
+        if (remaining.stdout.length > 0) yield* restoreAll;
         yield* recreateWorkspace;
         // restore writes and removes in one pass in index order, so on a case-insensitive volume
         // removing `components/a` deletes the `Components/a` it just wrote. The index now matches
