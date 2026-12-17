@@ -67,11 +67,23 @@ function resolveWslHomeUncPath(config: WslConfig, distros: readonly WslDistro[])
   return distroName ? `\\\\wsl.localhost\\${distroName}\\home` : null;
 }
 
+// The Windows folder dialog drops trailing spaces from the last segment and would open a sibling,
+// and it rejects the `\\?\` forms that keep them, so such a folder starts the dialog in its parent.
 export function resolveWslPickFolderDefaultPath(
   rawOptions: unknown,
   config: WslConfig,
   distros: readonly WslDistro[],
   userHome: string | null = null,
+): string | null {
+  const uncPath = resolveWslPickFolderUncPath(rawOptions, config, distros, userHome);
+  return uncPath && /\s$/.test(uncPath) ? uncPath.slice(0, uncPath.lastIndexOf("\\")) : uncPath;
+}
+
+function resolveWslPickFolderUncPath(
+  rawOptions: unknown,
+  config: WslConfig,
+  distros: readonly WslDistro[],
+  userHome: string | null,
 ): string | null {
   const homePath = resolveWslHomeUncPath(config, distros);
   if (typeof rawOptions !== "object" || rawOptions === null) {

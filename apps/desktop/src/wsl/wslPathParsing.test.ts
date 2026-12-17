@@ -59,11 +59,13 @@ describe("isValidDistroName", () => {
 });
 
 describe("resolveWslPickFolderDefaultPath", () => {
-  it("reopens the selected WSL path instead of a sibling without its trailing space", () => {
+  it("starts in the parent of a folder whose name ends in a space instead of its sibling", () => {
     const config = { distro: "Ubuntu" };
     const folder = "\\\\wsl.localhost\\Ubuntu\\home\\me\\demo ";
     for (const initialPath of [folder, wslUncPathToLinuxPath(folder), "~/demo "]) {
-      expect(resolveWslPickFolderDefaultPath({ initialPath }, config, [], "/home/me")).toBe(folder);
+      expect(resolveWslPickFolderDefaultPath({ initialPath }, config, [], "/home/me")).toBe(
+        "\\\\wsl.localhost\\Ubuntu\\home\\me",
+      );
     }
   });
 });
