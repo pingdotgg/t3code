@@ -433,9 +433,13 @@ function openMessageLink(
         open(paths.open);
         return;
       }
+      // The lookup asks the server, and the thread can be left before it answers.
+      const openIfFocused = (filePath: string) => {
+        if (navigation.isFocused()) open(filePath);
+      };
       void findReplyFile(threadRef, reply, path, workspaceRoot).then(
-        (found) => open(found ?? paths.open),
-        () => open(paths.open),
+        (found) => openIfFocused(found ?? paths.open),
+        () => openIfFocused(paths.open),
       );
       return;
     }

@@ -3,8 +3,12 @@ import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   type ComposerContextRecord,
   OrchestrationMessageContext,
+  type RunId,
 } from "@t3tools/contracts";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
@@ -77,7 +81,15 @@ function load() {
         if (marker === -1 || key in current) continue;
         delete drafts[key];
         const threadKey = key.slice(0, marker);
-        if (isEmptyDraft(drafts[threadKey])) drafts[threadKey] = draft;
+        // Attachment chips with no record are the queued message's own, which stay with it.
+        const recordIds = new Set(draft.records.map((record) => record.contextId));
+        const text = replaceComposerContextReferences(draft.text, (reference) =>
+          (reference.kind === "file" || reference.kind === "image") &&
+          !recordIds.has(reference.contextId)
+            ? ""
+            : reference.source,
+        );
+        if (isEmptyDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
       }
       appAtomRegistry.set(state, { drafts, ready: true });
     });
@@ -228,4 +240,21 @@ export function keepFullHistoryAtom(key: string) {
 
 export function setKeepFullHistory(key: string, keep: boolean): void {
   appAtomRegistry.set(keepFullHistoryFamily(key), keep);
+}
+
+const sentOverSuggestionFamily = Atom.family((_key: string) =>
+  Atom.make<RunId | null>(null).pipe(Atom.keepAlive),
+);
+
+/**
+ * The run whose suggestion showed when the thread's last message went out. The thread looks idle
+ * until its new run arrives, so that run's suggestion stays hidden, also in a composer mounted
+ * meanwhile.
+ */
+export function sentOverSuggestionAtom(key: string) {
+  return sentOverSuggestionFamily(key);
+}
+
+export function setSentOverSuggestion(key: string, runId: RunId | null): void {
+  appAtomRegistry.set(sentOverSuggestionFamily(key), runId);
 }

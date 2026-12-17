@@ -621,12 +621,11 @@ function locateRegexMatches(
 }
 
 // `git grep -z` records: NUL-terminated metadata fields (filenames may contain LF), then LF-terminated text.
-function parseGitGrepRecords(
+function* parseGitGrepRecords(
   stdout: string,
   fieldCount: number,
   truncated: boolean,
-): Array<Array<string>> {
-  const records: Array<Array<string>> = [];
+): Generator<Array<string>> {
   let offset = 0;
   while (offset < stdout.length) {
     const fields: Array<string> = [];
@@ -645,14 +644,13 @@ function parseGitGrepRecords(
     if (lineEnd === -1) {
       if (truncated) break;
       fields.push(stdout.slice(offset));
-      records.push(fields);
+      yield fields;
       break;
     }
     fields.push(stdout.slice(offset, lineEnd));
-    records.push(fields);
+    yield fields;
     offset = lineEnd + 1;
   }
-  return records;
 }
 
 // Post-filter whole words: consuming boundary regexes swallow adjacent separators and widen ranges; \b misses punctuation edges.
@@ -1807,12 +1805,31 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     // Per line: the first match's byte column and every match's text, in order.
     const regexMatches = new Map<string, { readonly column: number; readonly texts: string[] }>();
     let rangesTruncated = false;
-    if (regexMode) {
+    if (regexMode && result.value.exitCode === 0) {
+      let rangePasses = passes.value;
+      // Only a complete, lossless single pass identifies every file that needs ranges.
+      if (
+        !rangePasses.reincluded &&
+        !result.value.stdoutTruncated &&
+        !result.value.stdoutInvalidUtf8
+      ) {
+        const paths = new Set<string>();
+        for (const [file] of parseGitGrepRecords(result.value.stdout, 3, false)) {
+          if (file) paths.add(file);
+        }
+        const pathspecs = [
+          ...Array.from(paths, (file) => `:(literal)${file}`),
+          ...rangePasses.main.pathspecs.filter((spec) => spec !== "."),
+        ];
+        if (paths.size && pathspecs.join(" ").length <= GIT_GREP_MAX_EXCLUDE_CHARS) {
+          rangePasses = { main: { ...rangePasses.main, pathspecs } };
+        }
+      }
       // Ranges come from git too: running the user's pattern in JS could backtrack without bound.
       const ranges = yield* runGitGrep(
         input.query,
         { ...options, regexMode, onlyMatching: true },
-        passes.value,
+        rangePasses,
       );
       // Without ranges, whole-word filtering would drop every hit and report no matches.
       if (Option.isNone(ranges) || ranges.value.exitCode > 1) return Option.none();
