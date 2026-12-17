@@ -524,6 +524,35 @@ describe("ThreadTitleRegenerationService", () => {
       }),
   );
 
+  it.effect("keeps the existing title when the provider returns only whitespace", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({
+        generateTitle: () => Effect.succeed({ title: " \n\t " }),
+      });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({
+          command: "command:title:blank:create",
+          thread: "thread:title:blank",
+        });
+        yield* dispatchUserMessage({
+          command: "command:title:blank:message",
+          threadId,
+          text: "Some conversation",
+        });
+        const requestId = yield* armRegeneration({ command: "command:title:blank:1", threadId });
+
+        yield* titleRegeneration.execute({ threadId, requestId, kind: { type: "regenerate" } });
+
+        const { thread } = yield* threads.getThreadProjection(threadId);
+        assert.equal(thread.title, "Seed title");
+        assert.isNotOk(thread.titleRegeneration);
+        assert.deepInclude(thread.lastTitleRegeneration, { requestId, status: "unchanged" });
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
   it.effect("clears the marker and keeps the title when generation fails", () =>
     Effect.gen(function* () {
       const harness = makeHarness({
