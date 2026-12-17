@@ -481,7 +481,8 @@ describe("resolveConfirmedSelectedRef", () => {
       "/worktree-b",
     ],
     ["the claimed worktree has moved to another branch", [], null],
-    ["the claimed worktree lists it but not as current", [listed], null],
+    ["the claimed worktree lists it but not as current", [{ ...listed, worktreePath: null }], null],
+    ["the claimed worktree is detached while rebasing it", [listed], "/worktree-b"],
     ["the read failed", null, null],
   ] as const)("%s", (_label, refs, expected) => {
     expect(resolveConfirmedSelectedRef(listed, refs === null ? null : { refs }).worktreePath).toBe(
