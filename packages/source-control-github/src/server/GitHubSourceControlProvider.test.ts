@@ -618,6 +618,76 @@ describe("GitHubSourceControlProvider writes", () => {
     }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)));
   });
 
+  it.effect(
+    "returns created pull request metadata from the REST 201 body and falls back to undefined when incomplete",
+    () => {
+      let response: GitHubRest.GitHubRestResponse = restResponse(
+        {
+          number: 42,
+          html_url: "https://github.com/acme/web/pull/42",
+          title: "Add optimization",
+          state: "open",
+          base: { ref: "main" },
+          head: { ref: "feature/perf" },
+        },
+        201,
+      );
+      const { layer } = harness({
+        remotes: remotesOutput(["origin", "git@github.com:acme/web.git"]),
+        api: { rest: () => Effect.succeed(response) },
+      });
+      return Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const bodyFile = yield* fs.makeTempFileScoped({ suffix: ".md" });
+        yield* fs.writeFileString(bodyFile, "Body");
+        const gh = yield* GitHubSourceControlProvider.make;
+        const createInput = {
+          cwd: "/repo",
+          baseRefName: "main",
+          headSelector: "feature/perf",
+          title: "Add optimization",
+          bodyFile,
+        };
+
+        assert.deepStrictEqual(yield* gh.createChangeRequest(createInput), {
+          number: 42,
+          title: "Add optimization",
+          url: "https://github.com/acme/web/pull/42",
+          baseRefName: "main",
+          headRefName: "feature/perf",
+        });
+
+        for (const incomplete of [
+          restResponse(undefined, 201),
+          restResponse({ number: 42 }, 201),
+          restResponse(
+            {
+              number: 0,
+              html_url: "https://github.com/acme/web/pull/42",
+              title: "Add optimization",
+              base: { ref: "main" },
+              head: { ref: "feature/perf" },
+            },
+            201,
+          ),
+          restResponse(
+            {
+              number: 42,
+              html_url: "   ",
+              title: "Add optimization",
+              base: { ref: "main" },
+              head: { ref: "feature/perf" },
+            },
+            201,
+          ),
+        ]) {
+          response = incomplete;
+          assert.isUndefined(yield* gh.createChangeRequest(createInput));
+        }
+      }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)));
+    },
+  );
+
   it.effect("creates a repository under an organization the viewer is not", () => {
     const requests: Array<string> = [];
     const { layer } = harness({

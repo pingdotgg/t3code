@@ -151,6 +151,10 @@ interface FakeProviderScenario {
   prListByRepository?: Record<string, ReadonlyArray<FakeChangeRequest>>;
   defaultBranch?: string;
   pullRequest?: FakeChangeRequest;
+  createdChangeRequest?: Pick<
+    ChangeRequest,
+    "number" | "title" | "url" | "baseRefName" | "headRefName"
+  >;
   repositoryCloneUrls?: Record<string, { url: string; sshUrl: string }>;
   failWith?: string;
   failCause?: unknown;
@@ -563,7 +567,7 @@ function createFakeSourceControlProvider(scenario: FakeProviderScenario = {}): {
           title: input.title,
           draft: "draft" in input ? input.draft : undefined,
           ...(input.private === undefined ? {} : { private: input.private }),
-        }),
+        }).pipe(Effect.map(() => scenario.createdChangeRequest)),
       getDefaultBranch: (input) =>
         record(input.cwd, { operation: "getDefaultBranch" }).pipe(
           Effect.map(() => {
@@ -5241,6 +5245,123 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           }),
         );
         expect(yield* heads("origin")).toEqual(["refs/heads/main"]);
+      }),
+  );
+
+  it.effect(
+    "createPullRequest uses metadata returned by createChangeRequest without a post-create lookup",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const originDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        yield* runGit(repoDir, ["checkout", "-b", "feature/direct"]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "direct.txt"), "direct\n");
+        yield* runGit(repoDir, ["add", "direct.txt"]);
+        yield* runGit(repoDir, ["commit", "-m", "Direct PR"]);
+
+        const directMetadata = {
+          number: 77,
+          title: "Direct PR",
+          url: "https://github.com/pingdotgg/codething-mvp/pull/77",
+          baseRefName: "main",
+          headRefName: "feature/direct",
+        };
+        const direct = yield* makeManager({
+          providerScenario: {
+            prListSequence: [[]],
+            createdChangeRequest: directMetadata,
+          },
+        });
+        expect(
+          yield* direct.manager.createPullRequest({
+            cwd: repoDir,
+            projectId: ProjectId.make("project-1"),
+            title: "Direct PR",
+            body: "Body",
+          }),
+        ).toEqual({
+          status: "created",
+          number: 77,
+          url: "https://github.com/pingdotgg/codething-mvp/pull/77",
+          baseBranch: "main",
+          headBranch: "feature/direct",
+          title: "Direct PR",
+        });
+        expect(listed(direct.providerCalls)).toHaveLength(1);
+
+        // When createChangeRequest returns undefined, it still falls back to a post-create lookup.
+        yield* runGit(repoDir, ["checkout", "-b", "feature/fallback", "main"]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "fallback.txt"), "fallback\n");
+        yield* runGit(repoDir, ["add", "fallback.txt"]);
+        yield* runGit(repoDir, ["commit", "-m", "Fallback PR"]);
+        const fallbackPr = {
+          number: 78,
+          title: "Fallback PR",
+          url: "https://github.com/pingdotgg/codething-mvp/pull/78",
+          baseRefName: "main",
+          headRefName: "feature/fallback",
+        };
+        const fallback = yield* makeManager({
+          providerScenario: {
+            prListSequence: [[], [fallbackPr]],
+          },
+        });
+        expect(
+          yield* fallback.manager.createPullRequest({
+            cwd: repoDir,
+            projectId: ProjectId.make("project-1"),
+            title: "Fallback PR",
+            body: "Body",
+          }),
+        ).toEqual({
+          status: "created",
+          number: 78,
+          url: "https://github.com/pingdotgg/codething-mvp/pull/78",
+          baseBranch: "main",
+          headBranch: "feature/fallback",
+          title: "Fallback PR",
+        });
+        expect(listed(fallback.providerCalls)).toHaveLength(2);
+
+        // Private PR creation also skips the post-create lookup when createChangeRequest returns metadata.
+        const companionDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["checkout", "-b", "sec/direct", "main"]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "sec.txt"), "sec\n");
+        yield* runGit(repoDir, ["add", "sec.txt"]);
+        yield* runGit(repoDir, ["commit", "-m", "Private direct PR"]);
+        const privateDirect = yield* makeManager({
+          providerScenario: {
+            privateRemote: { url: companionDir, repository: "pingdotgg/codething-mvp.private" },
+            prListSequence: [[]],
+            createdChangeRequest: {
+              number: 79,
+              title: "Private direct PR",
+              url: "https://example.test/@pingdotgg/codething-mvp/pull/79",
+              baseRefName: "main",
+              headRefName: "sec/direct",
+            },
+          },
+        });
+        expect(
+          yield* privateDirect.manager.createPullRequest({
+            cwd: repoDir,
+            projectId: ProjectId.make("project-1"),
+            title: "Private direct PR",
+            body: "Body",
+            private: true,
+          }),
+        ).toEqual({
+          status: "created",
+          number: 79,
+          url: "https://example.test/@pingdotgg/codething-mvp/pull/79",
+          baseBranch: "main",
+          headBranch: "sec/direct",
+          title: "Private direct PR",
+        });
+        expect(listed(privateDirect.providerCalls)).toHaveLength(1);
       }),
   );
 
