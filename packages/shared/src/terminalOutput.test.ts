@@ -206,6 +206,10 @@ describe("appendTerminalOutput under adversarial output", () => {
 
   it("keeps a combining mark that ends exactly where an overwrite starts", () => {
     expect(feed(["ab\u0301cd\u001b[3GX"]).text).toBe("ab\u0301Xd");
+    // The mark opens a new styled run but still belongs to the cell before it.
+    expect(terminalOutputPlainText(feed(["Cafe\u001b[31m\u0301X\u001b[0m\bZ"]).text)).toBe(
+      "Cafe\u0301Z",
+    );
   });
 
   it("moves back one tab stop per backtab count, as saved output does", () => {

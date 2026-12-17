@@ -194,8 +194,9 @@ function sliceLineRanges(
   let baseEnd = 0;
   for (const run of line) {
     if (col > last) break;
-    while (first < ranges.length && ranges[first]![1] <= col) first += 1;
     if (ASCII.test(run.text)) {
+      // Retire ranges only before a cell: a mark opening a later run still belongs to them.
+      while (first < ranges.length && ranges[first]![1] <= col) first += 1;
       const runEnd = col + run.text.length;
       for (let i = first; i < ranges.length && ranges[i]![0] < runEnd; i += 1) {
         const [start, end] = ranges[i]!;
