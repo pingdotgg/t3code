@@ -83,6 +83,7 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { AgentElapsed, WorkflowMemberElapsed } from "./AgentElapsed";
+import { SubagentMark } from "./SubagentMark";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { phaseElapsed } from "./ThreadLineageWorkflowRow";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
@@ -390,11 +391,14 @@ function RemoteSubagentRow(props: {
         }
         title={title}
         titleBadge={
-          <span className="shrink-0 text-2xs text-muted-foreground">
-            <T>
-              on <Var>{remoteChild.label}</Var>
-            </T>
-          </span>
+          <>
+            <SubagentMark childRef={childRef} status={row.status} />
+            <span className="shrink-0 text-2xs text-muted-foreground">
+              <T>
+                on <Var>{remoteChild.label}</Var>
+              </T>
+            </span>
+          </>
         }
         trailing={
           <SubagentRowTrailing
@@ -647,6 +651,14 @@ function SubagentRowItem(props: {
         title={title}
         titleBadge={
           <>
+            <SubagentMark
+              childRef={
+                childThreadId === null
+                  ? null
+                  : scopeThreadRef(ctx.threadRef.environmentId, childThreadId)
+              }
+              status={status}
+            />
             {openDot(childThreadId)}
             {row.childCount > 0 ? (
               <span className="inline-flex shrink-0 items-center gap-0.5 text-2xs text-muted-foreground">

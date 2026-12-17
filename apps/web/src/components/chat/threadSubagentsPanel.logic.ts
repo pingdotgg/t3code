@@ -19,6 +19,12 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+import {
+  deriveSonderMarkState,
+  shellMarkState,
+  type SonderMarkState,
+} from "../sonder/sonderMark.logic";
+
 export type PanelSubagentStopTarget = OverviewSubagentStopTarget;
 
 export function toSubagentElapsedInput(input: {
@@ -31,6 +37,19 @@ export function toSubagentElapsedInput(input: {
     startedAt: input.startedAt ? DateTime.formatIso(input.startedAt) : null,
     completedAt: input.completedAt ? DateTime.formatIso(input.completedAt) : null,
   };
+}
+
+export function subagentMarkState(
+  shell: Parameters<typeof shellMarkState>[0] | null,
+  status: OrchestrationV2TurnItemStatus,
+): SonderMarkState {
+  if (shell !== null) return shellMarkState(shell);
+  return deriveSonderMarkState({
+    planSteps: null,
+    working: status === "running" || status === "pending" || status === "waiting",
+    needsUser: false,
+    contextPercent: null,
+  });
 }
 
 export function projectionToTimingSource(

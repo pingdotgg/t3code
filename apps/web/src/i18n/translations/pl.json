@@ -10526,6 +10526,18 @@
   "5ccdfad88d67abce": "Ścieżka nawigacyjna wątku",
   "e250dd3ecc9f364a": ["Otwórz nadrzędny wątek: ", ["title"]],
   "8db02b98d4297404": ["Działania wątku dla ", ["title"]],
+  "3c63a2b469ed60dc": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " subagenty działają"],
+        "many": [["count"], " subagentów działa"],
+        "one": [["count"], " subagent działa"],
+        "other": [["count"], " subagentów działa"]
+      }
+    ]
+  ],
   "6776c8c65bce6d94": [
     "Nowy wątek w ",
     {

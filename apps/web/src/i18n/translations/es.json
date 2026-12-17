@@ -9538,6 +9538,16 @@
   "5ccdfad88d67abce": "Ruta de navegación del hilo",
   "e250dd3ecc9f364a": ["Abrir el hilo principal: ", ["title"]],
   "8db02b98d4297404": ["Acciones del hilo ", ["title"]],
+  "3c63a2b469ed60dc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " subagente en ejecución"],
+        "other": [["count"], " subagentes en ejecución"]
+      }
+    ]
+  ],
   "6776c8c65bce6d94": [
     "Nuevo hilo en ",
     {
