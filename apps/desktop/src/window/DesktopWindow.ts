@@ -903,6 +903,24 @@ export const make = Effect.gen(function* () {
         void runPromise(electronApp.quit);
       },
     });
+    const handleCloseTabShortcut = (
+      target: Electron.BrowserWindow,
+      event: Electron.Event,
+      input: Electron.Input,
+    ) => {
+      if (target.isDestroyed()) return;
+      const isCloseTab =
+        (environment.platform === "darwin" ? input.meta : input.control) &&
+        !input.alt &&
+        !input.shift &&
+        input.key.toLowerCase() === "w";
+      // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
+      target.webContents.setIgnoreMenuShortcuts(isCloseTab);
+      // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
+      if (input.type === "keyDown" && input.isAutoRepeat && isCloseTab) {
+        event.preventDefault();
+      }
+    };
     window.webContents.on("did-create-window", (popout, { frameName }) => {
       threadPopouts.set(frameName, popout);
       // The app runs in this window's page. A covered or minimized page stops its frames,
@@ -930,8 +948,12 @@ export const make = Effect.gen(function* () {
         });
       }
       popout.webContents.setWindowOpenHandler(openWebLink);
-      // A focused pop-out must not let the quit shortcut skip its confirmation.
-      popout.webContents.on("before-input-event", quitShortcutHandler);
+      // A focused pop-out must not let the quit shortcut skip its confirmation, and
+      // Cmd/Ctrl+W must reach its renderer instead of the hidden DevTools menu item.
+      popout.webContents.on("before-input-event", (event, input) => {
+        quitShortcutHandler(event, input);
+        handleCloseTabShortcut(popout, event, input);
+      });
       // The document must stay the empty one the app draws into.
       popout.webContents.on("will-navigate", (event, url) => {
         event.preventDefault();
@@ -986,19 +1008,7 @@ export const make = Effect.gen(function* () {
       quitShortcutHandler(event, input);
       if (window.isDestroyed()) return;
       altMenuTap?.onKey(input);
-      // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
-      window.webContents.setIgnoreMenuShortcuts(
-        (environment.platform === "darwin" ? input.meta : input.control) &&
-          !input.alt &&
-          !input.shift &&
-          input.key.toLowerCase() === "w",
-      );
-      // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
-      if (input.type !== "keyDown" || !input.isAutoRepeat) return;
-      const modifier = environment.platform === "darwin" ? input.meta : input.control;
-      if (modifier && !input.alt && !input.shift && input.key.toLowerCase() === "w") {
-        event.preventDefault();
-      }
+      handleCloseTabShortcut(window, event, input);
     });
     window.webContents.on("input-event", (_event, input) => {
       if (window.isDestroyed()) return;

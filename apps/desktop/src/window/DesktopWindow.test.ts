@@ -531,6 +531,7 @@ describe("DesktopWindow", () => {
   it.effect("leaves Cmd+W to the renderer and blocks repeated presses", () =>
     Effect.gen(function* () {
       const fakeWindow = makeFakeBrowserWindow();
+      const popout = makeFakeBrowserWindow();
       const createCount = yield* Ref.make(0);
       const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
       const layer = layerTest({
@@ -543,39 +544,47 @@ describe("DesktopWindow", () => {
         const desktopWindow = yield* DesktopWindow.DesktopWindow;
         yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
 
-        const beforeInput = fakeWindow.webContentsListeners.get("before-input-event");
-        if (!beforeInput) {
-          return yield* Effect.die("before-input-event listener was not registered");
+        const didCreateWindow = fakeWindow.webContentsListeners.get("did-create-window");
+        if (!didCreateWindow) {
+          return yield* Effect.die("did-create-window listener was not registered");
         }
+        didCreateWindow(popout.window, { frameName: "t3-thread-popout:1" });
 
-        let prevented = false;
-        const event = { preventDefault: () => (prevented = true) };
-        const input = {
-          type: "keyDown",
-          isAutoRepeat: true,
-          key: "W",
-          meta: true,
-          control: false,
-          alt: false,
-          shift: false,
-        };
-        beforeInput(event, input);
-        assert.isTrue(prevented);
+        for (const target of [fakeWindow, popout]) {
+          const beforeInput = target.webContentsListeners.get("before-input-event");
+          if (!beforeInput) {
+            return yield* Effect.die("before-input-event listener was not registered");
+          }
 
-        prevented = false;
-        beforeInput(event, { ...input, isAutoRepeat: false });
-        assert.isFalse(prevented);
+          let prevented = false;
+          const event = { preventDefault: () => (prevented = true) };
+          const input = {
+            type: "keyDown",
+            isAutoRepeat: true,
+            key: "W",
+            meta: true,
+            control: false,
+            alt: false,
+            shift: false,
+          };
+          beforeInput(event, input);
+          assert.isTrue(prevented);
 
-        prevented = false;
-        beforeInput(event, { ...input, meta: false });
-        assert.isFalse(prevented);
+          prevented = false;
+          beforeInput(event, { ...input, isAutoRepeat: false });
+          assert.isFalse(prevented);
 
-        assert.deepEqual(
-          fakeWindow.setIgnoreMenuShortcuts.mock.calls.map(([ignore]) => ignore),
-          [true, true, false],
-        );
-        beforeInput(event, { ...input, key: "r", isAutoRepeat: false });
-        assert.isFalse(fakeWindow.setIgnoreMenuShortcuts.mock.lastCall?.[0]);
+          prevented = false;
+          beforeInput(event, { ...input, meta: false });
+          assert.isFalse(prevented);
+
+          assert.deepEqual(
+            target.setIgnoreMenuShortcuts.mock.calls.map(([ignore]) => ignore),
+            [true, true, false],
+          );
+          beforeInput(event, { ...input, key: "r", isAutoRepeat: false });
+          assert.isFalse(target.setIgnoreMenuShortcuts.mock.lastCall?.[0]);
+        }
       }).pipe(Effect.provide(layer));
     }),
   );
