@@ -564,8 +564,7 @@ export function FleetGitGraph({
           y2={h - 4}
           stroke={PALETTE.sky}
           strokeWidth={1.5}
-          strokeDasharray="4 4"
-          strokeOpacity={0.65}
+          strokeOpacity={0.55}
         />
       ) : null}
       <Line

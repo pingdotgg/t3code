@@ -595,7 +595,7 @@ function ChapterBody({
 
         <View style={{ gap: 16, marginBottom: 8 }}>
           <ModelsSpectrumBar models={model.horizonModels} height={14} />
-          <View style={{ gap: 10 }}>
+          <View style={{ gap: 12 }}>
             {model.horizonModels.slice(0, 5).map((entry, idx) => {
               const [labelColor] = graphicModelInk(entry.provider, idx);
               return (
@@ -605,9 +605,6 @@ function ChapterBody({
                     flexDirection: "row",
                     justifyContent: "space-between",
                     alignItems: "baseline",
-                    borderBottomWidth: 1,
-                    borderBottomColor: "rgba(14,16,21,0.08)",
-                    paddingBottom: 6,
                   }}
                 >
                   <Text
@@ -1023,9 +1020,8 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
     void Share.share({ message: lines.join("\n") });
   };
 
-  const trackBg = chapter.dark ? "rgba(255,255,255,0.20)" : "rgba(14,16,21,0.16)";
-  const trackFill = chapter.ink;
-  const navBtnBg = chapter.dark ? "rgba(255,255,255,0.14)" : "rgba(14,16,21,0.10)";
+  const transportBg = chapter.dark ? "rgba(19,20,24,0.56)" : "rgba(14,16,21,0.08)";
+  const transportBorder = chapter.dark ? "rgba(255,255,255,0.12)" : "rgba(14,16,21,0.12)";
 
   return (
     <View
@@ -1033,70 +1029,28 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
         flex: 1,
         backgroundColor: chapter.bg,
         paddingHorizontal: 22,
-        paddingTop: insets.top + 10,
-        paddingBottom: insets.bottom + 16,
+        paddingTop: insets.top + 14,
+        paddingBottom: insets.bottom + 18,
       }}
     >
       <StatusBar barStyle={chapter.dark ? "light-content" : "dark-content"} />
-
-      <View style={{ flexDirection: "row", gap: 5, paddingBottom: 14 }}>
-        {chapters.map((item, idx) => (
-          <Pressable
-            key={item.id}
-            accessibilityRole="button"
-            accessibilityLabel={gt`Slide ${{ current: idx + 1 }} of ${{ total: chapters.length }}`}
-            onPress={() => setIndex(idx)}
-            style={{
-              height: 3.5,
-              flex: 1,
-              borderRadius: 99,
-              overflow: "hidden",
-              backgroundColor: trackBg,
-            }}
-          >
-            {idx <= activeIndex ? (
-              <View style={{ height: "100%", width: "100%", backgroundColor: trackFill }} />
-            ) : null}
-          </Pressable>
-        ))}
-      </View>
 
       <View
         style={{
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
-          paddingBottom: 8,
+          paddingBottom: 12,
         }}
       >
-        <Text style={{ color: chapter.ink, fontSize: 15, fontWeight: "700", letterSpacing: -0.2 }}>
+        <Text style={{ color: chapter.ink, fontSize: 18, fontWeight: "700", letterSpacing: -0.3 }}>
           T3 Code
         </Text>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
-          <Text style={{ color: chapter.dim, fontSize: 14, fontWeight: "600" }}>
-            <T>
-              Wrapped <Var>{WRAPPED_YEAR}</Var>
-            </T>
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Close Wrapped`}
-            onPress={onClose}
-            hitSlop={12}
-            style={{
-              width: 28,
-              height: 28,
-              borderRadius: 14,
-              backgroundColor: navBtnBg,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Text style={{ color: chapter.ink, fontSize: 15, fontWeight: "700", lineHeight: 17 }}>
-              ×
-            </Text>
-          </Pressable>
-        </View>
+        <Text style={{ color: chapter.ink, fontSize: 18, fontWeight: "600", letterSpacing: -0.3 }}>
+          <T>
+            Wrapped <Var>{WRAPPED_YEAR}</Var>
+          </T>
+        </Text>
       </View>
 
       <ChapterBody
@@ -1110,61 +1064,85 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
         onShare={handleShare}
       />
 
-      {activeIndex < lastIndex ? (
-        <View
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 14,
+          paddingTop: 12,
+        }}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Back`}
+          disabled={activeIndex === 0}
+          onPress={() => setIndex(Math.max(0, activeIndex - 1))}
           style={{
-            flexDirection: "row",
+            width: 46,
+            height: 46,
+            borderRadius: 23,
+            backgroundColor: transportBg,
+            borderWidth: 1,
+            borderColor: transportBorder,
             alignItems: "center",
-            justifyContent: "space-between",
-            paddingTop: 10,
+            justifyContent: "center",
+            opacity: activeIndex === 0 ? 0.35 : 1,
           }}
         >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Back`}
-            disabled={activeIndex === 0}
-            onPress={() => setIndex(Math.max(0, activeIndex - 1))}
-            style={{
-              paddingHorizontal: 18,
-              paddingVertical: 11,
-              borderRadius: 999,
-              backgroundColor: navBtnBg,
-              opacity: activeIndex === 0 ? 0.35 : 1,
-            }}
-          >
-            <Text style={{ color: chapter.ink, fontSize: 14, fontWeight: "700" }}>
-              <T>Back</T>
-            </Text>
-          </Pressable>
-
-          <Text
-            style={{
-              fontFamily: "monospace",
-              fontSize: 11,
-              fontWeight: "600",
-              color: chapter.dim,
-            }}
-          >
-            {String(activeIndex + 1).padStart(2, "0")} / {String(chapters.length).padStart(2, "0")}
+          <Text style={{ color: chapter.ink, fontSize: 22, fontWeight: "500", lineHeight: 24 }}>
+            ‹
           </Text>
+        </Pressable>
 
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Next`}
-            onPress={() => setIndex(Math.min(lastIndex, activeIndex + 1))}
-            style={{
-              paddingHorizontal: 22,
-              paddingVertical: 11,
-              borderRadius: 999,
-              backgroundColor: chapter.ink,
-            }}
-          >
-            <Text style={{ color: chapter.bg, fontSize: 14, fontWeight: "700" }}>
-              <T>Next</T>
-            </Text>
-          </Pressable>
-        </View>
-      ) : null}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={activeIndex === lastIndex ? gt`Replay` : gt`Next`}
+          onPress={() => {
+            if (activeIndex === lastIndex) {
+              setIndex(0);
+            } else {
+              setIndex(Math.min(lastIndex, activeIndex + 1));
+            }
+          }}
+          style={{
+            width: 46,
+            height: 46,
+            borderRadius: 23,
+            backgroundColor: transportBg,
+            borderWidth: 1,
+            borderColor: chapter.accent,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Text style={{ color: chapter.ink, fontSize: 18, fontWeight: "600", lineHeight: 20 }}>
+            {activeIndex === lastIndex ? "↻" : "▶"}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Next`}
+          disabled={activeIndex === lastIndex}
+          onPress={() => setIndex(Math.min(lastIndex, activeIndex + 1))}
+          style={{
+            width: 46,
+            height: 46,
+            borderRadius: 23,
+            backgroundColor: transportBg,
+            borderWidth: 1,
+            borderColor: transportBorder,
+            alignItems: "center",
+            justifyContent: "center",
+            opacity: activeIndex === lastIndex ? 0.35 : 1,
+          }}
+        >
+          <Text style={{ color: chapter.ink, fontSize: 22, fontWeight: "500", lineHeight: 24 }}>
+            ›
+          </Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -1207,31 +1185,19 @@ export function WrappedRouteScreen() {
       <View>
         <T3HorizonCover year={WRAPPED_YEAR} width={width} />
 
-        <View style={{ paddingHorizontal: 24, marginTop: 8, gap: 6 }}>
+        <View style={{ paddingHorizontal: 24, marginTop: 8, gap: 4, alignItems: "flex-end" }}>
           {machines.map((machine) => (
-            <View
+            <Text
               key={machine.environmentId}
-              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
+              numberOfLines={1}
+              style={{
+                color: machine.isConnected ? "rgba(244,239,230,0.88)" : "rgba(244,239,230,0.42)",
+                fontSize: 14,
+                fontWeight: "500",
+              }}
             >
-              <View
-                style={{
-                  width: 7,
-                  height: 7,
-                  borderRadius: 4,
-                  backgroundColor: machine.isConnected ? "#34D399" : "rgba(244,239,230,0.32)",
-                }}
-              />
-              <Text
-                numberOfLines={1}
-                style={{
-                  color: machine.isConnected ? "#F4EFE6" : "rgba(244,239,230,0.48)",
-                  fontSize: 15,
-                  fontWeight: "500",
-                }}
-              >
-                {machine.label}
-              </Text>
-            </View>
+              {machine.label}
+            </Text>
           ))}
         </View>
       </View>

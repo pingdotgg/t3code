@@ -21,7 +21,6 @@ import { useWrapped, useWrappedMachines } from "../../state/wrapped.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -705,8 +704,6 @@ function WrappedLoadedRunner() {
   const lastIndex = chapters.length - 1;
   const activeIndex = Math.max(0, Math.min(lastIndex, index));
   const chapter = chapters[activeIndex] ?? chapters[0]!;
-  const trackBg = chapter.dark ? "rgba(255,255,255,0.20)" : "rgba(14,16,21,0.16)";
-
   return (
     <View
       layout={{
@@ -714,30 +711,19 @@ function WrappedLoadedRunner() {
         paddingLeft: insets.left + 20,
         paddingRight: insets.right + 20,
         paddingBottom: insets.bottom + 16,
-        paddingTop: 12,
+        paddingTop: 14,
         gap: 12,
       }}
       style={{ background: chapter.bg }}
     >
-      <View layout={{ flexDirection: "row", gap: 5 }}>
-        {chapters.map((item, idx) => (
-          <Pressable
-            key={item.id}
-            onPress={() => setIndex(idx)}
-            layout={{ flex: 1, height: 4 }}
-            style={{ background: idx <= activeIndex ? chapter.ink : trackBg, cornerRadius: 2 }}
-          />
-        ))}
-      </View>
-
       <View
         layout={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}
       >
-        <Text fontSize={14} fontWeight="bold" color={chapter.ink}>
+        <Text fontSize={17} fontWeight="bold" color={chapter.ink}>
           T3 Code
         </Text>
-        <Text fontSize={12} fontWeight="semibold" color={chapter.dim}>
-          {`${String(activeIndex + 1).padStart(2, "0")} / ${String(chapters.length).padStart(2, "0")}`}
+        <Text fontSize={17} fontWeight="semibold" color={chapter.ink}>
+          {m(msg`Wrapped ${{ year: WRAPPED_YEAR }}`)}
         </Text>
       </View>
 
@@ -747,21 +733,25 @@ function WrappedLoadedRunner() {
         </ScrollPage>
       </View>
 
-      {activeIndex < lastIndex ? (
-        <View layout={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}>
-          <Button
-            label={m(msg("Back"))}
-            tone="secondary"
-            disabled={activeIndex === 0}
-            onPress={() => setIndex(Math.max(0, activeIndex - 1))}
-          />
-          <Button
-            label={m(msg("Next"))}
-            tone="primary"
-            onPress={() => setIndex(Math.min(lastIndex, activeIndex + 1))}
-          />
-        </View>
-      ) : null}
+      <View layout={{ flexDirection: "row", justifyContent: "center", gap: 14 }}>
+        <Button
+          label="‹"
+          tone="secondary"
+          disabled={activeIndex === 0}
+          onPress={() => setIndex(Math.max(0, activeIndex - 1))}
+        />
+        <Button
+          label={activeIndex === lastIndex ? "↻" : "›"}
+          tone="primary"
+          onPress={() => {
+            if (activeIndex === lastIndex) {
+              setIndex(0);
+            } else {
+              setIndex(Math.min(lastIndex, activeIndex + 1));
+            }
+          }}
+        />
+      </View>
     </View>
   );
 }
