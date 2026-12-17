@@ -51,6 +51,7 @@ function agentSliceMemoryLimits(totalBytes: number, hasSwap: boolean) {
 }
 
 export interface ScopeState {
+  readonly controlGroup: string;
   readonly loadState: string;
   readonly activeState: string;
   readonly result: string;
@@ -101,6 +102,10 @@ const STOPPING_POLL_ATTEMPTS = 20;
 const CLEAR_FAILED_INTERVAL = "1 second";
 const CLEAR_FAILED_ATTEMPTS = 120;
 const MAX_TRACKED_THREADS = 500;
+
+// GnuPG's per-user daemons autostart inside the agent that first ran gpg, but serve the whole
+// login session. `comm` is a bare name on Linux and the executable path on macOS.
+export const GNUPG_USER_DAEMON = /(?:^|\/)(?:gpg-agent|dirmngr|keyboxd|scdaemon)$/;
 
 const unitName = (name: string, suffix: string) =>
   `t3code-${name}-${NodeCrypto.randomUUID().slice(0, 8)}.${suffix}`;
@@ -226,6 +231,7 @@ export const make = Effect.gen(function* () {
       }
       const systemdRun = yield* resolve("systemd-run", hostEnvironment);
       const systemctl = yield* resolve("systemctl", hostEnvironment);
+      const busctl = yield* resolve("busctl", hostEnvironment);
       if (systemdRun === null || systemctl === null) {
         yield* Effect.logInfo("Agent scopes are off: systemd-run or systemctl not found");
         return undefined;
@@ -310,6 +316,7 @@ export const make = Effect.gen(function* () {
       return {
         systemdRun,
         systemctl,
+        busctl,
         runtimeDir,
         supportsOomPolicy,
         applyMemoryLimits,
@@ -338,6 +345,7 @@ export const make = Effect.gen(function* () {
     const cgroupEvents = controlGroup ? yield* readCgroupFile(controlGroup, "cgroup.events") : "";
     const populated = parseCgroupCounter(cgroupEvents, "populated");
     return {
+      controlGroup,
       loadState: values.get("LoadState") ?? "",
       activeState: values.get("ActiveState") ?? "",
       result: values.get("Result") ?? "",
@@ -423,6 +431,46 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  // Stopping a scope kills its whole cgroup, so GnuPG daemons move to a scope of their own first,
+  // as `systemd-run --scope` does for itself. They land in app.slice, where they outlive the server.
+  const spareGnuPgDaemons = Effect.fn("agentScope.spareGnuPgDaemons")(function* (
+    busctl: string,
+    controlGroup: string,
+  ) {
+    const pids = (yield* readCgroupFile(controlGroup, "cgroup.procs")).split("\n").filter(Boolean);
+    const daemons = yield* Effect.forEach(
+      pids,
+      (pid) =>
+        fileSystem.readFileString(`/proc/${pid}/comm`).pipe(
+          Effect.map((comm) => (GNUPG_USER_DAEMON.test(comm.trim()) ? [pid] : [])),
+          Effect.orElseSucceed(() => []),
+        ),
+      { concurrency: "unbounded" },
+    ).pipe(Effect.map((found) => found.flat()));
+    if (daemons.length === 0) return;
+    // A failed move leaves the daemons to the stop, as before.
+    yield* run(busctl, [
+      "--user",
+      "call",
+      "org.freedesktop.systemd1",
+      "/org/freedesktop/systemd1",
+      "org.freedesktop.systemd1.Manager",
+      "StartTransientUnit",
+      "ssa(sv)a(sa(sv))",
+      unitName("gnupg", "scope"),
+      "fail",
+      "2",
+      "PIDs",
+      "au",
+      String(daemons.length),
+      ...daemons,
+      "CollectMode",
+      "s",
+      "inactive-or-failed",
+      "0",
+    ]);
+  });
+
   const stop = Effect.fn("AgentScope.stop")(function* (unit: string) {
     if (!unit.startsWith("t3code-") || !unit.endsWith(".scope")) return;
     const scope = yield* systemd;
@@ -446,6 +494,8 @@ export const make = Effect.gen(function* () {
       (state.oomKills === undefined || state.oomKills > 0)
     )
       return;
+    if (scope.busctl !== null && state.controlGroup.length > 0)
+      yield* spareGnuPgDaemons(scope.busctl, state.controlGroup);
     const stopped = yield* run(scope.systemctl, ["--user", "stop", "--no-block", unit]);
     if (stopped._tag === "None" || stopped.value.code !== 0) {
       yield* Effect.logWarning("Could not stop an exited agent's scope", {

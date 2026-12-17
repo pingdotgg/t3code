@@ -104,6 +104,7 @@ import {
   mcpAppToolResourceUri,
 } from "@t3tools/shared/mcpApp";
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import { GNUPG_USER_DAEMON } from "../../process/agentScope.ts";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
@@ -624,10 +625,6 @@ function killClaudeDescendant(row: ClaudeProcessRow) {
   } catch {}
 }
 
-// GnuPG's per-user daemons inherit T3CODE_CLAUDE_CLI when a signed commit starts them, but they
-// outlive the CLI and cache the passphrase for the whole login session.
-const GNUPG_USER_DAEMON_EXECUTABLE = /(?:^|\/)(?:gpg-agent|dirmngr|keyboxd|scdaemon)$/;
-
 /** Drops GnuPG user daemons from leftovers; an unknown executable stays killable. */
 export function selectKillableClaudeDescendants(
   rows: ReadonlyArray<ClaudeProcessRow>,
@@ -639,7 +636,7 @@ export function selectKillableClaudeDescendants(
       const executables = parsePsExecutablePaths(psCommOutput);
       return rows.filter((row) => {
         const executable = executables.get(row.pid);
-        return executable === undefined || !GNUPG_USER_DAEMON_EXECUTABLE.test(executable);
+        return executable === undefined || !GNUPG_USER_DAEMON.test(executable);
       });
     }),
   );
