@@ -347,7 +347,12 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 -import {codes, types} from 'micromark-util-symbol'
 +import {markdownLineEnding, markdownLineEndingOrSpace} from 'micromark-util-character'
 +import {codes, constants, types} from 'micromark-util-symbol'
-@@ -42,6 +42,16 @@
+@@ -19,3 +19,4 @@
+ export function mathText(options) {
++  const labelScans = new WeakMap()
+   const options_ = options || {}
+   let single = options_.singleDollarTextMath
+@@ -42,6 +43,17 @@
      let size
      /** @type {Token} */
      let token
@@ -358,13 +363,14 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +    let slashes = 0
 +    let previousData
 +    let beforeData
++    const beforeMath = self.events.length
 +    let brackets = 0
 +    let destination = 0
 +    let labelEnd = false
  
      return start
  
-@@ -89,6 +99,16 @@
+@@ -89,6 +101,16 @@
        }
  
        effects.exit('mathTextSequence')
@@ -381,7 +387,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
        return between(code)
      }
  
-@@ -103,13 +123,14 @@
+@@ -103,13 +125,14 @@
       * @type {State}
       */
      function between(code) {
@@ -397,7 +403,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
          return sequenceClose(code)
        }
  
-@@ -144,6 +165,31 @@
+@@ -144,6 +167,31 @@
       * @type {State}
       */
      function data(code) {
@@ -429,7 +435,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
        if (
          code === codes.eof ||
          code === codes.space ||
-@@ -161,3 +207,46 @@
+@@ -161,3 +209,61 @@
 +    function finish(code) {
 +      effects.exit('mathTextSequence')
 +      effects.exit('mathText')
@@ -439,44 +445,59 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +    // The enclosing label owns its closing bracket, as in [$[0,1)$](url).
 +    function inLabel() {
 +      const events = self.events
-+      const floor = Math.max(0, events.length - constants.linkReferenceSizeMax)
-+      for (let i = events.length - 1; i >= floor; i--) {
++      // Reuse the last scan unless the tokenizer rewound or closed that label.
++      const last = labelScans.get(events)
++      const reuse = last && events[last.end - 1] === last.event && !last.label?._balanced
++      const floor = reuse ? last.end : 0
++      let label = reuse ? last.label : undefined
++      for (let i = beforeMath - 1; i >= floor; i--) {
 +        const token = events[i][1]
-+        if (token.type === types.labelLink || token.type === types.labelImage) {
-+          if (!token._balanced) return !token._inactive
++        if ((token.type === types.labelLink || token.type === types.labelImage) && !token._balanced) {
++          label = token
++          break
 +        }
 +      }
-+      return false
++      labelScans.set(events, {end: beforeMath, event: events[beforeMath - 1], label})
++      return label && !label._inactive
 +    }
 +
 +    function labelTail(effects, ok, nok) {
 +      let depth = brackets
++      let mathBrackets = 0
 +      let escaped = false
 +      let remaining = constants.linkReferenceSizeMax
 +      return inside
 +
 +      function inside(code) {
 +        if (code === codes.eof || markdownLineEnding(code) || remaining-- === 0) return nok(code)
-+        // A nested interval can close with a parenthesis, as in $5 for [$[0,1)$](url).
-+        if (!escaped && depth > brackets) {
-+          if (code === codes.leftParenthesis) depth++
-+          if (code === codes.rightParenthesis) depth--
++        // The dollar we are testing can instead open math in the label.
++        // Keep both readings until ](, since $[0,1)$ has an unmatched [.
++        if (!escaped && code === codes.dollarSign && depth > brackets) {
++          mathBrackets = depth - brackets
 +        }
 +        if (!escaped && code === codes.leftSquareBracket) depth++
-+        if (!escaped && code === codes.rightSquareBracket && --depth === 0) {
-+          effects.consume(code)
-+          return next => next === codes.leftParenthesis ? ok(next) : nok(next)
++        if (!escaped && code === codes.rightSquareBracket) {
++          depth--
++          if (depth === 0 || depth === mathBrackets) {
++            effects.consume(code)
++            return afterBracket
++          }
 +        }
 +        escaped = !escaped && code === codes.backslash
 +        effects.consume(code)
 +        return inside
++      }
++
++      function afterBracket(code) {
++        if (code === codes.leftParenthesis) return ok(code)
++        return depth === 0 ? nok(code) : inside(code)
 +      }
 +    }
 +
      /**
       * In closing sequence.
       *
-@@ -179,9 +268,30 @@
+@@ -179,9 +285,30 @@
  
        // Done!
        if (size === sizeOpen) {

@@ -466,6 +466,7 @@ describe("wordsHast", () => {
     "Edit [$verify-pr](/skills/verify-pr/SKILL.md:6) and [$fixup-external](/skills/fixup-external/SKILL.md:6).",
     "Pay $5 for [page.ts](src/(app)/$id/page.ts).",
     "Pay $5 for [routes/$id/[slug].tsx](/r/routes/$id/[slug].tsx).",
+    "Pay $5 for [src/$org/[draft(v2].md](<src/$org/[draft(v2].md>).",
     "Pay $5 for [\\_app.$id.tsx](/repo/_app.%24id.tsx).",
     "Open [route.$org.{-$tab}.tsx](/repo/route.$org.{-$tab}.tsx).",
     "Open [$org-$repo.ts](/repo/%24org-%24repo.ts:6).",
