@@ -108,4 +108,47 @@ describe("Spec: Provider Sessions", () => {
       }),
     );
   });
+  // Claude's session-wide probe also counts crons and wakeups the thread never shows; only the
+  // thread's own work may refuse a change that replaces its session.
+  it.effect.each([
+    { name: "session-only schedules", thread: false, accepted: true },
+    { name: "the thread's own background work", thread: true, accepted: false },
+  ])(
+    "a runtime mode change on an idle thread with $name is accepted: $accepted",
+    ({ thread, accepted }) => {
+      const story = Story.make({
+        name: `session-runtime-mode-bg-${thread ? "thread" : "session"}`,
+        providers: {
+          codex: {
+            driver: "codex",
+            capabilities: {
+              sessions: {
+                supportsMultipleProviderThreadsPerSession: false,
+                supportsRuntimeModeSwitchInSession: false,
+              },
+            },
+            pendingBackgroundWork: { session: true, thread },
+          },
+        },
+      });
+      const t1 = Thread.ref(`runtime-mode-bg-${thread ? "thread" : "session"}`);
+      return story(
+        Story.runningTurn(t1, "schedule a cron"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed"]),
+        Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+        ...(accepted
+          ? []
+          : [
+              Story.rejected(
+                "OrchestratorDispatchError",
+                /still running background agents or commands/,
+              ),
+            ]),
+        Story.projection(t1, (p) => {
+          assert.equal(p.thread.runtimeMode, accepted ? "approval-required" : "full-access");
+        }),
+      );
+    },
+  );
 });

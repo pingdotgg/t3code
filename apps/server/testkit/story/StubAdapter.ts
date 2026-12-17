@@ -35,6 +35,8 @@ export interface StoryProviderConfig {
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
+  /** Answers for the session-wide and per-thread background work probes. */
+  readonly pendingBackgroundWork?: { readonly session: boolean; readonly thread: boolean };
   readonly continuationKey?: string;
   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapter["Service"]["planSelectionTransition"];
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];
@@ -83,6 +85,7 @@ export const make = (input: {
   const instanceId = ProviderInstanceId.make(input.key);
   const driver = ProviderDriverKind.make(input.config.driver ?? input.key);
   const capabilities = capabilitiesOf(input.config);
+  const { pendingBackgroundWork } = input.config;
   const providerThreadIdOf = (threadId: ThreadId) =>
     ProviderThreadId.make(`provider-thread:${instanceId}:${threadId}`);
 
@@ -188,6 +191,12 @@ export const make = (input: {
         ...(input.config.backgroundTasksEndWithProcess === true
           ? { backgroundTasksEndWithProcess: true as const }
           : {}),
+        ...(pendingBackgroundWork === undefined
+          ? {}
+          : {
+              hasPendingBackgroundWork: Effect.succeed(pendingBackgroundWork.session),
+              hasPendingBackgroundWorkForThread: () => Effect.succeed(pendingBackgroundWork.thread),
+            }),
         events: Stream.fromQueue(events),
         ensureThread: Effect.fn("Story.StubAdapter.ensureThread")(function* ({ threadId }) {
           if (input.config.scriptEnsureThread) {
