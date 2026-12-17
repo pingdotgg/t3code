@@ -4960,6 +4960,10 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           turn1LastSubagent?.type === "subagent.updated" ? turn1LastSubagent.subagent.status : null,
           "idle",
         );
+        const idleStartedAt =
+          turn1LastSubagent?.type === "subagent.updated"
+            ? turn1LastSubagent.subagent.startedAt
+            : null;
 
         // Turn 2 wakes the existing parked worker via post_message; write Round 2 entries
         // before reactivation so the restarted follower reads them deterministically on first poll.
@@ -5006,6 +5010,10 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         assert.equal(
           reactivated?.type === "subagent.updated" ? reactivated.subagent.runId : null,
           RunId.make("run-antigravity-wake-2"),
+        );
+        assert.notDeepEqual(
+          reactivated?.type === "subagent.updated" ? reactivated.subagent.startedAt : null,
+          idleStartedAt,
         );
 
         const isRound2Reply = (event: ProviderAdapter.ProviderAdapterV2Event) =>
@@ -6021,6 +6029,10 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         assert.equal(
           reactivated?.type === "subagent.updated" ? reactivated.subagent.runId : null,
           RunId.make("run-antigravity-wake-2"),
+        );
+        assert.notDeepEqual(
+          reactivated?.type === "subagent.updated" ? reactivated.subagent.startedAt : null,
+          idleStartedAt,
         );
       }).pipe(Effect.provide(layerSession)),
   );
