@@ -49,6 +49,7 @@ function makeRepositoryService(
         }),
       discardClone: () => Effect.void,
       publishRepository: () => Effect.die("unused in ProjectCloneTracker tests"),
+      publishHost: () => Effect.die("unused in ProjectCloneTracker tests"),
       ...overrides,
     }),
   );
