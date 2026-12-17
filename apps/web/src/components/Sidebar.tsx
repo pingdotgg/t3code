@@ -3068,6 +3068,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ]),
           position,
           source,
+          { inPage: true },
         ),
       );
       if (clicked._tag === "Failure" || clicked.value === null) return;
@@ -3363,7 +3364,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ),
             position,
             source,
-            { minWidth: 176 },
+            { minWidth: 176, inPage: true },
           ),
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;
