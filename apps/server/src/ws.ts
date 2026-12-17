@@ -1276,13 +1276,16 @@ const SPLIT_WS_RPC_PREFIXES = [
   "provider",
   "orchestration",
 ] as const;
+// Handler requirements are derived across each group. Keep the Spaces methods
+// in their own group so the two upstream groups stay below TypeScript's limit.
+type NonSpacesWsRpc = Exclude<RemainingWsRpc, SpacesWsRpc>;
 type SplitWsRpc = Extract<
-  RemainingWsRpc,
+  NonSpacesWsRpc,
   { readonly _tag: `${(typeof SPLIT_WS_RPC_PREFIXES)[number]}.${string}` }
 >;
 const isRemainingWsRpc = (rpc: ServerWsRpc): rpc is RemainingWsRpc =>
   !EXTRACTED_WS_RPC_TAGS.has(rpc._tag);
-const isSplitWsRpc = (rpc: RemainingWsRpc): rpc is SplitWsRpc =>
+const isSplitWsRpc = (rpc: NonSpacesWsRpc): rpc is SplitWsRpc =>
   SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
 const isOtherWsRpc = (
   rpc: RemainingWsRpc,

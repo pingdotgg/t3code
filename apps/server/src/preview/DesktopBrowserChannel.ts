@@ -304,7 +304,7 @@ const make = Effect.gen(function* () {
       return send({ type: "turn", threadId, active });
     }),
     attachHost: Effect.fn("DesktopBrowserChannel.attachHost")(function* (transport) {
-      if (fds !== null) {
+      if (options.refusesRemoteHost) {
         return yield* new DesktopBrowserHostUnavailableError({ reason: "bundled-host" });
       }
       return yield* register(transport);

@@ -57,7 +57,6 @@ import {
 } from "../../src/connection/pullRequestRoutingPermissions.ts";
 import type * as EnvironmentRegistry from "../../src/connection/registry.ts";
 import type * as EnvironmentSupervisor from "../../src/connection/supervisor.ts";
-// oxlint-disable-next-line t3code/no-rpc-permission-bypass -- testkit wires real command permission guard for direct router stories
 import { RpcPermissionGuard } from "../../src/rpc/client.ts";
 import { createCommandPermissions } from "../../src/state/commandPermissions.ts";
 import { createIssueEnvironmentAtoms } from "../../src/state/issues.ts";

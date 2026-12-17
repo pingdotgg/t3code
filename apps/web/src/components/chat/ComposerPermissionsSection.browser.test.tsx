@@ -304,7 +304,7 @@ it("focuses the checked permission and navigates with Left and Right arrows in a
 
   await press("ArrowRight");
   expect(popoutWindow.document.activeElement?.getAttribute("aria-label")).toBe("Full access");
-  });
+});
 
 const instanceId = ProviderInstanceId.make("codex");
 const entries = deriveProviderInstanceEntries([

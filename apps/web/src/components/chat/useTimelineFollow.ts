@@ -362,7 +362,6 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     boundaryScrollRef.current = null;
   };
   const cancelBoundaryScrollStable = useStableCallback(cancelBoundaryScroll);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels a pending history fetch or scroll when its visit ends
   useLayoutEffect(
     () => () => {
       if (boundaryScrollRef.current?.visit === visit) cancelBoundaryScrollStable();

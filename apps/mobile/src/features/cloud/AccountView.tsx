@@ -29,7 +29,6 @@ export function AccountView(props: { readonly onClose: () => void }) {
 
   // Clerk reports sign-in and sign-out only through its auth store (the native views and the
   // T3 Connect page can each change it), so this follows that store.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the sheet when Clerk's auth store reports a sign-in or sign-out
   useEffect(() => {
     if (shownSignedIn !== null && isLoaded && (isSignedIn === true) !== shownSignedIn) onClose();
   }, [isLoaded, isSignedIn, onClose, shownSignedIn]);

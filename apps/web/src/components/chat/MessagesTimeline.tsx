@@ -842,7 +842,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     reportLeftEnd,
     restoreReady,
   ]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the opening user message in place as LegendList's rows resize after the restore
   useLayoutEffect(() => {
     const list = listRef.current;
     const viewport = attachedViewport;

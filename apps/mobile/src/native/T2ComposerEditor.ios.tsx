@@ -235,7 +235,6 @@ export function ComposerEditor({
   /* oxlint-disable react/refs -- Native controlled edits must reconcile against the last acknowledged native event before sending the next payload. */
   const resetGeneration = readResetGeneration();
   const pendingProviders = useRef(0);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a replaced native view cannot send its final image provider count
   useLayoutEffect(
     () => () => {
       if (pendingProviders.current > 0) onPasteImagesPending?.(-pendingProviders.current);
