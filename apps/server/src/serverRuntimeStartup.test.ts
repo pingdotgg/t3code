@@ -403,7 +403,7 @@ const layerStartupDependencies = (options: {
                 instanceId: input.modelSelection.instanceId,
               }),
             )),
-        checkWorktreeBase: () => Effect.void,
+        checkWorktreeBase: () => Effect.undefined,
         isNonGitProject: () => Effect.succeed(false),
         childWorktreeRepositories: () => Effect.undefined,
         resolveClientWorkspaceStrategy: () => Effect.succeed({ type: "root" }),
