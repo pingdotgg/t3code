@@ -26,6 +26,7 @@ import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapt
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import {
   ClaudeAgentSdkQueryRunnerError,
+  claudeViewedIdlePolicy,
   ClaudeProviderCapabilities,
   type ClaudeAdapterDriverEnv,
 } from "../../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
@@ -201,6 +202,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       instanceId,
       driver: DRIVER_KIND,
       hasNeedsOwnTurn: true,
+      viewedIdlePolicy: claudeViewedIdlePolicy,
       getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       loadModule: () => import("../../orchestration-v2/Adapters/ClaudeAdapter.ts"),

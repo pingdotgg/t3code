@@ -1622,13 +1622,33 @@ it.effect.each([
     runtimeIdleTimeoutMs: 30 * 60_000,
     minutes: 30,
   },
+  {
+    resume: "its own idle timeout and a viewer of its only thread",
+    supportsNativeResume: true,
+    canResumeAfterRestart: true,
+    runtimeIdleTimeoutMs: 2 * 60_000,
+    viewed: true,
+    singleThread: true,
+    minutes: 8,
+  },
 ])(
   "ProviderSessionManagerV2 releases an idle session with $resume after $minutes minutes",
-  ({ supportsNativeResume, canResumeAfterRestart, runtimeIdleTimeoutMs, viewed, minutes }) =>
+  ({
+    supportsNativeResume,
+    canResumeAfterRestart,
+    runtimeIdleTimeoutMs,
+    viewed,
+    singleThread,
+    minutes,
+  }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const capabilities = {
         ...CodexCapabilities,
+        sessions: {
+          ...CodexCapabilities.sessions,
+          supportsMultipleProviderThreadsPerSession: singleThread !== true,
+        },
         turns: { ...CodexCapabilities.turns, supportsNativeResume },
       };
       yield* Effect.gen(function* () {
@@ -1651,8 +1671,8 @@ it.effect.each([
           modelSelection,
           runtimePolicy,
         });
-        if (viewed) {
-          yield* (yield* ThreadViewers.ThreadViewers).view(threadId);
+        if (viewed) yield* (yield* ThreadViewers.ThreadViewers).view(threadId);
+        if (viewed && !singleThread) {
           const thread = { idAllocator, threadId, providerSessionId, now: yield* DateTime.now };
           const previous = makeProviderThread({ ...thread, nativeThreadId: "before-clear" });
           yield* runtime.resumeThread({ providerThread: previous });
@@ -1664,7 +1684,7 @@ it.effect.each([
         }
         yield* TestClock.adjust(minutes * 60_000 - 1_000);
         assert.isTrue(yield* manager.isLive(providerSessionId));
-        if (viewed) {
+        if (viewed && !singleThread) {
           assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["before-clear"]);
         }
         yield* TestClock.adjust("1 second");
