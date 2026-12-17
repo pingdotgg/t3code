@@ -1843,7 +1843,7 @@ function deriveThreadFeedRunFolds(
         const spanStarts = [
           startIndex,
           ...group.wakeSegments.flatMap((wake) =>
-            wake.startIndex > startIndex && wake.startIndex < endIndex ? [wake.startIndex] : [],
+            wake.startIndex >= startIndex && wake.startIndex < endIndex ? [wake.startIndex] : [],
           ),
         ];
         const segmentMs = spanStarts.reduce<number | null>((total, spanStart, spanIndex) => {
