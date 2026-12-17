@@ -6243,6 +6243,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? command.checksPending
               : existing.snapshot?.checksState === "pending" ||
                 existing.endedWatch?.checksPending === true;
+          const restartedRun =
+            checksPendingAtStart && (existing.endedWatch?.owedChecks ?? []).length === 0;
           const watch =
             command.type === "thread.pull-request-watch.sync"
               ? existing.watch?.startedAt === command.startedAt
@@ -6259,21 +6261,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       passedChecks: [],
                       conflicting: false,
                       // Watching again must not repeat check or conflict news the last watch told.
-                      // Checks pending again on the head may be a new run that the remembered pass
-                      // would silence, so it is dropped. The checks baseline then keeps a gate
-                      // already green at the first read from being news again until all of CI settles.
+                      // Checks pending again with nothing owed are a restarted run, though: the
+                      // pass the last watch told would silence its wake. Owed optional work keeps
+                      // the pass, so the owed wake still comes once.
                       ...(existing.endedWatch && {
                         headSha: existing.endedWatch.headSha,
                         failedChecks: existing.endedWatch.failedChecks,
-                        passed: checksPendingAtStart ? false : existing.endedWatch.passed,
-                        passedChecks: checksPendingAtStart ? [] : existing.endedWatch.passedChecks,
+                        passed: restartedRun ? false : existing.endedWatch.passed,
+                        passedChecks: restartedRun ? [] : existing.endedWatch.passedChecks,
                         conflicting: existing.endedWatch.conflicting,
                         rebaseRequired: existing.endedWatch.rebaseRequired,
                       }),
-                      awaitingBaseline: !existing.endedWatch
-                        ? "all"
-                        : (existing.endedWatch.awaitingBaseline ??
-                          (checksPendingAtStart ? "checks" : undefined)),
+                      awaitingBaseline: existing.endedWatch
+                        ? existing.endedWatch.awaitingBaseline
+                        : "all",
                       ...(existing.endedWatch?.owedChecks !== undefined && {
                         owedChecks: existing.endedWatch.owedChecks,
                       }),

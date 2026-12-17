@@ -289,10 +289,15 @@ describe("PullRequestWatchService", () => {
 
   // regression: #56993 a CI run restarted on the same head (draft -> ready) is pending while the
   // summary rollup still reports the earlier run passing, so the watch never woke for it.
-  it.effect("does not report checks passing while a restarted run on the head is pending", () =>
+  it.effect.each([
+    { owedChecks: undefined, passedChecks: [] },
+    // Optional work the last watch owed a wake keeps its pass, so the owed wake comes once.
+    { owedChecks: ["check-1"], passedChecks: ["check-0"] },
+  ])("rewatches a pending head with owed checks $owedChecks", ({ owedChecks, passedChecks }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const endedWatch = {
+          ...(owedChecks && { owedChecks }),
           startedAt: "2026-08-19T00:00:00.000Z",
           headSha: "aaaaaaaaaa",
           failedChecks: [],
@@ -305,7 +310,7 @@ describe("PullRequestWatchService", () => {
         };
         const harness = yield* makeHarness({
           readChecksState: "passing",
-          readCheckStatuses: ["pending"],
+          readCheckStatuses: owedChecks ? ["success", "pending"] : ["pending"],
           thread: makeThread([makeLink(9, { headBranch: "feature", endedWatch })]),
         });
         const result = yield* harness.setWatching(true, {
@@ -316,14 +321,13 @@ describe("PullRequestWatchService", () => {
         expect(command?.type === "thread.pull-request.watch" ? command.checksPending : null).toBe(
           true,
         );
-        // The earlier pass must not silence the restarted run, nor a gate still green repeat it.
+        // The earlier run's pass must not suppress the wake for the restarted run.
         const persisted = yield* harness.getThread();
         const watch = persisted?.pullRequests?.find((link) => link.number === 9)?.watch;
         expect(watch).toMatchObject({
-          passed: false,
-          passedChecks: [],
+          passed: passedChecks.length > 0,
+          passedChecks,
           checksPending: true,
-          awaitingBaseline: "checks",
         });
       }),
     ),
