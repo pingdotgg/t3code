@@ -126,15 +126,20 @@ describe("Antigravity Auto", () => {
     expect(antigravitySessionMode("auto", modeState)).toBe(expected);
   });
 
+  const sessionOffering = (...ids: ReadonlyArray<string>) => ({
+    modeState: { currentModeId: "default", availableModes: ids.map((id) => ({ id, name: id })) },
+  });
+  const autoSession = sessionOffering("default", "auto");
+
   it.each(["execute"] as const)("asks about the %s requests agy's Auto sends", (kind) => {
     const request = {
       sessionId: "session-1",
       toolCall: { toolCallId: "call-1", title: "Tool call", kind },
       options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
     } satisfies EffectAcpSchema.RequestPermissionRequest;
-    expect(antigravityPermissionDisposition({ runtimeMode: "auto", cwd: null }, request)).toBe(
-      "ask",
-    );
+    expect(
+      antigravityPermissionDisposition({ runtimeMode: "auto", cwd: null }, request, autoSession),
+    ).toBe("ask");
   });
 
   it.each([{ type: "readOnly" }, { type: "workspaceWrite", writableRoots: [] }])(
@@ -154,6 +159,7 @@ describe("Antigravity Auto", () => {
         antigravityPermissionDisposition(
           { runtimeMode: "auto", cwd: "/workspace", sandboxPolicy },
           request,
+          autoSession,
         ),
       ).toBe("deny");
     },
@@ -182,16 +188,27 @@ describe("Antigravity Auto", () => {
           Arguments: { name: "preview_status", arguments: {} },
         }),
       ]) {
-        expect(antigravityPermissionDisposition(policy, t3Call)).toBe("allow");
+        expect(antigravityPermissionDisposition(policy, t3Call, autoSession)).toBe("allow");
         expect(
-          antigravityPermissionDisposition({ ...policy, approvalPolicy: "on-request" }, t3Call),
+          antigravityPermissionDisposition(
+            { ...policy, approvalPolicy: "on-request" },
+            t3Call,
+            autoSession,
+          ),
         ).toBe("ask");
         expect(
           antigravityPermissionDisposition(
             { ...policy, sandboxPolicy: { type: "readOnly" } },
             t3Call,
+            autoSession,
           ),
         ).toBe("deny");
+        // Auto-accept edits never reaches agy, so only Auto depends on what the session offers.
+        for (const session of [sessionOffering("default"), { modeState: undefined }]) {
+          expect(antigravityPermissionDisposition(policy, t3Call, session)).toBe(
+            runtimeMode === "auto" ? "ask" : "allow",
+          );
+        }
       }
       for (const otherCall of [
         // Names no server, so another MCP server's tool of the same name looks identical.
@@ -221,7 +238,7 @@ describe("Antigravity Auto", () => {
         // call_mcp_tool is titled for the tool it calls.
         request("MCP Tool create_issue", { ServerName: "t3-code", ToolName: "delegate_task" }),
       ]) {
-        expect(antigravityPermissionDisposition(policy, otherCall)).toBe("ask");
+        expect(antigravityPermissionDisposition(policy, otherCall, autoSession)).toBe("ask");
       }
     },
   );

@@ -368,17 +368,24 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         "auto",
         "full-access",
       ]);
-      yield* harness.provider.onSessionStarted(started);
-      expect(yield* supportedModes).toEqual(withoutAuto);
-      yield* harness.provider.onSessionStarted(startedWithAuto);
-      yield* harness.provider.onSignedOut;
-      expect(yield* supportedModes).toEqual(withoutAuto);
       const withAuto: ReadonlyArray<RuntimeMode> = [
         "approval-required",
         "auto-accept-edits",
         "auto",
         "full-access",
       ];
+      // regression: #58175 a resume reply without a mode list says nothing about Auto
+      yield* harness.provider.onSessionStarted(
+        { ...started, sessionSetupResult: { sessionId: started.sessionId } },
+        undefined,
+        { resumed: true },
+      );
+      expect(yield* supportedModes).toEqual(withAuto);
+      yield* harness.provider.onSessionStarted(started);
+      expect(yield* supportedModes).toEqual(withoutAuto);
+      yield* harness.provider.onSessionStarted(startedWithAuto);
+      yield* harness.provider.onSignedOut;
+      expect(yield* supportedModes).toEqual(withoutAuto);
       expect(yield* Ref.get(harness.savedRuntimeModes)).toEqual([
         withAuto,
         withoutAuto,

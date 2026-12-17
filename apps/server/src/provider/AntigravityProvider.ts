@@ -279,13 +279,16 @@ const RUNTIME_MODES_WITHOUT_AUTO = [
   "full-access",
 ] as const;
 
-/** Auto is offered only where the session advertises agy's own Auto; elsewhere it runs Supervised. */
+/**
+ * Auto is offered only where the session advertises agy's own Auto; elsewhere it runs Supervised.
+ * A reply that lists no modes at all says nothing about Auto, so it yields nothing.
+ */
 function antigravityRuntimeModes(
   sessionSetupResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["sessionSetupResult"],
-): ReadonlyArray<RuntimeMode> {
-  return parseSessionModeState(sessionSetupResult)?.availableModes.some(
-    (mode) => mode.id === "auto",
-  )
+): ReadonlyArray<RuntimeMode> | undefined {
+  const modeState = parseSessionModeState(sessionSetupResult);
+  if (modeState === undefined) return undefined;
+  return modeState.availableModes.some((mode) => mode.id === "auto")
     ? ["approval-required", "auto-accept-edits", "auto", "full-access"]
     : RUNTIME_MODES_WITHOUT_AUTO;
 }
@@ -622,7 +625,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const before = yield* SubscriptionRef.get(metadata);
     const supportsTextGeneration = yield* options.supportsTextGeneration;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
-    const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
+    const advertisedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
     const sessionEmail = yield* readAccountEmail;
     const accountChanged = isOtherAccount(before.draft, sessionEmail);
     if (accountChanged) yield* resetUsage;
@@ -631,7 +634,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         state.authRevision !== before.authRevision &&
         state.draft.auth.status === "unauthenticated"
       ) {
-        return [supportedRuntimeModes, state] as const;
+        return [advertisedRuntimeModes, state] as const;
       }
       const { message: _previousMessage, ...draft } = state.draft;
       const email = state.authRevision === before.authRevision ? sessionEmail : draft.auth.email;
@@ -661,7 +664,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             authoritative,
             supportsAudioInput,
           }),
-          supportedRuntimeModes,
+          ...(advertisedRuntimeModes === undefined
+            ? {}
+            : { supportedRuntimeModes: advertisedRuntimeModes }),
           supportsTextGeneration,
           ...(isOtherAccount(draft, email) ? { usageLimits: undefined } : {}),
           ...(cwd
@@ -709,7 +714,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           }),
         )
       : storeSession;
-    yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
+    if (advertisedRuntimeModes !== undefined) {
+      yield* rememberRuntimeModes(previousModes, advertisedRuntimeModes);
+    }
     if (!accountChanged && (!before.draft.usageLimits || before.draft.usageLimits.unavailable)) {
       yield* refreshUsage();
     }

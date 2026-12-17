@@ -3155,6 +3155,56 @@ describe("AntigravityAdapter runtime restart", () => {
       assert.deepEqual(activations, ["resume", "resume"]);
     }).pipe(Effect.provide(layerSession)),
   );
+
+  // regression: #58175 remembered Auto must not approve T3 tools for a session without agy's Auto
+  it.effect.each([
+    { offered: ["default", "auto"], optionId: "allow" },
+    { offered: ["default"], optionId: "reject" },
+  ])(
+    "answers a T3 tool request in Auto with $optionId when the resumed session offers $offered",
+    ({ offered, optionId }) =>
+      Effect.gen(function* () {
+        const modesOffering = (ids: ReadonlyArray<string>) => ({
+          currentModeId: "default",
+          availableModes: ids.map((id) => ({ id, name: id })),
+        });
+        let outcome: EffectAcpSchema.RequestPermissionResponse["outcome"] | undefined;
+        const agy = yield* openAgyHarness({
+          runtimeMode: "auto",
+          runtime: (index) => ({
+            modes: modesOffering(index === 0 ? ["default", "auto"] : offered),
+            onPrompt: Effect.fn("resumedAuto.onPrompt")(function* (_payload, _options, ctrl) {
+              if (index === 0) return END_TURN;
+              const reply = yield* ctrl.requestPermission({
+                sessionId: SESSION_ID,
+                toolCall: {
+                  toolCallId: "call_thread_list",
+                  title: "Run mcp_t3-code_t3_thread_list?",
+                  kind: "execute",
+                  status: "pending",
+                },
+                options: [
+                  { optionId: "allow", name: "Allow", kind: "allow_once" },
+                  { optionId: "reject", name: "Reject", kind: "reject_once" },
+                ],
+              });
+              outcome = reply.outcome;
+              return END_TURN;
+            }),
+          }),
+        });
+        assert.equal((yield* agy.thread.turn("turn 1")).terminal.status, "completed");
+        yield* agy.controller().terminate(acpTransportError("agent exited"));
+        const turn = yield* agy.thread.startTurn("turn 2");
+        if (optionId === "reject") {
+          const request = yield* turn.awaitRequest();
+          yield* turn.respond({ requestId: request.id, decision: "decline" });
+        }
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.equal(agy.spawnCount(), 2);
+        assert.deepEqual(outcome, { outcome: "selected", optionId });
+      }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 // regression: #58400 agy ignores the cwd sent with session/resume
