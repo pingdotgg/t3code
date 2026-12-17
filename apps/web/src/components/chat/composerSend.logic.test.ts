@@ -3,7 +3,11 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it } from "vite-plus/test";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
-import { composerDraftContentChanged, multipleModelSendBlock } from "./composerSend.logic";
+import {
+  composerDraftContentChanged,
+  environmentsReadingEveryThread,
+  multipleModelSendBlock,
+} from "./composerSend.logic";
 
 const local = EnvironmentId.make("local");
 const localThread = threadContextRecord(scopeThreadRef(local, ThreadId.make("a")), "Local");
@@ -94,5 +98,31 @@ describe("multipleModelSendBlock", () => {
     { selectionCount: 0 },
   ])("needs a new Git thread with a branch and models (%o)", (override) => {
     expect(multipleModelSendBlock({ ...ready, ...override })).toBe("needs-new-git-thread");
+  });
+});
+
+describe("environmentsReadingEveryThread", () => {
+  const remote = EnvironmentId.make("remote");
+  const remoteThread = threadContextRecord(scopeThreadRef(remote, ThreadId.make("b")), "Remote");
+  const readers = (
+    threadContexts: ReadonlyArray<typeof localThread>,
+    draftEnvironmentId: EnvironmentId,
+    linked: ReadonlyArray<EnvironmentId>,
+  ) =>
+    environmentsReadingEveryThread({
+      threadContexts,
+      candidateEnvironmentIds: [local, remote],
+      draftEnvironmentId,
+      linkedEnvironments: new Map(linked.map((id) => [id, id])),
+    });
+
+  it("keeps only a machine holding every thread, even when the draft's machine links to it", () => {
+    expect(readers([remoteThread], local, [remote])).toEqual([remote]);
+  });
+
+  it("counts the draft's machine through its links when the threads are split", () => {
+    expect(readers([localThread, remoteThread], local, [remote])).toEqual([local]);
+    expect(readers([localThread, remoteThread], local, [])).toEqual([]);
+    expect(readers([localThread, remoteThread], remote, [])).toEqual([]);
   });
 });

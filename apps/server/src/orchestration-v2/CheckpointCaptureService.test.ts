@@ -50,8 +50,8 @@ import {
   runEvent,
   threadCreatedEvent,
   turnItemUpdatedEvent,
-} from "./testkit/PersistenceFixtures.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+} from "../../testkit/PersistenceFixtures.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import {
   checkpointCapturedEvent,
   checkpointScopeCreatedEvent,
@@ -60,7 +60,7 @@ import {
   makeCheckpointScope,
   makeRootTurnNode,
   workspaceFoldersTestLayer,
-} from "./testkit/CheckpointFixtures.ts";
+} from "../../testkit/CheckpointFixtures.ts";
 
 // `git -C <cwd> -c <config> log ...` reads as `log`.
 const gitSubcommand = (args: ReadonlyArray<string>) => {
@@ -914,26 +914,25 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         // Turn 1 kept the scope's index, so no read-tree or ls-files rebuilds it. diff-tree
         // lists where it differs from HEAD, cat-file checks its blobs survived gc, and the
         // second diff-tree checks no .gitattributes changed under it.
-        const snapshot = [
-          "rev-parse",
-          "log",
-          "config",
-          "diff-tree",
-          "cat-file",
-          "add",
-          "write-tree",
-          "diff-tree",
-          "log",
-          "commit-tree",
-          "update-ref",
-        ];
+        const stage = ["rev-parse", "log", "config", "diff-tree", "cat-file", "add"];
+        const publish = ["log", "commit-tree", "update-ref"];
+        const snapshot = [...stage, "write-tree", "diff-tree", ...publish];
 
         assert.deepEqual(yield* capture(2, thread.write(`${root}/README.md`, "# two\n")), {
           files: ["README.md"],
           commands: [...snapshot, "diff"],
         });
-        // Nothing changed, so there is nothing to diff.
-        assert.deepEqual(yield* capture(3, Effect.void), { files: [], commands: snapshot });
+        // Some Git versions invalidate the index's TREE extension even on a no-op add.
+        // That costs a write-tree, but identical trees never need an attributes diff.
+        const unchanged = yield* capture(3, Effect.void);
+        assert.deepEqual(unchanged.files, []);
+        assert.deepInclude(
+          [
+            [...stage, ...publish],
+            [...stage, "write-tree", ...publish],
+          ],
+          unchanged.commands,
+        );
         // A commit moves HEAD; its paths are read without resolving the range again.
         const committed = yield* capture(
           4,

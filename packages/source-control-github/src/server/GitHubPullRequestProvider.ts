@@ -25,7 +25,7 @@ import {
   type PullRequestProviderApi,
   type ProviderRepositoryRef,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
-import { toMergeability } from "./gitHubPullRequestJson.ts";
+import { reviewBody, toMergeability } from "./gitHubPullRequestJson.ts";
 import * as Arr from "effect/Array";
 import type {
   GitHubPullRequestListItem,
@@ -263,9 +263,6 @@ class SearchCoverage {
     return Hash.string(this.key);
   }
 }
-
-const rendersEmpty = (body: string): boolean =>
-  body.replace(/<!--[\s\S]*?-->/g, "").trim().length === 0;
 
 export const make = Effect.gen(function* () {
   const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
@@ -537,6 +534,9 @@ export const make = Effect.gen(function* () {
     getChangeRequestStack: (input) =>
       cli.getPullRequestStack(input).pipe(Effect.mapError(fail("getChangeRequestStack"))),
 
+    linkChangeRequestStack: (input) =>
+      cli.linkPullRequestStack(input).pipe(Effect.mapError(fail("linkChangeRequestStack"))),
+
     getChangeRequestWatchFingerprint: (input) =>
       cli
         .getPullRequestWatchFingerprint(input)
@@ -591,7 +591,12 @@ export const make = Effect.gen(function* () {
         Effect.mapError(fail("getChangeRequest")),
       ),
 
-    getChangeRequestActivity: (input) => {
+    getChangeRequestActivity: (input, mode) => {
+      if (mode !== undefined) {
+        return cli
+          .getPullRequestConversation(input, mode === "conversation" ? undefined : mode)
+          .pipe(Effect.mapError(fail("getChangeRequestActivity")));
+      }
       const threadRead = cli.listReviewThreadComments(input).pipe(
         Effect.catchIf(
           (error) =>
@@ -658,13 +663,7 @@ export const make = Effect.gen(function* () {
             comments: [...pullRequest.comments, ...reviewThreads.comments]
               .map((comment) => ({
                 ...comment,
-                // Dismissal reasons live on timeline events; HTML-only bot reviews need that fallback too.
-                body:
-                  comment.kind === "review" &&
-                  comment.reviewState?.toUpperCase() === "DISMISSED" &&
-                  rendersEmpty(comment.body)
-                    ? (reviewThreads.dismissalsByReviewId.get(comment.id) ?? comment.body)
-                    : comment.body,
+                body: reviewBody(comment, reviewThreads.dismissalsByReviewId),
                 author: withAvatar(
                   comment.author,
                   reviewThreads.avatarsByLogin,
@@ -695,8 +694,10 @@ export const make = Effect.gen(function* () {
       );
     },
 
-    getReviewThreadComments: (input) =>
-      cli.getReviewThreadComments(input).pipe(Effect.mapError(fail("getReviewThreadComments"))),
+    getReviewThreadComments: (input, mode) =>
+      cli
+        .getReviewThreadComments(input, mode)
+        .pipe(Effect.mapError(fail("getReviewThreadComments"))),
 
     getViewerPermissions: (input) => {
       const lightAccess = cli

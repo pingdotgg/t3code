@@ -71,7 +71,7 @@ import {
   encodeThreadHistoryCursor,
   THREAD_HISTORY_DETACH_MIN_ROWS,
 } from "./threadHistoryPaging.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 class TranscriptTestApi extends HttpApi.make("environment").add(
   EnvironmentHttpApi.groups.orchestration,

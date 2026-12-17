@@ -1,3 +1,4 @@
+import { type M, mSource } from "gt-react";
 import {
   type ModelCapabilities,
   type ModelSelection,
@@ -135,18 +136,21 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
 }
 
 /** The caret stays on the same character when stepping strips a typed Ultrathink prefix. */
-export function getComposerReasoningStep(input: {
-  provider: ProviderDriverKind;
-  instanceId: ProviderInstanceId;
-  model: string;
-  models: ReadonlyArray<ServerProviderModel>;
-  modelOptions: ReadonlyArray<ProviderOptionSelection> | null | undefined;
-  reportedModelSelection?: ModelSelection | null | undefined;
-  prompt: string;
-  cursor: number;
-  includePlanAgent?: boolean | undefined;
-  direction: 1 | -1;
-}): {
+export function getComposerReasoningStep(
+  input: {
+    provider: ProviderDriverKind;
+    instanceId: ProviderInstanceId;
+    model: string;
+    models: ReadonlyArray<ServerProviderModel>;
+    modelOptions: ReadonlyArray<ProviderOptionSelection> | null | undefined;
+    reportedModelSelection?: ModelSelection | null | undefined;
+    prompt: string;
+    cursor: number;
+    includePlanAgent?: boolean | undefined;
+    direction: 1 | -1;
+  },
+  m: M = mSource,
+): {
   prompt: string;
   cursor: number;
   modelOptions: ReadonlyArray<ProviderOptionSelection>;
@@ -159,17 +163,20 @@ export function getComposerReasoningStep(input: {
     input.modelOptions,
     input.includePlanAgent,
   );
-  const step = getReasoningTraitStep({
-    provider: input.provider,
-    instanceId: input.instanceId,
-    model: input.model,
-    models: input.models,
-    modelOptions: selections,
-    reportedModelSelection: input.reportedModelSelection,
-    prompt,
-    includePlanAgent: input.includePlanAgent,
-    direction: input.direction,
-  });
+  const step = getReasoningTraitStep(
+    {
+      provider: input.provider,
+      instanceId: input.instanceId,
+      model: input.model,
+      models: input.models,
+      modelOptions: selections,
+      reportedModelSelection: input.reportedModelSelection,
+      prompt,
+      includePlanAgent: input.includePlanAgent,
+      direction: input.direction,
+    },
+    m,
+  );
   if (!step) return null;
   return {
     prompt: step.prompt,

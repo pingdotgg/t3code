@@ -29,7 +29,7 @@ import {
   checkpointStoreTestLayer,
   makeCheckpointScope,
   workspaceFoldersTestLayer,
-} from "./testkit/CheckpointFixtures.ts";
+} from "../../testkit/CheckpointFixtures.ts";
 
 const NOW = DateTime.makeUnsafe("2026-07-28T00:00:00.000Z");
 
