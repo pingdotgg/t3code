@@ -2,6 +2,7 @@ import { botThreadId, EnvironmentId } from "@t3tools/contracts";
 import { Schema } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -12,24 +13,56 @@ import { useBotPaneStore } from "../botPane";
 import { BotPaneView } from "./BotPane";
 import { BotBand } from "./sidebar/SidebarBotBand";
 import { CommandDialog } from "./ui/command";
+import { Popover, PopoverPopup, PopoverTrigger } from "./ui/popover";
 import { SidebarProvider } from "./ui/sidebar";
 
 const environmentId = EnvironmentId.make("environment-laptop");
 const target = { environmentId, threadId: botThreadId(environmentId) };
 
+function SidebarEscapeFixture({ onSidebarPress }: { readonly onSidebarPress: () => void }) {
+  const [popoverOpen, setPopoverOpen] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  return (
+    <div className="w-64">
+      <BotBand target={target} />
+      <button type="button" onClick={onSidebarPress}>
+        Sidebar control
+      </button>
+      <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
+        <PopoverTrigger render={<button type="button" />}>Sidebar popover</PopoverTrigger>
+        <PopoverPopup initialFocus={false}>Popover content</PopoverPopup>
+      </Popover>
+      <button type="button" onClick={() => setPopoverOpen(true)}>
+        Open detached popover
+      </button>
+      {renaming ? (
+        <input
+          aria-label="Sidebar rename"
+          autoFocus
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            setRenaming(false);
+          }}
+        />
+      ) : (
+        <button type="button" onClick={() => setRenaming(true)}>
+          Start rename
+        </button>
+      )}
+    </div>
+  );
+}
+
 describe("BotPaneView", () => {
-  it("closes on Esc, the bot button or the backdrop, leaving the page behind where it was", async () => {
+  it("closes on Esc from any focus, the bot button or the backdrop, leaving open layers and the page behind intact", async () => {
     await page.viewport(1280, 800);
     useBotPaneStore.setState({ open: false, creation: null });
     const sidebarPress = vi.fn();
     await using screen = await render(
       <SidebarProvider>
-        <div className="w-64">
-          <BotBand target={target} />
-          <button type="button" onClick={sidebarPress}>
-            Sidebar control
-          </button>
-        </div>
+        <SidebarEscapeFixture onSidebarPress={sidebarPress} />
         <main className="relative flex-1">
           <CommandDialog>
             <BotPaneView target={target} />
@@ -46,14 +79,43 @@ describe("BotPaneView", () => {
     await expect.element(botButton).toHaveAttribute("data-active", "true");
     // No machine is connected, so creating the missing bot thread fails visibly.
     await expect.element(page.getByText("Could not start the bot")).toBeVisible();
-    // The sidebar beside the pane stays usable, and a press or an Esc there leaves the pane open.
+
+    // Clicking the sidebar keeps the pane open, and pressing Esc from that sidebar focus closes it.
     await page.getByRole("button", { name: "Sidebar control" }).click();
     expect(sidebarPress).toHaveBeenCalledOnce();
+    await expect.element(pane).toBeVisible();
     await userEvent.keyboard("{Escape}");
-    await expect.element(pane).toBeVisible();
+    await expect.element(pane).not.toBeInTheDocument();
 
-    await page.getByText("Could not start the bot").click();
+    // A sidebar popover opened after the pane (even with focus outside the popover and its trigger)
+    // takes Esc first; the next Esc closes the pane.
+    useBotPaneStore.setState({ open: true });
     await expect.element(pane).toBeVisible();
+    await page.getByRole("button", { name: "Open detached popover" }).click();
+    await expect.element(page.getByText("Popover content")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByText("Popover content")).not.toBeInTheDocument();
+    await expect.element(pane).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(pane).not.toBeInTheDocument();
+
+    // A sidebar control that claims Esc (such as an inline rename field) keeps the pane open.
+    useBotPaneStore.setState({ open: true });
+    await expect.element(pane).toBeVisible();
+    await page.getByRole("button", { name: "Start rename" }).click();
+    await expect.element(page.getByRole("textbox", { name: "Sidebar rename" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect
+      .element(page.getByRole("textbox", { name: "Sidebar rename" }))
+      .not.toBeInTheDocument();
+    await expect.element(pane).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(pane).not.toBeInTheDocument();
+
+    // Esc from inside the pane closes it too.
+    useBotPaneStore.setState({ open: true });
+    await expect.element(pane).toBeVisible();
+    await page.getByText("Could not start the bot").click();
     await userEvent.keyboard("{Escape}");
     await expect.element(pane).not.toBeInTheDocument();
 
