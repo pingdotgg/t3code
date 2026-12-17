@@ -4,14 +4,14 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { foldSearchText } from "@t3tools/shared/path";
-import { T, useGT } from "gt-react";
+import { useMessages, T, useGT } from "gt-react";
 import { FolderXIcon, SearchIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { textDirection } from "~/textDirection";
 
-import { m } from "../../i18n/messages";
-import { useProject, useProjects, useThreadShell } from "../../state/entities";
+import { useProject, useProjects } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
+import { environmentThreadShells } from "../../state/threads";
 import {
   closeThreadWorkspaceDialog,
   openThreadWorkspaceDialog,
@@ -104,9 +104,10 @@ export function ThreadWorkspaceDialogHost() {
 }
 
 function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceDialogRequest }) {
+  const m = useMessages();
   const { thread, mode } = request;
   const gt = useGT();
-  const shell = useThreadShell(thread);
+  const shell = useAtomValue(environmentThreadShells.threadWorkspaceAtom(thread));
   const current = useProject(shell ? scopeProjectRef(thread.environmentId, shell.projectId) : null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");

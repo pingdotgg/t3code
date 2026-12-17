@@ -168,6 +168,11 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         },
       } as const;
       const removed = { ...response, contextId: ComposerContextId.make("removed") };
+      const items = [
+        importedItem({ role: "user", id: "request", text: "Write a plan", ordinal: 1 }),
+        answer,
+        { ...reply, context: { version: 1, records: [response, removed] } as const },
+      ];
       const handoff = yield* service.prepareProviderHandoff({
         threadId: ThreadId.make("thread:legacy-context"),
         targetRunId: RunId.make("run:handoff"),
@@ -179,20 +184,34 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         coveredRunOrdinals: { from: 1, to: 1 },
         createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
         strategy: "full_thread_summary",
-        items: [
-          importedItem({ role: "user", id: "request", text: "Write a plan", ordinal: 1 }),
-          answer,
-          { ...reply, context: { version: 1, records: [response, removed] } },
-        ],
+        items,
       });
+      const mergeBack = yield* service.prepareForkDelta({
+        sourceThreadId: ThreadId.make("thread:legacy-context"),
+        targetThreadId: ThreadId.make("thread:parent"),
+        targetRunId: RunId.make("run:merge-back"),
+        transferId: null,
+        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+        toProviderThreadId: ProviderThreadId.make("provider-thread:target"),
+        fromProviderInstanceId: ProviderInstanceId.make("codex"),
+        toProviderInstanceId: ProviderInstanceId.make("codex"),
+        coveredRunOrdinals: { from: 1, to: 1 },
+        deltaItems: items,
+        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+      });
+      const expected = [
+        "Write a plan",
+        replyText,
+        reply.text +
+          '\n[Reply plan: t3_thread_read({"threadId":"thread:legacy-context","environmentId":"local","itemId":"turn-item:long-reply"})]',
+      ];
       assert.deepEqual(
         handoff.history?.messages.map((message) => message.text),
-        [
-          "Write a plan",
-          replyText,
-          reply.text +
-            '\n[Reply plan: t3_thread_read({"threadId":"thread:legacy-context","environmentId":"local","itemId":"turn-item:long-reply"})]',
-        ],
+        expected,
+      );
+      assert.deepEqual(
+        mergeBack.history?.messages.map((message) => message.text),
+        expected,
       );
       assert.equal(handoff.history?.omittedItems, 0);
     }),

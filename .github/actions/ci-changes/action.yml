@@ -58,6 +58,6 @@ runs:
         # --no-renames lists a rename as its old and new path: renaming a file out
         # of a package changes that package just like editing it. It also keeps
         # git from fetching file contents to score renames.
-        git diff --name-only --no-renames "$base" HEAD > "$RUNNER_TEMP/changed-paths" \
+        git diff --name-only --no-renames -z "$base" HEAD > "$RUNNER_TEMP/changed-paths" \
           || fail_open "Could not diff against ${base}."
         decide --paths "$RUNNER_TEMP/changed-paths" "${mode[@]}"
