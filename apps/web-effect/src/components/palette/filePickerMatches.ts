@@ -26,6 +26,22 @@ function composedCharacters(text: string): string[] {
   return chars;
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+// A bold part is shaped alone, so a highlight inside 👍🏽 or किताबें takes the whole cluster.
+function wholeGraphemes(value: string, indices: ReadonlyArray<number>): number[] {
+  const segments = graphemes.segment(value);
+  const whole: number[] = [];
+  for (const [start, end] of groupMatchRanges(indices)) {
+    const last = segments.containing(end - 1);
+    const first = segments.containing(start);
+    if (last === undefined || first === undefined) continue;
+    const from = Math.max(first.index, (whole.at(-1) ?? -1) + 1);
+    for (let i = from; i < last.index + last.segment.length; i += 1) whole.push(i);
+  }
+  return whole;
+}
+
 /** apps/web's findMatchIndices: null when `value` does not hold the query as a subsequence. */
 function findMatchIndices(value: string, rawQueryChars: ReadonlyArray<string>): number[] | null {
   // Accents and normalization form never block a highlight.
@@ -64,7 +80,7 @@ function findMatchIndices(value: string, rawQueryChars: ReadonlyArray<string>): 
       highlighting = false;
     }
   }
-  return queryIndex === queryChars.length ? indices : null;
+  return queryIndex === queryChars.length ? wholeGraphemes(value, indices) : null;
 }
 
 function groupMatchRanges(indices: ReadonlyArray<number>): Array<MatchRange> {
@@ -88,6 +104,18 @@ export function fileMatchRanges(query: string) {
       "",
     ),
   );
-  return (value: string): ReadonlyArray<MatchRange> =>
-    groupMatchRanges(findMatchIndices(value, queryChars) ?? []);
+  return (
+    path: string,
+  ): { readonly name: ReadonlyArray<MatchRange>; readonly path: ReadonlyArray<MatchRange> } => {
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    const nameIndices = findMatchIndices(name, queryChars);
+    // The path bolds the name's match, not the first letters it finds across folder names.
+    const pathIndices =
+      nameIndices?.map((index) => index + path.length - name.length) ??
+      findMatchIndices(path, queryChars);
+    return {
+      name: groupMatchRanges(nameIndices ?? []),
+      path: groupMatchRanges(pathIndices ?? []),
+    };
+  };
 }
