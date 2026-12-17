@@ -9536,21 +9536,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "index",
       ])).trim(),
     );
-    const mtimeSecond = (mtimeNs: bigint) => {
-      const seconds = mtimeNs / 1_000_000_000n;
-      return Number(mtimeNs % 1_000_000_000n < 0n ? seconds - 1n : seconds);
-    };
-    const readStamp = Effect.sync(() => {
+    const mtimeSecond = (mtimeNs: bigint) => Number(mtimeNs / 1_000_000_000n);
+    const indexSecond = Effect.sync(() => {
       try {
-        const stamp = indexFileStamp(indexPath);
-        return Option.some({ ...stamp, second: mtimeSecond(stamp.mtimeNs) });
+        return Option.some(mtimeSecond(indexFileStamp(indexPath).mtimeNs));
       } catch {
-        return Option.none<{
-          readonly size: bigint;
-          readonly mtimeNs: bigint;
-          readonly key: string;
-          readonly second: number;
-        }>();
+        return Option.none<number>();
       }
     });
     // Older Git (such as 2.30) skips the write when racy entries merely check out clean.
@@ -9572,11 +9563,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ...(copyPath === undefined ? {} : { env: { GIT_INDEX_FILE: copyPath } }),
         },
       );
-    const checkoutStamp = yield* readStamp;
-    if (Option.isNone(checkoutStamp)) {
+    const checkoutSecond = yield* indexSecond;
+    if (Option.isNone(checkoutSecond)) {
       return yield* refresh();
     }
-    const checkoutTime = checkoutStamp.value.second;
+    const checkoutTime = checkoutSecond.value;
     const delayUntilNextSecond = () =>
       Effect.map(Clock.currentTimeMillis, (now) => ({
         now,
@@ -9590,8 +9581,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (delay >= 2_000 || now >= (checkoutTime + 1) * 1000) {
       const pastMargin = delay <= 0;
       yield* refresh();
-      const refreshedStamp = yield* readStamp;
-      if (Option.isNone(refreshedStamp) || refreshedStamp.value.second > checkoutTime) {
+      const refreshedSecond = yield* indexSecond;
+      if (Option.isNone(refreshedSecond) || refreshedSecond.value > checkoutTime) {
         return;
       }
       ({ delay } = yield* delayUntilNextSecond());
@@ -9628,9 +9619,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       // A Git write after the checkout second already produced a non-racy index for checkout files.
       if (currentSecond > checkoutTime) return;
       yield* fileSystem.copyFile(indexPath, copyPath);
-      // Keep a timestamp no newer than the copied index so Git still re-reads its racy entries.
-      const copySecond = Math.min(checkoutTime, currentSecond);
-      yield* fileSystem.utimes(copyPath, copySecond, copySecond);
+      // Keep the copied index's second so Git still re-reads its racy entries.
+      yield* fileSystem.utimes(copyPath, currentSecond, currentSecond);
       const copied = yield* Effect.try({
         try: () => indexFileStamp(copyPath),
         catch: swapFailed,

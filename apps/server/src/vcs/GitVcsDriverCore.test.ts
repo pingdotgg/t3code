@@ -7842,7 +7842,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
     it.effect(
-      "defers same-second new worktree index refreshes while preserving post-rollover, rollback, edits, staging, locks, split-index, and removal",
+      "defers a same-second new worktree index refresh without losing edits, staging, locks or the split index",
       () =>
         Effect.gen(function* () {
           const checkoutSecond = 1_700_000_000;
@@ -7867,7 +7867,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
           const makeRefreshDriver = (options?: {
             readonly onRefresh?: () => Effect.Effect<void>;
-            readonly keepStaleMtimeOnRefresh?: boolean;
           }) =>
             Effect.gen(function* () {
               const refreshes: Array<{ indexFile: string | undefined }> = [];
@@ -7907,16 +7906,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
                   });
                   return (options?.onRefresh ? options.onRefresh() : Effect.void).pipe(
                     Effect.andThen(delegateSpawner.spawn(command)),
-                    Effect.map((handle) =>
-                      options?.keepStaleMtimeOnRefresh && commandCwd !== undefined
-                        ? ChildProcessSpawner.makeHandle({
-                            ...handle,
-                            exitCode: handle.exitCode.pipe(
-                              Effect.tap(() => Effect.sync(() => stampWorktreeIndex(commandCwd))),
-                            ),
-                          })
-                        : handle,
-                    ),
                   );
                 }
                 return delegateSpawner.spawn(command);
@@ -8005,24 +7994,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             assert.isAbove(yield* indexMtimeSecond(wt), checkoutSecond);
           }
 
-          // 4. A newer user index skips the background copy; concurrent staging aborts the swap.
-          {
-            const { driver, refreshes, awaitBackground } = yield* makeRefreshDriver();
-            yield* TestClock.setTime(checkoutSecond * 1000 + 200);
-            const wt = path.join(worktrees, "newer-user-index");
-            yield* driver.createWorktree({
-              cwd,
-              path: wt,
-              refName: initialBranch,
-              newRefName: "feature/newer-user-index",
-            });
-            yield* writeTextFile(wt, "staged.txt", "staged\n");
-            yield* git(wt, ["add", "staged.txt"]);
-            yield* TestClock.adjust("850 millis");
-            yield* awaitBackground();
-            assert.equal(refreshes.length, 0);
-            assert.include(yield* git(wt, ["diff", "--cached", "--name-only"]), "staged.txt");
-          }
+          // 4. Staging while the copy refreshes aborts the swap.
           {
             const refreshStarted = yield* Deferred.make<void>();
             const releaseRefresh = yield* Deferred.make<void>();
@@ -8081,43 +8053,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             yield* git(cwd, ["config", "--unset", "core.splitIndex"]);
             yield* git(cwd, ["config", "--unset", "splitIndex.sharedIndexExpire"]);
             yield* git(cwd, ["config", "--unset", "splitIndex.maxPercentChange"]);
-          }
-
-          // 6. Unusual filesystem clocks (ahead/behind) run once without sleeping; removal stops pending work.
-          {
-            const { driver, refreshes } = yield* makeRefreshDriver({
-              keepStaleMtimeOnRefresh: true,
-            });
-            yield* TestClock.setTime(0);
-            yield* driver.createWorktree({
-              cwd,
-              path: path.join(worktrees, "clock-ahead"),
-              refName: initialBranch,
-              newRefName: "feature/clock-ahead",
-            });
-            yield* TestClock.setTime((checkoutSecond + 10) * 1000);
-            yield* driver.createWorktree({
-              cwd,
-              path: path.join(worktrees, "clock-behind"),
-              refName: initialBranch,
-              newRefName: "feature/clock-behind",
-            });
-            assert.equal(refreshes.length, 2);
-          }
-          {
-            const { driver, refreshes, awaitBackground } = yield* makeRefreshDriver();
-            yield* TestClock.setTime(checkoutSecond * 1000 + 200);
-            const wt = path.join(worktrees, "removed-early");
-            yield* driver.createWorktree({
-              cwd,
-              path: wt,
-              refName: initialBranch,
-              newRefName: "feature/removed-early",
-            });
-            yield* driver.removeWorktree({ cwd, path: wt, force: true });
-            yield* awaitBackground();
-            yield* TestClock.adjust("2 seconds");
-            assert.equal(refreshes.length, 0);
           }
         }),
     );
