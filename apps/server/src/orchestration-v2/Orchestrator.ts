@@ -1112,6 +1112,7 @@ function legacyPullRequestLink(
 }
 
 const DELEGATED_RESULT_INLINE_BYTES = 16_000;
+const QUEUED_TURN_STEER_WINDOW_MS = 5 * 60_000;
 
 function delegatedCompletionWakeDetail(
   taskIds: ReadonlyArray<string>,
@@ -3954,7 +3955,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ).trim();
     if (
       (prose.length > 0 && !isAttachmentOnlyBootstrapPrompt(prose)) ||
-      // false: a generated title replaced the seed; a pending request: one is on its way.
+      // false: title generation settled the seed; a pending request: one is on its way.
       // Anything else was chosen by the user or a launch and stays.
       !(thread.titleRenamed === false || thread.titleRegeneration != null)
     )
@@ -6341,7 +6342,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? {
                 ...thread,
                 ...(command.title === undefined
-                  ? {}
+                  ? thread.titleRenamed === true
+                    ? {}
+                    : { titleRenamed: false }
                   : { title: command.title, titleRenamed: false }),
                 ...(command.outcome === undefined
                   ? {}
@@ -8657,16 +8660,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // An agent's automatic send must not overtake its own earlier message still queued
     // (e.g. behind /compact), or the agent receives them out of send order. A message it
-    // explicitly queued as a later turn is no such barrier.
+    // explicitly queued as a later turn is no such barrier until it has waited too long:
+    // then no agent's auto send steers, so steady steers cannot keep the active run alive.
     if (
       command.deliveryIntent === "auto" &&
       command.createdBy === "agent" &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
     ) {
-      const queuedRuns = projection.runs.filter(
-        (run) => run.status === "queued" && run.queueHeld !== true && run.explicitQueue !== true,
+      const pendingRuns = projection.runs.filter(
+        (run) => run.status === "queued" && run.queueHeld !== true,
       );
-      if (queuedRuns.length > 0) {
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      const queuedRuns = pendingRuns.filter((run) => run.explicitQueue !== true);
+      if (
+        pendingRuns.some(
+          (run) =>
+            run.steerWhenReadyRunId === undefined &&
+            now - DateTime.toEpochMillis(run.requestedAt) >= QUEUED_TURN_STEER_WINDOW_MS,
+        )
+      ) {
+        dispatchMode = { type: "queue_after_active" };
+      } else if (queuedRuns.length > 0) {
         const queuedMessages = yield* projectionStore
           .getMessagesById(
             command.threadId,
@@ -15442,6 +15456,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const pullRequests = thread.pullRequests ?? [];
     if (pullRequests.some((link) => link.watch !== undefined)) {
+      const stoppedAt = DateTime.formatIso(input.now);
       yield* emitEvent({
         type: "thread.pull-request-synced",
         threadId: thread.id,
@@ -15449,7 +15464,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: input.now,
         payload: {
           ...thread,
-          pullRequests: pullRequests.map((link) => withPullRequestWatch(link, undefined)),
+          pullRequests: pullRequests.map((link) =>
+            link.watch === undefined
+              ? link
+              : withPullRequestWatch({ ...link, watch: { ...link.watch, stoppedAt } }, undefined),
+          ),
         },
       });
     }
@@ -18297,7 +18316,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const projection = yield* projectionStore
             .getThreadRecords(
               deletion.threadId,
-              ["runs", "attempts", "nodes", "runtimeRequests", "subagents", "providerSessions"],
+              [
+                "runs",
+                "attempts",
+                "nodes",
+                "providerTurns",
+                "runtimeRequests",
+                "subagents",
+                "providerSessions",
+              ],
               // The plan cancels only active runs' work, so finished runs' history stays unread.
               { recentCommandRuns: { keepRunIds: [] }, runtimeRequestStatuses: ["pending"] },
             )
@@ -19366,6 +19393,52 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : finalize,
     );
   });
+  // The thread that sent a steer was told "steered" and moved on, so it hears when the run ended
+  // without confirming it read the steer. Ids derive from the message, so a repeated reaction
+  // sends one notice.
+  const notifyDroppedSteerSenders = Effect.fn("Orchestrator.notifyDroppedSteerSenders")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+  ) {
+    const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+      turnItemTypes: ["user_message"],
+      turnItemStatuses: ["cancelled"],
+      turnItemRunIds: [runId],
+    });
+    const dropped = turnItems.flatMap((item) =>
+      item.type === "user_message" &&
+      (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
+        ? [item.messageId]
+        : [],
+    );
+    if (dropped.length === 0) return;
+    const { messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+      messageIds: dropped,
+    });
+    for (const message of messages) {
+      const senderThreadId = message.senderThreadId;
+      if (senderThreadId === undefined || senderThreadId === threadId) continue;
+      const sender = yield* projectionStore.getThreadShell(senderThreadId);
+      if (sender === null || sender.archivedAt !== null) continue;
+      const key = `${threadId}:${message.id}`;
+      yield* dispatchWithReceipt({
+        type: "message.dispatch",
+        commandId: CommandId.make(`server:dropped-steer:${key}`),
+        threadId: senderThreadId,
+        messageId: MessageId.make(`message:dropped-steer:${key}`),
+        text: `Your steer to thread ${threadId} may not have been delivered: Stop ended its turn before the agent confirmed reading it, though the agent may already have acted on it. Read that thread with t3_thread_read before you send it again with t3_thread_send: "${message.text}"`,
+        notification: {
+          source: { kind: "system" },
+          outcome: "unknown",
+          summary: "Steer delivery not confirmed",
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+    }
+  });
   // Only these reactions tell a parent about its child before a restart; a dropped one leaves its task running.
   const updateDelegatedParentTask = Effect.fn("Orchestrator.updateDelegatedParentTask")(function* (
     childThreadId: ThreadId,
@@ -19488,6 +19561,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               Effect.logWarning("Failed to start the next queued V2 run", { threadId, cause }),
             ),
           );
+        // Outside this thread's lock: the notice takes the sender's.
+        yield* notifyDroppedSteerSenders(threadId, run.id).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to tell a sender its steer was dropped", { threadId, cause }),
+          ),
+        );
       }
       yield* parentUpdates.run(threadId, updateDelegatedParentTask(threadId, run.id));
     },

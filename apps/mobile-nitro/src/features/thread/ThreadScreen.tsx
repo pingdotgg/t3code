@@ -2,6 +2,7 @@ import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-statu
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   resolveThreadWorkingStartedAt,
+  type ThreadStructure,
   threadRuntimeCanArchive,
 } from "@t3tools/client-runtime/state/models";
 import {
@@ -45,6 +46,7 @@ import {
   failedFeedRunIds,
   isContextCompactionActivityGroup,
   type ThreadFeedEntry,
+  type ThreadFeedLatestRun,
   type WorkRowCopyCoordinator,
   threadFeedRunIsUnsettled,
 } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -63,7 +65,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
@@ -75,7 +77,7 @@ import {
   View,
 } from "nitro-ui-renderer";
 
-import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
+import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import {
   SplitInspector,
   type SplitInspectorConfig,
@@ -115,10 +117,11 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
+import { appearanceTypographyAtom } from "../../ui/fonts.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
-import { useTheme } from "../../ui/theme.ts";
+import { type Theme, useTheme } from "../../ui/theme.ts";
 import {
   confirm,
   copyText,
@@ -452,69 +455,17 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const [threadRef] = useState<ScopedThreadRef>(() => ({ environmentId, threadId }));
   useAtomMount(threadStreamHaptics(threadRef));
 
-  const items = useAtomValue(environmentThreadDetails.timelineVisibleTurnItemsAtom(threadRef));
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
-  const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
+  const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
-  const windowsHost =
-    useAtomValue(serverEnvironment.configValueAtom(environmentId))?.environment.platform.os ===
-    "windows";
-  const windowsDrivePaths = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.environment.capabilities.windowsDrivePaths,
-  );
-  const {
-    hasMoreHistory,
-    loading: historyLoading,
-    error: historyError,
-  } = useAtomValue(environmentThreadDetails.historyAtom(threadRef));
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const approval = requests?.approvals[0] ?? null;
   const userInput = requests?.userInputs[0] ?? null;
   const runControls = useThreadRunControls(threadRef);
-  const [feedCache] = useState(() => acquireThreadFeedCache(threadRef));
-  const [foldExpansionState, setFoldExpansionState] = useState(INITIAL_RUN_FOLD_EXPANSION_STATE);
-  const [foldExpansion] = useState(() =>
-    createRunFoldExpansionController({
-      loadAnchor: async (workAnchorId) => {
-        const result = await runAtomCommand(
-          appAtomRegistry,
-          threadEnvironment.loadEarlierHistory,
-          {
-            environmentId: threadRef.environmentId,
-            input: { threadId: threadRef.threadId, workAnchorId },
-          },
-          { reportFailure: false },
-        );
-        return result._tag === "Success" && result.value._tag !== "error";
-      },
-      onStateChange: setFoldExpansionState,
-    }),
-  );
-  useEffect(() => {
-    foldExpansion.activate();
-    return () => foldExpansion.dispose();
-  }, [foldExpansion]);
-  const { expandedRuns, failedAnchorsByRun } = foldExpansionState;
-  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set());
-  const [expandedRows, setExpandedRows] = useState<ReadonlySet<string>>(new Set());
-  const [rows] = useState(
-    () =>
-      new ListDataSource<Rows>({
-        isContentEqualByType: {
-          ...(Object.fromEntries(ENTRY_CELL_TYPES.map((type) => [type, sameEntryRow])) as Record<
-            EntryCellType,
-            typeof sameEntryRow
-          >),
-          history: sameHistoryRow,
-          worktreeSetup: sameWorktreeSetupRow,
-          pendingGuest: samePendingGuestRow,
-        },
-      }),
-  );
+  const guestShare = useThreadGuestShare(threadRef);
 
   // This screen shows one thread of one environment for its lifetime, so the run names the target.
   const confirmedStopRunIds = useRef(new Set<RunId>());
@@ -546,15 +497,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     );
   };
 
-  const toolCallVisibility = useAtomValue(preferencesAtom, (p) => p.toolCallVisibility);
-  const openAtLastUserMessage = useAtomValue(
-    preferencesAtom,
-    (p) => p.openThreadsAtLastUserMessage,
-  );
-  // Latched from the first rows: the user message the thread opens at, or null for its end.
-  const [openAnchorKey, setOpenAnchorKey] = useState<string | null | undefined>(() =>
-    openAtLastUserMessage ? undefined : null,
-  );
   const projectId = shell?.projectId ?? thread?.projection.thread.projectId ?? null;
   const project = useAtomValue(projectAtomOrNone(environmentId, projectId));
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
@@ -573,12 +515,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const projectTitle =
     useAtomValue(environmentProjects.projectsAtom, selectProjectTitle) ?? params.subtitle;
 
-  const workRowCopyRef = useRef<WorkRowCopyCoordinator | null>(null);
   useEffect(() => {
     void visitThread(threadRef);
-    return () => {
-      workRowCopyRef.current?.cancel();
-    };
   }, [threadRef]);
 
   useEffect(() => {
@@ -611,11 +549,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     shell.lineage.relationshipToParent !== "subagent" &&
     threadCanStartHandoff(shell.handoff);
   const hostPressure = useThreadHostPressureNote(environmentId, threadId);
-  const guestShare = useThreadGuestShare(threadRef);
-  const pendingGuestMessages = useMemo(
-    () => guestShare?.messages.filter((message) => message.status === "pending") ?? [],
-    [guestShare],
-  );
 
   const { cwd } = useThreadWorkspace(threadRef);
   const activeInspectorMode: ThreadInspectorMode = (() => {
@@ -720,7 +653,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const canShareWithGuest = useCanShareWithGuest(environmentId);
   const { totalCount: linkedPullRequests, hasOverflow: hasLinkedPullRequestOverflow } =
     gitMenu.linkedPullRequests;
-  const childThreadInputs = useAtomValue(environmentThreadShells.childThreadInputsAtom(threadRef));
   const hasSubagents = useThreadHasSubagents(threadRef);
   const openAgents = useCallback(() => {
     if (canUseInspectorColumn) toggleInspectorMode("agents");
@@ -758,8 +690,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       errorDisplayMessage(error, m) ?? String(error),
     );
   };
-  const locale = useLocale();
-  const embedWidth = useTimelineEmbedWidth();
 
   const canContinueElsewhere =
     canMoveThreads &&
@@ -1231,418 +1161,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       };
     }, [projection, providers]);
 
-  const pendingMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
-  const outboxEntry = useMemo(
-    () => (pendingMessage === null ? null : pendingMessageEntry(pendingMessage)),
-    [pendingMessage],
-  );
-  const userMessages = useMemo(
-    () =>
-      items.flatMap((row) =>
-        row.item.type === "user_message"
-          ? [
-              {
-                id: row.item.messageId,
-                createdAt: DateTime.formatIso(row.item.startedAt ?? row.item.updatedAt),
-              },
-            ]
-          : [],
-      ),
-    [items],
-  );
-  // The outbox retires its stand-in once the thread list counts the message, which lands before
-  // this thread's own detail does; keep showing it until the detail lists a message too.
-  const listsMessage = userMessages.length > 0;
-  const [heldEntry, setHeldEntry] = useState(outboxEntry);
-  if (listsMessage ? heldEntry !== null : outboxEntry !== null && heldEntry !== outboxEntry) {
-    setHeldEntry(listsMessage ? null : outboxEntry);
-  }
-  const pendingEntry = listsMessage ? null : (outboxEntry ?? heldEntry);
-  const retryablePreparation = useMemo(
-    () =>
-      projection !== null &&
-      workspacePreparationRetryRunIds(projection.runs, projection.turnItems).size > 0,
-    [projection],
-  );
-  const { visible: worktreeSetupSnapshot } = useWorktreeSetup({
-    environmentId,
-    threadId,
-    preparing: latestRun?.status === "preparing" || shell?.runtime?.status === "preparing",
-    hasWorktree: shell?.worktreePath != null,
-    retryablePreparation,
-    runs: projection?.runs ?? [],
-    userMessages,
-  });
-  const setupTurnStarted = latestRun?.startedAt != null;
-  const worktreeSetupProps = useMemo<WorktreeSetupCardProps | null>(
-    () =>
-      worktreeSetupSnapshot === null
-        ? null
-        : {
-            snapshot: worktreeSetupSnapshot,
-            turnStarted: setupTurnStarted,
-            onCancel: () =>
-              void runAtomCommand(
-                appAtomRegistry,
-                vcsEnvironment.cancelWorktreeSetup,
-                { environmentId, input: { threadId } },
-                { reportFailure: false },
-              ),
-            onWorkLocally: null,
-          },
-    [worktreeSetupSnapshot, setupTurnStarted, environmentId, threadId],
-  );
-  const preparingWorktree =
-    worktreeSetupProps === null &&
-    (latestRun?.status === "preparing" || shell?.runtime?.status === "preparing");
-
-  useEffect(() => {
-    syncWorktreeSetupDetails(worktreeSetupProps);
-  }, [worktreeSetupProps]);
-
-  // The native List owns its rows outside React; the feed builder reuses its unchanged prefix.
-  useEffect(() => {
-    const feed = buildThreadFeed(items, {
-      ...(projection ? { attempts: projection.attempts, nodes: projection.nodes } : {}),
-      cache: feedCache,
-      resolve: m,
-      locale,
-    });
-    const presented = deriveThreadFeedPresentation(
-      feed,
-      latestRun,
-      expandedRuns,
-      expandedGroups,
-      worktreeSetupProps !== null && !setupTurnStarted ? null : activeWorkStartedAt,
-      runlessWorkStartedAt !== null,
-      feedCache,
-      {
-        toolCallVisibility,
-        revealedMessageId: null,
-        windowsHost,
-        hasSubagents,
-        environmentId,
-        childThreadInputs,
-      },
-      m,
-      locale,
-    );
-    foldExpansion.syncPresentedFolds(presented);
-    const unsettledRunId = threadFeedRunIsUnsettled(latestRun) ? latestRun.runId : null;
-    const failedRunIds = failedFeedRunIds(feed, latestRun);
-    const lastAnswerByRun = new Map<RunId, string>();
-    for (const entry of feed) {
-      if (entry.type === "message" && entry.message.role === "assistant" && entry.message.runId)
-        lastAnswerByRun.set(entry.message.runId, entry.message.id);
-    }
-    const terminalAnswers = new Set(lastAnswerByRun.values());
-    const showSetupFoldChip =
-      worktreeSetupProps !== null &&
-      worktreeSetupHandedOff(worktreeSetupProps) &&
-      worktreeSetupProps.snapshot.phase === "running";
-    const setupFoldRowId = showSetupFoldChip
-      ? presented.find((entry) => entry.type === "run-fold" && entry.workingSince !== undefined)?.id
-      : undefined;
-    const setupAnchorIndex = resolveWorktreeSetupAnchorIndex(
-      presented,
-      worktreeSetupProps !== null && worktreeSetupHandedOff(worktreeSetupProps)
-        ? worktreeSetupProps.snapshot
-        : null,
-    );
-
-    const toRow = (entry: ThreadFeedEntry): ListItem<Rows> => {
-      const message = entry.type === "message" ? entry.message : null;
-      const showAssistantMeta =
-        message !== null &&
-        message.role === "assistant" &&
-        terminalAnswers.has(message.id) &&
-        !message.streaming &&
-        !(unsettledRunId !== null && message.runId === unsettledRunId) &&
-        !(message.runId !== null && failedRunIds.has(message.runId));
-      const compactionActive =
-        entry.type === "activity-group" &&
-        isContextCompactionActivityGroup(entry) &&
-        unsettledRunId !== null &&
-        entry.runId === unsettledRunId &&
-        entry.activities[0]?.projectedItem.item.status === "running";
-      return {
-        type: entryCellType(entry),
-        key: entry.id,
-        data: {
-          entry,
-          expandedRowIds: expandedIdsForEntry(entry, expandedRows),
-          showAssistantMeta,
-          compactionActive,
-          foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
-          dimmed: syncingMessages,
-          ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),
-        },
-      };
-    };
-
-    const listed: Array<ListItem<Rows>> = [];
-    for (let index = 0; index < presented.length; index += 1) {
-      listed.push(toRow(presented[index]!));
-      if (index === setupAnchorIndex && (worktreeSetupProps !== null || preparingWorktree)) {
-        listed.push({
-          type: "worktreeSetup",
-          key: `worktree-setup:${threadId}`,
-          data: { setup: worktreeSetupProps, chipCarried: setupFoldRowId !== undefined },
-        });
-      }
-    }
-    if (setupAnchorIndex < 0 && (worktreeSetupProps !== null || preparingWorktree)) {
-      listed.push({
-        type: "worktreeSetup",
-        key: `worktree-setup:${threadId}`,
-        data: { setup: worktreeSetupProps, chipCarried: setupFoldRowId !== undefined },
-      });
-    }
-    if (pendingEntry !== null && presented.length === 0) {
-      listed.unshift({
-        type: "user-message",
-        key: pendingEntry.id,
-        data: {
-          entry: pendingEntry,
-          expandedRowIds: NO_EXPANDED_ROWS,
-          showAssistantMeta: false,
-          compactionActive: false,
-        },
-      });
-    }
-    if (hasMoreHistory || historyError !== null) {
-      listed.unshift({
-        type: "history",
-        key: "history",
-        data: {
-          loading: historyLoading,
-          error: historyError === null ? null : threadErrorText(historyError, m),
-          hasMore: hasMoreHistory,
-        },
-      });
-    }
-    for (const pending of pendingGuestMessages) {
-      listed.push({
-        type: "pendingGuest",
-        key: `pending-guest:${pending.id}`,
-        data: {
-          guestName: guestShare?.guestName ?? m(msg("Guest")),
-          message: pending,
-        },
-      });
-    }
-
-    const lastUserMessage = listed.findLast((item) => item.type === "user-message");
-    // Setup and pending rows can arrive before the feed; only its own rows decide the anchor.
-    if (openAnchorKey === undefined && presented.length > 0) {
-      const anchor = openAtLastUserMessage ? lastUserMessage : undefined;
-      // oxlint-disable-next-line react/set-state-in-effect -- The feed is built here for the native List; its first rows decide the opening anchor once.
-      setOpenAnchorKey(anchor?.key ?? null);
-      // The anchor reaches the list before its first rows, so it never paints the end first.
-      if (anchor) return;
-    } else if (
-      typeof openAnchorKey === "string" &&
-      lastUserMessage !== undefined &&
-      lastUserMessage.key !== openAnchorKey
-    ) {
-      // A message sent after opening takes the anchor, so its turn comes into view.
-      setOpenAnchorKey(lastUserMessage.key);
-    }
-    // Retaining row versions alone still queues a UIKit snapshot.
-    let cancelled = false;
-    let prewarmTimer: ReturnType<typeof setTimeout> | undefined;
-    const schedulePrewarm = () => {
-      if (embedWidth <= 0) return;
-      // Defer markdown prewarm past the push animation so JS link scans don't compete with open.
-      prewarmTimer = setTimeout(() => {
-        if (cancelled) return;
-        let prewarmed = 0;
-        for (let index = presented.length - 1; index >= 0 && prewarmed < 32; index -= 1) {
-          const entry = presented[index]!;
-          if (
-            entry.type === "message" &&
-            entry.message.role === "assistant" &&
-            !entry.message.streaming &&
-            entry.message.text.trim().length > 0
-          ) {
-            prewarmMarkdown(entry.message.text, theme, m, {
-              splitImages: true,
-              width: embedWidth,
-              windowsDrivePaths,
-            });
-            prewarmed += 1;
-          } else if (entry.type === "sent-message" && entry.text.trim().length > 0) {
-            prewarmMarkdown(entry.text, theme, m, {
-              splitImages: true,
-              width: embedWidth,
-              windowsDrivePaths,
-            });
-            prewarmed += 1;
-          }
-        }
-      }, 450);
-    };
-    if (
-      rows.itemCount !== listed.length ||
-      listed.some((item, index) => {
-        const previous = rows.getItem(index);
-        if (previous.type !== item.type || previous.key !== item.key) return true;
-        if (previous.type === "history" || item.type === "history") {
-          return (
-            previous.type !== "history" ||
-            item.type !== "history" ||
-            !sameHistoryRow(previous, item)
-          );
-        }
-        if (previous.type === "worktreeSetup" || item.type === "worktreeSetup") {
-          return (
-            previous.type !== "worktreeSetup" ||
-            item.type !== "worktreeSetup" ||
-            !sameWorktreeSetupRow(previous, item)
-          );
-        }
-        if (previous.type === "pendingGuest" || item.type === "pendingGuest") {
-          return (
-            previous.type !== "pendingGuest" ||
-            item.type !== "pendingGuest" ||
-            !samePendingGuestRow(previous, item)
-          );
-        }
-        return !sameEntryRow(previous, item);
-      })
-    ) {
-      if (rows.itemCount > 0 && isListScrolling()) {
-        void waitForScrollIdle().then(() => {
-          if (!cancelled) {
-            rows.replaceData(listed);
-            schedulePrewarm();
-          }
-        });
-        return () => {
-          cancelled = true;
-          if (prewarmTimer !== undefined) clearTimeout(prewarmTimer);
-        };
-      }
-      rows.replaceData(listed);
-    }
-    schedulePrewarm();
-    return () => {
-      cancelled = true;
-      if (prewarmTimer !== undefined) clearTimeout(prewarmTimer);
-    };
-  }, [
-    activeWorkStartedAt,
-    embedWidth,
-    environmentId,
-    expandedGroups,
-    expandedRows,
-    expandedRuns,
-    failedAnchorsByRun,
-    feedCache,
-    foldExpansion,
-    guestShare?.guestName,
-    hasMoreHistory,
-    childThreadInputs,
-    hasSubagents,
-    historyError,
-    historyLoading,
-    items,
-    openAnchorKey,
-    openAtLastUserMessage,
-    latestRun,
-    locale,
-    m,
-    pendingEntry,
-    pendingGuestMessages,
-    preparingWorktree,
-    projection,
-    rows,
-    runlessWorkStartedAt,
-    setupTurnStarted,
-    syncingMessages,
-    theme,
-    threadId,
-    toolCallVisibility,
-    windowsDrivePaths,
-    windowsHost,
-    worktreeSetupProps,
-  ]);
-
-  const quoteLocked = useComposerQuoteLocked(threadRef);
-  const canQuote = hasComposer && canOperate && !quoteLocked;
-  useEffect(
-    () => navigation.addListener("blur", () => workRowCopyRef.current?.cancel()),
-    [navigation],
-  );
-  useEffect(() => subscribeClipboardWriteStart(() => workRowCopyRef.current?.cancel()), []);
-
-  const actions = useMemo<TimelineActions>(
-    () => ({
-      threadRef,
-      workspaceRoot: cwd,
-      canQuote,
-      onQuote: (citation) => insertComposerCitation(threadRef, citation),
-      copyWorkRow: (request, onCopied) => {
-        let coordinator = workRowCopyRef.current;
-        if (coordinator === null) {
-          coordinator = createWorkRowCopyCoordinator({ onCopyStart: notifyClipboardWriteStart });
-          workRowCopyRef.current = coordinator;
-        }
-        void coordinator.copy({
-          ...request,
-          resolve: mNow,
-          fetchTurnItem: async (input, signal) => {
-            const atom = orchestrationEnvironment.turnItem({ environmentId, input });
-            const result = await executeAtomQuery(appAtomRegistry, atom, {
-              label: atom.label?.[0] ?? "turn-item",
-              reportFailure: false,
-              signal,
-            });
-            return result._tag === "Success" ? result.value.item : null;
-          },
-          onCopy: (rowId, value) => {
-            copyText(value);
-            onCopied?.(rowId);
-          },
-        });
-      },
-      toggleRow: (rowId, groupId) => {
-        setExpandedRows((current) => toggled(current, rowId));
-        // A lone call stands in for its group: they open and close together.
-        if (groupId !== undefined) setExpandedGroups((current) => toggled(current, groupId));
-      },
-      toggleGroup: (groupId) => setExpandedGroups((current) => toggled(current, groupId)),
-      openAgents,
-      toggleFold: (runId, deferredWorkItemIds) => foldExpansion.toggle(runId, deferredWorkItemIds),
-      loadEarlier: () =>
-        void runAtomCommand(appAtomRegistry, threadEnvironment.loadEarlierHistory, {
-          environmentId,
-          input: { threadId },
-        }),
-    }),
-    [canQuote, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
-  );
-
-  const timeline = useMemo(
-    () => (
-      <List
-        dataSource={rows}
-        renderers={renderers}
-        estimatedItemSize={140}
-        {...(openAnchorKey ? { anchorItem: { type: "user-message", key: openAnchorKey } } : {})}
-        // UIKit insets top/bottom safe area; KeyboardInset covers the composer up to its top edge.
-        contentPadding={{
-          left: contentSides.left,
-          right: contentSides.right,
-          top: 8,
-          bottom: 12,
-        }}
-        layout={{ flex: 1 }}
-      />
-    ),
-    [rows, openAnchorKey, contentSides.left, contentSides.right],
-  );
-
   const providerSubagentProvider =
     isProviderSubagent && shell
       ? (providers?.find((candidate) => candidate.instanceId === shell.modelSelection.instanceId) ??
@@ -1785,161 +1303,751 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     <ThreadInspectorPreviewContext.Provider
       value={canUseInspectorColumn ? openInspectorPreview : null}
     >
-      <TimelineContext.Provider value={actions}>
-        {shouldMountInspector ? <SplitInspector config={inspectorConfig} /> : null}
-        {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
-        <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
-          <NavigationBar
-            minimization="automatic"
-            title={{
-              text: header.title,
-              subtitle: header.subtitle,
-              ...(titleMenu ? { menu: titleMenu } : {}),
-            }}
-            {...(inspectorPreview !== undefined
-              ? { menu: { title: m(msg("More actions")), items: activityMenuItems } }
-              : {
-                  menus: [
-                    {
-                      id: "git",
-                      title: gitMenu.title,
-                      icon: "point.topleft.down.curvedto.point.bottomright.up",
-                      items: [...gitMenu.items, ...threadMenuItems],
-                    },
-                    ...(terminalMenuItems.length === 0
-                      ? []
-                      : [
-                          {
-                            id: "terminal",
-                            title: m(msg("Terminal")),
-                            icon: "terminal",
-                            items: terminalMenuItems,
-                          },
-                        ]),
-                  ],
-                })}
-            {...(headerActions.length === 0
-              ? {}
-              : {
-                  actions: {
-                    items: headerActions,
-                    onSelect: (id) => {
-                      if (id === "back-to-agents") {
-                        inspectorPreview?.onBackToAgents?.();
-                      } else if (id === "maximize") {
-                        inspectorPreview?.onMaximize();
-                      } else if (id === "host-pressure" && hostPressure !== null) {
-                        showThreadHostPressureNote(hostPressure);
-                      } else if (id === "devices") {
-                        openDevicePreview();
-                      } else if (id === "browser") {
-                        openBrowserPreview();
-                      } else if (id === "git") {
-                        if (canUseInspector) toggleInspectorMode("git");
-                        else navigation.push("GitOverview", { environmentId, threadId });
-                      } else if (id === "terminal") {
-                        if (canUseInspectorColumn) toggleInspectorMode("terminal");
-                        else navigation.push("ThreadTerminal", { environmentId, threadId });
-                      } else if (id === "inspector") {
-                        toggleInspectorMode(activeInspectorMode);
-                      } else if (id === "files") {
-                        if (canUseInspector) toggleInspectorMode("files");
-                        else navigation.push("ThreadFiles", { environmentId, threadId });
-                      }
-                    },
+      {shouldMountInspector ? <SplitInspector config={inspectorConfig} /> : null}
+      {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
+      <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
+        <NavigationBar
+          minimization="automatic"
+          title={{
+            text: header.title,
+            subtitle: header.subtitle,
+            ...(titleMenu ? { menu: titleMenu } : {}),
+          }}
+          {...(inspectorPreview !== undefined
+            ? { menu: { title: m(msg("More actions")), items: activityMenuItems } }
+            : {
+                menus: [
+                  {
+                    id: "git",
+                    title: gitMenu.title,
+                    icon: "point.topleft.down.curvedto.point.bottomright.up",
+                    items: [...gitMenu.items, ...threadMenuItems],
                   },
-                })}
+                  ...(terminalMenuItems.length === 0
+                    ? []
+                    : [
+                        {
+                          id: "terminal",
+                          title: m(msg("Terminal")),
+                          icon: "terminal",
+                          items: terminalMenuItems,
+                        },
+                      ]),
+                ],
+              })}
+          {...(headerActions.length === 0
+            ? {}
+            : {
+                actions: {
+                  items: headerActions,
+                  onSelect: (id) => {
+                    if (id === "back-to-agents") {
+                      inspectorPreview?.onBackToAgents?.();
+                    } else if (id === "maximize") {
+                      inspectorPreview?.onMaximize();
+                    } else if (id === "host-pressure" && hostPressure !== null) {
+                      showThreadHostPressureNote(hostPressure);
+                    } else if (id === "devices") {
+                      openDevicePreview();
+                    } else if (id === "browser") {
+                      openBrowserPreview();
+                    } else if (id === "git") {
+                      if (canUseInspector) toggleInspectorMode("git");
+                      else navigation.push("GitOverview", { environmentId, threadId });
+                    } else if (id === "terminal") {
+                      if (canUseInspectorColumn) toggleInspectorMode("terminal");
+                      else navigation.push("ThreadTerminal", { environmentId, threadId });
+                    } else if (id === "inspector") {
+                      toggleInspectorMode(activeInspectorMode);
+                    } else if (id === "files") {
+                      if (canUseInspector) toggleInspectorMode("files");
+                      else navigation.push("ThreadFiles", { environmentId, threadId });
+                    }
+                  },
+                },
+              })}
+        />
+        <ThreadTimelinePane
+          threadRef={threadRef}
+          projection={projection}
+          guestShare={guestShare}
+          shellPreparing={shell?.runtime?.status === "preparing"}
+          hasWorktree={shell?.worktreePath != null}
+          syncingMessages={syncingMessages}
+          latestRun={latestRun}
+          runlessWorkStartedAt={runlessWorkStartedAt}
+          activeWorkStartedAt={activeWorkStartedAt}
+          hasSubagents={hasSubagents}
+          cwd={cwd}
+          canQuoteBase={hasComposer && canOperate}
+          openAgents={openAgents}
+          contentSidesLeft={contentSides.left}
+          contentSidesRight={contentSides.right}
+        />
+        {inspectorPreview === undefined && serverBrowserEnabled ? (
+          <ThreadBrowserFloat
+            environmentId={environmentId}
+            threadId={threadId}
+            enabled={serverBrowserEnabled}
+            onOpen={openBrowserPreview}
           />
-          {timeline}
-          {items.length === 0 &&
-          !preparingWorktree &&
-          worktreeSetupProps === null &&
-          activeWorkStartedAt === null &&
-          pendingGuestMessages.length === 0 &&
-          pendingEntry === null &&
-          !historyLoading &&
-          !hasMoreHistory ? (
-            <EmptyThreadPlaceholder left={contentSides.left} right={contentSides.right} />
-          ) : null}
-          {inspectorPreview === undefined && serverBrowserEnabled ? (
-            <ThreadBrowserFloat
-              environmentId={environmentId}
-              threadId={threadId}
-              enabled={serverBrowserEnabled}
-              onOpen={openBrowserPreview}
-            />
-          ) : null}
-          {isProviderSubagent && shell ? (
-            <View
-              layout={{
-                position: "absolute",
-                left: contentSides.left + 12,
-                right: contentSides.right + 12,
-                bottom: insets.bottom + 8,
-                gap: 6,
-              }}
-            >
-              <ThreadHandoffCard thread={shell} />
-              <ChildThreadApprovals threadRef={threadRef} />
-              <ProviderSubagentBar
-                provider={providerSubagentProvider}
-                modelLabel={
-                  providerSubagentModel?.name ?? formatModelSlugName(shell.modelSelection.model)
-                }
-                effortLabel={formatModelSelectionEffort(
-                  shell.modelSelection,
-                  providerSubagentProvider?.models,
-                )}
-                status={providerSubagentStatus}
-                inspect={
-                  providerSubagentProvider?.driver === "antigravity"
-                    ? { environmentId, threadId }
-                    : null
-                }
-                onOpenParent={
-                  shell.lineage.parentThreadId === null
-                    ? null
-                    : () => {
-                        const parent = { environmentId, threadId: shell.lineage.parentThreadId! };
-                        const state = navigation.getState();
-                        if (
-                          inspectorPreview === undefined &&
-                          threadLinkStep(state.routes, state.index, parent) === "pop"
-                        ) {
-                          navigation.goBack();
-                          return;
-                        }
-                        navigation.push("Thread", { ...parent, title: "", subtitle: "" });
+        ) : null}
+        {isProviderSubagent && shell ? (
+          <View
+            layout={{
+              position: "absolute",
+              left: contentSides.left + 12,
+              right: contentSides.right + 12,
+              bottom: insets.bottom + 8,
+              gap: 6,
+            }}
+          >
+            <ThreadHandoffCard thread={shell} />
+            <ChildThreadApprovals threadRef={threadRef} />
+            <ProviderSubagentBar
+              provider={providerSubagentProvider}
+              modelLabel={
+                providerSubagentModel?.name ?? formatModelSlugName(shell.modelSelection.model)
+              }
+              effortLabel={formatModelSelectionEffort(
+                shell.modelSelection,
+                providerSubagentProvider?.models,
+              )}
+              status={providerSubagentStatus}
+              inspect={
+                providerSubagentProvider?.driver === "antigravity"
+                  ? { environmentId, threadId }
+                  : null
+              }
+              onOpenParent={
+                shell.lineage.parentThreadId === null
+                  ? null
+                  : () => {
+                      const parent = { environmentId, threadId: shell.lineage.parentThreadId! };
+                      const state = navigation.getState();
+                      if (
+                        inspectorPreview === undefined &&
+                        threadLinkStep(state.routes, state.index, parent) === "pop"
+                      ) {
+                        navigation.goBack();
+                        return;
                       }
-                }
-              />
-            </View>
-          ) : handoffClosesComposer && shell ? (
-            <View
-              layout={{
-                position: "absolute",
-                left: contentSides.left + 12,
-                right: contentSides.right + 12,
-                bottom: insets.bottom + 8,
-                gap: 6,
-              }}
-            >
-              <ThreadHandoffCard thread={shell} />
-            </View>
-          ) : (
-            <Composer
-              threadRef={threadRef}
-              bottomInset={insets.bottom}
-              workspaceMissing={missingWorkspace !== null}
-              run={composerRun}
-              accessory={composerAccessory}
+                      navigation.push("Thread", { ...parent, title: "", subtitle: "" });
+                    }
+              }
             />
-          )}
-        </KeyboardInset>
-      </TimelineContext.Provider>
+          </View>
+        ) : handoffClosesComposer && shell ? (
+          <View
+            layout={{
+              position: "absolute",
+              left: contentSides.left + 12,
+              right: contentSides.right + 12,
+              bottom: insets.bottom + 8,
+              gap: 6,
+            }}
+          >
+            <ThreadHandoffCard thread={shell} />
+          </View>
+        ) : (
+          <Composer
+            threadRef={threadRef}
+            bottomInset={insets.bottom}
+            workspaceMissing={missingWorkspace !== null}
+            run={composerRun}
+            accessory={composerAccessory}
+          />
+        )}
+      </KeyboardInset>
     </ThreadInspectorPreviewContext.Provider>
   );
 }
+
+interface ThreadTimelinePaneProps {
+  readonly threadRef: ScopedThreadRef;
+  readonly projection: ThreadStructure | null;
+  readonly guestShare: ReturnType<typeof useThreadGuestShare>;
+  readonly shellPreparing: boolean;
+  readonly hasWorktree: boolean;
+  readonly syncingMessages: boolean;
+  readonly latestRun: ThreadFeedLatestRun | null;
+  readonly runlessWorkStartedAt: string | null;
+  readonly activeWorkStartedAt: string | null;
+  readonly hasSubagents: boolean;
+  readonly cwd: string | null;
+  readonly canQuoteBase: boolean;
+  readonly openAgents: () => void;
+  readonly contentSidesLeft: number;
+  readonly contentSidesRight: number;
+}
+
+/**
+ * Isolated timeline sibling so tool updates and fold/row toggles never re-render
+ * ThreadScreen's NavigationBar, inspector pane closures, or Composer. Streamed assistant
+ * and reasoning deltas stay inside their individual rows via assistantMessageTextAtom
+ * and reasoningTextAtom.
+ */
+const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelinePaneProps) {
+  const {
+    threadRef,
+    projection,
+    guestShare,
+    shellPreparing,
+    hasWorktree,
+    syncingMessages,
+    latestRun,
+    runlessWorkStartedAt,
+    activeWorkStartedAt,
+    hasSubagents,
+    cwd,
+    canQuoteBase,
+    openAgents,
+    contentSidesLeft,
+    contentSidesRight,
+  } = props;
+  const { environmentId, threadId } = threadRef;
+  const theme = useTheme();
+  const m = useMessages();
+  const locale = useLocale();
+  const embedWidth = useTimelineEmbedWidth();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+
+  const items = useAtomValue(
+    environmentThreadDetails.isolatedTimelineVisibleTurnItemsAtom(threadRef),
+  );
+  const windowsHost =
+    useAtomValue(serverEnvironment.configValueAtom(environmentId))?.environment.platform.os ===
+    "windows";
+  const windowsDrivePaths = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.windowsDrivePaths,
+  );
+  const {
+    hasMoreHistory,
+    loading: historyLoading,
+    error: historyError,
+  } = useAtomValue(environmentThreadDetails.historyAtom(threadRef));
+  const toolCallVisibility = useAtomValue(preferencesAtom, (p) => p.toolCallVisibility);
+  const openAtLastUserMessage = useAtomValue(
+    preferencesAtom,
+    (p) => p.openThreadsAtLastUserMessage,
+  );
+  const childThreadInputs = useAtomValue(environmentThreadShells.childThreadInputsAtom(threadRef));
+  const pendingGuestMessages = useMemo(
+    () => guestShare?.messages.filter((message) => message.status === "pending") ?? [],
+    [guestShare],
+  );
+  const [feedCache] = useState(() => acquireThreadFeedCache(threadRef));
+  const [foldExpansionState, setFoldExpansionState] = useState(INITIAL_RUN_FOLD_EXPANSION_STATE);
+  const [foldExpansion] = useState(() =>
+    createRunFoldExpansionController({
+      loadAnchor: async (workAnchorId) => {
+        const result = await runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.loadEarlierHistory,
+          {
+            environmentId: threadRef.environmentId,
+            input: { threadId: threadRef.threadId, workAnchorId },
+          },
+          { reportFailure: false },
+        );
+        return result._tag === "Success" && result.value._tag !== "error";
+      },
+      onStateChange: setFoldExpansionState,
+    }),
+  );
+  useEffect(() => {
+    foldExpansion.activate();
+    return () => foldExpansion.dispose();
+  }, [foldExpansion]);
+  const { expandedRuns, failedAnchorsByRun } = foldExpansionState;
+  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set());
+  const [expandedRows, setExpandedRows] = useState<ReadonlySet<string>>(new Set());
+  // Latched from the first rows: the user message the thread opens at, or null for its end.
+  const [openAnchorKey, setOpenAnchorKey] = useState<string | null | undefined>(() =>
+    openAtLastUserMessage ? undefined : null,
+  );
+  const [rows] = useState(
+    () =>
+      new ListDataSource<Rows>({
+        isContentEqualByType: {
+          ...(Object.fromEntries(ENTRY_CELL_TYPES.map((type) => [type, sameEntryRow])) as Record<
+            EntryCellType,
+            typeof sameEntryRow
+          >),
+          history: sameHistoryRow,
+          worktreeSetup: sameWorktreeSetupRow,
+          pendingGuest: samePendingGuestRow,
+        },
+      }),
+  );
+
+  const pendingMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
+  const outboxEntry = useMemo(
+    () => (pendingMessage === null ? null : pendingMessageEntry(pendingMessage)),
+    [pendingMessage],
+  );
+  const userMessages = useMemo(
+    () =>
+      items.flatMap((row) =>
+        row.item.type === "user_message"
+          ? [
+              {
+                id: row.item.messageId,
+                createdAt: DateTime.formatIso(row.item.startedAt ?? row.item.updatedAt),
+              },
+            ]
+          : [],
+      ),
+    [items],
+  );
+  // The outbox retires its stand-in once the thread list counts the message, which lands before
+  // this thread's own detail does; keep showing it until the detail lists a message too.
+  const listsMessage = userMessages.length > 0;
+  const [heldEntry, setHeldEntry] = useState(outboxEntry);
+  if (listsMessage ? heldEntry !== null : outboxEntry !== null && heldEntry !== outboxEntry) {
+    setHeldEntry(listsMessage ? null : outboxEntry);
+  }
+  const pendingEntry = listsMessage ? null : (outboxEntry ?? heldEntry);
+  const retryablePreparation = useMemo(
+    () =>
+      projection !== null &&
+      workspacePreparationRetryRunIds(projection.runs, projection.turnItems).size > 0,
+    [projection],
+  );
+  const { visible: worktreeSetupSnapshot } = useWorktreeSetup({
+    environmentId,
+    threadId,
+    preparing: latestRun?.status === "preparing" || shellPreparing,
+    hasWorktree,
+    retryablePreparation,
+    runs: projection?.runs ?? [],
+    userMessages,
+  });
+  const setupTurnStarted = latestRun?.startedAt != null;
+  const worktreeSetupProps = useMemo<WorktreeSetupCardProps | null>(
+    () =>
+      worktreeSetupSnapshot === null
+        ? null
+        : {
+            snapshot: worktreeSetupSnapshot,
+            turnStarted: setupTurnStarted,
+            onCancel: () =>
+              void runAtomCommand(
+                appAtomRegistry,
+                vcsEnvironment.cancelWorktreeSetup,
+                { environmentId, input: { threadId } },
+                { reportFailure: false },
+              ),
+            onWorkLocally: null,
+          },
+    [worktreeSetupSnapshot, setupTurnStarted, environmentId, threadId],
+  );
+  const preparingWorktree =
+    worktreeSetupProps === null && (latestRun?.status === "preparing" || shellPreparing);
+
+  useEffect(() => {
+    syncWorktreeSetupDetails(worktreeSetupProps);
+  }, [worktreeSetupProps]);
+
+  const prewarmedEntriesRef = useRef<{
+    readonly environmentId: string;
+    readonly threadId: string;
+    readonly embedWidth: number;
+    readonly theme: Theme;
+    readonly m: MessageResolver;
+    readonly typographyKey: string;
+    readonly windowsDrivePaths: boolean | undefined;
+    readonly entries: ReadonlyMap<string, string>;
+  } | null>(null);
+
+  // The native List owns its rows outside React; the feed builder reuses its unchanged prefix.
+  useEffect(() => {
+    const feed = buildThreadFeed(items, {
+      ...(projection ? { attempts: projection.attempts, nodes: projection.nodes } : {}),
+      cache: feedCache,
+      resolve: m,
+      locale,
+    });
+    const presented = deriveThreadFeedPresentation(
+      feed,
+      latestRun,
+      expandedRuns,
+      expandedGroups,
+      worktreeSetupProps !== null && !setupTurnStarted ? null : activeWorkStartedAt,
+      runlessWorkStartedAt !== null,
+      feedCache,
+      {
+        toolCallVisibility,
+        revealedMessageId: null,
+        windowsHost,
+        hasSubagents,
+        environmentId,
+        childThreadInputs,
+      },
+      m,
+      locale,
+    );
+    foldExpansion.syncPresentedFolds(presented);
+    const unsettledRunId = threadFeedRunIsUnsettled(latestRun) ? latestRun.runId : null;
+    const failedRunIds = failedFeedRunIds(feed, latestRun, feedCache);
+    const lastAnswerByRun = new Map<RunId, string>();
+    for (const entry of feed) {
+      if (entry.type === "message" && entry.message.role === "assistant" && entry.message.runId)
+        lastAnswerByRun.set(entry.message.runId, entry.message.id);
+    }
+    const terminalAnswers = new Set(lastAnswerByRun.values());
+    const showSetupFoldChip =
+      worktreeSetupProps !== null &&
+      worktreeSetupHandedOff(worktreeSetupProps) &&
+      worktreeSetupProps.snapshot.phase === "running";
+    const setupFoldRowId = showSetupFoldChip
+      ? presented.find((entry) => entry.type === "run-fold" && entry.workingSince !== undefined)?.id
+      : undefined;
+    const setupAnchorIndex = resolveWorktreeSetupAnchorIndex(
+      presented,
+      worktreeSetupProps !== null && worktreeSetupHandedOff(worktreeSetupProps)
+        ? worktreeSetupProps.snapshot
+        : null,
+    );
+
+    const toRow = (entry: ThreadFeedEntry): ListItem<Rows> => {
+      const message = entry.type === "message" ? entry.message : null;
+      const showAssistantMeta =
+        message !== null &&
+        message.role === "assistant" &&
+        terminalAnswers.has(message.id) &&
+        !message.streaming &&
+        !(unsettledRunId !== null && message.runId === unsettledRunId) &&
+        !(message.runId !== null && failedRunIds.has(message.runId));
+      const compactionActive =
+        entry.type === "activity-group" &&
+        isContextCompactionActivityGroup(entry) &&
+        unsettledRunId !== null &&
+        entry.runId === unsettledRunId &&
+        entry.activities[0]?.projectedItem.item.status === "running";
+      return {
+        type: entryCellType(entry),
+        key: entry.id,
+        data: {
+          entry,
+          expandedRowIds: expandedIdsForEntry(entry, expandedRows),
+          showAssistantMeta,
+          compactionActive,
+          foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
+          dimmed: syncingMessages,
+          ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),
+        },
+      };
+    };
+
+    const listed: Array<ListItem<Rows>> = [];
+    for (let index = 0; index < presented.length; index += 1) {
+      listed.push(toRow(presented[index]!));
+      if (index === setupAnchorIndex && (worktreeSetupProps !== null || preparingWorktree)) {
+        listed.push({
+          type: "worktreeSetup",
+          key: `worktree-setup:${threadId}`,
+          data: { setup: worktreeSetupProps, chipCarried: setupFoldRowId !== undefined },
+        });
+      }
+    }
+    if (setupAnchorIndex < 0 && (worktreeSetupProps !== null || preparingWorktree)) {
+      listed.push({
+        type: "worktreeSetup",
+        key: `worktree-setup:${threadId}`,
+        data: { setup: worktreeSetupProps, chipCarried: setupFoldRowId !== undefined },
+      });
+    }
+    if (pendingEntry !== null && presented.length === 0) {
+      listed.unshift({
+        type: "user-message",
+        key: pendingEntry.id,
+        data: {
+          entry: pendingEntry,
+          expandedRowIds: NO_EXPANDED_ROWS,
+          showAssistantMeta: false,
+          compactionActive: false,
+        },
+      });
+    }
+    if (hasMoreHistory || historyError !== null) {
+      listed.unshift({
+        type: "history",
+        key: "history",
+        data: {
+          loading: historyLoading,
+          error: historyError === null ? null : threadErrorText(historyError, m),
+          hasMore: hasMoreHistory,
+        },
+      });
+    }
+    for (const pending of pendingGuestMessages) {
+      listed.push({
+        type: "pendingGuest",
+        key: `pending-guest:${pending.id}`,
+        data: {
+          guestName: guestShare?.guestName ?? m(msg("Guest")),
+          message: pending,
+        },
+      });
+    }
+
+    const lastUserMessage = listed.findLast((item) => item.type === "user-message");
+    // Setup and pending rows can arrive before the feed; only its own rows decide the anchor.
+    if (openAnchorKey === undefined && presented.length > 0) {
+      const anchor = openAtLastUserMessage ? lastUserMessage : undefined;
+      // oxlint-disable-next-line react/set-state-in-effect -- The feed is built here for the native List; its first rows decide the opening anchor once.
+      setOpenAnchorKey(anchor?.key ?? null);
+      // The anchor reaches the list before its first rows, so it never paints the end first.
+      if (anchor) return;
+    } else if (
+      typeof openAnchorKey === "string" &&
+      lastUserMessage !== undefined &&
+      lastUserMessage.key !== openAnchorKey
+    ) {
+      // A message sent after opening takes the anchor, so its turn comes into view.
+      setOpenAnchorKey(lastUserMessage.key);
+    }
+    // Retaining row versions alone still queues a UIKit snapshot.
+    let cancelled = false;
+    let prewarmTimer: ReturnType<typeof setTimeout> | undefined;
+    const schedulePrewarm = () => {
+      if (embedWidth <= 0) return;
+      // Defer markdown prewarm past the push animation so JS link scans don't compete with open.
+      prewarmTimer = setTimeout(() => {
+        if (cancelled) return;
+        const typographyKey = appAtomRegistry.get(appearanceTypographyAtom).key;
+        const previous = prewarmedEntriesRef.current;
+        const previousEntries =
+          previous !== null &&
+          previous.environmentId === environmentId &&
+          previous.threadId === threadId &&
+          previous.embedWidth === embedWidth &&
+          previous.theme === theme &&
+          previous.m === m &&
+          previous.typographyKey === typographyKey &&
+          previous.windowsDrivePaths === windowsDrivePaths
+            ? previous.entries
+            : null;
+        const nextEntries = new Map<string, string>();
+        let prewarmed = 0;
+        for (let index = presented.length - 1; index >= 0 && prewarmed < 32; index -= 1) {
+          const entry = presented[index]!;
+          const text =
+            entry.type === "message" &&
+            entry.message.role === "assistant" &&
+            !entry.message.streaming
+              ? entry.message.text
+              : entry.type === "sent-message"
+                ? entry.text
+                : null;
+          if (text === null || text.trim().length === 0) continue;
+          nextEntries.set(entry.id, text);
+          prewarmed += 1;
+          if (previousEntries?.get(entry.id) !== text) {
+            prewarmMarkdown(text, theme, m, {
+              splitImages: true,
+              width: embedWidth,
+              windowsDrivePaths,
+            });
+          }
+        }
+        prewarmedEntriesRef.current = {
+          environmentId,
+          threadId,
+          embedWidth,
+          theme,
+          m,
+          typographyKey,
+          windowsDrivePaths,
+          entries: nextEntries,
+        };
+      }, 450);
+    };
+    if (
+      rows.itemCount !== listed.length ||
+      listed.some((item, index) => {
+        const previous = rows.getItem(index);
+        if (previous.type !== item.type || previous.key !== item.key) return true;
+        if (previous.type === "history" || item.type === "history") {
+          return (
+            previous.type !== "history" ||
+            item.type !== "history" ||
+            !sameHistoryRow(previous, item)
+          );
+        }
+        if (previous.type === "worktreeSetup" || item.type === "worktreeSetup") {
+          return (
+            previous.type !== "worktreeSetup" ||
+            item.type !== "worktreeSetup" ||
+            !sameWorktreeSetupRow(previous, item)
+          );
+        }
+        if (previous.type === "pendingGuest" || item.type === "pendingGuest") {
+          return (
+            previous.type !== "pendingGuest" ||
+            item.type !== "pendingGuest" ||
+            !samePendingGuestRow(previous, item)
+          );
+        }
+        return !sameEntryRow(previous, item);
+      })
+    ) {
+      if (rows.itemCount > 0 && isListScrolling()) {
+        void waitForScrollIdle().then(() => {
+          if (!cancelled) {
+            rows.replaceData(listed);
+            schedulePrewarm();
+          }
+        });
+        return () => {
+          cancelled = true;
+          if (prewarmTimer !== undefined) clearTimeout(prewarmTimer);
+        };
+      }
+      rows.replaceData(listed);
+    }
+    schedulePrewarm();
+    return () => {
+      cancelled = true;
+      if (prewarmTimer !== undefined) clearTimeout(prewarmTimer);
+    };
+  }, [
+    activeWorkStartedAt,
+    embedWidth,
+    environmentId,
+    expandedGroups,
+    expandedRows,
+    expandedRuns,
+    failedAnchorsByRun,
+    feedCache,
+    foldExpansion,
+    guestShare?.guestName,
+    hasMoreHistory,
+    childThreadInputs,
+    hasSubagents,
+    historyError,
+    historyLoading,
+    items,
+    openAnchorKey,
+    openAtLastUserMessage,
+    latestRun,
+    locale,
+    m,
+    pendingEntry,
+    pendingGuestMessages,
+    preparingWorktree,
+    projection,
+    rows,
+    runlessWorkStartedAt,
+    setupTurnStarted,
+    syncingMessages,
+    theme,
+    threadId,
+    toolCallVisibility,
+    windowsDrivePaths,
+    windowsHost,
+    worktreeSetupProps,
+  ]);
+
+  const workRowCopyRef = useRef<WorkRowCopyCoordinator | null>(null);
+  useEffect(() => () => workRowCopyRef.current?.cancel(), []);
+  useEffect(
+    () => navigation.addListener("blur", () => workRowCopyRef.current?.cancel()),
+    [navigation],
+  );
+  useEffect(() => subscribeClipboardWriteStart(() => workRowCopyRef.current?.cancel()), []);
+
+  const quoteLocked = useComposerQuoteLocked(threadRef);
+  const canQuote = canQuoteBase && !quoteLocked;
+
+  const actions = useMemo<TimelineActions>(
+    () => ({
+      threadRef,
+      workspaceRoot: cwd,
+      canQuote,
+      onQuote: (citation) => insertComposerCitation(threadRef, citation),
+      copyWorkRow: (request, onCopied) => {
+        let coordinator = workRowCopyRef.current;
+        if (coordinator === null) {
+          coordinator = createWorkRowCopyCoordinator({ onCopyStart: notifyClipboardWriteStart });
+          workRowCopyRef.current = coordinator;
+        }
+        void coordinator.copy({
+          ...request,
+          resolve: mNow,
+          fetchTurnItem: async (input, signal) => {
+            const atom = orchestrationEnvironment.turnItem({ environmentId, input });
+            const result = await executeAtomQuery(appAtomRegistry, atom, {
+              label: atom.label?.[0] ?? "turn-item",
+              reportFailure: false,
+              signal,
+            });
+            return result._tag === "Success" ? result.value.item : null;
+          },
+          onCopy: (rowId, value) => {
+            copyText(value);
+            onCopied?.(rowId);
+          },
+        });
+      },
+      toggleRow: (rowId, groupId) => {
+        setExpandedRows((current) => toggled(current, rowId));
+        // A lone call stands in for its group: they open and close together.
+        if (groupId !== undefined) setExpandedGroups((current) => toggled(current, groupId));
+      },
+      toggleGroup: (groupId) => setExpandedGroups((current) => toggled(current, groupId)),
+      openAgents,
+      toggleFold: (runId, deferredWorkItemIds) => foldExpansion.toggle(runId, deferredWorkItemIds),
+      loadEarlier: () =>
+        void runAtomCommand(appAtomRegistry, threadEnvironment.loadEarlierHistory, {
+          environmentId,
+          input: { threadId },
+        }),
+    }),
+    [canQuote, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
+  );
+
+  const timeline = useMemo(
+    () => (
+      <List
+        dataSource={rows}
+        renderers={renderers}
+        estimatedItemSize={140}
+        {...(openAnchorKey ? { anchorItem: { type: "user-message", key: openAnchorKey } } : {})}
+        // UIKit insets top/bottom safe area; KeyboardInset covers the composer up to its top edge.
+        contentPadding={{
+          left: contentSidesLeft,
+          right: contentSidesRight,
+          top: 8,
+          bottom: 12,
+        }}
+        layout={{ flex: 1 }}
+      />
+    ),
+    [rows, openAnchorKey, contentSidesLeft, contentSidesRight],
+  );
+
+  const showEmptyPlaceholder =
+    items.length === 0 &&
+    !preparingWorktree &&
+    worktreeSetupProps === null &&
+    activeWorkStartedAt === null &&
+    pendingGuestMessages.length === 0 &&
+    pendingEntry === null &&
+    !historyLoading &&
+    !hasMoreHistory;
+
+  return (
+    <TimelineContext.Provider value={actions}>
+      {timeline}
+      {showEmptyPlaceholder ? (
+        <EmptyThreadPlaceholder left={contentSidesLeft} right={contentSidesRight} />
+      ) : null}
+    </TimelineContext.Provider>
+  );
+});
 
 /** Mounted only when the thread is empty, so reading top safe area never runs during timeline scroll. */
 function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: number }) {
