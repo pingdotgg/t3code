@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
+import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
+import { msg } from "gt-i18n";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -101,6 +103,30 @@ export function HardwareKeyboardCommandProvider() {
     // oxlint-disable-next-line react/memo-dependencies -- registrationVersion and splitControlsKey invalidate external command/split snapshots.
   }, [activeRoute.name, activeThreadRef, paletteOpen, registrationVersion, splitControlsKey]);
 
+  const commandTitles = useMemo(() => {
+    const titles: Record<string, string> = {
+      commandPalette: m(msg("Command palette")),
+      newTask: m(msg("New thread")),
+      focusSearch: m(msg("Search")),
+      paletteNext: m(msg("Next result")),
+      palettePrevious: m(msg("Previous result")),
+      paletteSubmit: m(msg("Select result")),
+      paletteDismiss: m(msg("Close command palette")),
+      back: m(msg("Back")),
+      files: m(msg("Open files")),
+      terminal: m(msg("Open terminal")),
+      review: m(msg("Review changes")),
+      copyThreadReference: m(msg("Copy PR link or thread")),
+      toggleSidebar: m(msg("Toggle sidebar")),
+      toggleInspector: m(msg("Toggle inspector")),
+      cycleHost: m(msg("Next machine")),
+    };
+    THREAD_JUMP_KEYBINDING_COMMANDS.forEach((command, index) => {
+      titles[command] = m(msg`Go to thread ${{ number: index + 1 }}`);
+    });
+    return titles;
+  }, [m]);
+
   const onCommand = useCallback(
     (command: HardwareKeyboardCommand) => {
       if (handleCommandPaletteKey(command)) return;
@@ -164,12 +190,12 @@ export function HardwareKeyboardCommandProvider() {
   }, [onCommand]);
 
   useEffect(() => {
-    setHardwareKeyboardCommands(enabledCommands, (raw) => {
+    setHardwareKeyboardCommands(enabledCommands, commandTitles, (raw) => {
       onCommand(raw as HardwareKeyboardCommand);
     });
-  }, [enabledCommands, onCommand]);
+  }, [commandTitles, enabledCommands, onCommand]);
 
-  useEffect(() => () => setHardwareKeyboardCommands([], undefined), []);
+  useEffect(() => () => setHardwareKeyboardCommands([], {}, undefined), []);
 
   return null;
 }
