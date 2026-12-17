@@ -9,6 +9,8 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   MessageId,
+  NodeId,
+  ProviderTurnId,
   RunId,
   ThreadId,
   type ApplicationStoredEvent,
@@ -36,6 +38,7 @@ import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
+import * as NativeHistorySync from "../orchestration-v2/NativeHistorySync.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -757,6 +760,218 @@ it.effect("re-import leaves an import thread that has runs at its stored message
         (message) => message.text,
       ),
     ).toEqual(["Fix it", "Fixed", "Continue here", "Continued here"]);
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect("appends an exchange made outside T3 once, after the run that was last when read", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const threadId = yield* seedOwner(candidate(CODEX_MODEL_SELECTION, "continued-outside"));
+    const { thread } = yield* projections.getThreadRecords(threadId, []);
+    const driver = ProviderDriverKind.make("codex");
+    // Items of a run sort by that run, and run-less ones ahead of every run.
+    const ran = (
+      ordinal: number,
+      texts: ReadonlyArray<string>,
+      status: "running" | "completed" | "rolled_back" = "completed",
+    ) => {
+      const runId = RunId.make(`${threadId}:run:${ordinal}`);
+      return [
+        {
+          id: EventId.make(`${runId}:${status}`),
+          type: "run.updated" as const,
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: runId,
+            threadId,
+            ordinal,
+            providerInstanceId: thread.providerInstanceId,
+            modelSelection: thread.modelSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make(`${runId}:prompt`),
+            rootNodeId: null,
+            activeAttemptId: null,
+            status,
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+        ...texts.flatMap((text, index) =>
+          ImportedHistory.importedMessageEvents({
+            prefix: `local:${ordinal}`,
+            threadId,
+            index,
+            messageId: MessageId.make(`${runId}:${index}`),
+            message: { role: index === 1 ? "assistant" : "user", text, createdAt: timestamp },
+          }).map((event) =>
+            event.type === "turn-item.updated"
+              ? { ...event, payload: { ...event.payload, runId } }
+              : event,
+          ),
+        ),
+      ];
+    };
+    const turn = (ordinal: number) => ({
+      id: EventId.make(`completed-in-t3:${ordinal}`),
+      type: "provider-turn.updated" as const,
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: ProviderTurnId.make(`t3-turn:${ordinal}`),
+        providerThreadId: thread.activeProviderThreadId!,
+        nodeId: NodeId.make(`root:${ordinal}`),
+        runAttemptId: null,
+        nativeTurnRef: {
+          driver,
+          nativeId: `native-t3-turn:${ordinal}`,
+          strength: "strong" as const,
+        },
+        ordinal,
+        status: "completed" as const,
+        startedAt: now,
+        completedAt: now,
+      },
+    });
+    // An imported thread's forks inherit its run-less prefix, which must not let later ones in.
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make(`${threadId}:imported`),
+          type: "thread.metadata-updated",
+          threadId,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: { ...thread, historyOrigin: "v1_import" },
+        },
+        ...ImportedHistory.importedMessageEvents({
+          prefix: "imported",
+          threadId,
+          index: 0,
+          message: { role: "user", text: "Imported", createdAt: timestamp },
+        }),
+        ...ran(1, ["Again", "T3 reply"]),
+        turn(1),
+      ],
+    });
+    const reads: Array<Deferred.Deferred<void>> = [
+      yield* Deferred.make<void>(),
+      yield* Deferred.make<void>(),
+      yield* Deferred.make<void>(),
+    ];
+    const release = yield* Deferred.make<void>();
+    let read = 0;
+    const adapter = {
+      driver,
+      readMessagesAfterTurn: () =>
+        Deferred.succeed(reads[read++]!, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.as(
+            // By the time a slow read answers, it can hold the turn of a run T3 started meanwhile.
+            (["native-outside-turn", "native-t3-turn:2"] as const).flatMap((nativeTurnId) =>
+              (["user", "assistant"] as const).map((role) => ({
+                id: MessageId.make(`${nativeTurnId}:${role}`),
+                nativeTurnId,
+                role,
+                text: role === "user" ? "Again" : "Outside reply",
+                createdAt: now,
+              })),
+            ),
+          ),
+        ),
+    } as Partial<ProviderAdapter.ProviderAdapter["Service"]>;
+    const { sync } = Context.get(
+      yield* Layer.build(
+        NativeHistorySync.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(EventSink.EventSinkV2, sink),
+              Layer.succeed(ProjectionStore.ProjectionStoreV2, projections),
+              Layer.succeed(
+                ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+                ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
+                  get: () => Effect.succeed(adapter as ProviderAdapter.ProviderAdapter["Service"]),
+                  list: () => Effect.succeed([]),
+                }),
+              ),
+              ThreadCommandExecutor.layer,
+            ),
+          ),
+        ),
+      ),
+      NativeHistorySync.NativeHistorySync,
+    );
+    // A fork cut at the run before the outside exchange never received it.
+    const forkId = ThreadId.make(`${threadId}:fork`);
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make(`${forkId}:created`),
+          type: "thread.created",
+          threadId: forkId,
+          occurredAt: now,
+          payload: {
+            ...thread,
+            id: forkId,
+            activeProviderThreadId: null,
+            forkedFrom: { type: "run", threadId, runId: RunId.make(`${threadId}:run:1`) },
+          },
+        },
+      ],
+    });
+    const texts = (id: ThreadId) =>
+      projections
+        .getTimelinePage(id, { view: "messages", limit: 10 })
+        .pipe(
+          Effect.map((page) =>
+            page.items.flatMap(({ item }) => ("text" in item && item.text ? [item.text] : [])),
+          ),
+        );
+    // A send goes ahead without a slow read, so its run is under way when the read answers.
+    const once = sync(threadId);
+    const slow = yield* Effect.all([once, once], { concurrency: 2 }).pipe(Effect.forkChild);
+    yield* Deferred.await(reads[0]!);
+    yield* Deferred.await(reads[1]!);
+    yield* sink.write({ events: [...ran(2, ["Back in T3"], "running"), turn(2)] });
+    yield* Deferred.succeed(release, undefined);
+    expect([...(yield* Fiber.join(slow))].sort()).toEqual([0, 2]);
+    yield* sink.write({ events: ran(2, []) });
+    expect(yield* once).toBe(0);
+    expect(yield* texts(threadId)).toEqual([
+      "Imported",
+      "Again",
+      "T3 reply",
+      "Again",
+      "Outside reply",
+      "Back in T3",
+    ]);
+    expect(yield* texts(forkId)).toEqual(["Imported", "Again", "T3 reply"]);
+    // A rewind to the first run hands the exchanges after it to a run it rolls back.
+    const page = yield* projections.getTimelinePage(threadId, { view: "messages", limit: 10 });
+    yield* sink.write({
+      events: [
+        ...ran(2, [], "rolled_back"),
+        ...page.items.flatMap(({ item }) =>
+          item.runId === null && item.ordinal > 1
+            ? [
+                {
+                  id: EventId.make(`rewound:${item.id}`),
+                  type: "turn-item.updated" as const,
+                  threadId,
+                  occurredAt: now,
+                  payload: { ...item, runId: RunId.make(`${threadId}:run:2`) },
+                },
+              ]
+            : [],
+        ),
+      ],
+    });
+    expect(yield* texts(threadId)).toEqual(["Imported", "Again", "T3 reply"]);
+    expect(yield* texts(forkId)).toEqual(["Imported", "Again", "T3 reply"]);
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 

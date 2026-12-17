@@ -31,6 +31,7 @@ import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadLaunchService from "../src/orchestration-v2/ThreadLaunchService.ts";
+import * as NativeHistorySync from "../src/orchestration-v2/NativeHistorySync.ts";
 import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "../src/orchestration-v2/ThreadViewers.ts";
 import * as TurnItemPositionStore from "../src/orchestration-v2/TurnItemPositionStore.ts";
@@ -250,6 +251,7 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
         layerOrchestrator,
         layerReceipts,
         layerServerSettings,
+        NativeHistorySync.layerNoop,
         LegacyV1ThreadImporter.layer.pipe(
           Layer.provide(Layer.mergeAll(layerOrchestrator, layerDatabase)),
         ),

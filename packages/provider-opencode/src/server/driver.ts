@@ -39,6 +39,7 @@ import { compareSemverVersions } from "@t3tools/shared/semver";
 import type * as OpenCodeAdapter from "./adapter.ts";
 import { OpenCode2ProviderCapabilities, OpenCodeProviderCapabilities } from "./capabilities.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { ProviderAdapterReadThreadSnapshotError } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { openCodeUsageReader, type OpenCodeUsageReaderEnv } from "./usage.ts";
@@ -180,6 +181,7 @@ function selectOpenCodeRuntimeAdapter(input: {
   readonly resolve: Effect.Effect<ProbedOpenCode, OpenCodeRuntime.OpenCodeRuntimeError>;
   readonly v1: ProviderAdapter.ProviderAdapter["Service"];
   readonly v2: ProviderAdapter.ProviderAdapter["Service"];
+  readonly readMessagesAfterTurn?: ProviderAdapter.ProviderAdapter["Service"]["readMessagesAfterTurn"];
 }): ProviderAdapter.ProviderAdapter["Service"] {
   const pick = <PE>(probed: Effect.Effect<ProbedOpenCode | undefined, PE>) =>
     byOpenCodeRuntime(probed, { v1: Effect.succeed(input.v1), v2: Effect.succeed(input.v2) });
@@ -210,6 +212,7 @@ function selectOpenCodeRuntimeAdapter(input: {
       Effect.flatMap(hot, (adapter) => adapter.planSelectionTransition(transition)),
     openSession: (session) =>
       Effect.flatMap(pick(input.resolve), (adapter) => adapter.openSession(session)),
+    ...(input.readMessagesAfterTurn && { readMessagesAfterTurn: input.readMessagesAfterTurn }),
   };
 }
 
@@ -434,6 +437,44 @@ export const OpenCodeDriver: ProviderDriver<
       resolve: resolveRuntime,
       v1: openCodeV1Adapter,
       v2: openCodeV2Adapter,
+      // Reads on the shared server, so no session opens. OpenCode 1.x is not supported here.
+      ...(effectiveConfig.enabled && {
+        readMessagesAfterTurn: Effect.fn("OpenCodeDriver.readMessagesAfterTurn")(
+          function* ({ providerThread, afterNativeTurnId }) {
+            const appThreadId = providerThread.appThreadId;
+            const sessionId = providerThread.nativeThreadRef?.nativeId;
+            const probed = Option.getOrUndefined(yield* runtimeProbe.lastSuccess);
+            if (
+              appThreadId === null ||
+              sessionId == null ||
+              probed?.generation !== "v2" ||
+              !afterNativeTurnId.startsWith("msg_")
+            )
+              return [];
+            const { readMessagesAfterPrompt } = yield* loadProviderModule(
+              () => import("./v2/outsideTurns.ts"),
+            );
+            return yield* openCode2Server.withConnection((connection) =>
+              readMessagesAfterPrompt(connection.client, {
+                appThreadId,
+                sessionId,
+                afterPromptId: afterNativeTurnId,
+              }),
+            );
+          },
+          (effect, { providerThread }) =>
+            effect.pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderAdapterReadThreadSnapshotError({
+                    driver: DRIVER_KIND,
+                    providerThreadId: providerThread.id,
+                    cause,
+                  }),
+              ),
+            ),
+        ),
+      }),
     });
     const catalogWatch = yield* makeOpenCode2CatalogWatch(processEnv);
     // An external server may not have the host's cwd; without a location it uses its own default.

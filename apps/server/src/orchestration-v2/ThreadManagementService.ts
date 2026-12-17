@@ -75,6 +75,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
+import * as NativeHistorySync from "./NativeHistorySync.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
@@ -685,6 +686,7 @@ const SETTLE_AFTER_RUN_WAIT_MS = 24 * 60 * 60 * 1_000;
 const FORCE_STOP_REASON = "Force stopped by user";
 const FORCE_STOP_RELEASE_WAIT = "10 seconds";
 const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
+const NATIVE_HISTORY_SEND_WAIT = "1 second";
 
 const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
@@ -704,6 +706,7 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const worktreeRestore = yield* ThreadWorktreeRestore;
+  const nativeHistory = yield* NativeHistorySync.NativeHistorySync;
 
   const assertProviderInstanceEnabled: ThreadManagementServiceShape["assertProviderInstanceEnabled"] =
     (input) =>
@@ -908,8 +911,19 @@ const make = Effect.gen(function* () {
     }
   };
 
+  // Turns made outside T3 belong ahead of the message being sent, so a send waits for them, but
+  // only briefly: a read that is still going finishes in the background and places them ahead of
+  // the new run then. An open never waits.
+  const syncNativeHistory = Effect.fnUntraced(function* (command: OrchestrationV2ServerCommand) {
+    const sent = command.type === "message.dispatch";
+    if (!sent && !(command.type === "thread.visit" && command.opened === true)) return;
+    const reading = yield* nativeHistory.sync(command.threadId).pipe(Effect.forkIn(layerScope));
+    if (sent) yield* Fiber.join(reading).pipe(Effect.timeoutOption(NATIVE_HISTORY_SEND_WAIT));
+  });
+
   const dispatch: ThreadManagementServiceShape["dispatch"] = (command) => {
-    const result = ensureCommandTranscripts(command).pipe(
+    const result = syncNativeHistory(command).pipe(
+      Effect.andThen(ensureCommandTranscripts(command)),
       Effect.andThen(assertDispatchTargetEnabled(command)),
       Effect.andThen(orchestrator.dispatch(command)),
     );
@@ -2471,6 +2485,7 @@ export const layer: Layer.Layer<
   Layer.provide(layerCommandOutputPassThrough),
   Layer.provide(layerLegacyV1ThreadImporterNoop),
   Layer.provide(layerThreadWorktreeRestoreNoop),
+  Layer.provide(NativeHistorySync.layerNoop),
   Layer.provide(ThreadCommandExecutor.layer),
 );
 
@@ -2479,6 +2494,7 @@ export const layerWithLegacyImporter: Layer.Layer<
   never,
   | LegacyV1ThreadImporter.LegacyV1ThreadImporter
   | ThreadWorktreeRestore
+  | NativeHistorySync.NativeHistorySync
   | Orchestrator.OrchestratorV2
   | ProviderSessionManager.ProviderSessionManagerV2
   | ServerSettings.ServerSettingsService

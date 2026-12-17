@@ -66,6 +66,7 @@ import * as LegacyV1ThreadImporter from "../src/orchestration-v2/legacy/LegacyV1
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadLaunchService from "../src/orchestration-v2/ThreadLaunchService.ts";
+import * as NativeHistorySync from "../src/orchestration-v2/NativeHistorySync.ts";
 import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "../src/orchestration-v2/ThreadViewers.ts";
 import * as OrchestrationCommandReceipts from "../src/persistence/OrchestrationCommandReceipts.ts";
@@ -771,7 +772,13 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
           }),
         });
       }),
-    ).pipe(Layer.provide(ThreadManagementService.layerWithLegacyImporter)),
+    ).pipe(
+      Layer.provide(
+        ThreadManagementService.layerWithLegacyImporter.pipe(
+          Layer.provide(NativeHistorySync.layerNoop),
+        ),
+      ),
+    ),
   ).pipe(Layer.provideMerge(stageProjectsAndWorkspaces));
 
   return Layer.mergeAll(

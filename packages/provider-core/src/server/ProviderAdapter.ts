@@ -697,6 +697,17 @@ export interface ProviderAdapterReadThreadSnapshotInput {
   readonly providerThread: OrchestrationV2ProviderThread;
 }
 
+/** One message of a turn the provider ran for a thread outside T3, such as in its own app. */
+export interface ProviderAdapterOutsideMessage {
+  /** The same on every read, so a message is appended once. */
+  readonly id: OrchestrationV2ConversationMessage["id"];
+  /** The turn it belongs to, so a turn T3 ran meanwhile is told apart from one it did not. */
+  readonly nativeTurnId: string;
+  readonly role: "user" | "assistant";
+  readonly text: string;
+  readonly createdAt: OrchestrationV2ConversationMessage["createdAt"];
+}
+
 export type ProviderAdapterRollbackTarget =
   | {
       readonly type: "thread_start";
@@ -1077,5 +1088,14 @@ export class ProviderAdapter extends Context.Service<
     readonly openSession: (
       input: ProviderAdapterOpenSessionInput,
     ) => Effect.Effect<ProviderAdapterSessionRuntime, ProviderAdapterError, Scope.Scope>;
+    /**
+     * The messages of turns completed after `afterNativeTurnId`, oldest first; none when that turn
+     * is no longer in the thread. Runs when a thread is opened and before each send, so it must
+     * not open a session. Absent when the provider has no read that cheap.
+     */
+    readonly readMessagesAfterTurn?: (input: {
+      readonly providerThread: OrchestrationV2ProviderThread;
+      readonly afterNativeTurnId: string;
+    }) => Effect.Effect<ReadonlyArray<ProviderAdapterOutsideMessage>, ProviderAdapterError>;
   }
 >()("@t3tools/provider-core/server/ProviderAdapter") {}
