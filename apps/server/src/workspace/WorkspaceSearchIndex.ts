@@ -621,12 +621,11 @@ function locateRegexMatches(
 }
 
 // `git grep -z` records: NUL-terminated metadata fields (filenames may contain LF), then LF-terminated text.
-function parseGitGrepRecords(
+function* parseGitGrepRecords(
   stdout: string,
   fieldCount: number,
   truncated: boolean,
-): Array<Array<string>> {
-  const records: Array<Array<string>> = [];
+): Generator<Array<string>> {
   let offset = 0;
   while (offset < stdout.length) {
     const fields: Array<string> = [];
@@ -645,14 +644,13 @@ function parseGitGrepRecords(
     if (lineEnd === -1) {
       if (truncated) break;
       fields.push(stdout.slice(offset));
-      records.push(fields);
+      yield fields;
       break;
     }
     fields.push(stdout.slice(offset, lineEnd));
-    records.push(fields);
+    yield fields;
     offset = lineEnd + 1;
   }
-  return records;
 }
 
 // Post-filter whole words: consuming boundary regexes swallow adjacent separators and widen ranges; \b misses punctuation edges.

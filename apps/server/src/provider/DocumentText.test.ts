@@ -533,6 +533,8 @@ describe("DocumentText", () => {
               '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
             "ppt/slides/slide1.xml":
               '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:eq="http://purl.oclc.org/ooxml/officeDocument/math"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Title One</a:t></a:r></a:p><a:p><a:r><a:t>Invoice INV-0042</a:t></a:r></a:p>' +
+              '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>6</a:t></a:r><a:r><a:t> vs 106 requests</a:t></a:r></a:p>' +
+              '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>−</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>3</a:t></a:r><a:r><a:t> vs 10−3</a:t></a:r></a:p>' +
               `<a:p><a:r><a:t>Scale by </a:t></a:r><eq:oMath>${compound}</eq:oMath></a:p>` +
               `<a:p><eq:oMath>${fraction(mathRun("1"), mathRun("𝑥"))}${mathRun("𝑦 vs ")}${fraction(mathRun("1"), mathRun("𝑥𝑦"))}</eq:oMath></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
             "ppt/slides/_rels/slide1.xml.rels":
@@ -541,7 +543,7 @@ describe("DocumentText", () => {
               '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Confirm the due date.</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>',
           },
           expected: [
-            "## Slide 1\nTitle One\nInvoice INV-0042\nScale by (a+b)/(2c)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nNotes:\nConfirm the due date.",
+            "## Slide 1\nTitle One\nInvoice INV-0042\n10⁶ vs 106 requests\n10⁻³ vs 10−3\nScale by (a+b)/(2c)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nNotes:\nConfirm the due date.",
           ],
         },
         {
@@ -610,6 +612,8 @@ describe("DocumentText", () => {
               '<p>Capacity: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mn>10</mn></msup></math> values.</p>' +
               '<p>Scale: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mfrac><mn>1</mn><mn>2</mn></mfrac></msup><mi>x</mi></math>.</p>' +
               '<p>Slope: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mi>f</mi><mo>′</mo></msup><mo>(</mo><mi>x</mi><mo>+</mo><mn>1</mn><msup><mo>)</mo><mn>2</mn></msup></math>.</p>' +
+              '<p>Length: <math xmlns="http://www.w3.org/1998/Math/MathML"><mn>2</mn><msqrt><mi>x</mi><mo>+</mo><mn>1</mn></msqrt></math>.</p>' +
+              '<p>Side: <math xmlns="http://www.w3.org/1998/Math/MathML"><mroot><mn>125</mn><mn>3</mn></mroot></math>.</p>' +
               "</body></html>",
             "OEBPS/a.xhtml":
               '<html><body><p>Last chapter</p><pre><code>payload = """A\n<span></span>\n\nB"""</code></pre><p>One\n\n\nTwo</p></body></html>',
@@ -626,6 +630,8 @@ describe("DocumentText", () => {
             "Capacity: 2^10 values.",
             "Scale: 2^(1/2) x.",
             "Slope: f′(x+1)^2.",
+            "Length: 2 sqrt(x+1).",
+            "Side: root[3](125).",
             "## Chapter 2",
             'Last chapter\npayload = """A\n\n\nB"""\nOne\n\nTwo',
           ],
@@ -666,14 +672,23 @@ describe("DocumentText", () => {
           }
           if (item.ext === "odt") NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
           if (item.ext === "odp") NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
-          if (["pptx", "xlsx"].includes(item.ext))
-            NodeFS.writeFileSync(path + ".txt", "Stale text");
+          if (item.ext === "xlsx") NodeFS.writeFileSync(path + ".txt", "Stale text");
+          if (item.ext === "pptx") {
+            NodeFS.writeFileSync(path + ".txt", "106 vs 106 requests");
+            NodeFS.writeFileSync(path + "-v2.txt", "10−3 vs 10−3");
+          }
           if (item.ext === "epub") {
             NodeFS.writeFileSync(path + ".txt", 'payload = """A\n\nB"""');
             NodeFS.writeFileSync(path + "-v2.txt", "Use 12 cup per batch.");
             NodeFS.writeFileSync(path + "-v3.txt", "Capacity: 210 values.");
+            NodeFS.writeFileSync(path + "-v4.txt", "Side: 1253.");
           }
-          const sidecar = item.ext === "epub" ? path + "-v4.txt" : extractedTextPath(path);
+          const sidecar =
+            item.ext === "epub"
+              ? path + "-v5.txt"
+              : item.ext === "pptx"
+                ? path + "-v3.txt"
+                : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
         }
