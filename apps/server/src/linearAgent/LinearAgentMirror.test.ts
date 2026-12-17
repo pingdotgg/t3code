@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import type { PipelineRun } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -234,7 +234,8 @@ it.effect("mirrors a pipeline's plan, steps, gate and result once, also across a
     const kinds = state.sent.map((row) =>
       row.payload.kind === "activity" ? String(row.payload.content["type"]) : row.kind,
     );
-    assert.deepStrictEqual(kinds, ["externalUrls", "plan", "thought", "thought", "elicitation"]);
+    // The finished step's reasoning was only progress: a backfill skips it.
+    assert.deepStrictEqual(kinds, ["externalUrls", "plan", "thought", "elicitation"]);
     assert.include(
       activities(state).map((a) => a.content["body"]),
       "▶ Step 1/2: Plan",
@@ -301,4 +302,150 @@ it.effect("notes a long silence on active work once, naming what runs", () => {
       ["Still working: Running tests"],
     );
   }).pipe(Effect.provide(inEnvironment(state)));
+});
+
+const reasoning = (id: string, ordinal: number, runId: string, text: string) => ({
+  id,
+  ordinal,
+  type: "reasoning",
+  runId,
+  text,
+  streaming: false,
+});
+const finalAnswer = (id: string, ordinal: number, runId: string, text: string) => ({
+  id,
+  ordinal,
+  type: "assistant_message",
+  runId,
+  text,
+  streaming: false,
+});
+
+/** One mirror over the database, so an event and the pass after it see each other. */
+const withMirror = <A, E>(
+  body: (mirror: LinearAgentMirror.LinearAgentMirror["Service"]) => Effect.Effect<A, E>,
+) =>
+  Effect.gen(function* () {
+    return yield* body(yield* LinearAgentMirror.LinearAgentMirror);
+  }).pipe(Effect.provide(LinearAgentMirror.layer.pipe(Layer.provide(LinearAgentSessions.layer))));
+
+describe("a new run in a finished chat session", () => {
+  const firstRun = snapshot({
+    runs: [{ id: "r1", ordinal: 1, status: "completed", startedAt: EPOCH }],
+    items: [reasoning("t1", 1, "r1", "First"), finalAnswer("a1", 2, "r1", "Answer one")],
+    requests: [],
+  });
+  const secondRun = snapshot({
+    runs: [
+      { id: "r1", ordinal: 1, status: "completed", startedAt: EPOCH },
+      { id: "r2", ordinal: 2, status: "running", startedAt: EPOCH },
+    ],
+    items: [
+      reasoning("t1", 1, "r1", "First"),
+      finalAnswer("a1", 2, "r1", "Answer one"),
+      reasoning("t2", 3, "r2", "Second"),
+    ],
+    requests: [],
+  });
+  const newRun = { kind: "run-created", threadId: "thread-1", runId: "r2", ordinal: 2 } as const;
+  const bodies = (state: FakeState) => activities(state).map((a) => a.content["body"]);
+
+  const finishFirstRun = (state: FakeState, over: Parameters<typeof seedSession>[0] = {}) =>
+    Effect.gen(function* () {
+      const store = yield* seedSession(over);
+      yield* store.markMirrored("s1", "linked");
+      yield* store.markMirrored("s1", "created:thought");
+      state.threads.set("thread-1", firstRun);
+      yield* reconcileAfterRestart("s1");
+      assert.strictEqual((yield* store.getSession("s1"))?.state, "done");
+      return store;
+    });
+
+  it.effect("makes the session work again and posts only the new run", () => {
+    const state = makeState();
+    return Effect.gen(function* () {
+      const store = yield* finishFirstRun(state);
+      state.threads.set("thread-1", secondRun);
+      yield* withMirror((mirror) =>
+        Effect.gen(function* () {
+          yield* mirror.handleEvent(newRun);
+          assert.strictEqual((yield* store.getSession("s1"))?.state, "working");
+          yield* mirror.reconcileSession("s1");
+        }),
+      );
+      assert.deepStrictEqual(bodies(state), ["Answer one", "Second"]);
+    }).pipe(Effect.provide(inEnvironment(state)));
+  });
+
+  it.effect("does not post the earlier runs again after their mirror keys were pruned", () => {
+    const state = makeState();
+    return Effect.gen(function* () {
+      const store = yield* finishFirstRun(state);
+      yield* store.pruneFinished({ outboxBefore: 0, sessionsBefore: "9999-01-01T00:00:00.000Z" });
+      assert.isFalse(yield* store.isMirrored("s1", "settle:r1"));
+
+      state.threads.set("thread-1", secondRun);
+      yield* withMirror((mirror) =>
+        Effect.gen(function* () {
+          yield* mirror.handleEvent(newRun);
+          yield* mirror.reconcileSession("s1");
+          yield* mirror.reconcileSession("s1");
+        }),
+      );
+      assert.deepStrictEqual(bodies(state), ["Answer one", "Second"]);
+      // Unlinking still ends it: the link marker was restored with the keys.
+      assert.isTrue(yield* store.isMirrored("s1", "linked"));
+    }).pipe(Effect.provide(inEnvironment(state)));
+  });
+
+  it.effect("ends a pruned attached session on unlink, and a new run does not reopen it", () => {
+    const state = makeState();
+    return Effect.gen(function* () {
+      const store = yield* finishFirstRun(state, { origin: "attached" });
+      yield* store.pruneFinished({ outboxBefore: 0, sessionsBefore: "9999-01-01T00:00:00.000Z" });
+      state.threads.set("thread-1", { ...secondRun, issueLinked: false });
+      yield* withMirror((mirror) =>
+        Effect.gen(function* () {
+          yield* mirror.handleEvent({ kind: "issue-synced", threadId: "thread-1", links: [] });
+          yield* mirror.handleEvent(newRun);
+          yield* mirror.reconcileSession("s1");
+        }),
+      );
+      assert.strictEqual((yield* store.getSession("s1"))?.state, "ended");
+      assert.deepStrictEqual(bodies(state), ["Answer one", "Unlinked in J4 Code"]);
+    }).pipe(Effect.provide(inEnvironment(state)));
+  });
+
+  it.effect("ends an idle session when its issue is unlinked, once", () => {
+    const state = makeState();
+    return Effect.gen(function* () {
+      const store = yield* finishFirstRun(state);
+      state.threads.set("thread-1", asSnapshot({ ...firstRun, issueLinked: false }));
+      const synced = { kind: "issue-synced", threadId: "thread-1", links: [] } as const;
+      yield* withMirror((mirror) =>
+        Effect.gen(function* () {
+          yield* mirror.handleEvent(synced);
+          yield* mirror.handleEvent(synced);
+        }),
+      );
+      assert.strictEqual((yield* store.getSession("s1"))?.state, "ended");
+      assert.deepStrictEqual(
+        activities(state)
+          .filter((a) => a.content["type"] === "response" && a.content["body"] !== "Answer one")
+          .map((a) => a.content["body"]),
+        ["Unlinked in J4 Code"],
+      );
+    }).pipe(Effect.provide(inEnvironment(state)));
+  });
+
+  it.effect("never brings back a session that ended", () => {
+    const state = makeState();
+    return Effect.gen(function* () {
+      const store = yield* seedSession({ state: "ended" });
+      state.threads.set("thread-1", secondRun);
+      yield* withMirror((mirror) => mirror.handleEvent(newRun));
+      assert.strictEqual((yield* store.getSession("s1"))?.state, "ended");
+      assert.strictEqual(state.sent.length, 0);
+    }).pipe(Effect.provide(inEnvironment(state)));
+  });
 });

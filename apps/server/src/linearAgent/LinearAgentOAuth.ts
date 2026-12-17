@@ -378,6 +378,7 @@ const make = Effect.gen(function* () {
         runtimeMode: null,
         allowedUserIds: null,
         accessRemoved: false,
+        mirrorLinkedThreads: true,
       });
     }
     return { organizationId, returnTo: pending.returnTo };

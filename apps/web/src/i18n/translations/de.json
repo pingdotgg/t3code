@@ -24571,5 +24571,23 @@
       "v": "v"
     },
     ". Ersetze in Linear die Webhook-URL und die Redirect-URIs durch die hier gezeigten und bestätige dann."
-  ]
+  ],
+  "880cba2800c61616": "In Linear spiegeln",
+  "c75072179cc91384": ["Gespiegelt nach ", ["identifier"]],
+  "4702d81470f7136e": "Dieser Thread hat bereits eine Session auf dem Issue.",
+  "d11c467b66a93e71": "Der Verlauf wird an Linear gesendet.",
+  "8257d584347b0e28": "Spiegeln in Linear fehlgeschlagen",
+  "55604d7f280d90fd": "Das Projekt-Standardverhalten konnte nicht gespeichert werden.",
+  "201bf889400732aa": "Die Projekte konnten nicht aus Linear geladen werden.",
+  "d8a3ac80ce2ead4b": ["Pipeline für ", ["project"]],
+  "fdfcba23d3d675f8": ["Entfernen: ", ["project"]],
+  "c631b84016f09995": "Linear-Projekte suchen",
+  "59ef708803b96dda": "Pipeline wählen",
+  "014f290a14d669ce": "Linear-Projekt-Standards",
+  "7e058a202021a73a": "Ein Issue in einem Linear-Projekt startet dessen Pipeline, wenn nichts anderes eine anfordert. Ein Label oder ein Befehl in der Erwähnung hat Vorrang.",
+  "143f7c11421f1908": "Lege zuerst eine Pipeline an.",
+  "df8a1f86c43a54a2": "Pipeline fehlt",
+  "2fbaf386b1d597c8": "Keine Linear-Projekte gefunden.",
+  "86eed957246f2147": "Verknüpfte Threads spiegeln",
+  "3b2d876ab0bc8151": "Ein Thread, den du mit einem Issue dieses Teams verknüpfst, erscheint auch als Session in Linear."
 }

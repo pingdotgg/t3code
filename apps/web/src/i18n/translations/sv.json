@@ -24341,5 +24341,23 @@
       "v": "v"
     },
     ". In Linear, replace the webhook URL and the redirect URIs with the ones shown here, then confirm."
-  ]
+  ],
+  "880cba2800c61616": "Spegla till Linear",
+  "c75072179cc91384": ["Speglat till ", ["identifier"]],
+  "4702d81470f7136e": "Den här tråden har redan en session på ärendet.",
+  "d11c467b66a93e71": "Historiken skickas till Linear.",
+  "8257d584347b0e28": "Det gick inte att spegla till Linear",
+  "55604d7f280d90fd": "Det gick inte att spara projektets standard.",
+  "201bf889400732aa": "Det gick inte att läsa in projekten från Linear.",
+  "d8a3ac80ce2ead4b": ["Pipeline för ", ["project"]],
+  "fdfcba23d3d675f8": ["Ta bort ", ["project"]],
+  "c631b84016f09995": "Sök Linear-projekt",
+  "59ef708803b96dda": "Välj en pipeline",
+  "014f290a14d669ce": "Standard för Linear-projekt",
+  "7e058a202021a73a": "Ett ärende i ett Linear-projekt startar projektets pipeline när inget annat begär en. En etikett eller ett kommando i omnämnandet går före.",
+  "143f7c11421f1908": "Skapa en pipeline först.",
+  "df8a1f86c43a54a2": "Pipeline saknas",
+  "2fbaf386b1d597c8": "Inga Linear-projekt hittades.",
+  "86eed957246f2147": "Spegla länkade trådar",
+  "3b2d876ab0bc8151": "En tråd som du länkar till ett ärende i det här teamet visas också som en session i Linear."
 }

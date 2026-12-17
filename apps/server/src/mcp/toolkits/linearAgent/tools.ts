@@ -2,6 +2,7 @@ import { LinearAgentSessionState, OrchestratorMcpFailure } from "@t3tools/contra
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
+import * as LinearAgentAttach from "../../../linearAgent/LinearAgentAttach.ts";
 import * as LinearAgentService from "../../../linearAgent/LinearAgentService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -13,6 +14,7 @@ const shared = {
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     LinearAgentService.LinearAgentService,
+    LinearAgentAttach.LinearAgentAttach,
   ],
 };
 
@@ -60,4 +62,24 @@ const PostActivityTool = Tool.make("linear_agent_post_activity", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-export const LinearAgentToolkit = Toolkit.make(SessionsTool, SessionTool, PostActivityTool);
+const MirrorThreadTool = Tool.make("linear_agent_mirror_thread", {
+  ...shared,
+  description:
+    "Mirror this thread into a Linear agent session on its linked Linear issue, history first. Safe to repeat.",
+  parameters: Schema.Struct({
+    issueIdentifier: Schema.optionalKey(
+      Schema.String.annotate({ description: "Such as ENG-12; needed with several Linear links." }),
+    ),
+  }),
+  success: Schema.Struct({ session: SessionSummary, alreadyMirrored: Schema.Boolean }),
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+export const LinearAgentToolkit = Toolkit.make(
+  SessionsTool,
+  SessionTool,
+  PostActivityTool,
+  MirrorThreadTool,
+);

@@ -13,7 +13,7 @@ const todo = {
 
 const snapshot = (
   mode: ThreadSnapshot["mode"],
-  over: Partial<Pick<ThreadSnapshot, "runs" | "items">> = {},
+  over: Partial<Pick<ThreadSnapshot, "runs" | "items" | "requests" | "pending">> = {},
 ): ThreadSnapshot => ({
   threadId: "thread-1",
   mode,
@@ -132,4 +132,109 @@ describe("which run outcome ends the session", () => {
       [...testCase.states],
     );
   });
+});
+
+const userMessage = (id: string, ordinal: number, runId: string, text: string, createdBy: string) =>
+  ({
+    id,
+    ordinal,
+    type: "user_message",
+    runId,
+    text,
+    createdBy,
+  }) as unknown as OrchestrationV2TurnItem;
+
+const reasoning = (id: string, ordinal: number, runId: string, text: string) =>
+  ({
+    id,
+    ordinal,
+    type: "reasoning",
+    runId,
+    text,
+    streaming: false,
+  }) as unknown as OrchestrationV2TurnItem;
+
+const answerAt = (id: string, ordinal: number, runId: string, text: string) =>
+  ({
+    id,
+    ordinal,
+    type: "assistant_message",
+    runId,
+    text,
+    streaming: false,
+  }) as unknown as OrchestrationV2TurnItem;
+
+describe("what a J4 user message adds", () => {
+  const messages = [
+    userMessage("m-launch", 1, "r1", "Please fix ENG-1", "system"),
+    userMessage("m-typed", 2, "r1", "Also check the tests", "user"),
+  ];
+
+  it("posts what a person typed with its source, never what came from Linear", () => {
+    const { ops } = computeThreadMirror(
+      snapshot("chat", { runs: [run("r1", 1, "running")], items: messages }),
+      () => false,
+    );
+    assert.deepStrictEqual(
+      ops.map((op) => [op.key, op.activity?.content["body"]]),
+      [["item:m-typed", "**From J4 Code:**\n\nAlso check the tests"]],
+    );
+  });
+
+  it("leaves a pipeline step's messages to the run", () => {
+    const { ops } = computeThreadMirror(
+      snapshot("step", { runs: [run("r1", 1, "running")], items: messages }),
+      () => false,
+    );
+    assert.deepStrictEqual(ops, []);
+  });
+});
+
+it("a backfill reads in order: each run's ending follows its own last item, its key last; finished runs' reasoning is skipped", () => {
+  const { ops } = computeThreadMirror(
+    snapshot("chat", {
+      runs: [run("r1", 1, "completed"), run("r2", 2, "failed"), run("r3", 3, "completed")],
+      items: [
+        userMessage("u1", 1, "r1", "First ask", "user"),
+        reasoning("t1", 2, "r1", "Looking"),
+        answerAt("a1", 3, "r1", "First answer"),
+        userMessage("u2", 4, "r2", "Second ask", "user"),
+        reasoning("t2", 5, "r2", "Trying"),
+        userMessage("u3", 6, "r3", "Third ask", "user"),
+        answerAt("a3", 7, "r3", "Third answer"),
+      ],
+    }),
+    () => false,
+  );
+  assert.deepStrictEqual(
+    ops.map((op) => op.key),
+    [
+      "item:u1",
+      "settle:r1",
+      "items:r1",
+      "item:u2",
+      "runfail:r2",
+      "items:r2",
+      "item:u3",
+      "settle:r3",
+      "end:r3",
+      "items:r3",
+    ],
+  );
+});
+
+it("an answered request clears before the ending that follows it", () => {
+  const { ops } = computeThreadMirror(
+    snapshot("chat", {
+      runs: [run("r1", 1, "completed")],
+      items: [answerAt("a1", 1, "r1", "Done now")],
+      requests: [{ id: "req-1", status: "resolved" } as never],
+      pending: [{ kind: "approval", requestId: "req-1", threadId: "thread-1", options: [] }],
+    }),
+    () => false,
+  );
+  assert.deepStrictEqual(
+    ops.map((op) => op.key),
+    ["answered:req-1", "settle:r1", "end:r1", "items:r1"],
+  );
 });

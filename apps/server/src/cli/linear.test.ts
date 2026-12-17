@@ -44,6 +44,7 @@ const base = {
   callbackUrls: ["https://j4.example.com/api/linear-agent/oauth/callback"],
   installs: [],
   routes: [],
+  projectDefaults: [],
   resumeStep: "test",
   lastDeliveryAt: null,
   webhookMaybeDisabled: false,

@@ -24619,5 +24619,23 @@
       "v": "v"
     },
     ". In Linear, replace the webhook URL and the redirect URIs with the ones shown here, then confirm."
-  ]
+  ],
+  "880cba2800c61616": "Refléter dans Linear",
+  "c75072179cc91384": ["Reflété dans ", ["identifier"]],
+  "4702d81470f7136e": "Ce fil a déjà une session sur le ticket.",
+  "d11c467b66a93e71": "L’historique part vers Linear.",
+  "8257d584347b0e28": "Impossible de refléter dans Linear",
+  "55604d7f280d90fd": "Impossible d’enregistrer la valeur par défaut du projet.",
+  "201bf889400732aa": "Impossible de charger les projets depuis Linear.",
+  "d8a3ac80ce2ead4b": ["Pipeline pour ", ["project"]],
+  "fdfcba23d3d675f8": ["Retirer ", ["project"]],
+  "c631b84016f09995": "Rechercher des projets Linear",
+  "59ef708803b96dda": "Choisir un pipeline",
+  "014f290a14d669ce": "Valeurs par défaut des projets Linear",
+  "7e058a202021a73a": "Un ticket d’un projet Linear lance son pipeline quand rien d’autre n’en demande un. Un label ou une commande dans la mention est prioritaire.",
+  "143f7c11421f1908": "Créez d’abord un pipeline.",
+  "df8a1f86c43a54a2": "Pipeline manquant",
+  "2fbaf386b1d597c8": "Aucun projet Linear trouvé.",
+  "86eed957246f2147": "Refléter les fils liés",
+  "3b2d876ab0bc8151": "Un fil que vous liez à un ticket de cette équipe apparaît aussi comme session dans Linear."
 }

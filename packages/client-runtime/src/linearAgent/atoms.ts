@@ -20,7 +20,12 @@ import type * as Persistence from "../platform/persistence.ts";
 export interface LinearAgentSessionIndex {
   readonly byThreadId: ReadonlyMap<ThreadId, LinearAgentSessionLink>;
   readonly byPipelineRunId: ReadonlyMap<PipelineRunId, LinearAgentSessionLink>;
+  /** `liveThreadIssueKey` of every session that has not ended: those threads are already mirrored. */
+  readonly liveThreadIssues: ReadonlySet<string>;
 }
+
+export const liveThreadIssueKey = (threadId: string, issueIdentifier: string) =>
+  `${threadId}\u0000${issueIdentifier.trim().toLowerCase()}`;
 
 /** A thread or run can carry several sessions over time; the most recently updated wins. */
 export function indexLinearAgentSessions(
@@ -28,7 +33,11 @@ export function indexLinearAgentSessions(
 ): LinearAgentSessionIndex {
   const byThreadId = new Map<ThreadId, LinearAgentSessionLink>();
   const byPipelineRunId = new Map<PipelineRunId, LinearAgentSessionLink>();
+  const liveThreadIssues = new Set<string>();
   for (const link of sessions) {
+    if (link.threadId !== null && link.state !== "ended") {
+      liveThreadIssues.add(liveThreadIssueKey(link.threadId, link.issueIdentifier));
+    }
     if (link.threadId !== null) {
       const current = byThreadId.get(link.threadId);
       if (current === undefined || current.updatedAt <= link.updatedAt)
@@ -40,7 +49,7 @@ export function indexLinearAgentSessions(
         byPipelineRunId.set(link.pipelineRunId, link);
     }
   }
-  return { byThreadId, byPipelineRunId };
+  return { byThreadId, byPipelineRunId, liveThreadIssues };
 }
 
 /**
@@ -82,6 +91,9 @@ export function createLinearAgentEnvironmentAtoms<R, E>(
     listTeams: command("list-teams", WS_METHODS.linearAgentListTeams),
     saveRoute: command("save-route", WS_METHODS.linearAgentSaveRoute),
     startTest: command("start-test", WS_METHODS.linearAgentStartTest),
+    mirrorThread: command("mirror-thread", WS_METHODS.linearAgentMirrorThread),
+    listProjects: command("list-projects", WS_METHODS.linearAgentListProjects),
+    saveProjectDefault: command("save-project-default", WS_METHODS.linearAgentSaveProjectDefault),
   };
 }
 
@@ -94,7 +106,10 @@ type LinearAgentCommandTag =
   | typeof WS_METHODS.linearAgentSetEnabled
   | typeof WS_METHODS.linearAgentListTeams
   | typeof WS_METHODS.linearAgentSaveRoute
-  | typeof WS_METHODS.linearAgentStartTest;
+  | typeof WS_METHODS.linearAgentStartTest
+  | typeof WS_METHODS.linearAgentMirrorThread
+  | typeof WS_METHODS.linearAgentListProjects
+  | typeof WS_METHODS.linearAgentSaveProjectDefault;
 
 export type LinearAgentEnvironmentAtoms = ReturnType<typeof createLinearAgentEnvironmentAtoms>;
 export type { LinearAgentStatus };

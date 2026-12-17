@@ -514,10 +514,15 @@ import {
 import {
   LinearAgentCheckPublicUrlInput,
   LinearAgentError,
+  LinearAgentListProjectsInput,
+  LinearAgentListProjectsResult,
   LinearAgentListTeamsResult,
+  LinearAgentMirrorThreadInput,
+  LinearAgentMirrorThreadResult,
   LinearAgentOrganizationInput,
   LinearAgentPublicUrlCheckResult,
   LinearAgentSaveAppInput,
+  LinearAgentSaveProjectDefaultInput,
   LinearAgentSaveRouteInput,
   LinearAgentSessionLink,
   LinearAgentSetEnabledInput,
@@ -769,6 +774,9 @@ export const WS_METHODS = {
   linearAgentListTeams: "linearAgent.listTeams",
   linearAgentSaveRoute: "linearAgent.saveRoute",
   linearAgentStartTest: "linearAgent.startTest",
+  linearAgentMirrorThread: "linearAgent.mirrorThread",
+  linearAgentListProjects: "linearAgent.listProjects",
+  linearAgentSaveProjectDefault: "linearAgent.saveProjectDefault",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2747,6 +2755,24 @@ const WsLinearAgentSaveRouteRpc = Rpc.make(WS_METHODS.linearAgentSaveRoute, {
   error: LinearAgentRpcError,
 });
 
+const WsLinearAgentMirrorThreadRpc = Rpc.make(WS_METHODS.linearAgentMirrorThread, {
+  payload: LinearAgentMirrorThreadInput,
+  success: LinearAgentMirrorThreadResult,
+  error: LinearAgentRpcError,
+});
+
+const WsLinearAgentListProjectsRpc = Rpc.make(WS_METHODS.linearAgentListProjects, {
+  payload: LinearAgentListProjectsInput,
+  success: LinearAgentListProjectsResult,
+  error: LinearAgentRpcError,
+});
+
+const WsLinearAgentSaveProjectDefaultRpc = Rpc.make(WS_METHODS.linearAgentSaveProjectDefault, {
+  payload: LinearAgentSaveProjectDefaultInput,
+  success: LinearAgentStatus,
+  error: LinearAgentRpcError,
+});
+
 const WsLinearAgentStartTestRpc = Rpc.make(WS_METHODS.linearAgentStartTest, {
   payload: LinearAgentStartTestInput,
   success: LinearAgentStatus,
@@ -3049,6 +3075,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsLinearAgentListTeamsRpc,
   WsLinearAgentSaveRouteRpc,
   WsLinearAgentStartTestRpc,
+  WsLinearAgentMirrorThreadRpc,
+  WsLinearAgentListProjectsRpc,
+  WsLinearAgentSaveProjectDefaultRpc,
   WsPipelinesSubscribeRpc,
   WsPipelinesUpsertRpc,
   WsPipelinesDeleteRpc,
