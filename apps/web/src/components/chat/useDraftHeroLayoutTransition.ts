@@ -6,12 +6,14 @@ import {
 } from "./draftHeroTransition";
 
 export function useDraftHeroLayoutTransition(
+  threadKey: string,
   isDraftHeroState: boolean,
   animationsActive: boolean,
   animationDurationMs: number,
 ) {
   const transitionGroupRef = useRef<HTMLDivElement | null>(null);
   const composerAnchorRef = useRef<HTMLDivElement | null>(null);
+  const previousThreadKeyRef = useRef(threadKey);
   const previousStateRef = useRef(isDraftHeroState);
   const previousComposerRectRef = useRef<DOMRect | null>(null);
   const animationRef = useRef<Animation | null>(null);
@@ -23,7 +25,9 @@ export function useDraftHeroLayoutTransition(
   useLayoutEffect(() => {
     const transitionGroup = transitionGroupRef.current;
     const nextComposerRect = composerAnchorRef.current?.getBoundingClientRect() ?? null;
-    const stateChanged = previousStateRef.current !== isDraftHeroState;
+    // One ChatView serves every thread; only a change within a thread moves its composer.
+    const stateChanged =
+      previousThreadKeyRef.current === threadKey && previousStateRef.current !== isDraftHeroState;
     const mobileComposerTransitionActive =
       typeof document !== "undefined" &&
       document.documentElement.dataset.mobileComposerRouteTransition === "true";
@@ -62,9 +66,10 @@ export function useDraftHeroLayoutTransition(
           });
       }
     }
+    previousThreadKeyRef.current = threadKey;
     previousStateRef.current = isDraftHeroState;
     previousComposerRectRef.current = nextComposerRect;
-  }, [animationDurationMs, animationsActive, isDraftHeroState]);
+  }, [animationDurationMs, animationsActive, isDraftHeroState, threadKey]);
 
   return { transitionGroupRef, composerAnchorRef, captureComposerRect } as const;
 }
