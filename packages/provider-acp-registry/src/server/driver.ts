@@ -1301,6 +1301,27 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       ),
     };
 
+    const deleteNativeSession = ({
+      cwd,
+      sessionId,
+    }: {
+      readonly cwd: string;
+      readonly sessionId: string;
+    }) =>
+      provideAcpManagementServices(
+        loadProbe("session_delete_failed").pipe(
+          Effect.flatMap(({ deleteAcpRegistrySession }) =>
+            deleteAcpRegistrySession({
+              instanceId,
+              settings: effectiveConfig,
+              cwd,
+              environment: processEnvironment,
+              sessionId,
+            }),
+          ),
+        ),
+      ).pipe(Effect.tap(() => sessionPages.forgetSession(sessionId)));
+
     return {
       instanceId,
       driverKind: DRIVER_KIND,
@@ -1338,6 +1359,18 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           ),
         ),
       }),
+      deleteNativeSession: (input) =>
+        deleteNativeSession(input).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderDriverError({
+                driver: DRIVER_KIND,
+                instanceId,
+                detail: "Could not delete the ACP session.",
+                cause,
+              }),
+          ),
+        ),
       acpSessionManagement: {
         listSessions: (input) =>
           provideAcpManagementServices(
@@ -1355,20 +1388,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
               ),
             ),
           ),
-        deleteSession: ({ cwd, sessionId }) =>
-          provideAcpManagementServices(
-            loadProbe("session_delete_failed").pipe(
-              Effect.flatMap(({ deleteAcpRegistrySession }) =>
-                deleteAcpRegistrySession({
-                  instanceId,
-                  settings: effectiveConfig,
-                  cwd,
-                  environment: processEnvironment,
-                  sessionId,
-                }),
-              ),
-            ),
-          ).pipe(Effect.tap(() => sessionPages.forgetSession(sessionId))),
+        deleteSession: deleteNativeSession,
         listProviders: (cwd) =>
           provideAcpManagementServices(
             loadProbe("providers_list_failed").pipe(

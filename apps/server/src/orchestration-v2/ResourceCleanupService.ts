@@ -96,8 +96,8 @@ export const layer = Layer.effect(
     const deleteNativeSession = Effect.fn("ResourceCleanupService.deleteNativeSession")(
       function* (input: NativeSessionDeletion, session: NativeSessionDeletion["sessions"][number]) {
         const instance = yield* providerInstances.getInstance(session.providerInstanceId);
-        const manager = instance?.acpSessionManagement;
-        if (instance === undefined || manager === undefined) return;
+        const deleteSession = instance?.deleteNativeSession;
+        if (instance === undefined || deleteSession === undefined) return;
         const snapshot = yield* instance.snapshot.getSnapshot;
         // Capabilities stay unknown until the first probe (e.g. a delete replayed at startup); the
         // management runtime then checks the agent's advertised session/delete itself.
@@ -109,7 +109,7 @@ export const layer = Layer.effect(
             if (yield* nativeSessionInUse(input.threadId, session)) return;
             const project = yield* projects.getById(input.projectId, { includeDeleted: true });
             if (Option.isNone(project)) return;
-            yield* manager.deleteSession({
+            yield* deleteSession({
               cwd: project.value.workspaceRoot,
               sessionId: session.nativeThreadId,
             });

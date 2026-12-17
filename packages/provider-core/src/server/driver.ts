@@ -80,6 +80,14 @@ export interface ProviderInstance {
   readonly auth?: ProviderAuthController;
   /** When the login's allowance is narrower than the session credential binding. */
   readonly usageLimitKey?: string;
+  /**
+   * Deletes a native session behind a deleted T3 thread. The runtime sends session/delete only when
+   * the agent advertises it.
+   */
+  readonly deleteNativeSession?: (input: {
+    readonly cwd: string;
+    readonly sessionId: string;
+  }) => Effect.Effect<void, ProviderDriverError>;
   readonly acpSessionManagement?: {
     readonly listSessions: (input: {
       readonly cwd: string;

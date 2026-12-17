@@ -7,7 +7,7 @@ import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
-import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 
 export interface ThreadDeletionPlan {
   readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -245,11 +245,24 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
     });
   }
   // Delegated work's provider threads (ownerNodeId set) belong to the agent's own subagents.
+  // An imported session predates T3; it stays for re-import or Native sessions → Delete.
   const nativeSessions = new Map(
     projection.providerThreads.flatMap((providerThread) => {
       const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
       if (!nativeThreadId || providerThread.ownerNodeId !== null) return [];
       const { providerInstanceId } = providerThread;
+      const importedId = idAllocator.derive.providerThread({
+        driver: providerThread.driver,
+        providerInstanceId,
+        nativeThreadId,
+      });
+      if (
+        providerThread.id === importedId ||
+        providerThread.id ===
+          IdAllocator.deriveReimportedProviderThread(importedId, command.threadId)
+      ) {
+        return [];
+      }
       return [
         [`${providerInstanceId}\u0000${nativeThreadId}`, { providerInstanceId, nativeThreadId }],
       ];

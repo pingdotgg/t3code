@@ -61,6 +61,8 @@ const unsupportedTextGeneration: ProviderTextGeneration = (() => {
   };
 })();
 
+const KIRO_SESSION_DELETE_TIMEOUT = "30 seconds";
+
 export type KiroDriverEnv =
   | KiroAdapterDriverEnv
   | ChildProcessSpawner.ChildProcessSpawner
@@ -161,6 +163,31 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
       snapshot,
       orchestrationAdapter,
       textGeneration: unsupportedTextGeneration,
+      deleteNativeSession: ({ cwd, sessionId }) =>
+        Effect.promise(() => import("./acpSupport.ts")).pipe(
+          Effect.flatMap(({ makeKiroAcpRuntime }) =>
+            makeKiroAcpRuntime({
+              settings: effectiveConfig,
+              environment: processEnv,
+              cwd,
+              clientInfo: { name: "t3-code-session-manager", version: "0.0.0" },
+            }),
+          ),
+          Effect.flatMap((runtime) => runtime.deleteSession(sessionId)),
+          Effect.scoped,
+          Effect.timeout(KIRO_SESSION_DELETE_TIMEOUT),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(SecureRandom.SecureRandom, crypto),
+          Effect.mapError(
+            (cause) =>
+              new ProviderDriverError({
+                driver: DRIVER_KIND,
+                instanceId,
+                detail: "Could not delete the Kiro session.",
+                cause,
+              }),
+          ),
+        ),
     } satisfies ProviderInstance;
   }),
 };
