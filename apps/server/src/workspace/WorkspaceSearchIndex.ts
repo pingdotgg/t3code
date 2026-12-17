@@ -344,10 +344,11 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
 }
 
 // fff's plain search only folds ASCII, so accented letters need an explicit pattern.
-// Queries with filter words (`*.ts`, `!dist`) stay plain, as fff reads those itself. A query that
-// lowercasing cannot break also leaves `src/` and `type:` words to fff; a slash inside one word is text.
+// fff strips the backslash from a leading `\*`, leaving a bare regex quantifier. Elsewhere
+// a wildcard can be literal text (`Öffnen?`), so check for filter words before skipping the pattern.
 function foldsCase(query: string): boolean {
-  if (/(?:^|\s)!|[*?{]/.test(query)) return false;
+  if (/(?:^|[\s\u0085])[!*]/.test(query)) return false;
+  if (/[*?{]/.test(query) && query.split(/[\s\u0085]+/).some(isGrepFilterWord)) return false;
   const letters = Array.from(query).filter((letter) => letter > "\x7f");
   if (letters.some((letter) => letter.toLowerCase() !== letter)) return true;
   return (
