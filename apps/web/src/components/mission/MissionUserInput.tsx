@@ -14,26 +14,28 @@ import {
   seedUserInputDraftAnswers,
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { OpenThreadButton } from "./MissionApproval";
 
-function MissionUserInput(props: {
-  threadRef: ScopedThreadRef;
+/** The question form. `onSend` resolves to an error message, or null once the answer went. */
+export function MissionUserInputForm(props: {
   request: ThreadPendingUserInput;
+  onSend: (
+    answers: NonNullable<ReturnType<typeof buildPendingUserInputAnswers>>,
+  ) => Promise<string | null>;
   className?: string;
 }) {
-  const { threadRef, request } = props;
+  const { request } = props;
   const gt = useGT();
-  const respond = useOrchestrationCommand(threadEnvironment.respondToUserInput, {
-    reportFailure: false,
-  });
   const [drafts, setDrafts] = useState<Record<string, PendingUserInputDraftAnswer>>(() =>
     seedUserInputDraftAnswers(request.questions, {}),
   );
@@ -44,14 +46,7 @@ function MissionUserInput(props: {
     if (answers === null || sending) return;
     setSending(true);
     setError(null);
-    const result = await respond({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, requestId: request.requestId, answers },
-    });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const failure = squashAtomCommandFailure(result);
-      setError(failure instanceof Error ? failure.message : gt`Failed to submit user input.`);
-    }
+    setError(await props.onSend(answers));
     setSending(false);
   };
   return (
@@ -74,6 +69,7 @@ function MissionUserInput(props: {
                   key={value}
                   size="sm-multiline"
                   variant={selected ? "default" : "outline"}
+                  className="min-w-0 wrap-break-word"
                   aria-pressed={selected}
                   onClick={() =>
                     setDrafts((existing) => ({
@@ -123,23 +119,71 @@ function MissionUserInput(props: {
   );
 }
 
+function MissionUserInput(props: {
+  threadRef: ScopedThreadRef;
+  request: ThreadPendingUserInput;
+  className?: string;
+}) {
+  const { threadRef, request } = props;
+  const gt = useGT();
+  const respond = useOrchestrationCommand(threadEnvironment.respondToUserInput, {
+    reportFailure: false,
+  });
+  return (
+    <MissionUserInputForm
+      request={request}
+      {...(props.className === undefined ? {} : { className: props.className })}
+      onSend={async (answers) => {
+        const result = await respond({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId, requestId: request.requestId, answers },
+        });
+        if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return null;
+        const failure = squashAtomCommandFailure(result);
+        return failure instanceof Error ? failure.message : gt`Failed to submit user input.`;
+      }}
+    />
+  );
+}
+
 // Mounted only for a thread that asks a question, so the others hold no detail subscription.
 export function MissionUserInputs({
   threadRef,
   className,
+  onOpen,
 }: {
   threadRef: ScopedThreadRef;
   className?: string;
+  onOpen?: () => void;
 }) {
+  const gt = useGT();
+  const canRespond = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
-  return pending?.userInputs.map((request) =>
-    request.responseCapability === "not_resumable" ? null : (
+  return pending?.userInputs.map((request) => {
+    if (request.responseCapability === "not_resumable") {
+      return (
+        <p
+          key={request.requestId}
+          className={cn("px-3 py-2 text-xs text-muted-foreground", className)}
+        >
+          {gt`Open the thread to answer`}
+        </p>
+      );
+    }
+    if (!canRespond) {
+      return (
+        <div key={request.requestId} className={cn("px-3 py-2", className)}>
+          <OpenThreadButton threadRef={threadRef} {...(onOpen === undefined ? {} : { onOpen })} />
+        </div>
+      );
+    }
+    return (
       <MissionUserInput
         key={request.requestId}
         threadRef={threadRef}
         request={request}
         {...(className === undefined ? {} : { className })}
       />
-    ),
-  );
+    );
+  });
 }

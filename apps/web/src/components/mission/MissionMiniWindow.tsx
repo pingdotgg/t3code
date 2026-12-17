@@ -7,12 +7,16 @@ import { create } from "zustand";
 
 import { isElectron } from "~/env";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
+import { useNativeTitlebarHeight } from "../../lib/windowControlsOverlay";
 import { useDelegatedUnderParent, useProjects, useQuietThreadShells } from "../../state/entities";
 import {
+  createPopoutContainer,
   makeNodesWithThisDocument,
   mirrorDocumentStyles,
   stylesLoaded,
 } from "../../threadPopoutStore";
+import { PortalContainerContext } from "../ui/portal-container";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { useUiStateStore } from "../../uiStateStore";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -23,6 +27,7 @@ interface MiniWindow {
   readonly name: string;
   readonly window: Window;
   readonly container: HTMLElement;
+  readonly popups: HTMLElement;
   readonly stopMirroringStyles: () => void;
 }
 
@@ -61,10 +66,12 @@ export async function openMissionMini(): Promise<void> {
     makeNodesWithThisDocument(child.document);
     const stopMirroringStyles = mirrorDocumentStyles(child.document);
     await stylesLoaded(child.document);
-    const container = document.createElement("div");
-    child.document.body.appendChild(container);
+    const container = createPopoutContainer(child.document);
+    const popups = createPopoutContainer(child.document);
     child.addEventListener("pagehide", closeMissionMini);
-    useMiniStore.setState({ mini: { name, window: child, container, stopMirroringStyles } });
+    useMiniStore.setState({
+      mini: { name, window: child, container, popups, stopMirroringStyles },
+    });
   } finally {
     opening = false;
   }
@@ -78,6 +85,7 @@ function MiniAgents() {
   const delegatedUnderParent = useDelegatedUnderParent();
   const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById);
   const projects = useProjects();
+  const titlebarHeight = useNativeTitlebarHeight();
   const entries = collectMissionThreads(
     threads,
     delegatedUnderParent,
@@ -85,7 +93,10 @@ function MiniAgents() {
     `${nowMinute}:00.000Z`,
   ).toSorted((a, b) => MISSION_GROUPS.indexOf(a.group) - MISSION_GROUPS.indexOf(b.group));
   return (
-    <div className="flex h-dvh min-h-0 flex-col bg-background text-foreground">
+    <div
+      className="flex h-dvh min-h-0 flex-col bg-background text-foreground"
+      style={{ paddingTop: titlebarHeight }}
+    >
       <title>{gt`Agents`}</title>
       {entries.length === 0 ? (
         <p className="m-auto px-2 text-center text-xs text-muted-foreground">
@@ -132,7 +143,11 @@ export function MissionMiniHost() {
   if (mini === null) return null;
   return createPortal(
     <OwnerWindowContext value={mini.window}>
-      <MiniAgents />
+      <PortalContainerContext value={mini.popups}>
+        <SharedTooltipProvider>
+          <MiniAgents />
+        </SharedTooltipProvider>
+      </PortalContainerContext>
     </OwnerWindowContext>,
     mini.container,
   );

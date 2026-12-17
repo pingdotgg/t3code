@@ -905,7 +905,7 @@ export const make = Effect.gen(function* () {
               Electron.screen.getDisplayMatching(window.getBounds()).workArea,
               MISSION_MINI_SIZE,
             ),
-            minWidth: 72,
+            minWidth: 88,
             minHeight: 200,
             autoHideMenuBar: true,
             backgroundColor: window.getBackgroundColor(),

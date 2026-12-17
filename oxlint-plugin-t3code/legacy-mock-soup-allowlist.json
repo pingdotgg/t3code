@@ -280,7 +280,6 @@
   "apps/web/src/components/issue/IssuesPage.browser.test.tsx",
   "apps/web/src/components/media/AttachmentImage.browser.test.tsx",
   "apps/web/src/components/media/MediaActions.test.tsx",
-  "apps/web/src/components/mission/MissionMiniStrip.browser.test.tsx",
   "apps/web/src/components/onboarding/WelcomePage.agents.browser.test.tsx",
   "apps/web/src/components/onboarding/WelcomePage.import.browser.test.tsx",
   "apps/web/src/components/preview/PreviewView.browser.test.tsx",
