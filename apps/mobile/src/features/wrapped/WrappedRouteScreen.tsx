@@ -9,9 +9,21 @@ import {
   type WrappedTimingVariant,
 } from "@t3tools/shared/wrappedStoryModel";
 import { T, useGT, Var } from "gt-react-native";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Share, StatusBar, useWindowDimensions, View } from "react-native";
+import Animated, {
+  cancelAnimation,
+  Easing,
+  FadeIn,
+  FadeInDown,
+  FadeInUp,
+  useAnimatedProps,
+  useSharedValue,
+  withTiming,
+  ZoomIn,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Circle } from "react-native-svg";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -38,6 +50,60 @@ import {
 } from "./WrappedHorizonVisuals";
 
 const WRAPPED_YEAR = 2026;
+const CHAPTER_DUR_MS = 3800;
+const GABRIEL_EASE = Easing.bezier(0.22, 1, 0.36, 1);
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+const RING_RADIUS = 22;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+function TransportProgressRing({
+  playing,
+  accent,
+}: {
+  readonly playing: boolean;
+  readonly accent: string;
+}) {
+  const dashOffset = useSharedValue(RING_CIRCUMFERENCE);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives native UI-thread ring animation synced to chapter playback
+  useEffect(() => {
+    dashOffset.value = RING_CIRCUMFERENCE;
+    if (playing) {
+      dashOffset.value = withTiming(0, {
+        duration: CHAPTER_DUR_MS,
+        easing: Easing.linear,
+      });
+    }
+    return () => {
+      cancelAnimation(dashOffset);
+    };
+  }, [playing, dashOffset]);
+
+  const animatedProps = useAnimatedProps(() => ({
+    strokeDashoffset: dashOffset.value,
+  }));
+
+  return (
+    <Svg
+      width={46}
+      height={46}
+      viewBox="0 0 46 46"
+      style={{ position: "absolute", top: -1, left: -1, transform: [{ rotate: "-90deg" }] }}
+      pointerEvents="none"
+    >
+      <AnimatedCircle
+        cx={23}
+        cy={23}
+        r={RING_RADIUS}
+        stroke={accent}
+        strokeWidth={2}
+        fill="none"
+        strokeDasharray={`${RING_CIRCUMFERENCE} ${RING_CIRCUMFERENCE}`}
+        animatedProps={animatedProps}
+      />
+    </Svg>
+  );
+}
 
 type ChapterId =
   | "origin"
@@ -259,9 +325,12 @@ function ChapterBody({
           ) : null}
         </View>
 
-        <View style={{ marginBottom: 8 }}>
+        <Animated.View
+          entering={FadeInUp.duration(700).delay(240).easing(GABRIEL_EASE)}
+          style={{ marginBottom: 8 }}
+        >
           <OriginCadenceChart bars={model.dailyBars} />
-        </View>
+        </Animated.View>
       </View>
     );
   }
@@ -310,7 +379,10 @@ function ChapterBody({
           ) : null}
         </View>
 
-        <View style={{ marginBottom: 8 }}>
+        <Animated.View
+          entering={FadeInUp.duration(720).delay(240).easing(GABRIEL_EASE)}
+          style={{ marginBottom: 8 }}
+        >
           <ValueVessel
             billedShare={val.billedShare}
             billedPctStr={val.billedPctStr}
@@ -318,7 +390,7 @@ function ChapterBody({
             savingsLabel={savingsLabel}
             pillLabel={pillLabel}
           />
-        </View>
+        </Animated.View>
       </View>
     );
   }
@@ -364,9 +436,12 @@ function ChapterBody({
           </Text>
         </View>
 
-        <View style={{ marginBottom: 8 }}>
+        <Animated.View
+          entering={FadeInUp.duration(720).delay(240).easing(GABRIEL_EASE)}
+          style={{ marginBottom: 8 }}
+        >
           <FleetGitGraph threads={peakThreads} subagents={model.peakConcurrentSubagents} />
-        </View>
+        </Animated.View>
       </View>
     );
   }
@@ -547,9 +622,12 @@ function ChapterBody({
           </Text>
         </View>
 
-        <View style={{ marginBottom: 8 }}>
+        <Animated.View
+          entering={FadeInUp.duration(720).delay(240).easing(GABRIEL_EASE)}
+          style={{ marginBottom: 8 }}
+        >
           <RhythmSpectrumChart hourly={model.hourly} />
-        </View>
+        </Animated.View>
       </View>
     );
   }
@@ -697,9 +775,12 @@ function ChapterBody({
           ) : null}
         </View>
 
-        <View style={{ marginBottom: 8 }}>
+        <Animated.View
+          entering={ZoomIn.duration(640).delay(240).easing(GABRIEL_EASE)}
+          style={{ marginBottom: 8 }}
+        >
           <LeverageAreaBlocks actionsPerPrompt={actionsPerPrompt} />
-        </View>
+        </Animated.View>
       </View>
     );
   }
@@ -713,13 +794,15 @@ function ChapterBody({
       showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingTop: 4, paddingBottom: 16, gap: 14 }}
     >
-      <GraphicBentoCard
-        model={model}
-        timingTitle={timingTitle}
-        eraLabel={eraShortLabel(model.era, gt)}
-        hideMoney={hideMoney}
-        frame={frame}
-      />
+      <Animated.View entering={FadeInUp.duration(760).delay(100).easing(GABRIEL_EASE)}>
+        <GraphicBentoCard
+          model={model}
+          timingTitle={timingTitle}
+          eraLabel={eraShortLabel(model.era, gt)}
+          hideMoney={hideMoney}
+          frame={frame}
+        />
+      </Animated.View>
 
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "center" }}>
         <Pressable
@@ -799,6 +882,7 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
   const live = useWrapped(WRAPPED_YEAR, resolveLocalTimeZone());
   const [ignoredOffline, setIgnoredOffline] = useState(false);
   const [index, setIndex] = useState(0);
+  const [playing, setPlaying] = useState(true);
   const [hideMoney, setHideMoney] = useState(false);
   const [frame, setFrame] = useState<"dark" | "light">("dark");
 
@@ -808,6 +892,21 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
   const readyCount = connectedCount - failedCount;
   const leftOutCount = totalCount - connectedCount + (readyCount > 0 ? failedCount : 0);
   const anyFailedLeftOut = readyCount > 0 && failedCount > 0;
+  const storyModel =
+    (leftOutCount === 0 || ignoredOffline) && !live.isPending && live.merged !== null
+      ? buildWrappedStoryModel(live.merged)
+      : null;
+  const chaptersCount =
+    storyModel && !storyModel.isEmpty ? activeChaptersFor(storyModel).length : 0;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-advance story playback timer
+  useEffect(() => {
+    if (!playing || chaptersCount <= 1 || index >= chaptersCount - 1) return;
+    const timer = setTimeout(() => {
+      setIndex((prev) => Math.min(chaptersCount - 1, prev + 1));
+    }, CHAPTER_DUR_MS);
+    return () => clearTimeout(timer);
+  }, [playing, chaptersCount, index]);
 
   if (leftOutCount > 0 && !ignoredOffline) {
     const offlineCount = leftOutCount;
@@ -1053,16 +1152,25 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
         </Text>
       </View>
 
-      <ChapterBody
-        chapter={chapter}
-        model={model}
-        hideMoney={hideMoney}
-        frame={frame}
-        onToggleMoney={() => setHideMoney((prev) => !prev)}
-        onToggleFrame={() => setFrame((prev) => (prev === "dark" ? "light" : "dark"))}
-        onReplay={() => setIndex(0)}
-        onShare={handleShare}
-      />
+      <Animated.View
+        key={chapter.id}
+        entering={FadeInDown.duration(560).easing(GABRIEL_EASE)}
+        style={{ flex: 1 }}
+      >
+        <ChapterBody
+          chapter={chapter}
+          model={model}
+          hideMoney={hideMoney}
+          frame={frame}
+          onToggleMoney={() => setHideMoney((prev) => !prev)}
+          onToggleFrame={() => setFrame((prev) => (prev === "dark" ? "light" : "dark"))}
+          onReplay={() => {
+            setIndex(0);
+            setPlaying(true);
+          }}
+          onShare={handleShare}
+        />
+      </Animated.View>
 
       <View
         style={{
@@ -1101,8 +1209,9 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
           onPress={() => {
             if (activeIndex === lastIndex) {
               setIndex(0);
+              setPlaying(true);
             } else {
-              setIndex(Math.min(lastIndex, activeIndex + 1));
+              setPlaying((prev) => !prev);
             }
           }}
           style={{
@@ -1111,13 +1220,20 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
             borderRadius: 23,
             backgroundColor: transportBg,
             borderWidth: 1,
-            borderColor: chapter.accent,
+            borderColor: transportBorder,
             alignItems: "center",
             justifyContent: "center",
           }}
         >
-          <Text style={{ color: chapter.ink, fontSize: 18, fontWeight: "600", lineHeight: 20 }}>
-            {activeIndex === lastIndex ? "↻" : "▶"}
+          {activeIndex < lastIndex ? (
+            <TransportProgressRing
+              key={`${chapter.id}-${activeIndex}`}
+              playing={playing}
+              accent={chapter.accent}
+            />
+          ) : null}
+          <Text style={{ color: chapter.ink, fontSize: 16, fontWeight: "700", lineHeight: 18 }}>
+            {activeIndex === lastIndex ? "↻" : playing ? "❚❚" : "▶"}
           </Text>
         </Pressable>
 
@@ -1182,7 +1298,7 @@ export function WrappedRouteScreen() {
 
       <View />
 
-      <View>
+      <Animated.View entering={FadeIn.duration(650).easing(GABRIEL_EASE)}>
         <T3HorizonCover year={WRAPPED_YEAR} width={width} />
 
         <View style={{ paddingHorizontal: 24, marginTop: 8, gap: 4, alignItems: "flex-end" }}>
@@ -1200,7 +1316,7 @@ export function WrappedRouteScreen() {
             </Text>
           ))}
         </View>
-      </View>
+      </Animated.View>
 
       <View
         style={{
