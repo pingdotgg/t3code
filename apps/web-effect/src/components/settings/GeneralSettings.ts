@@ -306,7 +306,7 @@ function GeneralSettingsView(h: CoreFormH, { m, client, device, model }: CoreFor
               isSidebarProjectSortOrder(value)
                 ? setClient({ sidebarProjectSortOrder: value })
                 : undefined,
-            width: "sm:w-44",
+            width: "w-full sm:w-auto sm:min-w-44!",
           }),
         }),
         Settings.Row(h, {

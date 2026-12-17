@@ -1126,7 +1126,7 @@ export const AccountRow = (
                   ...methods.map((method) => ({ value: method.id, label: method.name })),
                 ],
                 onChange: (methodId) => Msg.ChangedAuthMethod({ instanceId, methodId }),
-                width: "w-44",
+                width: "w-auto min-w-44!",
               })
             : null,
           live.canAuthenticate
