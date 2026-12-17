@@ -17,6 +17,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -36,6 +37,7 @@ import {
 } from "../workspace/TaskFolders.testkit.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import { OrchestratorRuntimeModeAboveCeilingError } from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -61,7 +63,11 @@ interface LaunchFixtureOptions {
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
+  readonly folderForThread?: ManagedProjectFolders.ManagedProjectFolders["Service"]["folderForThread"];
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+  readonly managedPolicy?: NonNullable<
+    Parameters<typeof McpToolkitSupport.makeMcpTestBaseLayer>[0]
+  >["managedPolicy"];
 }
 
 const makeLaunchFixture = (options: LaunchFixtureOptions) => {
@@ -89,6 +95,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
     baseDir: options.workspaceRoot,
     adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
     ...(options.serverSettings === undefined ? {} : { settings: options.serverSettings }),
+    ...(options.managedPolicy === undefined ? {} : { managedPolicy: options.managedPolicy }),
   });
   const overrides = Layer.mergeAll(
     Layer.effect(
@@ -135,7 +142,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
           scratchRoot: Effect.succeedNone,
           settledScratchRoot: Effect.succeedNone,
           isScratchProject: () => Effect.succeed(false),
-          folderForThread: () => Effect.succeedNone,
+          folderForThread: options.folderForThread ?? (() => Effect.succeedNone),
           namedProjectsRoot: "/projects",
         }),
       ),
@@ -697,4 +704,197 @@ it.live("refuses a new worktree whose explicit branch already exists", () =>
       }).pipe(Effect.provide(fixture.layer));
     }),
   ),
+);
+
+it.live("starts a fresh root launch immediately and ignores colliding strategy replays", () =>
+  withGitRepo("launch-immediate-root-", ({ repo }) =>
+    Effect.gen(function* () {
+      const fixture = makeLaunchFixture({ workspaceRoot: repo });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const input = launchInput({
+          command: "command:launch:root-immediate",
+          thread: "thread:root-immediate",
+          message: "First root turn",
+        });
+
+        const launched = yield* launches.launch(input);
+        assert.isFalse(launched.resumed);
+        assert.equal(launched.projection.thread.branch, "main");
+        assert.isNull(launched.projection.thread.worktreePath);
+        assert.equal(launched.projection.runs.length, 1);
+        assert.equal(launched.projection.runs[0]?.status, "starting");
+        assert.isUndefined(launched.projection.runs[0]?.workspacePreparation);
+        assert.equal(launched.projection.checkpointScopes.length, 1);
+        assert.deepEqual(
+          launched.projection.turnItems.map((item) => item.type),
+          ["user_message"],
+        );
+        const effects = yield* outbox.listByCommandId(input.commandId);
+        assert.isTrue(effects.some((effect) => effect.request.type === "provider-turn.start"));
+
+        const replayed = yield* launches.launch(input);
+        assert.isTrue(replayed.resumed);
+        const colliding = yield* launches.launch({
+          ...input,
+          workspaceStrategy: { type: "worktree", baseRef: "main" },
+        });
+        assert.isTrue(colliding.resumed);
+        assert.equal(colliding.threadId, launched.threadId);
+        assert.isNull(colliding.projection.thread.worktreePath);
+
+        const empty = yield* launches.launch(
+          launchInput({
+            command: "command:launch:root-empty",
+            thread: "thread:root-empty",
+          }),
+        );
+        assert.isFalse(empty.resumed);
+        assert.equal(empty.projection.thread.branch, "main");
+        assert.isNull(empty.projection.thread.worktreePath);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live(
+  "keeps deferred preparation for reused threads, already-accepted preparing runs, and managed folders",
+  () =>
+    withGitRepo("launch-deferred-guards-", ({ tmp, repo }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const scratchDir = path.join(tmp, "scratch-thread");
+        yield* fs.makeDirectory(scratchDir);
+
+        const reuseFixture = makeLaunchFixture({ workspaceRoot: repo });
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const draftId = ThreadId.make("thread:reuse-root-draft");
+          yield* threads.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("command:draft:create"),
+            threadId: draftId,
+            projectId,
+            title: "Draft",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: "/stale/worktree",
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const reused = yield* launches.launch({
+            ...launchInput({
+              command: "command:launch:reuse-root",
+              thread: draftId,
+              message: "Reuse draft",
+            }),
+            reuseExistingThread: true,
+          });
+          const settled = yield* preparationSettled(reused.threadId);
+          assert.equal(settled.thread.branch, "main");
+          assert.isNull(settled.thread.worktreePath);
+          assert.equal(settled.runs[0]?.status, "starting");
+
+          const deferredCommandId = CommandId.make("command:launch:pre-existing-deferred");
+          const deferredThreadId = ThreadId.make("thread:pre-existing-deferred");
+          yield* threads.dispatch({
+            type: "thread.create",
+            commandId: deferredCommandId,
+            threadId: deferredThreadId,
+            projectId,
+            title: "Deferred",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: "main",
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+            initialMessage: {
+              messageId: MessageId.make("command:launch:pre-existing-deferred:message"),
+              text: "Resume deferred",
+              attachments: [],
+              workspaceStrategy: { type: "root" },
+            },
+          });
+          const resumedDeferred = yield* launches.launch(
+            launchInput({
+              command: deferredCommandId,
+              thread: deferredThreadId,
+              message: "Resume deferred",
+            }),
+          );
+          assert.isTrue(resumedDeferred.resumed);
+          const deferredSettled = yield* preparationSettled(deferredThreadId);
+          assert.equal(deferredSettled.runs[0]?.status, "starting");
+        }).pipe(Effect.provide(reuseFixture.layer));
+
+        const managedFixture = makeLaunchFixture({
+          workspaceRoot: repo,
+          folderForThread: () => Effect.succeedSome(scratchDir),
+        });
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const managed = yield* launches.launch(
+            launchInput({
+              command: "command:launch:managed-folder",
+              thread: "thread:managed-folder",
+              message: "Scratch work",
+            }),
+          );
+          const settled = yield* preparationSettled(managed.threadId);
+          assert.equal(settled.thread.worktreePath, scratchDir);
+          assert.equal(settled.runs[0]?.status, "starting");
+          assert.equal(settled.runs[0]?.workspacePreparation?.type, "existing_worktree");
+          assert.equal(managedFixture.setupCalls.length, 1);
+          assert.equal(managedFixture.setupCalls[0]?.worktreePath, scratchDir);
+        }).pipe(Effect.provide(managedFixture.layer));
+      }),
+    ),
+);
+
+it.live(
+  "refuses an immediate root launch above the managed runtime-mode ceiling as a mode error without poisoning retries",
+  () =>
+    withGitRepo("launch-root-ceiling-", ({ repo }) => {
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        managedPolicy: {
+          schemaVersion: 1,
+          organization: "Example Corp",
+          limits: { maxRuntimeMode: "auto-accept-edits" },
+        },
+      });
+      return Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const input = launchInput({
+          command: "command:launch:root-ceiling",
+          thread: "thread:root-ceiling",
+          message: "Blocked above ceiling",
+        });
+        const failed = yield* launches.launch(input).pipe(Effect.flip);
+        assert.equal(failed._tag, "ThreadLaunchError");
+        if (failed._tag === "ThreadLaunchError") {
+          const isCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
+          assert.isTrue(isCeilingError(failed.cause));
+          if (isCeilingError(failed.cause)) {
+            assert.equal(failed.cause.refused, "mode");
+          }
+        }
+        assert.isNull(yield* threads.getThreadShell(ThreadId.make("thread:root-ceiling")));
+
+        const retried = yield* launches.launch({
+          ...input,
+          runtimeMode: "auto-accept-edits",
+        });
+        assert.isFalse(retried.resumed);
+        assert.equal(retried.projection.runs[0]?.status, "starting");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
 );

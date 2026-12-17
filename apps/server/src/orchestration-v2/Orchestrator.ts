@@ -18947,7 +18947,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             return yield* new OrchestratorRuntimeModeAboveCeilingError({
               commandId: command.commandId,
               threadId,
-              refused: "turn",
+              refused: command.type === "thread.create" ? "mode" : "turn",
               runtimeMode,
               maxRuntimeMode,
               organization,
