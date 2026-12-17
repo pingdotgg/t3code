@@ -2719,7 +2719,16 @@
   "fa8574804caba656": ["Schläft bei ", ["step"]],
   "2f83677044ff3a39": ["Wartet auf ", ["pool"]],
   "9857884318f5d36c": ["Führt ", ["run"], " aus"],
-  "b587ba15d20394a8": [["count"], " Ausführungen laufen"],
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Ausführung läuft"],
+        "other": [["count"], " Ausführungen laufen"]
+      }
+    ]
+  ],
   "6826ad7049c1da32": "Wartet",
   "3f4c4394275ba960": ["Wartet auf ", ["step"]],
   "96e261ec462ae465": "Abgeschlossen",
@@ -3963,11 +3972,19 @@
   "9993eae2878cea04": "Kontext wird komprimiert",
   "652d49a870f94e28": ["Kontext komprimiert: ", ["before"], " → ", ["after"], " Tokens"],
   "16c02d4e869171fd": "Kontext komprimiert",
+  "5ef0f0c490befdec": ["Abgelehnt · ", ["label"]],
+  "dd7a0e610bf902ea": ["Gestoppt · ", ["label"]],
+  "9853fc48123a72bc": ["Fehlgeschlagen · ", ["label"]],
   "72161971be7a78f6": "Befehl läuft",
   "0ab0a23e9ef2d537": "Befehl fehlgeschlagen",
   "f1a5c9265c6696b0": "Befehl abgelehnt",
   "0e2fac3a29f00795": "Befehl gestoppt",
   "88a050751d858e0e": "Befehl ausgeführt",
+  "07376fb60aafbb40": ["Abgelehnt · ", ["path"]],
+  "fab434b13ad60559": ["Gestoppt · ", ["path"]],
+  "ab679a5ba95bf9b2": [["label"], " konnte nicht erstellt werden"],
+  "ff98175d9ea0ed3b": [["label"], " konnte nicht bearbeitet werden"],
+  "2c35be7a859941f0": [["label"], " wird erstellt"],
   "c86bded629290a45": [
     [
       "count",
@@ -4050,7 +4067,6 @@
     ]
   ],
   "55be5bf2ac6ed38e": [["first"], " und ", ["second"]],
-  "b3b574a4fc90cc14": [["items"], " und ", ["last"]],
   "645318050ff9cf71": "Gedanke",
   "fa44b4c161a9e427": ["Gedanke (×", ["count"], ")"],
   "db156f54150910d9": [
@@ -9520,7 +9536,8 @@
   "d3287679a6193a80": "Läuft",
   "2188eee8f81b0f51": "Subagent öffnen",
   "b90e87f4b7125237": "Details",
-  "16dc67f5429d8bae": "Hintergrundarbeit",
+  "d95c0ec500affcbd": "Ausblenden",
+  "a3a757da09429992": "Hintergrundarbeit",
   "cd4d7b3556bc9fdf": "Das eingefügte Bild ist noch nicht vollständig kopiert. Füge es gleich noch einmal ein.",
   "3a630343c380cc91": "Terminal-Ausgabe kann nicht zu einer Antwort auf eine Frage hinzugefügt werden.",
   "f18898795b277134": "Beantworte oder verwirf zuerst die Frage und füge sie dann zum Chat hinzu.",
@@ -10252,9 +10269,6 @@
     " Tokens"
   ],
   "5e304d3afa0b58f1": "Durch Umlenken abgebrochen",
-  "4e3942af3dfcf2dc": "Minikarte mit Systemaudio synchronisieren",
-  "73b77a70fe8f8de2": "Die sichtbare Minikarte reagiert automatisch auf alle Töne dieses Geräts, einschließlich Anrufen und Hinweisen. Zum Start ist Bildschirmzugriff erforderlich. Die Videoaufnahme stoppt sofort. Audio bleibt auf diesem Gerät und wird nie gespeichert.",
-  "823d3d690f50920d": "Die Synchronisierung mit Systemaudio konnte nicht gestartet werden. Überprüfe die Zugriffsrechte für Bildschirm und Systemaudio.",
   "a060187e70ab99ff": "Neues Modell",
   "9c02cb24883723b8": "Neu",
   "6be60e9733a1cef6": "Aus Favoriten entfernen",
@@ -10661,7 +10675,6 @@
       }
     ]
   ],
-  "84abaaf04253aea5": "Die Arbeit wartet auf eine freie CPU oder auf die Festplatte, daher laufen Agents langsam.",
   "74e11fa4858279e7": "Arbeitsspeicher",
   "1c528b5b00db717f": [["available"], " verfügbar"],
   "2a38ecc77815d9a8": "Agents warten immer wieder, während das System Arbeitsspeicher freigibt.",
@@ -11498,6 +11511,8 @@
   "8adb8d5bf0dd8021": "Rechnerauslastung",
   "65ffeb57c792abf4": "Herkunft und Nebenchats",
   "be81ceabbb653b72": ["Bearbeitet ", ["label"]],
+  "0f8f5455c3cd666f": [["label"], " erstellt"],
+  "e33b2780c2056117": [["label"], " bearbeitet"],
   "42f51f3ddf0d05fa": ["Sucht im Web nach ", ["label"]],
   "d5e49858274cf431": ["Sucht nach ", ["label"]],
   "d68b45e475008816": [["text"], " Mehr im Thread."],
@@ -12514,6 +12529,7 @@
   "56d3f4a265db57b9": "Wird aktualisiert…",
   "17b6d4a362afabc4": "Dateien aktualisieren",
   "3e7ac644de5ef747": "Dateien durchsuchen",
+  "fa7de5b27d4622aa": "In neuem Tab öffnen",
   "c505637f45050dc1": "Vorschau öffnen",
   "9b06e8601b5b3727": "Erwähnung kopieren",
   "b0e67819483ba238": "Erwähnung konnte nicht kopiert werden",
@@ -21531,11 +21547,14 @@
   "c153f5c952ec25fd": [["count"], " Rechner brauchen Aufmerksamkeit"],
   "dbf65348c52b51c2": [["count"], " Rechner haben wenig Arbeitsspeicher"],
   "a7bebb258ce00a08": [["count"], " Rechnern geht der Speicherplatz aus"],
+  "5941295d99a5750d": ["Wartezeiten bei Datenträgerzugriffen auf ", ["count"], " Rechnern"],
   "363c45212a7c270b": [["count"], " Rechner sind überlastet"],
   "a5f1381358ff85c4": "Wenig Arbeitsspeicher",
   "17cd422cc04c96ad": [["name"], " hat wenig Arbeitsspeicher"],
   "73c1c19ec2b2398d": "Speicherplatz fast voll",
   "ac73cf5a2fe2e009": [["name"], ": Speicherplatz fast voll"],
+  "761dcc4ab9495a43": "Wartezeiten bei Datenträgerzugriffen",
+  "7a223883fd320bba": ["Wartezeiten bei Datenträgerzugriffen auf ", ["name"]],
   "d931ea4a823c5243": "Rechner überlastet",
   "20de429f218cecde": [["name"], " ist überlastet"],
   "cc68f10e6c5a1150": "Agents warten immer wieder, während das System Arbeitsspeicher freigibt, und reagieren eventuell nicht mehr. Den größten Agent zu stoppen hilft den übrigen.",
@@ -21545,8 +21564,8 @@
     ["free"],
     " frei, wo T3 Code seine Daten und Worktrees speichert. Agents schlagen fehl, sobald der Speicher voll ist. Entferne Worktrees, die du nicht mehr brauchst."
   ],
-  "79c1175191d93fb9": "Die Arbeit wartet die meiste Zeit auf eine freie CPU, daher laufen Agents und Builds langsam.",
-  "a6932d527b6e3772": "Die Arbeit wartet die meiste Zeit auf Lese- und Schreibzugriffe der Festplatte, daher laufen Agents langsam.",
+  "a2ef71d438eccb33": "Einige Aufgaben warten auf eine freie CPU.",
+  "17fa2f20e4ca5c3f": "Einige Aufgaben warten auf Lese- oder Schreibvorgänge.",
   "3bcac46e6636e88c": [
     [
       "count",
@@ -23229,6 +23248,9 @@
   "dad537d19fd2b20d": [["free"], " frei von ", ["total"]],
   "5e392fe6184a9cfd": [["percent"], "% belegt"],
   "41301931ddd142c7": [["used"], " von ", ["total"], " belegt, ", ["free"], " frei"],
+  "1e8399e4f616e26d": "Datenträger-I/O",
+  "e8b1eff0331c7115": "Hohe Wartezeit",
+  "4c87b38125336ea7": "Erhöhte Wartezeit",
   "8c4d63afc3ec27fc": "Wenig Speicherplatz",
   "efe351f7ec99eea8": "Diese Antwort konnte nicht vorgelesen werden.",
   "15dd6ee655517763": "Wiedergabe konnte nicht fortgesetzt werden.",

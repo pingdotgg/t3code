@@ -104,7 +104,7 @@ function resolveRelative(fromPath: string, specifier: string): string | null {
   return segments.join("/");
 }
 
-const IMPORT_SPECIFIER = /(?:\bfrom|\bimport|\brequire\s*\()\s*\(?\s*["']([^"']+)["']/g;
+const IMPORT_SPECIFIER = /(?:\bfrom|\bimport|\brequire\s*\()\s*\(?\s*(?:"([^"]+)"|'([^']+)')/g;
 
 function importedPaths(
   path: string,
@@ -118,7 +118,7 @@ function importedPaths(
     if (!line.includes('"') && !line.includes("'")) return;
     for (const match of line.matchAll(IMPORT_SPECIFIER)) {
       // Bundler queries such as `?worker` or `?url` name the same file.
-      const specifier = (match[1] ?? "").replace(/\?.*$/, "");
+      const specifier = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
       const isRelative = specifier.startsWith(".");
       const resolvedPath = isRelative ? resolveRelative(path, specifier) : specifier;
       if (specifier === "" || resolvedPath === null) continue;
@@ -286,6 +286,12 @@ function orderByImportsAndTier<F extends OrderableDiffFile>(
     byModuleName.set(name, path);
   }
   for (const name of ambiguousModuleNames) byModuleName.delete(name);
+
+  // `./z` also names `z.d.ts` when the diff holds no real `z` module.
+  for (const path of sourcePaths) {
+    const typed = /^(.+)\.d\.[cm]?ts$/.exec(path)?.[1];
+    if (typed !== undefined && !byModulePath.has(typed)) byModulePath.set(typed, path);
+  }
 
   const imports = new Map<string, ReadonlySet<string>>();
   for (const path of sourcePaths) {

@@ -60,6 +60,7 @@ import * as HostRequests from "../src/environments/HostRequests.ts";
 import * as ManagedEndpointAllocations from "../src/environments/ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "../src/environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "../src/environments/ManagedEndpointReaper.ts";
+import * as ManagedEndpointReleaseQueue from "../src/environments/ManagedEndpointReleaseQueue.ts";
 import * as ManagedTunnelLimits from "../src/environments/ManagedTunnelLimits.ts";
 import * as SpacetimeTunnels from "../src/environments/SpacetimeTunnels.ts";
 import * as HeldHooks from "../src/hooks/HeldHooks.ts";
@@ -236,7 +237,13 @@ const layerRuntime = Layer.empty.pipe(
   Layer.provideMerge(
     Layer.mergeAll(
       EnvironmentPublishSignatures.layer,
-      ManagedEndpointReaper.layer,
+      ManagedEndpointReaper.layer.pipe(
+        Layer.provide(
+          Layer.succeed(ManagedEndpointReleaseQueue.ManagedEndpointReleaseQueueSender, {
+            sendBatch: () => Effect.void,
+          }),
+        ),
+      ),
       HeldHooks.layer,
       AccountDeletion.layer.pipe(
         Layer.provide(
