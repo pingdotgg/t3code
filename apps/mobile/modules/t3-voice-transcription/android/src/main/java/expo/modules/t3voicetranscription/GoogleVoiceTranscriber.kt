@@ -37,34 +37,40 @@ private val recognitionModes = listOf(
   SpeechRecognizerOptions.Mode.MODE_BASIC
 )
 
-internal suspend fun isGoogleVoiceTranscriptionSupported(
-  createClient: (Int) -> GoogleSpeechClient
-): Boolean {
-  for (mode in recognitionModes) {
-    createClient(mode).use { client ->
-      when (checkModelSupport(client)) {
-        FeatureStatus.AVAILABLE,
-        FeatureStatus.DOWNLOADABLE,
-        FeatureStatus.DOWNLOADING -> return true
+private suspend fun findSpeechModel(
+  locale: Locale,
+  createClient: (Locale, Int) -> GoogleSpeechClient,
+  accept: suspend (GoogleSpeechClient) -> Boolean
+): Pair<Locale, Int>? {
+  // ML Kit can offer English models while rejecting the system region (e.g. en-GE).
+  val locales = if (locale.language == "en" && locale != Locale.US) {
+    listOf(locale, Locale.US)
+  } else {
+    listOf(locale)
+  }
+  for (candidate in locales) {
+    for (mode in recognitionModes) {
+      createClient(candidate, mode).use { client ->
+        if (accept(client)) return candidate to mode
       }
     }
   }
-  return false
+  return null
 }
 
+internal suspend fun isGoogleVoiceTranscriptionSupported(
+  locale: Locale,
+  createClient: (Locale, Int) -> GoogleSpeechClient
+): Boolean = findSpeechModel(locale, createClient, ::checkModelSupport) != null
+
 internal suspend fun prepareGoogleVoiceTranscription(
-  createClient: (Int) -> GoogleSpeechClient
-): Int {
-  for (mode in recognitionModes) {
-    createClient(mode).use { client ->
-      if (prepareModel(client)) return mode
-    }
-  }
-  throw VoiceTranscriptionException(
+  locale: Locale,
+  createClient: (Locale, Int) -> GoogleSpeechClient
+): Pair<Locale, Int> = findSpeechModel(locale, createClient, ::prepareModel)
+  ?: throw VoiceTranscriptionException(
     "unavailable",
     "On-device voice transcription is not available for this device language."
   )
-}
 
 private suspend fun prepareModel(client: GoogleSpeechClient): Boolean = try {
   val status = client.checkStatus()
@@ -91,10 +97,15 @@ private suspend fun prepareModel(client: GoogleSpeechClient): Boolean = try {
 }
 
 // Any probe failure for one mode means "try the next mode"; prepare surfaces the real error.
-private suspend fun checkModelSupport(client: GoogleSpeechClient): Int = try {
-  client.checkStatus()
+private suspend fun checkModelSupport(client: GoogleSpeechClient): Boolean = try {
+  when (client.checkStatus()) {
+    FeatureStatus.AVAILABLE,
+    FeatureStatus.DOWNLOADABLE,
+    FeatureStatus.DOWNLOADING -> true
+    else -> false
+  }
 } catch (_: GenAiException) {
-  FeatureStatus.UNAVAILABLE
+  false
 }
 
 private fun isModelUnavailable(error: GenAiException): Boolean = when (error.errorCode) {
