@@ -2,25 +2,53 @@ import {
   ALL_FORMATS,
   BlobSource,
   Conversion,
+  CustomSource,
   Input,
   Output,
   StreamTarget,
   WebMOutputFormat,
 } from "mediabunny";
 import type { Clip } from "./roomRender";
+import { readVideoRange, type RangeRequest } from "./videoRange";
 
 export async function renderClip(
-  file: File,
+  file: File | RangeRequest,
   target: FileSystemFileHandle,
   clip: Clip,
   signal: AbortSignal,
   progress: (value: number) => void,
 ) {
   signal.throwIfAborted();
-  const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(file) });
+  const source =
+    typeof file === "function"
+      ? new CustomSource({
+          getSize: () => clip.size,
+          prefetchProfile: "network",
+          read(start, end) {
+            let position = start;
+            return new ReadableStream<Uint8Array>({
+              async pull(stream) {
+                signal.throwIfAborted();
+                const length = Math.min(262144, end - position);
+                const bytes = await readVideoRange(file, clip, position, length);
+                signal.throwIfAborted();
+                stream.enqueue(new Uint8Array(bytes));
+                position += length;
+                if (position >= end) stream.close();
+              },
+            });
+          },
+        })
+      : new BlobSource(file);
+  const input = new Input({ formats: ALL_FORMATS, source });
   try {
     const track = await input.getPrimaryVideoTrack();
-    if (!track || clip.end > (await input.computeDuration([track])) + 0.1)
+    if (
+      !track ||
+      clip.end >
+        ((await input.getDurationFromMetadata([track])) ?? (await input.computeDuration([track]))) +
+          0.1
+    )
       throw new Error("Invalid selection");
     signal.throwIfAborted();
     const writer = await target.createWritable();

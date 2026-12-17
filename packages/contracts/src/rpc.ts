@@ -7,6 +7,11 @@ import {
 } from "./orchestrationV2.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
+  ProjectConversationKey,
+  ProjectConversationSave,
+  ProjectConversationHistory,
+} from "./projectConversation.ts";
+import {
   AgentMcpServers,
   AgentToolsList,
   AgentToolsListError,
@@ -49,6 +54,7 @@ import {
   ChatGptHandoffState,
 } from "./providerSetup.ts";
 import * as Schema from "effect/Schema";
+import { MediaTicketCommand, MediaTicketResult } from "./mediaTicket.ts";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
@@ -539,8 +545,12 @@ export const WS_METHODS = {
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
   projectsMutate: "projects.mutate",
+  mediaTicket: "media.ticket",
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
+  projectsLoadConversation: "projects.loadConversation",
+  projectsSaveConversation: "projects.saveConversation",
+  projectsClearConversation: "projects.clearConversation",
   projectsCreateFromThread: "projects.createFromThread",
   threadsMoveWorkspace: "threads.moveWorkspace",
 
@@ -1849,6 +1859,22 @@ const WsProjectsCreateNewRpc = Rpc.make(WS_METHODS.projectsCreateNew, {
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectsLoadConversationRpc = Rpc.make(WS_METHODS.projectsLoadConversation, {
+  payload: ProjectConversationKey,
+  success: ProjectConversationHistory,
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+});
+const WsProjectsSaveConversationRpc = Rpc.make(WS_METHODS.projectsSaveConversation, {
+  payload: ProjectConversationSave,
+  success: Schema.Void,
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+});
+const WsProjectsClearConversationRpc = Rpc.make(WS_METHODS.projectsClearConversation, {
+  payload: ProjectConversationKey,
+  success: Schema.Void,
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsCreateFromThreadRpc = Rpc.make(WS_METHODS.projectsCreateFromThread, {
   payload: ProjectCreateFromThreadInput,
   success: ProjectCreateFromThreadResult,
@@ -2916,8 +2942,16 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsReadFileRpc,
   WsProjectsSearchContentsRpc,
   WsProjectsSearchEntriesRpc,
+  Rpc.make(WS_METHODS.mediaTicket, {
+    payload: MediaTicketCommand,
+    success: MediaTicketResult,
+    error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+  }),
   WsProjectsEnsureScratchRpc,
   WsProjectsCreateNewRpc,
+  WsProjectsLoadConversationRpc,
+  WsProjectsSaveConversationRpc,
+  WsProjectsClearConversationRpc,
   WsProjectsCreateFromThreadRpc,
   WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,

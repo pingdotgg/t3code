@@ -14,6 +14,8 @@ export * from "./desktopBrowser.ts";
 export * from "./desktopAppActivation.ts";
 export * from "./remoteAccess.ts";
 export * from "./sharedProject.ts";
+export * from "./mediaTicket.ts";
+export * from "./projectConversation.ts";
 export * from "./ipc.ts";
 export * from "./terminal.ts";
 export * from "./provider.ts";

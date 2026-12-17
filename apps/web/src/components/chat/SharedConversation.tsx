@@ -1,11 +1,15 @@
 import { roomTurn, type RoomProjection } from "@t3tools/client-runtime/project-conversation";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { useGT } from "gt-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useState, useImperativeHandle, type Ref } from "react";
+import { Checkbox } from "../ui/checkbox";
 import { Button } from "../ui/button";
 import { useProjectRoom } from "./projectRooms";
+import { ConversationArchive, type ArchiveTarget } from "./ConversationArchive";
 
 type Props = {
+  shareNextTurn?: Ref<((messageId: string) => void) | null>;
+  archive?: ArchiveTarget | undefined;
   projectKey: string;
   projection: RoomProjection | null;
   quote?: ((text: string) => boolean) | undefined;
@@ -76,6 +80,8 @@ export function SharedConversation(props: Props) {
 }
 
 function Panel({
+  shareNextTurn,
+  archive,
   room,
   connection,
   projection,
@@ -86,7 +92,45 @@ function Panel({
   const [review, setReview] = useState<string>();
   const [sharing, setSharing] = useState<ReturnType<typeof startShare>>();
   const [failed, setFailed] = useState(false);
+  const [armed, setArmed] = useState(false);
+  const [follow, setFollow] = useState<string>();
+  const shareable = Boolean(projection && !room.viewer && !sharing && !review && !follow);
+  useImperativeHandle<((id: string) => void) | null, ((id: string) => void) | null>(
+    shareNextTurn,
+    () =>
+      armed && shareable
+        ? (id: string) => {
+            setArmed(false);
+            setFollow(id);
+          }
+        : null,
+    [armed, shareable],
+  );
   const author = room.author.trim() || (room.host ? gt`Host` : gt`Editor`);
+  const publishConfirmed = useEffectEvent(() => {
+    const runId = projection?.runs.findLast((run) => run.userMessageId === follow)?.id;
+    if (!runId) return;
+    setFollow(undefined);
+    const turn = roomTurn(projection, runId);
+    if (!turn || room.viewer) {
+      setFailed(true);
+      return;
+    }
+    try {
+      const stream = startShare(connection, author, turn);
+      if (turn.state === "live") setSharing(stream);
+      setExpanded(true);
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Publish only the acknowledged local send once its run appears in the server projection.
+  useEffect(() => {
+    if (!follow) return;
+    const timer = window.setInterval(publishConfirmed, 400);
+    return () => window.clearInterval(timer);
+  }, [follow]);
   const latest = !room.viewer && !sharing && projection?.runs.at(-1);
   const preview = review && !room.viewer ? roomTurn(projection, review) : undefined;
   const tick = useEffectEvent(() => {
@@ -121,6 +165,11 @@ function Panel({
           onClick={() => setExpanded(!expanded)}
         >
           {gt`Shared conversation`} ({room.count}) · {room.posts.length}
+          {room.people
+            .filter((p) => p.typing && p.member !== room.self)
+            .map((p) => (
+              <span key={p.member}>#{p.member} …</span>
+            ))}
         </Button>
         {sharing ? (
           <Button
@@ -131,7 +180,7 @@ function Panel({
               setSharing(undefined);
             }}
           >{gt`Stop sharing turn`}</Button>
-        ) : latest && !review ? (
+        ) : latest && !review && !armed && !follow ? (
           <Button
             variant="outline"
             size="compact"
@@ -142,6 +191,19 @@ function Panel({
           >{gt`Review latest turn`}</Button>
         ) : null}
       </div>
+      {shareNextTurn && shareable && (
+        <label className="flex items-center gap-2 px-2 py-1">
+          <Checkbox checked={armed} onCheckedChange={(v) => setArmed(v === true)} />
+          {gt`Share my next prompt and live reply with everyone`}
+        </label>
+      )}
+      {follow && (
+        <Button
+          size="compact"
+          variant="ghost"
+          onClick={() => setFollow(undefined)}
+        >{gt`Stop sharing turn`}</Button>
+      )}
       {review && (
         <div className="space-y-2 border-t p-2">
           {preview ? (
@@ -179,6 +241,7 @@ function Panel({
       {failed && <p role="alert">{gt`Could not update the shared conversation or draft.`}</p>}
       {expanded ? (
         <div className="max-h-[28dvh] space-y-2 overflow-y-auto border-t pt-2">
+          {archive && <ConversationArchive target={archive} room={room} />}
           {!newest && <p>{gt`No messages yet`}</p>}
           {quote && room.posts.length > 1 && (
             <Button
@@ -187,10 +250,13 @@ function Panel({
               onClick={() => setFailed(!quote(recentContext(room.posts)))}
             >{gt`Quote recent conversation in draft`}</Button>
           )}
-          {room.posts.map(({ name, entry, member, turn }) => (
+          {room.posts.map(({ name, entry, member, turn, deviceKey }) => (
             <article key={name} className="rounded-lg bg-muted/50 p-2">
               <div className="flex items-center gap-2">
-                <span>#{member}</span>
+                <span>
+                  #{member}
+                  {deviceKey && " · " + deviceKey.slice(0, 8)}
+                </span>
                 <bdi className="truncate font-medium">{entry.author}</bdi>
                 {turn && (
                   <span className="text-muted-foreground">

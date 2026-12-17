@@ -1,10 +1,34 @@
 import { readCut, type prepareVideo, type VideoSource } from "./agentVideo";
 import type { ProjectPacket } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import type { RangeRequest } from "./videoRange";
 
 export type Clip = Extract<ProjectPacket, { kind: "render" }>;
 type Status = Extract<ProjectPacket, { kind: "renderStatus" }>;
-type Job = { clip: Clip; name: string; phase: Status["phase"]; percent: number };
+type Job = {
+  clip: Clip;
+  name: string;
+  phase: Status["phase"];
+  percent: number;
+  delegate?: boolean;
+  delegated?: boolean;
+};
+type Save = (name: string) => Promise<FileSystemFileHandle>;
+let activeExports = 0;
+async function canRender(clip: Clip) {
+  try {
+    const result = await VideoEncoder.isConfigSupported({
+      codec: "vp09.00.31.08",
+      width: clip.format === "16:9" ? 1280 : 720,
+      height: clip.format === "9:16" ? 1280 : 720,
+      bitrate: 3500000,
+      framerate: 30,
+    });
+    return result.supported === true;
+  } catch {
+    return false;
+  }
+}
 type State = { agent?: string | undefined; incoming?: Job | undefined; outgoing?: Job | undefined };
 export function busyJob(job: Job | undefined) {
   return job?.phase === "rendering" || job?.phase === "review";
@@ -12,8 +36,11 @@ export function busyJob(job: Job | undefined) {
 export function createRoomRender(
   send: (packet: ProjectPacket) => void,
   resolve: (id: string) => Promise<FileSystemFileHandle>,
+  read: RangeRequest,
 ) {
   let state: State = {};
+  const received = new Set<string>();
+  let local: AbortController | undefined;
   let controller: AbortController | undefined;
   let validating: string | undefined;
   const listeners = new Set<() => void>();
@@ -28,7 +55,7 @@ export function createRoomRender(
   }
   function stopAgent(phase = "canceled") {
     window.clearTimeout(timer);
-    if (waiting && state.agent === "invalid") finish(waiting, phase);
+    if (waiting) finish(waiting, phase);
     waiting = undefined;
     patch({ agent: undefined });
   }
@@ -41,6 +68,10 @@ export function createRoomRender(
       if (waiting !== task) return;
       if (Date.now() > deadline) {
         stopAgent("expired");
+        return;
+      }
+      if (busyJob(state.outgoing)) {
+        timer = window.setTimeout(() => void poll(), 2000);
         return;
       }
       try {
@@ -77,8 +108,15 @@ export function createRoomRender(
   function request(name: string, options: Omit<Clip, "kind" | "request">) {
     if (busyJob(state.outgoing)) return;
     const clip: Clip = { ...options, kind: "render", request: SecureRandom.uuidV4Unsafe() };
-    send(clip);
     patch({ outgoing: { clip, name, phase: "review", percent: 0 } });
+    void canRender(clip).then((editorAvailable) => {
+      if (state.outgoing?.clip !== clip || !busyJob(state.outgoing)) return;
+      try {
+        send({ ...clip, editorAvailable: editorAvailable && !activeExports });
+      } catch {
+        outgoing("failed");
+      }
+    });
   }
   function patch(change: State) {
     state = { ...state, ...change };
@@ -86,7 +124,13 @@ export function createRoomRender(
   }
   function report(clip: Clip, phase: Status["phase"], percent = 0) {
     try {
-      send({ kind: "renderStatus", request: clip.request, phase, percent });
+      send({
+        kind: "renderStatus",
+        request: clip.request,
+        phase,
+        percent,
+        ...(state.incoming?.clip === clip && state.incoming.delegated && { delegated: true }),
+      });
     } catch {
       /* A disconnect revokes the job. */
     }
@@ -104,6 +148,8 @@ export function createRoomRender(
   }
   function cancel() {
     const job = state.outgoing;
+    local?.abort();
+    local = undefined;
     stopAgent();
     if (submitted) {
       finish(submitted, "canceled");
@@ -130,6 +176,9 @@ export function createRoomRender(
     return { file, handle };
   }
   async function receive(clip: Clip) {
+    if (received.has(clip.request)) return;
+    if (received.size >= 2048) return report(clip, "declined");
+    received.add(clip.request);
     if (
       busyJob(state.incoming) ||
       validating ||
@@ -142,8 +191,11 @@ export function createRoomRender(
     controller = operation;
     try {
       const { file } = await source(clip);
+      const delegate =
+        clip.editorAvailable === true &&
+        (!(await canRender(clip)) || (activeExports > 0 && file.size <= 128 * 1024 * 1024));
       if (operation.signal.aborted) return;
-      patch({ incoming: { clip, name: file.name, phase: "review", percent: 0 } });
+      patch({ incoming: { clip, name: file.name, phase: "review", percent: 0, delegate } });
       report(clip, "review");
     } catch {
       report(clip, "failed");
@@ -151,11 +203,28 @@ export function createRoomRender(
       validating = undefined;
     }
   }
-  async function approve(pick: (name: string) => Promise<FileSystemFileHandle>) {
+  async function approve(pick: Save) {
     const job = state.incoming;
     const signal = controller?.signal;
-    if (!job || job.phase !== "review" || !signal) return;
+    if (!job || job.phase !== "review" || !signal || job.delegated) return;
+    if (job.delegate) {
+      const delegated = { ...job, delegated: true };
+      patch({ incoming: delegated });
+      try {
+        send({
+          kind: "renderStatus",
+          request: job.clip.request,
+          phase: "review",
+          percent: 0,
+          delegated: true,
+        });
+      } catch {
+        update(delegated, "failed");
+      }
+      return;
+    }
     update(job, "rendering");
+    activeExports++;
     try {
       const target = await pick(job.name + ".cut.webm");
       signal.throwIfAborted();
@@ -169,6 +238,52 @@ export function createRoomRender(
       if (!signal.aborted) update(job, "done", 100);
     } catch {
       if (!signal.aborted) update(job, "failed");
+    } finally {
+      activeExports--;
+    }
+  }
+  function outgoing(phase: Status["phase"], percent = 0, delegated = false) {
+    const job = state.outgoing;
+    if (!job || !busyJob(job)) return;
+    if (phase !== "review" && phase !== "rendering") {
+      local?.abort();
+      local = undefined;
+      if (submitted) {
+        finish(submitted, phase);
+        submitted = undefined;
+      }
+    }
+    patch({ outgoing: { ...job, phase, percent, delegated } });
+  }
+  async function approveLocal(pick: Save) {
+    const job = state.outgoing;
+    if (!job?.delegated || job.phase !== "review" || local) return;
+    local = new AbortController();
+    const { signal } = local;
+    function progress(phase: Status["phase"], percent: number) {
+      if (signal.aborted || state.outgoing?.clip !== job?.clip || !job) return;
+      outgoing(phase, percent, true);
+      try {
+        send({ kind: "editorProgress", request: job.clip.request, phase, percent });
+      } catch {
+        outgoing("failed", 0, true);
+      }
+    }
+    activeExports++;
+    try {
+      progress("rendering", 0);
+      signal.throwIfAborted();
+      const target = await pick(job.name + ".cut.webm");
+      signal.throwIfAborted();
+      const { renderClip } = await import("./renderClip");
+      await renderClip(read, target, job.clip, signal, (percent) => {
+        if (percent > (state.outgoing?.percent ?? 0)) progress("rendering", percent);
+      });
+      progress("done", 100);
+    } catch {
+      progress("failed", 0);
+    } finally {
+      activeExports--;
     }
   }
   return {
@@ -180,23 +295,38 @@ export function createRoomRender(
       };
     },
     approve,
+    approveLocal,
+    delegate(enabled: boolean) {
+      const job = state.incoming;
+      if (job?.phase === "review" && job.clip.editorAvailable && !job.delegated)
+        patch({ incoming: { ...job, delegate: enabled } });
+    },
     decline,
     cancel,
     request,
     watch,
     stopAgent,
-    handle(message: Clip | Status | Extract<ProjectPacket, { kind: "cancelRender" }>) {
+    handle(
+      message: Clip | Status | Extract<ProjectPacket, { kind: "cancelRender" | "editorProgress" }>,
+    ) {
       if (message.kind === "render") void receive(message);
       else if (message.kind === "cancelRender") {
         if (state.incoming?.clip.request === message.request || validating === message.request)
           decline();
+      } else if (message.kind === "editorProgress") {
+        const job = state.incoming;
+        if (
+          job?.delegated &&
+          busyJob(job) &&
+          job.clip.request === message.request &&
+          message.phase !== "review"
+        )
+          patch({ incoming: { ...job, phase: message.phase, percent: message.percent } });
       } else if (state.outgoing?.clip.request === message.request) {
-        if (!busyJob(state.outgoing)) return;
-        if (submitted && message.phase !== "review" && message.phase !== "rendering") {
-          finish(submitted, message.phase);
-          submitted = undefined;
-        }
-        patch({ outgoing: { ...state.outgoing, phase: message.phase, percent: message.percent } });
+        if (state.outgoing.delegated && message.phase !== "declined" && message.phase !== "failed")
+          return;
+        if (state.outgoing.phase === "rendering" && message.phase === "review") return;
+        outgoing(message.phase, message.percent, message.delegated);
       }
     },
     reset() {

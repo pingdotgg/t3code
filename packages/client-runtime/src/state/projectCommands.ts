@@ -229,6 +229,42 @@ export function createProjectEnvironmentAtoms<R, E>(
       scheduler: projectScheduler,
       concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
     }),
+    loadConversation: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:load-conversation",
+      tag: WS_METHODS.projectsLoadConversation,
+      scheduler: projectScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.projectId]),
+      },
+    }),
+    saveConversation: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:save-conversation",
+      tag: WS_METHODS.projectsSaveConversation,
+      scheduler: projectScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.projectId]),
+      },
+    }),
+    clearConversation: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:clear-conversation",
+      tag: WS_METHODS.projectsClearConversation,
+      scheduler: projectScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.projectId]),
+      },
+    }),
+    mediaTicket: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:media:ticket",
+      tag: WS_METHODS.mediaTicket,
+      scheduler: projectScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => environmentId + ":" + input.ticket,
+      },
+    }),
     moveThreadWorkspace: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:threads:move-workspace",
       tag: WS_METHODS.threadsMoveWorkspace,

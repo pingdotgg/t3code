@@ -299,6 +299,7 @@ interface ComposerSendInput {
   readonly setDockedDraftHeroThreadKey: Dispatch<SetStateAction<string | null>>;
   readonly setSetupQueueSendThreadKey: Dispatch<SetStateAction<string | null>>;
   readonly setOptimisticUserMessages: Dispatch<SetStateAction<ChatMessage[]>>;
+  readonly shareNextTurn?: { readonly current: ((messageId: string) => void) | null };
   /** Takes ownership of, and later releases, an optimistic message's blob previews. */
   readonly optimisticBlobPreviews: {
     readonly track: (message: ChatMessage) => void;
@@ -469,6 +470,10 @@ export function useComposerSend(input: ComposerSendInput) {
     },
   ) => {
     e?.preventDefault();
+    const shareTurn =
+      submissionIntent === "foreground" && !directAnnotation && !detachedOverride
+        ? input.shareNextTurn?.current
+        : null;
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
     let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
@@ -1742,6 +1747,8 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        if (shareTurn && shareTurn === input.shareNextTurn?.current && isCurrentRouteThread())
+          shareTurn(messageIdForSend);
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,

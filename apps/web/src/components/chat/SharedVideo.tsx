@@ -1,5 +1,5 @@
 import { prepareVideo, type VideoSource, type VideoWorkspace } from "./agentVideo";
-import * as Encoding from "effect/encoding/Base64";
+import { readVideoRange } from "./videoRange";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Checkbox } from "../ui/checkbox";
@@ -9,30 +9,6 @@ import { useGT } from "gt-react";
 import type { ProjectLink } from "./projectLink";
 
 type Video = VideoSource;
-async function range(link: ProjectLink, video: Video, offset: number, length: number) {
-  const output = new Uint8Array(length);
-  const jobs = [];
-  for (let start = 0; start < length; start += 32768) {
-    jobs.push(
-      link.request(video.item.id, offset + start).then((packet) => {
-        if (
-          packet.kind !== "data" ||
-          packet.size !== video.size ||
-          packet.modified !== video.modified
-        )
-          throw new Error("File changed");
-        const bytes = Encoding.decode(packet.data);
-        const count = Math.min(length - start, 32768);
-        if (bytes._tag === "Failure" || bytes.success.length < count)
-          throw new Error("Invalid data");
-        output.set(bytes.success.subarray(0, count), start);
-      }),
-    );
-  }
-  await Promise.all(jobs);
-  return output.buffer;
-}
-
 export function SharedVideo({
   link,
   video,
@@ -67,7 +43,10 @@ export function SharedVideo({
     setSampling(true);
     try {
       const task = await prepareVideo(player, duration, videoWorkspace);
-      if (!iframe.isConnected) return;
+      if (!iframe.isConnected) {
+        await task.workspace.finish(task.result, JSON.stringify({ phase: "canceled" }));
+        return;
+      }
       link.render.watch(task, video);
       onStaged();
     } catch {
@@ -117,7 +96,12 @@ export function SharedVideo({
       queue = queue.then(async () => {
         try {
           if (closed) return;
-          const bytes = await range(link, video, offset, length);
+          const bytes = await readVideoRange(
+            link.request,
+            { id: video.item.id, size: video.size, modified: video.modified },
+            offset,
+            length,
+          );
           if (!closed) port.postMessage(bytes, [bytes]);
         } catch {
           port.postMessage(null);

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { useGT } from "gt-react";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import type { ProjectLink } from "./projectLink";
 import { busyJob } from "./roomRender";
 
@@ -20,7 +21,13 @@ export function RenderBadge({ link }: { link: ProjectLink }) {
     if (agent) return <span>{gt`Agent edit`}</span>;
     if (outgoing && busyJob(outgoing))
       return (
-        <span>{outgoing.phase === "rendering" ? `${outgoing.percent}%` : gt`Remote render`}</span>
+        <span>
+          {outgoing.phase === "rendering"
+            ? `${outgoing.percent}%`
+            : outgoing.delegated
+              ? gt`Render request`
+              : gt`Remote render`}
+        </span>
       );
     return null;
   }
@@ -49,29 +56,46 @@ export function RenderJobs({ link }: { link: ProjectLink }) {
         if (!job) return null;
         const { clip, phase } = job;
         const incoming = side === "incoming";
+        const local = incoming !== Boolean(job.delegated);
+        const approve = incoming ? render.approve : render.approveLocal;
         return (
           <div key={side} className="space-y-1 border-t pt-2 text-xs">
-            <strong>{incoming ? gt`Render request` : gt`Remote render`}</strong>
+            <strong>{local ? gt`Render request` : gt`Remote render`}</strong>
             <p className="break-all">
               <bdi>{job.name}</bdi> · {clip.start}–{clip.end} s · {clip.format} · {"WebM"}{" "}
               {clip.mute && gt`Muted`}
             </p>
             <div role="status">
-              {phase === "review" && !incoming && gt`Waiting for approval`}
-              {phase === "done" && gt`Saved on the host computer`}
+              {phase === "review" && !local && gt`Waiting for approval`}
+              {phase === "done" &&
+                (job.delegated
+                  ? gt`Saved on the editor’s computer`
+                  : gt`Saved on the host computer`)}
               {phase === "failed" && gt`Render failed. Check the source, codec and destination.`}
               {phase === "declined" && gt`Canceled`}
               {phase === "rendering" && (
                 <progress className="w-full" max={100} value={job.percent} />
               )}
             </div>
+            {phase === "review" && local && incoming && clip.editorAvailable && (
+              <label className="flex items-center gap-1">
+                <Checkbox
+                  checked={job.delegate === true}
+                  onCheckedChange={(value) => render.delegate(value === true)}
+                />
+                {gt`Render on the editor’s computer`}
+              </label>
+            )}
+            {phase === "review" && local && (job.delegate || job.delegated) && (
+              <p>{gt`The editor must approve. Rendering may stream the entire source.`}</p>
+            )}
             {busyJob(job) && (
               <div className="flex gap-2">
-                {incoming && phase === "review" && (
+                {local && phase === "review" && (
                   <Button
                     size="compact"
                     onClick={() =>
-                      void render.approve(
+                      void approve(
                         (suggestedName) =>
                           (window as Picker).showSaveFilePicker?.({
                             suggestedName,
@@ -79,7 +103,9 @@ export function RenderJobs({ link }: { link: ProjectLink }) {
                           }) ?? Promise.reject(new Error("Unavailable")),
                       )
                     }
-                  >{gt`Render and save as…`}</Button>
+                  >
+                    {job.delegate ? gt`Approve` : gt`Render and save as…`}
+                  </Button>
                 )}
                 <Button
                   size="compact"

@@ -2073,6 +2073,9 @@ export function summarizeT3ToolCalls(
       }
       break;
     }
+    case "shared-media":
+      label = resolve(msg("Remote render"));
+      break;
     case "attachment-send": {
       const messages = new Map<string, (typeof selected)[number]>();
       selected.forEach((call, index) =>

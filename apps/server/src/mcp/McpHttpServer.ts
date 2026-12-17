@@ -35,6 +35,7 @@ import {
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
+import * as MediaTickets from "../assets/MediaTickets.ts";
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -1645,7 +1646,7 @@ const layerFeedbackToolkit = servedToolkitRegistration(
 export const layerAttachmentToolkit = servedToolkitRegistration(
   AttachmentToolkit,
   AttachmentHandlers.layer,
-).pipe(Layer.provide(PendingUploadOwners.layer));
+).pipe(Layer.provide(PendingUploadOwners.layer), Layer.provide(MediaTickets.layer));
 
 export const layerPullRequestsToolkit = servedToolkitRegistration(
   PullRequestsToolkit,

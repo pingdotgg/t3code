@@ -34,6 +34,7 @@ import { McpSchema, McpServer } from "effect/ai";
 
 import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
+import * as MediaTickets from "../../assets/MediaTickets.ts";
 import * as ServerConfig from "../../config.ts";
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EffectWorker from "../../orchestration-v2/EffectWorker.ts";
@@ -1071,6 +1072,70 @@ it.effect("discovers workflow stop targets and requires orchestration capability
   );
 });
 
+it.effect("limits a shared video ticket to one cut by the staging thread", () => {
+  const otherThreadId = ThreadId.make("other-thread");
+  return Effect.gen(function* () {
+    const media = yield* MediaTickets.MediaTickets;
+    const server = yield* McpServer.McpServer;
+    const ticket = "2923831a-3c3b-425b-aa61-682defac83a3";
+    const key = { ticket, threadId, token: "fb148581-e747-49e7-9aec-68e639715ec2" };
+    const call = (name: string, args: Record<string, unknown>, invocation = scope) =>
+      server
+        .callTool({ name, arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    const cut = { start: 1, end: 4, format: "9:16", mute: true };
+    const submit = "t3_media_request_render";
+    const status = "t3_media_status";
+    yield* media.exchange({ ...key, action: "grant", duration: 5 });
+    const other = { ...scope, thread: { ...scope.thread!, threadId: otherThreadId } };
+    expect((yield* call(status, { ticket }, other)).isError).toBe(true);
+    expect((yield* call(submit, { ticket, cut }, other)).isError).toBe(true);
+    expect((yield* call(submit, { ticket, cut: { ...cut, end: 10 } })).isError).toBe(true);
+    expect((yield* call(status, { ticket })).structuredContent).toEqual({
+      duration: 5,
+      phase: "waiting",
+    });
+    expect((yield* call(submit, { ticket, cut })).structuredContent).toEqual({
+      duration: 5,
+      phase: "submitted",
+    });
+    expect((yield* call(submit, { ticket, cut })).isError).toBe(false);
+    expect((yield* call(submit, { ticket, cut: { ...cut, start: 2 } })).isError).toBe(true);
+    expect(yield* media.exchange({ ...key, action: "poll" })).toEqual({ cut });
+    expect(yield* media.exchange({ ...key, action: "poll" })).toEqual({ cut });
+    expect(
+      yield* media.exchange({ ...key, token: ticket, action: "poll" }).pipe(Effect.flip),
+    ).toMatchObject({
+      code: "invalid_request",
+    });
+    yield* media.exchange({ ...key, action: "finish", phase: "declined" });
+    expect((yield* call(status, { ticket })).structuredContent).toEqual({
+      duration: 5,
+      phase: "declined",
+    });
+    yield* TestClock.adjust("11 minutes");
+    expect((yield* call(status, { ticket })).isError).toBe(true);
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerAttachmentToolkit.pipe(
+        Layer.provideMerge(MediaTickets.layer),
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(AssetSigner.layer),
+        Layer.provide(
+          layerCoreSupport({
+            prefix: "t3-mcp-media-",
+            seedThreads: [threadId, otherThreadId].map((id) =>
+              McpToolAccessTestkit.liveThreadShell(id, { activeRunId: RunId.make("media-" + id) }),
+            ),
+          }),
+        ),
+      ),
+    ),
+  );
+});
 it.effect("only the caller that prepared a pending upload can discard it", () => {
   const otherThreadId = ThreadId.make("other-thread");
   return Effect.gen(function* () {

@@ -90,14 +90,18 @@ export function createProjectLink(
       throw new Error("Unavailable");
     channel.send(encode(packet));
   }
-  const render = createRoomRender(send, async (id) => {
-    const handle = handles.get(id);
-    const scope = root;
-    if (!scope || handle?.kind !== "file") throw new Error("Unavailable");
-    const path = await scope.resolve(handle);
-    if (!path || !path.every(allowed) || root !== scope) throw new Error("Unavailable");
-    return handle;
-  });
+  const render = createRoomRender(
+    send,
+    async (id) => {
+      const handle = handles.get(id);
+      const scope = root;
+      if (!scope || handle?.kind !== "file") throw new Error("Unavailable");
+      const path = await scope.resolve(handle);
+      if (!path || !path.every(allowed) || root !== scope) throw new Error("Unavailable");
+      return handle;
+    },
+    request,
+  );
   function reset() {
     render.reset();
     root = undefined;
@@ -218,6 +222,7 @@ export function createProjectLink(
     if (
       message.kind === "render" ||
       message.kind === "renderStatus" ||
+      message.kind === "editorProgress" ||
       message.kind === "cancelRender"
     ) {
       render.handle(message);

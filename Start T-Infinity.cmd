@@ -26,7 +26,9 @@ if not exist node_modules\.bin\vp.cmd (
   if errorlevel 1 goto failed
 )
 echo Keep your personal pairing URL private. Use Multiplayer in chat to invite teammates.
-call vp.cmd run dev --no-seed --home-dir "%CD%\.t3\multiplayer-dev"
+set "profile=%CD%\.t3\multiplayer-dev"
+if exist "%CD%\.tinfinity-installed" set "profile=%CD%\..\profile"
+call vp.cmd run dev --no-seed --home-dir "%profile%"
 if not errorlevel 1 exit /b 0
 :failed
 echo T-Infinity could not start. Check the error above.

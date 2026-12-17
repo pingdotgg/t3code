@@ -2,13 +2,14 @@ import type { SharedProjectItem } from "@t3tools/contracts";
 import { createProjectSync, type SyncState } from "./projectSync";
 import { createProjectLink } from "./projectLink";
 import { RoomPacket } from "@t3tools/contracts";
+import { fingerprint } from "./roomIdentity";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 
 const json = Schema.fromJsonString(RoomPacket);
 const decode = Schema.decodeUnknownOption(json);
 const encode = Schema.encodeSync(json);
-const prefix = "tinfinity4";
+const prefix = "tinfinity5";
 export type DirectState =
   | "preparing"
   | "invite"
@@ -40,6 +41,8 @@ function parseCode(code: string, kind: "offer" | "answer") {
 }
 
 export function directRoom(options: {
+  pinned?: string;
+  certificate?: RTCCertificate;
   invite?: string;
   stun: boolean;
   syncState?: (state: SyncState) => void;
@@ -49,8 +52,17 @@ export function directRoom(options: {
   receive: (entry: RoomPacket) => void;
 }) {
   const offer = options.invite === undefined ? undefined : parseCode(options.invite, "offer");
+  function checkPin(sdp: string) {
+    if (
+      options.pinned &&
+      (fingerprint(sdp) !== options.pinned || sdp.match(/^a=fingerprint:/gim)?.length !== 1)
+    )
+      throw new Error("Unexpected peer");
+  }
+  if (offer) checkPin(offer.sdp);
   const id = offer?.id ?? SecureRandom.uuidV4Unsafe();
   const peer = new RTCPeerConnection({
+    ...(options.certificate && { certificates: [options.certificate] }),
     iceServers: options.stun ? [{ urls: "stun:stun.l.google.com:19302" }] : [],
   });
   const channel = peer.createDataChannel("room", { negotiated: true, id: 0 });
@@ -134,11 +146,15 @@ export function directRoom(options: {
   }
   void prepare().catch(end);
   return {
+    inviteId: id,
+    localKey: () => fingerprint(peer.localDescription?.sdp),
+    remoteKey: () => fingerprint(peer.remoteDescription?.sdp),
     files,
     sync,
     close,
     async accept(code: string) {
       const answer = parseCode(code, "answer");
+      checkPin(answer.sdp);
       if (id !== answer.id || closed || offer) throw new Error("Mismatched reply");
       await peer.setRemoteDescription({ type: "answer", sdp: answer.sdp });
       if (closed || channel.readyState === "open") return;

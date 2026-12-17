@@ -356,9 +356,20 @@ it("revokes file handles between chunks and rejects peer paths", async ({ onTest
     },
   });
   onTestFinished(() => host.close());
+  const offerCode = await invite.promise;
+  expect(() =>
+    directRoom({
+      stun: false,
+      invite: offerCode,
+      pinned: "0".repeat(64),
+      status: vi.fn(),
+      receive: vi.fn(),
+      folder: vi.fn(),
+    }),
+  ).toThrow("Unexpected peer");
   const guest = directRoom({
     stun: false,
-    invite: await invite.promise,
+    invite: offerCode,
     receive: vi.fn(),
     folder(root) {
       if (root) shared.resolve(root.id);
@@ -527,6 +538,7 @@ it("streams only reviewed turns to the other composer and stops without dispatch
       { id: "answer", runId: "same-run", role: "assistant", text },
     ],
   });
+  const shareNextTurn: { current: ((messageId: string) => void) | null } = { current: null };
   const view = (first: string, second: string, status = "running") => (
     <>
       {["live-owner", "live-guest"].map((key) => (
@@ -534,6 +546,7 @@ it("streams only reviewed turns to the other composer and stops without dispatch
       ))}
       <SharedConversation
         projectKey="live-owner"
+        shareNextTurn={shareNextTurn}
         projection={projection("First prompt", first, status)}
         quote={quote}
       />
@@ -598,6 +611,11 @@ it("streams only reviewed turns to the other composer and stops without dispatch
     "\n> #0 Host\n> First prompt\n> Finished\n\n\n> #1 Editor\n> Second prompt\n> Working\n",
   );
   await expect.element(owner.getByText("Private continuation")).not.toBeInTheDocument();
+  expect(shareNextTurn.current).toBeNull();
+  await owner.getByRole("checkbox").click();
+  shareNextTurn.current?.("user");
+  await expect.element(guest.getByText("Finished", { exact: true }).nth(1)).toBeVisible();
+  expect(shareNextTurn.current).toBeNull();
   await open(0);
   await click("Leave room");
 });

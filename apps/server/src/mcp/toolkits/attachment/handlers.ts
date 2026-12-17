@@ -4,6 +4,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import type { Tool } from "effect/ai";
+import * as MediaTickets from "../../../assets/MediaTickets.ts";
 import * as AssetSigner from "../../../assets/AssetSigner.ts";
 import * as PendingUploadOwners from "../../../assets/PendingUploadOwners.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -73,6 +74,17 @@ export const layer = McpToolAccess.toLayer(
   Effect.gen(function* () {
     const sendToThread = yield* ThreadMessageIntake.makeAttachmentSender;
     const assetSigner = yield* AssetSigner.AssetSigner;
+    const media = yield* MediaTickets.MediaTickets;
+    const mediaCaller = Effect.gen(function* () {
+      const context = yield* McpInvocationContext.McpInvocationContext;
+      const { thread } = yield* McpInvocationContext.requireThreadScope(context, "shared video");
+      if (thread.subagent)
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "Only the staging thread may use a media ticket.",
+        });
+      return thread.threadId;
+    });
     const uploadOwners = yield* PendingUploadOwners.PendingUploadOwners;
     return {
       // A pending upload belongs to its caller until a send claims it, so
@@ -95,6 +107,14 @@ export const layer = McpToolAccess.toLayer(
               : { ...result, uploadUrl: `${origin}${result.relativeUrl}` };
           }),
         { linkedCallers: "allowed" },
+      ),
+      t3_media_status: McpToolAccess.reads(({ ticket }) =>
+        mediaCaller.pipe(Effect.flatMap((thread) => media.status(thread, ticket))),
+      ),
+      t3_media_request_render: McpToolAccess.writes(
+        ({ ticket, cut }) =>
+          mediaCaller.pipe(Effect.flatMap((thread) => media.submit(thread, ticket, cut))),
+        { linkedCallers: { refused: "submit a shared media render" } },
       ),
       t3_attachment_discard: McpToolAccess.writes(
         (input) =>

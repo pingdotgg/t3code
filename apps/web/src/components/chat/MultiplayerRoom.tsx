@@ -1,4 +1,5 @@
 import { useProjectRoom } from "./projectRooms";
+import { savedLinks, storeLink, type SavedLink } from "./roomRelay";
 import { RenderBadge } from "./RenderJobs";
 import { SyncControls } from "./SyncControls";
 
@@ -76,6 +77,15 @@ export function MultiplayerRoom({
 
   const fallback = useId();
   const session = useProjectRoom(projectKey ?? fallback);
+  const [links, setLinks] = useState<readonly SavedLink[]>([]);
+  const [relay, setRelay] = useState("");
+  function reloadLinks() {
+    try {
+      setLinks(savedLinks(projectKey ?? fallback));
+    } catch {
+      setFailed(true);
+    }
+  }
   const { peer, state, outgoing, shared, remote, syncState, setShared } = session;
   const [viewOnly, setViewOnly] = useState(false);
   const files = session.viewer || session.selectedSeat?.viewer ? undefined : peer?.files;
@@ -106,11 +116,11 @@ export function MultiplayerRoom({
     setFailed(false);
     setOffline(false);
   }
-  function start(invite?: string) {
+  async function start(invite?: string) {
     setInvalid(false);
     setFailed(false);
     try {
-      session.start(stun, invite, viewOnly);
+      await session.start(stun, invite, viewOnly);
       setIncoming("");
     } catch {
       setInvalid(true);
@@ -198,7 +208,10 @@ export function MultiplayerRoom({
           size="compact"
           title={gt`Multiplayer`}
           aria-label={gt`Multiplayer`}
-          onClick={() => setOpen(true)}
+          onClick={() => {
+            reloadLinks();
+            setOpen(true);
+          }}
         >
           {session.members.some((m) => m.shared || m.syncState.phase !== "off") ? (
             <FolderIcon />
@@ -234,6 +247,77 @@ export function MultiplayerRoom({
                 <Button size="compact" variant="outline" onClick={session.leaveOthers}>
                   {gt`Leave rooms in other projects`} ({session.otherCount})
                 </Button>
+              )}
+              {!room && (session.selectedSeat || links.length > 0) && (
+                <details className="rounded-lg border p-2 text-xs">
+                  <summary className="cursor-pointer">
+                    {gt`Saved connections`} ({links.length})
+                  </summary>
+                  {links.map((link) => {
+                    const current = session.members.some((m) => m.link?.channel === link.channel);
+                    const waiting = session.waiting.some((m) => m.channel === link.channel);
+                    return (
+                      <div className="mt-2 flex flex-wrap items-center gap-1" key={link.channel}>
+                        <span className="font-mono">{link.remote.slice(0, 12)}</span>
+                        {link.host ? (link.viewer ? gt`Viewer` : gt`Editor`) : gt`Host`}
+                        {waiting && gt`Connecting…`}
+                        {!current &&
+                          !waiting &&
+                          (!state || (session.started && session.host && link.host)) && (
+                            <Button
+                              variant="outline"
+                              size="compact"
+                              onClick={() => {
+                                try {
+                                  if (session.started) session.connection?.reconnect(link);
+                                  else
+                                    void session
+                                      .start(link.stun, undefined, link.viewer, link)
+                                      .catch(() => setFailed(true));
+                                } catch {
+                                  setFailed(true);
+                                }
+                              }}
+                            >{gt`Reconnect`}</Button>
+                          )}
+                        <Button
+                          variant="ghost"
+                          size="compact"
+                          onClick={() => {
+                            if (session.connection) session.connection.forget(link);
+                            else storeLink(projectKey ?? fallback, link, true);
+                            reloadLinks();
+                          }}
+                        >{gt`Forget`}</Button>
+                      </div>
+                    );
+                  })}
+                  {session.selectedSeat && !session.selectedSeat.link && (
+                    <>
+                      <p className="my-2">
+                        {gt`Both people must save the same private relay address. The relay sees network details. Reconnecting restores chat only.`}{" "}
+                        #{session.selected}
+                      </p>
+                      <Input
+                        aria-label={gt`Private relay`}
+                        placeholder="wss://…"
+                        value={relay}
+                        onChange={(e) => setRelay(e.target.value)}
+                      />
+                      <Button
+                        size="compact"
+                        variant="outline"
+                        disabled={!relay.trim()}
+                        onClick={() =>
+                          void session.connection
+                            ?.remember(session.selected, relay)
+                            .then(reloadLinks)
+                            .catch(() => setFailed(true))
+                        }
+                      >{gt`Save connection`}</Button>
+                    </>
+                  )}
+                </details>
               )}
               {active ? (
                 <>
@@ -294,7 +378,10 @@ export function MultiplayerRoom({
                               <Button
                                 size="compact"
                                 variant="ghost"
-                                onClick={() => session.remove(member.id)}
+                                onClick={() => {
+                                  session.remove(member.id);
+                                  reloadLinks();
+                                }}
                               >{gt`Remove`}</Button>
                             </div>
                           ))}
@@ -377,6 +464,14 @@ export function MultiplayerRoom({
                           )}
                         </>
                       )}
+                      <div className="flex flex-wrap gap-2 font-mono text-muted-foreground">
+                        {session.people.map((person) => (
+                          <span key={person.member}>
+                            #{person.member} · {person.deviceKey.slice(0, 12)}{" "}
+                            {person.typing && "…"}
+                          </span>
+                        ))}
+                      </div>
                       <p>{gt`Posts go to everyone currently in the room.`}</p>
                     </div>
                   )}
@@ -411,7 +506,11 @@ export function MultiplayerRoom({
                         value={draft}
                         maxLength={8192}
                         disabled={busy}
-                        onChange={(e) => setDraft(e.target.value)}
+                        onBlur={() => session.connection?.typing(false)}
+                        onChange={(e) => {
+                          setDraft(e.target.value);
+                          session.connection?.typing(Boolean(e.target.value));
+                        }}
                       />
                       <div className="flex flex-wrap items-center justify-end gap-2">
                         {reply && reply.length <= 8192 && (
@@ -485,7 +584,7 @@ export function MultiplayerRoom({
                         {gt`Use Google STUN for different networks`}
                       </label>
                       {viewerChoice}
-                      <Button onClick={() => start()}>{gt`Create invite`}</Button>
+                      <Button onClick={() => void start()}>{gt`Create invite`}</Button>
                     </>
                   )}
                   {(state === "preparing" || state === "connecting") && (
@@ -538,7 +637,7 @@ export function MultiplayerRoom({
                       <Button
                         variant="outline"
                         disabled={!incoming.trim()}
-                        onClick={() => (state ? void accept() : start(incoming))}
+                        onClick={() => (state ? void accept() : void start(incoming))}
                       >
                         {state ? gt`Connect` : gt`Join room`}
                       </Button>

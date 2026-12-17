@@ -1,30 +1,48 @@
-import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { MediaTicketCommand, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { projectEnvironment } from "../state/projects";
 
-export function videoWorkspaceFiles(environmentId: EnvironmentId, cwd: string) {
+const phaseSchema = Schema.fromJsonString(Schema.Struct({ phase: Schema.String }));
+const decodePhase = Schema.decodeUnknownSync(phaseSchema);
+const decodeCommand = Schema.decodeUnknownSync(MediaTicketCommand);
+
+export function videoWorkspaceFiles(
+  environmentId: EnvironmentId,
+
+  threadId: ThreadId,
+) {
+  const token = SecureRandom.uuidV4Unsafe();
+  async function exchange(input: typeof MediaTicketCommand.Type) {
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      projectEnvironment.mediaTicket,
+      { environmentId, input },
+      { label: "Shared media ticket", reportFailure: false },
+    );
+    if (result._tag === "Failure") throw new Error("Media ticket unavailable");
+    return result.value;
+  }
   return {
-    async read(relativePath: string) {
-      const result = await executeAtomQuery(
-        appAtomRegistry,
-        projectEnvironment.readFile({
-          environmentId,
-          input: { cwd, relativePath, allowMissing: true },
-        }),
-        { label: "Read video edit", reportFailure: false, refresh: true },
-      );
-      if (result._tag === "Failure" || result.value.truncated) throw new Error("Unavailable");
-      return result.value.contents;
+    async grant(ticket: string, duration: number) {
+      await exchange({ ticket, threadId, token, action: "grant", duration });
     },
-    async finish(relativePath: string, text: string) {
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        projectEnvironment.writeFile,
-        { environmentId, input: { cwd, relativePath, contents: { createBase64: btoa(text) } } },
-        { label: "Record video result", reportFailure: false },
+    async read(ticket: string) {
+      const { cut } = await exchange({ ticket, threadId, token, action: "poll" });
+      return cut ? JSON.stringify(cut) : "";
+    },
+    async finish(ticket: string, text: string) {
+      await exchange(
+        decodeCommand({
+          ticket,
+          threadId,
+          token,
+          action: "finish",
+          phase: decodePhase(text).phase,
+        }),
       );
-      if (result._tag === "Failure") throw new Error("Unavailable");
     },
   };
 }

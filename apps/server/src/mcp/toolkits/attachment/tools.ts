@@ -1,5 +1,8 @@
 import { McpAttachmentInput } from "./input.ts";
 import {
+  MediaCut,
+  MediaTicketId,
+  MediaTicketStatus,
   AgentAttachmentCreateUploadUrlInput,
   AttachmentCreateUploadUrlResult,
   AttachmentDeleteInput,
@@ -73,6 +76,22 @@ const AttachmentSendTool = Tool.make("t3_thread_send_attachments", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 export const AttachmentToolkit = Toolkit.make(
+  Tool.make("t3_media_status", {
+    ...shared,
+    description:
+      "Check the duration and export state of a shared video staged for this thread. Use its ticket from the edit brief.",
+    parameters: Schema.Struct({ ticket: MediaTicketId }),
+    success: MediaTicketStatus,
+  }).annotate(Tool.Readonly, true),
+  Tool.make("t3_media_request_render", {
+    ...shared,
+    description:
+      "Submit one continuous cut in seconds for approval on a staged shared video. Retry only the same cut. Check t3_media_status for completion.",
+    parameters: Schema.Struct({ ticket: MediaTicketId, cut: MediaCut }),
+    success: MediaTicketStatus,
+  })
+    .annotate(Tool.Destructive, true)
+    .annotate(Tool.OpenWorld, true),
   AttachmentUploadTool,
   AttachmentDiscardTool,
   AttachmentSendTool,

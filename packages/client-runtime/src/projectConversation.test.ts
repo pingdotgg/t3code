@@ -75,3 +75,29 @@ it("stops a removed publisher's live reply and keeps a different participant's s
     }),
   );
 });
+
+it("does not let a guest assign identities or publish typing for a viewer", () => {
+  const append = vi.fn();
+  const update = vi.fn();
+  const hub = createProjectConversation(append, { key: () => "a".repeat(64), update });
+  const editor = "b".repeat(64);
+  const viewer = "c".repeat(64);
+  hub.join(1, { deviceKey: editor, viewer: false, send: vi.fn(), drop: vi.fn() });
+  hub.join(2, { deviceKey: viewer, viewer: true, send: vi.fn(), drop: vi.fn() });
+  update.mockClear();
+  hub.receive(2, { kind: "typing", active: true });
+  hub.receive(1, { kind: "presence", people: [] });
+  expect(update).not.toHaveBeenCalled();
+  hub.receive(1, { kind: "typing", active: true });
+  hub.receive(1, { kind: "typing", active: true });
+  expect(update).toHaveBeenCalledExactlyOnceWith({
+    kind: "presence",
+    people: [
+      { member: 0, deviceKey: "a".repeat(64), viewer: false, typing: false },
+      { member: 1, deviceKey: editor, viewer: false, typing: true },
+      { member: 2, deviceKey: viewer, viewer: true, typing: false },
+    ],
+  });
+  hub.receive(1, { kind: "submit", author: "Host", prompt: "hello" });
+  expect(append).toHaveBeenCalledWith(expect.objectContaining({ member: 1, deviceKey: editor }));
+});

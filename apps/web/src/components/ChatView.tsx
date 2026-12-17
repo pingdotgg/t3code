@@ -92,7 +92,6 @@ import { ChatBannerLane } from "./chat/ChatBannerLane";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
-  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
@@ -621,7 +620,9 @@ export default function ChatView(props: ChatViewProps) {
     parentPanel?.hostRef ?? null,
     selectShellWorktreePath,
   );
-  const canReadVideoEdit = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const canRequestMedia = useAtomValue(
+    projectEnvironment.mediaTicket.permissionAtom(environmentId),
+  );
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
@@ -717,6 +718,7 @@ export default function ChatView(props: ChatViewProps) {
           lastVisitedAt: fallbackLastVisitedAt,
         });
   const promptRef = useRef("");
+  const shareNextTurn = useRef<((messageId: string) => void) | null>(null);
   const localComposerRef = useRef<ChatComposerHandle | null>(null);
   const composerRef = useComposerHandleContext() ?? localComposerRef;
   const queuedRunEdit = useQueuedRunEdit({
@@ -3600,6 +3602,7 @@ export default function ChatView(props: ChatViewProps) {
     setThreadError,
   });
   const { onSend, captureDetachedSend } = useComposerSend({
+    shareNextTurn,
     environmentId,
     workspaceMissing: missingWorkspace !== null,
     routeThreadKey,
@@ -4154,13 +4157,9 @@ export default function ChatView(props: ChatViewProps) {
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
             <MultiplayerRoom
               videoWorkspace={
-                localId === environmentId &&
-                canOperateThread &&
-                canReadVideoEdit &&
-                canWrite &&
-                workspacePath
+                localId === environmentId && canOperateThread && canRequestMedia && isServerThread
                   ? {
-                      ...videoWorkspaceFiles(environmentId, workspacePath),
+                      ...videoWorkspaceFiles(environmentId, activeThread.id),
                       stage: async (sheet, prompt) => {
                         const composer = composerRef.current;
                         if (
@@ -4461,6 +4460,12 @@ export default function ChatView(props: ChatViewProps) {
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
                     <SharedConversation
+                      shareNextTurn={shareNextTurn}
+                      archive={
+                        localId === environmentId && canOperateThread && isServerThread
+                          ? { environmentId, projectId: activeThread.projectId }
+                          : undefined
+                      }
                       key={routeThreadKey}
                       projectKey={JSON.stringify([
                         activeThread.environmentId,

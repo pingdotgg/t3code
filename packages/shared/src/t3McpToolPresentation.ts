@@ -66,6 +66,7 @@ export type T3McpToolSummaryAction =
   | "attachment-prepare"
   | "attachment-discard"
   | "attachment-send"
+  | "shared-media"
   | "link-pr"
   | "unlink-pr"
   | "list-prs"
@@ -477,6 +478,11 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_attachment_prepare_upload: tool(
     ["Prepare", "Preparing", "Prepared", "an attachment upload"],
     "attachment-prepare",
+  ),
+  t3_media_status: tool(["Check", "Checking", "Checked", "shared video"], "shared-media"),
+  t3_media_request_render: tool(
+    ["Request", "Requesting", "Requested", "a video render"],
+    "shared-media",
   ),
   t3_attachment_discard: tool(
     ["Discard", "Discarding", "Discarded", "a pending attachment"],

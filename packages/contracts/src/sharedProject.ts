@@ -16,16 +16,21 @@ const render = Schema.Struct({
   end: timestamp,
   format: Schema.Literals(["16:9", "9:16", "1:1"]),
   mute: Schema.Boolean,
+  editorAvailable: Schema.optionalKey(Schema.Boolean),
 });
-const status = Schema.Struct({
-  kind: Schema.Literal("renderStatus"),
+const renderProgress = {
   request: id,
   phase: Schema.Literals(["review", "rendering", "done", "failed", "declined"]),
   percent: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
-});
+};
 export const ProjectPacket = Schema.Union([
   render,
-  status,
+  Schema.Struct({
+    kind: Schema.Literal("renderStatus"),
+    ...renderProgress,
+    delegated: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({ kind: Schema.Literal("editorProgress"), ...renderProgress }),
   Schema.Struct({ kind: Schema.Literal("cancelRender"), request: id }),
   Schema.Struct({ kind: Schema.Literal("share"), root: Schema.NullOr(item) }),
   Schema.Struct({ kind: Schema.Literal("get"), request: id, id, offset }),
@@ -68,6 +73,7 @@ export const ProjectSyncPacket = Schema.Union([
 export type ProjectSyncPacket = typeof ProjectSyncPacket.Type;
 
 const participant = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const deviceKey = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
 const message = {
   author: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
   prompt: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(8192)),
@@ -80,11 +86,24 @@ const message = {
   ),
 };
 export const RoomPacket = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("typing"), active: Schema.Boolean }),
+  Schema.Struct({
+    kind: Schema.Literal("presence"),
+    people: Schema.Array(
+      Schema.Struct({
+        member: participant,
+        deviceKey,
+        viewer: Schema.Boolean,
+        typing: Schema.Boolean,
+      }),
+    ).check(Schema.isMaxLength(256)),
+  }),
   Schema.Struct({ kind: Schema.Literal("submit"), ...message }),
   Schema.Struct({
     kind: Schema.Literal("post"),
     member: participant,
     sequence: participant,
+    deviceKey: Schema.optionalKey(deviceKey),
     ...message,
   }),
   Schema.Struct({

@@ -2,10 +2,42 @@ import type { RoomPacket } from "@t3tools/contracts";
 
 type Post = Extract<RoomPacket, { kind: "post" }>;
 type Submission = Omit<Extract<RoomPacket, { kind: "submit" }>, "kind">;
-type Member = { viewer: boolean; send: (packet: RoomPacket) => void; drop: () => void };
-export function createProjectConversation(append: (post: Post) => void) {
+type Member = {
+  viewer: boolean;
+  send: (packet: RoomPacket) => void;
+  drop: () => void;
+  deviceKey?: string;
+};
+type Presence = Extract<RoomPacket, { kind: "presence" }>;
+export function createProjectConversation(
+  append: (post: Post) => void,
+  identity?: { key: () => string | undefined; update: (p: Presence) => void },
+) {
   const members = new Map<number, Member>();
   const live = new Map<number, Submission>();
+  const typing = new Set<number>();
+  function presence() {
+    const host = identity?.key();
+    if (!host || !identity) return;
+    const people = [{ member: 0, deviceKey: host, viewer: false, typing: typing.has(0) }];
+    for (const [member, user] of members)
+      if (user.deviceKey)
+        people.push({
+          member,
+          deviceKey: user.deviceKey,
+          viewer: user.viewer,
+          typing: typing.has(member),
+        });
+    const packet: Presence = { kind: "presence", people };
+    identity.update(packet);
+    multicast(() => packet);
+  }
+  function indicate(member: number, active: boolean) {
+    if (typing.has(member) === active) return;
+    if (active) typing.add(member);
+    else typing.delete(member);
+    presence();
+  }
   let sequence = 0;
   function multicast(packet: (id: number, member: Member) => RoomPacket) {
     const failed: Member[] = [];
@@ -25,6 +57,7 @@ export function createProjectConversation(append: (post: Post) => void) {
       viewer,
       count: members.size + 1,
     }));
+    presence();
   }
   function post(member: number, { author, prompt, turn }: Submission) {
     if (!author.trim() || !prompt.trim() || author.length > 64 || prompt.length > 8192) return;
@@ -38,7 +71,9 @@ export function createProjectConversation(append: (post: Post) => void) {
       if (turn.state === "live") live.set(member, { author, prompt, turn });
       else live.delete(member);
     }
+    const deviceKey = member === 0 ? identity?.key() : members.get(member)?.deviceKey;
     const packet: Post = {
+      ...(deviceKey && { deviceKey }),
       kind: "post",
       member,
       sequence: ++sequence,
@@ -50,6 +85,7 @@ export function createProjectConversation(append: (post: Post) => void) {
     multicast(() => packet);
   }
   return {
+    typing: (active: boolean) => indicate(0, active),
     join(id: number, member: Member) {
       if (id <= 0 || members.has(id)) throw new Error("Duplicate membership");
       members.set(id, member);
@@ -57,6 +93,7 @@ export function createProjectConversation(append: (post: Post) => void) {
     },
     remove(id: number) {
       if (!members.delete(id)) return;
+      typing.delete(id);
       const prior = live.get(id);
       if (prior?.turn) post(id, { ...prior, turn: { ...prior.turn, state: "stopped" } });
       announce();
@@ -64,6 +101,8 @@ export function createProjectConversation(append: (post: Post) => void) {
     receive(id: number, packet: RoomPacket) {
       // Only the host assigns sender identity and orders posts. A guest cannot relay events.
       if (packet.kind === "submit" && members.get(id)?.viewer === false) post(id, packet);
+      if (packet.kind === "typing" && members.get(id)?.viewer === false)
+        indicate(id, packet.active);
     },
     publish(entry: Submission) {
       post(0, entry);
