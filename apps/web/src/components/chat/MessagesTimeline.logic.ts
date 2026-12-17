@@ -868,12 +868,11 @@ interface SupersededAttemptFold {
   readonly hiddenEntryIds: ReadonlySet<string>;
 }
 
-// Only an explicit final phase proves a reply cut short by steering was an answer.
+// A later tool call must not hide an answer that finished before the interruption.
 function retainedAssistantReplyEntryIds(
   timelineEntries: ReadonlyArray<TimelineEntry>,
 ): ReadonlySet<string> {
   const replyEntryIds = new Set<string>();
-  const lastOutputByAttemptId = new Map<RunAttemptId, TimelineEntry>();
   for (const entry of timelineEntries) {
     if (
       entry.kind === "message" &&
@@ -882,34 +881,11 @@ function retainedAssistantReplyEntryIds(
     )
       replyEntryIds.add(entry.id);
 
-    if (
-      entry.attempt?.status !== "superseded" ||
-      (entry.kind === "message" && entry.message.role === "user") ||
-      (entry.kind === "work" &&
-        (entry.entry.itemType === "system_notice" || entry.entry.itemType === "notification")) ||
-      (entry.kind !== "message" && entry.kind !== "work")
-    ) {
-      continue;
-    }
-    const previous = lastOutputByAttemptId.get(entry.attempt.id);
-    const deferredEnd =
-      previous?.kind === "work"
-        ? previous.entry.projectedItem?.item.deferredWork?.lastOrdinal
-        : undefined;
-    const ordinal =
-      entry.kind === "work"
-        ? entry.entry.projectedItem?.item.ordinal
-        : entry.kind === "message"
-          ? entry.projectedItem?.item.ordinal
-          : undefined;
-    if (deferredEnd !== undefined && ordinal !== undefined && deferredEnd > ordinal) continue;
-    lastOutputByAttemptId.set(entry.attempt.id, entry);
-  }
-  for (const entry of lastOutputByAttemptId.values()) {
-    const item = entry.kind === "message" ? entry.projectedItem?.item : undefined;
+    if (entry.kind !== "message" || entry.attempt?.status !== "superseded") continue;
+    const item = entry.projectedItem?.item;
     const supersededAt = entry.attempt?.completedAt ?? null;
     if (
-      entry.kind === "message" &&
+      entry.message.role === "assistant" &&
       !entry.message.streaming &&
       item?.type === "assistant_message" &&
       item.phase === undefined &&
@@ -940,7 +916,7 @@ function deriveSupersededAttemptFolds(
   for (const entry of timelineEntries) {
     if (
       entry.attempt?.status !== "superseded" ||
-      retainedAttemptIds.has(entry.attempt.id) ||
+      retainedReplyEntryIds.has(entry.id) ||
       unfoldedRunIds.has(entry.attempt.runId) ||
       (entry.kind === "message" && entry.message.role === "user") ||
       (entry.kind === "event" && entry.projectedItem.item.type === "handoff") ||
@@ -950,7 +926,10 @@ function deriveSupersededAttemptFolds(
       entry.kind === "sent-message" ||
       timelineEntryIsPersistentResourceCard(entry) ||
       liveSubagentEntryIds.has(entry.id) ||
-      (entry.kind === "work" && entry.entry.itemType === "system_notice")
+      (entry.kind === "work" &&
+        (entry.entry.itemType === "system_notice" ||
+          // An answered question stays next to the reply it led to.
+          (entry.entry.questionAnswer !== undefined && retainedAttemptIds.has(entry.attempt.id))))
     ) {
       continue;
     }
