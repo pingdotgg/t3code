@@ -1320,6 +1320,23 @@ function createComposerExtensions(richText: boolean) {
 const RICH_TEXT_EXTENSIONS = createComposerExtensions(true);
 const PLAIN_TEXT_EXTENSIONS = createComposerExtensions(false);
 
+function initialEditorSnapshot(
+  value: string,
+  cursor: number,
+  expandedCursor: number,
+  literalText: boolean,
+) {
+  let contextIds: string[] | undefined;
+  return {
+    value,
+    cursor,
+    expandedCursor,
+    get contextIds() {
+      return (contextIds ??= literalText ? [] : collectInlineContextIds(value));
+    },
+  };
+}
+
 function ComposerPromptEditorTiptapInner(
   props: ComposerPromptEditorProps & {
     initialExpandedCursor: number;
@@ -1386,12 +1403,9 @@ function ComposerPromptEditorTiptapInner(
   );
 
   const initialExpandedCursor = Math.max(0, Math.min(value.length, props.initialExpandedCursor));
-  const snapshotRef = useRef({
-    value,
-    cursor,
-    expandedCursor: initialExpandedCursor,
-    contextIds: literalText ? [] : collectInlineContextIds(value),
-  });
+  const snapshotRef = useRef(
+    initialEditorSnapshot(value, cursor, initialExpandedCursor, literalText),
+  );
   const selectionRangeRef = useRef({ start: initialExpandedCursor, end: initialExpandedCursor });
   const isApplyingControlledUpdateRef = useRef(false);
   const hasAppliedControlledSelectionRef = useRef(false);
@@ -1476,7 +1490,7 @@ function ComposerPromptEditorTiptapInner(
       return;
     }
     // Tiptap fires both onUpdate and onSelectionUpdate for one edit; collapse after deduping.
-    const nextCursor = collapseExpandedComposerCursor(nextValue, nextExpandedCursor, literalText);
+    const nextCursor = collapseExpandedComposerCursor(map, nextExpandedCursor, literalText);
     snapshotRef.current = {
       value: nextValue,
       cursor: nextCursor,
@@ -2162,14 +2176,14 @@ function ComposerPromptEditorTiptapInner(
 
   const readSnapshot = () => {
     const snapshot = snapshotRef.current;
-    if (!editor) return snapshot;
+    if (!editor) return { ...snapshot };
     const map = serializeEditorDoc(editor.state.doc);
     const { from, to } = editor.state.selection;
     const fromFlat = pmToFlat(map, from);
     const expandedCursor = Math.max(0, Math.min(map.value.length, flatToMarkdown(map, fromFlat)));
     const next: typeof snapshot = {
       value: map.value,
-      cursor: collapseExpandedComposerCursor(map.value, expandedCursor, literalText),
+      cursor: collapseExpandedComposerCursor(map, expandedCursor, literalText),
       expandedCursor,
       contextIds: literalText ? [] : [...map.contextIds],
     };
