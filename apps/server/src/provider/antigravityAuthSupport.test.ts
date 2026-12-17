@@ -146,6 +146,26 @@ describe("Antigravity process environment", () => {
         .SSH_CONNECTION,
     ).toBe("127.0.0.1 0 127.0.0.1 0");
   });
+
+  // Commands the agent runs inherit the `agy acp` environment.
+  it("does not hand the sign-in browser shim or Electron-as-Node to the agent's shell", () => {
+    const env =
+      buildAntigravityAcpSpawnInput({
+        installation: { executablePath: "/usr/bin/agy" },
+        profile,
+        cwd: "/project",
+        baseEnv: { PATH: "/usr/bin", BROWSER: "zen-browser" },
+        auth: {
+          authMethod: "gemini-api-key",
+          apiKey: "gemini-secret",
+          gcpProject: "",
+          gcpLocation: "",
+        },
+      }).env ?? {};
+
+    expect(env.BROWSER).toBe("zen-browser");
+    expect(env.ELECTRON_RUN_AS_NODE).toBeUndefined();
+  });
 });
 
 describe("Antigravity authorization URL", () => {
