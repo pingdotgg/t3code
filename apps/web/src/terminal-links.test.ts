@@ -358,10 +358,24 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["README.md:1: teh ==> the", "README.md:1"],
+    ["CHANGES.txt:1: abandonned ==> abandoned", "CHANGES.txt:1"],
+    ["Makefile:2: teh ==> the", "Makefile:2"],
+  ])("opens the file of the codespell typo %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
   it("links nothing for hadolint's standard input", () => {
     expect(extractTerminalLinks("-:2 DL3008 warning: Pin versions in apt get install.")).toEqual(
       [],
     );
+  });
+
+  it("links nothing for a codespell typo on standard input", () => {
+    expect(extractTerminalLinks("-:1: teh ==> the")).toEqual([]);
   });
 
   it("leaves a bare name before other text after a line number unlinked", () => {
