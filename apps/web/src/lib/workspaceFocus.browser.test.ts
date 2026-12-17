@@ -213,7 +213,7 @@ describe("workspace area focus", () => {
     }
   });
 
-  it("leaves lost focus to a requested panel that is still loading", () => {
+  it("leaves lost focus to a requested panel that is still loading", async () => {
     using _timers = fakeTimers();
     using fixture = setup();
     const composer = fixture.area("composer", 2);
@@ -232,8 +232,7 @@ describe("workspace area focus", () => {
 
     const loaded = document.createElement("button");
     surface.append(loaded);
-    fixture.controller.request({ area: "panel" });
-    vi.advanceTimersByTime(100);
+    await vi.advanceTimersByTimeAsync(100);
     expect(document.activeElement).toBe(loaded);
   });
 
