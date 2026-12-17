@@ -15542,5 +15542,10 @@
     "”."
   ],
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
-  "184a922d82984a2b": "Te instrukcje umiejętności sprawiłyby, że wiadomość byłaby zbyt długa do wysłania. Skróć wersję roboczą lub wybierz krótszą umiejętność."
+  "184a922d82984a2b": "Te instrukcje umiejętności sprawiłyby, że wiadomość byłaby zbyt długa do wysłania. Skróć wersję roboczą lub wybierz krótszą umiejętność.",
+  "0a0aefcbfebac904": [["hop"], " · Niepowodzenie"],
+  "1200e62a6d540c14": [["hop"], " · Nie sprawdzono"],
+  "35191466396e93e0": ["+", ["percent"], "% teraz"],
+  "eb1790e015a8b351": ["+", ["percent"], "% resetuje się za chwilę"],
+  "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]]
 }
