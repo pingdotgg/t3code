@@ -381,3 +381,29 @@ it("keeps RTF table headers aligned when the first cell is empty", async () => {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
 });
+
+it("preserves numeric superscripts in ODT attachments", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-odt-sup-"));
+  try {
+    const path = NodePath.join(folder, "doc.odt");
+    await NodeFSP.writeFile(
+      path,
+      storedZip({
+        "content.xml":
+          '<office:document-content xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
+          '<office:automatic-styles><style:style style:name="Raised" style:family="text"><style:text-properties style:text-position="super 58%"/></style:style>' +
+          '<style:style style:name="Shift" style:family="text"><style:text-properties style:text-position="33% 80%"/></style:style>' +
+          '<style:style style:name="Hidden" style:family="text"><style:text-properties text:display="none" style:text-position="super"/></style:style></office:automatic-styles>' +
+          "<office:body><office:text>" +
+          '<text:p>10<text:span text:style-name="Raised">3</text:span><text:span text:style-name="Hidden">4</text:span> L vs 103 L and 10<text:span text:style-name="Shift">−12</text:span> L, ' +
+          '10<text:span text:style-name="Raised"><text:a>2</text:a></text:span> m and 10<text:span text:style-name="Raised">−</text:span><text:span text:style-name="Raised">6</text:span> m</text:p>' +
+          "</office:text></office:body></office:document-content>",
+      }),
+    );
+    expect(await extractDocumentText(path, ".odt")).toContain(
+      "10³ L vs 103 L and 10⁻¹² L, 10² m and 10⁻⁶ m",
+    );
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+});
