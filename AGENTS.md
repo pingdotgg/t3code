@@ -1,5 +1,24 @@
 # T3 Code
 
+## T-Infinity — how we work in this fork
+
+T-Infinity is a multiplayer fork of T3 Code. Our goal is for teammates to work in the same project and conversation while each controls their own agent and pays for their own usage. The guidance below is our interpretation of upstream practice. It describes design goals. Check the current code before claiming a capability exists.
+
+### What we take from Theo and Julius
+
+- **Theo Browne — find the smallest design that makes the right behavior obvious.** Read [Theo’s note](#a-note-from-theo). Start with the person’s actual task. Trace one action from the UI to the system that owns it. Identify the constraint, then see what existing code can do before adding a new abstraction. Prove the behavior and keep permanent tests for regressions worth catching.
+- **Julius Marminge — make quality repeatable.** We draw this from his changes to [cross-client coverage](https://github.com/pingdotgg/t3code/pull/49175), [type checking](https://github.com/pingdotgg/t3code/pull/53461) and [render performance](https://github.com/pingdotgg/t3code/pull/57637). Put shared behavior where every client can use it. Make important invariants checkable. Measure what happens during streaming, reconnection and idle time.
+
+### How we apply it
+
+1. **Separate identity, workspace and compute.** For each action, identify who authorized it, which environment owns the files and which machine runs the job. A participant may invoke only their own provider account. A project invite grants no implicit access to another person’s subscription, terminal, credentials or machine. Enforce scope and revocation at the receiving service.
+2. **Build on native T3.** Start with [architecture](docs/internals/01_architecture.md), [authorization](docs/internals/04_environment-auth.md) and [peer links](docs/internals/05_remote.md#peer-links). Keep durable collaboration state on the server, wire types in contracts and shared connection logic in the client runtime. Reuse project, thread and event flows. Keep drafts and provider sessions private. Attribute shared actions to their initiator.
+3. **Design for an agent working in the session.** A person should be able to describe the outcome in chat. Give agents scoped tools backed by the same services and permission checks as the UI. For example, a teammate’s agent should be able to inspect selected footage, propose a cut and request an approved render. Move only the media needed for the job. Consider transfer cost before choosing the fastest GPU.
+4. **Keep upstream updates practical.** Isolate fork-specific changes behind small integration points. Treat the current browser rooms, file polling and JSON edit handoff as working prototypes. Migrate one complete user flow at a time, preserve working behavior and remove duplicate paths once the replacement is verified. Keep this section together when merging upstream instructions.
+5. **Prove the boundary.** For collaboration changes, test with two participants. Verify the intended action, a denied action and what happens on cancellation, revocation or reconnect. Check that retries cannot duplicate billable work. Report which clients, machines and providers were real or simulated, and what remains unverified.
+
+## Upstream T3 Code
+
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
 
 You can think of T3 Code as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.
