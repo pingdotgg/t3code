@@ -5513,3 +5513,141 @@ it.effect("keeps the queue held when a steer fails after Stop and provider compl
     }).pipe(Effect.provide(layer));
   }),
 );
+
+it.effect("tells the sending thread when Stop drops its unread MCP steer", () =>
+  Effect.gen(function* () {
+    const name = "stop-unread-mcp-steer";
+    const handoff = "Handoff: API schema updated";
+    const { cwd, events, started, steered, layer, startFirstTurn } =
+      yield* nextTurnSelectionHarness(name);
+
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const senderId = ThreadId.make(`thread:${name}:sender`);
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-sender"),
+        threadId: senderId,
+        projectId: ProjectId.make(`project:${name}`),
+        title: "Sender",
+        modelSelection: runSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      const targetId = yield* startFirstTurn;
+      const first = started[0]!;
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("mcp-steer"),
+        threadId: targetId,
+        messageId: MessageId.make("message:mcp-steer"),
+        text: handoff,
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: first.runId },
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: senderId,
+      });
+      yield* worker.drain();
+      assert.deepEqual(
+        steered.map((text) => text.split("\n").at(-1)),
+        [handoff],
+      );
+
+      const steerQueued = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.threadId === targetId &&
+            event.type === "turn-item.updated" &&
+            event.payload.type === "user_message" &&
+            event.payload.messageId === MessageId.make("message:mcp-steer") &&
+            event.payload.status === "pending",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* Queue.offer(events, {
+        type: "steer.updated",
+        driver,
+        threadId: targetId,
+        runId: first.runId,
+        messageId: MessageId.make("message:mcp-steer"),
+        status: "pending",
+      });
+      yield* Fiber.join(steerQueued);
+
+      const targetSettled = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.id === first.runId &&
+            event.payload.status === "interrupted",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const senderNotified = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.threadId === senderId &&
+            event.type === "message.updated" &&
+            event.payload.text.includes("may not have been delivered"),
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const senderTurnStarted = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.threadId === senderId &&
+            event.type === "provider-turn.updated" &&
+            event.payload.status === "running",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("stop-target"),
+        threadId: targetId,
+      });
+      yield* worker.drain();
+      yield* Fiber.join(targetSettled);
+      yield* worker.drain();
+      yield* Fiber.join(senderNotified);
+      yield* worker.drain();
+      yield* Fiber.join(senderTurnStarted);
+
+      const targetProjection = yield* orchestrator.getThreadProjection(targetId);
+      assert.isTrue(
+        targetProjection.turnItems.some(
+          (item) => item.type === "system_notice" && item.title === "Steer delivery not confirmed",
+        ),
+      );
+
+      const senderProjection = yield* orchestrator.getThreadProjection(senderId);
+      assert.isTrue(
+        senderProjection.messages.some(
+          (message) =>
+            message.text.includes("may not have been delivered") && message.text.includes(handoff),
+        ),
+      );
+      const senderTurn = started.find((turn) => turn.threadId === senderId);
+      assert.isDefined(senderTurn);
+      assert.include(senderTurn.message.text, "may not have been delivered");
+      assert.include(senderTurn.message.text, handoff);
+    }).pipe(Effect.provide(layer));
+  }),
+);
