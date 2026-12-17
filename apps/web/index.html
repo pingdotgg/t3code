@@ -442,7 +442,36 @@
       #boot-shell-logo {
         width: 64px;
         height: 64px;
-        object-fit: contain;
+        fill: currentColor;
+      }
+
+      #boot-shell-logo path {
+        opacity: 0.15;
+        transition: opacity 200ms ease-out;
+      }
+
+      #boot-shell-logo path.lit {
+        opacity: 1;
+      }
+
+      #boot-shell-logo path.waiting {
+        animation: boot-mark-wait 1.6s ease-in-out infinite;
+      }
+
+      @keyframes boot-mark-wait {
+        50% {
+          opacity: 0.6;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        #boot-shell-logo path {
+          transition: none;
+        }
+
+        #boot-shell-logo path.waiting {
+          animation: none;
+        }
       }
 
       #boot-shell-progress {
@@ -741,7 +770,17 @@
     <div id="root">
       <div id="boot-shell">
         <div id="boot-shell-card" aria-label="Biscuit Code splash screen">
-          <img id="boot-shell-logo" src="/apple-touch-icon.png" alt="Biscuit Code" />
+          <svg id="boot-shell-logo" viewBox="0 0 100 100" role="img" aria-label="Biscuit Code">
+            <path data-step="1" d="M10 10 L25 10 L25 25 L10 25 Z" />
+            <path data-step="2" d="M42.5 10 L57.5 10 L57.5 25 L42.5 25 Z" />
+            <path data-step="3" d="M75 10 L90 10 L90 25 L75 25 Z" />
+            <path data-step="4" d="M10 42.5 L25 42.5 L25 57.5 L10 57.5 Z" />
+            <path data-step="5" d="M75 42.5 L90 42.5 L90 57.5 L75 57.5 Z" />
+            <path data-step="6" d="M10 75 L25 75 L25 90 L10 90 Z" />
+            <path data-step="7" d="M42.5 75 L57.5 75 L57.5 90 L42.5 90 Z" />
+            <path data-step="8" d="M75 75 L90 75 L90 90 L75 90 Z" />
+            <path data-step="9" d="M50 36.742 L63.258 50 L50 63.258 L36.742 50 Z" />
+          </svg>
           <div id="boot-shell-progress" hidden>
             <p id="boot-shell-progress-title">Finishing update</p>
             <div id="boot-shell-progress-track" aria-hidden="true">
@@ -753,12 +792,55 @@
               ><span id="boot-shell-progress-elapsed" aria-hidden="true"></span>
             </p>
             <p id="boot-shell-progress-hint" hidden>
-              This step can take a while with a lot of chat history. T3 Code opens when it's done.
+              This step can take a while with a lot of chat history. Biscuit Code opens when it's
+              done.
             </p>
           </div>
         </div>
       </div>
     </div>
+    <script>
+      // Each startup step lights one square of the mark; steps 1-5 here and in main.tsx, 6-8 from
+      // migration progress, the diamond when React mounts. Mirrors bootStepToLit in src/lib/bootSteps.ts.
+      {
+        const marks = [...document.querySelectorAll("#boot-shell-logo [data-step]")];
+        let step = 0;
+        let migration = null;
+        let litCount = 0;
+        let diamond = false;
+        let waitTimer;
+        const apply = () => {
+          const squares =
+            migration && migration.total > 0
+              ? 5 + Math.round((3 * migration.current) / migration.total)
+              : Math.min(step, 5);
+          const changed = squares > litCount || (step >= 9 && !diamond);
+          litCount = Math.max(litCount, squares);
+          diamond = step >= 9;
+          if (!changed) return;
+          clearTimeout(waitTimer);
+          marks.forEach((mark) => {
+            const index = Number(mark.dataset.step);
+            mark.classList.remove("waiting");
+            mark.classList.toggle("lit", index === 9 ? diamond : index <= litCount);
+          });
+          // A step stuck for 10 s pulses the next dim square so the screen reads as working.
+          waitTimer = setTimeout(() => {
+            marks.find((mark) => !mark.classList.contains("lit"))?.classList.add("waiting");
+          }, 10000);
+        };
+        window.__biscuitBootStep = (next) => {
+          if (next <= step) return;
+          step = next;
+          apply();
+        };
+        window.__biscuitBootMigration = (progress) => {
+          migration = progress;
+          apply();
+        };
+        window.__biscuitBootStep(1);
+      }
+    </script>
     <script>
       const migrationPanel = document.getElementById("boot-shell-progress");
       const readMigrationProgress = window.desktopBridge?.getDatabaseMigrationProgress;
@@ -779,6 +861,7 @@
           return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
         };
         const render = (progress) => {
+          window.__biscuitBootMigration?.(progress);
           migrationPanel.hidden = !progress;
           if (!progress) return;
           const key = `${progress.current}/${progress.total}`;

@@ -86,7 +86,7 @@ export function allowLongUpload(request: {
 }
 
 const LONG_MIGRATION_HINT =
-  "This step can take a while with a lot of chat history. T3 Code opens when it's done.";
+  "This step can take a while with a lot of chat history. Biscuit Code opens when it's done.";
 
 // The hint always takes its space, so a long step does not shift the centered page.
 function startupPage(migration: DatabaseMigrationProgress | null): string {

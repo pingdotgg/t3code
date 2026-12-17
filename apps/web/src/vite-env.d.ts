@@ -26,6 +26,8 @@ interface ImportMeta {
 declare global {
   interface Window {
     desktopBridge?: DesktopBridge;
+    /** Installed by the boot shell in index.html; each call lights the next square of the loading mark. */
+    __biscuitBootStep?: (step: number) => void;
     /** Dev builds only, from DevReplayHost. Agents call these from the browser console. */
     t3dev?: {
       readonly replayScenarios: () => ReadonlyArray<string>;
