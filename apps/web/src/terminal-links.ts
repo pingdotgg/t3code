@@ -102,6 +102,29 @@ const CODESPELL_LOCATION_PATTERN = new RegExp(
   String.raw`^(?!-:)${BARE_CHAR}+:\d+(?=: [^\s:]+ ==> )`,
   "u",
 );
+// groff's troff and tbl and mandoc name a man page or document as given, after the program, e.g.
+// `troff:ls.1:3: warning: ...`, `troff: ls.1:3: warning: ...` (groff 1.22) and `mandoc: ls.1:3:2: ERROR: ...`.
+const ROFF_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=^(?:(?:troff|tbl): ?|mandoc: ))${BARE_CHAR}+:\d+(?::\d+)?(?=: )`,
+  "u",
+);
+// ChkTeX names a LaTeX file as given, after the message number, e.g. `Warning 26 in doc.tex line 3: ...`.
+const CHKTEX_FILE_PATTERN = new RegExp(
+  String.raw`(?<=^(?:Warning|Error|Message) \d+ in )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+: )`,
+  "u",
+);
+// cpplint names a C or C++ file as given, with the category and confidence at the end, e.g.
+// `bad.cc:1:  Missing space after ,  [whitespace/comma] [3]`.
+const CPPLINT_LOCATION_PATTERN = new RegExp(
+  String.raw`^(?!-:)${BARE_CHAR}+:\d+(?=: .*  \[[a-z]+\/[\w+]+\] \[[1-5]\]$)`,
+  "u",
+);
+// pydocstyle names a Python file as given, with the definition after the line, e.g.
+// `bad.py:1 at module level:` and `bad.py:3 in public function \`f\` (skipping D103):`.
+const PYDOCSTYLE_LOCATION_PATTERN = new RegExp(
+  String.raw`^${BARE_CHAR}+\.pyi?:\d+(?= (?:at module level|in (?:public|private) [a-z ]+ \x60[^\x60]+\x60(?: \(skipping [^)]+\))?):$)`,
+  "u",
+);
 // macOS `assert` and Swift runtime errors name the source as compiled, e.g. `..., file main.c, line 12.`.
 const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*`;
 const MACOS_ASSERT_LOCATION = String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+\.)`;
@@ -612,6 +635,10 @@ export function extractTerminalLinks(
   const xmllintFile = continues ? null : XMLLINT_LOCATION_PATTERN.exec(separatedLine);
   const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
   const codespellFile = CODESPELL_LOCATION_PATTERN.exec(separatedLine);
+  const roffFile = ROFF_LOCATION_PATTERN.exec(separatedLine);
+  const chktexFile = CHKTEX_FILE_PATTERN.exec(separatedLine);
+  const cpplintFile = continues ? null : CPPLINT_LOCATION_PATTERN.exec(separatedLine);
+  const pydocstyleFile = continues ? null : PYDOCSTYLE_LOCATION_PATTERN.exec(separatedLine);
   const bareMatches = collectMatches(
     line,
     "path",
@@ -626,6 +653,10 @@ export function extractTerminalLinks(
       ...(xmllintFile ? [xmllintFile] : []),
       ...(hadolintFile ? [hadolintFile] : []),
       ...(codespellFile ? [codespellFile] : []),
+      ...(roffFile ? [roffFile] : []),
+      ...(chktexFile ? [chktexFile] : []),
+      ...(cpplintFile ? [cpplintFile] : []),
+      ...(pydocstyleFile ? [pydocstyleFile] : []),
       ...separatedLine.matchAll(FILE_PATH_PATTERN),
     ],
     [...promptMatches, ...urlMatches, ...folderMatches],
