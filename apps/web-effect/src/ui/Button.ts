@@ -33,6 +33,7 @@ export const BUTTON_SIZES = [
   "compact",
   "xs",
   "xs-multiline",
+  "multiline",
   "sm",
   "sm-touch",
   "sm-multiline",
@@ -109,6 +110,8 @@ const SIZES: Record<ButtonSize, string> = {
   xs: "h-7 gap-1.5 px-[calc(--spacing(2)-1px)] text-sm sm:h-6 sm:text-xs [&_svg:not([class*='size-'])]:size-4 sm:[&_svg:not([class*='size-'])]:size-3.5",
   "xs-multiline":
     "min-h-7 gap-1.5 px-[calc(--spacing(2)-1px)] py-[calc(--spacing(1)-1px)] text-sm whitespace-normal sm:min-h-6 sm:text-xs [&_svg:not([class*='size-'])]:size-4 sm:[&_svg:not([class*='size-'])]:size-3.5",
+  multiline:
+    "min-h-9 px-[calc(--spacing(3)-1px)] py-[calc(--spacing(1.5)-1px)] whitespace-normal sm:min-h-8",
   sm: "h-8 gap-1.5 px-[calc(--spacing(2.5)-1px)] sm:h-7",
   "sm-touch": "h-11 gap-1.5 px-[calc(--spacing(2.5)-1px)] sm:h-7",
   "sm-multiline":

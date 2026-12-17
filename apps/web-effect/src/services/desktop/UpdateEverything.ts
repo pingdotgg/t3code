@@ -23,8 +23,10 @@ import { type FleetMachine, UpdateFleet } from "./UpdateFleet.ts";
 import {
   closeFinishedUpdateRun,
   collectUpdateEverythingResult,
+  finishMachineProviders,
   getUpdateEverythingToastView,
   isServerUpdateHandedOff,
+  machineProviderFailure,
   type ProviderUpdateCandidate,
   type ProviderUpdateOutcome,
   resolveRestoredRetry,
@@ -343,35 +345,31 @@ const make = Effect.gen(function* () {
           )
         : Effect.succeed(true);
 
-    const providerFailures = new Map<EnvironmentId, string>();
+    const providerFailures = new Map<EnvironmentId, string | null>();
     const finishedServers: Array<{ label: string; outcome: ServerUpdateOutcome }> = [];
     const remote = Effect.gen(function* () {
-      const providers: ReadonlyArray<ProviderUpdateOutcome> = yield* Effect.forEach(
-        input.providerMachines.flatMap((machine) =>
-          machine.candidates.map((candidate) => ({ machine, candidate })),
-        ),
-        ({ machine, candidate }) =>
-          fleet.updateProvider(machine, candidate, m).pipe(
-            Effect.tap((outcome) =>
-              Effect.sync(() => {
-                if (outcome.status !== "updated") {
-                  providerFailures.set(
-                    machine.environmentId,
-                    outcome.status === "failed"
-                      ? outcome.line
-                      : m(msg("Provider update interrupted")),
-                  );
-                }
-              }),
-            ),
+      // Each machine's row leaves the provider step when its own providers finish, as apps/web.
+      const batches = yield* Effect.forEach(
+        input.providerMachines,
+        (machine) =>
+          Effect.forEach(
+            machine.candidates,
+            (candidate) => fleet.updateProvider(machine, candidate, m),
+            { concurrency: "unbounded" },
+          ).pipe(
+            Effect.tap((outcomes) => {
+              const failure = machineProviderFailure(outcomes, m);
+              providerFailures.set(machine.environmentId, failure);
+              return updateMachines((row) =>
+                row.environmentId === machine.environmentId
+                  ? finishMachineProviders(row, failure)
+                  : row,
+              );
+            }),
           ),
         { concurrency: "unbounded" },
       );
-      for (const machine of byId.values()) {
-        if (machine.server === null) {
-          yield* settle(machine.environmentId, providerFailures.get(machine.environmentId) ?? null);
-        }
-      }
+      const providers: ReadonlyArray<ProviderUpdateOutcome> = batches.flat();
       const serversStartedAt = yield* Clock.currentTimeMillis;
       yield* setRun(
         (run) =>

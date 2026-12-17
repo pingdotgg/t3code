@@ -487,6 +487,34 @@ export interface UpdateEverythingRun {
   readonly machines: ReadonlyArray<UpdateRunMachine>;
 }
 
+/** A machine's provider failure: the first failed line, else a note that one was interrupted. */
+export function machineProviderFailure(
+  outcomes: ReadonlyArray<ProviderUpdateOutcome>,
+  m: M,
+): string | null {
+  const failed = outcomes.find((outcome) => outcome.status === "failed");
+  if (failed?.status === "failed") return failed.line;
+  return outcomes.some((outcome) => outcome.status === "interrupted")
+    ? m(msg("Provider update interrupted"))
+    : null;
+}
+
+/** apps/web: a machine's row leaves the provider step once its own providers finish. */
+export function finishMachineProviders(
+  machine: UpdateRunMachine,
+  failure: string | null,
+): UpdateRunMachine {
+  if (machine.server !== null) {
+    return { ...machine, updatesProviders: false, providerFailure: failure };
+  }
+  return {
+    ...machine,
+    updatesProviders: false,
+    result: failure === null ? "done" : "failed",
+    failure,
+  };
+}
+
 export function resolveUpdateRunMachineStatus(
   machine: UpdateRunMachine,
   phase: UpdateEverythingRun["phase"],

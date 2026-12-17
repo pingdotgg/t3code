@@ -1218,10 +1218,10 @@ export const TerminalDrawer = Html.component({
                 // terminal answers it itself.
                 .on(
                   "keydown",
-                  ({ key, meta, ctrl, shift, alt, composing }) =>
+                  ({ key, code, meta, ctrl, shift, alt, composing }) =>
                     !composing &&
                     isTerminalFindShortcut(
-                      { key, metaKey: meta, ctrlKey: ctrl, shiftKey: shift, altKey: alt },
+                      { key, code, metaKey: meta, ctrlKey: ctrl, shiftKey: shift, altKey: alt },
                       currentPlatform(),
                     )
                       ? TerminalDrawerMessage.PressedFindShortcut({ terminalId })

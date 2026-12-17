@@ -871,9 +871,9 @@ const FormDialog = (h: H, form: Form, configs: McpServerSettings["configs"], m: 
                       ),
                     ),
                 h.div.class("grid gap-2").children(
-                  h.div.class("flex items-center justify-between gap-2").children(
+                  h.div.class("flex flex-wrap items-center justify-between gap-2").children(
                     h.span
-                      .class("text-sm font-medium")
+                      .class("grow basis-0 text-sm font-medium")
                       .children(http ? m(msg("Headers")) : m(msg("Environment variables"))),
                     Button(h, {
                       type: "button",

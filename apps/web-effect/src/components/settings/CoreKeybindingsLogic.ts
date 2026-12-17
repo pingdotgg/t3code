@@ -671,6 +671,7 @@ const NAMED_KEYS = new Set([
   "delete",
   "home",
   "end",
+  "insert",
   "pageup",
   "pagedown",
   "arrowup",

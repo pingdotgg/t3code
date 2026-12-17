@@ -70,7 +70,9 @@ import {
   toolGroupAction,
   toolGroupSummaryKind,
   workEntriesViewedImages,
+  workEntryCommandDescription,
   workEntryDisplayIndicatesToolFailure,
+  workEntryFileLabel,
   workEntryIndicatesToolFailure,
   workEntryHiddenByToolCallVisibility,
   workEntryIsFoldableTrailingActivity,
@@ -1388,6 +1390,10 @@ function displayLabel(
   }
   const presentation = resolveWorkEntryToolPresentation(entry, undefined, resolve);
   if (presentation) return presentation.displayName;
+  if (entry.itemType === "command_execution") {
+    const description = workEntryCommandDescription(entry, resolve);
+    if (description) return description;
+  }
   if (entry.command?.trim()) return commandDisplayText(entry.command);
   const commandless = commandlessCommandLabel(
     entry,
@@ -1423,8 +1429,9 @@ function displayLabel(
   if (firstPath) {
     const path = formatWorkspaceRelativePath(firstPath, workspaceRoot);
     const count = entry.changedFiles!.length - 1;
+    // apps/web: one created or edited file reads "Created …" or "Edited …".
     return count === 0
-      ? path
+      ? (workEntryFileLabel(entry, resolve, path) ?? path)
       : resolve(
           msg`${plural({ count }, { one: gtPart`${{ path }} +${{ count }} more`, other: gtPart`${{ path }} +${{ count }} more` })}`,
         );
@@ -1561,6 +1568,8 @@ export function liveWorkEntryLabel(
     resolve,
   );
   if (tool) return tool.displayName;
+  const description = workEntryCommandDescription(presentation, resolve);
+  if (description) return description;
   const command = presentation.command?.trim();
   if (command) {
     // A bare command on a Windows host runs in cmd or PowerShell, where `\` separates paths.
@@ -2830,6 +2839,7 @@ function liveAnswerPreview(entries: ReadonlyArray<Entry>): string | null {
         : entry.kind === "work" && entry.entry.itemType === "reasoning"
           ? (entry.presentation.detail ?? "")
           : "";
+    if (!text) continue;
     const line = liveThoughtLine(text);
     if (line !== "") return line;
   }

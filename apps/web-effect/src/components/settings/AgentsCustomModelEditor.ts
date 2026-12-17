@@ -285,7 +285,9 @@ export const CustomModelEditor = (
           }).children(LucideIcon(h, Plus, { size: 12 }), m(msg("Custom option"))),
         ),
       ),
-      options.error ? h.p.class("text-xs text-destructive").children(options.error) : null,
+      options.error
+        ? h.p.attr("role", "alert").class("text-xs text-destructive").children(options.error)
+        : null,
       h.div.class("flex gap-2").children(
         Button(h, {
           variant: "outline",

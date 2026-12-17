@@ -846,10 +846,11 @@ export const ModelsList = (
       draft === null && row.driver !== "antigravity"
         ? Button(h, {
             variant: "ghost-muted",
-            size: "xs",
+            size: "xs-multiline",
             onPress: Msg.PressedAddCustomModel({ instanceId }),
           })
             .attr("data-align", "end")
+            .class("max-w-full")
             .children(LucideIcon(h, Plus, { size: 12 }), m(msg("Add custom model")))
         : null,
     ),

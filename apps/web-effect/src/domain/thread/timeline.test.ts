@@ -1461,6 +1461,59 @@ it("a rewound turn's context usage no longer fills the context meter (#50794)", 
   assert.isNull(usage("rolled_back"));
 });
 
+it("names a command by the provider's description, as apps/web (#57448)", () => {
+  const snapshot = (status: "running" | "completed") =>
+    projectThreadSnapshot({
+      ...projection,
+      runs: [run("run-1", 1, status, "msg-user")],
+      visibleTurnItems: [
+        item(0, {
+          id: "cmd-1",
+          type: "command_execution",
+          input: "vp test run src",
+          description: "Run the unit tests",
+          status,
+        }),
+      ],
+    }).rows.find((row) => row._tag === "WorkGroup");
+  const live = snapshot("running");
+  assert(live?._tag === "WorkGroup");
+  assert.strictEqual(
+    liveWorkEntryLabel(live.entries[0]!, mSource, "", true),
+    "Running · Run the unit tests",
+  );
+  const done = snapshot("completed");
+  assert(done?._tag === "WorkGroup");
+  assert.strictEqual(workEntryLabel(done.entries[0]!, mSource), "Run the unit tests");
+});
+
+it("says whether a lone file change created or edited its file, as apps/web (#57460)", () => {
+  const label = (operation: "create" | "edit", status: "completed" | "running") => {
+    const snapshot = projectThreadSnapshot({
+      ...projection,
+      runs: [run("run-1", 1, "completed", "msg-user")],
+      visibleTurnItems: [
+        item(0, {
+          id: "change-1",
+          type: "file_change",
+          status,
+          fileName: "/repos/acme-widgets/src/math.ts",
+          operation,
+          diffStr: "@@ -0,0 +1 @@\n+a\n",
+        }),
+      ],
+    });
+    const group = snapshot.rows.find((row) => row._tag === "WorkGroup");
+    assert(group?._tag === "WorkGroup");
+    const [entry] = group.entries;
+    assert(entry !== undefined);
+    return workEntryLabel(entry, mSource, "/repos/acme-widgets");
+  };
+  assert.strictEqual(label("create", "completed"), "Created acme-widgets/src/math.ts");
+  assert.strictEqual(label("edit", "completed"), "Edited acme-widgets/src/math.ts");
+  assert.strictEqual(label("create", "running"), "Creating acme-widgets/src/math.ts");
+});
+
 it("lists a rewound turn's file edits, whose diff the panel closes (#51487)", () => {
   const edit = item(1, {
     id: "edit-1",

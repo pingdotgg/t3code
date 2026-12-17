@@ -14,14 +14,13 @@ import {
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import {
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
-  HTML_RENDER_MAX_FIT_HEIGHT,
-  HTML_RENDER_MIN_HEIGHT,
   htmlRenderFileName,
   htmlRenderResult,
   htmlRenderShortcutsMessage,
   htmlRenderTheme,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
+  htmlRenderHeightFollower,
   readHtmlRenderContentHeight,
   readHtmlRenderImageRequest,
   readHtmlRenderKeyDown,
@@ -197,11 +196,12 @@ export const MountHtmlRender = Mount.makeStream(
           postTheme();
           postShortcuts();
         });
+        const followHeight = htmlRenderHeightFollower();
         const onMessage = (event: MessageEvent) => {
           if (event.source !== frame.contentWindow) return;
           const height = readHtmlRenderContentHeight(event.data);
           if (height !== undefined) {
-            node.style.height = `${Math.min(HTML_RENDER_MAX_FIT_HEIGHT, Math.max(HTML_RENDER_MIN_HEIGHT, Math.ceil(height)))}px`;
+            node.style.height = `${followHeight(height, event.timeStamp)}px`;
             return;
           }
           if (view.document.activeElement !== frame) return;

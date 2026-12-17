@@ -956,7 +956,9 @@ function ScriptEditorDialog(h: H, m: M, draft: ScriptDraft, model: DataProjectAc
                 draft.autoOpenPreview,
                 draft.previewUrl.trim().length === 0,
               ),
-              model.error ? h.p.class("text-sm text-destructive").children(model.error) : null,
+              model.error
+                ? h.p.attr("role", "alert").class("text-sm text-destructive").children(model.error)
+                : null,
             ),
           ),
           Dialog.Footer(h, { variant: "bare" }).children(

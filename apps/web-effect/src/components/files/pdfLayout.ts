@@ -83,7 +83,7 @@ export function pdfPageText(
   return items.map((item) => ("str" in item ? item.str + (item.hasEOL ? "\n" : "") : "")).join("");
 }
 
-// A typed straight quote finds a typeset curly one, as pdf.js's own find does. Final sigma folds
+// A typed hyphen or straight quote finds a typeset one, as pdf.js's own find does. Final sigma folds
 // to σ because lowercasing a whole page turns a word-final Σ into ς, but a lone run's into σ.
 // Lowercasing İ adds a combining dot; dropping it lets a typed "i" find Turkish İ, as Find in
 // thread does.
@@ -92,6 +92,7 @@ function foldPdfFindCharacters(text: string) {
     .toLowerCase()
     .replace(/i\u0307/g, "i")
     .replace(/ς/g, "σ")
+    .replace(/\u2010/g, "-")
     .replace(/[\u2018-\u201b]/g, "'")
     .replace(/[\u201c-\u201f]/g, '"');
 }
@@ -152,6 +153,9 @@ function pdfFindText(runs: readonly string[]) {
 export function pdfFindIncludes(text: string, query: string) {
   const needle = foldPdfFindCharacters(query).replace(/\s+/g, " ");
   if (!needle.trim()) return false;
+  if (!needle.includes(" ") && !/[^\x00-\x7f]/.test(text) && !text.includes("-\n")) {
+    return text.toLowerCase().includes(needle);
+  }
   return foldPdfFindCharacters(text)
     .replace(/(\p{L})-\n(?=\p{L})/gu, "$1")
     .replace(CJK_WRAP, "$1")

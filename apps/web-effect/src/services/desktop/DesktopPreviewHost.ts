@@ -39,7 +39,6 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import { desktopBridge } from "../../lib/desktop.ts";
-import { setMediaAudible } from "../../lib/mediaAudible.ts";
 import * as PreviewApi from "../PreviewApi.ts";
 import * as T3Rpc from "../T3Rpc.ts";
 import type { BrowserAction } from "../../domain/preview.ts";
@@ -190,8 +189,6 @@ interface HostedTab {
   /** The desktop floats this tab's guest in its own window; the guest keeps painting meanwhile. */
   pictureInPicture: boolean;
   hasWebContents: boolean;
-  /** The guest plays sound the user hasn't muted (Chromium reports playback while muted too). */
-  sounding: boolean;
   /** apps/web's overlay favicon: the page's capture while the tab shows that page's origin. */
   favicon: DesktopPreviewFavicon | null;
   lastSize: { readonly width: number; readonly height: number };
@@ -437,18 +434,9 @@ const make = Effect.gen(function* () {
     return next;
   };
 
-  // apps/web HostedBrowserWebview: the desktop mutes hidden server tabs without changing the
-  // user's mute setting, so a tab is audible only while it shows or floats.
-  const reflectAudible = (tab: HostedTab) =>
-    setMediaAudible(
-      tab.runtimeTabId,
-      tab.hasWebContents && tab.sounding && (tab.shown || tab.pictureInPicture),
-    );
-
   const setShown = (tab: HostedTab, shown: boolean) => {
     if (tab.shown === shown) return;
     tab.shown = shown;
-    reflectAudible(tab);
     void enqueue(tab, () => bridge.setShown(tab.runtimeTabId, shown));
   };
 
@@ -750,24 +738,17 @@ const make = Effect.gen(function* () {
           for (const listener of tabFaviconListeners) listener();
         }
         const hasWebContents = state.webContentsId !== null;
-        const sounding = state.audible && !state.audioMuted;
         if (
           tab.pictureInPicture === state.pictureInPicture &&
           tab.hasWebContents === hasWebContents
         ) {
-          if (tab.sounding !== sounding) {
-            tab.sounding = sounding;
-            reflectAudible(tab);
-          }
           return;
         }
         tab.hasWebContents = hasWebContents;
-        tab.sounding = sounding;
         if (tab.pictureInPicture !== state.pictureInPicture) {
           tab.pictureInPicture = state.pictureInPicture;
           layout(tab);
         }
-        reflectAudible(tab);
         publishPictureInPicture();
       }),
     ),
@@ -778,7 +759,6 @@ const make = Effect.gen(function* () {
     const tab = tabs.get(key);
     if (!tab) return;
     tabs.delete(key);
-    setMediaAudible(tab.runtimeTabId, false);
     publishPictureInPicture();
     for (const dispose of tab.dispose) dispose();
     tab.wrapper.remove();
@@ -811,7 +791,6 @@ const make = Effect.gen(function* () {
       shown: false,
       pictureInPicture: false,
       hasWebContents: false,
-      sounding: false,
       favicon: null,
       lastSize: { width: window.innerWidth, height: window.innerHeight },
       crashes: [],

@@ -38,9 +38,6 @@ import { ArtifactTemplate } from "../../lib/markdown/codexDirectives.ts";
 import { MessageFind } from "../sidebar/messageFind.ts";
 
 const RuntimeMode = Schema.Literals(["full-access", "auto", "approval-required"]);
-/** What fits in the gutter left of the chat lane: nothing, a hover rail, its arrows, or a rail that stays. */
-export const MinimapGutterBand = Schema.Literals(["none", "narrow", "navigation", "persistent"]);
-export type MinimapGutterBand = typeof MinimapGutterBand.Type;
 
 /** A server find match: its entry (a message or item id), occurrence and index of all. */
 export const ServerFindMatch = Schema.Struct({
@@ -184,9 +181,6 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   HoveredMinimapTurn: { rowId: Schema.NullOr(Schema.String) },
   /** An arrow, Home or End on a focused minimap strip: preview that turn and focus its strip. */
   SteppedMinimapTurn: { rowId: Schema.String },
-  ChangedMinimapGutter: { band: MinimapGutterBand },
-  /** The minimap could not start following system audio, so sync turns off. */
-  FailedMinimapAudioSync: {},
   RequestedComposerInsert: { text: Schema.String },
   /** A response's Reply: the composer's next message replies to it (apps/web replyToResponse). */
   RequestedComposerReply: {

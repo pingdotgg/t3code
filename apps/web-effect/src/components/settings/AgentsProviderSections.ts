@@ -323,7 +323,7 @@ export const UsageSourcesSettings = Html.component({
       Settings.Section(h, {
         id: "usage-providers",
         title: m(msg("Usage providers")),
-        headerAction: [
+        headerAction: h.div.class("flex flex-wrap justify-end gap-2").children(
           Button(h, {
             variant: "outline",
             size: "xs",
@@ -334,7 +334,7 @@ export const UsageSourcesSettings = Html.component({
             size: "xs",
             onPress: UsageSourcesMessage.PressedAddSource({ kind: "http" }),
           }).children(Icons.plus(h, 12), m(msg("Add HTTP source"))),
-        ],
+        ),
         children: [
           entries.length === 0
             ? Settings.Row(h, { title: m(msg("No usage sources configured.")) })

@@ -1,7 +1,8 @@
-import { isMacPlatform, normalizeEventKey } from "@t3tools/shared/keybindings";
+import { isMacPlatform, normalizeEventKey, resolveEventKeys } from "@t3tools/shared/keybindings";
 
 interface KeyLike {
   readonly key: string;
+  readonly code?: string;
   readonly type?: string;
   readonly metaKey: boolean;
   readonly ctrlKey: boolean;
@@ -62,7 +63,7 @@ export function terminalNavigationShortcutData(event: KeyLike, platform: string)
 /** apps/web's isTerminalFindShortcut: Cmd+F on macOS; elsewhere Ctrl+Shift+F, so Ctrl+F still reaches the shell. */
 export function isTerminalFindShortcut(event: KeyLike, platform: string): boolean {
   if (event.type !== undefined && event.type !== "keydown") return false;
-  if (normalizeEventKey(event.key) !== "f" || event.altKey) return false;
+  if (event.altKey || !resolveEventKeys(event).has("f")) return false;
   return isMacPlatform(platform)
     ? event.metaKey && !event.ctrlKey && !event.shiftKey
     : event.ctrlKey && event.shiftKey && !event.metaKey;

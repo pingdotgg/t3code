@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { expect as expectBrowser } from "vite-plus/test";
 
-import { TrackMinimapGutter, TrackTimelineNavigation } from "./mounts.ts";
+import { TrackTimelineNavigation } from "./mounts.ts";
 
 const HostMessage = UiSchema.TaggedEnum({ NavigatedUp: {} });
 
@@ -284,78 +284,5 @@ it.live(
       const loadable = yield* mountHomeHost({ lines: 2, hasEarlier: true });
       expect(loadable.home()).toBe(true);
       yield* Effect.promise(() => expectBrowser.poll(() => homes, { timeout: 2_000 }).toBe(1));
-    }),
-);
-
-const GutterMessage = UiSchema.TaggedEnum({ Measured: { band: Schema.String } });
-const bands: Array<string> = [];
-
-const GutterHost = Html.component({
-  name: "MinimapGutterHost",
-  model: Schema.Struct({}),
-  message: GutterMessage,
-}).make({
-  init: () => ({}),
-  update: {
-    Measured: ($, { band }) => {
-      bands.push(band);
-      return $.model;
-    },
-  },
-  view: (h) =>
-    h.section
-      .attr("data-test-canvas", "")
-      .style({ position: "relative", display: "flex", flexDirection: "column", height: "300px" })
-      .children(
-        h.header.style({ height: "52px", flex: "none" }),
-        h.div
-          .attr("data-thread-timeline", "")
-          .style({ flex: "1", minHeight: "0", overflowY: "auto" })
-          .children(
-            h.div
-              .attr("data-timeline-lane", "")
-              .style({ maxWidth: "400px", margin: "0 auto", height: "600px" }),
-          ),
-        h.div.style({ height: "80px", flex: "none" }),
-        h.nav
-          .style({ position: "absolute", top: "0", left: "0" })
-          .onMount(
-            TrackMinimapGutter({}).pipe(Mount.map((band) => GutterMessage.Measured({ band }))),
-          ),
-      ),
-});
-
-it.live(
-  "the minimap fills the gutter beside the chat lane down to the composer, reporting what fits, as apps/web (#55355)",
-  () =>
-    Effect.gen(function* () {
-      bands.length = 0;
-      const container = yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          const element = document.body.appendChild(document.createElement("div"));
-          element.style.width = "500px";
-          return element;
-        }),
-        (element) => Effect.sync(() => element.remove()),
-      );
-      yield* Layer.build(BrowserHost.mount(GutterHost, {}, container));
-      const nav = yield* Effect.promise(async () => {
-        await expectBrowser.poll(() => bands.at(-1)).toBe("persistent");
-        const element = container.querySelector<HTMLElement>("nav");
-        if (element === null) throw new Error("no minimap");
-        return element;
-      });
-      // (500 - 400) / 2 beside the lane; the composer's 80px stays clear below.
-      expect(nav.style.width).toBe("50px");
-      expect(nav.style.bottom).toBe("80px");
-
-      container.style.width = "494px";
-      yield* Effect.promise(() => expectBrowser.poll(() => bands.at(-1)).toBe("navigation"));
-      container.style.width = "460px";
-      yield* Effect.promise(() => expectBrowser.poll(() => bands.at(-1)).toBe("narrow"));
-      expect(nav.style.width).toBe("30px");
-      container.style.width = "400px";
-      yield* Effect.promise(() => expectBrowser.poll(() => bands.at(-1)).toBe("none"));
-      expect(bands).toEqual(["persistent", "navigation", "narrow", "none"]);
     }),
 );

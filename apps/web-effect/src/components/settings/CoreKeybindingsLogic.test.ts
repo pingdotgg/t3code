@@ -106,6 +106,17 @@ describe("keybinding rows match apps/web", () => {
     assert.strictEqual(press("KeyE", ">"), "ctrl+shift+.");
   });
 
+  it("records Insert like the other named keys, as apps/web (#57818)", () => {
+    assert.strictEqual(
+      keybindingFromKeyPress(
+        { key: "Insert", code: "Insert", meta: false, ctrl: true, alt: false, shift: false },
+        "Linux x86_64",
+        { layoutCharacter: true },
+      ),
+      "mod+insert",
+    );
+  });
+
   it("records US Mac Option+E, I, N and U by their letter, and skips bare dead keys and AltGr text", () => {
     const released = { meta: false, ctrl: false, alt: false, shift: false };
     const altGraph = { ...released, altGraph: true };

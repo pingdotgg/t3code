@@ -454,6 +454,6 @@ function form(h: H, m: M, draft: ScriptDraft, iconPickerOpen: boolean, error: st
       draft.autoOpenPreview,
       draft.previewUrl.trim().length === 0,
     ),
-    error ? h.p.class("text-sm text-destructive").children(error) : null,
+    error ? h.p.attr("role", "alert").class("text-sm text-destructive").children(error) : null,
   );
 }

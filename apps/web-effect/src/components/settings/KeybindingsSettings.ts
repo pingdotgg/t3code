@@ -1331,9 +1331,12 @@ export const KeybindingsSettings = Html.component({
               }).class("basis-full sm:basis-0 sm:flex-1"),
               Button(h, {
                 variant: "outline",
+                size: "multiline",
                 disabled: model.draft?.rowId === NEW_ROW_ID || !canWrite,
                 onPress: KeybindingsSettingsMessage.PressedAdd(),
-              }).children(Icons.plus(h, 13), m(msg("Add keybinding"))),
+              })
+                .class("max-w-full")
+                .children(Icons.plus(h, 13), m(msg("Add keybinding"))),
               Tooltip.Trigger(h, {
                 key: "open-keybindings-file",
                 label: m(msg("Open keybindings.json")),
