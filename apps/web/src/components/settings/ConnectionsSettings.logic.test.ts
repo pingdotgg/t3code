@@ -38,6 +38,8 @@ describe("resolveCurrentOriginPairingUrl", () => {
   it.each([
     ["t3code://app/settings/connections", null],
     ["http://127.0.0.1:3774/settings", null],
+    ["http://t3.localhost:3773/settings/connections", null],
+    ["http://t3.localhost.:3773/settings", null],
     ["https://host.example.ts.net/settings", "https://host.example.ts.net/pair#token=abc"],
   ])("from %s", (href, expected) => {
     expect(resolveCurrentOriginPairingUrl("abc", href)).toBe(expected);
