@@ -376,7 +376,25 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       );
       yield* mutator.reconcile({ [instanceId]: entry });
       const first = (yield* registry.getInstance(instanceId))!.orchestrationAdapter;
-      const ended = yield* first.retired!.pipe(Effect.forkChild({ startImmediately: true }));
+      const supersededSeen = yield* first.superseded!.pipe(
+        Effect.andThen(
+          Effect.all({
+            current: registry.getInstance(instanceId),
+            isSuperseded: first.isSuperseded!,
+            isRetired: first.isRetired!,
+          }),
+        ),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const ended = yield* first.retired!.pipe(
+        Effect.andThen(
+          Effect.all({
+            current: registry.getInstance(instanceId),
+            isRetired: first.isRetired!,
+          }),
+        ),
+        Effect.forkChild({ startImmediately: true }),
+      );
       const open = (id: string) =>
         first
           .openSession({
@@ -394,16 +412,20 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         yield* mutator.reconcile({ [instanceId]: next });
         expect(yield* registry.getInstance(instanceId)).toBeUndefined();
         if (rotate) {
-          expect(yield* first.isRetired!).toBe(true);
-          return yield* Fiber.join(ended);
+          const retiredState = yield* Fiber.join(ended);
+          expect(retiredState.current).toBeUndefined();
+          expect(retiredState.isRetired).toBe(true);
+          expect(supersededSeen.pollUnsafe()).toBeUndefined();
+          return;
         }
         failCreate = false;
       }
       yield* mutator.reconcile({ [instanceId]: next });
       expect((yield* registry.getInstance(instanceId))!.orchestrationAdapter).not.toBe(first);
-      expect(yield* first.isSuperseded!).toBe(true);
-      expect(yield* first.isRetired!).toBe(false);
-      yield* first.superseded!;
+      const supersededState = yield* Fiber.join(supersededSeen);
+      expect(supersededState.current?.orchestrationAdapter).not.toBe(first);
+      expect(supersededState.isSuperseded).toBe(true);
+      expect(supersededState.isRetired).toBe(false);
       yield* Fiber.interrupt(a);
       expect(ended.pollUnsafe()).toBeUndefined();
       expect(yield* Effect.flip(open("stale"))).toMatchObject({
@@ -414,8 +436,9 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       else if (reason === "access change") {
         yield* mutator.reconcile({ [instanceId]: { ...next, usageAccess: "allowed" } });
       } else yield* Fiber.interrupt(b);
-      expect(yield* first.isRetired!).toBe(true);
-      yield* Fiber.join(ended);
+      const retiredState = yield* Fiber.join(ended);
+      expect(retiredState.current?.orchestrationAdapter).not.toBe(first);
+      expect(retiredState.isRetired).toBe(true);
     }).pipe(Effect.provide(layerTest)),
   );
   it.effect("retires the adapter only when a runtime setting changes", () =>
@@ -442,6 +465,96 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       });
       yield* Fiber.join(retiredFiber);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "closes remaining draining scopes and publishes changes when one retired finalizer defects",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("codex-draining-defect");
+        let createdCount = 0;
+        let secondClosed = false;
+        const driver: AnyProviderDriver<CodexDriverEnv> = {
+          ...CodexDriver,
+          create: (input) =>
+            Effect.gen(function* () {
+              const index = ++createdCount;
+              if (index === 1) {
+                yield* Effect.addFinalizer(() => Effect.die("finalizer boom"));
+              } else if (index === 2) {
+                yield* Effect.addFinalizer(() =>
+                  Effect.sync(() => {
+                    secondClosed = true;
+                  }),
+                );
+              }
+              const instance = yield* CodexDriver.create(input);
+              return {
+                ...instance,
+                orchestrationAdapter: {
+                  ...instance.orchestrationAdapter,
+                  openSession: () => Effect.never,
+                },
+              };
+            }),
+        };
+        const base = {
+          driver: driver.driverKind,
+          enabled: false,
+          config: makeCodexConfig({ customModels: ["v1"] }),
+        };
+        const { registry, mutator } = yield* makeProviderInstanceRegistry({
+          drivers: [driver],
+          configMap: { [instanceId]: base },
+        });
+        const openSessionOn = (
+          adapter: NonNullable<Awaited<ProviderInstance["orchestrationAdapter"]>>,
+          id: string,
+        ) =>
+          adapter
+            .openSession({
+              threadId: ThreadId.make(id),
+              providerSessionId: ProviderSessionId.make(id),
+              modelSelection: { instanceId, model: "v1" },
+              runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+            })
+            .pipe(Effect.scoped, Effect.forkChild({ startImmediately: true }));
+
+        const first = (yield* registry.getInstance(instanceId))!.orchestrationAdapter;
+        const holdFirst = yield* openSessionOn(first, "s1");
+        yield* mutator.reconcile({
+          [instanceId]: { ...base, config: makeCodexConfig({ customModels: ["v2"] }) },
+        });
+        const second = (yield* registry.getInstance(instanceId))!.orchestrationAdapter;
+        const holdSecond = yield* openSessionOn(second, "s2");
+        yield* mutator.reconcile({
+          [instanceId]: { ...base, config: makeCodexConfig({ customModels: ["v3"] }) },
+        });
+
+        const changes = yield* registry.subscribeChanges;
+        const retiredSecond = yield* second.retired!.pipe(
+          Effect.andThen(
+            Effect.all({
+              current: registry.getInstance(instanceId),
+              firstRetired: first.isRetired!,
+              secondRetired: second.isRetired!,
+            }),
+          ),
+          Effect.forkChild({ startImmediately: true }),
+        );
+        // Non-catalog change retires both draining scopes (v1 defects, v2 must still close) and publishes changes.
+        yield* mutator.reconcile({});
+        expect(yield* first.isRetired!).toBe(true);
+        expect(yield* second.isRetired!).toBe(true);
+        expect(secondClosed).toBe(true);
+        const stateAtRetire = yield* Fiber.join(retiredSecond);
+        expect(stateAtRetire.firstRetired).toBe(true);
+        expect(stateAtRetire.secondRetired).toBe(true);
+        expect(yield* registry.getInstance(instanceId)).toBeUndefined();
+        yield* PubSub.take(changes);
+        yield* Fiber.interrupt(holdFirst);
+        yield* Fiber.interrupt(holdSecond);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("lists a blocked driver's instances as unavailable without running them", () =>

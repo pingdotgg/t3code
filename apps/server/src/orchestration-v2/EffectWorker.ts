@@ -1185,10 +1185,11 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
                 inFlight++;
                 const slot = yield* Deferred.make<"worked" | "idle" | "failed">();
                 yield* restore(
-                  worker
-                    .runOnce({
+                  Effect.gen(function* () {
+                    const filter = yield* delegateFilter(free);
+                    return yield* worker.runOnce({
                       lane,
-                      delegateFilter: yield* delegateFilter(free),
+                      delegateFilter: filter,
                       launchSlot:
                         lane === "turns"
                           ? {
@@ -1199,15 +1200,15 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
                               release: Deferred.succeed(slot, "worked"),
                             }
                           : undefined,
-                    })
-                    .pipe(
-                      Effect.map((worked) => (worked ? ("worked" as const) : ("idle" as const))),
-                      Effect.catchCause((cause) =>
-                        Effect.logWarning("Orchestration effect worker failed", cause).pipe(
-                          Effect.as("failed" as const),
-                        ),
+                    });
+                  }).pipe(
+                    Effect.map((worked) => (worked ? ("worked" as const) : ("idle" as const))),
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("Orchestration effect worker failed", cause).pipe(
+                        Effect.as("failed" as const),
                       ),
                     ),
+                  ),
                 ).pipe(
                   Effect.onExit((exit) => {
                     inFlight--;

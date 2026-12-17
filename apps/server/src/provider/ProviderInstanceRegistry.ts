@@ -60,8 +60,10 @@ interface LiveEntry {
   readonly scope: Scope.Closeable;
   readonly entry: ProviderInstanceConfig;
   readonly secrets: InstanceSecrets;
-  readonly drainUnsafe: (onClosed: () => void) => boolean;
-  readonly retireUnsafe: () => void;
+  readonly beginDrain: (onClosed: () => void) => boolean;
+  readonly markRetired: () => void;
+  readonly notifySuperseded: Effect.Effect<void>;
+  readonly notifyRetired: Effect.Effect<void>;
   readonly setPresentation: (entry: ProviderInstanceConfig) => void;
 }
 
@@ -442,17 +444,27 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   // Added after the driver's finalizers so it runs first: sessions learn of teardown before
   // their processes are stopped.
   const retired = yield* Deferred.make<void>();
-  yield* Scope.addFinalizer(childScope, Deferred.done(retired, Exit.void));
-  const created = createResult.success;
   const superseded = yield* Deferred.make<void>();
-  const retireUnsafe = () => {
-    Deferred.doneUnsafe(retired, Exit.void);
+  let isRetired = false;
+  let isSuperseded = false;
+  const markRetired = () => {
+    isRetired = true;
   };
+  const notifyRetired = Deferred.done(retired, Exit.void).pipe(Effect.asVoid);
+  const notifySuperseded = Deferred.done(superseded, Exit.void).pipe(Effect.asVoid);
+  yield* Scope.addFinalizer(
+    childScope,
+    Effect.suspend(() => {
+      markRetired();
+      return notifyRetired;
+    }),
+  );
+  const created = createResult.success;
   let sessions = 0;
   let onDrained: (() => void) | undefined;
   const lease = Effect.acquireRelease(
     Effect.sync(() => {
-      if (onDrained) return false;
+      if (onDrained || isRetired) return false;
       sessions++;
       return true;
     }),
@@ -462,8 +474,19 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         sessions--;
         if (sessions !== 0 || !onDrained) return Effect.void;
         onDrained();
-        retireUnsafe();
-        return Scope.close(childScope, Exit.void);
+        markRetired();
+        return notifyRetired.pipe(
+          Effect.andThen(
+            Scope.close(childScope, Exit.void).pipe(
+              Effect.catchDefect((defect) =>
+                Effect.logWarning("Failed to close drained provider scope", {
+                  instanceId: rawInstanceId,
+                  defect,
+                }),
+              ),
+            ),
+          ),
+        );
       }),
   );
   const { instance, setPresentation } = withLivePresentation(
@@ -472,13 +495,13 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       orchestrationAdapter: {
         ...created.orchestrationAdapter,
         retired: Deferred.await(retired),
-        isRetired: Deferred.isDone(retired),
+        isRetired: Effect.sync(() => isRetired),
         superseded: Deferred.await(superseded),
-        isSuperseded: Deferred.isDone(superseded),
+        isSuperseded: Effect.sync(() => isSuperseded),
         openSession: Effect.fn("ProviderInstanceRegistry.openSession")(function* (
           input: Parameters<typeof created.orchestrationAdapter.openSession>[0],
         ) {
-          if (!(yield* lease) || (yield* Deferred.isDone(retired))) {
+          if (!(yield* lease) || isRetired) {
             return yield* new ProviderAdapterOpenSessionError({
               driver: entry.driver,
               providerSessionId: input.providerSessionId,
@@ -504,12 +527,15 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       entry,
       secrets,
       setPresentation: setLiveEntry,
-      drainUnsafe: (onClosed) => {
+      beginDrain: (onClosed) => {
         onDrained = onClosed;
-        Deferred.doneUnsafe(superseded, Exit.void);
-        return sessions !== 0;
+        if (sessions === 0) return false;
+        isSuperseded = true;
+        return true;
       },
-      retireUnsafe,
+      markRetired,
+      notifySuperseded,
+      notifyRetired,
     },
   };
 });
@@ -527,6 +553,17 @@ const makeReconcile = <R>(input: {
 ) => Effect.Effect<void, never, R | SecretResolver.SecretResolver>) => {
   const { state, driversById, blockedReason, parentScope } = input;
   const draining = new Set<LiveEntry>();
+  const closeScopes = (scopes: ReadonlyArray<Scope.Closeable>) =>
+    Effect.forEach(
+      scopes,
+      (scope) =>
+        Scope.close(scope, Exit.void).pipe(
+          Effect.catchDefect((defect) =>
+            Effect.logWarning("Failed to close retired provider scope", { defect }),
+          ),
+        ),
+      { discard: true },
+    );
   return (configMap, rebuild = new Set(), deferSecrets = false, carried = new Map()) =>
     Effect.gen(function* () {
       const previousEntries = yield* Ref.get(state.entries);
@@ -538,18 +575,19 @@ const makeReconcile = <R>(input: {
       );
 
       // A failed replacement has no current entry. Compare each lease against its own config.
-      const closingDraining: Array<Scope.Closeable> = [];
-      for (const live of draining) {
-        const id = live.instance.instanceId;
-        const next = configMap[id];
-        if (next && !rebuild.has(id) && catalogOnly(live.entry, next)) continue;
-        draining.delete(live);
-        live.retireUnsafe();
-        closingDraining.push(live.scope);
-      }
-      for (const scope of closingDraining) {
-        yield* Scope.close(scope, Exit.void);
-      }
+      yield* Effect.gen(function* () {
+        const retiredDraining: Array<LiveEntry> = [];
+        for (const live of draining) {
+          const id = live.instance.instanceId;
+          const next = configMap[id];
+          if (next && !rebuild.has(id) && catalogOnly(live.entry, next)) continue;
+          draining.delete(live);
+          live.markRetired();
+          retiredDraining.push(live);
+        }
+        for (const live of retiredDraining) yield* live.notifyRetired;
+        yield* closeScopes(retiredDraining.map((live) => live.scope));
+      }).pipe(Effect.uninterruptible);
 
       // New sessions see the replacement while open sessions finish on the old catalog.
       const removedIds: Array<ProviderInstanceId> = [];
@@ -574,20 +612,24 @@ const makeReconcile = <R>(input: {
       // Keep the published catalog available until its replacement is ready.
       const retiredIds = [...removedIds, ...replacedIds].filter((id) => !catalogChanges.has(id));
       if (retiredIds.length > 0) {
-        yield* Ref.update(state.entries, (current) => {
-          const remaining = new Map(current);
-          for (const id of retiredIds) {
-            remaining.get(id)?.retireUnsafe();
-            remaining.delete(id);
-          }
-          return remaining;
-        });
-      }
-      for (const id of retiredIds) {
-        const live = previousEntries.get(id);
-        if (live) {
-          yield* Scope.close(live.scope, Exit.void).pipe(Effect.ignore);
-        }
+        yield* Effect.gen(function* () {
+          // Commit entries and retired flags before notifying waiters, so waiters observe the new map.
+          const retiredEntries = yield* Ref.modify(state.entries, (current) => {
+            const remaining = new Map(current);
+            const removed: Array<LiveEntry> = [];
+            for (const id of retiredIds) {
+              const live = remaining.get(id);
+              if (live !== undefined) {
+                live.markRetired();
+                removed.push(live);
+                remaining.delete(id);
+              }
+            }
+            return [removed, remaining] as const;
+          });
+          for (const live of retiredEntries) yield* live.notifyRetired;
+          yield* closeScopes(retiredEntries.map((live) => live.scope));
+        }).pipe(Effect.uninterruptible);
       }
 
       const parkedSnapshot = (instanceId: ProviderInstanceId, entry: ProviderInstanceConfig) => {
@@ -704,14 +746,17 @@ const makeReconcile = <R>(input: {
         [...previousUnavailable].some(([id]) => !builtUnavailable.has(id));
 
       yield* Effect.gen(function* () {
-        // Publish entries and adapter drain/retire flags atomically so open() sees a consistent state.
-        const closing = yield* Ref.modify(state.entries, () => {
-          const toClose: Array<Scope.Closeable> = [];
+        // Commit entries and synchronous flags first; notify waiters only after state.entries points at builtEntries.
+        const { supersededEntries, retiredEntries } = yield* Ref.modify(state.entries, () => {
+          const supersededSet = new Set<LiveEntry>();
+          const retiredList: Array<LiveEntry> = [];
           for (const live of catalogChanges.values()) {
-            if (live.drainUnsafe(() => draining.delete(live))) draining.add(live);
-            else {
-              live.retireUnsafe();
-              toClose.push(live.scope);
+            if (live.beginDrain(() => draining.delete(live))) {
+              draining.add(live);
+              supersededSet.add(live);
+            } else {
+              live.markRetired();
+              retiredList.push(live);
             }
           }
           // A secret can rotate behind the same reference even if driver creation fails.
@@ -720,12 +765,18 @@ const makeReconcile = <R>(input: {
             const secrets = builtEntries.get(id)?.secrets ?? failedSecrets.get(id);
             if (!secrets || Equal.equals(live.secrets, secrets)) continue;
             draining.delete(live);
-            live.retireUnsafe();
-            toClose.push(live.scope);
+            supersededSet.delete(live);
+            live.markRetired();
+            retiredList.push(live);
           }
-          return [toClose, builtEntries] as const;
+          return [
+            { supersededEntries: [...supersededSet], retiredEntries: retiredList },
+            builtEntries,
+          ] as const;
         });
-        for (const scope of closing) yield* Scope.close(scope, Exit.void);
+        for (const live of retiredEntries) yield* live.notifyRetired;
+        for (const live of supersededEntries) yield* live.notifySuperseded;
+        yield* closeScopes(retiredEntries.map((live) => live.scope));
       }).pipe(Effect.uninterruptible);
       yield* Ref.set(state.unavailable, builtUnavailable);
       yield* Ref.set(state.secretsUnreadable, builtSecretsUnreadable);

@@ -1560,6 +1560,137 @@ it.effect("shared busy session survives catalog edit and drops immediately once 
   }),
 );
 
+it.effect("reopens on the replacement adapter when a catalog edit lands during cold open", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const firstOpenStarted = yield* Deferred.make<void>();
+    const releaseFirstOpen = yield* Deferred.make<void>();
+    let adapterCount = 0;
+    const testSnapshot: ProviderInstance["snapshot"] = {
+      resolveMaintenance: () => Effect.die("unused"),
+      getSnapshot: Effect.succeed({
+        provider: CODEX_DRIVER,
+        driver: CODEX_DRIVER,
+        instanceId: modelSelection.instanceId,
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-12-17T00:00:00.000Z",
+        models: [],
+        slashCommands: [],
+        skills: [],
+      }),
+      refresh: Effect.die("unused"),
+      streamChanges: Stream.empty,
+      applyUsageLimits: () => Effect.void,
+    };
+    const driver: AnyProviderDriver<McpProviderSessions.McpProviderSessions> = {
+      driverKind: CODEX_DRIVER,
+      metadata: { displayName: "Codex" },
+      configSchema: Schema.Unknown,
+      defaultConfig: () => ({}),
+      create: (createInput) =>
+        Effect.gen(function* () {
+          const isFirst = ++adapterCount === 1;
+          const adapter = yield* makeProviderAdapter(
+            state,
+            isFirst
+              ? {
+                  beforeOpen: () =>
+                    Deferred.succeed(firstOpenStarted, undefined).pipe(
+                      Effect.andThen(Deferred.await(releaseFirstOpen)),
+                    ),
+                }
+              : undefined,
+          );
+          return {
+            instanceId: createInput.instanceId,
+            driverKind: CODEX_DRIVER,
+            continuationIdentity: defaultProviderContinuationIdentity({
+              driverKind: CODEX_DRIVER,
+              instanceId: createInput.instanceId,
+            }),
+            displayName: createInput.displayName,
+            enabled: createInput.enabled,
+            snapshot: testSnapshot,
+            orchestrationAdapter: { ...adapter, checksVersionAtHandshake: true },
+            textGeneration: {} as ProviderInstance["textGeneration"],
+          };
+        }),
+    };
+    const baseEntry = {
+      driver: CODEX_DRIVER,
+      enabled: true,
+      config: { customModels: ["old"] },
+    };
+    const mcpSessions = yield* McpProviderSessions.McpProviderSessions.pipe(
+      Effect.provide(McpProviderSessions.layer),
+    );
+    const secretResolver = SecretResolver.SecretResolver.of({
+      label: (provider) => Effect.succeed(provider),
+      read: () => Effect.succeed([]),
+      invalidate: () => Effect.void,
+    });
+    const withDriverEnv = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(
+        Effect.provideService(McpProviderSessions.McpProviderSessions, mcpSessions),
+        Effect.provideService(SecretResolver.SecretResolver, secretResolver),
+      );
+    const { registry, mutator } = yield* ProviderInstanceRegistry.makeProviderInstanceRegistry({
+      drivers: [driver],
+      configMap: { [modelSelection.instanceId]: baseEntry },
+    }).pipe(withDriverEnv);
+    const firstAdapter = (yield* registry.getInstance(modelSelection.instanceId))!
+      .orchestrationAdapter;
+    const registryLayer = ProviderAdapterRegistry.layerFromProviderInstanceRegistry.pipe(
+      Layer.provide(Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, registry)),
+      Layer.provide(ModelManifest.layerTest),
+    );
+
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-cold-open-catalog-swap");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const openFiber = yield* manager
+        .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
+        .pipe(Effect.forkScoped);
+
+      yield* Deferred.await(firstOpenStarted);
+      yield* mutator
+        .reconcile({
+          [modelSelection.instanceId]: { ...baseEntry, config: { customModels: ["new"] } },
+        })
+        .pipe(withDriverEnv);
+      yield* Deferred.succeed(releaseFirstOpen, undefined);
+
+      yield* Fiber.join(openFiber);
+      yield* Effect.yieldNow;
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+      assert.equal((yield* Ref.get(state)).openCount, 2);
+      assert.equal((yield* Ref.get(state)).closeCount, 1);
+      assert.isTrue(yield* firstAdapter.isRetired!);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 60_000,
+          registryLayer,
+        }),
+      ),
+    );
+  }),
+);
+
 it.effect("ProviderSessionManagerV2 opens a duplicate session only once", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
