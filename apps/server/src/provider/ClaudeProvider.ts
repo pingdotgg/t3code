@@ -1,5 +1,3 @@
-import { claudeCliProxySettingsConflict } from "./Drivers/ClaudeSkills.ts";
-
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   type ClaudeSettings,
@@ -56,6 +54,7 @@ import {
 } from "./Drivers/ClaudeHome.ts";
 import {
   claudeLaunchArgParseOptions,
+  claudeRouteConflict,
   customClaudeApiEndpointHost,
   discoverClaudeSkills,
   readClaudeSettingsEnv,
@@ -562,17 +561,12 @@ const probeClaudeCapabilities = (
   });
   return Effect.gen(function* () {
     const claudeEnvironment = yield* makeClaudeEnvironment(claudeSettings, environment);
-    const proxyConflict = yield* claudeCliProxySettingsConflict(
-      claudeSettings,
-      cwd,
-      claudeEnvironment,
-    );
-    if (proxyConflict !== undefined)
-      return yield* new ClaudeCapabilitiesProbeSdkError({
-        operation: "settings",
-        cause: proxyConflict,
-      });
     const launchAuthEnv = yield* readClaudeLaunchArgAuthEnv(claudeSettings);
+    const conflict = yield* claudeRouteConflict(claudeSettings, cwd, claudeEnvironment, {
+      env: launchAuthEnv,
+    });
+    if (conflict)
+      return yield* new ClaudeCapabilitiesProbeSdkError({ operation: "settings", cause: conflict });
     const executablePath = yield* resolveClaudeSdkExecutablePath(
       claudeSettings.binaryPath,
       claudeEnvironment,
@@ -813,6 +807,22 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     });
   }
 
+  const conflict = yield* claudeRouteConflict(claudeSettings, cwd, resolvedEnvironment);
+  if (conflict) {
+    return buildServerProvider({
+      presentation: CLAUDE_PRESENTATION,
+      enabled: true,
+      checkedAt,
+      models: [],
+      probe: {
+        installed: true,
+        version: null,
+        status: "error",
+        auth: { status: "unknown" },
+        message: conflict,
+      },
+    });
+  }
   const versionProbe = yield* runClaudeCommand(
     claudeSettings,
     ["--version"],

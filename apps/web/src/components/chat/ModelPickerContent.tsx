@@ -546,7 +546,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (!entry) {
       return null;
     }
-    const resolvedModel = resolveSelectableModel(entry.driverKind, modelSlug, options);
+    const resolvedModel =
+      entry.snapshot.preparationCatalog === undefined
+        ? resolveSelectableModel(entry.driverKind, modelSlug, options)
+        : options.find(({ slug }) => slug === modelSlug)?.slug;
     if (!resolvedModel) return null;
     if (additive && onToggleModel) {
       onToggleModel(instanceId, resolvedModel);

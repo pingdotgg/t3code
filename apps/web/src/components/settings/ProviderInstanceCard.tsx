@@ -1,3 +1,9 @@
+import {
+  isProviderPreparationVariable,
+  PROVIDER_PREPARATION_ENV,
+  readProviderPreparationSelection,
+  withProviderPreparationSelection,
+} from "@t3tools/contracts";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { Spinner } from "~/components/ui/spinner";
 
@@ -48,14 +54,15 @@ import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { SecretSourceInput, type SecretSource } from "./SecretSourceInput";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { ManagedControl, ManagedNotice } from "../ManagedPolicy";
 import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolicy";
 import { disallowedProviderMessage, isManagedDriverAllowed } from "@t3tools/contracts";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import type {
-  ProviderClientDefinition,
-  ProviderEnvironmentField,
+import {
+  type ProviderClientDefinition,
+  type ProviderEnvironmentField,
 } from "@t3tools/provider-core/client";
 import {
   deriveProviderSettingsFields,
@@ -72,7 +79,6 @@ import { UsageAccessReads } from "../usage/UsageAccessReads";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
-import { usesCliProxy } from "./cliProxySettings.logic";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import {
   type CustomModelSave,
@@ -136,8 +142,12 @@ function makeEnvironmentDraftRow(
 }
 
 // A blank row is skipped; any other row with a bad name, or a saved secret with no name, holds back every edit.
-function environmentRowBlocksPublish(row: EnvironmentDraftRow): boolean {
+function environmentRowBlocksPublish(
+  row: EnvironmentDraftRow,
+  dedicatedNames?: ReadonlySet<string>,
+): boolean {
   const name = row.name.trim();
+  if (isProviderPreparationVariable(name) || dedicatedNames?.has(name)) return true;
   if (ENVIRONMENT_VARIABLE_NAME_PATTERN.test(name)) return false;
   return (
     name.length > 0 || row.value !== "" || row.sensitive !== true || row.valueRedacted === true
@@ -430,6 +440,7 @@ function ProviderEnvironmentFieldRow(props: {
 }
 
 export function ProviderEnvironmentSection(props: {
+  readonly dedicatedNames?: ReadonlySet<string>;
   readonly environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>;
   readonly onChange: (environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>) => void;
   /** Variables an administrator's policy pins: listed by name, never editable or removable. */
@@ -466,7 +477,7 @@ export function ProviderEnvironmentSection(props: {
   const publishRows = (nextRows: ReadonlyArray<EnvironmentDraftRow>) => {
     const published: ProviderInstanceEnvironmentVariable[] = [];
     for (const row of nextRows) {
-      if (environmentRowBlocksPublish(row)) return;
+      if (environmentRowBlocksPublish(row, props.dedicatedNames)) return;
       const name = row.name.trim();
       if (!ENVIRONMENT_VARIABLE_NAME_PATTERN.test(name)) continue;
       const { id: _id, ...rest } = row;
@@ -555,7 +566,8 @@ export function ProviderEnvironmentSection(props: {
                 spellCheck={false}
                 aria-label={gt`Environment variable name ${{ number: index + 1 }}`}
                 aria-invalid={
-                  (variable.valueRedacted !== true && environmentRowBlocksPublish(variable)) ||
+                  (variable.valueRedacted !== true &&
+                    environmentRowBlocksPublish(variable, props.dedicatedNames)) ||
                   undefined
                 }
               />
@@ -877,8 +889,14 @@ export function ProviderInstanceCard({
   const compatibility = enabled && !unavailable ? liveProvider?.compatibilityAdvisory : undefined;
   const statusKey = enabled || unavailable ? getProviderStatusKey(effectiveProvider) : "disabled";
   const statusStyle = PROVIDER_STATUS_STYLES[statusKey];
-  const useCliProxy = usesCliProxy(instance.driver, instance.config);
-  const providerSummary =
+  const selectedPreparation = readProviderPreparationSelection(instance.environment);
+  const hasPreparation = selectedPreparation !== undefined;
+  const catalog = liveProvider?.preparationCatalog;
+  const preparedCatalog = catalog?.selection === selectedPreparation ? catalog : undefined;
+  const preparationOwnsModels =
+    catalog !== undefined ||
+    (hasPreparation && (!enabled || unavailable || liveProvider === undefined));
+  const summary =
     enabled || unavailable
       ? getProviderSummary(effectiveProvider, m)
       : {
@@ -887,21 +905,9 @@ export function ProviderInstanceCard({
           })`Disabled`,
           detail: null,
         };
-  const summary =
-    !useCliProxy || !enabled || !driverOption
-      ? providerSummary
-      : {
-          headline:
-            statusKey === "ready"
-              ? gt`Using CLI proxy`
-              : statusKey === "error"
-                ? gt`CLI proxy unavailable`
-                : providerSummary.headline,
-          detail: providerSummary.detail,
-        };
   const authEmail = liveProvider?.auth.email?.trim();
   const isAuthenticated =
-    !useCliProxy && !unavailable && enabled && liveProvider?.auth.status === "authenticated";
+    !hasPreparation && !unavailable && enabled && liveProvider?.auth.status === "authenticated";
   const authLabel =
     enabled && !unavailable && liveProvider?.auth.status === "authenticated"
       ? (providerAuthLabel(liveProvider.auth, m) ?? null)
@@ -952,7 +958,7 @@ export function ProviderInstanceCard({
     : versionAdvisory?.targetVersion
       ? onInstallRecommended
       : onRunUpdate;
-  const urlAuthAction = useCliProxy || unavailable ? undefined : liveProvider?.auth.action;
+  const urlAuthAction = hasPreparation || unavailable ? undefined : liveProvider?.auth.action;
   const displayName =
     instance.displayName?.trim() || driverOption?.label || String(instance.driver);
   const accentColor = normalizeProviderAccentColor(instance.accentColor);
@@ -1004,10 +1010,11 @@ export function ProviderInstanceCard({
       return onUpdate({ ...rest, config: nextConfig } as ProviderInstanceConfig);
     },
   );
-  const modelsForDisplay = deriveProviderModelsForDisplay({
-    liveModels: liveProvider?.models,
-    customModels,
-  });
+  const modelsForDisplay = preparationOwnsModels
+    ? preparedCatalog
+      ? (liveProvider?.models ?? [])
+      : []
+    : deriveProviderModelsForDisplay({ liveModels: liveProvider?.models, customModels });
   const updateDisplayName = (value: string) => {
     const trimmed = value.trim();
     const { displayName: _omit, ...rest } = instance;
@@ -1060,8 +1067,51 @@ export function ProviderInstanceCard({
         : (rest as ProviderInstanceConfig),
     );
   };
-  const environmentFields = driverOption?.environmentFields ?? [];
+  const preparations = driverOption?.preparations ?? [];
+  const selectedId = typeof selectedPreparation === "string" ? selectedPreparation : undefined;
+  const allowPreparation =
+    !instanceLocks?.wholeEnvironment &&
+    !instanceLocks?.environmentNames.has(PROVIDER_PREPARATION_ENV) &&
+    (instance.driver !== "codex" || readCodexSetupMode(instance.config) !== "managed");
+  const choices = (allowPreparation ? preparations : []).flatMap((option) =>
+    option.presets === undefined
+      ? [{ option, value: option.pluginId, label: option.label }]
+      : option.presets.map(({ id, label }) => ({
+          option,
+          value: option.pluginId + "#" + id,
+          label: option.label + " · " + label,
+        })),
+  );
+  const choice = choices.find(({ value }) => value === selectedId);
+  const preparation = choice?.option;
+  const empty = preparations.find((option) => option.presets?.length === 0);
+  const catalogMessage =
+    enabled && !unavailable && preparedCatalog
+      ? gt`Endpoint ${{ number: preparedCatalog.endpoint }} · Startup catalog (${{ count: preparedCatalog.modelCount }})`
+      : undefined;
+  const showPreparation = hasPreparation || (allowPreparation && preparations.length > 0);
+  const preparationLabel = gt`Provider preparation`;
+  const direct = gt({ context: "provider preparation" })`Direct`;
+  const missing = hasPreparation && !preparation;
+  const selectPreparation = (pluginId: string | null) => {
+    if (pluginId === null || pluginId === "unavailable") return;
+    onUpdate(withProviderPreparationSelection(instance, pluginId === "" ? undefined : pluginId));
+  };
+  const environmentFields = [
+    ...(driverOption?.environmentFields ?? []),
+    ...(preparation?.environmentFields ?? []).filter(
+      (field) =>
+        !instance.environment?.some(
+          (variable) =>
+            variable.name === field.name && (variable.sensitive || variable.valueRedacted),
+        ),
+    ),
+  ];
   const environmentFieldNames = new Set(environmentFields.map((field) => field.name));
+  environmentFieldNames.add(PROVIDER_PREPARATION_ENV);
+  for (const { name } of instance.environment ?? []) {
+    if (isProviderPreparationVariable(name)) environmentFieldNames.add(name);
+  }
   const genericEnvironment = providerEnvironmentWithoutNames(
     instance.environment,
     environmentFieldNames,
@@ -1431,7 +1481,6 @@ export function ProviderInstanceCard({
 
   const runtimeFields = driverOption ? (
     <ProviderSettingsForm
-      existingInstance
       definition={driverOption}
       value={instance.config}
       idPrefix={`provider-instance-${instanceId}`}
@@ -1510,15 +1559,55 @@ export function ProviderInstanceCard({
         ) : null}
       </SettingsSection>
 
-      {setup || environmentFields.length > 0 ? (
+      {setup || showPreparation || environmentFields.length > 0 ? (
         <SettingsSection title={gt`Setup`}>
           {setup}
-          {environmentFields.length > 0 ? (
+          {showPreparation || environmentFields.length > 0 ? (
             <div
               inert={readOnly}
               aria-disabled={readOnly || undefined}
               className={readOnly ? "opacity-50 select-none" : undefined}
             >
+              {showPreparation ? (
+                <SettingsRow
+                  id="provider-preparation"
+                  title={preparationLabel}
+                  description={
+                    hasPreparation && unavailable
+                      ? liveProvider?.unavailableReason
+                      : missing
+                        ? gt`Choose an available preparation or return to Direct.`
+                        : preparation
+                          ? preparation.description
+                          : empty?.emptyDescription
+                  }
+                  status={missing && selectedId?.includes("/") ? selectedId : catalogMessage}
+                  control={
+                    <Select
+                      disabled={!hasPreparation && choices.length === 0}
+                      value={missing ? "unavailable" : (selectedId ?? "")}
+                      onValueChange={selectPreparation}
+                    >
+                      <SelectTrigger size="sm" aria-label={preparationLabel}>
+                        <SelectValue>
+                          {missing ? gt`Unavailable` : (choice?.label ?? direct)}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup alignItemWithTrigger={false}>
+                        <SelectItem value="">{direct}</SelectItem>
+                        {missing ? (
+                          <SelectItem value="unavailable" disabled>{gt`Unavailable`}</SelectItem>
+                        ) : null}
+                        {choices.map(({ value, label }) => (
+                          <SelectItem key={value} value={value}>
+                            {label}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  }
+                />
+              ) : null}
               {environmentFields.map((field) => (
                 <ProviderEnvironmentFieldRow
                   key={field.name}
@@ -1581,6 +1670,7 @@ export function ProviderInstanceCard({
         <div className={instanceLocks?.wholeEnvironment ? "opacity-50" : undefined}>
           <ProviderEnvironmentSection
             environment={genericEnvironment}
+            dedicatedNames={environmentFieldNames}
             onChange={updateGenericEnvironment}
             secretSources={secretSources}
             environmentId={environmentId}
@@ -1606,21 +1696,30 @@ export function ProviderInstanceCard({
       {driverOption !== undefined ? (
         <SettingsSection title={gt`Models`}>
           <div className="px-3 py-3 sm:px-4">
-            <p className="mb-3 text-xs text-muted-foreground">
-              <T>
-                Model preferences and custom models are saved on the selected environment and shared
-                across connected devices.
-              </T>
-            </p>
+            {preparationOwnsModels ? null : (
+              <p className="mb-3 text-xs text-muted-foreground">
+                <T>
+                  Model preferences and custom models are saved on the selected environment and
+                  shared across connected devices.
+                </T>
+              </p>
+            )}
             <ProviderModelsSection
-              canManageCustomModels={!readOnly}
+              key={preparationOwnsModels ? "catalog" : "direct"}
+              canManageCustomModels={!readOnly && !preparationOwnsModels}
               canWritePreferences={canWriteSettings}
               instanceId={instanceId}
               driverKind={driverKind}
               models={modelsForDisplay}
-              customModels={customModels}
+              customModels={preparationOwnsModels ? [] : customModels}
               hiddenModels={hiddenModels}
-              favoriteModels={favoriteModels}
+              favoriteModels={
+                preparationOwnsModels
+                  ? favoriteModels.filter((slug) =>
+                      modelsForDisplay.some((model) => model.slug === slug),
+                    )
+                  : favoriteModels
+              }
               modelOrder={modelOrder}
               onChange={updateCustomModels}
               onHiddenModelsChange={onHiddenModelsChange}

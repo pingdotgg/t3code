@@ -20,7 +20,6 @@ import { cn } from "../../lib/utils";
 import { Button, InlineButton } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
-import { supportsCliProxy } from "./cliProxySettings.logic";
 import { SecretInput } from "./SecretInput";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -109,13 +108,6 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["CODEX_HOME path", msg("CODEX_HOME path")],
   ["Shadow home path", msg("Shadow home path")],
   ["Launch arguments", msg("Launch arguments")],
-  ["Use CLI proxy", msg("Use CLI proxy")],
-  [
-    "Send this instance's model requests through the CLI proxy configured on this machine.",
-    msg(
-      "Send this instance's model requests through the CLI proxy configured on this machine. There is no fallback to provider sign-in, and the provider terminal is unavailable while this is on. Switching it starts a fresh provider session on the next turn.",
-    ),
-  ],
   ["CLAUDE_CONFIG_DIR path", msg("CLAUDE_CONFIG_DIR path")],
   ["Auto-compact after", msg("Auto-compact after")],
   ["Compact idle threads", msg("Compact idle threads")],
@@ -312,12 +304,8 @@ export function deriveProviderSettingsFields(
     .flatMap(({ key }) => {
       const fieldSchema = definition.settingsSchema.fields[key]!;
       const formAnnotation = readProviderSettingsFormAnnotation(fieldSchema);
-      if (
-        formAnnotation.hidden ||
-        (key === "useCliProxy" && !supportsCliProxy(definition.driverKind, value))
-      )
-        return [];
-      const control = key === "useCliProxy" ? "switch" : (formAnnotation.control ?? "text");
+      if (formAnnotation.hidden) return [];
+      const control = formAnnotation.control ?? "text";
       const visibleWhen = formAnnotation.visibleWhen;
       const controller =
         visibleWhen === undefined ? undefined : definition.settingsSchema.fields[visibleWhen.field];
@@ -587,7 +575,6 @@ export function nextProviderConfigWithFieldValue(
 
 interface ProviderSettingsFormProps {
   readonly definition: SettingsFormDefinition;
-  readonly existingInstance?: boolean;
   readonly value: unknown;
   readonly idPrefix: string;
   readonly variant: "card" | "dialog" | "settings";
@@ -886,7 +873,6 @@ function ProviderSettingsFieldRow({
 
     return (
       <SettingsRow
-        id={field.key === "useCliProxy" ? "use-cli-proxy" : undefined}
         title={
           field.control === "switch" ? field.label : <label htmlFor={inputId}>{field.label}</label>
         }
@@ -999,7 +985,6 @@ function ProviderSettingsFieldRow({
 
 export function ProviderSettingsForm({
   definition,
-  existingInstance = false,
   value,
   idPrefix,
   variant,
@@ -1008,9 +993,7 @@ export function ProviderSettingsForm({
   environmentId,
 }: ProviderSettingsFormProps) {
   const resolve = useMessages();
-  const fields = deriveProviderSettingsFields(definition, value ?? {}, resolve).filter(
-    (field) => existingInstance || field.key !== "useCliProxy",
-  );
+  const fields = deriveProviderSettingsFields(definition, value ?? {}, resolve);
   const isLocalAcp =
     definition.driverKind === "acpRegistry" &&
     readProviderConfigString(value, "source") === "local";

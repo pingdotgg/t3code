@@ -37,6 +37,7 @@ export interface ClaudeCatalogModel {
 }
 
 export interface ClaudeModelCatalog {
+  readonly exactIds?: true;
   readonly models: ReadonlyArray<ClaudeCatalogModel>;
 }
 
@@ -124,10 +125,34 @@ export function resolveClaudeModelCatalog(
 
 export const BUNDLED_CLAUDE_MODEL_CATALOG = resolveClaudeModelCatalog(undefined);
 
+export function exactClaudeModelCatalog(
+  catalog: ClaudeModelCatalog,
+  ids: ReadonlyArray<string>,
+): ClaudeModelCatalog {
+  const byId = new Map(catalog.models.map((entry) => [entry.model.slug, entry]));
+  return {
+    exactIds: true,
+    models: ids.map((slug) => {
+      const match = byId.get(slug);
+      return {
+        model: {
+          slug,
+          name: slug,
+          isCustom: false,
+          capabilities: match?.model.capabilities ?? null,
+        },
+        runtime: match?.runtime ?? {},
+        compatibility: match?.compatibility ?? {},
+      };
+    }),
+  };
+}
+
 export function scopeClaudeModelCatalog(
   catalog: ClaudeModelCatalog,
   customModels: ReadonlyArray<CustomModelSetting>,
 ): ClaudeModelCatalog {
+  if (catalog.exactIds) return catalog;
   const customEntries = readCustomModelEntries(customModels);
   if (customEntries.length === 0) return catalog;
   const customAliases = new Set(customEntries.map((entry) => entry.slug.toLowerCase()));
@@ -283,6 +308,7 @@ export function withClaudeCodeModelRoutes(
   catalog: ClaudeModelCatalog,
   reportedModels: ReadonlyArray<Pick<ClaudeModelInfo, "value" | "resolvedModel">>,
 ): ClaudeModelCatalog {
+  if (catalog.exactIds) return catalog;
   const apiModels = new Map<string, string>();
   for (const reported of reportedModels) {
     if (reported.value === "default") continue;
@@ -609,6 +635,7 @@ export function resolveClaudeCatalogApiModelId(
   catalog: ClaudeModelCatalog,
   modelSelection: ModelSelection,
 ): string {
+  if (catalog.exactIds) return modelSelection.model;
   const entry = resolveClaudeCatalogModel(catalog, modelSelection.model);
   const slug = entry?.apiModel ?? entry?.model.slug ?? modelSelection.model;
   const descriptors = getProviderOptionDescriptors({

@@ -1,4 +1,3 @@
-import { cliProxyContinuationKey } from "../CliProxyRuntime.ts";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { CodexSettings, ProviderDriverKind } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -215,6 +214,7 @@ export const CodexDriver: ProviderDriver<
     accentColor,
     environment,
     enabled,
+    preparedModelIds,
     config,
   }) {
     if (config.setupMode === "managed")
@@ -241,10 +241,7 @@ export const CodexDriver: ProviderDriver<
       yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
     );
     const homeLayout = yield* resolveCodexHomeLayout(config, processEnv);
-    const continuationIdentity = codexContinuationIdentity({
-      ...homeLayout,
-      continuationKey: cliProxyContinuationKey(homeLayout.continuationKey, processEnv),
-    });
+    const continuationIdentity = codexContinuationIdentity(homeLayout);
     let login = { changed: Deferred.makeUnsafe<void>(), account: "" };
     const stampInstance = withInstanceIdentity({
       instanceId,
@@ -426,6 +423,8 @@ export const CodexDriver: ProviderDriver<
       effectiveConfig,
       processEnv,
       snapshot.getSnapshot,
+      undefined,
+      preparedModelIds,
     );
     const probeSkills = yield* makeCodexSkillsProbe(codexHelper).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

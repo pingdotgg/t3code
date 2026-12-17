@@ -112,7 +112,6 @@ import { SettingsThreadRowsRouteScreen } from "./features/settings/SettingsThrea
 import { SettingsAppearanceRouteScreen } from "./features/settings/SettingsAppearanceRouteScreen";
 import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsClientStorageRouteScreen";
 import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
-import { SettingsCliProxyRouteScreen } from "./features/settings/SettingsCliProxyRouteScreen";
 import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
 import { AccountRouteScreen, AccountSheetHost } from "./features/layout/account-presentation";
 import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
@@ -196,7 +195,6 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsWorktrees: msg("Worktrees"),
   SettingsLabs: msg("Labs"),
   SettingsProviderAccounts: msg("Providers"),
-  SettingsCliProxy: msg("CLI proxy"),
   SettingsEnvironmentMaintenance: msg("Maintenance"),
   SettingsNotifications: msg("Notifications"),
   SettingsThreads: msg("Threads"),
@@ -317,11 +315,6 @@ const SETTINGS_SCREENS = {
   SettingsSkillsLibraryIssues: createNativeStackScreen({
     screen: SkillsLibraryIssuesRouteScreen,
     options: SEARCH_SHEET_ROUTE,
-  }),
-  SettingsCliProxy: createNativeStackScreen({
-    screen: SettingsCliProxyRouteScreen,
-    linking: "settings/cli-proxy",
-    options: settingsPage(),
   }),
   SettingsProviderAccounts: createNativeStackScreen({
     screen: SettingsProviderAccountsRouteScreen,

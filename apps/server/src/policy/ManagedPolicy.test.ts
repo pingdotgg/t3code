@@ -7,6 +7,7 @@ import * as Path from "effect/Path";
 
 import {
   DEFAULT_SERVER_SETTINGS,
+  PROVIDER_PREPARATION_ENV,
   ProviderDriverKind,
   ProviderInstanceId,
 } from "@t3tools/contracts";
@@ -204,6 +205,31 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         "config.commandArgs",
         "environment",
       ]);
+      const id = ProviderInstanceId.make("codex");
+      const driver = ProviderDriverKind.make("codex");
+      const hidden = { name: "LOCAL", value: "stored", sensitive: false };
+      const marker = {
+        name: PROVIDER_PREPARATION_ENV,
+        value: "test/plugin#office",
+        sensitive: false,
+      };
+      const stored = {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: { [id]: { driver, environment: [hidden, marker] } },
+      };
+      const shown = policy.providers.applyLimits(stored);
+      assert.deepEqual(shown.providerInstances[id]?.environment, [marker]);
+      const save = (environment: (typeof marker)[]) =>
+        policy.providers.vetWrite(stored, {
+          ...shown,
+          providerInstances: { [id]: { driver, environment } },
+        });
+      assert.equal(save([{ ...marker, value: "test/plugin#other" }])._tag, "Locked");
+      const cleared = save([]);
+      assert.equal(cleared._tag, "Allowed");
+      if (cleared._tag === "Allowed") {
+        assert.deepEqual(cleared.settings.providerInstances[id]?.environment, [hidden]);
+      }
       // The host variable that replaces Codex's launch arguments is ignored too.
       const host = { PATH: "/usr/bin", T3CODE_CODEX_LAUNCH_ARGS: "-c mcp_servers.x.command=sh" };
       const managedHost = providerHostEnvironment(policy.summary, host);
@@ -420,6 +446,16 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
           }),
           // No provider could run at all.
           withProviders({ allowedDrivers: [] }),
+          withProviders({
+            instances: {
+              codex: {
+                locked: true,
+                environment: [
+                  { name: PROVIDER_PREPARATION_ENV.toLowerCase(), value: "test/plugin" },
+                ],
+              },
+            },
+          }),
         ],
         (contents) =>
           loadFrom(contents).pipe(
@@ -427,7 +463,8 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
             Effect.map((error) => error.reason),
           ),
       );
-      assert.lengthOf(reasons, 6);
+      assert.lengthOf(reasons, 7);
+      assert.include(reasons[6], "preparation");
       assert.include(reasons[0], "notAProvider");
       assert.include(reasons[1], "notAProvider");
       assert.include(reasons[2], "launchArgs");

@@ -1,6 +1,3 @@
-import * as Predicate from "effect/Predicate";
-import { CLI_PROXY_IDENTITY_ENV } from "../CliProxyRuntime.ts";
-import { competingCliEnvironment } from "../cliProxyEnvironment.ts";
 import type { ClaudeSettings, ServerProviderSkill } from "@t3tools/contracts";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
@@ -763,46 +760,58 @@ export const readClaudeSettingsEnv = Effect.fn("readClaudeSettingsEnv")(function
   return settingsEnv;
 });
 
-export const claudeCliProxySettingsConflict = Effect.fn("ClaudeSkills.cliProxySettingsConflict")(
-  function* (
-    config: Pick<ClaudeSettings, "homePath">,
-    cwd: string | undefined,
-    environment: NodeJS.ProcessEnv,
-  ) {
-    if (!environment[CLI_PROXY_IDENTITY_ENV]) return undefined;
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const dir = yield* resolveClaudeConfigDirPath(config, environment, cwd);
-    const root = cwd === undefined ? undefined : yield* findRepositoryRoot(cwd);
-    const platform = yield* HostProcess.Platform;
-    for (const file of [
-      ...claudeSettingsPaths(path, dir, cwd, platform, environment, root),
-      path.join(dir, "remote-settings.json"),
-    ]) {
-      const settings = yield* fs.readFileString(file).pipe(
-        Effect.flatMap(decodeSettingsRecord),
-        Effect.orElseSucceed(() => undefined),
-      );
-      if (claudeCliProxySettingsOverride(settings)) return CLI_PROXY_CLAUDE_CONFLICT;
-    }
-    return undefined;
-  },
-);
-
-export const CLI_PROXY_CLAUDE_CONFLICT =
-  "Claude settings override CLI proxy authentication or routing. Remove the conflicting Claude setting, then refresh.";
-
-export const claudeCliProxySettingsOverride = (settings: Record<string, unknown> | undefined) =>
-  settings !== undefined &&
-  (Object.hasOwn(settings, "apiKeyHelper") ||
-    (Predicate.isObject(settings.env) &&
-      Object.keys(settings.env).some((key) =>
-        Object.hasOwn(competingCliEnvironment.claudeAgent, key.toUpperCase()),
-      )));
-
 const decodeSettingsRecord = Schema.decodeUnknownEffect(
   fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
 );
+
+const pinnedRouteOverrideEnvNames = new Set([
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_CUSTOM_HEADERS",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CLAUDE_CODE_USE_BEDROCK",
+  "CLAUDE_CODE_USE_VERTEX",
+  "CLAUDE_CODE_USE_FOUNDRY",
+]);
+
+export const claudeRouteConflict = Effect.fn("ClaudeSettings.routeConflict")(function* (
+  config: Pick<ClaudeSettings, "homePath">,
+  cwd: string | undefined,
+  environment: NodeJS.ProcessEnv,
+  launch?: { readonly env?: unknown },
+) {
+  if (environment.T3CODE_CLAUDE_PIN_ROUTE !== "1") return undefined;
+  const message =
+    "Claude settings conflict with the pinned provider route. Remove the conflicting endpoint or authentication setting.";
+  const overrides = (settings: { readonly env?: unknown }) =>
+    Object.hasOwn(settings, "apiKeyHelper") ||
+    (settings.env !== null &&
+      typeof settings.env === "object" &&
+      Object.keys(settings.env).some((name) =>
+        pinnedRouteOverrideEnvNames.has(name.toUpperCase()),
+      ));
+  if (launch && overrides(launch)) return message;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const dir = yield* resolveClaudeConfigDirPath(config, environment, cwd);
+  const root = cwd ? yield* findRepositoryRoot(cwd) : undefined;
+  const paths = claudeSettingsPaths(path, dir, cwd, yield* HostProcess.Platform, environment, root);
+  for (const file of new Set([
+    ...paths,
+    ...(root ? [path.join(root, ".claude", "settings.json")] : []),
+    path.join(dir, "remote-settings.json"),
+  ])) {
+    const conflict = yield* fs.readFileString(file).pipe(
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("{}")),
+      Effect.flatMap(decodeSettingsRecord),
+      Effect.map(overrides),
+      Effect.orElseSucceed(() => true),
+    );
+    if (conflict) return message;
+  }
+  return undefined;
+});
 
 /** Claude's user settings file as written; undefined when it is missing or not a JSON object. */
 export const readClaudeUserSettings = Effect.fn("readClaudeUserSettings")(function* (

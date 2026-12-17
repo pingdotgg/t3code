@@ -1276,6 +1276,61 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("rejects a pinned route conflict before starting or replacing Claude", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-pinned-route-" });
+      const settingsPath = NodePath.join(cwd, "launch-settings.json");
+      const conflictingSettings = encodeJsonString({
+        env: { ANTHROPIC_BASE_URL: "https://other.example" },
+      });
+      yield* fileSystem.writeFileString(settingsPath, conflictingSettings);
+      let closes = 0;
+      const h = yield* makeClaudeHarness({
+        settings: {
+          ...DEFAULT_CLAUDE_SETTINGS,
+          homePath: cwd,
+          launchArgs: `--settings "${settingsPath}"`,
+        },
+        environment: { T3CODE_CLAUDE_PIN_ROUTE: "1" },
+        runtimePolicy: { cwd },
+        query: {
+          onClose: () =>
+            Effect.sync(() => {
+              closes++;
+            }),
+        },
+      });
+
+      const rejectedLaunch = yield* h
+        .startTurn("Open with conflicting settings.")
+        .pipe(Effect.flip);
+      assert.nestedPropertyVal(
+        rejectedLaunch,
+        "cause.cause",
+        "Claude settings conflict with the pinned provider route. Remove the conflicting endpoint or authentication setting.",
+      );
+      assert.equal(h.claude.processCount(), 0);
+
+      yield* fileSystem.writeFileString(settingsPath, "{}");
+      yield* h.startTurn("Open with compatible settings.");
+      yield* h.finishTurn();
+      yield* fileSystem.writeFileString(settingsPath, conflictingSettings);
+      const rejectedReplacement = yield* h
+        .startTurn("Replace the active process.", {
+          modelSelection: CLAUDE_TEST_RESTART_MODEL_SELECTION,
+        })
+        .pipe(Effect.flip);
+      assert.nestedPropertyVal(
+        rejectedReplacement,
+        "cause.cause",
+        "Claude settings conflict with the pinned provider route. Remove the conflicting endpoint or authentication setting.",
+      );
+      assert.equal(h.claude.processCount(), 1);
+      assert.equal(closes, 0);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "opens each turn's Claude process inside the installation gate and emits startup phases",
     () =>

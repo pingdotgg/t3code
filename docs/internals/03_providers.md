@@ -75,6 +75,18 @@ and permission claims match what the protocol can enforce.
 - **T3 MCP tools.** Inject the thread's authenticated MCP server so agents can reach T3 tools, and
   keep turns working if that server is unreachable.
 
+## Provider preparations
+
+The Node plugin owns setup for an account that selects a preparation. The account keeps its saved
+provider configuration. The host passes the declared non-secret settings and instance variables to
+the plugin and keeps the resulting launch inputs in the instance's scope. When a selected
+preparation is unavailable, the account stays unavailable until it can be prepared or the selection
+changes.
+
+When a preparation supplies a catalog, publish the endpoint's model IDs exactly. Drivers may
+supply capabilities for matching IDs. Clients receive the catalog and public preset choices from
+the server, so consuming the prepared provider does not require executing a plugin on the client.
+
 ## Model manifest
 
 The bundled [`model-manifest.json`](../../apps/server/src/provider/model-manifest.json) enables

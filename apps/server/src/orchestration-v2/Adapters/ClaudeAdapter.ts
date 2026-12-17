@@ -1,9 +1,3 @@
-import { CLI_PROXY_IDENTITY_ENV } from "../../provider/CliProxyRuntime.ts";
-import {
-  claudeCliProxySettingsConflict,
-  claudeCliProxySettingsOverride,
-  CLI_PROXY_CLAUDE_CONFLICT,
-} from "../../provider/Drivers/ClaudeSkills.ts";
 import * as Layer from "effect/Layer";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
@@ -223,6 +217,7 @@ import {
   claudeLaunchArgDirectories,
   claudeLaunchArgParseOptions,
   claudeLaunchArgPluginDirectories,
+  claudeRouteConflict,
   customClaudeApiEndpointHost,
   discoverClaudeSkills,
   readClaudeEnabledPlugins,
@@ -230,6 +225,7 @@ import {
 } from "../../provider/Drivers/ClaudeSkills.ts";
 import { claudePstackPluginOverrides } from "../../pstack/nativePlugins.ts";
 import {
+  claudeAliasOverrideEnv,
   compileClaudeModelSelection,
   type CompiledClaudeModelSelection,
 } from "../../claudeModelOptions.ts";
@@ -2850,15 +2846,7 @@ export function makeClaudeQueryOptions(input: {
           ...(typeof querySettings === "object" && querySettings !== null ? querySettings : {}),
           autoCompactWindow: Number(autoCompactWindow),
         } as ClaudeSdkSettings);
-  // Claude Code expands a bare alias to its own model, so a custom model with an alias's name
-  // pins the alias to itself.
-  const aliasOverrideEnv =
-    compiledSelection.pinnedAlias === undefined
-      ? undefined
-      : {
-          [`ANTHROPIC_DEFAULT_${compiledSelection.pinnedAlias.toUpperCase()}_MODEL`]:
-            compiledSelection.pinnedAlias,
-        };
+  const aliasOverrideEnv = claudeAliasOverrideEnv(compiledSelection.pinnedAlias);
   // A settings file path cannot take extra keys, so it goes through unchanged.
   const effectiveQuerySettings =
     (input.toolSearchOverride === undefined &&
@@ -15390,9 +15378,25 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             fileSystem,
             path,
           });
+          const checkLaunchRoute = (settings: Effect.Success<typeof readLaunchSettings>) =>
+            claudeRouteConflict(
+              adapterOptions.settings,
+              turnInput.runtimePolicy.cwd ?? undefined,
+              adapterOptions.environment,
+              settings,
+            ).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+              Effect.flatMap((conflict) =>
+                conflict === undefined
+                  ? Effect.void
+                  : Effect.fail(queryRunnerError(conflict, "open")),
+              ),
+            );
           let launchArgSettings = reuseLaunchSettings
             ? existing.launchArgSettings
             : yield* readLaunchSettings;
+          yield* checkLaunchRoute(launchArgSettings);
           let catalog = yield* routeModelCatalog(
             modelCatalog,
             turnInput.runtimePolicy.cwd,
@@ -15472,6 +15476,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
           if (reuseLaunchSettings) {
             launchArgSettings = yield* readLaunchSettings;
+            yield* checkLaunchRoute(launchArgSettings);
             catalog = yield* routeModelCatalog(
               modelCatalog,
               turnInput.runtimePolicy.cwd,
@@ -15557,21 +15562,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   launchArgSettings?.enabledPlugins,
                 )
               : undefined;
-          if (adapterOptions.environment[CLI_PROXY_IDENTITY_ENV]) {
-            const conflict =
-              (yield* claudeCliProxySettingsConflict(
-                adapterOptions.settings,
-                turnInput.runtimePolicy.cwd ?? undefined,
-                adapterOptions.environment,
-              ).pipe(
-                Effect.provideService(FileSystem.FileSystem, fileSystem),
-                Effect.provideService(Path.Path, path),
-              )) ??
-              (claudeCliProxySettingsOverride(launchArgSettings)
-                ? CLI_PROXY_CLAUDE_CONFLICT
-                : undefined);
-            if (conflict !== undefined) return yield* queryRunnerError(conflict, "open");
-          }
           const launchSdkSettings =
             launchArgSettings === undefined
               ? undefined

@@ -50,7 +50,7 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 
 Open **Settings → Providers → Usage providers → Add hub**, choose the environment, and enter the hub URL and management key. Pools Codex, Claude, and Grok accounts under **Usage → Limits** (including Codex **Use reset**). Configure the provider's endpoint to the same URL if you want threads to display that hub's limits.
 
-The management key only reads usage. It is a different key from the client key that [routes Claude](./providers-claude.md#use-an-existing-cli-proxy) and [Codex](./providers-codex.md#use-an-existing-cli-proxy) turns through the proxy, and adding a hub does not route turns.
+The management key grants access to usage data. Use the hub’s management key here.
 
 ## Connect an HTTP quota source
 

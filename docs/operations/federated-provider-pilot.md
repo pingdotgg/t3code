@@ -53,6 +53,17 @@ Each release declares its plugin ID, release ID, host API version, exact Effect 
 
 In Settings → Providers → Add provider, expand the provider list and choose **Federation fixture**. It has an Endpoint, Model, and Account note form supplied by the remote client schema. Save an account with a recognizable name and configuration. The fixture publishes its configured model and resolves the host's `ProviderHost` service; it is a conformance provider without chat sessions or text generation. Grok Build still requires its usual sign-in for an actual conversation. Historical Grok ACP threads remain readable; this release does not reactivate the retired driver.
 
+## Route one account through an external plugin
+
+Use a format 2 release that declares provider preparations. Format 1 driver releases still work. The plugin runs as trusted code on the server.
+
+1. Serve the complete Node artifact directory over HTTPS or loopback HTTP. If the archive uses a relative `artifacts.node.entry`, set that entry in the selection to the absolute manifest URL. Keep the archive unchanged.
+2. Stage the matching browser subtree at `artifacts.web.entry` on the application origin. For a packaged release with a `public/federation/installed` directory, copy its contents to `apps/web/public/federation/installed` before building. Keep only the releases you plan to serve there.
+3. Set `T3CODE_PROVIDER_PLUGINS` to the same JSON selection for the server and web build. Keep credentials out of the selection. Configure profiles on the server as directed by the plugin, then restart the server and rebuild or restart the web client.
+4. Open **Settings → Providers** and choose a profile under **Provider preparation** on one account. For CPA, use an unmanaged Codex or Claude Code account without manual routing overrides. Check the endpoint number, model count and provider status. The catalog uses the endpoint's exact IDs. A successful catalog read does not verify generation.
+
+Accounts that used the retired CLI proxy stay unavailable until you choose a profile or **Direct**. T3 does not send old credentials to the plugin. **Direct** restores the account's saved launch settings, including any manual overrides. Picker preferences follow the account across profiles for matching model IDs. Missing profiles never fall back to Direct. Restart after changing profile names. Disable and re-enable an account to refresh its startup catalog.
+
 ## Availability, saved accounts, and release changes
 
 The server reports selected plugin identities and availability in the initial server configuration. The client compares that announcement with its loaded browser release for each connected environment, including subsequent provider updates. A mismatch parks the provider and reports **“The client and device need the same provider plugin release.”** A selected server artifact that is missing or invalid reports **“This provider's plugin is unavailable on this device.”** Other providers and existing threads remain available.

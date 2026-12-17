@@ -224,7 +224,6 @@
   "apps/server/src/project/knowledge/MemoryCuration.test.ts",
   "apps/server/src/project/knowledge/ProjectKnowledge.test.ts",
   "apps/server/src/project/knowledge/delivery.test.ts",
-  "apps/server/src/provider/CliProxyRuntime.test.ts",
   "apps/server/src/provider/Drivers/ClaudeDriver.test.ts",
   "apps/server/src/provider/Drivers/CodexDriver.test.ts",
   "apps/server/src/provider/ProviderRegistry.test.ts",

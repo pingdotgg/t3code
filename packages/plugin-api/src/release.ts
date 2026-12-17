@@ -1,18 +1,12 @@
 import { ProviderDriverKind } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
+import { Identifier, LocalId, PluginId } from "./identifier.ts";
+import { ProviderPreparationDeclaration } from "./providerPreparation.ts";
+
 export const PROVIDER_PLUGIN_API_VERSION = "1";
 export const BUILT_IN_PROVIDER_PLUGIN_ID = "t3/builtin";
 
-const Identifier = Schema.String.check(
-  Schema.isNonEmpty(),
-  Schema.isTrimmed(),
-  Schema.isMaxLength(128),
-);
-const PluginId = Identifier.check(
-  Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9._-]*(?:\/[a-zA-Z][a-zA-Z0-9._-]*)+$/),
-);
-const LocalId = Identifier.check(Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9._-]*$/));
 const Order = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const Artifact = Schema.Struct({
   entry: Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed()),
@@ -32,12 +26,12 @@ export const ProviderOwnership = Schema.Struct({
 export type ProviderOwnership = typeof ProviderOwnership.Type;
 
 export const ProviderPluginRelease = Schema.Struct({
-  format: Schema.Literal(1),
+  format: Schema.Literals([1, 2]),
   pluginId: PluginId,
   releaseId: Identifier,
   hostApiVersion: Identifier,
   effectVersion: Identifier,
-  providers: Schema.NonEmptyArray(
+  providers: Schema.Array(
     Schema.Struct({
       localId: LocalId,
       driverKind: ProviderDriverKind,
@@ -45,8 +39,20 @@ export const ProviderPluginRelease = Schema.Struct({
       usageOrder: Schema.optionalKey(Order),
     }),
   ),
+  preparations: Schema.optionalKey(
+    Schema.NonEmptyArray(ProviderPreparationDeclaration).check(Schema.isMaxLength(32)),
+  ),
   artifacts: Schema.Struct({ node: Artifact, web: Artifact }),
-});
+}).check(
+  Schema.makeFilter(
+    (release) =>
+      (release.format >= 2 || release.preparations === undefined) &&
+      (release.providers.length > 0 || (release.preparations?.length ?? 0) > 0),
+    {
+      message: "Provider preparations require format 2 and releases must contribute a capability.",
+    },
+  ),
+);
 export type ProviderPluginRelease = typeof ProviderPluginRelease.Type;
 
 export const ProviderPluginSelection = Schema.Struct({
@@ -168,6 +174,24 @@ export function planProviderOwnership(
       throw new Error(`Plugin '${release.pluginId}' has more than one selected release.`);
     }
     pluginIds.add(release.pluginId);
+    const preparationIds = new Set<string>();
+    const preparationDrivers = new Set<ProviderDriverKind>();
+    for (const preparation of release.preparations ?? []) {
+      if (
+        release.pluginId === BUILT_IN_PROVIDER_PLUGIN_ID ||
+        preparationIds.has(preparation.localId) ||
+        preparation.driverKinds.some((kind) => preparationDrivers.has(kind)) ||
+        new Set(preparation.driverKinds).size !== preparation.driverKinds.length ||
+        new Set(preparation.configFields).size !== preparation.configFields.length ||
+        new Set(preparation.environmentNames).size !== preparation.environmentNames.length
+      ) {
+        throw new Error(
+          "Provider preparation declarations must have unique identities and fields.",
+        );
+      }
+      preparationIds.add(preparation.localId);
+      for (const kind of preparation.driverKinds) preparationDrivers.add(kind);
+    }
     const localIds = new Set<string>();
     const driverIds = new Set<ProviderDriverKind>();
     for (const provider of release.providers) {

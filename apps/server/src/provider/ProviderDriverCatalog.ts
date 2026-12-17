@@ -4,9 +4,13 @@ import { ProviderPluginSelection } from "@t3tools/plugin-api/release";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import * as ServerConfig from "../config.ts";
+import type { PreparedProviderInputs } from "../plugins/providerPreparation.ts";
 import { loadProviderPlugins } from "../plugins/providerPlugins.ts";
 import { ProviderPluginError } from "../plugins/ProviderPluginError.ts";
 import { reserveProviderOwnership } from "../plugins/providerOwnership.ts";
@@ -26,6 +30,7 @@ export class ProviderDriverCatalog extends Context.Reference<{
   readonly usageDrivers: ReadonlyArray<
     AnyProviderDriver<BuiltInDriversEnv, BuiltInUsageReadersEnv>
   >;
+  readonly preparedInputs?: PreparedProviderInputs;
   readonly providerPlugins?: ReadonlyArray<ServerProviderPlugin>;
 }>("t3/provider/ProviderDriverCatalog", {
   defaultValue: () => ({ drivers: BUILT_IN_DRIVERS, usageDrivers: BUILT_IN_USAGE_DRIVERS }),
@@ -41,9 +46,11 @@ export const layer = Layer.unwrap(
       );
       const owners = yield* reserveProviderOwnership(selection);
       restoreProviderSecretFields(owners);
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const presetSource = { stateDir, fs: yield* FileSystem.FileSystem, path: yield* Path.Path };
       return Layer.effect(
         ProviderDriverCatalog,
-        loadProviderPlugins(selection, undefined, owners).pipe(
+        loadProviderPlugins(selection, undefined, owners, presetSource).pipe(
           // What a loaded artifact declared about its secrets must survive a later cold start.
           Effect.tap((catalog) => reserveProviderOwnership(selection, catalog.owners)),
         ),

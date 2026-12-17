@@ -8,7 +8,10 @@ import {
 import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { connectionErrorText, connectionStatusTitle } from "@t3tools/client-runtime/connection";
-import { providerPluginUnavailableReason } from "@t3tools/client-runtime/provider-plugins";
+import {
+  getProviderPluginClients,
+  providerPluginUnavailableReason,
+} from "@t3tools/client-runtime/provider-plugins";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
   errorDisplayMessage,
@@ -27,9 +30,11 @@ import {
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
   type ProjectId,
+  readProviderPreparationSelection,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
   type ServerProvider,
+  type ServerProviderPlugin,
   resolveEnvironmentMachineKind,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
@@ -107,7 +112,6 @@ import { ExpandableText } from "./ExpandableText";
 import { IntervalSecondsField } from "./IntervalSecondsField";
 import { ProviderInstanceCard } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
-import { supportsCliProxy, usesCliProxy } from "./cliProxySettings.logic";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
 import { UsageProviderSettings } from "./UsageProviderSettings";
 import { ProviderSetupSection, readAntigravityAuthMethod } from "./ProviderSetupSection";
@@ -391,7 +395,7 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
       (searchTargetId === searchableSetting("provider-health-check-interval").id ||
         searchTargetId === searchableSetting("provider-auto-update").id ||
         searchTargetId === searchableSetting("usage-providers").id ||
-        searchTargetId === searchableSetting("use-cli-proxy").id) &&
+        searchTargetId === searchableSetting("provider-preparation").id) &&
       !selectedEnvironmentCanRenderSettings &&
       searchableEnvironmentId !== undefined
     ) {
@@ -564,6 +568,26 @@ function AccessGatedProviderSettings({
   );
 }
 
+function devicePreparationOptions(
+  driver: ProviderDriverKind,
+  remotePlugins: ReadonlyArray<ServerProviderPlugin> | undefined,
+) {
+  const localPlugins = getProviderPluginClients();
+  return (providerClients.get(driver)?.preparations ?? []).flatMap((option) => {
+    const local = localPlugins.find((plugin) => plugin.pluginId === option.pluginId);
+    const remote = remotePlugins?.find((plugin) => plugin.pluginId === option.pluginId);
+    if (
+      !local?.available ||
+      !remote?.available ||
+      local.releaseId !== remote.releaseId ||
+      local.hostApiVersion !== remote.hostApiVersion
+    )
+      return [];
+    const presets = remote.preparationPresets?.find((row) => row.driverKinds.includes(driver));
+    return presets ? [{ ...option, presets: presets.choices }] : [option];
+  });
+}
+
 const NO_PROJECT_IDS: readonly ProjectId[] = [];
 const NO_FAVORITES: UnifiedSettings["favorites"] = [];
 
@@ -587,6 +611,12 @@ export function EnvironmentProviderSettings({
   const gt = useGT();
   const registry = useContext(RegistryContext);
   const settings = useEnvironmentSettings(environmentId);
+  const remotePlugins = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.providerPlugins,
+  );
+  const searchTargetId = useSettingsSearchTargetId();
+  const [previousSearchTarget, setPreviousSearchTarget] = useState<string | null>(null);
   const managedPolicy = useManagedPolicy(environmentId);
   // A policy that allows no provider leaves nothing to add.
   const canAddProvider =
@@ -832,22 +862,20 @@ export function EnvironmentProviderSettings({
   const selectedRow =
     rows.find((row) => row.instanceId === selectedInstanceId) ??
     (targetInstanceMissing ? null : (rows[0] ?? null));
-  const searchTargetId = useSettingsSearchTargetId();
-  const [previousSearchTarget, setPreviousSearchTarget] = useState<string | null>(null);
   if (searchTargetId !== previousSearchTarget) {
     setPreviousSearchTarget(searchTargetId);
-    if (
-      searchTargetId === "use-cli-proxy" &&
-      !targetInstanceMissing &&
-      !supportsCliProxy(selectedRow?.driver, selectedRow?.explicitInstance?.config)
-    ) {
-      const eligible = rows.find((row) =>
-        supportsCliProxy(row.driver, row.explicitInstance?.config),
-      );
-      if (eligible) setSelectedInstanceId(eligible.instanceId);
+    if (searchTargetId === "provider-preparation" && targetInstanceId === undefined) {
+      const hasSelector = (row: InstanceRow) =>
+        readProviderPreparationSelection(row.explicitInstance?.environment) !== undefined ||
+        ((row.driver !== "codex" ||
+          readCodexSetupMode(row.explicitInstance?.config) !== "managed") &&
+          devicePreparationOptions(row.driver, remotePlugins).length > 0);
+      if (!selectedRow || !hasSelector(selectedRow)) {
+        const eligible = rows.find(hasSelector);
+        if (eligible) setSelectedInstanceId(eligible.instanceId);
+      }
     }
   }
-
   const persistInstance = async (
     instanceId: ProviderInstanceId,
     next: ProviderInstanceConfig,
@@ -1378,7 +1406,10 @@ function ProviderInstanceRow({
       ? allProjects.filter((project) => project.environmentId === environmentId)
       : undefined;
   const instance = explicitInstance ?? { driver };
-  const driverOption = pluginUnavailable === undefined ? providerClients.get(driver) : undefined;
+  const client = pluginUnavailable === undefined ? providerClients.get(driver) : undefined;
+  const driverOption = client?.preparations
+    ? { ...client, preparations: devicePreparationOptions(driver, serverConfig?.providerPlugins) }
+    : client;
   const updateCandidate =
     liveProvider !== undefined &&
     (isProviderSettingsUpdateCandidate(liveProvider) ||
@@ -1488,7 +1519,7 @@ function ProviderInstanceRow({
           />
         ) : mode === "editor" &&
           !readOnly &&
-          !usesCliProxy(instance.driver, instance.config) &&
+          readProviderPreparationSelection(instance.environment) === undefined &&
           liveProvider &&
           (liveProvider.setup?.canAuthenticate ||
             (liveProvider.driver === "acpRegistry" && liveProvider.installed)) ? (

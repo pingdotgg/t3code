@@ -4,6 +4,7 @@ import {
   CodexSettings,
   defaultInstanceIdForDriver,
   disallowedProviderMessage,
+  isProviderPreparationVariable,
   type ManagedProviderInstance,
   type ManagedProviderLimits,
   type ManagedPolicySummary,
@@ -292,9 +293,14 @@ const overlayInstance = (
   const pinnedByName = new Map(
     pinnedEnvironment.map((variable) => [variableKey(variable.name), variable]),
   );
-  const environment: Array<NonNullable<ProviderInstanceConfig["environment"]>[number]> =
-    rule.environment === "all" ? pinnedEnvironment : [];
-  if (rule.environment !== "all") {
+  const environment: ProviderInstanceEnvironmentVariable[] = [];
+  if (rule.environment === "all") {
+    environment.push(...pinnedEnvironment);
+    // Keep the selection visible so the registry blocks it instead of launching a direct account.
+    for (const variable of instance.environment ?? []) {
+      if (isProviderPreparationVariable(variable.name)) environment.push(variable);
+    }
+  } else {
     const seen = new Set<string>();
     // A user's override would replace launch arguments the administrator locked.
     const overrides = rule.config.includes("launchArgs")
@@ -359,6 +365,12 @@ export function makeManagedProviders(
       };
     }
     const names = (pin.environment ?? []).map((variable) => variableKey(variable.name));
+    if (names.some(isProviderPreparationVariable)) {
+      return {
+        _tag: "Invalid",
+        reason: `instances.${driver}.environment cannot select a provider preparation`,
+      };
+    }
     if (new Set(names).size !== names.length) {
       return { _tag: "Invalid", reason: `instances.${driver}.environment repeats a variable` };
     }
@@ -477,12 +489,20 @@ export function makeManagedProviders(
       !variable.sensitive &&
       pinned.some((pin) => pin.name === variable.name && pin.value === variable.value);
     if (rule.environment === "all") {
-      // Only the pinned variables were shown, so the user's own stay as stored.
+      const storedEnvironment = stored?.environment ?? [];
       for (const variable of next.environment ?? []) {
         if (echoed(variable) || storedUnchanged(variable)) continue;
         return { _tag: "Locked", path: `providerInstances.${instanceId}.environment` };
       }
-      return { _tag: "Kept", environment: stored?.environment ?? [] };
+      const hasSelection = next.environment?.some(({ name }) =>
+        isProviderPreparationVariable(name),
+      );
+      return {
+        _tag: "Kept",
+        environment: hasSelection
+          ? storedEnvironment
+          : storedEnvironment.filter(({ name }) => !isProviderPreparationVariable(name)),
+      };
     }
     let environment: ReadonlyArray<ProviderInstanceEnvironmentVariable> = next.environment ?? [];
     for (const variable of pinned) {

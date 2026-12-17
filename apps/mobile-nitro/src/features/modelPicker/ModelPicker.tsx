@@ -133,8 +133,11 @@ export function useThreadPicks(ref: ThreadRef | null) {
   const selection: ModelSelection | null =
     settings.modelSelection ??
     (shell
-      ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
-          defaultNewThreadModel(config, project),
+      ? resolveUnstartedThreadModelSelection(
+          shell,
+          config?.providers ?? [],
+          () => defaultNewThreadModel(config, project),
+          config?.settings.providerInstances,
         )
       : null) ??
     (draftProjectId ? defaultNewThreadModel(config, project) : null);

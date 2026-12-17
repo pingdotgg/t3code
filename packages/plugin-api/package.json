@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./provider-preparation": {
+      "types": "./src/providerPreparation.ts",
+      "import": "./src/providerPreparation.ts"
+    },
     "./release": {
       "types": "./src/release.ts",
       "import": "./src/release.ts"

@@ -370,7 +370,7 @@ export function ProviderModelsSection({
           />
         ) : null}
         <div className="flex items-center gap-2">
-          {builtInModels.length > 0 ? (
+          {canWritePreferences && builtInModels.length > 0 ? (
             <Button
               type="button"
               size="xs"
@@ -413,7 +413,7 @@ export function ProviderModelsSection({
               : ""}
           </span>
         </div>
-        {driverKind !== "antigravity" && !isAdding ? (
+        {canManageCustomModels && driverKind !== "antigravity" && !isAdding ? (
           <Button
             type="button"
             size="xs-multiline"

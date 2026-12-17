@@ -8,6 +8,7 @@ import {
   type ModelSelection,
   type ServerConfig,
   type ServerSettings,
+  withProviderPreparationSelection,
 } from "@t3tools/contracts";
 
 import {
@@ -22,6 +23,98 @@ import {
 } from "./modelOptions";
 
 describe("mobile model options", () => {
+  it("applies picker visibility and order to exact prepared endpoint IDs", () => {
+    const instanceId = ProviderInstanceId.make("codex_work");
+    const driver = ProviderDriverKind.make("codex");
+    const route = "example/preparation#office";
+    const models = ["vendor/GPT-6", "Vendor/Next"].map((slug) => ({
+      slug,
+      name: slug,
+      isCustom: false,
+      capabilities: null,
+    }));
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: { [instanceId]: withProviderPreparationSelection({ driver }, route) },
+      providerModelPreferences: {
+        [instanceId]: {
+          hiddenModels: [models[0]!.slug],
+          modelOrder: [models[1]!.slug],
+        },
+      },
+    };
+    const config = {
+      settings,
+      providers: [
+        {
+          instanceId,
+          driver,
+          enabled: true,
+          installed: true,
+          status: "ready",
+          auth: { status: "authenticated" },
+          models,
+          preparationCatalog: { selection: route, endpoint: 1, modelCount: 2 },
+        },
+      ],
+    } as unknown as ServerConfig;
+    const oldSelection = { instanceId, model: "old/custom" };
+    expect(
+      buildModelOptions(config, oldSelection, undefined, null).map(({ slug, label }) => [
+        slug,
+        label,
+      ]),
+    ).toEqual([["Vendor/Next", "Vendor/Next"]]);
+    expect(
+      buildModelOptions(config, oldSelection, undefined, null, true).map(({ slug, isHidden }) => [
+        slug,
+        isHidden,
+      ]),
+    ).toEqual([
+      ["Vendor/Next", false],
+      ["vendor/GPT-6", true],
+    ]);
+    expect(isModelSelectionUnavailable(config, oldSelection, null)).toBe(true);
+    const currentSelection = { instanceId, model: "Vendor/Next" };
+    expect(isModelSelectionUnavailable(config, currentSelection, null)).toBe(false);
+    for (const change of [
+      { installed: false },
+      { auth: { status: "unauthenticated" as const } },
+      { availability: "unavailable" as const },
+    ]) {
+      const offline = {
+        ...config,
+        providers: config.providers.map((provider) => ({ ...provider, ...change })),
+      };
+      expect(buildModelOptions(offline, currentSelection, undefined, null)).toEqual([]);
+      expect(isModelSelectionUnavailable(offline, currentSelection, null)).toBe(true);
+    }
+    const staleConfig = {
+      ...config,
+      settings: {
+        ...settings,
+        providerInstances: {
+          [instanceId]: withProviderPreparationSelection({ driver }, "example/preparation#home"),
+        },
+      },
+    };
+    expect(buildModelOptions(staleConfig, currentSelection, undefined, null)).toEqual([]);
+    expect(isModelSelectionUnavailable(staleConfig, currentSelection, null)).toBe(true);
+    const unavailableConfig = {
+      ...config,
+      providers: config.providers.map((provider) => ({
+        ...provider,
+        availability: "unavailable" as const,
+        installed: false,
+        models: [],
+      })),
+    };
+    expect(resolveDefaultableModelSelection(unavailableConfig, oldSelection, null)).toBe(
+      oldSelection,
+    );
+    expect(isModelSelectionUnavailable(unavailableConfig, oldSelection, null)).toBe(true);
+  });
+
   it("reuses options for the same config and rebuilds them for a pushed one", () => {
     const provider = {
       instanceId: "codex",
@@ -488,6 +581,18 @@ describe("synchronized mobile model visibility", () => {
         )?.isUnavailable,
       ).toBe(true);
       expect(isModelSelectionUnavailable(config, disallowed, null)).toBe(true);
+      const prepared = {
+        ...config,
+        providers: config.providers.map((provider) => ({
+          ...provider,
+          preparationCatalog: {
+            selection: "example/preparation#office",
+            endpoint: 1,
+            modelCount: 1,
+          },
+        })),
+      };
+      expect(isModelSelectionUnavailable(prepared, disallowed, null)).toBe(true);
       expect(describeUnavailableModelSelection(config, disallowed, null)).toEqual({
         title: "Provider not allowed",
         detail: "Example Corp's policy does not allow the Claude provider. Choose another model.",

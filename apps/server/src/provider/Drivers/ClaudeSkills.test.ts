@@ -5,12 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import { CLI_PROXY_IDENTITY_ENV } from "../CliProxyRuntime.ts";
-import {
-  claudeCliProxySettingsConflict,
-  CLI_PROXY_CLAUDE_CONFLICT,
-  discoverClaudeSkills as discoverSkills,
-} from "./ClaudeSkills.ts";
+import { claudeRouteConflict, discoverClaudeSkills as discoverSkills } from "./ClaudeSkills.ts";
 
 // Windows makes the managed directory fixture-controlled without reading host policy or skills.
 const discoverClaudeSkills = (
@@ -32,32 +27,37 @@ const writeSkill = Effect.fn(function* (
   yield* fs.writeFileString(path.join(skillDir, "SKILL.md"), contents);
 });
 
-it.layer(NodeServices.layer)("Claude CLI proxy settings", (it) => {
-  it.effect("rejects a settings file redirect without disclosing the configured value", () =>
+it.layer(NodeServices.layer)("pinned Claude routes", (it) => {
+  it.effect("checks current project, user and launch settings only for a pinned route", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-proxy-" });
-      const settingsPath = path.join(homePath, "settings.json");
-      const check = (env: NodeJS.ProcessEnv) =>
-        claudeCliProxySettingsConflict({ homePath }, undefined, env).pipe(
-          Effect.provideService(HostProcess.Platform, "win32"),
-        );
-      const proxyEnv = {
-        [CLI_PROXY_IDENTITY_ENV]: "hash",
-        ANTHROPIC_AUTH_TOKEN: "proxy-secret-sentinel",
-      };
-      yield* fs.writeFileString(settingsPath, '{"env":{"OTHER":"ok"}}');
-      assert.isUndefined(yield* check(proxyEnv));
+      const homePath = yield* fs.makeTempDirectoryScoped();
+      const cwd = path.join(homePath, "project");
+      const settings = path.join(cwd, ".claude", "settings.local.json");
+      yield* fs.makeDirectory(path.dirname(settings), { recursive: true });
+      const check = (pin: boolean, launch?: { env: Record<string, string> }) =>
+        claudeRouteConflict(
+          { homePath },
+          cwd,
+          pin ? { T3CODE_CLAUDE_PIN_ROUTE: "1" } : {},
+          launch,
+        ).pipe(Effect.provideService(HostProcess.Platform, "win32"));
+      assert.isUndefined(yield* check(true));
       yield* fs.writeFileString(
-        settingsPath,
-        '{"env":{"ANTHROPIC_BASE_URL":"https://other.example.test"}}',
+        settings,
+        JSON.stringify({ env: { anthropic_base_url: "https://other.example" } }),
       );
-      const conflict = yield* check(proxyEnv);
-      assert.equal(conflict, CLI_PROXY_CLAUDE_CONFLICT);
-      assert.notInclude(conflict ?? "", "proxy-secret-sentinel");
-      assert.notInclude(conflict ?? "", "other.example.test");
-      assert.isUndefined(yield* check({}));
+      assert.isUndefined(yield* check(false));
+      assert.isString(yield* check(true));
+      yield* fs.writeFileString(settings, JSON.stringify({ env: { LANG: "C" } }));
+      assert.isUndefined(yield* check(true));
+      assert.isString(yield* check(true, { env: { ANTHROPIC_AUTH_TOKEN: "" } }));
+      yield* fs.writeFileString(
+        path.join(homePath, "settings.json"),
+        JSON.stringify({ apiKeyHelper: "unused" }),
+      );
+      assert.isString(yield* check(true));
     }),
   );
 });

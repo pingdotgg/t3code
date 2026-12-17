@@ -27,7 +27,6 @@ export type SettingsPath =
   | "/settings/diffs"
   | "/settings/keybindings"
   | "/settings/snap-shot"
-  | "/settings/cli-proxy"
   | "/settings/providers"
   | "/settings/tools"
   | "/settings/threads"
@@ -111,7 +110,6 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers"),
-  "/settings/cli-proxy": msg("CLI proxy"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
@@ -161,7 +159,6 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     heading: msg("Agents"),
     paths: [
       "/settings/providers",
-      "/settings/cli-proxy",
       "/settings/tools",
       "/settings/threads",
       "/settings/browser",
@@ -1347,17 +1344,10 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
-    id: "cli-proxy",
-    title: msg("CLI proxy"),
-    to: "/settings/cli-proxy",
-    searchTerms: [msg("CLIProxyAPI connection addresses client API key add edit remove")],
-    providerSettingsOnly: true,
-  },
-  {
-    id: "use-cli-proxy",
-    title: msg("Use CLI proxy"),
+    id: "provider-preparation",
+    title: msg("Provider preparation"),
     to: "/settings/providers",
-    searchTerms: [msg("Claude Codex instance runtime external proxy sign-in")],
+    searchTerms: [msg("provider account route profile endpoint model catalog")],
     providerSettingsOnly: true,
   },
   {
@@ -1868,7 +1858,6 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/snap-shot": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
-  "/settings/cli-proxy": null,
   "/settings/threads": null,
   "/settings/browser": null,
   "/settings/devices": null,
@@ -1908,7 +1897,6 @@ const MOVED_SECTION_ANCHORS: ReadonlyMap<string, SettingsPath> = new Map([
 
 /** Where an old settings link now lives. Its anchor finds the page its row moved to. */
 export function movedSettingsPath(pathname: string, hash: string): SettingsPath | null {
-  if (pathname === "/settings/providers" && hash === "cli-proxy") return "/settings/cli-proxy";
   if (pathname === "/settings/providers" && hash === "skills-library") return "/settings/labs";
   if (!SPLIT_SETTINGS_PATHS.has(pathname)) return null;
   const items: readonly SettingsSearchItem[] = SETTINGS_SEARCH_ITEMS;

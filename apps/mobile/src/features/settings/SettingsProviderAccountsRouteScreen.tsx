@@ -1,3 +1,4 @@
+import { providerPreparationPresetChoices } from "@t3tools/client-runtime/provider-plugins";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -10,6 +11,7 @@ import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
   PROVIDER_DISPLAY_NAMES,
+  readProviderPreparationSelection,
   type ProviderAuthResponse,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -38,7 +40,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
-import { CliProxySwitchRow } from "./CliProxySwitchRow";
+import { ProviderPreparationRow } from "./ProviderPreparationRow";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 
 export function SettingsProviderAccountsRouteScreen() {
@@ -93,19 +95,40 @@ function EnvironmentProviders({
   readonly environment: SettingsTarget;
   readonly providers: ReadonlyArray<ServerProvider>;
 }) {
-  const accounts = providers.filter(
+  const { providerInstances } = environment.serverConfig.settings;
+  const direct = providers.filter(
+    ({ instanceId }) =>
+      readProviderPreparationSelection(providerInstances[instanceId]?.environment) === undefined,
+  );
+  const accounts = direct.filter(
     (provider) => canManageProvider(provider) || provider.driver === "codex",
   );
-  // Claude on an older server has no in-app sign-in; each account is its own instance on a signed-in config folder.
-  const claudeAccounts = providers.filter(
+  const claudeAccounts = direct.filter(
     (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
   );
+  const routeAccounts = providers.filter((provider) => {
+    if (accounts.includes(provider) || claudeAccounts.includes(provider)) return false;
+    const instance = providerInstances[provider.instanceId] ?? { driver: provider.driver };
+    return (
+      readProviderPreparationSelection(instance.environment) !== undefined ||
+      providerPreparationPresetChoices(environment.serverConfig.providerPlugins, instance).length >
+        0
+    );
+  });
   const canAddClaude = isManagedDriverAllowed(
     environment.serverConfig.managedPolicy,
     CLAUDE_DRIVER,
   );
   return (
     <>
+      {routeAccounts.map((provider) => (
+        <ProviderPreparationRow
+          key={provider.instanceId}
+          environment={environment}
+          provider={provider}
+          showAccountName
+        />
+      ))}
       {accounts.map((provider, index) => (
         <ProviderAccount
           key={provider.instanceId}
@@ -114,7 +137,7 @@ function EnvironmentProviders({
           divider={index > 0}
         />
       ))}
-      {accounts.length === 0 && claudeAccounts.length === 0 ? (
+      {accounts.length === 0 && claudeAccounts.length === 0 && routeAccounts.length === 0 ? (
         <Text className="p-4 text-foreground-muted">
           <T>Configure a provider with in-app sign-in in web or desktop Settings.</T>
         </Text>
@@ -464,7 +487,7 @@ function ProviderAccount({
         </View>
         {trailing}
       </View>
-      <CliProxySwitchRow environment={environment} provider={provider} />
+      <ProviderPreparationRow environment={environment} provider={provider} />
       {interaction?.type === "deviceCode" ||
       interaction?.type === "terminal" ||
       interaction?.type === "credentials" ||

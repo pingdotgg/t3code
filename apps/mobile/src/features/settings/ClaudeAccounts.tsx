@@ -31,7 +31,7 @@ import {
   type ClaudeAccountDraft,
 } from "./claude-accounts";
 import type { SettingsTarget } from "./settings-environment-filter";
-import { CliProxySwitchRow } from "./CliProxySwitchRow";
+import { ProviderPreparationRow } from "./ProviderPreparationRow";
 
 function useProviderInstanceMutation(environment: SettingsTarget) {
   const m = useMessages();
@@ -187,7 +187,7 @@ export function ClaudeAccount({
         )}
       </View>
       {unavailable === undefined ? (
-        <CliProxySwitchRow environment={environment} provider={provider} />
+        <ProviderPreparationRow environment={environment} provider={provider} />
       ) : null}
       {editing && unavailable === undefined ? (
         <ClaudeAccountForm

@@ -1,3 +1,4 @@
+import { readProviderPreparationSelection } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -182,6 +183,16 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
+      if (
+        readProviderPreparationSelection(
+          settings.providerInstances[selection.instanceId]?.environment,
+        ) !== undefined
+      ) {
+        return yield* new TextGenerationError({
+          operation,
+          detail: "The selected prepared provider is unavailable for this model.",
+        });
+      }
       const rejected = selection;
       const fallbackWhere = (sameInstance: boolean) =>
         fallbackTextGenerationModelSelection(
@@ -197,6 +208,8 @@ export const make = Effect.gen(function* () {
               provider.status !== "error" &&
               isProviderAvailable(provider) &&
               isProviderTextGenerationCapable(provider) &&
+              (provider.preparationCatalog === undefined ||
+                provider.models.some((candidate) => candidate.slug === model)) &&
               provider.models.find((candidate) => candidate.slug === model)
                 ?.supportsTextGeneration !== false &&
               (operation !== "generateReviewGuide" || investigates(instanceId)) &&

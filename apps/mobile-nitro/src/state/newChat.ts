@@ -1,3 +1,4 @@
+import { readProviderPreparationSelection } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
@@ -151,7 +152,11 @@ export function defaultNewThreadModel(
   const options = buildModelOptions(config, null, project?.id ?? null);
   const projectDefault = settings.defaultModelSelection ?? null;
   const usableDefault =
-    projectDefault !== null && findModelOption(config, options, projectDefault) !== null
+    projectDefault !== null &&
+    (findModelOption(config, options, projectDefault) !== null ||
+      readProviderPreparationSelection(
+        config?.settings.providerInstances[projectDefault.instanceId]?.environment,
+      ) !== undefined)
       ? projectDefault
       : null;
   const defaultSelection =

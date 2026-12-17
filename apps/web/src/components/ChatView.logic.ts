@@ -1,3 +1,7 @@
+import {
+  readProviderPreparationSelection,
+  type ProviderInstanceConfigMap,
+} from "@t3tools/contracts";
 import type { ProjectKnowledgeContextRecord } from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
@@ -559,6 +563,8 @@ export function buildLocalDraftThread(
 
 export function resolveComposerProviderSelection(input: {
   entries: ReadonlyArray<ProviderInstanceEntry>;
+  providerInstances?: ProviderInstanceConfigMap;
+
   candidateInstanceIds: ReadonlyArray<ProviderInstanceId | null | undefined>;
   lockedProvider: ProviderDriverKind | null;
   lockedInstanceId: ProviderInstanceId | null | undefined;
@@ -586,22 +592,30 @@ export function resolveComposerProviderSelection(input: {
       (!lockedContinuationGroupKey || entry.continuationGroupKey === lockedContinuationGroupKey) &&
       (!requiresExactInstance || entry.instanceId === input.lockedInstanceId),
   );
+  const preparedRequest =
+    requestedInstanceId != null &&
+    readProviderPreparationSelection(
+      input.providerInstances?.[requestedInstanceId]?.environment,
+    ) !== undefined;
+  const requestedEntries = preparedRequest ? [requestedInstanceId] : input.candidateInstanceIds;
+  const requested = requestedEntries
+    .map((candidate) =>
+      compatibleEntries.find(
+        (entry) => entry.instanceId === candidate && entry.enabled && entry.isAvailable,
+      ),
+    )
+    .find((entry) => entry !== undefined);
   const selectedProviderEntry =
-    input.candidateInstanceIds
-      .map((candidate) =>
-        compatibleEntries.find(
-          (entry) => entry.instanceId === candidate && entry.enabled && entry.isAvailable,
-        ),
-      )
-      .find((entry) => entry !== undefined) ??
-    resolveSelectableProviderInstanceEntry(
-      compatibleEntries.filter((entry) => entry.driverKind === requestedDriverKind),
-      undefined,
-    ) ??
-    resolveSelectableProviderInstanceEntry(compatibleEntries, undefined);
+    requested ??
+    (preparedRequest
+      ? undefined
+      : (resolveSelectableProviderInstanceEntry(
+          compatibleEntries.filter((entry) => entry.driverKind === requestedDriverKind),
+          undefined,
+        ) ?? resolveSelectableProviderInstanceEntry(compatibleEntries, undefined)));
   const unavailableProviderInstanceId = selectedProviderEntry
     ? undefined
-    : input.lockedProvider
+    : input.lockedProvider && !preparedRequest
       ? (input.lockedInstanceId ?? requestedInstanceId)
       : requestedInstanceId;
   return {

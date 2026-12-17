@@ -16,6 +16,8 @@ import {
 
 const fixtureDriver = ProviderDriverKind.make("fixtureProvider");
 const grokDriver = ProviderDriverKind.make("grok");
+const codexDriver = ProviderDriverKind.make("codex");
+const claudeDriver = ProviderDriverKind.make("claudeAgent");
 
 const release = (overrides: Partial<ProviderPluginRelease> = {}): ProviderPluginRelease => ({
   format: 1,
@@ -37,6 +39,60 @@ const selection = (releases: ReadonlyArray<ProviderPluginRelease>): ProviderPlug
 });
 
 describe("provider release selection", () => {
+  it("loads an opt-in proxy preparation with presets without claiming either driver", () => {
+    const preparation = {
+      localId: "route",
+      version: "1",
+      order: 100,
+      optIn: true,
+      presets: true,
+      driverKinds: [codexDriver, claudeDriver],
+      configFields: ["setupMode", "launchArgs", "customModels"],
+      environmentNames: [
+        "T3_CLI_PROXY_API_KEY",
+        "ANTHROPIC_BASE_URL",
+        "ANTHROPIC_AUTH_TOKEN",
+        "OPENAI_API_KEY",
+        "CODEX_API_KEY",
+        "OPENAI_BASE_URL",
+        "ACCESS_TOKEN",
+        "T3CODE_CODEX_LAUNCH_ARGS",
+        "T3CODE_CLAUDE_PIN_ROUTE",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_CUSTOM_HEADERS",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY",
+      ],
+    };
+    const decoded = decodeProviderPluginSelection({
+      format: 1,
+      plugins: [
+        {
+          enabled: true,
+          release: {
+            ...release(),
+            format: 2,
+            providers: [],
+            preparations: [preparation],
+          },
+        },
+      ],
+    });
+    expect(decoded.plugins[0]?.release).toMatchObject({
+      providers: [],
+      preparations: [preparation],
+    });
+    expect(planProviderOwnership(decoded, [], [codexDriver, claudeDriver])).toEqual(
+      [codexDriver, claudeDriver].map((driverKind) => ({
+        pluginId: BUILT_IN_PROVIDER_PLUGIN_ID,
+        localId: driverKind,
+        driverKind,
+      })),
+    );
+  });
+
   it("decodes a new provider and retains disabled release reservations", () => {
     const input = {
       format: 1,
@@ -49,7 +105,7 @@ describe("provider release selection", () => {
   });
 
   it.each([
-    { ...release(), format: 2 },
+    { ...release(), format: 3 },
     { ...release(), pluginId: " example/provider" },
     { ...release(), pluginId: "../provider" },
     { ...release(), releaseId: "" },

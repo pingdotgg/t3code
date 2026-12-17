@@ -61,11 +61,13 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Contracts from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as ProviderPreparation from "@t3tools/plugin-api/provider-preparation";
 import * as ProviderPluginRelease from "@t3tools/plugin-api/release";
 import { providerNodeShareKeys, makeProviderHostShares } from "@t3tools/plugin-api/sharing";
 
 const providerNodeModules = {
   "@t3tools/contracts": Contracts,
+  "@t3tools/plugin-api/provider-preparation": ProviderPreparation,
   "@t3tools/plugin-api/release": ProviderPluginRelease,
   "effect/Effect": Effect,
   "effect/Schema": Schema,

@@ -3,7 +3,10 @@ import {
   ClaudeSettings,
   CodexSettings,
   isProviderDriverKind,
+  readProviderPreparationSelection,
   ProviderDriverKind,
+  type ProviderInstanceConfig,
+  type ServerProvider,
   type ServerProviderPlugin,
 } from "@t3tools/contracts";
 import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
@@ -106,4 +109,35 @@ export function resolveModelShortName(
   if (model.shortName) return model.shortName;
   const families = driverKind ? providerClients.get(driverKind)?.modelFamilies : undefined;
   return modelShortName(model.name, families ?? []);
+}
+
+export function isPreparationCatalogStale(
+  provider: ServerProvider,
+  instance: ProviderInstanceConfig | undefined,
+): boolean {
+  return (
+    provider.preparationCatalog !== undefined &&
+    instance !== undefined &&
+    readProviderPreparationSelection(instance.environment) !== provider.preparationCatalog.selection
+  );
+}
+
+export function isPreparationUnavailable(
+  provider: ServerProvider | undefined,
+  instance: ProviderInstanceConfig | undefined,
+  model?: string,
+): boolean {
+  if (provider?.preparationCatalog !== undefined) {
+    return (
+      !provider.installed ||
+      provider.auth.status === "unauthenticated" ||
+      provider.availability === "unavailable" ||
+      isPreparationCatalogStale(provider, instance) ||
+      (model !== undefined && !provider.models.some(({ slug }) => slug === model))
+    );
+  }
+  return (
+    (!provider || provider.availability === "unavailable") &&
+    readProviderPreparationSelection(instance?.environment) !== undefined
+  );
 }

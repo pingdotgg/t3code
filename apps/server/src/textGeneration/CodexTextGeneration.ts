@@ -179,6 +179,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     import("@t3tools/contracts").ProviderSetupError,
     Scope.Scope
   >,
+  preparedModelIds?: ReadonlyArray<string>,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -508,6 +509,12 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       const snapshot = yield* getSnapshot;
       const models = snapshot.models;
       const requestedModel = modelSelection.model;
+      if (preparedModelIds !== undefined && !preparedModelIds.includes(requestedModel)) {
+        return yield* new TextGenerationError({
+          operation,
+          detail: "Choose a model from the prepared provider catalog.",
+        });
+      }
       const listed = models.filter((candidate) => !candidate.isCustom);
       // An unlisted slug is one this account can't run, e.g. gpt-6-luna on a ChatGPT login.
       const requestedFamily = codexModelFamily(requestedModel);
@@ -519,6 +526,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         )?.slug ??
         listed.find((candidate) => codexModelFamily(candidate.slug) === requestedFamily)?.slug;
       const model =
+        preparedModelIds !== undefined ||
         operation === "generateModelEvaluation" ||
         operation === "generateConversationSummary" ||
         operation === "curateProjectMemory"

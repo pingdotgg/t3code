@@ -4,12 +4,19 @@ import {
   initializeProviderPluginClients,
 } from "@t3tools/client-runtime/provider-plugins";
 import {
+  initializeProviderClients,
+  providerClients,
+} from "@t3tools/client-runtime/provider-clients";
+import {
   DEFAULT_UNIFIED_SETTINGS,
   EnvironmentId,
+  PROVIDER_PREPARATION_ENV,
   ProviderDriverKind,
   ProviderInstanceId,
+  type ProviderInstanceEnvironment,
   type ProviderAuthState,
   type ServerProvider,
+  type ServerProviderPlugin,
   type UnifiedSettings,
 } from "@t3tools/contracts";
 import { AsyncResult, type Atom } from "effect/reactivity";
@@ -175,7 +182,6 @@ vi.mock(import("../ProviderUpdatesAction"), async (original) => ({
 }));
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { CliProxySettings } from "./CliProxySettings";
 import { providerManualRefreshStampAtom } from "../../state/server";
 import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
 
@@ -251,6 +257,7 @@ async function setup() {
   state.updateProvider.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.uninstall.mockReset().mockResolvedValue(AsyncResult.success({}));
   state.acceptUrlAuth.mockReset().mockResolvedValue(AsyncResult.success({ accepted: true }));
+  await act(async () => appAtomRegistry.set(state.config, null));
   await setProviders([]);
 }
 
@@ -554,287 +561,175 @@ describe("EnvironmentProviderSettings instance removal", () => {
   });
 });
 
-describe("EnvironmentProviderSettings CLI proxy", () => {
-  it("offers native provider creation once and keeps the connection editor on its own page", async () => {
+describe("provider preparation opt-in", () => {
+  const plugin: ServerProviderPlugin = {
+    pluginId: "synthetic/preparation",
+    releaseId: "preparation-v1",
+    hostApiVersion: "1",
+    driverKinds: [],
+    available: true,
+  };
+  const marker = { name: PROVIDER_PREPARATION_ENV, value: plugin.pluginId, sensitive: false };
+  const extra = { name: "KEEP_ME", value: "unrelated", sensitive: false };
+  const target = { name: "PREP_TARGET", value: "existing-target", sensitive: false };
+  const option = {
+    pluginId: plugin.pluginId,
+    label: "Synthetic preparation",
+    environmentFields: [{ name: target.name, label: "Preparation target", sensitive: false }],
+  };
+
+  async function prepare(environment: ProviderInstanceEnvironment, remote = plugin) {
     await setup();
-    await using screen = await render(panel());
-    await expect
-      .element(
-        screen.getByRole("button", {
-          name: "Add provider",
-          exact: true,
-        }),
-      )
-      .toBeVisible();
-    await expect
-      .element(
-        screen.getByRole("button", {
-          name: "Add CLI proxy",
-        }),
-      )
-      .not.toBeInTheDocument();
-  });
-  it("saves and removes a connection on the selected machine without displaying its key", async () => {
-    await setup();
-    const connection = () => (
-      <CliProxySettings
-        environmentId={environmentId}
-        connection={state.settings.cliProxy}
-        readOnly={false}
-      />
-    );
-    await using screen = await render(connection());
-    await expect
-      .element(
-        page.getByRole("button", {
-          name: "Add provider",
-        }),
-      )
-      .not.toBeInTheDocument();
-    await userEvent.click(
-      page.getByRole("button", {
-        name: "Add CLI proxy",
+    const account = provider();
+    await setProviders([account]);
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: { [codexId]: { driver: account.driver, environment } },
+    };
+    await act(async () =>
+      appAtomRegistry.set(state.config, {
+        environment: { capabilities: { projectProviderInstanceOverrides: false } },
+        providerPlugins: [remote],
       }),
     );
-    const addresses = page.getByRole("textbox", {
-      name: "Proxy addresses",
-    });
-    const save = page.getByRole("button", {
-      name: "Save",
-      exact: true,
-    });
-    await addresses.fill("localhost:8317");
-    await expect
-      .element(page.getByText("Enter HTTP or HTTPS addresses with no path other than /v1."))
-      .toBeVisible();
-    await expect.element(save).toBeDisabled();
-    await addresses.fill(" http://localhost:8317/v1, , https://nas.example.test/ ");
-    const key = page.getByLabelText("Client API key", {
-      exact: true,
-    });
-    await key.fill("example-client-key");
-    expect(getComputedStyle(key.element()).getPropertyValue("-webkit-text-security")).toBe("disc");
-    await userEvent.click(save);
-    expect(state.updateEnvironmentIds).toEqual(expect.arrayContaining([environmentId]));
-    expect(state.updateSettings.mock.lastCall?.[0]).toEqual({
-      cliProxy: {
-        addresses: ["http://localhost:8317", "https://nas.example.test"],
-        apiKey: "example-client-key",
-      },
-    });
-    await act(() => state.updateSettings.mock.lastCall?.[1].onSaved());
-    state.settings = {
-      ...state.settings,
-      cliProxy: {
-        addresses: ["http://localhost:8317", "https://nas.example.test"],
-        apiKey: "••••••",
+    const original = providerClients.definitions;
+    const plugins = getProviderPluginClients();
+    initializeProviderClients(
+      original.map((client) =>
+        client.driverKind === account.driver ? { ...client, preparations: [option] } : client,
+      ),
+      [plugin],
+    );
+    return {
+      [Symbol.dispose]() {
+        initializeProviderClients(original, plugins);
       },
     };
-    await screen.rerender(connection());
-    await expect
-      .element(
-        page.getByText("Client key saved", {
-          exact: false,
-        }),
-      )
-      .toBeVisible();
-    await userEvent.click(
-      page.getByRole("button", {
-        name: "Edit CLI proxy",
-      }),
-    );
-    await expect.element(key).toHaveValue("");
-    await expect
-      .element(key)
-      .toHaveAttribute("placeholder", "Stored secret, enter a new value to replace");
-    await addresses.fill("https://nas.example.test/v1, http://localhost:8317/");
-    await expect.element(save).toBeEnabled();
-    await addresses.fill("https://third.example.test, http://localhost:8317");
-    await expect.element(page.getByText(/You added an address/)).toBeVisible();
-    await expect.element(save).toBeDisabled();
-    await userEvent.click(
-      page.getByRole("button", {
-        name: "Clear saved key",
-      }),
-    );
-    await userEvent.click(save);
-    expect(state.updateSettings.mock.lastCall?.[0]).toEqual({
-      cliProxy: {
-        addresses: ["https://third.example.test", "http://localhost:8317"],
-        apiKey: "",
+  }
+
+  const selector = () => page.getByRole("combobox", { name: "Provider preparation" });
+  const field = () => page.getByRole("textbox", { name: "Preparation target" });
+
+  function expectEnvironment(environment: ProviderInstanceEnvironment) {
+    expect(state.mutateProviderInstance).toHaveBeenLastCalledWith(
+      {
+        operation: "upsert",
+        instanceId: codexId,
+        instance: expect.objectContaining({ environment }),
       },
-    });
-    await act(() => state.updateSettings.mock.lastCall?.[1].onSaved());
-    await userEvent.click(
-      page.getByRole("button", {
-        name: "Remove CLI proxy",
-      }),
+      {},
     );
-    await userEvent.click(
-      page.getByRole("alertdialog").getByRole("button", {
-        name: "Remove CLI proxy",
-      }),
-    );
-    expect(state.updateSettings.mock.lastCall?.[0]).toEqual({
-      cliProxy: {
-        addresses: [],
-        apiKey: "",
-      },
-    });
-  });
-  it("toggles an existing Codex instance and shows the proxy status and server error", async () => {
-    await setup();
-    await setProviders([provider()]);
-    await using screen = await render(
-      panel({
-        targetInstanceId: codexId,
-      }),
-    );
-    const toggle = page.getByRole("switch", {
-      name: "Use CLI proxy",
-    });
-    await expect.element(toggle).not.toBeChecked();
-    await userEvent.click(toggle);
-    expect(state.mutateProviderInstance.mock.lastCall?.[0]).toMatchObject({
-      operation: "upsert",
-      instanceId: codexId,
-      instance: {
-        config: {
-          useCliProxy: true,
+  }
+
+  it("saves one preset marker and reports only that selection's startup catalog", async () => {
+    using _clients = await prepare([extra], {
+      ...plugin,
+      preparationPresets: [
+        {
+          driverKinds: [provider().driver],
+          choices: [
+            { id: "office", label: "Office" },
+            { id: "backup", label: "Backup" },
+          ],
         },
-      },
+      ],
     });
-    state.settings = {
-      ...state.settings,
-      cliProxy: {
-        addresses: ["http://localhost:8317"],
-        apiKey: "••••••",
-      },
-      providerInstances: {
-        [codexId]: {
-          driver: ProviderDriverKind.make("codex"),
-          config: {
-            useCliProxy: true,
-          },
-        },
-      },
-    };
-    await screen.rerender(
-      panel({
-        targetInstanceId: codexId,
-      }),
-    );
-    await expect
-      .element(
-        page
-          .getByText("Using CLI proxy", {
-            exact: true,
-          })
-          .last(),
-      )
-      .toBeVisible();
-    const message = "Configure at least one CLI proxy address on this machine.";
-    const { cliProxy: _connection, ...withoutProxy } = state.settings;
-    state.settings = withoutProxy;
-    await screen.rerender(
-      panel({
-        targetInstanceId: codexId,
-      }),
-    );
-    const { versionAdvisory: _advisory, ...readyProvider } = provider();
+    await using screen = await render(panel({ targetInstanceId: codexId }));
+    await selector().click();
+    await page.getByRole("option", { name: "Synthetic preparation · Backup" }).click();
+    const selection = plugin.pluginId + "#backup";
+    expectEnvironment([extra, { ...marker, value: selection }]);
+    expect(state.mutateProviderInstance).toHaveBeenCalledTimes(1);
+    const saved = state.mutateProviderInstance.mock.lastCall![0].instance;
+    state.settings = { ...state.settings, providerInstances: { [codexId]: saved } };
     await setProviders([
       {
-        ...readyProvider,
-        installed: false,
-        status: "error",
-        auth: {
-          status: "unknown",
-        },
-        availability: "unavailable",
-        unavailableReason: message,
-        message,
+        ...provider(),
+        preparationCatalog: { selection: plugin.pluginId + "#office", endpoint: 1, modelCount: 8 },
       },
     ]);
-    await expect
-      .element(
-        page
-          .getByText("CLI proxy unavailable", {
-            exact: true,
-          })
-          .last(),
-      )
-      .toBeVisible();
-    await expect
-      .element(
-        page
-          .getByText(message, {
-            exact: false,
-          })
-          .last(),
-      )
-      .toBeVisible();
-    await userEvent.click(toggle);
-    expect(state.mutateProviderInstance.mock.lastCall?.[0]).toMatchObject({
-      operation: "upsert",
-      instanceId: codexId,
-      instance: {
-        driver: codexId,
+    await screen.rerender(panel({ targetInstanceId: codexId }));
+    await expect.element(selector()).toHaveTextContent("Synthetic preparation · Backup");
+    await expect.element(screen.getByText(/Startup catalog/)).not.toBeInTheDocument();
+    await setProviders([
+      {
+        ...provider(),
+        models: ["Vendor/Model", "vendor/model", "Other"].map((slug) => ({
+          slug,
+          name: slug,
+          isCustom: false,
+          capabilities: null,
+        })),
+        preparationCatalog: { selection, endpoint: 2, modelCount: 3 },
       },
-    });
-    expect(state.mutateProviderInstance.mock.lastCall?.[0].instance.config?.useCliProxy).not.toBe(
-      true,
-    );
-  });
-  it("skips managed Codex and finds the switch on a supported instance", async () => {
-    await setup();
-    state.settings = {
-      ...state.settings,
-      providerInstances: {
-        [codexId]: {
-          driver: ProviderDriverKind.make("codex"),
-          config: {
-            setupMode: "managed",
-            useCliProxy: true,
-          },
-        },
-      },
-    };
-    await using screen = await render(
-      panel({
-        targetInstanceId: codexId,
-      }),
-    );
-    await userEvent.click(
-      page.getByText("Runtime", {
-        exact: true,
-      }),
-    );
+    ]);
+    await expect.element(screen.getByText(/Endpoint 2 · Startup catalog \(3\)/)).toBeVisible();
+    await expect.element(screen.getByText("Vendor/Model", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("vendor/model", { exact: true })).toBeVisible();
     await expect
-      .element(
-        page.getByRole("switch", {
-          name: "Use CLI proxy",
-        }),
-      )
+      .element(screen.getByRole("button", { name: "Add custom model" }))
       .not.toBeInTheDocument();
-    state.searchTargetId = "use-cli-proxy";
-    await screen.rerender(
-      panel({
-        targetInstanceId: codexId,
-      }),
-    );
-    await expect
-      .element(
-        page.getByRole("button", {
-          name: "Select Claude",
-        }),
-      )
-      .toHaveAttribute("aria-pressed", "true");
-    await expect
-      .element(
-        page.getByRole("switch", {
-          name: "Use CLI proxy",
-        }),
-      )
-      .not.toBeChecked();
+    await expect.element(screen.getByRole("button", { name: "Disable all" })).toBeEnabled();
+    await screen
+      .getByRole("switch", { name: "Show Vendor/Model in the model picker", exact: true })
+      .click();
+    expect(state.updateModelPreferences).toHaveBeenCalledWith({
+      setModelsHidden: [{ provider: codexId, model: "Vendor/Model", hidden: true }],
+    });
+    expect(state.mutateProviderInstance).toHaveBeenCalledTimes(1);
   });
+
+  it("starts off and writes a non-sensitive marker only on selection", async () => {
+    using _clients = await prepare([extra]);
+    await using screen = await render(panel({ targetInstanceId: codexId }));
+    await expect.element(selector()).toHaveTextContent("Direct");
+    await expect.element(field()).not.toBeInTheDocument();
+    expect(state.mutateProviderInstance).not.toHaveBeenCalled();
+    await selector().click();
+    await page.getByRole("option", { name: option.label }).click();
+    expectEnvironment([extra, marker]);
+
+    const saved = state.mutateProviderInstance.mock.lastCall![0].instance;
+    state.settings = { ...state.settings, providerInstances: { [codexId]: saved } };
+    await screen.rerender(panel({ targetInstanceId: codexId }));
+    await expect.element(field()).toBeVisible();
+  });
+
+  it("edits a selected field without changing the marker or other environment entries", async () => {
+    using _clients = await prepare([extra, marker, target]);
+    await using _screen = await render(panel({ targetInstanceId: codexId }));
+    await expect.element(selector()).toHaveTextContent(option.label);
+    await expect.element(field()).toHaveValue(target.value);
+    await userEvent.fill(field(), "edited-target");
+    await userEvent.tab();
+    expectEnvironment([extra, marker, { ...target, value: "edited-target" }]);
+  });
+
+  it("shows the saved ID and allows replacing a missing plugin", async () => {
+    const missing = { ...marker, value: "synthetic/missing" };
+    using _clients = await prepare([extra, missing, target]);
+    await using screen = await render(panel({ targetInstanceId: codexId }));
+    await expect.element(selector()).toHaveTextContent("Unavailable");
+    await expect.element(screen.getByText(missing.value, { exact: false })).toBeVisible();
+    expect(state.mutateProviderInstance).not.toHaveBeenCalled();
+    await selector().click();
+    await page.getByRole("option", { name: option.label }).click();
+    expectEnvironment([extra, target, marker]);
+  });
+
+  it.each(["matching", "different"])(
+    "can turn off a saved preparation with a %s server release",
+    async (release) => {
+      const remote = release === "matching" ? plugin : { ...plugin, releaseId: "older" };
+      using _clients = await prepare([extra, marker, target], remote);
+      await using _screen = await render(panel({ targetInstanceId: codexId }));
+      await expect
+        .element(selector())
+        .toHaveTextContent(release === "matching" ? option.label : "Unavailable");
+      expect(state.mutateProviderInstance).not.toHaveBeenCalled();
+      await selector().click();
+      await page.getByRole("option", { name: "Direct", exact: true }).click();
+      expectEnvironment([extra, target]);
+    },
+  );
 });

@@ -1,5 +1,4 @@
 import * as Fiber from "effect/Fiber";
-import { competingCliEnvironment } from "./provider/cliProxyEnvironment.ts";
 import {
   BUILT_IN_PROVIDER_PLUGIN_ID,
   type ProviderPluginRelease,
@@ -21,6 +20,8 @@ import {
   ProjectScript,
   ProviderDriverKind,
   ProviderInstanceId,
+  readProviderPreparationSelection,
+  withProviderPreparationSelection,
   SecretProviderId,
   ServerSettings,
   ServerSettingsPatch,
@@ -368,7 +369,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         secret: { provider: "personal", reference: "op://vault/account/key" },
       };
       const retireEnv = (driver: "codex" | "claudeAgent", omit?: string) =>
-        Object.keys(competingCliEnvironment[driver])
+        (driver === "codex"
+          ? [
+              "OPENAI_API_KEY",
+              "CODEX_API_KEY",
+              "OPENAI_BASE_URL",
+              "ACCESS_TOKEN",
+              "T3CODE_CODEX_LAUNCH_ARGS",
+            ]
+          : [
+              "ANTHROPIC_API_KEY",
+              "ANTHROPIC_AUTH_TOKEN",
+              "ANTHROPIC_BASE_URL",
+              "ANTHROPIC_CUSTOM_HEADERS",
+              "CLAUDE_CODE_OAUTH_TOKEN",
+              "CLAUDE_CODE_USE_BEDROCK",
+              "CLAUDE_CODE_USE_VERTEX",
+              "CLAUDE_CODE_USE_FOUNDRY",
+            ]
+        )
           .filter((name) => name !== omit)
           .map((name) => ({ name, value: "", sensitive: false }));
       const providerInstances = {
@@ -474,33 +493,65 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.equal(yield* fs.readFileString(settingsPath), clean);
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
-  it.effect(
-    "stores the CLI proxy client key separately and clears it on adding a destination",
-    () =>
-      Effect.gen(function* () {
-        const { settingsPath } = yield* ServerConfig.ServerConfig;
-        const fs = yield* FileSystem.FileSystem;
-        const service = yield* ServerSettingsModule.ServerSettingsService;
-        const key = "proxy-key-sentinel-do-not-send";
-        const addresses = ["https://proxy.example.test"];
-        const settings = yield* service.updateSettings({ cliProxy: { addresses, apiKey: key } });
-        assert.equal(settings.cliProxy?.apiKey, key);
-        const disk = yield* fs.readFileString(settingsPath);
-        assert.isFalse(disk.includes(key));
-        assert.deepEqual(JSON.parse(disk).cliProxy, { addresses, apiKey: SECRET_REDACTED });
-        const shown = ServerSettingsModule.redactServerSettingsForClient(settings, {
-          secretReferences: true,
-        });
-        assert.deepEqual(shown.cliProxy, { addresses, apiKey: SECRET_REDACTED });
-        assert.isFalse(JSON.stringify(shown).includes(key));
-        const changed = yield* service.updateSettings({
-          cliProxy: {
-            addresses: [...addresses, "https://other.example.test"],
-            apiKey: SECRET_REDACTED,
+  it.effect("parks a legacy route while preserving its account and credentials", () =>
+    Effect.gen(function* () {
+      const { settingsPath } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      yield* secrets.set("cli-proxy-client-api-key", new TextEncoder().encode("old-stored-key"));
+      const routed = ProviderInstanceId.make("codex_work");
+      const direct = ProviderInstanceId.make("claude_manual");
+      const manual = {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        config: { homePath: "/work/home", customModels: ["vendor/model"] },
+        environment: [
+          { name: "ANTHROPIC_BASE_URL", value: "https://manual.example", sensitive: false },
+        ],
+      };
+      yield* fs.writeFileString(
+        settingsPath,
+        JSON.stringify({
+          cliProxy: { addresses: ["https://obsolete.example"], apiKey: "old-inline-key" },
+          providerInstances: {
+            [routed]: {
+              driver: "codex",
+              displayName: "Work",
+              config: { useCliProxy: true, homePath: "/work/codex", customModels: ["direct"] },
+            },
+            [direct]: manual,
           },
-        });
-        assert.equal(changed.cliProxy?.apiKey, "");
-      }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+        }),
+      );
+      const settings = yield* service.getSettings;
+      const instance = settings.providerInstances[routed]!;
+      assert.equal(instance.displayName, "Work");
+      assert.deepEqual(instance.config, { homePath: "/work/codex", customModels: ["direct"] });
+      assert.equal(readProviderPreparationSelection(instance.environment), "legacy-provider-route");
+      assert.deepEqual(settings.providerInstances[direct], manual);
+      const disk = yield* fs.readFileString(settingsPath);
+      assert.notInclude(disk, "useCliProxy");
+      assert.equal(JSON.parse(disk).cliProxy.apiKey, "old-inline-key");
+      assert.notInclude(JSON.stringify(settings), "old-inline-key");
+      assert.notInclude(JSON.stringify(settings), "obsolete.example");
+      const stored = yield* secrets.get("cli-proxy-client-api-key");
+      assert.isTrue(Option.isSome(stored));
+      if (Option.isSome(stored))
+        assert.equal(new TextDecoder().decode(stored.value), "old-stored-key");
+
+      yield* service.updateProviderInstance({
+        operation: "upsert",
+        instanceId: routed,
+        instance: withProviderPreparationSelection(instance, undefined),
+      });
+      const restored = (yield* service.getSettings).providerInstances[routed]!;
+      assert.isUndefined(readProviderPreparationSelection(restored.environment));
+      assert.deepEqual(restored.config, instance.config);
+      assert.equal(
+        JSON.parse(yield* fs.readFileString(settingsPath)).cliProxy.apiKey,
+        "old-inline-key",
+      );
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
   it.effect("persists and revokes one Codex tool approval without losing another", () =>
@@ -1940,7 +1991,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     Effect.sync(() => {
       // Shipped clients decode these as strings. Each must be covered by the older-client case above.
       assert.deepEqual(strictSecretReferencePaths(ServerSettings.ast), [
-        "cliProxy.apiKey",
         "cloudSpeechCredentials.openai",
         "cloudSpeechCredentials.xai",
         "cloudSpeechCredentials.openrouter",

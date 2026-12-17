@@ -39,6 +39,7 @@ import {
   MessageId,
   ProjectId,
   ProviderInstanceId,
+  withProviderPreparationSelection,
   ProviderSessionId,
   ProviderThreadId,
   ThreadId,
@@ -369,6 +370,32 @@ describe("resolveComposerProviderSelection", () => {
     expect(
       getAntigravitySendBlockReason(selection.selectedProviderEntry?.snapshot, "gemini-pro"),
     ).toBe("Sign in to Antigravity in provider settings before sending.");
+  });
+
+  it("keeps a requested unavailable preparation from switching to a direct account", () => {
+    const parked = entry("codex", "codex_work", { availability: "unavailable", status: "error" });
+    const direct = entry("codex");
+    const saved = { driver: parked.driverKind };
+    const candidates = {
+      entries: [parked, direct],
+      candidateInstanceIds: [parked.instanceId, direct.instanceId],
+      lockedProvider: null,
+      lockedInstanceId: null,
+    };
+    const selected = resolveComposerProviderSelection({
+      ...candidates,
+      providerInstances: {
+        [parked.instanceId]: withProviderPreparationSelection(saved, "example/preparation#removed"),
+      },
+    });
+    expect(selected.selectedProviderEntry).toBeUndefined();
+    expect(selected.unavailableProviderInstanceId).toBe(parked.instanceId);
+    expect(
+      resolveComposerProviderSelection({
+        ...candidates,
+        providerInstances: { [parked.instanceId]: saved },
+      }).selectedProviderEntry?.instanceId,
+    ).toBe(direct.instanceId);
   });
 
   it("does not continue an existing Antigravity thread in another profile after deletion", () => {

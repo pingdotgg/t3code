@@ -1,4 +1,9 @@
-import type { ModelSelection, ServerProvider } from "@t3tools/contracts";
+import {
+  readProviderPreparationSelection,
+  type ModelSelection,
+  type ProviderInstanceConfigMap,
+  type ServerProvider,
+} from "@t3tools/contracts";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 
@@ -11,9 +16,17 @@ export function resolveUnstartedThreadModelSelection(
   thread: Pick<EnvironmentThreadShell, "modelSelection" | "latestRun" | "itemCount" | "runtime">,
   providers: ReadonlyArray<ServerProvider>,
   resolveDefault: () => ModelSelection | null,
+  providerInstances?: ProviderInstanceConfigMap,
 ): ModelSelection {
   const selection = thread.modelSelection;
-  if (thread.latestRun !== null || thread.itemCount > 0 || thread.runtime) return selection;
+  if (
+    thread.latestRun !== null ||
+    thread.itemCount > 0 ||
+    thread.runtime ||
+    readProviderPreparationSelection(providerInstances?.[selection.instanceId]?.environment) !==
+      undefined
+  )
+    return selection;
   const provider = providers.find((entry) => entry.instanceId === selection.instanceId);
   const unusable =
     provider !== undefined &&

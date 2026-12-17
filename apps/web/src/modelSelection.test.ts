@@ -3,6 +3,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  withProviderPreparationSelection,
 } from "@t3tools/contracts";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
@@ -72,6 +73,56 @@ function settingsWithProviderInstances(): UnifiedSettings {
 }
 
 describe("instance-scoped model selection", () => {
+  it("applies picker preferences to exact prepared IDs and keeps custom models on Direct", () => {
+    const direct = provider({ instanceId: "codex_work", models: ["vendor/GPT-6", "vendor/Next"] });
+    const { instanceId, driver } = direct;
+    const selection = "example/preparation#office";
+    const saved = { driver, config: { customModels: ["saved/custom"] } };
+    const settings: UnifiedSettings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: { [instanceId]: withProviderPreparationSelection(saved, selection) },
+      providerModelPreferences: {
+        [instanceId]: { hiddenModels: ["vendor/GPT-6"], modelOrder: ["vendor/Next"] },
+      },
+    };
+    const prepares = { ...direct, preparationCatalog: { selection, endpoint: 2, modelCount: 2 } };
+    const [prepared] = deriveProviderInstanceEntries([prepares]);
+    expect(
+      getAppModelOptionsForInstance(settings, prepared!, "saved/custom").map(({ slug, name }) => [
+        slug,
+        name,
+      ]),
+    ).toEqual([["vendor/Next", "vendor/Next"]]);
+    expect(
+      resolveAppModelSelectionForInstance(instanceId, settings, [prepares], "vendor/GPT-6"),
+    ).toBe("vendor/Next");
+    expect(
+      resolveAppModelSelectionForInstance(instanceId, settings, [prepares], "vendor/GPT-6", {
+        preserveHiddenSelection: true,
+      }),
+    ).toBe("vendor/GPT-6");
+    expect(
+      getAppModelOptionsForInstance(settings, prepared!, "vendor/GPT-6", {
+        keepHiddenSelection: true,
+      }).map(({ slug }) => slug),
+    ).toEqual(["vendor/Next", "vendor/GPT-6"]);
+    expect(
+      resolveAppModelSelectionForInstance(instanceId, settings, [prepares], "vendor/Next"),
+    ).toBe("vendor/Next");
+    expect(
+      getAppModelOptionsForInstance(
+        settings,
+        deriveProviderInstanceEntries([{ ...direct, availability: "unavailable", models: [] }])[0]!,
+      ),
+    ).toEqual([]);
+    const returned = { ...settings, providerInstances: { [instanceId]: saved } };
+    expect(
+      getAppModelOptionsForInstance(returned, deriveProviderInstanceEntries([direct])[0]!).map(
+        ({ slug }) => slug,
+      ),
+    ).toEqual(["vendor/Next", "saved/custom"]);
+  });
+
   it("falls back when the selected model is hidden", () => {
     const providers = [
       provider({

@@ -253,6 +253,7 @@ function withFakeCodexEnv<A, E, R>(
     models?: ReadonlyArray<string>;
     resolvedRuntime?: "managed" | "existing";
     defaultModel?: string;
+    preparedModelIds?: ReadonlyArray<string>;
     customModels?: ReadonlyArray<string>;
     managedRuntime?: boolean;
     configToml?: string;
@@ -294,6 +295,7 @@ function withFakeCodexEnv<A, E, R>(
             revision: "test",
           })
         : undefined,
+      input.preparedModelIds,
     );
     const result = yield* effectFn(textGeneration);
     if (input.requireIsolatedHome)
@@ -503,6 +505,29 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
         }),
     ),
   );
+  it.effect("passes a prepared Codex model ID verbatim and rejects an old direct selection", () =>
+    withFakeCodexEnv(
+      {
+        output: JSON.stringify({ title: "Prepared title" }),
+        models: ["gpt-6-astra"],
+        preparedModelIds: ["Vendor/Model"],
+        requireArg: "--model Vendor/Model",
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const generate = (model: string) =>
+            textGeneration.generateThreadTitle({
+              cwd: process.cwd(),
+              message: "Name this change",
+              modelSelection: createModelSelection(ProviderInstanceId.make("codex"), model),
+            });
+          expect(yield* generate("Vendor/Model")).toEqual({ title: "Prepared title" });
+          const unavailable = yield* Effect.flip(generate("gpt-6-astra"));
+          expect(unavailable.detail).toBe("Choose a model from the prepared provider catalog.");
+        }),
+    ),
+  );
+
   it.effect("drops the requested model's options when falling back to another model", () =>
     withFakeCodexEnv(
       {

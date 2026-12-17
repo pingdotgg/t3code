@@ -1261,6 +1261,50 @@ it.layer(
       );
     });
 
+    it("does not carry cached aliases or workspace models across a prepared route change", () => {
+      const model = {
+        slug: "vendor/model",
+        name: "vendor/model",
+        isCustom: false,
+        capabilities: null,
+      };
+      const direct = {
+        instanceId: ProviderInstanceId.make("codex"),
+        driver: ProviderDriverKind.make("codex"),
+        status: "ready",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        checkedAt: "2026-10-30T00:00:00.000Z",
+        version: "1.0.0",
+        models: [{ ...model, aliases: ["alias"], isDefault: true }],
+        workspaceSnapshots: [
+          {
+            cwd: "/fixture",
+            checkedAt: "2026-10-30T00:00:00.000Z",
+            models: [{ ...model, slug: "workspace/direct" }],
+            slashCommands: [],
+            skills: [],
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+        continuation: { groupKey: "direct" },
+      } satisfies ServerProvider;
+      const { workspaceSnapshots: _old, ...account } = direct;
+      const prepared = {
+        ...account,
+        models: [model],
+        continuation: { groupKey: "prepared" },
+        preparationCatalog: { selection: "example/preparation#office", endpoint: 1, modelCount: 1 },
+      } satisfies ServerProvider;
+      const merged = ProviderRegistry.mergeProviderSnapshot(direct, prepared);
+      assert.deepEqual(merged.models, [model]);
+      assert.isUndefined(merged.workspaceSnapshots);
+      const restored = ProviderRegistry.mergeProviderSnapshot(merged, direct);
+      assert.deepEqual(restored.models, direct.models);
+    });
+
     it("marks a ready catalog retained for one failed check", () => {
       const readyProvider = {
         instanceId: ProviderInstanceId.make("codex"),

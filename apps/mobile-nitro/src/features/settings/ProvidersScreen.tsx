@@ -1,4 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  isProviderPreparationLocked,
+  providerPreparationPresetChoices,
+} from "@t3tools/client-runtime/provider-plugins";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -10,13 +14,15 @@ import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
   PROVIDER_DISPLAY_NAMES,
+  readProviderPreparationSelection,
+  withProviderPreparationSelection,
   type EnvironmentId,
   type ProviderAuthResponse,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -28,7 +34,7 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { promptSecret, showAlert } from "../../ui/uikit.ts";
+import { chooseOption, promptSecret, showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts.tsx";
 import { CLAUDE_DRIVER } from "./claudeAccounts.ts";
@@ -67,11 +73,24 @@ function EnvironmentProviders(props: {
 }) {
   const m = useMessages();
   const canManage = useEnvironmentScope(props.target.environmentId, AuthProvidersManageScope);
-  const accounts = props.providers.filter(canManageProvider);
-  // Claude on an older server has no in-app sign-in; each account is its own instance on a signed-in config folder.
-  const claudeAccounts = props.providers.filter(
+  const { settings, providerPlugins } = props.target.serverConfig;
+  const direct = props.providers.filter(
+    ({ instanceId }) =>
+      readProviderPreparationSelection(settings.providerInstances[instanceId]?.environment) ===
+      undefined,
+  );
+  const accounts = direct.filter(canManageProvider);
+  const claudeAccounts = direct.filter(
     (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
   );
+  const routeAccounts = props.providers.filter((provider) => {
+    const instance = settings.providerInstances[provider.instanceId] ?? { driver: provider.driver };
+    return (
+      readProviderPreparationSelection(instance.environment) !== undefined ||
+      (!isProviderPreparationLocked(props.target.serverConfig.managedPolicy, instance.driver) &&
+        providerPreparationPresetChoices(providerPlugins, instance).length > 0)
+    );
+  });
   const canAddClaude = isManagedDriverAllowed(
     props.target.serverConfig.managedPolicy,
     CLAUDE_DRIVER,
@@ -100,7 +119,7 @@ function EnvironmentProviders(props: {
           provider={provider}
         />
       ))}
-      {accounts.length === 0 && claudeAccounts.length === 0 ? (
+      {accounts.length === 0 && claudeAccounts.length === 0 && routeAccounts.length === 0 ? (
         <TextBlock
           lines={[m(msg("Configure a provider with in-app sign-in in web or desktop Settings."))]}
         />
@@ -108,8 +127,105 @@ function EnvironmentProviders(props: {
       {claudeAccounts.map((provider) => (
         <ClaudeAccount key={provider.instanceId} environment={props.target} provider={provider} />
       ))}
+      {routeAccounts.map((provider) => (
+        <ProviderPreparationRow
+          key={provider.instanceId}
+          target={props.target}
+          provider={provider}
+        />
+      ))}
       {canAddClaude ? <AddClaudeAccount key="add-claude" environment={props.target} /> : null}
     </GroupedSection>
+  );
+}
+
+function ProviderPreparationRow({
+  target,
+  provider,
+}: {
+  readonly target: SettingsTarget;
+  readonly provider: ServerProvider;
+}) {
+  const { environmentId, serverConfig } = target;
+  const { instanceId } = provider;
+  const m = useMessages();
+  const [pending, setPending] = useState(false);
+  const busy = useRef(false);
+  const canUpdate = useAtomValue(
+    serverEnvironment.mutateProviderInstance.permissionAtom(environmentId),
+  );
+  const instance = serverConfig.settings.providerInstances[instanceId] ?? {
+    driver: provider.driver,
+  };
+  const selection = readProviderPreparationSelection(instance.environment);
+  const choices = [
+    { value: undefined, label: m(msg({ context: "provider preparation" })`Direct`) },
+    ...(isProviderPreparationLocked(serverConfig.managedPolicy, instance.driver)
+      ? []
+      : providerPreparationPresetChoices(serverConfig.providerPlugins, instance)),
+  ];
+  const catalog = provider.preparationCatalog;
+  const label = m(msg("Provider preparation"));
+  const selected = choices.find(({ value }) => value === selection)?.label;
+  const status =
+    selection !== undefined && (selection === null || provider.availability === "unavailable")
+      ? (provider.unavailableReason ?? m(msg("Unavailable")))
+      : catalog && catalog.selection === selection
+        ? m(
+            msg`Endpoint ${{ number: catalog.endpoint }} · Startup catalog (${{ count: catalog.modelCount }})`,
+          )
+        : (selected ?? selection ?? m(msg("Unavailable")));
+
+  async function select() {
+    if (busy.current) return;
+    busy.current = true;
+    setPending(true);
+    try {
+      const index = await chooseOption(
+        label,
+        choices.map(({ value, label: title }) => ({
+          title,
+          selected: value === selection,
+        })),
+      );
+      const choice = choices[index];
+      if (!choice || choice.value === selection) return;
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        serverEnvironment.mutateProviderInstance,
+        {
+          environmentId,
+          input: {
+            patch: {},
+            providerInstanceMutation: {
+              operation: "upsert",
+              instanceId,
+              instance: withProviderPreparationSelection(instance, choice.value),
+            },
+          },
+        },
+      );
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        showAlert(
+          label,
+          errorDisplayMessage(error, m) ?? m(msg("Could not save the provider preparation.")),
+        );
+      }
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  }
+
+  return (
+    <GroupedRow
+      title={provider.displayName ?? provider.driver}
+      subtitle={status}
+      detail={label}
+      disabled={!canUpdate || pending}
+      onPress={() => void select()}
+    />
   );
 }
 

@@ -1712,6 +1712,7 @@ export default function ChatView(props: ChatViewProps) {
   );
   const { selectedProviderEntry, requestedDriverKind } = resolveComposerProviderSelection({
     entries: providerInstanceEntries,
+    providerInstances: settings.providerInstances,
     candidateInstanceIds,
     lockedProvider,
     lockedInstanceId: activeRuntime?.providerInstanceId ?? activeThreadModelInstanceId,

@@ -25,6 +25,8 @@ import { resolveOpenCodeDataDirs } from "@t3tools/provider-opencode/server/usage
 
 import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { ProviderDriverCatalog } from "../../provider/ProviderDriverCatalog.ts";
+import { providerHistoryProfiles } from "../providerHistoryProfiles.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { makeLocalHistory, type OwnedNativeIds } from "./LocalHistory.ts";
@@ -103,6 +105,7 @@ function alternateNativeReader(
 
 const make = Effect.gen(function* () {
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+  const { preparedInputs } = yield* ProviderDriverCatalog;
   const settings = yield* ServerSettings.ServerSettingsService;
   const config = yield* ServerConfig.ServerConfig;
   const crypto = yield* Digest.Digest;
@@ -194,7 +197,12 @@ const make = Effect.gen(function* () {
           },
         });
     }
-    const nextFingerprint = encodeFingerprint([value.externalHistory, value.providerInstances]);
+    const accounts = providerHistoryProfiles(value.providerInstances, preparedInputs);
+    const nextFingerprint = encodeFingerprint([
+      value.externalHistory,
+      value.providerInstances,
+      accounts.map(({ instanceId, fingerprint }) => [instanceId, fingerprint]),
+    ]);
     if (refresh || fingerprint !== nextFingerprint) {
       const next = new Map<string, Source>();
       const excluded = yield* excludedRoots;
@@ -206,7 +214,7 @@ const make = Effect.gen(function* () {
             config: undefined,
             environment: undefined,
           },
-          ...Object.values(value.providerInstances).filter((profile) => profile.driver === driver),
+          ...accounts.flatMap(({ config }) => (config.driver === driver ? [config] : [])),
         ];
         for (const profile of profiles) {
           const env = yield* mergeProviderInstanceEnvironment(

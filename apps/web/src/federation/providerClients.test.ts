@@ -1,9 +1,10 @@
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { PROVIDER_PREPARATION_ENV, ProviderDriverKind } from "@t3tools/contracts";
 import {
   initializeProviderClients,
   providerClients,
 } from "@t3tools/client-runtime/provider-clients";
 import { getProviderPluginClients } from "@t3tools/client-runtime/provider-plugins";
+import type { ProviderPreparationDeclaration } from "@t3tools/plugin-api/provider-preparation";
 import type { ProviderPluginRelease } from "@t3tools/plugin-api/release";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
@@ -62,6 +63,111 @@ function setup() {
     },
   };
 }
+
+describe("provider preparation options", () => {
+  const cursor = ProviderDriverKind.make("cursor");
+  const declaration: ProviderPreparationDeclaration = {
+    localId: "route",
+    version: "1",
+    driverKinds: [cursor],
+    order: 0,
+    optIn: true,
+    configFields: [],
+    environmentNames: ["PREP_ROUTE", PROVIDER_PREPARATION_ENV],
+  };
+  const selected: ProviderPluginRelease = {
+    ...release,
+    format: 2,
+    providers: [],
+    preparations: [declaration],
+  };
+  const field = { name: "PREP_ROUTE", label: "Route", sensitive: false };
+  const option = { localId: "route", label: "Fixture route", environmentFields: [field] };
+  const remote = (plugin: ProviderPluginRelease, preparations: unknown = [option]) => ({
+    providerPlugin: { ...moduleFor(plugin).providerPlugin, preparations },
+  });
+
+  it("adds the option only to declared drivers and removes it when disabled", async () => {
+    using harness = setup();
+    await initializeFederatedProviderClients(selectionFor(selected), async () => remote(selected));
+    expect(providerClients.get(cursor)).toEqual({
+      ...harness.original.get(cursor),
+      preparations: [
+        { pluginId: selected.pluginId, label: option.label, environmentFields: [field] },
+      ],
+    });
+    expect(providerClients.get(ProviderDriverKind.make("codex"))?.preparations).toBeUndefined();
+    expect(getProviderPluginClients()).toMatchObject([{ available: true, driverKinds: [] }]);
+
+    const load = vi.fn();
+    await initializeFederatedProviderClients(selectionFor(selected, false), load);
+    expect(load).not.toHaveBeenCalled();
+    expect(providerClients.definitions).toEqual(harness.original.definitions);
+    expect(getProviderPluginClients()[0]?.available).toBe(false);
+  });
+
+  it.each([
+    ["missing export", []],
+    ["blank label", [{ ...option, label: " " }]],
+    ["undeclared local ID", [{ ...option, localId: "other" }]],
+    ["overridden drivers", [{ ...option, driverKinds: ["codex"] }]],
+    ["undeclared field", [{ ...option, environmentFields: [{ ...field, name: "UNKNOWN" }] }]],
+    [
+      "reserved field",
+      [{ ...option, environmentFields: [{ ...field, name: PROVIDER_PREPARATION_ENV }] }],
+    ],
+    ["sensitive field", [{ ...option, environmentFields: [{ ...field, sensitive: true }] }]],
+    [
+      "implicit sensitivity",
+      [{ ...option, environmentFields: [{ name: field.name, label: field.label }] }],
+    ],
+  ] as const)("isolates an invalid preparation with %s", async (_name, options) => {
+    using harness = setup();
+    await initializeFederatedProviderClients(selectionFor(selected), async () =>
+      remote(selected, options),
+    );
+    expect(providerClients.definitions).toEqual(harness.original.definitions);
+    expect(getProviderPluginClients()[0]?.available).toBe(false);
+  });
+
+  it("rejects preparations in format 1 before loading the artifact", async () => {
+    using _harness = setup();
+    const load = vi.fn();
+    await expect(
+      initializeFederatedProviderClients(selectionFor({ ...selected, format: 1 }), load),
+    ).rejects.toThrow();
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it("does not let a preparation replace a driver's field, even with another casing", async () => {
+    using harness = setup();
+    const name = "cursor_api_key";
+    const plugin: ProviderPluginRelease = {
+      ...selected,
+      preparations: [{ ...declaration, environmentNames: [name] }],
+    };
+    await initializeFederatedProviderClients(selectionFor(plugin), async () =>
+      remote(plugin, [{ ...option, environmentFields: [{ ...field, name }] }]),
+    );
+    expect(providerClients.get(cursor)).toEqual(harness.original.get(cursor));
+    expect(getProviderPluginClients()[0]?.available).toBe(false);
+  });
+
+  it("keeps the first owner of a field shared by two preparations", async () => {
+    using _harness = setup();
+    const plugins = [selected, { ...selected, pluginId: "test/second" }].map((release) => ({
+      enabled: true,
+      release,
+    }));
+    await initializeFederatedProviderClients({ format: 1, plugins }, async (plugin) =>
+      remote(plugin),
+    );
+    expect(providerClients.get(cursor)?.preparations?.map(({ pluginId }) => pluginId)).toEqual([
+      selected.pluginId,
+    ]);
+    expect(getProviderPluginClients().map(({ available }) => available)).toEqual([true, false]);
+  });
+});
 
 describe("provider client releases", () => {
   it("publishes a new driver and its loaded release together after artifact validation", async () => {

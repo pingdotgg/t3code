@@ -71,6 +71,28 @@ export type ResolvedProviderInstanceEnvironment = ReadonlyArray<
   Omit<ProviderInstanceEnvironmentVariable, "value"> & { readonly value: string }
 >;
 
+export const PROVIDER_PREPARATION_ENV = "T3CODE_PROVIDER_PREPARATION";
+
+export const isProviderPreparationVariable = (name: string) =>
+  name.toUpperCase() === PROVIDER_PREPARATION_ENV;
+
+export function readProviderPreparationSelection(
+  environment: ProviderInstanceEnvironment | undefined,
+): string | null | undefined {
+  const markers = environment?.filter(({ name }) => isProviderPreparationVariable(name));
+  if (!markers?.length) return undefined;
+  const [marker] = markers;
+  if (
+    markers.length !== 1 ||
+    !marker ||
+    marker.sensitive ||
+    marker.valueRedacted ||
+    typeof marker.value !== "string"
+  )
+    return null;
+  return marker.value;
+}
+
 /** Whether T3 may read this provider's local usage files and sign-in. Unset means not asked yet. */
 export const ProviderUsageAccess = Schema.Literals(["allowed", "denied"]);
 export type ProviderUsageAccess = typeof ProviderUsageAccess.Type;
@@ -86,6 +108,18 @@ export const ProviderInstanceConfig = Schema.Struct({
   config: Schema.optionalKey(Schema.Unknown),
 });
 export type ProviderInstanceConfig = typeof ProviderInstanceConfig.Type;
+
+export function withProviderPreparationSelection(
+  instance: ProviderInstanceConfig,
+  selection: string | undefined,
+): ProviderInstanceConfig {
+  const { environment, ...rest } = instance;
+  const variables = (environment ?? []).filter(({ name }) => !isProviderPreparationVariable(name));
+  if (selection !== undefined) {
+    variables.push({ name: PROVIDER_PREPARATION_ENV, value: selection, sensitive: false });
+  }
+  return variables.length === 0 ? rest : { ...rest, environment: variables };
+}
 
 /** The user's answer recorded on an instance; a default instance with no entry gets one. */
 export const withProviderUsageAccess = (

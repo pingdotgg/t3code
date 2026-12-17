@@ -1,7 +1,11 @@
-import type {
-  ServerConfig,
-  ServerConfigStreamEvent,
-  ServerProviderPlugin,
+import {
+  isProviderPreparationVariable,
+  type ProviderInstanceConfig,
+  type ProviderDriverKind,
+  type ManagedPolicySummary,
+  type ServerConfig,
+  type ServerConfigStreamEvent,
+  type ServerProviderPlugin,
 } from "@t3tools/contracts";
 import { mSource, msg, type M } from "gt-i18n";
 
@@ -48,6 +52,47 @@ export function providerPluginUnavailableReason(
     return resolve(msg`The client and device need the same provider plugin release.`);
   }
   return undefined;
+}
+
+export function providerPreparationPresetChoices(
+  plugins: ReadonlyArray<ServerProviderPlugin> | undefined,
+  instance: ProviderInstanceConfig,
+) {
+  if (
+    instance.driver === "codex" &&
+    instance.config !== null &&
+    typeof instance.config === "object" &&
+    "setupMode" in instance.config &&
+    instance.config.setupMode === "managed"
+  )
+    return [];
+  return (plugins ?? []).flatMap((plugin) =>
+    plugin.available
+      ? (plugin.preparationPresets ?? []).flatMap((presets) =>
+          !presets.driverKinds.includes(instance.driver)
+            ? []
+            : presets.choices.map(({ id, label }) => ({
+                value: plugin.pluginId + "#" + id,
+                label: plugin.pluginId + " · " + label,
+              })),
+        )
+      : [],
+  );
+}
+
+export function isProviderPreparationLocked(
+  policy: ManagedPolicySummary | undefined,
+  driver: ProviderDriverKind,
+) {
+  const environmentPrefix = "environment.";
+  return (
+    policy?.limits?.providers?.lockedInstanceFields?.[driver]?.some(
+      (field) =>
+        field === "environment" ||
+        (field.startsWith(environmentPrefix) &&
+          isProviderPreparationVariable(field.slice(environmentPrefix.length))),
+    ) ?? false
+  );
 }
 
 function parkProvider<Provider extends { readonly driver: string }>(

@@ -17,10 +17,14 @@ import type {
 import {
   isManagedDriverAllowed,
   isProviderDriverKind,
+  readProviderPreparationSelection,
   resolveReportedProviderEnabled,
 } from "@t3tools/contracts";
 import { normalizeSelectionOptions } from "@t3tools/shared/model";
-import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
+import {
+  isPreparationUnavailable,
+  resolveModelShortName,
+} from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 
@@ -196,8 +200,9 @@ export function isModelSelectionUnavailable(
   if (isDisabledForProject(config, provider, selection.instanceId, projectId)) {
     return true;
   }
-  const driver =
-    provider?.driver ?? config.settings?.providerInstances[selection.instanceId]?.driver;
+  const instance = config.settings?.providerInstances[selection.instanceId];
+  if (isPreparationUnavailable(provider, instance, selection.model)) return true;
+  const driver = provider?.driver ?? instance?.driver;
   if (isDriverDisallowed(config, driver)) {
     return true;
   }
@@ -236,6 +241,19 @@ export function describeUnavailableModelSelection(
       ),
     };
   }
+  if (
+    readProviderPreparationSelection(
+      config?.settings?.providerInstances[selection.instanceId]?.environment,
+    ) !== undefined &&
+    !isDisabledForProject(config, provider, selection.instanceId, projectId)
+  ) {
+    return {
+      title: m(msg("Provider preparation")),
+      detail:
+        provider?.unavailableReason ??
+        m(msg("Choose an available preparation or return to Direct.")),
+    };
+  }
   return isDisabledForProject(config, provider, selection.instanceId, projectId)
     ? {
         title: m(msg("Model turned off for this project")),
@@ -255,6 +273,13 @@ export function resolveSelectableModelSelection(
   projectId: ProjectId | null,
 ): ModelSelection | null {
   if (!selection || !config) {
+    return selection;
+  }
+  if (
+    readProviderPreparationSelection(
+      config.settings?.providerInstances[selection.instanceId]?.environment,
+    ) !== undefined
+  ) {
     return selection;
   }
   const provider = config.providers.find(
@@ -314,13 +339,17 @@ export function resolveThreadModelSelection(
     readonly projectId: ProjectId;
   },
 ): ModelSelection {
-  return resolveUnstartedThreadModelSelection(thread, config?.providers ?? [], () =>
-    resolveNewTaskModelSelection({
-      draftSelection: null,
-      projectDefaultSelection: null,
-      stickySelection: null,
-      modelOptions: buildModelOptions(config, null, undefined, thread.projectId),
-    }),
+  return resolveUnstartedThreadModelSelection(
+    thread,
+    config?.providers ?? [],
+    () =>
+      resolveNewTaskModelSelection({
+        draftSelection: null,
+        projectDefaultSelection: null,
+        stickySelection: null,
+        modelOptions: buildModelOptions(config, null, undefined, thread.projectId),
+      }),
+    config?.settings?.providerInstances,
   );
 }
 
@@ -400,7 +429,12 @@ function computeModelOptions(
     if (!lockedProvider || provider.driver !== lockedProvider.driver) return false;
     const groupKey = lockedProvider.continuation?.groupKey;
     if (groupKey) return provider.continuation?.groupKey === groupKey;
-    return provider.driver !== "antigravity";
+    return (
+      provider.driver !== "antigravity" &&
+      readProviderPreparationSelection(
+        config?.settings?.providerInstances[providerInstanceId]?.environment,
+      ) === undefined
+    );
   };
   const registryAgentId = (instanceId: ModelSelection["instanceId"]) => {
     const configValue = config?.settings?.providerInstances[instanceId]?.config;
@@ -467,6 +501,9 @@ function computeModelOptions(
           ...(provider.versionAdvisory ? { versionAdvisory: provider.versionAdvisory } : {}),
         }
       : undefined;
+    const prepared = provider.preparationCatalog;
+    const instance = config?.settings?.providerInstances[provider.instanceId];
+    if (isPreparationUnavailable(provider, instance)) continue;
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
     const hiddenModels = new Set(preferences?.hiddenModels ?? []);
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
@@ -477,7 +514,7 @@ function computeModelOptions(
       models.sort((a, b) => (order.get(a.slug) ?? Infinity) - (order.get(b.slug) ?? Infinity));
     for (const model of models) {
       const key = `${provider.instanceId}:${model.slug}`;
-      const shortName = resolveModelShortName(model, provider.driver);
+      const shortName = prepared ? undefined : resolveModelShortName(model, provider.driver);
       options.set(key, {
         key,
         slug: model.slug,
@@ -524,11 +561,14 @@ function computeModelOptions(
         ),
       });
     } else if (
-      // A hidden model adds no row. Hidden models are saved by slug, also for a saved alias.
-      model?.isCustom ||
-      !config?.settings?.providerModelPreferences?.[
-        fallbackModelSelection.instanceId
-      ]?.hiddenModels?.includes(slug)
+      provider?.preparationCatalog === undefined &&
+      readProviderPreparationSelection(
+        config?.settings?.providerInstances[fallbackModelSelection.instanceId]?.environment,
+      ) === undefined &&
+      (model?.isCustom ||
+        !config?.settings?.providerModelPreferences?.[
+          fallbackModelSelection.instanceId
+        ]?.hiddenModels?.includes(slug))
     ) {
       const instanceConfig = config?.settings?.providerInstances[fallbackModelSelection.instanceId];
       const providerDriver =

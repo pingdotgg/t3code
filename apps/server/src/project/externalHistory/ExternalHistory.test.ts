@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
+  withProviderPreparationSelection,
   ProviderDriverKind,
   ProviderInstanceId,
   type ExternalHistorySettings,
@@ -182,7 +183,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("external history
         const claude = `${home}/.claude`;
         const pi = `${home}/.pi/agent/sessions`;
         const managed = `${home}/.t3/userdata/providers/inference/claude`;
-        for (const root of [claude, managed]) {
+        const inactiveHome = `${home}/inactive`;
+        for (const root of [claude, managed, inactiveHome]) {
           yield* fs.makeDirectory(`${root}/projects/p`, { recursive: true });
           yield* fs.writeFileString(
             `${root}/projects/p/session.jsonl`,
@@ -201,6 +203,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("external history
         yield* fs.makeDirectory(`${home}/Downloads`, { recursive: true });
         state.providerInstances = {
           ...state.providerInstances,
+          [ProviderInstanceId.make("inactive-claude")]: withProviderPreparationSelection(
+            { driver: ProviderDriverKind.make("claudeAgent"), config: { homePath: inactiveHome } },
+            "missing/plugin",
+          ),
           [ProviderInstanceId.make("disabled-claude")]: {
             driver: ProviderDriverKind.make("claudeAgent"),
             enabled: false,

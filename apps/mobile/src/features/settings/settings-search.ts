@@ -185,14 +185,6 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`login`,
     msg({ context: "settings search keyword" })`auth`,
   ],
-  SettingsCliProxy: [
-    msg({
-      context: "settings search keyword",
-    })`cli proxy`,
-    "cliproxyapi",
-    "codex",
-    "claude",
-  ],
   SettingsEnvironmentSourceControl: [
     "git",
     msg({ context: "settings search keyword" })`pull requests`,

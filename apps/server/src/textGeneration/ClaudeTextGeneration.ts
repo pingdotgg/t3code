@@ -1,9 +1,4 @@
-import { CLI_PROXY_IDENTITY_ENV } from "../provider/CliProxyRuntime.ts";
-import {
-  claudeCliProxySettingsConflict,
-  claudeCliProxySettingsOverride,
-  CLI_PROXY_CLAUDE_CONFLICT,
-} from "../provider/Drivers/ClaudeSkills.ts";
+import { claudeAliasOverrideEnv, compileClaudeModelSelection } from "../claudeModelOptions.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -44,7 +39,7 @@ import {
   hasClaudeManagedMcpConfig,
   makeClaudeEnvironment,
 } from "../provider/Drivers/ClaudeHome.ts";
-import { readClaudeUserSettings } from "../provider/Drivers/ClaudeSkills.ts";
+import { claudeRouteConflict, readClaudeUserSettings } from "../provider/Drivers/ClaudeSkills.ts";
 import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -257,6 +252,15 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           )
         : cwd;
     const catalog = yield* routeModelCatalog(yield* scopedModelCatalog, workingDirectory);
+    if (
+      catalog.exactIds &&
+      !catalog.models.some(({ model }) => model.slug === modelSelection.model)
+    ) {
+      return yield* new TextGenerationError({
+        operation,
+        detail: "Choose a model from the prepared provider catalog.",
+      });
+    }
     const resolvedModelSelection = {
       ...modelSelection,
       model: resolveClaudeModelSlug(catalog, modelSelection.model),
@@ -313,35 +317,38 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           launchArgSettings,
         )
       : launchArgSettings;
-    if (claudeEnvironment[CLI_PROXY_IDENTITY_ENV]) {
-      const conflict =
-        (yield* claudeCliProxySettingsConflict(
-          claudeSettings,
-          workingDirectory,
-          claudeEnvironment,
-        ).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(Path.Path, path),
-        )) ??
-        (claudeCliProxySettingsOverride(invocationSettings)
-          ? CLI_PROXY_CLAUDE_CONFLICT
-          : undefined);
-      if (conflict !== undefined)
-        return yield* new TextGenerationError({ operation, detail: conflict });
-    }
+    const conflict = yield* claudeRouteConflict(
+      claudeSettings,
+      workingDirectory,
+      claudeEnvironment,
+      invocationSettings,
+    ).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+    if (conflict !== undefined)
+      return yield* new TextGenerationError({ operation, detail: conflict });
+    const aliasOverride = catalog.exactIds
+      ? claudeAliasOverrideEnv(
+          compileClaudeModelSelection(resolvedModelSelection, catalog).pinnedAlias,
+        )
+      : undefined;
     const settings = claudePrivateSettings({
       ...invocationSettings,
       disableAllHooks: true,
       ...(typeof thinking === "boolean" ? { alwaysThinkingEnabled: thinking } : {}),
       ...(fastMode ? { fastMode: true } : {}),
       ...(typeof ultracode === "boolean" ? { ultracode } : {}),
-      env: Predicate.isObject(invocationSettings?.env)
-        ? Object.fromEntries(
-            Object.entries(invocationSettings.env).filter(
-              (entry): entry is [string, string] => typeof entry[1] === "string",
-            ),
-          )
-        : {},
+      env: {
+        ...(Predicate.isObject(invocationSettings?.env)
+          ? Object.fromEntries(
+              Object.entries(invocationSettings.env).filter(
+                (entry): entry is [string, string] => typeof entry[1] === "string",
+              ),
+            )
+          : {}),
+        ...aliasOverride,
+      },
     });
     const settingsJson = yield* encodeJsonForOperation(
       operation,

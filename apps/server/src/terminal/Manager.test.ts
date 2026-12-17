@@ -17,6 +17,7 @@ import {
   type TerminalOpenInput,
   ProviderDriverKind,
   ProviderInstanceId,
+  withProviderPreparationSelection,
   retainedTerminalHistory,
   SecretProviderId,
   terminalSequenceEnd,
@@ -2356,6 +2357,39 @@ it.layer(
       expect(snapshot).not.toHaveProperty("env");
       expect(snapshot).not.toHaveProperty("providerInstanceId");
     }),
+  );
+
+  it.effect("refuses an interactive terminal for an account with a preparation selection", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const instanceId = ProviderInstanceId.make("codex_prepared");
+      const direct = {
+        driver: ProviderDriverKind.make("codex"),
+        config: { homePath: path.resolve("direct-codex-home") },
+      };
+      yield* serverSettings.updateProviderInstance({
+        operation: "upsert",
+        instanceId,
+        instance: withProviderPreparationSelection(direct, "example/preparation#office"),
+      });
+      const resolve = () =>
+        TerminalManager.resolveProviderInstanceTerminalEnvironment({
+          deriveProviderInstanceConfigMap,
+          serverSettings,
+          path,
+          rawProviderInstanceId: instanceId,
+          env: undefined,
+        });
+      const unavailable = yield* Effect.flip(resolve());
+      expect(unavailable._tag).toBe("TerminalProviderEnvironmentError");
+      yield* serverSettings.updateProviderInstance({
+        operation: "upsert",
+        instanceId,
+        instance: direct,
+      });
+      expect((yield* resolve()).env.CODEX_HOME).toBe(path.resolve("direct-codex-home"));
+    }).pipe(Effect.provide(ServerSettings.layerTest())),
   );
 
   it.effect("keeps an inherited value out of a provider secret that did not resolve", () =>

@@ -62,5 +62,6 @@ __pycache__/
 
 /apps/web/public/federation/grok/
 /apps/web/public/federation/.grok-stage-*/
+/apps/web/public/federation/installed/
 /apps/web/public/federation/fixture/
 /apps/web/public/federation/.fixture-stage-*/

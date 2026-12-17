@@ -284,6 +284,14 @@ export const TextGenerationOperation = Schema.Literals([
 ]);
 export type TextGenerationOperation = typeof TextGenerationOperation.Type;
 
+export const ProviderPreparationPresets = Schema.Array(
+  Schema.Struct({
+    id: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/)),
+    label: TrimmedNonEmptyString.check(Schema.isMaxLength(128), Schema.isPattern(/^[^\p{Cc}]+$/u)),
+  }),
+).check(Schema.isMaxLength(64));
+export type ProviderPreparationPresets = typeof ProviderPreparationPresets.Type;
+
 export const McpStartupFailure = Schema.Struct({
   name: Schema.String,
   canDisable: Schema.Boolean,
@@ -297,6 +305,14 @@ export const McpStartupFailure = Schema.Struct({
 export type McpStartupFailure = typeof McpStartupFailure.Type;
 
 export const ServerProvider = Schema.Struct({
+  /** Catalog observation at instance creation. Driver health is reported separately. */
+  preparationCatalog: Schema.optionalKey(
+    Schema.Struct({
+      selection: TrimmedNonEmptyString.check(Schema.isMaxLength(257)),
+      endpoint: PositiveInt,
+      modelCount: NonNegativeInt,
+    }),
+  ),
   mcpStartupFailures: Schema.optionalKey(Schema.Array(McpStartupFailure)),
   // Only instanceId is stable enough for provider routing.
   instanceId: ProviderInstanceId,
@@ -1134,6 +1150,14 @@ export const ServerFeatureFlags = Schema.Struct({
 export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
 
 export const ServerProviderPlugin = Schema.Struct({
+  preparationPresets: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        driverKinds: Schema.Array(ProviderDriverKind),
+        choices: ProviderPreparationPresets,
+      }),
+    ),
+  ),
   pluginId: TrimmedNonEmptyString,
   releaseId: TrimmedNonEmptyString,
   hostApiVersion: TrimmedNonEmptyString,

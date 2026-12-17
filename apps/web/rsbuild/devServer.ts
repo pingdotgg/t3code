@@ -41,7 +41,7 @@ export function devServerConfig(root: string): Pick<RsbuildConfig, "dev" | "serv
   // A previous opt-in build may have left staged remotes in public/.
   const selection = process.env.T3CODE_PROVIDER_PLUGINS?.trim();
   const plugins = selection ? decodeProviderPluginSelection(JSON.parse(selection)).plugins : [];
-  const unselected = ["federation/grok", "federation/fixture"].filter(
+  const unselected = ["federation/grok", "federation/fixture", "federation/installed"].filter(
     (directory) =>
       !plugins.some(
         ({ enabled, release }) =>

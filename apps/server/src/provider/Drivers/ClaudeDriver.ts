@@ -1,5 +1,4 @@
-import { cliProxyContinuationKey } from "../CliProxyRuntime.ts";
-import { claudeCliProxySettingsConflict } from "./ClaudeSkills.ts";
+import { claudeRouteConflict } from "./ClaudeSkills.ts";
 import { ClaudeSettings, ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
 import type * as Cause from "effect/Cause";
@@ -46,6 +45,7 @@ import {
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import {
+  exactClaudeModelCatalog,
   resolveClaudeModelCatalog,
   scopeClaudeUpgradeMessageToChannel,
 } from "../ClaudeModelCatalog.ts";
@@ -116,6 +116,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     environment,
     enabled,
     usageAccess = Effect.succeed(false),
+    preparedModelIds,
     config,
   }) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -132,6 +133,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const modelCatalog = catalogService
       .current(DRIVER_KIND)
       .pipe(Effect.map(resolveClaudeModelCatalog));
+    const launchModelCatalog =
+      preparedModelIds === undefined
+        ? modelCatalog
+        : modelCatalog.pipe(
+            Effect.map((catalog) => exactClaudeModelCatalog(catalog, preparedModelIds)),
+          );
     const processEnv = yield* mergeClaudeProcessEnvironment(
       { ...config, enabled },
       environment,
@@ -157,13 +164,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       Effect.provideService(Path.Path, path),
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
-    const conflict = yield* claudeCliProxySettingsConflict(effectiveConfig, undefined, processEnv);
+    const conflict = yield* claudeRouteConflict(effectiveConfig, undefined, processEnv);
     if (conflict !== undefined)
       return yield* new ProviderDriverError({ driver: DRIVER_KIND, instanceId, detail: conflict });
-    const continuationGroupKey = cliProxyContinuationKey(
-      yield* makeClaudeContinuationGroupKey(effectiveConfig, processEnv),
-      processEnv,
-    );
+    const continuationGroupKey = yield* makeClaudeContinuationGroupKey(effectiveConfig, processEnv);
     const configDir = yield* resolveClaudeHomePath(effectiveConfig, processEnv);
     const accountConfigPath = yield* ClaudeResetCredits.claudeAccountConfigPath(
       effectiveConfig.homePath.trim() || processEnv.CLAUDE_CONFIG_DIR?.trim()
@@ -226,7 +230,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
             scopedLimitNames,
             onUsageLimits: (update) => snapshot.applyUsageLimits(update),
             onSessionInit: (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),
-            modelCatalog,
+            modelCatalog: launchModelCatalog,
             routeModelCatalog: modelRoutes.route,
           },
         ),
@@ -234,7 +238,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const textGeneration = yield* makeClaudeTextGeneration(
       effectiveConfig,
       processEnv,
-      modelCatalog,
+      launchModelCatalog,
       modelRoutes.route,
     );
 

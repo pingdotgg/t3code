@@ -55,6 +55,27 @@ describe("ProviderEnvironmentSection saved secrets", () => {
 });
 
 describe("ProviderEnvironmentSection external settings writes", () => {
+  it("keeps dedicated settings out of generic environment writes", async () => {
+    const onChange = vi.fn();
+    await using screen = await render(
+      <ProviderEnvironmentSection
+        environment={[{ name: "CUSTOM", value: "saved", sensitive: false }]}
+        dedicatedNames={new Set(["T3CODE_PROVIDER_PREPARATION"])}
+        onChange={onChange}
+      />,
+    );
+    const name = screen.getByRole("textbox", { name: "Environment variable name 1" });
+    await userEvent.fill(name, "T3CODE_PROVIDER_PREPARATION");
+    await userEvent.tab();
+    await expect.element(name).toHaveAttribute("aria-invalid", "true");
+    expect(onChange).not.toHaveBeenCalled();
+    await userEvent.fill(name, "RENAMED");
+    await userEvent.tab();
+    expect(onChange).toHaveBeenLastCalledWith([
+      { name: "RENAMED", value: "saved", sensitive: false },
+    ]);
+  });
+
   it("does not duplicate a redacted published row on the sibling reseed", async () => {
     const onChange = vi.fn();
     await using screen = await render(

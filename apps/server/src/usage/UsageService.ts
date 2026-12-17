@@ -39,6 +39,8 @@ import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
+import { preparationMarker } from "../plugins/providerPreparationSelection.ts";
+import type { PreparedProviderInputs } from "../plugins/providerPreparation.ts";
 import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -291,7 +293,7 @@ export class UsageService extends Context.Service<
 
 export const make = Effect.gen(function* () {
   const serviceScope = yield* Effect.scope;
-  const { usageDrivers } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
+  const { usageDrivers, preparedInputs } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
   const transcriptReaders = usageDrivers.flatMap((driver) =>
     driver.usage?.kind === "transcripts" ? [{ driver, reader: driver.usage }] : [],
   );
@@ -709,10 +711,37 @@ export const make = Effect.gen(function* () {
     ),
   );
 
+  const preparedUsageInputs = Symbol("preparedUsageInputs");
+  type UsageSettings = ServerSettingsValue & {
+    readonly [preparedUsageInputs]?: ReadonlyMap<string, ReturnType<PreparedProviderInputs["get"]>>;
+  };
+
+  const capturePreparedUsage = (settings: ServerSettingsValue): UsageSettings => {
+    const inputs = new Map<string, ReturnType<PreparedProviderInputs["get"]>>();
+    for (const [id, instance] of Object.entries(settings.providerInstances)) {
+      const marker = preparationMarker(instance.environment);
+      if (marker.kind === "unselected") continue;
+      inputs.set(
+        id,
+        marker.kind === "selected"
+          ? preparedInputs?.get(instance.driver, ProviderInstanceId.make(id), instance)
+          : undefined,
+      );
+    }
+    return inputs.size === 0 ? settings : { ...settings, [preparedUsageInputs]: inputs };
+  };
+
+  const preparationKey = (settings: UsageSettings) => {
+    const inputs = settings[preparedUsageInputs];
+    return inputs === undefined
+      ? []
+      : [[...inputs].map(([id, value]) => [id, value?.fingerprint ?? null])];
+  };
+
   // Only enabled instances, and only those the user allowed; the rest are never read.
   const usageInstances = Effect.fn("UsageService.usageInstances")(function* <Config>(
     driver: ProviderDriver<Config, unknown, unknown>,
-    settings: ServerSettingsValue,
+    settings: UsageSettings,
     access: "allowed" | "unasked" = "allowed",
   ) {
     const entries = Object.entries(settings.providerInstances).filter(
@@ -726,7 +755,8 @@ export const make = Effect.gen(function* () {
       entries.push([defaultId, { driver: driver.driverKind }]);
     }
     const decodeConfig = Schema.decodeUnknownOption(driver.configSchema);
-    return yield* Effect.forEach(
+    const inputs = settings[preparedUsageInputs];
+    const instances = yield* Effect.forEach(
       entries.filter(
         ([, instance]) =>
           resolveProviderInstanceEnabled(instance) &&
@@ -735,11 +765,16 @@ export const make = Effect.gen(function* () {
             : instance.usageAccess === undefined),
       ),
       Effect.fnUntraced(function* ([id, instance]) {
+        const prepared = inputs?.get(id);
+        if (inputs?.has(id) && prepared === undefined) return undefined;
         const instanceConfig: ProviderUsageInstance<Config> = {
           instanceId: ProviderInstanceId.make(id),
-          config: Option.getOrUndefined(decodeConfig(instance.config ?? {})),
+          config:
+            prepared === undefined
+              ? Option.getOrUndefined(decodeConfig(instance.config ?? {}))
+              : (prepared.input.config as Config),
           environment: yield* mergeProviderInstanceEnvironment(
-            instance.environment,
+            prepared?.input.environment ?? instance.environment,
             hostEnvironment,
           ),
           configured: Object.hasOwn(settings.providerInstances, id),
@@ -747,11 +782,12 @@ export const make = Effect.gen(function* () {
         return instanceConfig;
       }),
     );
+    return instances.filter((instance) => instance !== undefined);
   });
 
   // Enabled instances nobody has answered for yet. Finding a transcript folder only resolves paths.
   const accessRequests = Effect.fn("UsageService.accessRequests")(function* (
-    settings: ServerSettingsValue,
+    settings: UsageSettings,
   ) {
     const requests: Array<UsageAccessRequest> = [];
     for (const driver of usageDrivers) {
@@ -776,7 +812,7 @@ export const make = Effect.gen(function* () {
   });
 
   const resolveTranscriptDirs = Effect.fn("UsageService.resolveTranscriptDirs")(function* (
-    settings: ServerSettingsValue,
+    settings: UsageSettings,
     retentionCutoffMs: number,
     awaitRefresh: boolean,
   ) {
@@ -815,6 +851,7 @@ export const make = Effect.gen(function* () {
       Object.values(settings.providerInstances).filter(
         (instance) =>
           instance.driver === "grok" &&
+          preparationMarker(instance.environment).kind === "unselected" &&
           instance.usageAccess === "allowed" &&
           grokInstanceEnabled(instance),
       ),
@@ -1070,7 +1107,7 @@ export const make = Effect.gen(function* () {
     "MUSE_HOME",
   ]);
 
-  const persistedSummarySettings = (settings: ServerSettingsValue) => ({
+  const persistedSummarySettings = (settings: UsageSettings) => ({
     usageHistoryRetentionDays: settings.usageHistoryRetentionDays,
     usagePriceOverrides: settings.usagePriceOverrides,
     usageModelAliases: settings.usageModelAliases,
@@ -1133,7 +1170,7 @@ export const make = Effect.gen(function* () {
       .sort(([a], [b]) => a.localeCompare(b)),
   });
 
-  const persistedSummaryKey = (input: UsageSummaryInput, settings: ServerSettingsValue) =>
+  const persistedSummaryKey = (input: UsageSummaryInput, settings: UsageSettings) =>
     JSON.stringify([
       input.timeZone,
       input.sinceDay,
@@ -1141,6 +1178,7 @@ export const make = Effect.gen(function* () {
       input.resolution ?? "day",
       input.modelFilter ?? null,
       persistedSummarySettings(settings),
+      ...preparationKey(settings),
     ]);
 
   const rememberPersistedSummary = (
@@ -1616,7 +1654,7 @@ export const make = Effect.gen(function* () {
   const collectDirs = Effect.fn("UsageService.collectDirs")(function* (
     { dirs, pending }: Effect.Success<ReturnType<typeof resolveTranscriptDirs>>,
     windowStartMs: number,
-    settings: ServerSettingsValue,
+    settings: UsageSettings,
     retentionCutoffMs: number,
     awaitRefresh: boolean,
     transcriptsFromMemory: boolean,
@@ -1735,7 +1773,7 @@ export const make = Effect.gen(function* () {
 
   const summaryCacheKey = (
     input: UsageSummaryInput,
-    settings: ServerSettingsValue,
+    settings: UsageSettings,
     ratesVer: number,
     cacheVer: number,
   ) =>
@@ -1750,6 +1788,7 @@ export const make = Effect.gen(function* () {
       settings,
       ratesVer,
       cacheVer,
+      ...preparationKey(settings),
     ]);
 
   const rememberSummary = (key: string, summary: UsageSummary, scannedAtMs: number) => {
@@ -1763,7 +1802,7 @@ export const make = Effect.gen(function* () {
 
   const scanSummary = Effect.fn("UsageService.scanSummary")(function* (
     input: UsageSummaryInput,
-    settings: ServerSettingsValue,
+    settings: UsageSettings,
     provisional: boolean,
   ) {
     if (input.sinceDay > input.untilDay) {
@@ -2474,7 +2513,7 @@ export const make = Effect.gen(function* () {
 
   const readWindow = Effect.fn("UsageService.readWindow")(function* (
     input: UsageSummaryInput,
-    settings: ServerSettingsValue,
+    settings: UsageSettings,
     provisional: boolean,
   ) {
     const { summary, fromMemory } = yield* scanSummary(input, settings, provisional);
@@ -2488,7 +2527,7 @@ export const make = Effect.gen(function* () {
 
   const scanKey = (
     input: UsageSummaryInput,
-    settings: ServerSettingsValue,
+    settings: UsageSettings,
     provisional: boolean,
   ): string =>
     JSON.stringify([
@@ -2503,6 +2542,7 @@ export const make = Effect.gen(function* () {
       provisional,
       input.modelFilter ?? null,
       !provisional ? (input.maxStaleMs ?? 0) : 0,
+      ...preparationKey(settings),
     ]);
 
   const readSummary = Effect.fn("UsageService.readSummary")(function* (
@@ -2511,7 +2551,7 @@ export const make = Effect.gen(function* () {
     const { modelFilter: requestedFilter, ifRevision, ...unfiltered } = requested;
     const modelFilter = canonicalModelFilter(requestedFilter);
     const input = modelFilter === undefined ? unfiltered : { ...unfiltered, modelFilter };
-    const settings = yield* readSettings;
+    const settings = capturePreparedUsage(yield* readSettings);
     const provisional = input.provisional === true && input.awaitRefresh !== true;
     const key = scanKey(input, settings, provisional);
     const deferred = yield* Effect.uninterruptible(

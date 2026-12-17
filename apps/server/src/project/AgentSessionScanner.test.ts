@@ -10,6 +10,7 @@ import * as NodeZlib from "node:zlib";
 import { describe, expect, it } from "@effect/vitest";
 import {
   AgentSessionImportSource,
+  withProviderPreparationSelection,
   EventId,
   ProjectId,
   ProviderDriverKind,
@@ -499,12 +500,14 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
         const otherCodexHome = yield* makeTempDir("t3code-codex-other-");
+        const inactiveHome = yield* makeTempDir("t3code-codex-inactive-");
         const workspace = yield* makeTempDir("t3code-workspace-");
         const otherWorkspace = yield* makeTempDir("t3code-workspace-other-");
 
         for (const [home, cwd] of [
           [codexHomePath, workspace],
           [otherCodexHome, otherWorkspace],
+          [inactiveHome, workspace],
         ] as const) {
           yield* writeTranscript({
             filePath: path.join(home, "sessions", "2026", "01", "01", "rollout-session.jsonl"),
@@ -517,6 +520,10 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           claudeHomePath,
           codexHomePath,
           providerInstances: {
+            [ProviderInstanceId.make("codex-inactive")]: withProviderPreparationSelection(
+              { driver: ProviderDriverKind.make("codex"), config: { homePath: inactiveHome } },
+              "missing/plugin",
+            ),
             [ProviderInstanceId.make("codex-personal")]: {
               driver: ProviderDriverKind.make("codex"),
               config: { homePath: codexHomePath },

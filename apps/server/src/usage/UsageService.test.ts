@@ -1,3 +1,4 @@
+import { createPreparedProviderInputs } from "../plugins/providerPreparation.ts";
 import * as CodexSampleUsage from "./CodexSampleUsage.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- the suite seeds and grows real
 // transcript trees on disk, outside the service's Effect FileSystem.
@@ -16,6 +17,7 @@ import {
   EnvironmentId,
   ProviderDriverKind,
   type ProviderInstanceConfig,
+  withProviderPreparationSelection,
   ProviderInstanceId,
   SecretProviderId,
   UsageDay,
@@ -490,6 +492,88 @@ describe("Codex usage history", () => {
 });
 
 describe("UsageService", () => {
+  it.effect("reads only the current prepared home while leaving a direct account readable", () =>
+    Effect.gen(function* () {
+      const { home } = yield* setup;
+      const driver = ProviderDriverKind.make("claudeAgent");
+      const instanceId = ProviderInstanceId.make("claude_route");
+      const otherId = ProviderInstanceId.make("claude_direct");
+      const savedHome = NodePath.join(home, "saved");
+      const preparedHome = NodePath.join(home, "prepared");
+      const otherHome = NodePath.join(home, "direct");
+      for (const [index, [root, tokens]] of (
+        [
+          [savedHome, 100],
+          [preparedHome, 7],
+          [otherHome, 3],
+        ] as const
+      ).entries()) {
+        yield* Effect.promise(async () => {
+          const projects = NodePath.join(root, "projects");
+          await NodeFSP.mkdir(projects, { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(projects, "usage.jsonl"),
+            claudeLine(index + 1, tokens, "claude-fable-5", String(index)),
+          );
+        });
+      }
+      const marked = withProviderPreparationSelection(
+        { driver, config: { homePath: savedHome }, enabled: true, usageAccess: "allowed" },
+        "example/preparation#office",
+      );
+      const inputs = createPreparedProviderInputs();
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const read = service
+          .readSummary({ ...WINDOW, maxStaleMs: 60_000 })
+          .pipe(Effect.map(totalOutputTokens));
+        assert.strictEqual(yield* read, 3);
+
+        const source = (yield* (yield* ServerSettings.ServerSettingsService).getSettings)
+          .providerInstances[instanceId]!;
+        const input = {
+          instanceId,
+          enabled: true,
+          displayName: undefined,
+          config: { homePath: preparedHome },
+          environment: [],
+        };
+        yield* Effect.gen(function* () {
+          yield* inputs.publish({
+            input,
+            source: withProviderPreparationSelection(source, "example/preparation#old"),
+            fingerprint: "stale-route",
+          });
+          assert.strictEqual(yield* read, 3);
+        }).pipe(Effect.scoped);
+        yield* Effect.gen(function* () {
+          yield* inputs.publish({ input, source, fingerprint: "current-route" });
+          assert.strictEqual(yield* read, 10);
+        }).pipe(Effect.scoped);
+        assert.strictEqual(yield* read, 3);
+        yield* service.awaitPersisted;
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(ProviderDriverCatalog.ProviderDriverCatalog, {
+          ...ProviderDriverCatalog.ProviderDriverCatalog.defaultValue(),
+          preparedInputs: inputs,
+        }),
+        Effect.provide(
+          layerService({
+            prefix: "prepared-usage",
+            home,
+            settings: {
+              providerInstances: {
+                [instanceId]: marked,
+                [otherId]: { driver, config: { homePath: otherHome } },
+              },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect(
     "isolates sample receipts when another Codex instance is unasked, denied or disabled",
     () =>

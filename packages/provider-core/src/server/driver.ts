@@ -136,6 +136,8 @@ export interface ProviderDriverCreateInput<Config> {
    * allowed. Read it on each probe: it changes without recreating the instance.
    */
   readonly usageAccess?: Effect.Effect<boolean>;
+  /** Exact endpoint model IDs when a preparation supplies the catalog. */
+  readonly preparedModelIds?: ReadonlyArray<string>;
   readonly config: Config;
 }
 

@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   ProviderDriverKind,
+  ProviderPreparationPresets,
   UsageProviderKind,
   type ServerProviderPlugin,
 } from "@t3tools/contracts";
@@ -20,6 +21,9 @@ import type { ServerProviderPlugin as ServerProviderContribution } from "@t3tool
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import type { AnyProviderDriver } from "@t3tools/provider-core/server/driver";
 import * as Effect from "effect/Effect";
+import * as Cause from "effect/Cause";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
@@ -31,6 +35,12 @@ import {
   type BuiltInUsageReadersEnv,
 } from "../provider/builtInDrivers.ts";
 import { ProviderPluginError } from "./ProviderPluginError.ts";
+import {
+  createPreparedProviderInputs,
+  validateProviderPreparations,
+  withProviderPreparations,
+  type ProviderPreparationBinding,
+} from "./providerPreparation.ts";
 
 const Callable = Schema.declare(Predicate.isFunction);
 const Driver = Schema.Struct({
@@ -66,6 +76,7 @@ const Driver = Schema.Struct({
   ),
 });
 const decodeDriver = Schema.decodeUnknownSync(Driver);
+const decodePresets = Schema.decodeUnknownEffect(ProviderPreparationPresets);
 
 type ProviderRemoteLoader = (release: ProviderPluginRelease) => Promise<unknown>;
 
@@ -145,6 +156,7 @@ const loadRelease = Effect.fn("ProviderPlugins.loadRelease")(function* (
         providerPlugin: ServerProviderContribution<BuiltInDriversEnv, BuiltInUsageReadersEnv>;
       };
       for (const { driver } of providerPlugin.providers) decodeDriver(driver);
+      validateProviderPreparations(providerPlugin.preparations, release);
       return providerPlugin;
     },
     catch: (cause) => new ProviderPluginError({ stage: "exports", cause }),
@@ -175,6 +187,11 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
   input: ProviderPluginSelection,
   loader: ProviderRemoteLoader = loadRemote,
   retainedOwners: ReadonlyArray<ProviderOwnership> = [],
+  source?: {
+    readonly stateDir: string;
+    readonly fs: FileSystem.FileSystem;
+    readonly path: Path.Path;
+  },
 ) {
   const { selection, owners } = yield* Effect.try({
     try: () => {
@@ -195,6 +212,7 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
     BUILT_IN_USAGE_DRIVERS.map((driver, order) => [driver.driverKind, { driver, order }]),
   );
   const providerPlugins: Array<ServerProviderPlugin> = [];
+  const preparations: Array<ProviderPreparationBinding<BuiltInDriversEnv>> = [];
   const secretFields = new Map<string, ReadonlyArray<string>>();
 
   for (const { enabled, release } of selection.plugins) {
@@ -231,12 +249,37 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
         driverKinds,
       });
     }
+    const preparationPresets: NonNullable<ServerProviderPlugin["preparationPresets"]>[number][] =
+      [];
+    for (const implementation of contribution?.preparations ?? []) {
+      const { declaration, listPresets } = implementation;
+      const choices =
+        listPresets && source
+          ? yield* Effect.suspend(() => listPresets({ stateDir: source.stateDir })).pipe(
+              Effect.provideService(FileSystem.FileSystem, source.fs),
+              Effect.provideService(Path.Path, source.path),
+              Effect.flatMap(decodePresets),
+              Effect.map((rows) =>
+                new Set(rows.map(({ id }) => id)).size === rows.length ? rows : [],
+              ),
+              Effect.timeout("1 second"),
+              Effect.catchCause((cause) =>
+                Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed([]),
+              ),
+            )
+          : [];
+      if (declaration.presets) {
+        preparationPresets.push({ driverKinds: declaration.driverKinds, choices });
+      }
+      preparations.push({ ...release, declaration, presets: choices, implementation });
+    }
     providerPlugins.push({
       pluginId: release.pluginId,
       releaseId: release.releaseId,
       hostApiVersion: release.hostApiVersion,
       driverKinds,
       available: contribution !== undefined,
+      ...(preparationPresets.length ? { preparationPresets } : {}),
     });
   }
   const ordered = <R, UsageR>(
@@ -256,8 +299,12 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
               : 0),
       )
       .map(({ driver }) => driver);
+  const preparedInputs = createPreparedProviderInputs();
   return {
-    drivers: ordered(drivers),
+    drivers: ordered(drivers).map((driver) =>
+      withProviderPreparations(driver, preparations, preparedInputs),
+    ),
+    preparedInputs,
     usageDrivers: ordered(usageDrivers),
     providerPlugins: Object.freeze(providerPlugins),
     // Owners carry what the loaded artifact declared, so the ledger outlives the artifact.

@@ -26,37 +26,11 @@ Add a second Claude instance in **Settings → Providers** (or **Add Claude acco
 - Put API keys and endpoint overrides in **Environment variables** (not **Launch arguments**).
 - Paths in `--settings` and `--append-system-prompt-file` expand `~` to the server's home directory; other relative paths resolve from the thread's workspace.
 
-## Use an existing CLI proxy
+## Provider preparations
 
-If you already run a [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI), T3 Code can send a Claude instance's model requests through it instead of Anthropic. You still need the Claude CLI installed on the environment's machine.
+If your server operator has installed a provider preparation plugin and configured a profile, open **Settings → Providers**, select the account, and choose **Provider preparation** under **Setup**. Keep the Claude Code CLI installed on the environment that runs the provider.
 
-### Add the connection
-
-1. Open **Settings → CLI proxy** and select the environment.
-2. Enter up to four addresses, separated by commas, in order of preference. A trailing `/` or `/v1` is optional: `http://192.168.0.101:8317, https://nas.example.ts.net:8443`.
-3. Enter the proxy's **client key** and save.
-
-T3 Code reaches the addresses from the machine that runs the server, so `localhost` means that machine. The client key is not the management key that [usage hubs](./usage.md#connect-a-cliproxyapi-hub) use.
-
-### Turn it on for an instance
-
-Open the Claude instance's settings and turn on **Use CLI proxy**. T3 Code tries each address in order and uses the first one that answers.
-
-- **No fallback**: While the switch is on, the instance only uses the proxy. It does not fall back to your Anthropic sign-in.
-- **New session**: Turning the switch on or off, or changing the address list, starts a fresh provider session on the next turn.
-- **No terminal**: An interactive provider terminal cannot be opened while the switch is on.
-- **Conflicting settings**: A Claude Code settings file that sets the endpoint or credentials conflicts with the proxy. This covers `settings.json` in the Claude config folder, `.claude/settings.json` in a project, and managed settings. Remove settings such as `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, and `apiKeyHelper` before you turn on the switch.
-
-### Status messages
-
-The instance's status shows one of these messages when it cannot use the proxy:
-
-- `Configure at least one CLI proxy address on this machine.` Add an address under **Settings → CLI proxy**.
-- `Set a valid client API key for the CLI proxy, then refresh.` Enter the proxy's client key, then refresh.
-- `Could not reach the CLI proxy at: <addresses>.` None of the addresses answered. Check that the proxy is running and reachable from the machine that runs the server.
-- `Claude settings override CLI proxy authentication or routing. Remove the conflicting Claude setting, then refresh.` A Claude Code settings file sets the endpoint or credentials. Remove the setting, then refresh. This message appears after the text `Driver 'claudeAgent' failed to create instance:`.
-
-To go back to Anthropic, turn off **Use CLI proxy**.
+The account uses the exact model IDs in the selected endpoint's catalog. In **Models**, you can hide, favorite, or reorder them for that account. These changes leave the endpoint catalog untouched. If the profile or plugin is missing, that account stays unavailable. Choose an available profile or **Direct** to use the account's saved configuration. Accounts that used the former CLI proxy switch need an explicit choice. Provider terminals require **Direct**.
 
 ## Compact long conversations
 

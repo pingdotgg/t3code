@@ -13,6 +13,8 @@ import {
   type ClaudeFields,
   type DecodedTranscriptRecord,
 } from "./agentTranscripts.ts";
+import { ProviderDriverCatalog } from "../provider/ProviderDriverCatalog.ts";
+import { providerHistoryProfiles } from "./providerHistoryProfiles.ts";
 import { resolveClaudeHomePath } from "../provider/Drivers/ClaudeHome.ts";
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 import * as NodeOS from "node:os";
@@ -837,6 +839,7 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const { preparedInputs } = yield* ProviderDriverCatalog;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
   const configuredT3Dirs = {
@@ -1772,6 +1775,7 @@ export const make = Effect.gen(function* () {
       Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-settings", cause })),
     );
 
+    const profiles = providerHistoryProfiles(settings.providerInstances, preparedInputs);
     const bySource = new Map<
       AgentSessionSource,
       Array<{ homePath: string; providerInstanceId: ProviderInstanceId }>
@@ -1780,14 +1784,9 @@ export const make = Effect.gen(function* () {
       const instances: Array<{
         readonly instanceId: ProviderInstanceId;
         readonly config: ProviderInstanceConfig;
-      }> = Object.entries(settings.providerInstances)
-        .filter(
-          ([, instance]) => instance.driver === source && resolveProviderInstanceEnabled(instance),
-        )
-        .map(([instanceId, config]) => ({
-          instanceId: ProviderInstanceId.make(instanceId),
-          config,
-        }));
+      }> = profiles.filter(
+        ({ config }) => config.driver === source && resolveProviderInstanceEnabled(config),
+      );
       if (!Object.hasOwn(settings.providerInstances, source)) {
         const defaultInstance = {
           instanceId: ProviderInstanceId.make(source),

@@ -19,6 +19,10 @@ import {
 
 const CLAUDE_CODE_MODEL_ALIASES = new Set(["opus", "sonnet", "haiku", "fable"]);
 
+/** Claude Code expands a bare model alias unless the corresponding model is pinned. */
+export const claudeAliasOverrideEnv = (alias: string | undefined) =>
+  alias === undefined ? undefined : { [`ANTHROPIC_DEFAULT_${alias.toUpperCase()}_MODEL`]: alias };
+
 export interface CompiledClaudeModelSelection {
   readonly apiModelId: string;
   readonly effort: string | undefined;

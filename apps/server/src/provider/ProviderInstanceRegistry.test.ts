@@ -1,3 +1,9 @@
+import type { ProviderPreparationDeclaration } from "@t3tools/plugin-api/provider-preparation";
+import {
+  createPreparedProviderInputs,
+  withProviderPreparations,
+} from "../plugins/providerPreparation.ts";
+import * as Stream from "effect/Stream";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
@@ -14,6 +20,7 @@ import {
   type ProviderInstanceConfigMap,
   type ResolvedProviderInstanceEnvironment,
   ProviderInstanceId,
+  withProviderPreparationSelection,
   SecretProviderId,
   SettingsSecretValue,
   type SecretReference,
@@ -96,7 +103,6 @@ const layerBackgroundPolicyAlwaysRun = Layer.succeed(
 );
 
 const makeCodexConfig = (overrides: Partial<CodexSettings>): CodexSettings => ({
-  useCliProxy: false,
   enabled: false,
   binaryPath: "codex",
   homePath: "",
@@ -107,7 +113,6 @@ const makeCodexConfig = (overrides: Partial<CodexSettings>): CodexSettings => ({
 });
 
 const makeClaudeConfig = (overrides: Partial<ClaudeSettings>): ClaudeSettings => ({
-  useCliProxy: false,
   enabled: false,
   binaryPath: "claude",
   homePath: "",
@@ -217,6 +222,234 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     Layer.provide(SqlitePersistence.layerMemory),
     Layer.provideMerge(PortScanner.layerTest),
     Layer.provideMerge(layerBase),
+  );
+
+  it.effect("replaces only the selected account's catalog and retires its prepared inputs", () =>
+    Effect.gen(function* () {
+      const id = ProviderInstanceId.make("codex_route");
+      const otherId = ProviderInstanceId.make("codex_other");
+      const selectedRoute = "example/preparation#office";
+      const declaration = {
+        localId: "route",
+        version: "1",
+        optIn: true,
+        presets: true,
+        order: 0,
+        driverKinds: [CodexDriver.driverKind],
+        configFields: ["launchArgs", "customModels"],
+        environmentNames: ["VISIBLE"],
+      } as const satisfies ProviderPreparationDeclaration;
+      const env = [
+        { name: "VISIBLE", value: "public", sensitive: false },
+        { name: "UNRELATED_SECRET", value: "synthetic-secret", sensitive: true },
+      ];
+      const configured: ProviderInstanceConfig = {
+        driver: CodexDriver.driverKind,
+        config: { customModels: ["saved"], launchArgs: "--saved" },
+        environment: env,
+      };
+      const selected = withProviderPreparationSelection(configured, selectedRoute);
+      const inputs = createPreparedProviderInputs();
+      const created: Parameters<typeof CodexDriver.create>[0][] = [];
+      const models = [
+        {
+          slug: "vendor/model",
+          name: "Friendly Name",
+          aliases: ["alias"],
+          isCustom: false,
+          capabilities: { optionDescriptors: [] },
+        },
+        { slug: "direct", name: "Direct", isCustom: false, capabilities: null },
+      ];
+      const underlying = {
+        ...CodexDriver,
+        create: (input: Parameters<typeof CodexDriver.create>[0]) =>
+          Effect.sync(() => {
+            created.push(input);
+            const snapshot = {
+              models,
+              instanceId: input.instanceId,
+              driver: CodexDriver.driverKind,
+            };
+            return {
+              instanceId: input.instanceId,
+              enabled: input.enabled,
+              continuationIdentity: {
+                driverKind: CodexDriver.driverKind,
+                continuationKey: "direct",
+              },
+              orchestrationAdapter: {},
+              snapshot: {
+                getSnapshot: Effect.succeed(snapshot),
+                refresh: Effect.succeed(snapshot),
+                streamChanges: Stream.empty,
+              },
+              snapshotForCwd: () => Effect.succeed({ ...snapshot, workspaceModels: models }),
+            } as unknown as ProviderInstance;
+          }),
+      };
+      let preparations = 0;
+      let disposed = 0;
+      const driver = withProviderPreparations(
+        underlying,
+        [
+          {
+            pluginId: "example/preparation",
+            releaseId: "fixture",
+            hostApiVersion: "1",
+            declaration,
+            presets: [{ id: "office" }],
+            implementation: {
+              declaration,
+              prepare: (request) =>
+                Effect.gen(function* () {
+                  preparations++;
+                  expect(request.presetId).toBe("office");
+                  expect(request.environment).toEqual([{ name: "VISIBLE", value: "public" }]);
+                  expect(request.config).toEqual(configured.config);
+                  yield* Effect.addFinalizer(() =>
+                    Effect.sync(() => {
+                      disposed++;
+                    }),
+                  );
+                  return {
+                    config: { customModels: ["bridge"] },
+                    environment: [{ name: "VISIBLE", value: "prepared", sensitive: false }],
+                    continuationKey: "fixture",
+                    catalog: { endpoint: 2, models: ["vendor/model", "Other/Model"] },
+                  };
+                }),
+            },
+          },
+        ],
+        inputs,
+      );
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
+        drivers: [driver],
+        configMap: { [id]: selected, [otherId]: configured },
+      });
+      const prepared = (yield* registry.getInstance(id))!;
+      const direct = (yield* registry.getInstance(otherId))!;
+      const snapshot = yield* prepared.snapshot.getSnapshot;
+      expect(snapshot.preparationCatalog).toEqual({
+        selection: selectedRoute,
+        endpoint: 2,
+        modelCount: 2,
+      });
+      expect(snapshot.models).toEqual([
+        {
+          slug: "vendor/model",
+          name: "vendor/model",
+          isCustom: false,
+          capabilities: models[0]?.capabilities,
+        },
+        { slug: "Other/Model", name: "Other/Model", isCustom: false, capabilities: null },
+      ]);
+      expect((yield* prepared.snapshotForCwd!("/workspace")).workspaceModels).toEqual(
+        snapshot.models,
+      );
+      expect((yield* direct.snapshot.getSnapshot).models).toEqual(models);
+      expect(prepared.continuationIdentity.continuationKey).not.toBe(
+        direct.continuationIdentity.continuationKey,
+      );
+      expect(created[0]?.config.customModels).toEqual([]);
+      expect(created[0]?.environment).toEqual([
+        env[1],
+        { name: "VISIBLE", value: "prepared", sensitive: false },
+      ]);
+      expect(created[1]?.config.customModels).toEqual(["saved"]);
+      expect(inputs.get(driver.driverKind, id, selected)?.input).toMatchObject({
+        preparedModelIds: ["vendor/model", "Other/Model"],
+      });
+      expect(inputs.get(driver.driverKind, id, configured)).toBeUndefined();
+
+      const removed = withProviderPreparationSelection(configured, "example/preparation#removed");
+      yield* mutator.reconcile({ [id]: removed, [otherId]: configured });
+      expect(yield* registry.getInstance(id)).toBeUndefined();
+      expect((yield* registry.listUnavailable)[0]?.unavailableReason).toContain("unavailable");
+      expect(inputs.get(driver.driverKind, id, selected)).toBeUndefined();
+      expect(disposed).toBe(1);
+      expect(preparations).toBe(1);
+      expect(yield* registry.getInstance(otherId)).toBe(direct);
+
+      yield* mutator.reconcile({ [id]: configured, [otherId]: configured });
+      expect((yield* registry.getInstance(id))?.continuationIdentity).toEqual(
+        direct.continuationIdentity,
+      );
+      expect(created.at(-1)?.config.customModels).toEqual(["saved"]);
+    }).pipe(Effect.provide(layerBaseDeps)),
+  );
+
+  it.effect.each(["duplicate", "invalid", "managed", "secret conflict", "failed", "slow"] as const)(
+    "keeps a %s preparation off the direct launch path",
+    (failure) =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("codex_prepared");
+        const driverKind = CodexDriver.driverKind;
+        const pluginId = "example/preparation";
+        const declaration = {
+          localId: "route",
+          version: "1",
+          optIn: true,
+          order: 0,
+          driverKinds: [driverKind],
+          configFields: [],
+          environmentNames: ["CONFLICT"],
+        } as const satisfies ProviderPreparationDeclaration;
+        const entered = yield* Deferred.make<void>();
+        const driver = withProviderPreparations(
+          { ...CodexDriver, create: () => Effect.die("direct launch") },
+          [
+            {
+              pluginId,
+              releaseId: "fixture",
+              hostApiVersion: "1",
+              declaration,
+              presets: [],
+              implementation: {
+                declaration,
+                prepare: () =>
+                  Deferred.succeed(entered, undefined).pipe(
+                    Effect.andThen(
+                      failure === "slow" ? Effect.never : Effect.fail("private transport detail"),
+                    ),
+                  ),
+              },
+            },
+          ],
+          createPreparedProviderInputs(),
+        );
+        const selected = withProviderPreparationSelection(
+          { driver: driverKind, config: failure === "managed" ? { setupMode: "managed" } : {} },
+          failure === "invalid" ? "invalid" : pluginId,
+        );
+        const vars = selected.environment ?? [];
+        const entry: ProviderInstanceConfig = {
+          ...selected,
+          environment:
+            failure === "duplicate"
+              ? [...vars, ...vars]
+              : failure === "secret conflict"
+                ? [...vars, { name: "CONFLICT", value: "saved", sensitive: true }]
+                : vars,
+        };
+        const build = yield* Effect.forkChild(
+          makeProviderInstanceRegistry({
+            drivers: [driver],
+            configMap: { [instanceId]: entry },
+          }),
+        );
+        if (failure === "slow") {
+          yield* Deferred.await(entered);
+          yield* TestClock.adjust("10 seconds");
+        }
+        const { registry } = yield* Fiber.join(build);
+        expect(yield* registry.getInstance(instanceId)).toBeUndefined();
+        const [row] = yield* registry.listUnavailable;
+        expect(row?.availability).toBe("unavailable");
+        expect(row?.unavailableReason).not.toContain("private transport detail");
+        expect(yield* Deferred.isDone(entered)).toBe(failure === "slow" || failure === "failed");
+      }).pipe(Effect.provide(layerBaseDeps)),
   );
 
   it.effect.each(["replacement", "removal", "creation failure"] as const)(

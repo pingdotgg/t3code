@@ -1,4 +1,7 @@
-import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
+import {
+  isPreparationUnavailable,
+  resolveModelShortName,
+} from "@t3tools/client-runtime/provider-clients";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   isManagedDriverAllowed,
@@ -120,6 +123,9 @@ function computeModelOptions(
       driver: provider.driver,
       displayName: provider.displayName,
     });
+    const prepared = provider.preparationCatalog;
+    const instance = config?.settings?.providerInstances[provider.instanceId];
+    if (isPreparationUnavailable(provider, instance)) continue;
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
     const hidden = new Set(preferences?.hiddenModels ?? []);
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
@@ -138,11 +144,12 @@ function computeModelOptions(
       options.set(key, {
         key,
         label: model.name,
-        shortName:
-          resolveModelShortName(
-            model,
-            isProviderDriverKind(provider.driver) ? provider.driver : null,
-          ) ?? model.name,
+        shortName: prepared
+          ? model.slug
+          : (resolveModelShortName(
+              model,
+              isProviderDriverKind(provider.driver) ? provider.driver : null,
+            ) ?? model.name),
         providerKey: provider.instanceId,
         providerLabel,
         driver: provider.driver,
@@ -221,8 +228,9 @@ export function isModelSelectionUnavailable(
   ) {
     return true;
   }
-  const driver =
-    provider?.driver ?? config.settings?.providerInstances[selection.instanceId]?.driver;
+  const instance = config.settings?.providerInstances[selection.instanceId];
+  if (isPreparationUnavailable(provider, instance, selection.model)) return true;
+  const driver = provider?.driver ?? instance?.driver;
   if (
     driver !== undefined &&
     isProviderDriverKind(driver) &&

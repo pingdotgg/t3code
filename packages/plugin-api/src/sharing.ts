@@ -16,6 +16,7 @@ export const providerClientShareKeys = [
 
 export const providerNodeShareKeys = [
   ...providerClientShareKeys,
+  "@t3tools/plugin-api/provider-preparation",
   "@effect/platform-node/NodeServices",
   "@t3tools/provider-acp/server/AcpSessionRuntime",
   "@t3tools/provider-core/server/IdAllocator",

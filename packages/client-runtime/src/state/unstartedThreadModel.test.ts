@@ -1,4 +1,9 @@
-import { ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+  withProviderPreparationSelection,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveUnstartedThreadModelSelection } from "./unstartedThreadModel.ts";
@@ -28,6 +33,18 @@ describe("resolveUnstartedThreadModelSelection", () => {
   it("replaces an unstarted thread's seed whose agent is disabled", () => {
     const disabled = [codexProvider({ enabled: false, status: "disabled" })];
     expect(resolveUnstartedThreadModelSelection(unstarted, disabled, () => claude)).toBe(claude);
+  });
+
+  it("keeps an unavailable preparation selected on an unstarted thread", () => {
+    const unavailable = [codexProvider({ availability: "unavailable" })];
+    expect(
+      resolveUnstartedThreadModelSelection(unstarted, unavailable, () => claude, {
+        [codex.instanceId]: withProviderPreparationSelection(
+          { driver: ProviderDriverKind.make("codex") },
+          "example/preparation#removed",
+        ),
+      }),
+    ).toBe(codex);
   });
 
   it("keeps the seed while its agent is still being checked, or once the thread started", () => {

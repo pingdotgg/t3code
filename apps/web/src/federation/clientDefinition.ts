@@ -2,6 +2,29 @@ import { ProviderDriverKind } from "@t3tools/contracts";
 import type { ProviderSettingsSchema } from "@t3tools/provider-core/client";
 import * as Schema from "effect/Schema";
 
+const Label = Schema.NonEmptyString.check(Schema.isTrimmed());
+export const decodePreparationOptions = Schema.decodeUnknownSync(
+  Schema.Array(
+    Schema.Struct({
+      localId: Schema.NonEmptyString,
+      label: Label,
+      description: Schema.optionalKey(Schema.String),
+      emptyDescription: Schema.optionalKey(Schema.String),
+      environmentFields: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({
+            name: Schema.NonEmptyString,
+            label: Label,
+            description: Schema.optionalKey(Schema.String),
+            placeholder: Schema.optionalKey(Schema.String),
+            sensitive: Schema.Literal(false),
+          }),
+        ),
+      ),
+    }),
+  ),
+);
+
 const IconFill = Schema.Struct({ light: Schema.String, dark: Schema.String });
 export const isProviderClientDefinition = Schema.is(
   Schema.Struct({

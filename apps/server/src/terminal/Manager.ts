@@ -86,7 +86,7 @@ import {
 } from "@t3tools/provider-core/server/instanceEnvironment";
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
 import { makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
-import { cliProxyDriver } from "../provider/CliProxyRuntime.ts";
+import { preparationMarker } from "../plugins/providerPreparationSelection.ts";
 import type { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { increment, terminalSessionsTotal } from "../observability/Metrics.ts";
@@ -2099,10 +2099,10 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
   }
 
   // A client-controlled shell can print its environment back over the terminal stream.
-  if (cliProxyDriver(instance) !== undefined) {
+  if (preparationMarker(instance.environment).kind !== "unselected") {
     return yield* new TerminalProviderEnvironmentError({
       providerInstanceId,
-      cause: "Turn off the CLI proxy to open an interactive terminal for this provider instance.",
+      cause: "Choose Direct to open an interactive terminal for this provider instance.",
     });
   }
   let resolved = yield* mergeProviderInstanceEnvironment(instance.environment, input.env ?? {});

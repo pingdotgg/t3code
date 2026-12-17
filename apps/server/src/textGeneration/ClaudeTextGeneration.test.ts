@@ -22,6 +22,7 @@ import {
   SYNTHETIC_CLAUDE_MODEL_CATALOG,
   SYNTHETIC_CLAUDE_STANDARD_MODEL,
 } from "../provider/ClaudeModelCatalog.testFixtures.ts";
+import { exactClaudeModelCatalog } from "../provider/ClaudeModelCatalog.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import { sanitizeThreadTitle } from "@t3tools/provider-core/server/textGenerationUtils";
 import { makeClaudeTextGeneration } from "./ClaudeTextGeneration.ts";
@@ -72,6 +73,7 @@ function withFakeClaudeEnv<A, E, R>(
     cwdMustNotBe?: string;
     settingsLog?: string;
     claudeConfig?: Partial<ClaudeSettings>;
+    preparedModelIds?: ReadonlyArray<string>;
   },
   effectFn: (textGeneration: ProviderTextGeneration) => Effect.Effect<A, E, R>,
 ) {
@@ -110,7 +112,11 @@ function withFakeClaudeEnv<A, E, R>(
     const textGeneration = yield* makeClaudeTextGeneration(
       config,
       environment,
-      Effect.succeed(SYNTHETIC_CLAUDE_MODEL_CATALOG),
+      Effect.succeed(
+        input.preparedModelIds
+          ? exactClaudeModelCatalog(SYNTHETIC_CLAUDE_MODEL_CATALOG, input.preparedModelIds)
+          : SYNTHETIC_CLAUDE_MODEL_CATALOG,
+      ),
     );
     return yield* effectFn(textGeneration);
   }).pipe(Effect.scoped);
@@ -526,6 +532,31 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
           }),
       );
     }),
+  );
+
+  it.effect.each([
+    { model: "Vendor/Claude", argument: "--model Vendor/Claude" },
+    { model: "sonnet", argument: '"ANTHROPIC_DEFAULT_SONNET_MODEL":"sonnet"' },
+  ])("passes an exact prepared Claude ID for $model", ({ model, argument }) =>
+    withFakeClaudeEnv(
+      {
+        output: JSON.stringify({ structured_output: { title: "Prepared title" } }),
+        argsMustContain: argument,
+        preparedModelIds: ["Vendor/Claude", "sonnet"],
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const generate = (id: string) =>
+            textGeneration.generateThreadTitle({
+              cwd: process.cwd(),
+              message: "Name this change",
+              modelSelection: createModelSelection(ProviderInstanceId.make("claudeAgent"), id),
+            });
+          expect((yield* generate(model)).title).toBe(sanitizeThreadTitle("Prepared title"));
+          const unavailable = yield* Effect.flip(generate("vendor/claude"));
+          expect(unavailable.detail).toBe("Choose a model from the prepared provider catalog.");
+        }),
+    ),
   );
 
   it.effect("passes --settings from the instance launch args to Claude text generation", () =>

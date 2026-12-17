@@ -2,6 +2,7 @@ import {
   type EnvironmentId,
   type ModelSelection,
   type ServerSettings,
+  readProviderPreparationSelection,
   type ProjectId,
   resolveProjectProviderInstanceEnabled,
   type UsageLimitsReport,
@@ -146,7 +147,15 @@ export function resolveNewThreadModelSelection(input: {
 }) {
   const selection = input.explicitSelection ?? input.defaultSelection;
   const unchanged = { selection, fallback: null };
-  if (input.explicitSelection || !selection || !input.fallbackSelection) return unchanged;
+  if (
+    input.explicitSelection ||
+    !selection ||
+    !input.fallbackSelection ||
+    readProviderPreparationSelection(
+      input.settings?.providerInstances[selection.instanceId]?.environment,
+    ) !== undefined
+  )
+    return unchanged;
   const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
   const window = exhaustedUsageWindow(provider, input.now, selection.model);
   const fallback = input.providers.find(
