@@ -545,6 +545,10 @@ function mapContentMatchRanges(
   byteRanges: ReadonlyArray<readonly [number, number]>,
   rawLine?: Buffer,
 ): Array<{ readonly start: number; readonly end: number }> {
+  if (!rawLine && !/[^\x00-\x7f]/.test(line)) {
+    const clamp = (offset: number) => Math.max(0, Math.min(line.length, offset));
+    return byteRanges.map(([start, end]) => ({ start: clamp(start), end: clamp(end) }));
+  }
   const lineBytes = rawLine ?? Buffer.from(line);
   const toStringIndex = (byteOffset: number) =>
     Math.min(

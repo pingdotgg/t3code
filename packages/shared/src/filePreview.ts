@@ -234,7 +234,7 @@ function decodeBoundedText(bounded: Uint8Array, truncated: boolean) {
 
 export function decodeFilePreviewText(bytes: Uint8Array, truncated = false) {
   const bounded = bytes.subarray(0, FILE_TEXT_PREVIEW_MAX_BYTES);
-  if (bounded.some((byte) => byte === 0))
+  if (bounded.includes(0))
     throw new Error("This file contains binary data and cannot be shown as text.");
   const isTruncated = truncated || bytes.length > bounded.length;
   const text = decodeBoundedText(bounded, isTruncated);

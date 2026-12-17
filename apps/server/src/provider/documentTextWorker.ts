@@ -41,6 +41,11 @@ const OFFICE_MATH_NAMESPACES = new Set([
   "http://purl.oclc.org/ooxml/officeDocument/math",
 ]);
 const OFFICE_MATH_ELEMENTS = new Set([
+  "nary",
+  "naryPr",
+  "chr",
+  "subHide",
+  "supHide",
   "d",
   "dPr",
   "begChr",
@@ -189,7 +194,7 @@ interface XmlNode {
   hasText?: boolean;
   hasTextChoice?: boolean;
   markupCompatibility?: boolean;
-  officeMath?: "element" | "noBar" | "hideDegree" | "parenthesized" | "wrapped";
+  officeMath?: "element" | "noBar" | "hideArgument" | "parenthesized" | "wrapped";
   officeMathChar?: string;
   mathExpression?: boolean;
   xlsxNamespace?: string | null;
@@ -306,11 +311,20 @@ function groupMathOperand(operand: XmlNode, token: XmlNode | undefined) {
   return ["(", operand, ")"];
 }
 
-function groupOfficeMathOperand(operand: XmlNode) {
+function groupOfficeMathOperand(operand: XmlNode, role?: "naryBase") {
   const [run, otherRun] = children(operand).filter((child) => child.hasText);
   if (!otherRun && run?.officeMath === "parenthesized") return [operand];
   const [token, otherToken] = children(run).filter((child) => child.hasText);
   const simpleToken = !otherRun && !otherToken && run?.name === "r" && token?.name === "t";
+  if (role === "naryBase" && !otherRun) {
+    // Wrappers such as m:box flatten to plain text. Only formatted expressions keep their scope.
+    if (run?.mathExpression || run?.officeMath === "wrapped") return [operand];
+    // Pandoc may put just the opening "(" in the base.
+    const [value] = token?.children ?? [];
+    const singleChar =
+      token?.children.length === 1 && typeof value === "string" && /^.$/u.test(value);
+    if (simpleToken && singleChar) return [operand];
+  }
   return groupMathOperand(operand, simpleToken ? token : undefined);
 }
 
@@ -411,12 +425,50 @@ function formatOfficeMathRadical(node: XmlNode) {
     if (typeof child === "string" || child.hasText) return;
   }
   const properties = parts.find((child) => child.name === "radPr");
-  const hidden = children(properties).some((child) => child.officeMath === "hideDegree");
+  const hidden = children(properties).some(
+    (child) => child.name === "degHide" && child.officeMath === "hideArgument",
+  );
   node.mathExpression = true;
   node.children =
     degree && !hidden && hasVisibleText(degree)
       ? ["root[", degree, "](", base, ")"]
       : ["sqrt(", base, ")"];
+}
+
+function formatOfficeMathNary(node: XmlNode) {
+  const parts = children(node).filter((child) => child.officeMath === "element");
+  const properties = parts.find((child) => child.name === "naryPr");
+  const sub = parts.find((child) => child.name === "sub");
+  const sup = parts.find((child) => child.name === "sup");
+  const base = parts.find((child) => child.name === "e");
+  if (!base || properties?.hasText) return;
+  for (const child of node.children) {
+    if (child !== properties && child !== sub && child !== sup && child !== base) return;
+  }
+
+  const settings = children(properties);
+  // Office Math defaults to an integral only when the character property is absent.
+  const operator =
+    settings.find((part) => part.name === "chr" && part.officeMathChar !== undefined)
+      ?.officeMathChar ?? "∫";
+  node.mathExpression = true;
+  node.children = operator ? [operator] : [];
+  if (operator) node.hasText = true;
+  const inline: XmlNode[] = [];
+  for (const limit of [sub, sup]) {
+    if (!limit || !hasVisibleText(limit)) continue;
+    // Word can place a nonempty hidden limit beside the operand instead of on the operator.
+    const hidden = settings.some(
+      (part) => part.name === limit.name + "Hide" && part.officeMath === "hideArgument",
+    );
+    if (hidden) inline.push(limit);
+    else node.children.push(limit === sub ? "_" : "^", ...groupOfficeMathOperand(limit));
+  }
+  if (hasVisibleText(base)) inline.push(base);
+  for (const argument of inline) {
+    if (node.children.length) node.children.push(" ");
+    node.children.push(...groupOfficeMathOperand(argument, "naryBase"));
+  }
 }
 
 // A derivative's primes already read correctly inline, even when split across runs.
@@ -1283,25 +1335,27 @@ function xml(
     if (office && OFFICE_MATH_ELEMENTS.has(node.name)) {
       const scope = [...stack, node];
       if (OFFICE_MATH_NAMESPACES.has(namespaceOf(tag.name, scope) ?? "")) {
-        if (node.name === "d") formatOfficeMathDelimiter(node);
+        const characterProperty = node.name === "chr" || node.name.endsWith("Chr");
+        if (node.name === "nary") formatOfficeMathNary(node);
+        else if (node.name === "d") formatOfficeMathDelimiter(node);
         else if (node.name === "f") formatOfficeMathFraction(node);
         else if (node.name === "m") formatOfficeMathMatrix(node);
         else if (node.name === "rad") formatOfficeMathRadical(node);
         else if (node.name === "sSup" || node.name === "sSub" || node.name === "sSubSup")
           formatOfficeMathScript(node);
-        else if (node.name === "type" || node.name === "degHide" || node.name.endsWith("Chr")) {
+        else if (node.name === "type" || node.name.endsWith("Hide") || characterProperty) {
           const value = Object.entries(tag.attributes).find(
             ([name]) =>
               name.endsWith(":val") && OFFICE_MATH_NAMESPACES.has(namespaceOf(name, scope) ?? ""),
           )?.[1];
-          if (node.name.endsWith("Chr")) {
+          if (characterProperty) {
             // ST_Char holds at most one Unicode character, even for repeated separators.
             const [character = ""] = value ?? "";
             node.officeMathChar = character;
           } else if (node.name === "type") {
             if (value === "noBar") node.officeMath = "noBar";
           } else if (["1", "true", "on"].includes(value?.trim() ?? "1")) {
-            node.officeMath = "hideDegree";
+            node.officeMath = "hideArgument";
           }
         } else node.officeMath = "element";
       }
