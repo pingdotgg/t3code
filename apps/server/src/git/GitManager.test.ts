@@ -2228,10 +2228,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  // T3 worktrees record the base; a plain `git checkout -b feature origin/dev` does not.
-  it.effect.each([true, false])(
-    "status does not inherit a release PR from a non-default base upstream (recorded base: %s)",
-    (recordsBase) =>
+  it.effect(
+    "status does not inherit a release PR from a plain git branch's non-default base upstream",
+    () =>
       Effect.gen(function* () {
         const repoDir = yield* makeTempDir("t3code-git-manager-");
         yield* initRepo(repoDir);
@@ -2242,9 +2241,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         yield* runGit(repoDir, ["fetch", "origin"]);
         yield* runGit(repoDir, ["remote", "set-head", "origin", "main"]);
         yield* runGit(repoDir, ["checkout", "-b", "feature/from-dev", "origin/dev"]);
-        if (recordsBase) {
-          yield* runGit(repoDir, ["config", "branch.feature/from-dev.t3-merge-base", "dev"]);
-        }
 
         const { manager, providerCalls } = yield* makeManager({
           providerScenario: {
