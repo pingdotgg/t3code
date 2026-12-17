@@ -166,7 +166,72 @@ function antigravityProfileSettings(
   })}\n`;
 }
 
-const readSandboxPermissions = Effect.fn("readSandboxPermissions")(function* (
+// Each runs whatever command follows it.
+const COMMAND_RUNNERS = new Set([
+  "bash",
+  "cmd",
+  "csh",
+  "dash",
+  "doas",
+  "env",
+  "eval",
+  "exec",
+  "fish",
+  "ksh",
+  "nice",
+  "nohup",
+  "powershell",
+  "pwsh",
+  "sh",
+  "source",
+  "su",
+  "sudo",
+  "tcsh",
+  "timeout",
+  "xargs",
+  "zsh",
+]);
+const LITERAL_REGEX_WORD = /^(?:[\w@%=:,/-]|\\\.)+$/;
+
+const programName = (word: string) =>
+  word
+    .replaceAll("\\.", ".")
+    .split(/[\\/]/)
+    .at(-1)
+    ?.toLowerCase()
+    .replace(/\.exe$/, "") ?? "";
+
+// A runner, `.`, or a leading `NAME=value` runs whatever command follows it.
+const startsRunner = (word: string) =>
+  COMMAND_RUNNERS.has(programName(word)) || programName(word) === "." || /^\w+=/.test(word);
+
+// Ending in a flag, a number, or a word that starts a runner leaves the runner free to run anything,
+// as in `bash -c`, `timeout 30`, `sudo bash`, or `CI=1 .`.
+const leavesRunnerOpen = (word: string) =>
+  startsRunner(word) ||
+  word.startsWith("-") ||
+  /^\/[a-z?]$/i.test(word) ||
+  /^\d+(?:\.\d+)?[a-z]?$/i.test(word);
+
+/**
+ * agy matches a literal rule word by word as a command prefix and each word of a `regex:` rule as an
+ * anchored RE2 pattern, which JavaScript cannot evaluate faithfully. Keep a rule only when its first
+ * word literally names a command, and a shell or command runner only when the rule ends in what it
+ * runs.
+ */
+function isNarrowCommandRule(rule: string): boolean {
+  const target = rule.trim();
+  if (/^regex:/i.test(target)) {
+    // Split on spaces only, so any other whitespace stays in the word and fails the literal check.
+    const program = target.slice("regex:".length).trim().split(/ +/)[0] ?? "";
+    return LITERAL_REGEX_WORD.test(program) && !startsRunner(program);
+  }
+  if (target === "" || target.includes("*")) return false;
+  const words = target.split(/\s+/);
+  return !startsRunner(words[0] ?? "") || !leavesRunnerOpen(words.at(-1) ?? "");
+}
+
+const readCliPermissions = Effect.fn("readCliPermissions")(function* (
   userHome: string,
   profile: AntigravityProfile,
 ) {
@@ -191,6 +256,8 @@ const readSandboxPermissions = Effect.fn("readSandboxPermissions")(function* (
   };
   const protectedPaths = [directory(path.join(userHome, ".gemini")), directory(profile.geminiHome)];
   const allow = permissions.allow.filter((rule) => {
+    const command = /^command\((.*)\)$/.exec(rule)?.[1];
+    if (command !== undefined) return isNarrowCommandRule(command);
     const target = /^(?:read|write)_file\(([^*]+)\)$/.exec(rule)?.[1];
     if (target) {
       if (!path.isAbsolute(target)) return false;
@@ -620,7 +687,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         );
     }
   }
-  const permissions = yield* readSandboxPermissions(userHome, profile);
+  const permissions = yield* readCliPermissions(userHome, profile);
   yield* fs
     .writeFileString(
       path.join(acpDirectory, "settings.json"),
