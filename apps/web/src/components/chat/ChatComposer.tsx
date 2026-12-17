@@ -3856,13 +3856,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     clipboardData: DataTransfer,
     bypassAutoAttachment: boolean,
     readClipboard: (plainTextOnly: boolean) => PastedComposerClipboard,
+    options?: { readonly appendAtEnd?: boolean },
   ): { handled: true } | { handled: false; paste: PastedComposerClipboard } => {
+    const appendAtEnd = options?.appendAtEnd ?? false;
     const { files, folders, unreadyImages } = splitTransferredFiles(clipboardData);
     if (clipboardImageNotReady({ types: clipboardData.types, files, folders, unreadyImages })) {
       setThreadError(
         activeThreadId,
         m(msg("The pasted image has not finished copying. Paste again in a moment.")),
       );
+      if (appendAtEnd) focusComposer();
       return { handled: true };
     }
     const plainText = clipboardData.getData("text/plain");
@@ -3888,9 +3891,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           htmlIsOnlyImage: htmlImageContent === "only-image",
         }))
     ) {
+      if (appendAtEnd) composerEditorRef.current?.focusAtEnd();
       if (folders.length > 0) addComposerFoldersStable(folders);
       if (files.length > 0) {
-        void addComposerAttachments(files, { skipImageInlineChip: bypassAutoAttachment });
+        const draftKey = attachmentTargetKeyRef.current;
+        void addComposerAttachments(files, {
+          skipImageInlineChip: bypassAutoAttachment,
+        }).then((inserted) => {
+          if (!appendAtEnd || inserted) return;
+          const sameDraft =
+            composerMountedRef.current && attachmentTargetKeyRef.current === draftKey;
+          if (sameDraft) focusComposer();
+        });
       }
       return { handled: true };
     }
@@ -3904,7 +3916,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           htmlImageContent === "image-and-text" ||
           (pastedContext && htmlImageContent === "only-image"),
       });
-      if (imagesBesideText.length > 0) void addComposerAttachments(imagesBesideText);
+      if (imagesBesideText.length > 0) {
+        if (appendAtEnd) composerEditorRef.current?.focusAtEnd();
+        void addComposerAttachments(imagesBesideText);
+      }
     }
     return { handled: false, paste };
   };
@@ -4242,11 +4257,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           bypassAutoAttachment,
           (plainTextOnly) =>
             readPastedComposerClipboard(clipboardData, plainTextOnly || isLiteralPendingAnswer),
+          { appendAtEnd: true },
         );
-        if (routed.handled) {
-          focusComposer();
-          return true;
-        }
+        if (routed.handled) return true;
         const paste = routed.paste;
         if (composerEditorRef.current?.pasteAtCodeBlockEnd(clipboardData)) return true;
         if (paste.context?.records.length) {
