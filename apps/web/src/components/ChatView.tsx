@@ -369,6 +369,7 @@ import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
+import { MultiplayerRoom } from "./chat/MultiplayerRoom";
 import { ChatHeader } from "./chat/ChatHeader";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
@@ -4121,6 +4122,22 @@ export default function ChatView(props: ChatViewProps) {
             ) : null}
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
+            <MultiplayerRoom
+              key={routeThreadKey}
+              latestReply={() =>
+                serverProjection?.messages.findLast((message) => message.role === "assistant")
+                  ?.text ?? ""
+              }
+              onQuote={
+                activeThread.environmentId ===
+                (hostEnvironmentId ?? primaryEnvironment?.environmentId)
+                  ? (quote) =>
+                      composerRef.current?.insertTextAtEnd(quote, {
+                        ensureLeadingBoundary: true,
+                      }) ?? false
+                  : undefined
+              }
+            />
             <ChatHeader
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}

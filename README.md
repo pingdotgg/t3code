@@ -4,7 +4,13 @@ Multiplayer T3 fork without sub sharing
 
 **Unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code).** Independent of T3 Tools, Inc., which does not maintain or endorse this project.
 
-## Join a conversation
+## Join from chat
+
+In your own T-Infinity checkout, run `vp run dev` after setup. Open a thread in Chrome or Edge and select **Multiplayer** in the chat header. Choose the same private synced folder as your teammate. Enter a display name and post a message. The open room follows the latest 80 posts. Rejoin after changing threads or reloading.
+
+**Review latest reply** copies a short assistant response into the room editor for you to edit before posting. **Quote in draft** inserts a room message into the current local composer. Review the draft and selected provider before sending. Room messages never start an agent.
+
+## Join from the terminal
 
 Open the T-Infinity checkout in your own T3 terminal. Both people need a local checkout, Node 24.13.1 or newer in the 24 series, and [Vite+](https://viteplus.dev/). Run `vp i` once in each checkout.
 
@@ -29,8 +35,8 @@ To read without posting, substitute `watch` or `history` for `join` and omit `--
 
 ## Trust and limitations
 
-This terminal preview relies on folder permissions. Messages are plaintext. Everyone with write access can change history or impersonate a display name. Use only with trusted teammates. Review the conversation before using `/context`, which sends recent messages to your provider. Revoke access through the folder owner. Copies already synced may remain.
+This preview relies on folder permissions. Messages are plaintext. Everyone with write access can change history or impersonate a display name. Use only with trusted teammates. Review the conversation before using `/context`, which sends recent messages to your provider. Revoke access through the folder owner. Copies already synced may remain.
 
-The native T3 chat and remote controls are unchanged. Do not pair someone to your agent host for this feature. There is no account verification, shared editor, media transfer or distributed rendering yet.
+Existing T3 remote controls are unchanged. Do not pair someone to your agent host for this feature. There is no account verification, shared editor, media transfer or distributed rendering yet.
 
 The source is [MIT licensed](LICENSE). Upstream marks remain subject to the [branding policy](TRADEMARK.md). This repository has no T-Infinity binary release yet.

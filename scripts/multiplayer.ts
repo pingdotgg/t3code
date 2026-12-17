@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { Entry, json, pattern } from "@t3tools/shared/roomEntry";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Terminal from "effect/Terminal";
@@ -13,17 +14,9 @@ import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-const Entry = Schema.Struct({
-  author: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
-  prompt: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(8192)),
-  reply: Schema.String.check(Schema.isMaxLength(65536)),
-});
-type Entry = typeof Entry.Type;
-const json = Schema.fromJsonString(Entry);
 const decode = Schema.decodeUnknownEffect(json);
 const encode = Schema.encodeEffect(json);
 const encodeHistory = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Entry)));
-const pattern = /^[a-f0-9-]{36}\.turn\.json$/;
 
 class RoomError extends Schema.TaggedError<RoomError>()("RoomError", {
   message: Schema.String,
