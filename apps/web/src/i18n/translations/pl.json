@@ -3615,6 +3615,21 @@
   "a9406cb603a18154": "Załączone obrazy",
   "d18a37db2d462005": ["Plik: ", ["name"]],
   "27a6b1d0f7d6626c": "Nowy wątek",
+  "fd2bbe0d214f4977": ["Osiągnięto limit kluczy pamięci wtyczki (", ["limit"], ")."],
+  "e899ae0aca05bd1f": "Żądanie do hosta wtyczki nie powiodło się.",
+  "78e27a6dccdb0b19": "Powiadomienia typu toast nie są dostępne na tym hoście.",
+  "c94063e4e9103161": "Otwieranie plików nie jest dostępne na tym hoście.",
+  "4d6a8d6ccae7574d": "Bieżącej sesji brakuje zakresu orchestration:operate.",
+  "c8b478a0c0b645da": "Wysyłanie promptów nie jest dostępne na tym hoście.",
+  "7f3372beb21bbe87": "Otwieranie zewnętrznych adresów URL nie jest dostępne na tym hoście.",
+  "e69e0f1e50c8bdf5": "Nieprawidłowo sformułowane żądanie mostka wtyczki.",
+  "c48822880fb72b03": [
+    "Wtyczka „",
+    ["pluginId"],
+    "” nie ma wymaganego uprawnienia „",
+    ["permission"],
+    "”."
+  ],
   "65a50986c7272583": "Tylko do odczytu",
   "9de35f14a75f98a8": "Masz kontrolę",
   "643c9b87c32198a6": "Agent ma kontrolę",
@@ -7442,6 +7457,9 @@
   "6e63446be265174c": "Otwórz zgłoszenia",
   "c239ef746faef305": "Użyj T3 Code w innej aplikacji (MCP)",
   "c4a57796810f295b": "Otwórz przepływy pracy",
+  "cb34fbff9368a3a7": ["Otwórz wtyczkę: ", ["plugin"], " (", ["environment"], ")"],
+  "648435108f3e811d": ["Otwórz wtyczkę: ", ["plugin"]],
+  "11eb13cd6edf299f": ["Otwórz panel wtyczki: ", ["plugin"]],
   "cb786d50180baabf": "Otwórz użycie",
   "43bf8f748f083289": "Przejdź do następnego obszaru workspace",
   "b67bb846c01caafa": "Przejdź do poprzedniego obszaru workspace",
@@ -11399,6 +11417,15 @@
   "41a63028636d3638": "Zaktualizuj serwer T3 Code tego środowiska, aby przeglądać pull requesty.",
   "9d4dd7d1d3c2c1bf": "Zgłoszenia niedostępne",
   "c9036646186708d6": "Zaktualizuj serwer T3 Code tego środowiska, aby przeglądać zgłoszenia.",
+  "f2c23d8b059b5184": [
+    "Panel wtyczki ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " jest wyłączony lub niedostępny."
+  ],
+  "8f4518fc40bd4111": "Zamknij kartę",
   "d11234c744676a1e": ["Pokaż ", ["label"]],
   "993dcd04611f9571": "Zapisz bezpiecznie",
   "c4e024a0269050de": ["Usuń czat boczny \\\"", ["title"], "\\\"?"],
@@ -14598,6 +14625,45 @@
   "7f5a37821edc1814": "Dozwolone",
   "86a2917f997a6e61": "Zezwól",
   "7293917d0331ceb3": "Nie udało się sprawdzić uprawnień. Spróbujemy ponownie automatycznie.",
+  "8043f267ede392d9": "Otwieranie plików nie jest dostępne w tym widoku.",
+  "4ddb8b37a1ce31b2": "Wysyłanie promptów nie jest dostępne w tym widoku.",
+  "b353ddeb8f7494b5": "To połączenie nie może otwierać plików w zewnętrznym edytorze.",
+  "8adc98c2df1425f5": "Nie znaleziono dostępnego edytora do otwarcia tego pliku.",
+  "cc8f4a7f200b121b": "Nie udało się otworzyć pliku.",
+  "d82e1393b5ea5ec7": "To połączenie nie może wysyłać promptów do wątku.",
+  "bd90434b8596f129": "Wybierz lub rozpocznij wątek przed wysłaniem promptu.",
+  "40b599f048fe385f": "Nie udało się wysłać promptu.",
+  "99f5b6cce4b4961c": "Zewnętrzne linki wtyczek muszą używać protokołu http(s).",
+  "4cb4e7726236bd87": [["plugin"], ": ", ["panel"]],
+  "98ca9c247f98e57b": [
+    "Nie można wczytać ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")"
+  ],
+  "8c56199a15cd9899": "Wczytywanie wtyczki…",
+  "8a5fa394b9546b50": "Ścieżka nawigacji wtyczki",
+  "c4d9db19446d56e0": "Ustawienia wtyczek",
+  "ebf33274ee2bbd52": "Wtyczki",
+  "cd4c91fb1798319a": "Połącz środowisko, aby otworzyć tę wtyczkę.",
+  "2e40d1481cc0f917": "Wróć do wątków",
+  "606333eb1a6cd807": [
+    "Wtyczka ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " jest obecnie wyłączona."
+  ],
+  "f95434526ad2903f": "Ten panel wtyczki jest niedostępny.",
+  "c96bdb5ebcb75c88": "Zarządzaj wtyczkami",
   "7bf72c5da65c0021": "Nie udało się zaktualizować wprowadzania głosowego adnotacji",
   "78c2fb198de6b9b1": "Nawigacja",
   "7a48cfcf7874524b": "Wstecz",
@@ -19414,6 +19480,49 @@
   "dfabc4c20ab78d41": "Żadna licencja nie pasuje do tego wyszukiwania.",
   "a6f0345697704afa": "Wczytywanie uwag open source…",
   "b52370a0dcac31a2": "Podgląd animacji panelu powtórek",
+  "aaad0baf3fdc202c": "Nie udało się zaktualizować wtyczki",
+  "5b718d9ae093a67a": "Nie udało się otworzyć folderu wtyczek",
+  "3330356df49e16c3": "Katalog wtyczek",
+  "8070b9c6541ef778": "Umieść foldery wtyczek zawierające manifest plugin.json w tym katalogu na hoście środowiska, aby dodawać edytory lub panele w czasie wykonywania bez ponownego budowania.",
+  "8d33206836d58c05": "Folder wtyczek",
+  "92e13dade36733ec": "Połącz się ze środowiskiem, aby sprawdzić jego katalog wtyczek.",
+  "a90fe31c3a50225b": "Zainstalowane wtyczki",
+  "b103f7da35397008": "Brak zainstalowanych wtyczek",
+  "afc016b414621ce6": "Dodaj podfolder wtyczki w katalogu wtyczek, aby wczytać dostarczone edytory lub panele.",
+  "c37bc749441a21a1": ["Włącz ", ["plugin"]],
+  "b29f473745e3efdd": "Diagnostyka wtyczek",
+  "094934ee1e57196f": "Ostrzeżenia lub błędy walidacji z manifestów w folderze wtyczek.",
+  "4eb369bdc08b8895": "Wtyczka",
+  "7d2a7e68d954e401": "Otwórz folder",
+  "9cf9b1ece4c7dbf1": [
+    "Wtyczki uruchomieniowe wykryte w ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "d8839067ca6af2fb": [
+    "Edytor: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "ef8711fcd6194784": [
+    "Panel: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1fd704533855ba4a": [
+    "Uprawnienia: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "1ecf552066a9867c": ["Wyślij ", ["signal"]],
   "7048eb1a797cac72": [
     "Wyślij ",
@@ -22093,6 +22202,10 @@
   "5351d8c32e601f49": "Zaznaczenie paska bocznego",
   "4206a8260db40259": "Tło terminala",
   "921e608e5fef7ef6": "Błąd",
+  "4a0c18c0035d0e4e": "Wykrywanie",
+  "0e40f13ba31f6e74": "Manifest",
+  "31e97044e4e3c269": "Aktywacja",
+  "10c9a229801bec9e": "Konflikt",
   "f9dacebb4b0c056b": [
     "„",
     ["label"],
@@ -22785,6 +22898,7 @@
   "6cc80e231e32f6d3": "Skróty klawiszowe",
   "c1d65ff684515b18": "Zaplanowane zadania",
   "6d094f19f872ffda": "Narzędzia",
+  "60b330d6c0b5f65c": "Wtyczki",
   "d539069ef50b4453": "Kontrola wersji i zgłoszenia",
   "e3c934558953f8ae": "Udostępnianie i dostęp",
   "cb42df13dee0dc91": "Sekrety",
@@ -22940,6 +23054,7 @@
   "17705d2a5c2f4986": "odśwież dostępność wersje stan uwierzytelniania modele sondy w tle sekundy wyłączone",
   "d0a704131bf21945": "narzędzia tools mcp serwer dodaj edytuj usuń zaloguj wyloguj oauth brama konektor token unieważnij",
   "152ac21fae301582": "importuj mcp serwery claude codex grok cursor kiro antigravity konfiguracja",
+  "d8b74c7462a21017": "wtyczki rozszerzenia zewnętrzne edytory panele rscode plugin.json folder diagnostyka",
   "9218dce2812c9f0d": "zezwól wyłącz włącz otwórz steruj podgląd narzędzia sesje nadpisanie projektu",
   "81aca3de1b2118ca": "hosty urządzeń ssh zdalny mac mini tożsamość klucz połączenie eas expo cloud simlock pula brama lokalne symulatory",
   "13af20be1cca2a7e": "Agenci mogą używać urządzeń",

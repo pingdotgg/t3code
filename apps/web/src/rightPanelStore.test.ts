@@ -15,6 +15,7 @@ import {
   selectThreadPanelOpen,
   selectThreadRightPanelState,
   useRightPanelStore,
+  withoutConversationSurfaces,
 } from "./rightPanelStore";
 
 const refA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));
@@ -1046,5 +1047,89 @@ describe("rightPanelStore", () => {
       "diff",
       "file:src/next.ts",
     ]);
+  });
+
+  it("opens, reorders, closes, and keeps plugin panel surfaces across pop-outs", () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+
+    store.open(refA, "diff");
+    store.openPluginPanel(refA, {
+      environmentId: refA.environmentId,
+      pluginId: "notes",
+      panelId: "board",
+      title: "Notes",
+    });
+    expect(state().surfaces.map((surface) => surface.id)).toEqual(["diff", "plugin:notes:board"]);
+    expect(state().activeSurfaceId).toBe("plugin:notes:board");
+
+    store.moveSurface(refA, "plugin:notes:board", 0);
+    expect(state().surfaces.map((surface) => surface.id)).toEqual(["plugin:notes:board", "diff"]);
+
+    expect(withoutConversationSurfaces(state()).surfaces.map((surface) => surface.id)).toEqual([
+      "plugin:notes:board",
+      "diff",
+    ]);
+
+    store.closeSurface(refA, "plugin:notes:board");
+    expect(state().surfaces.map((surface) => surface.id)).toEqual(["diff"]);
+  });
+
+  it("drops persisted plugin surfaces with invalid plugin, panel, or environment IDs during migration", () => {
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: "plugin:Bad_Id!:board",
+          surfaces: [
+            {
+              id: "plugin:Bad_Id!:board",
+              kind: "plugin",
+              pluginId: "Bad_Id!",
+              panelId: "board",
+              title: "Invalid Plugin",
+            },
+            {
+              id: "plugin:notes:Bad_Panel",
+              kind: "plugin",
+              pluginId: "notes",
+              panelId: "Bad_Panel",
+              title: "Invalid Panel",
+            },
+            {
+              id: "plugin:notes:board",
+              kind: "plugin",
+              environmentId: "   ",
+              pluginId: "notes",
+              panelId: "board",
+              title: "Invalid Env",
+            },
+            {
+              id: "plugin:stale",
+              kind: "plugin",
+              environmentId: "env-1",
+              pluginId: "notes",
+              panelId: "board",
+              title: "Valid",
+            },
+          ],
+        },
+      },
+    });
+    expect(selectThreadRightPanelState(migrated.byThreadKey, refA)).toEqual({
+      isOpen: true,
+      activeSurfaceId: "plugin:notes:board",
+      surfaces: [
+        {
+          id: "plugin:notes:board",
+          kind: "plugin",
+          environmentId: "env-1",
+          pluginId: "notes",
+          panelId: "board",
+          title: "Valid",
+        },
+      ],
+    });
   });
 });

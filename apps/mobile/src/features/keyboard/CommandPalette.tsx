@@ -60,6 +60,7 @@ import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
 import { useCanMoveThreads } from "../../state/threadHandoff";
 import { useCanMoveThreadWorkspace } from "../threads/useThreadWorkspace";
+import { collectEnabledPluginPanels } from "@t3tools/client-runtime/plugins";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadEnvironment } from "../../state/threads";
@@ -106,6 +107,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   environments: "desktopcomputer",
   usage: "chart.bar.xaxis",
   archive: "archivebox",
+  plugins: "cube",
   files: "doc.text",
   agents: "person.2",
   terminal: "terminal",
@@ -115,6 +117,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
 
 function itemIcon(item: CommandPaletteItem): AppSymbolName {
   if (item.kind === "thread") return "text.bubble";
+  if (item.key.startsWith("pluginPanel:")) return "cube";
   return ACTION_ICONS[item.key] ?? "ellipsis";
 }
 
@@ -405,7 +408,46 @@ export function CommandPalette(props: {
         searchTerms: ["restore", "history"],
         run: () => openSettings(navigation, "SettingsArchive"),
       },
+      {
+        key: "plugins",
+        kind: "action",
+        title: gt`Plugins`,
+        searchTerms: ["plugins", "extensions", "panels", "editors"],
+        run: () => openSettings(navigation, "SettingsPlugins"),
+      },
     ];
+    for (const [environmentId, config] of serverConfigs) {
+      const environmentLabel =
+        savedConnectionsById[environmentId]?.environmentLabel ?? config.environment.label;
+      const pluginNames = new Map((config.plugins ?? []).map((plugin) => [plugin.id, plugin.name]));
+      const sidebarPanels = collectEnabledPluginPanels(config.plugins, "sidebar");
+      const rightPanels =
+        activeThreadRef?.environmentId === environmentId
+          ? collectEnabledPluginPanels(config.plugins, "right-panel")
+          : [];
+      for (const panel of [...sidebarPanels, ...rightPanels]) {
+        const pluginName = pluginNames.get(panel.pluginId) ?? panel.pluginId;
+        actions.push({
+          key: `pluginPanel:${environmentId}:${panel.pluginId}:${panel.id}`,
+          kind: "action",
+          title: panel.title,
+          detail:
+            environments.length > 1
+              ? `\u2068${pluginName}\u2069 · \u2068${environmentLabel}\u2069`
+              : pluginName,
+          searchTerms: ["plugin", "panel", pluginName, panel.pluginId, panel.id],
+          run: () =>
+            navigation.navigate("ThreadPluginPanel", {
+              environmentId: String(environmentId),
+              pluginId: String(panel.pluginId),
+              panelId: String(panel.id),
+              ...(activeThreadRef && activeThreadRef.environmentId === environmentId
+                ? { threadId: String(activeThreadRef.threadId) }
+                : {}),
+            }),
+        });
+      }
+    }
     if (boringSidebarEnabled !== null) {
       actions.push({
         key: "toggleBoringSidebar",
@@ -597,6 +639,7 @@ export function CommandPalette(props: {
     runCommand,
     savedConnectionsById,
     selectDetail,
+    serverConfigs,
     startTriage,
     threads,
     triageEnvironmentId,

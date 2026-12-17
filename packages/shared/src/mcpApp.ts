@@ -41,40 +41,16 @@ export interface McpAppReference {
   readonly prefersBorder?: boolean;
 }
 
-// Accept only scheme-qualified origins with optional subdomain wildcards to prevent policy widening.
-const DOMAIN_PATTERN = /^(?:https?|wss?):\/\/(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*(?::\d{1,5})?$/i;
-
-function readDomains(value: unknown): ReadonlyArray<string> | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const domains = value
-    .filter(
-      (domain): domain is string =>
-        typeof domain === "string" &&
-        domain.length <= MAX_DOMAIN_LENGTH &&
-        DOMAIN_PATTERN.test(domain),
-    )
-    .slice(0, MAX_DOMAINS);
-  return domains.length === 0 ? undefined : domains;
-}
-
+import {
+  buildSandboxContentSecurityPolicy,
+  injectHtmlCspMeta,
+  readSandboxCsp,
+} from "./sandboxCsp.ts";
 export function readMcpAppCsp(value: unknown): McpAppCsp | undefined {
-  if (!Predicate.isObject(value)) return undefined;
-  const csp: {
-    connectDomains?: ReadonlyArray<string>;
-    resourceDomains?: ReadonlyArray<string>;
-    frameDomains?: ReadonlyArray<string>;
-    baseUriDomains?: ReadonlyArray<string>;
-  } = {};
-  for (const key of [
-    "connectDomains",
-    "resourceDomains",
-    "frameDomains",
-    "baseUriDomains",
-  ] as const) {
-    const domains = readDomains(value[key]);
-    if (domains !== undefined) csp[key] = domains;
-  }
-  return Object.keys(csp).length === 0 ? undefined : csp;
+  return readSandboxCsp(value, {
+    maxDomains: MAX_DOMAINS,
+    maxDomainLength: MAX_DOMAIN_LENGTH,
+  });
 }
 
 const PERMISSION_KEYS = ["camera", "microphone", "geolocation", "clipboardWrite"] as const;
@@ -166,40 +142,16 @@ export function mcpAppToolCallableByApp(meta: unknown): boolean {
 
 /** Block undeclared origins, including self, which would expose T3's API. */
 export function mcpAppContentSecurityPolicy(csp: McpAppCsp | undefined): string {
-  const resources = csp?.resourceDomains?.join(" ") ?? "";
-  const list = (domains: ReadonlyArray<string> | undefined, fallback: string) =>
-    domains === undefined || domains.length === 0 ? fallback : domains.join(" ");
-  return [
-    "default-src 'none'",
-    `script-src 'unsafe-inline' ${resources}`.trim(),
-    `style-src 'unsafe-inline' ${resources}`.trim(),
-    `img-src data: blob: ${resources}`.trim(),
-    `font-src data: ${resources}`.trim(),
-    `media-src data: blob: ${resources}`.trim(),
-    `connect-src ${list(csp?.connectDomains, "'none'")}`,
-    // A blob: frame holds HTML the app already has and inherits its opaque
-    // origin, sandbox and policy. Apps whose own embed can't load from an
-    // opaque origin fall back to one.
-    `frame-src blob: ${csp?.frameDomains?.join(" ") ?? ""}`.trim(),
-    "object-src 'none'",
-    `base-uri ${list(csp?.baseUriDomains, "'none'")}`,
-    "form-action 'none'",
-  ].join("; ");
+  // A blob: frame holds HTML the app already has and inherits its opaque origin, sandbox and policy.
+  return buildSandboxContentSecurityPolicy(csp, {
+    extraScriptSrc: ["'unsafe-inline'"],
+    extraStyleSrc: ["'unsafe-inline'"],
+  });
 }
-
-const escapeAttribute = (value: string) =>
-  value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
 /** The route's sandbox header keeps origins opaque; the document CSP can only tighten it. */
 export function injectMcpAppCsp(html: string, csp: McpAppCsp | undefined): string {
-  const meta = `<meta http-equiv="Content-Security-Policy" content="${escapeAttribute(
-    mcpAppContentSecurityPolicy(csp),
-  )}">`;
-  // Insert after the doctype to preserve standards mode; the parser moves it into the head.
-  const doctype = /^\uFEFF?\s*<!doctype[^>]*>/i.exec(html);
-  return doctype
-    ? `${doctype[0]}${meta}${html.slice(doctype[0].length)}`
-    : `<!doctype html>${meta}${html}`;
+  return injectHtmlCspMeta(html, mcpAppContentSecurityPolicy(csp));
 }
 
 /** Opaque origins require authenticating bridge messages by parent window. */

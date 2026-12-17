@@ -24,6 +24,7 @@ import {
   ResolvedKeybindingsConfig,
 } from "./keybindings.ts";
 import { EditorId, FileManagerRevealKind, RemoteOpenTarget } from "./editor.ts";
+import { PluginDescriptor, PluginDiagnostic, PluginEditorDescriptor } from "./plugin.ts";
 import { ManagedPolicySummary } from "./managedPolicy.ts";
 import { ModelCapabilities, ModelCapabilityProfiles, ProviderOptionDescriptor } from "./model.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
@@ -1181,6 +1182,11 @@ export const ServerConfig = Schema.Struct({
   usageLimitSources: Schema.optional(UsageLimitSourceSnapshots),
   /** Stream-only and opt-in, like `usageLimitSources`; absent while there is none. */
   hostPressure: Schema.optional(HostPressure),
+  /** Stream-only and opt-in (`runtimePlugins`); omitted in raw wire snapshots. */
+  plugins: Schema.optional(ForwardCompatibleArray(PluginDescriptor)),
+  pluginEditors: Schema.optional(ForwardCompatibleArray(PluginEditorDescriptor)),
+  pluginDiagnostics: Schema.optional(ForwardCompatibleArray(PluginDiagnostic)),
+  pluginsDirectoryPath: Schema.optional(TrimmedNonEmptyString),
 });
 export type ServerConfig = typeof ServerConfig.Type;
 
@@ -1388,6 +1394,22 @@ export const ServerConfigStreamHostPressureUpdatedEvent = Schema.Struct({
 export type ServerConfigStreamHostPressureUpdatedEvent =
   typeof ServerConfigStreamHostPressureUpdatedEvent.Type;
 
+export const ServerConfigPluginsUpdatedPayload = Schema.Struct({
+  plugins: ForwardCompatibleArray(PluginDescriptor),
+  pluginEditors: ForwardCompatibleArray(PluginEditorDescriptor),
+  diagnostics: ForwardCompatibleArray(PluginDiagnostic),
+  pluginsDirectoryPath: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type ServerConfigPluginsUpdatedPayload = typeof ServerConfigPluginsUpdatedPayload.Type;
+
+export const ServerConfigStreamPluginsUpdatedEvent = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("pluginsUpdated"),
+  payload: ServerConfigPluginsUpdatedPayload,
+});
+export type ServerConfigStreamPluginsUpdatedEvent =
+  typeof ServerConfigStreamPluginsUpdatedEvent.Type;
+
 export const ServerConfigDiscoveryUpdatedPayload = Schema.Struct({
   availableEditors: Schema.optionalKey(ForwardCompatibleArray(EditorId)),
   shellRevealInFileManager: Schema.optionalKey(Schema.Boolean),
@@ -1431,6 +1453,7 @@ export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamEnvironmentThemesUpdatedEvent,
   ServerConfigStreamUsageLimitSourcesUpdatedEvent,
   ServerConfigStreamHostPressureUpdatedEvent,
+  ServerConfigStreamPluginsUpdatedEvent,
   ServerConfigStreamDiscoveryUpdatedEvent,
   ServerConfigStreamCheckStampsUpdatedEvent,
 ]);

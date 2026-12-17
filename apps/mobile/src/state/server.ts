@@ -20,6 +20,7 @@ export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRunt
   providerCatalogDigests: true,
   providerStatusDeltas: true,
   modelCapabilityProfiles: true,
+  runtimePlugins: true,
   omitRefreshedProviders: true,
 });
 export const describeOutdatedServer = createOutdatedServerDescriptionCommand(connectionAtomRuntime);

@@ -87,6 +87,7 @@ export function makeReplayServerConfig(
     const terminalLogsDir = path.join(logsDir, "terminals");
     const attachmentsDir = path.join(stateDir, "attachments");
     const environmentThemesDir = path.join(stateDir, "themes");
+    const pluginsDir = path.join(stateDir, "plugins");
     const worktreesDir = path.join(baseDir, "worktrees");
     const providerStatusCacheDir = path.join(baseDir, "caches");
 
@@ -97,6 +98,7 @@ export function makeReplayServerConfig(
       terminalLogsDir,
       attachmentsDir,
       environmentThemesDir,
+      pluginsDir,
       worktreesDir,
       providerStatusCacheDir,
     ]) {
@@ -143,6 +145,7 @@ export function makeReplayServerConfig(
       attachmentsDir,
       browserArtifactsDir: path.join(stateDir, "browser-artifacts"),
       environmentThemesDir,
+      pluginsDir,
       logsDir,
       serverLogPath: path.join(logsDir, "server.log"),
       serverTracePath: path.join(logsDir, "server.trace.ndjson"),

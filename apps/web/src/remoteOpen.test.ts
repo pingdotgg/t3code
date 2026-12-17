@@ -4,11 +4,22 @@ import {
   SshConnectionProfile,
   SshConnectionTarget,
 } from "@t3tools/client-runtime/connection";
-import { buildRemoteOpenUrl, EnvironmentId } from "@t3tools/contracts";
+import {
+  buildRemoteOpenUrl,
+  EnvironmentId,
+  PluginId,
+  type PluginEditorDescriptor,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { describe, expect, it } from "vite-plus/test";
+import { AtomRegistry } from "effect/reactivity";
+import { describe, expect, it, vi } from "vite-plus/test";
 
-import { remoteFallbackEditors, resolveRemoteOpenState } from "./remoteOpen";
+import {
+  remoteCapableEditorsAtom,
+  remoteFallbackEditors,
+  resolveRemoteCapableEditorsForEnvironment,
+  resolveRemoteOpenState,
+} from "./remoteOpen";
 
 const environmentId = EnvironmentId.make("environment-1");
 
@@ -173,6 +184,101 @@ describe("buildRemoteOpenUrl", () => {
         }),
         `${editor}, isFile=${isFile}`,
       ).toBe(expected);
+    }
+  });
+});
+
+describe("resolveRemoteCapableEditorsForEnvironment", () => {
+  const rscodeEditor: PluginEditorDescriptor = {
+    pluginId: PluginId.make("rscode"),
+    id: "rscode",
+    label: "RSCode",
+    commands: ["rscode"],
+    launchStyle: "goto",
+    remoteScheme: "rscode",
+  };
+  const envWithPlugin = EnvironmentId.make("env-plugin");
+  const envWithoutPlugin = EnvironmentId.make("env-plain");
+
+  it("strips foreign plugin editor IDs when the target environment has none", () => {
+    expect(
+      resolveRemoteCapableEditorsForEnvironment({
+        probed: ["vscode", "rscode"],
+        environmentId: envWithoutPlugin,
+        envPluginEditors: [],
+        isDesktopRenderer: true,
+        fallbackEditors: ["vscode"],
+        isMobileBrowser: false,
+      }),
+    ).toEqual(["vscode"]);
+
+    expect(
+      resolveRemoteCapableEditorsForEnvironment({
+        probed: ["vscode", "rscode"],
+        environmentId: envWithoutPlugin,
+        envPluginEditors: undefined,
+        isDesktopRenderer: false,
+        fallbackEditors: ["vscode"],
+        isMobileBrowser: false,
+      }),
+    ).toEqual(["vscode"]);
+
+    expect(
+      resolveRemoteCapableEditorsForEnvironment({
+        probed: ["vscode", "rscode"],
+        environmentId: envWithPlugin,
+        envPluginEditors: [rscodeEditor],
+        isDesktopRenderer: true,
+        fallbackEditors: ["vscode"],
+        isMobileBrowser: false,
+      }),
+    ).toEqual(["vscode", "rscode"]);
+  });
+
+  it("clears stale probed editors when desktop probing returns an empty list", async () => {
+    let probedIds: readonly string[] = ["zed"];
+    let onNextUpdate: ((editors: ReadonlyArray<string>) => void) | undefined;
+    using _window = {
+      [Symbol.dispose]: () => vi.unstubAllGlobals(),
+    };
+    vi.stubGlobal("navigator", {
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+      platform: "MacIntel",
+      maxTouchPoints: 0,
+    });
+    vi.stubGlobal("window", {
+      desktopBridge: {
+        setPluginEditors: vi.fn(async () => undefined),
+        probeRemoteEditors: vi.fn(async () => probedIds),
+      },
+    });
+    const registry = AtomRegistry.make();
+    const waitForEditors = (expected: ReadonlyArray<string>) =>
+      new Promise<void>((resolve) => {
+        onNextUpdate = (editors) => {
+          if (JSON.stringify(editors) === JSON.stringify(expected)) {
+            onNextUpdate = undefined;
+            resolve();
+          }
+        };
+      });
+    const unsubscribe = registry.subscribe(remoteCapableEditorsAtom, (editors) => {
+      onNextUpdate?.(editors);
+    });
+    try {
+      const sawZed = waitForEditors(["zed"]);
+      expect(registry.get(remoteCapableEditorsAtom)).toEqual(["vscode"]);
+      await sawZed;
+      expect(registry.get(remoteCapableEditorsAtom)).toEqual(["zed"]);
+
+      probedIds = [];
+      const sawEmpty = waitForEditors([]);
+      registry.refresh(remoteCapableEditorsAtom);
+      await sawEmpty;
+      expect(registry.get(remoteCapableEditorsAtom)).toEqual([]);
+    } finally {
+      unsubscribe();
+      registry.dispose();
     }
   });
 });

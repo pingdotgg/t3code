@@ -92,3 +92,27 @@ it("opens a saved Devin preference", async () => {
     input: { cwd: "/work", editor: "devin" },
   });
 });
+
+it("persists and launches a runtime plugin editor such as rscode", async () => {
+  state.allowed.add(secondary);
+  const open = useOpenInPreferredEditor(secondary, ["rscode"]);
+  expect(await open("/work")).toMatchObject({ _tag: "Success", value: "rscode" });
+  expect(state.setPreference).toHaveBeenCalledWith(
+    "t3code:last-editor",
+    "rscode",
+    expect.anything(),
+  );
+  expect(state.run).toHaveBeenCalledExactlyOnceWith({
+    environmentId: secondary,
+    input: { cwd: "/work", editor: "rscode" },
+  });
+
+  state.run.mockClear();
+  state.getPreference.mockReturnValue("rscode");
+  const openSaved = useOpenInPreferredEditor(secondary, ["vscode", "rscode"]);
+  expect(await openSaved("/work/main.ts")).toMatchObject({ _tag: "Success", value: "rscode" });
+  expect(state.run).toHaveBeenCalledExactlyOnceWith({
+    environmentId: secondary,
+    input: { cwd: "/work/main.ts", editor: "rscode" },
+  });
+});

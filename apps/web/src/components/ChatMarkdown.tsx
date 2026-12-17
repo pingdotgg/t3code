@@ -21,7 +21,11 @@ import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
+  EDITORS,
+  mergeExternalEditors,
   SOURCE_CONTROL_MEDIA_ASSET,
+  type ExternalEditorDescriptor,
+  type PluginEditorDescriptor,
 } from "@t3tools/contracts";
 import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
 import { useAtomValue } from "@effect/atom-react";
@@ -219,7 +223,11 @@ import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { IssueLinkPreview, IssueLinkPreviewFallback } from "./issue/IssueLinkPreview";
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./chat/MarkdownCodeBlock";
 import { createMarkdownRenderer } from "./chat/markdownRenderer";
-import type { MarkdownExtensions, WordsHastOptions } from "../markdown/wordsHast";
+import {
+  mergedMarkdownEditors,
+  type MarkdownExtensions,
+  type WordsHastOptions,
+} from "../markdown/wordsHast";
 import {
   type MarkdownIslandOptions,
   renderHastWithIslands,
@@ -464,12 +472,25 @@ const parseChatThreadLinkHref = (href: string, environmentId: EnvironmentId | nu
     ...(environmentId ? [readPreparedConnection(environmentId)?.httpBaseUrl ?? ""] : []),
   ]);
 
-function markdownUrlTransform(href: string) {
+const NO_MARKDOWN_PLUGIN_EDITORS: ReadonlyArray<PluginEditorDescriptor> = [];
+
+function readKnownMarkdownEditors() {
+  const pluginEditors: Array<PluginEditorDescriptor> = [];
+  for (const config of appAtomRegistry.get(environmentServerConfigsAtom).values()) {
+    if (config.pluginEditors) pluginEditors.push(...config.pluginEditors);
+  }
+  return pluginEditors.length === 0 ? undefined : mergeExternalEditors(pluginEditors);
+}
+
+function markdownUrlTransform(
+  href: string,
+  editors: ReadonlyArray<ExternalEditorDescriptor> | undefined = readKnownMarkdownEditors(),
+) {
   if (parseAssistantCitationHref(href)) return href;
   if (parseComposerContextHref(href)) return href;
   if (parseThreadLinkHref(href)) return href;
   if (isWindowsDrivePathHref(href)) return href;
-  if (isLocalEditorFileHref(href)) return href;
+  if (isLocalEditorFileHref(href, editors)) return href;
   if (parseMarkdownSandboxFileLink(href)) return href;
   return rewriteMarkdownFileUriHref(href) ?? safeUrl(href);
 }
@@ -487,6 +508,7 @@ function markdownServerConfigFields(config: ServerConfig | null, serverBrowser: 
     windowsDrivePaths: config?.environment.capabilities.windowsDrivePaths,
     homeDirectory: config?.homeDirectory,
     availableEditors: config?.availableEditors ?? NO_MARKDOWN_EDITORS,
+    pluginEditors: config?.pluginEditors ?? NO_MARKDOWN_PLUGIN_EDITORS,
     revealInFileManager:
       config?.shellRevealInFileManager === true && config.availableEditors.includes("file-manager")
         ? (config.shellRevealInFileManagerKind ?? config.environment.platform.os)
@@ -507,7 +529,15 @@ function markdownServerConfigFieldsEqual(
     previous.homeDirectory === next.homeDirectory &&
     previous.revealInFileManager === next.revealInFileManager &&
     previous.availableEditors.length === next.availableEditors.length &&
-    previous.availableEditors.every((editor, index) => editor === next.availableEditors[index])
+    previous.availableEditors.every((editor, index) => editor === next.availableEditors[index]) &&
+    previous.pluginEditors.length === next.pluginEditors.length &&
+    previous.pluginEditors.every(
+      (editor, index) =>
+        editor.id === next.pluginEditors[index]?.id &&
+        editor.label === next.pluginEditors[index]?.label &&
+        editor.launchStyle === next.pluginEditors[index]?.launchStyle &&
+        editor.remoteScheme === next.pluginEditors[index]?.remoteScheme,
+    )
   );
 }
 
@@ -774,12 +804,15 @@ function useChatMarkdownState(
     pullRequestsEnabled,
     issuesEnabled,
     availableEditors,
+    pluginEditors,
     revealInFileManager,
     isMacOS,
     serverBrowser,
     windowsDrivePaths,
     homeDirectory,
   } = useAtomValue(markdownServerConfigFieldsAtom(environmentId));
+  const externalEditors = mergedMarkdownEditors(pluginEditors) ?? EDITORS;
+  const markdownEditors = environmentId === null ? undefined : externalEditors;
   const canPreviewFiles =
     threadRef !== undefined &&
     canOperatePreview &&
@@ -802,7 +835,11 @@ function useChatMarkdownState(
         : null,
     ).data ?? undefined;
   const [preferredEditor] = usePreferredEditor(availableEditors);
-  const preferredEditorMenuLabel = openInEditorMenuLabel(preferredEditor, messages);
+  const preferredEditorMenuLabel = openInEditorMenuLabel(
+    preferredEditor,
+    messages,
+    externalEditors,
+  );
   const openInPreferredEditor = useOpenInPreferredEditor(environmentId, availableEditors, cwd);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, {
     reportFailure: false,
@@ -1217,6 +1254,8 @@ function useChatMarkdownState(
     cwd,
     diffThemeName,
     environmentId,
+    externalEditors,
+    markdownEditors,
     expandMedia,
     fileLinkChip,
     sourceControlMedia,
@@ -1465,6 +1504,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       canOperatePreview,
       cwd,
       environmentId,
+      externalEditors,
       homeDirectory,
       imageBaseDir,
       markdownFileLinkMetaByHref,
@@ -1681,7 +1721,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
               // Editor links also go over IPC: the desktop popup handler only passes web links.
               // Localhost links too, on every client: the environment's loopback may be another machine's.
               if (
-                (isElectron && (event.altKey || isLocalEditorFileHref(href))) ||
+                (isElectron && (event.altKey || isLocalEditorFileHref(href, externalEditors))) ||
                 loopbackWebPort(href) !== null
               ) {
                 event.preventDefault();
@@ -1707,7 +1747,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
             if (
               event.button !== 1 ||
               !href ||
-              !((isElectron && isLocalEditorFileHref(href)) || loopbackWebPort(href) !== null)
+              !(
+                (isElectron && isLocalEditorFileHref(href, externalEditors)) ||
+                loopbackWebPort(href) !== null
+              )
             )
               return;
             event.preventDefault();
@@ -2223,15 +2266,22 @@ function PreviewableMarkdownFence({
   );
 }
 
-const markdownOptions = new WeakMap<MarkdownExtensions, Map<string, WordsHastOptions>>();
+const NO_EDITORS_CACHE_KEY: ReadonlyArray<ExternalEditorDescriptor> = [];
+const markdownOptions = new WeakMap<
+  MarkdownExtensions,
+  WeakMap<ReadonlyArray<ExternalEditorDescriptor>, Map<string, WordsHastOptions>>
+>();
 
 /** One options object per configuration, so equal messages share a renderer and its cache. */
 function wordsOptions(
   extensions: MarkdownExtensions,
   flags: Omit<WordsHastOptions, "extensions">,
 ): WordsHastOptions {
-  let byFlags = markdownOptions.get(extensions);
-  if (!byFlags) markdownOptions.set(extensions, (byFlags = new Map()));
+  let byEditors = markdownOptions.get(extensions);
+  if (!byEditors) markdownOptions.set(extensions, (byEditors = new WeakMap()));
+  const editorsKey = flags.editors ?? NO_EDITORS_CACHE_KEY;
+  let byFlags = byEditors.get(editorsKey);
+  if (!byFlags) byEditors.set(editorsKey, (byFlags = new Map()));
   const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}`;
   let options = byFlags.get(key);
   if (!options) byFlags.set(key, (options = { ...flags, extensions }));
@@ -2249,7 +2299,7 @@ function markdownRenderer(markdown: WordsHastOptions) {
     renderer = createMarkdownRenderer({
       markdown,
       components: CHAT_MARKDOWN_COMPONENTS,
-      urlTransform: markdownUrlTransform,
+      urlTransform: (href) => markdownUrlTransform(href, markdown.editors),
     });
     markdownRenderers.set(markdown, renderer);
   }
@@ -2435,6 +2485,9 @@ function ChatMarkdown({
     breaks: lineBreaks,
     escapeHtml: !parseRawHtml,
     insights: renderInsights && text.includes("★ Insight"),
+    ...(componentState.markdownEditors === undefined
+      ? {}
+      : { editors: componentState.markdownEditors }),
   });
   const blocks = streamingBlocks ?? [text];
   const sources = [];

@@ -2991,6 +2991,21 @@
   "a9406cb603a18154": "Angehängte Bilder",
   "d18a37db2d462005": ["Datei: ", ["name"]],
   "27a6b1d0f7d6626c": "Neuer Thread",
+  "fd2bbe0d214f4977": ["Speicherschlüssel-Limit für Plugins (", ["limit"], ") erreicht."],
+  "e899ae0aca05bd1f": "Anfrage an den Plugin-Host fehlgeschlagen.",
+  "78e27a6dccdb0b19": "Toast-Benachrichtigungen sind in diesem Host nicht verfügbar.",
+  "c94063e4e9103161": "Das Öffnen von Dateien ist in diesem Host nicht verfügbar.",
+  "4d6a8d6ccae7574d": "Der aktuellen Sitzung fehlt die Berechtigung orchestration:operate.",
+  "c8b478a0c0b645da": "Das Senden von Prompts ist in diesem Host nicht verfügbar.",
+  "7f3372beb21bbe87": "Das Öffnen externer URLs ist in diesem Host nicht verfügbar.",
+  "e69e0f1e50c8bdf5": "Fehlerhafte Anfrage an die Plugin-Bridge.",
+  "c48822880fb72b03": [
+    "Dem Plugin „",
+    ["pluginId"],
+    "“ fehlt die erforderliche Berechtigung „",
+    ["permission"],
+    "“."
+  ],
   "65a50986c7272583": "Schreibgeschützt",
   "9de35f14a75f98a8": "Du hast die Steuerung",
   "643c9b87c32198a6": "Der Agent hat die Steuerung",
@@ -6781,6 +6796,9 @@
   "6e63446be265174c": "Issues öffnen",
   "c239ef746faef305": "T3 Code in einer anderen App verwenden (MCP)",
   "c4a57796810f295b": "Workflows öffnen",
+  "cb34fbff9368a3a7": ["Plugin öffnen: ", ["plugin"], " (", ["environment"], ")"],
+  "648435108f3e811d": ["Plugin öffnen: ", ["plugin"]],
+  "11eb13cd6edf299f": ["Plugin-Panel öffnen: ", ["plugin"]],
   "cb786d50180baabf": "Nutzung öffnen",
   "43bf8f748f083289": "Nächsten Arbeitsbereich fokussieren",
   "b67bb846c01caafa": "Vorherigen Arbeitsbereich fokussieren",
@@ -10487,6 +10505,15 @@
   "41a63028636d3638": "Aktualisiere den T3-Code-Server dieser Umgebung, um Pull Requests zu durchsuchen.",
   "9d4dd7d1d3c2c1bf": "Issues nicht verfügbar",
   "c9036646186708d6": "Aktualisiere den T3-Code-Server dieser Umgebung, um Issues zu durchsuchen.",
+  "f2c23d8b059b5184": [
+    "Das Plugin-Panel ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ist deaktiviert oder nicht verfügbar."
+  ],
+  "8f4518fc40bd4111": "Tab schließen",
   "d11234c744676a1e": [["label"], " anzeigen"],
   "993dcd04611f9571": "Sicher speichern",
   "c4e024a0269050de": ["Nebenchat „", ["title"], "“ löschen?"],
@@ -13591,6 +13618,45 @@
   "7f5a37821edc1814": "Erlaubt",
   "86a2917f997a6e61": "Erlauben",
   "7293917d0331ceb3": "Berechtigungen konnten nicht geprüft werden. Wir versuchen es automatisch erneut.",
+  "8043f267ede392d9": "Das Öffnen von Dateien ist in dieser Ansicht nicht verfügbar.",
+  "4ddb8b37a1ce31b2": "Das Senden von Prompts ist in dieser Ansicht nicht verfügbar.",
+  "b353ddeb8f7494b5": "Diese Verbindung kann keine Dateien in einem externen Editor öffnen.",
+  "8adc98c2df1425f5": "Kein verfügbarer Editor zum Öffnen dieser Datei gefunden.",
+  "cc8f4a7f200b121b": "Datei konnte nicht geöffnet werden.",
+  "d82e1393b5ea5ec7": "Diese Verbindung kann keine Prompts an einen Thread senden.",
+  "bd90434b8596f129": "Wähle zuerst einen Thread aus oder starte einen neuen, bevor du einen Prompt sendest.",
+  "40b599f048fe385f": "Prompt konnte nicht gesendet werden.",
+  "99f5b6cce4b4961c": "Externe Plugin-Links müssen http(s) verwenden.",
+  "4cb4e7726236bd87": [["plugin"], ": ", ["panel"]],
+  "98ca9c247f98e57b": [
+    "Konnte ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ") nicht laden"
+  ],
+  "8c56199a15cd9899": "Plugin wird geladen…",
+  "8a5fa394b9546b50": "Plugin-Breadcrumb-Navigation",
+  "c4d9db19446d56e0": "Plugin-Einstellungen",
+  "ebf33274ee2bbd52": "Plugins",
+  "cd4c91fb1798319a": "Verbinde die Umgebung, um dieses Plugin zu öffnen.",
+  "2e40d1481cc0f917": "Zurück zu den Threads",
+  "606333eb1a6cd807": [
+    "Das Plugin ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ist derzeit deaktiviert."
+  ],
+  "f95434526ad2903f": "Dieses Plugin-Panel ist nicht verfügbar.",
+  "c96bdb5ebcb75c88": "Plugins verwalten",
   "7bf72c5da65c0021": "Spracheingabe für Anmerkungen konnte nicht aktualisiert werden",
   "78c2fb198de6b9b1": "Navigation",
   "7a48cfcf7874524b": "Zurück",
@@ -18034,6 +18100,49 @@
   "dfabc4c20ab78d41": "Keine Lizenzen entsprechen dieser Suche.",
   "a6f0345697704afa": "Open-Source-Hinweise werden geladen…",
   "b52370a0dcac31a2": "Vorschau der Panel-Animation erneut abspielen",
+  "aaad0baf3fdc202c": "Plugin konnte nicht aktualisiert werden",
+  "5b718d9ae093a67a": "Plugin-Ordner konnte nicht geöffnet werden",
+  "3330356df49e16c3": "Plugin-Verzeichnis",
+  "8070b9c6541ef778": "Lege Plugin-Ordner mit einem plugin.json-Manifest in diesem Verzeichnis auf dem Umgebungs-Host ab, um Editoren oder Panels zur Laufzeit ohne Neubau hinzuzufügen.",
+  "8d33206836d58c05": "Plugin-Ordner",
+  "92e13dade36733ec": "Verbinde dich mit einer Umgebung, um ihr Plugin-Verzeichnis anzuzeigen.",
+  "a90fe31c3a50225b": "Installierte Plugins",
+  "b103f7da35397008": "Keine Plugins installiert",
+  "afc016b414621ce6": "Füge einen Plugin-Unterordner im Plugin-Verzeichnis hinzu, um bereitgestellte Editoren oder Panels zu laden.",
+  "c37bc749441a21a1": [["plugin"], " aktivieren"],
+  "b29f473745e3efdd": "Plugin-Diagnose",
+  "094934ee1e57196f": "Validierungswarnungen oder -fehler aus Manifesten im Plugin-Ordner.",
+  "4eb369bdc08b8895": "Plugin",
+  "7d2a7e68d954e401": "Ordner öffnen",
+  "9cf9b1ece4c7dbf1": [
+    "Auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " gefundene Laufzeit-Plugins."
+  ],
+  "d8839067ca6af2fb": [
+    "Editor: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "ef8711fcd6194784": [
+    "Panel: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1fd704533855ba4a": [
+    "Berechtigungen: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "1ecf552066a9867c": [["signal"], " senden"],
   "7048eb1a797cac72": [
     {
@@ -20633,6 +20742,10 @@
   "5351d8c32e601f49": "Auswahl in der Seitenleiste",
   "4206a8260db40259": "Terminal-Hintergrund",
   "921e608e5fef7ef6": "Fehler",
+  "4a0c18c0035d0e4e": "Erkennung",
+  "0e40f13ba31f6e74": "Manifest",
+  "31e97044e4e3c269": "Aktivierung",
+  "10c9a229801bec9e": "Konflikt",
   "f9dacebb4b0c056b": [
     "„",
     ["label"],
@@ -21319,6 +21432,7 @@
   "6cc80e231e32f6d3": "Tastenkürzel",
   "c1d65ff684515b18": "Geplante Aufgaben",
   "6d094f19f872ffda": "Tools",
+  "60b330d6c0b5f65c": "Plugins",
   "d539069ef50b4453": "Versionskontrolle & Issues",
   "e3c934558953f8ae": "Freigabe & Zugriff",
   "cb42df13dee0dc91": "Geheimnisse",
@@ -21474,6 +21588,7 @@
   "17705d2a5c2f4986": "aktualisieren verfügbarkeit versionen anmeldestatus modelle hintergrund prüfungen sekunden aus",
   "d0a704131bf21945": "werkzeuge tools mcp server hinzufügen bearbeiten entfernen anmelden abmelden oauth gateway connector token widerrufen",
   "152ac21fae301582": "importieren übernehmen mcp server claude codex grok cursor kiro antigravity konfiguration",
+  "d8b74c7462a21017": "plugins erweiterungen externe editoren panels rscode plugin.json ordner diagnose",
   "9218dce2812c9f0d": "erlauben deaktivieren aktivieren öffnen steuern vorschau tools sitzungen projekt überschreiben",
   "81aca3de1b2118ca": "gerät hosts ssh remote mac mini identität schlüssel verbindung eas expo cloud simlock pool gateway lokale simulatoren",
   "13af20be1cca2a7e": "Agenten können Geräte nutzen",

@@ -1,4 +1,4 @@
-import type { EDITORS } from "@t3tools/contracts";
+import type { BuiltInEditorId, ExternalEditorDescriptor } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -8,8 +8,6 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as HostProcess from "./HostProcess.ts";
 import { isCommandAvailable, resolveCommandPath, resolveCommandPaths } from "./shell.ts";
-
-type Editor = (typeof EDITORS)[number];
 
 // The nearest Zed folder identifies the channel, even below a user named zedpreview.
 const isPrereleaseZedPath = (filePath: string) => {
@@ -21,7 +19,7 @@ const isPrereleaseZedPath = (filePath: string) => {
   return install !== undefined && (install.includes("nightly") || install.includes("preview"));
 };
 
-const installNames: Partial<Record<Editor["id"], ReadonlyArray<string>>> = {
+const installNames: Partial<Record<BuiltInEditorId, ReadonlyArray<string>>> = {
   vscode: ["Visual Studio Code"],
   "vscode-insiders": ["Visual Studio Code - Insiders"],
   // `Antigravity.app` is the separate Hub, not the IDE.
@@ -92,11 +90,11 @@ const resolveJetBrainsWindowsLauncher = Effect.fn("editor.resolveJetBrainsWindow
 );
 
 export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(function* (
-  editor: Editor,
+  editor: ExternalEditorDescriptor,
   env: NodeJS.ProcessEnv,
 ) {
   if (editor.commands === null) return Option.none();
-  const baseArgs = "baseArgs" in editor ? editor.baseArgs : [];
+  const baseArgs = editor.baseArgs ?? [];
   const platform = yield* HostProcess.Platform;
   // Prefer Zed's macOS bundle because OpenZFS also installs a zed executable.
   const preferBundle = platform === "darwin" && editor.id === "zed";
@@ -142,7 +140,8 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
   const home = env.HOME;
-  const names = installNames[editor.id] ?? [editor.label];
+  const names = editor.installNames ??
+    (installNames as Partial<Record<string, ReadonlyArray<string>>>)[editor.id] ?? [editor.label];
   const command = editor.commands[0];
   const jetbrains = editor.launchStyle === "line-column";
   const candidates: string[] = probeCursor ? [...editor.commands] : [];

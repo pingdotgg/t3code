@@ -141,6 +141,7 @@ import * as ServerBrowserStream from "./preview/ServerBrowserStream.ts";
 import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
+import * as EnvironmentPlugins from "./environmentPlugins.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
@@ -331,9 +332,12 @@ const layerDesktopTelemetryReceiver = DesktopTelemetryReceiver.layer.pipe(
   Layer.provideMerge(layerServerSettings),
 );
 
-// The launcher reads the receiver optionally, so the dependency has to be provided by hand.
+const layerEnvironmentPlugins = EnvironmentPlugins.layer.pipe(Layer.provide(layerServerSettings));
+
+// The launcher reads the receiver and plugins optionally, so shared memoized layers are provided here.
 const layerExternalLauncher = ExternalLauncher.layer.pipe(
   Layer.provide(layerDesktopTelemetryReceiver),
+  Layer.provide(layerEnvironmentPlugins),
 );
 
 const layerResourceTelemetry = ResourceTelemetry.layer.pipe(
@@ -869,8 +873,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   Layer.provideMerge(SecretCheck.layer),
   Layer.provideMerge(SecretResolver.layer),
-  // Above the settings it writes when a theme is applied.
-  Layer.provideMerge(EnvironmentTheme.layer),
+  // Above the settings it writes when a theme or plugin is toggled.
+  Layer.provideMerge(Layer.mergeAll(layerEnvironmentPlugins, EnvironmentTheme.layer)),
   Layer.provideMerge(layerServerSettings),
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(layerGit),

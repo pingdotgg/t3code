@@ -8,6 +8,7 @@ import {
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
 } from "./chatAttachment.ts";
 import { ProjectFaviconPath } from "./project.ts";
+import { PluginId, PluginRelativePath } from "./plugin.ts";
 import { ToolActivityNativeAppReference } from "./providerRuntime.ts";
 import { EnvironmentThemeId } from "./server.ts";
 
@@ -73,6 +74,10 @@ export const AssetResource = Schema.Union([
   Schema.TaggedStruct("environment-theme-background", {
     themeId: EnvironmentThemeId,
   }),
+  Schema.TaggedStruct("plugin-asset", {
+    pluginId: PluginId,
+    path: PluginRelativePath,
+  }),
   Schema.TaggedStruct(SOURCE_CONTROL_MEDIA_ASSET, {
     cwd: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
     url: TrimmedNonEmptyString.check(Schema.isMaxLength(2048)),
@@ -94,9 +99,12 @@ export type AssetImageDimensions = typeof AssetImageDimensions.Type;
 
 export const AssetCreateUrlResult = Schema.Struct({
   // The signed token carries the workspace root and path, base64-encoded.
+  // Multi-segment relative paths let plugin UIs serve sibling assets (e.g. `./app.js`).
   relativeUrl: TrimmedNonEmptyString.check(
     Schema.isMaxLength(16_384),
-    Schema.isPattern(/^\/api\/assets\/(?!\.{1,2}\/)[\w.-]+\/(?!(?:\.|%2[eE]){1,2}$)[^/\\?#\s]+$/u),
+    Schema.isPattern(
+      /^\/api\/assets\/(?!\.{1,2}\/)[\w.-]+(?:\/(?!(?:\.|%2[eE]){1,2}(?:\/|$))[^/\\?#\s]+)+$/u,
+    ),
   ),
   expiresAt: Schema.Number,
   sourcePath: Schema.optional(
@@ -341,6 +349,29 @@ export class AssetSourceControlMediaUrlValidationError extends Schema.TaggedErro
   }
 }
 
+export class AssetPluginAssetNotFoundError extends Schema.TaggedError<AssetPluginAssetNotFoundError>()(
+  "AssetPluginAssetNotFoundError",
+  {
+    resource: AssetResource,
+  },
+) {
+  override get message(): string {
+    return "Plugin asset was not found.";
+  }
+}
+
+export class AssetPluginAssetValidationError extends Schema.TaggedError<AssetPluginAssetValidationError>()(
+  "AssetPluginAssetValidationError",
+  {
+    resource: AssetResource,
+    detail: TrimmedNonEmptyString,
+  },
+) {
+  override get message(): string {
+    return `Invalid plugin asset path: ${this.detail}`;
+  }
+}
+
 export const AssetAccessError = Schema.Union([
   AssetWorkspaceContextNotFoundError,
   AssetWorkspaceContextResolutionError,
@@ -354,6 +385,8 @@ export const AssetAccessError = Schema.Union([
   AssetProjectFaviconResolutionError,
   AssetProjectFaviconInspectionError,
   AssetProjectFaviconNotFoundError,
+  AssetPluginAssetNotFoundError,
+  AssetPluginAssetValidationError,
   AssetSourceControlMediaUrlValidationError,
   AssetSigningKeyLoadError,
 ]);

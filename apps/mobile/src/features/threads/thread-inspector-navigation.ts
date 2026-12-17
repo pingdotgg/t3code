@@ -1,11 +1,42 @@
 import { StackActions, useNavigation, type NavigationState } from "@react-navigation/native";
+import { PluginId, PluginPanelId } from "@t3tools/contracts";
 import { createContext, use } from "react";
 
 import { resolveMobileSideThreadPresentation } from "@t3tools/client-runtime/side-thread";
 
 import { useWorkspacePaneState } from "../layout/AdaptiveWorkspaceLayout";
 
-export type ThreadInspectorMode = "route" | "git" | "files" | "agents" | "preview";
+export type ThreadInspectorMode =
+  | "route"
+  | "git"
+  | "files"
+  | "agents"
+  | "preview"
+  | `plugin:${string}:${string}`;
+
+export function pluginInspectorMode(
+  pluginId: PluginId,
+  panelId: PluginPanelId,
+): ThreadInspectorMode {
+  return `plugin:${encodeURIComponent(pluginId)}:${encodeURIComponent(panelId)}`;
+}
+
+export function parsePluginInspectorMode(
+  mode: ThreadInspectorMode | null,
+): { readonly pluginId: PluginId; readonly panelId: PluginPanelId } | null {
+  if (mode === null || !mode.startsWith("plugin:")) return null;
+  const rest = mode.slice("plugin:".length);
+  const separator = rest.indexOf(":");
+  if (separator <= 0 || separator === rest.length - 1) return null;
+  try {
+    return {
+      pluginId: PluginId.make(decodeURIComponent(rest.slice(0, separator))),
+      panelId: PluginPanelId.make(decodeURIComponent(rest.slice(separator + 1))),
+    };
+  } catch {
+    return null;
+  }
+}
 
 export type ThreadInspectorTarget = {
   /** "linkedThread" is a thread on a linked environment, read through `linked.viaEnvironmentId`. */

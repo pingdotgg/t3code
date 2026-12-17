@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ExternalEditorDescriptor, ScopedThreadRef } from "@t3tools/contracts";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import type { Nodes } from "hast";
@@ -16,7 +16,7 @@ import { hastPlainTextDeep } from "~/components/chat/markdownHast.logic";
 import { Spinner } from "~/components/ui/spinner";
 import { useClientSettings } from "~/hooks/useSettings";
 import { serverEnvironment } from "~/state/server";
-import { type MarkdownExtensions, wordsHast } from "~/markdown/wordsHast";
+import { mergedMarkdownEditors, type MarkdownExtensions, wordsHast } from "~/markdown/wordsHast";
 import {
   type MarkdownFileLinkMeta,
   normalizeMarkdownLinkHrefKey,
@@ -69,6 +69,7 @@ interface LinkBase {
   readonly dir: string;
   readonly homeDirectory?: string | undefined;
   readonly windowsDrivePaths?: boolean | undefined;
+  readonly editors?: ReadonlyArray<ExternalEditorDescriptor> | undefined;
 }
 
 function plainText(node: Nodes): string {
@@ -124,6 +125,7 @@ export function renderedMarkdownText(
     escapeHtml: false,
     insights: false,
     extensions,
+    ...(base.editors === undefined ? {} : { editors: base.editors }),
   });
   const chips = new Map<Nodes, MarkdownFileLinkMeta>();
   const collect = (node: Nodes) => {
@@ -391,12 +393,14 @@ export function ChunkedMarkdown(props: {
   );
   if (awaitingSaved) return spinner;
 
+  const editors = mergedMarkdownEditors(config?.pluginEditors);
   // Mirrors what renderItem shows for the piece; links resolve as FileMarkdownPreview's do.
   const linkBase: LinkBase = {
     cwd: props.cwd,
     dir: fileMarkdownBaseDir(props.cwd, props.relativePath),
     homeDirectory: config?.homeDirectory,
     windowsDrivePaths: config?.environment.capabilities.windowsDrivePaths,
+    editors,
   };
   const findText = (row: number) => {
     const item = items[row];
@@ -442,6 +446,7 @@ export function ChunkedMarkdown(props: {
         escapeHtml: false,
         insights: false,
         extensions: chunkExtensions(footnotesMode) ?? NO_EXTENSIONS,
+        ...(editors === undefined ? {} : { editors }),
       }),
     );
     fragmentsByPiece.set(item.chunk, fragments);

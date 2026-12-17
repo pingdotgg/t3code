@@ -1,4 +1,4 @@
-import { isLocalEditorFileUrl } from "@t3tools/contracts";
+import { isLocalEditorFileUrl, type ExternalEditorDescriptor } from "@t3tools/contracts";
 import { fileBasename, isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import {
   inlineCodeFilePathCandidate,
@@ -53,9 +53,12 @@ export function normalizeMarkdownLinkHrefKey(href: string): string {
     : rewrittenHref;
 }
 
-export function isLocalEditorFileHref(href: string): boolean {
+export function isLocalEditorFileHref(
+  href: string,
+  editors?: ReadonlyArray<ExternalEditorDescriptor>,
+): boolean {
   try {
-    return isLocalEditorFileUrl(new URL(href));
+    return isLocalEditorFileUrl(new URL(href), editors);
   } catch {
     return false;
   }

@@ -15,6 +15,7 @@ import { AdvertisedEndpoint } from "./remoteAccess.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import { type ClientSettings, type QuitConfirmationMode, SnapShotShortcut } from "./settings.ts";
 import type { EditorId } from "./editor.ts";
+import type { PluginEditorDescriptor } from "./plugin.ts";
 import { KeybindingShortcut, type PreviewForwardedShortcut } from "./keybindings.ts";
 
 import type {
@@ -1248,6 +1249,7 @@ export interface DesktopBridge {
   openSystemSettings: (pane: SystemSettingsPane) => Promise<boolean>;
   checkSystemPermission: (pane: SystemSettingsPane) => Promise<boolean>;
   probeRemoteEditors: () => Promise<readonly EditorId[]>;
+  setPluginEditors?: (editors: ReadonlyArray<PluginEditorDescriptor>) => Promise<void>;
   /**
    * Pastes the clipboard in the focused page of the main window, or of the thread pop-out
    * `threadPopoutName`. Does nothing when another window has the keyboard by then.

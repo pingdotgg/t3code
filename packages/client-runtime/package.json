@@ -806,6 +806,18 @@
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
+    },
+    "./plugins": {
+      "types": "./src/plugins/index.ts",
+      "default": "./src/plugins/index.ts"
+    },
+    "./plugins/catalog": {
+      "types": "./src/plugins/catalog.ts",
+      "default": "./src/plugins/catalog.ts"
+    },
+    "./plugins/host": {
+      "types": "./src/plugins/host.ts",
+      "default": "./src/plugins/host.ts"
     }
   },
   "scripts": {

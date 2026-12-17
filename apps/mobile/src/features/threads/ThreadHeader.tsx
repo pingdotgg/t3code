@@ -8,7 +8,12 @@ import {
   threadTitleActions,
   threadTitleDeadline,
 } from "@t3tools/client-runtime/state/thread-list";
-import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentId,
+  type PluginId,
+  type PluginPanelId,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
@@ -32,7 +37,7 @@ import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
-import type { ThreadInspectorMode } from "./thread-inspector-navigation";
+import { pluginInspectorMode, type ThreadInspectorMode } from "./thread-inspector-navigation";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import {
   threadTerminalMenu,
@@ -53,6 +58,16 @@ export function ThreadHeader(props: {
   readonly cwd: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
+  readonly pluginPanels?: ReadonlyArray<{
+    readonly pluginId: PluginId;
+    readonly id: PluginPanelId;
+    readonly title: string;
+  }>;
+  readonly onOpenPluginInspector?: (mode: ThreadInspectorMode) => void;
+  readonly onOpenPluginModal?: (panel: {
+    readonly pluginId: PluginId;
+    readonly id: PluginPanelId;
+  }) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -149,10 +164,43 @@ export function ThreadHeader(props: {
       },
     });
   }
+  const pluginMenuItems: AppBarMenuItem[] = (props.pluginPanels ?? []).map((panel) => {
+    const mode = pluginInspectorMode(panel.pluginId, panel.id);
+    const selected =
+      panes.auxiliaryPaneWidth !== null &&
+      panes.auxiliaryPaneVisible &&
+      props.inspectorMode === mode;
+    return {
+      id: `thread-plugin:${panel.pluginId}:${panel.id}`,
+      title: panel.title,
+      icon: "cube",
+      selected,
+      onPress: () => {
+        if (selected) {
+          toggleAuxiliaryPane();
+          return;
+        }
+        if (panes.auxiliaryPaneWidth !== null) {
+          props.onOpenPluginInspector?.(mode);
+          return;
+        }
+        props.onOpenPluginModal?.(panel);
+      },
+    };
+  });
+  const combinedActivityItems = [...(props.activityMenu?.items ?? []), ...pluginMenuItems];
+  const combinedActivityMenu =
+    combinedActivityItems.length > 0
+      ? {
+          title: props.activityMenu?.title ?? gt`More actions`,
+          icon: props.activityMenu?.icon ?? ("ellipsis" as const),
+          items: combinedActivityItems,
+        }
+      : null;
   const threadMenu =
-    gitMenu && props.activityMenu
-      ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
-      : (gitMenu ?? props.activityMenu);
+    gitMenu && combinedActivityMenu
+      ? { ...gitMenu, items: [...combinedActivityMenu.items, ...gitMenu.items] }
+      : (gitMenu ?? combinedActivityMenu);
   const menus = [threadMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu != null);
 
   const bar = (

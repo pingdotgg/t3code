@@ -7477,6 +7477,21 @@
   "52e0f2acd8eefc92": "Image jointe",
   "a9406cb603a18154": "Images jointes",
   "d18a37db2d462005": ["Fichier : ", ["name"]],
+  "fd2bbe0d214f4977": ["Limite de clés de stockage du plugin (", ["limit"], ") atteinte."],
+  "e899ae0aca05bd1f": "La requête vers l'hôte du plugin a échoué.",
+  "78e27a6dccdb0b19": "Les notifications toast ne sont pas disponibles sur cet hôte.",
+  "c94063e4e9103161": "L'ouverture de fichiers n'est pas disponible sur cet hôte.",
+  "4d6a8d6ccae7574d": "La session actuelle n'a pas la permission orchestration:operate.",
+  "c8b478a0c0b645da": "L'envoi de prompts n'est pas disponible sur cet hôte.",
+  "7f3372beb21bbe87": "L'ouverture d'URL externes n'est pas disponible sur cet hôte.",
+  "e69e0f1e50c8bdf5": "Requête du pont de plugin mal formée.",
+  "c48822880fb72b03": [
+    "Il manque au plugin « ",
+    ["pluginId"],
+    " » la permission requise « ",
+    ["permission"],
+    " »."
+  ],
   "9de35f14a75f98a8": "Vous avez le contrôle",
   "643c9b87c32198a6": "L’agent a le contrôle",
   "d7e20b83b8345d80": "Un autre spectateur a le contrôle",
@@ -8118,7 +8133,13 @@
   "82aeb2358dc16045": ["En attente de ", ["groups"]],
   "1bd9dfcadea4c554": ["Exécution de ", ["groups"]],
   "5caab9cd43475707": ["En attente de toi · ", ["kind"]],
-  "ece450a743ee54dc": ["En attente de toi · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "En attente de toi · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Attend ton action",
   "94d9357656f20c22": ["En attente de toi · ", ["tasks"]],
   "d0a56145cb89b208": "En attente d’un sous-agent",
@@ -10466,6 +10487,7 @@
   "83f1507db48c66df": "réinitialisation maintenant",
   "39adbae8d6cc5a6e": ["dans ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "60b330d6c0b5f65c": "Plugins",
   "816a5b426cba009e": "Archives",
   "16da8b4d8924a6a2": "Discussion",
   "e16a5f04ad34bea6": "Modifier la tâche planifiée",
@@ -12140,6 +12162,26 @@
   "dfabc4c20ab78d41": "Aucune licence ne correspond à cette recherche.",
   "3cb585534932b731": "Cette mention de licence n’est pas disponible.",
   "df2361ee48971150": "Source du projet",
+  "aaad0baf3fdc202c": "Impossible de mettre à jour le plugin",
+  "d086d53e4cb7cf8f": "L'action n'a pas pu être effectuée.",
+  "a90fe31c3a50225b": "Plugins installés",
+  "81c7869924ccf38b": ["Dossier des plugins : ", ["path"]],
+  "b103f7da35397008": "Aucun plugin installé",
+  "24a39bee1fdab40c": "Déposez des dossiers de plugins dans le répertoire de plugins de l'hôte pour les charger à l'exécution.",
+  "541e502b41824f62": "Ouvrir les panneaux de plugins",
+  "b29f473745e3efdd": "Diagnostics des plugins",
+  "30b0335741b87387": "Plugin inconnu",
+  "1fd84d1550e1213f": "erreur",
+  "50117ce640921344": "avertissement",
+  "967290cd86bdb53e": [["plugin"], " (", ["severity"], ")"],
+  "00553f265c834874": ["Éditeurs : ", ["editors"]],
+  "ae705071c775c126": ["Panneaux : ", ["panels"]],
+  "8f303b71ed2ac63b": ["Autorisations : ", ["permissions"]],
+  "3aff56729777b489": "Découverte",
+  "a23d8e99afd7404a": "Manifeste",
+  "f66b00c2cf4bf51f": "Activation",
+  "d018016efa59ce5b": "Conflit",
+  "99e5e7953214d7cd": "Connectez un environnement pour inspecter et gérer ses plugins d'exécution.",
   "29a061fbe49d10e2": "Échec de la mise à jour du projet",
   "968bcc4426330d6d": "Cette connexion ne peut plus le modifier.",
   "0a024541e6199e37": ["Échec de la mise à jour de « ", ["project"], " »"],
@@ -12375,6 +12417,10 @@
   "b97458947ebf9019": "cloner dans des dossiers par hôte",
   "a9030c9eba6d00fd": "associer une machine",
   "1760c55a7a195c2c": "cache de clonage",
+  "a4dd217a098e5fe2": "plugins",
+  "b3bf34a73f0abc7a": "extensions",
+  "0e459c06584fb189": "panneaux",
+  "5922bebc4c8ef0f4": "éditeurs",
   "356b52cd742988fa": "compactage en arrière-plan",
   "e35396ecf826c594": "Impossible d’importer le contenu partagé",
   "e081de9587c0d7b0": "Le contenu partagé n’a pas pu être enregistré.",
@@ -12715,6 +12761,53 @@
   "14e81fc5c0d311d9": "Réduire la saisie demandée",
   "d6b5637818cf8693": "Sélectionnez toutes les réponses qui s’appliquent",
   "545e67cafc32dc6b": "Cette connexion ne peut pas envoyer de réponses.",
+  "47a725b2c11b2baa": "Ce panneau de plugin n'est plus actif.",
+  "b353ddeb8f7494b5": "Cette connexion ne peut pas ouvrir de fichiers dans un éditeur externe.",
+  "cb2aab7a665a089c": "Aucun éditeur disponible trouvé sur cet environnement.",
+  "e91a07570fc38af2": "Ouvrez une conversation de projet pour ouvrir des chemins de fichiers relatifs.",
+  "cd8e6bae265e8c9c": "Impossible d'ouvrir le fichier dans l'éditeur externe.",
+  "d82e1393b5ea5ec7": "Cette connexion ne peut pas envoyer de prompts vers une conversation.",
+  "8d8ba25222c5bb8a": "Ouvrez une conversation avant d'envoyer un prompt depuis ce plugin.",
+  "09c0f3fba6c14200": ["Envoyer un prompt depuis ", ["plugin"], " ?"],
+  "2fc2a3c4598f0725": "Refusé par l'utilisateur.",
+  "99f5b6cce4b4961c": "Les liens externes du plugin doivent utiliser http(s).",
+  "c9cdfa07adddb683": ["Ouvrir le lien depuis ", ["plugin"], " ?"],
+  "6d0960c60a8b8a90": "Le lien n'a pas pu être ouvert.",
+  "cc423ba542c74378": "Recharger",
+  "4cb4e7726236bd87": [["plugin"], " : ", ["panel"]],
+  "c4d9db19446d56e0": "Paramètres des plugins",
+  "4eb369bdc08b8895": "Plugin",
+  "cac09f4e1b54b780": "Fermer le plugin",
+  "c4faa8df37b01605": [
+    "Le plugin ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " a quitté sa page et a été arrêté."
+  ],
+  "98ca9c247f98e57b": [
+    "Impossible de charger ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")"
+  ],
+  "f95434526ad2903f": "Ce panneau de plugin est indisponible.",
+  "875649746ee46c66": [
+    "Le plugin ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " est désactivé."
+  ],
   "24072b0c95f5549b": [
     "Clonage de ",
     {
@@ -13671,7 +13764,14 @@
   "9f93cd2411723c4a": "Appuyez longuement sur un fil. Choisissez « Plus » → « Ajouter au groupe » ou, s’il est déjà groupé, « Plus » → « Groupe ». Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
   "3842b7c563d94e76": "Appuyez longuement sur un fil. Dans « Plus » puis « Organiser » si présent, choisissez « Ajouter au groupe » ou « Déplacer vers le groupe ». Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " fil"], "other": [["shown"], " fils"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " fil"],
+        "other": [["shown"], " fils"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests : ", ["count"]],
   "3e9a8eef15d24479": "Affiche les fils du groupe.",

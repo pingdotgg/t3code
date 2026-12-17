@@ -5,6 +5,8 @@ import {
   AssetAccessError,
   AssetCreateUrlInput,
   AssetCreateUrlResult,
+  AssetPluginAssetNotFoundError,
+  AssetPluginAssetValidationError,
   AssetPreviewTypeValidationError,
   CommandId,
   EventId,
@@ -62,6 +64,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 const decodeCreateUrlInput = Schema.decodeEffect(AssetCreateUrlInput);
 const decodeCreateUrlResult = Schema.decodeEffect(AssetCreateUrlResult);
+const isAssetCreateUrlResult = Schema.is(AssetCreateUrlResult);
 
 const layerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-asset-access-test-",
@@ -2082,6 +2085,81 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           );
           expect(updatedByMtime.status).toBe(200);
           expect(yield* Effect.promise(() => updatedByMtime.text())).toBe("body{color:tan}");
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "serves plugin-asset bundles across relative subpaths while refusing path traversal and symlinks outside the plugin directory",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const shared = yield* Layer.build(
+            Layer.mergeAll(layerTest, Layer.succeed(Orchestrator.OrchestratorV2, orchestrator)),
+          );
+          const config = yield* ServerConfig.ServerConfig.pipe(Effect.provide(shared));
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const pluginRoot = path.join(config.pluginsDir, "kanban");
+          const uiDir = path.join(pluginRoot, "ui");
+          yield* fs.makeDirectory(uiDir, { recursive: true });
+          yield* fs.writeFileString(
+            path.join(uiDir, "index.html"),
+            '<!doctype html><script type="module" src="./app.js"></script>',
+          );
+          yield* fs.writeFileString(path.join(uiDir, "app.js"), "export const ready = true;");
+          yield* fs.writeFileString(
+            path.join(pluginRoot, "icon.svg"),
+            '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+          );
+          yield* fs.writeFileString(path.join(pluginRoot, ".env"), "SECRET=1");
+          const outsideFile = path.join(config.stateDir, "secret.txt");
+          yield* fs.writeFileString(outsideFile, "top-secret");
+          yield* fs.symlink(outsideFile, path.join(uiDir, "escape.js"));
+
+          const issued = yield* issueAssetUrl({
+            resource: { _tag: "plugin-asset", pluginId: "kanban", path: "ui/index.html" },
+          }).pipe(Effect.provide(shared));
+          expect(issued.relativeUrl).toMatch(/^\/api\/assets\/[^/]+\/ui\/index\.html$/);
+          expect(isAssetCreateUrlResult(issued)).toBe(true);
+
+          const outsideMint = yield* issueAssetUrl({
+            resource: { _tag: "plugin-asset", pluginId: "kanban", path: "ui/escape.js" },
+          }).pipe(Effect.provide(shared), Effect.flip);
+          expect(outsideMint).toBeInstanceOf(AssetPluginAssetValidationError);
+
+          const missingMint = yield* issueAssetUrl({
+            resource: { _tag: "plugin-asset", pluginId: "kanban", path: "ui/missing.js" },
+          }).pipe(Effect.provide(shared), Effect.flip);
+          expect(missingMint).toBeInstanceOf(AssetPluginAssetNotFoundError);
+
+          const { handler, dispose } = HttpRouter.toWebHandler(
+            layerAssetRoute.pipe(Layer.provideMerge(Layer.succeedContext(shared))),
+            { disableLogger: true },
+          );
+          yield* Effect.addFinalizer(() => Effect.promise(dispose));
+
+          const entryUrl = `http://localhost${issued.relativeUrl}`;
+          const appUrl = new URL("./app.js", entryUrl).toString();
+          const iconUrl = new URL("../icon.svg", entryUrl).toString();
+          const escapeUrl = new URL("./escape.js", entryUrl).toString();
+          const envUrl = new URL("../.env", entryUrl).toString();
+          const encodedTraversalUrl = `${entryUrl.replace(/ui\/index\.html$/, "")}ui/%2e%2e/%2e%2e/secret.txt`;
+
+          const appRes = yield* Effect.promise(() => handler(new Request(appUrl)));
+          expect(appRes.status).toBe(200);
+          expect(appRes.headers.get("access-control-allow-origin")).toBe("*");
+          expect(yield* Effect.promise(() => appRes.text())).toBe("export const ready = true;");
+
+          const iconRes = yield* Effect.promise(() => handler(new Request(iconUrl)));
+          expect(iconRes.status).toBe(200);
+          expect(iconRes.headers.get("content-type")).toBe("image/svg+xml");
+
+          for (const blockedUrl of [escapeUrl, envUrl, encodedTraversalUrl]) {
+            const blocked = yield* Effect.promise(() => handler(new Request(blockedUrl)));
+            expect(blocked.status).toBe(404);
+          }
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
   );

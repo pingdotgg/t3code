@@ -2911,6 +2911,21 @@
   "a9406cb603a18154": "Attached images",
   "d18a37db2d462005": ["File: ", ["name"]],
   "27a6b1d0f7d6626c": "New thread",
+  "fd2bbe0d214f4977": ["Plugin storage key limit (", ["limit"], ") reached."],
+  "e899ae0aca05bd1f": "Plugin host request failed.",
+  "78e27a6dccdb0b19": "Toast notifications are unavailable in this host.",
+  "c94063e4e9103161": "Opening files is unavailable in this host.",
+  "4d6a8d6ccae7574d": "Current session lacks orchestration:operate scope.",
+  "c8b478a0c0b645da": "Sending prompts is unavailable in this host.",
+  "7f3372beb21bbe87": "Opening external URLs is unavailable in this host.",
+  "e69e0f1e50c8bdf5": "Malformed plugin bridge request.",
+  "c48822880fb72b03": [
+    "Plugin '",
+    ["pluginId"],
+    "' is missing required permission '",
+    ["permission"],
+    "'."
+  ],
   "65a50986c7272583": "Read-only",
   "9de35f14a75f98a8": "You have control",
   "643c9b87c32198a6": "Agent has control",
@@ -6578,6 +6593,9 @@
   "6e63446be265174c": "Open issues",
   "c239ef746faef305": "Use T3 Code in another app (MCP)",
   "c4a57796810f295b": "Open workflows",
+  "cb34fbff9368a3a7": ["Open plugin: ", ["plugin"], " (", ["environment"], ")"],
+  "648435108f3e811d": ["Open plugin: ", ["plugin"]],
+  "11eb13cd6edf299f": ["Open plugin panel: ", ["plugin"]],
   "cb786d50180baabf": "Open usage",
   "43bf8f748f083289": "Focus Next Workspace Area",
   "b67bb846c01caafa": "Focus Previous Workspace Area",
@@ -10222,6 +10240,15 @@
   "41a63028636d3638": "Update this environment's T3 Code server to browse pull requests.",
   "9d4dd7d1d3c2c1bf": "Issues unavailable",
   "c9036646186708d6": "Update this environment's T3 Code server to browse issues.",
+  "f2c23d8b059b5184": [
+    "Plugin panel ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is disabled or unavailable."
+  ],
+  "8f4518fc40bd4111": "Close tab",
   "d11234c744676a1e": ["Show ", ["label"]],
   "993dcd04611f9571": "Save securely",
   "c4e024a0269050de": ["Delete side chat \"", ["title"], "\"?"],
@@ -13239,6 +13266,45 @@
   "7f5a37821edc1814": "Allowed",
   "86a2917f997a6e61": "Allow",
   "7293917d0331ceb3": "Could not check permissions. We'll try again automatically.",
+  "8043f267ede392d9": "Opening files is unavailable in this view.",
+  "4ddb8b37a1ce31b2": "Sending prompts is unavailable in this view.",
+  "b353ddeb8f7494b5": "This connection cannot open files in an external editor.",
+  "8adc98c2df1425f5": "No available editor found to open this file.",
+  "cc8f4a7f200b121b": "Could not open file.",
+  "d82e1393b5ea5ec7": "This connection cannot send prompts to a thread.",
+  "bd90434b8596f129": "Select or start a thread before sending a prompt.",
+  "40b599f048fe385f": "Could not send prompt.",
+  "99f5b6cce4b4961c": "External plugin links must use http(s).",
+  "4cb4e7726236bd87": [["plugin"], ": ", ["panel"]],
+  "98ca9c247f98e57b": [
+    "Unable to load ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")"
+  ],
+  "8c56199a15cd9899": "Loading plugin…",
+  "8a5fa394b9546b50": "Plugin breadcrumb",
+  "c4d9db19446d56e0": "Plugin settings",
+  "ebf33274ee2bbd52": "Plugins",
+  "cd4c91fb1798319a": "Connect the environment to open this plugin.",
+  "2e40d1481cc0f917": "Return to threads",
+  "606333eb1a6cd807": [
+    "Plugin ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is currently disabled."
+  ],
+  "f95434526ad2903f": "This plugin panel is unavailable.",
+  "c96bdb5ebcb75c88": "Manage plugins",
   "7bf72c5da65c0021": "Could not update annotation voice input",
   "78c2fb198de6b9b1": "Navigation",
   "7a48cfcf7874524b": "Back",
@@ -17743,6 +17809,49 @@
   "dfabc4c20ab78d41": "No licenses match that search.",
   "a6f0345697704afa": "Loading open-source notices…",
   "b52370a0dcac31a2": "Replay panel animation preview",
+  "aaad0baf3fdc202c": "Failed to update plugin",
+  "5b718d9ae093a67a": "Failed to open plugins folder",
+  "3330356df49e16c3": "Plugin directory",
+  "8070b9c6541ef778": "Drop plugin folders containing a plugin.json manifest into this directory on the environment host to add editors or panels at runtime without rebuilding.",
+  "8d33206836d58c05": "Plugins folder",
+  "92e13dade36733ec": "Connect to an environment to inspect its plugins directory.",
+  "a90fe31c3a50225b": "Installed plugins",
+  "b103f7da35397008": "No plugins installed",
+  "afc016b414621ce6": "Add a plugin subfolder under the plugins directory to load contributed editors or panels.",
+  "c37bc749441a21a1": ["Enable ", ["plugin"]],
+  "b29f473745e3efdd": "Plugin diagnostics",
+  "094934ee1e57196f": "Validation warnings or errors from manifests in the plugins folder.",
+  "4eb369bdc08b8895": "Plugin",
+  "7d2a7e68d954e401": "Open folder",
+  "9cf9b1ece4c7dbf1": [
+    "Runtime plugins discovered on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "d8839067ca6af2fb": [
+    "Editor: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "ef8711fcd6194784": [
+    "Panel: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1fd704533855ba4a": [
+    "Permissions: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "1ecf552066a9867c": ["Send ", ["signal"]],
   "7048eb1a797cac72": [
     "Send ",
@@ -20336,6 +20445,10 @@
   "5351d8c32e601f49": "Sidebar selection",
   "4206a8260db40259": "Terminal background",
   "921e608e5fef7ef6": "Error",
+  "4a0c18c0035d0e4e": "Discovery",
+  "0e40f13ba31f6e74": "Manifest",
+  "31e97044e4e3c269": "Activation",
+  "10c9a229801bec9e": "Conflict",
   "f9dacebb4b0c056b": [
     "“",
     ["label"],
@@ -20989,6 +21102,7 @@
   "6cc80e231e32f6d3": "Keybindings",
   "c1d65ff684515b18": "Scheduled tasks",
   "6d094f19f872ffda": "Tools",
+  "60b330d6c0b5f65c": "Plugins",
   "d539069ef50b4453": "Source control & issues",
   "e3c934558953f8ae": "Sharing & access",
   "cb42df13dee0dc91": "Secrets",
@@ -21144,6 +21258,7 @@
   "17705d2a5c2f4986": "refresh availability versions auth state models background probes seconds off",
   "d0a704131bf21945": "tools mcp server add edit remove sign in sign out oauth gateway connector token revoke",
   "152ac21fae301582": "import mcp servers claude codex grok cursor kiro antigravity config",
+  "d8b74c7462a21017": "plugins extensions external editors panels rscode plugin.json folder diagnostics",
   "9218dce2812c9f0d": "allow disable enable open drive preview tools sessions project override",
   "81aca3de1b2118ca": "device hosts ssh remote mac mini identity key connection eas expo cloud simlock pool gateway local simulators",
   "13af20be1cca2a7e": "Agents can use devices",

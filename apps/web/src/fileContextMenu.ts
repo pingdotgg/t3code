@@ -2,9 +2,11 @@ import {
   AuthOrchestrationOperateScope,
   buildRemoteOpenUrl,
   EDITORS,
+  mergeExternalEditors,
   type ContextMenuItem,
   type EditorId,
   type EnvironmentId,
+  type ExternalEditorDescriptor,
   type ContextMenuSource,
 } from "@t3tools/contracts";
 
@@ -64,10 +66,19 @@ function resolveFileContextMenuAbsolutePath(target: FileContextMenuTarget): stri
 
 const EDITOR_LABEL_BY_ID = new Map(EDITORS.map((editor) => [editor.id, editor.label]));
 
+const resolveEditorLabel = (
+  editorId: EditorId,
+  editors: ReadonlyArray<ExternalEditorDescriptor>,
+): string =>
+  editors.find((editor) => editor.id === editorId)?.label ??
+  (EDITOR_LABEL_BY_ID as ReadonlyMap<string, string>).get(editorId) ??
+  editorId;
+
 export interface FileContextMenuCapabilities {
   readonly revealLabel: string | undefined;
   readonly canOpenDefault: boolean;
   readonly editorIds: ReadonlyArray<EditorId>;
+  readonly editors?: ReadonlyArray<ExternalEditorDescriptor>;
 }
 
 function buildFileContextMenuItems(input: {
@@ -101,7 +112,7 @@ function buildFileContextMenuItems(input: {
         const iconImage = input.editorIcons.get(editorId);
         return {
           id: `editor:${editorId}` as FileContextMenuAction,
-          label: EDITOR_LABEL_BY_ID.get(editorId) ?? editorId,
+          label: resolveEditorLabel(editorId, input.capabilities.editors ?? EDITORS),
           ...(iconImage === undefined ? {} : { iconImage }),
         };
       }),
@@ -116,7 +127,9 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const resolve = useMessages();
 
   const remoteOpen = useRemoteOpenResolution(environmentId);
-  const remoteCapableEditors = useRemoteCapableEditors();
+  const remoteCapableEditors = useRemoteCapableEditors(environmentId);
+  const pluginEditors = serverConfig?.pluginEditors ?? [];
+  const externalEditors = mergeExternalEditors(pluginEditors);
   const mode = environmentId !== null && remoteOpen.isResolved ? remoteOpen.state.mode : null;
   // Shell actions run on the server host, which is the viewer's machine only in local-exec.
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -140,11 +153,12 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
         : undefined,
     canOpenDefault: isLocalExec && availableEditors.includes("file-manager"),
     editorIds: availableEditors,
+    editors: externalEditors,
   };
-  const editorIcons = useEditorMenuIcons(availableEditors);
+  const editorIcons = useEditorMenuIcons(availableEditors, environmentId, pluginEditors);
 
   const editorFailureTitle = (editor: EditorId) =>
-    resolve(msg`Could not open in ${{ editor: EDITOR_LABEL_BY_ID.get(editor) ?? editor }}`);
+    resolve(msg`Could not open in ${{ editor: resolveEditorLabel(editor, externalEditors) }}`);
 
   const activate = async (
     action: FileContextMenuAction,
@@ -168,6 +182,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
         ...remoteHost,
         absolutePath,
         isFile: target.isDirectory !== true,
+        editors: externalEditors,
       });
       if (url !== undefined && (await openRemoteEditorUrl(url))) return;
       toastManager.add({

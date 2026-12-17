@@ -7314,6 +7314,21 @@
   "52e0f2acd8eefc92": "Attached image",
   "a9406cb603a18154": "Attached images",
   "d18a37db2d462005": ["File: ", ["name"]],
+  "fd2bbe0d214f4977": ["Plugin storage key limit (", ["limit"], ") reached."],
+  "e899ae0aca05bd1f": "Plugin host request failed.",
+  "78e27a6dccdb0b19": "Toast notifications are unavailable in this host.",
+  "c94063e4e9103161": "Opening files is unavailable in this host.",
+  "4d6a8d6ccae7574d": "Current session lacks orchestration:operate scope.",
+  "c8b478a0c0b645da": "Sending prompts is unavailable in this host.",
+  "7f3372beb21bbe87": "Opening external URLs is unavailable in this host.",
+  "e69e0f1e50c8bdf5": "Malformed plugin bridge request.",
+  "c48822880fb72b03": [
+    "Plugin '",
+    ["pluginId"],
+    "' is missing required permission '",
+    ["permission"],
+    "'."
+  ],
   "9de35f14a75f98a8": "You have control",
   "643c9b87c32198a6": "Agent has control",
   "d7e20b83b8345d80": "Another viewer has control",
@@ -7920,7 +7935,13 @@
   "82aeb2358dc16045": ["Waiting on ", ["groups"]],
   "1bd9dfcadea4c554": ["Running ", ["groups"]],
   "5caab9cd43475707": ["Waiting on you · ", ["kind"]],
-  "ece450a743ee54dc": ["Waiting on you · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Waiting on you · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Needs you",
   "94d9357656f20c22": ["Waiting on you · ", ["tasks"]],
   "d0a56145cb89b208": "Waiting on a subagent",
@@ -10239,6 +10260,7 @@
   "83f1507db48c66df": "resets now",
   "39adbae8d6cc5a6e": ["in ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "60b330d6c0b5f65c": "Plugins",
   "816a5b426cba009e": "Archive",
   "16da8b4d8924a6a2": "Chat",
   "e16a5f04ad34bea6": "Edit scheduled task",
@@ -11894,6 +11916,26 @@
   "dfabc4c20ab78d41": "No licenses match that search.",
   "3cb585534932b731": "This license notice is unavailable.",
   "df2361ee48971150": "Project source",
+  "aaad0baf3fdc202c": "Failed to update plugin",
+  "d086d53e4cb7cf8f": "The action could not be completed.",
+  "a90fe31c3a50225b": "Installed plugins",
+  "81c7869924ccf38b": ["Plugins directory: ", ["path"]],
+  "b103f7da35397008": "No plugins installed",
+  "24a39bee1fdab40c": "Drop plugin folders into the host plugins directory to load them at runtime.",
+  "541e502b41824f62": "Open plugin panels",
+  "b29f473745e3efdd": "Plugin diagnostics",
+  "30b0335741b87387": "Unknown plugin",
+  "1fd84d1550e1213f": "error",
+  "50117ce640921344": "warning",
+  "967290cd86bdb53e": [["plugin"], " (", ["severity"], ")"],
+  "00553f265c834874": ["Editors: ", ["editors"]],
+  "ae705071c775c126": ["Panels: ", ["panels"]],
+  "8f303b71ed2ac63b": ["Permissions: ", ["permissions"]],
+  "3aff56729777b489": "Discovery",
+  "a23d8e99afd7404a": "Manifest",
+  "f66b00c2cf4bf51f": "Activation",
+  "d018016efa59ce5b": "Conflict",
+  "99e5e7953214d7cd": "Connect an environment to inspect and manage its runtime plugins.",
   "29a061fbe49d10e2": "Failed to update project",
   "968bcc4426330d6d": "This connection can no longer change it.",
   "0a024541e6199e37": ["Failed to update \"", ["project"], "\""],
@@ -12124,6 +12166,10 @@
   "b97458947ebf9019": "clone into host folders",
   "a9030c9eba6d00fd": "link machine",
   "1760c55a7a195c2c": "clone cache",
+  "a4dd217a098e5fe2": "plugins",
+  "b3bf34a73f0abc7a": "extensions",
+  "0e459c06584fb189": "panels",
+  "5922bebc4c8ef0f4": "editors",
   "356b52cd742988fa": "background compaction",
   "e35396ecf826c594": "Could not import shared content",
   "e081de9587c0d7b0": "The shared content could not be saved.",
@@ -12461,6 +12507,53 @@
   "14e81fc5c0d311d9": "Collapse user input",
   "d6b5637818cf8693": "Select all that apply",
   "545e67cafc32dc6b": "This connection cannot submit answers.",
+  "47a725b2c11b2baa": "This plugin panel is no longer active.",
+  "b353ddeb8f7494b5": "This connection cannot open files in an external editor.",
+  "cb2aab7a665a089c": "No available editor found on this environment.",
+  "e91a07570fc38af2": "Open a project thread to open relative file paths.",
+  "cd8e6bae265e8c9c": "Unable to open file in external editor.",
+  "d82e1393b5ea5ec7": "This connection cannot send prompts to a thread.",
+  "8d8ba25222c5bb8a": "Open a thread before sending a prompt from this plugin.",
+  "09c0f3fba6c14200": ["Send prompt from ", ["plugin"], "?"],
+  "2fc2a3c4598f0725": "Declined by the user.",
+  "99f5b6cce4b4961c": "External plugin links must use http(s).",
+  "c9cdfa07adddb683": ["Open link from ", ["plugin"], "?"],
+  "6d0960c60a8b8a90": "The link could not be opened.",
+  "cc423ba542c74378": "Reload",
+  "4cb4e7726236bd87": [["plugin"], ": ", ["panel"]],
+  "c4d9db19446d56e0": "Plugin settings",
+  "4eb369bdc08b8895": "Plugin",
+  "cac09f4e1b54b780": "Close plugin",
+  "c4faa8df37b01605": [
+    "The ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " plugin navigated away and was stopped."
+  ],
+  "98ca9c247f98e57b": [
+    "Unable to load ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")"
+  ],
+  "f95434526ad2903f": "This plugin panel is unavailable.",
+  "875649746ee46c66": [
+    "Plugin ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is disabled."
+  ],
   "24072b0c95f5549b": [
     "Cloning ",
     {
@@ -13405,7 +13498,14 @@
   "9f93cd2411723c4a": "Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.",
   "3842b7c563d94e76": "Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread"],
+        "other": [["shown"], " threads"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Shows the group's threads.",

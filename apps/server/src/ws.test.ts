@@ -78,9 +78,11 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -103,7 +105,9 @@ import {
   applyThreadStreamItem,
   initialThreadStreamState,
 } from "../../../packages/client-runtime/src/state/threadStream.ts";
+import * as EnvironmentPlugins from "./environmentPlugins.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as ServerConfig from "./config.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
@@ -427,6 +431,7 @@ const makeLayerConfigSources = () => {
   const base = ServerEnvironment.layerIdentity.pipe(
     Layer.provideMerge(makeMcpTestBaseLayer({ prefix: "t3-ws-config-" })),
   );
+  const pluginsBase = EnvironmentPlugins.layer.pipe(Layer.provideMerge(base));
   const platform = Layer.mergeAll(
     FeatureFlags.layer,
     McpProviderSessions.layer,
@@ -476,7 +481,7 @@ const makeLayerConfigSources = () => {
         resolve: () => Effect.succeed([]),
       }),
     ),
-  ).pipe(Layer.provideMerge(base));
+  ).pipe(Layer.provideMerge(pluginsBase));
   return Layer.mergeAll(
     SecretResolver.layer,
     EnvironmentAuth.layer,
@@ -2132,6 +2137,194 @@ it.effect(
       if (recovered.type !== "snapshot") return yield* Effect.die("Expected a config snapshot");
       assert.equal(recovered.config.scratchWorkspaceRoot, "/t3/scratch");
       yield* acknowledge;
+
+      yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
+);
+
+it.effect(
+  "subscribeServerConfig streams runtimePlugins updates and live availableEditors deltas and guards serverSetPluginEnabled",
+  () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const plugins = yield* EnvironmentPlugins.EnvironmentPluginsService;
+
+      const rscodeDir = path.join(config.pluginsDir, "rscode");
+      yield* fs.makeDirectory(rscodeDir, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(rscodeDir, "plugin.json"),
+        JSON.stringify({
+          id: "rscode",
+          name: "RSCode",
+          version: "1.0.0",
+          editors: [{ id: "rscode", label: "RSCode", commands: ["rscode"] }],
+        }),
+      );
+      yield* plugins.current;
+
+      const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
+      const configRpcServices = Layer.mergeAll(
+        layerServerConfigRpcServices("config-plugins-test"),
+        overrideService(ExternalLauncher.ExternalLauncher, {
+          resolveAvailableEditors: () =>
+            plugins.current.pipe(
+              Effect.map((catalog) => catalog.pluginEditors.map((editor) => editor.id)),
+            ),
+          resolveSettledAvailableEditors: () =>
+            plugins.current.pipe(
+              Effect.map((catalog) => catalog.pluginEditors.map((editor) => editor.id)),
+            ),
+          resolveFileManagerRevealKind: () => Effect.undefined,
+          resolveSettledFileManagerRevealKind: () => Effect.undefined,
+        }),
+      );
+      const pluginScopes = [AuthOrchestrationReadScope, AuthSettingsWriteScope];
+      const server = yield* RpcServer.makeNoSerialization(
+        pickWsRpcs([WS_METHODS.subscribeServerConfig, WS_METHODS.serverSetPluginEnabled]),
+        {
+          ...WS_RPC_SERVER_OPTIONS,
+          onFromServer: (response) =>
+            response._tag === "Chunk"
+              ? Effect.forEach(response.values, (event) => Queue.offer(responses, event), {
+                  discard: true,
+                })
+              : response._tag === "Exit"
+                ? Queue.offer(responses, response as unknown as ServerConfigStreamEvent)
+                : Effect.void,
+        },
+      ).pipe(
+        Effect.provide(
+          makeServerConfigRpcLayer("config-plugins-test", pluginScopes).pipe(
+            Layer.provide(configRpcServices),
+            Layer.merge(RpcAuthorization.layer(pluginScopes)),
+          ),
+        ),
+      );
+
+      const requestId = RpcMessage.RequestId("config-plugins");
+      const acknowledge = server.write(0, { _tag: "Ack", requestId });
+      yield* server.write(0, {
+        _tag: "Request",
+        id: requestId,
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: { runtimePlugins: true, discoveryDeltas: true },
+        headers: Headers.empty,
+      });
+
+      const snapshot = yield* Queue.take(responses);
+      assert.equal(snapshot.type, "snapshot");
+      if (snapshot.type !== "snapshot") return yield* Effect.die("Expected initial snapshot");
+      assert.deepEqual(snapshot.config.availableEditors, ["rscode"]);
+      yield* acknowledge;
+
+      const initialPluginsEvent = yield* Queue.take(responses);
+      assert.equal(initialPluginsEvent.type, "pluginsUpdated");
+      if (initialPluginsEvent.type !== "pluginsUpdated") {
+        return yield* Effect.die("Expected initial pluginsUpdated event");
+      }
+      assert.deepEqual(
+        initialPluginsEvent.payload.plugins.map((plugin) => ({
+          id: plugin.id,
+          enabled: plugin.enabled,
+        })),
+        [{ id: "rscode", enabled: true }],
+      );
+      yield* acknowledge;
+
+      // Disabling the plugin emits settingsUpdated, pluginsUpdated, and an updated availableEditors delta.
+      yield* plugins.setPluginEnabled({ pluginId: "rscode", enabled: false });
+      const sawEvents: Array<ServerConfigStreamEvent> = [];
+      for (let i = 0; i < 3; i++) {
+        sawEvents.push(yield* Queue.take(responses));
+        yield* acknowledge;
+      }
+      assert.isTrue(
+        sawEvents.some(
+          (event) => event.type === "pluginsUpdated" && event.payload.plugins[0]?.enabled === false,
+        ),
+      );
+      assert.isTrue(
+        sawEvents.some(
+          (event) =>
+            event.type === "discoveryUpdated" &&
+            event.payload.availableEditors !== undefined &&
+            !event.payload.availableEditors.includes("rscode"),
+        ),
+      );
+
+      assert.equal(
+        RpcAuthorization.RPC_REQUIRED_SCOPES[WS_METHODS.serverSetPluginEnabled],
+        AuthSettingsWriteScope,
+      );
+
+      // Re-enabling via RPC persists disabledPluginIds = [] and restores the editor.
+      const toggleReplies = yield* Queue.unbounded<unknown>();
+      const toggleServer = yield* RpcServer.makeNoSerialization(
+        pickWsRpcs([WS_METHODS.serverSetPluginEnabled]),
+        {
+          ...WS_RPC_SERVER_OPTIONS,
+          onFromServer: (response) =>
+            response._tag === "Exit" ? Queue.offer(toggleReplies, response) : Effect.void,
+        },
+      ).pipe(
+        Effect.provide(
+          makeServerConfigRpcLayer("config-plugins-toggle", [AuthSettingsWriteScope]).pipe(
+            Layer.provide(configRpcServices),
+            Layer.merge(RpcAuthorization.layer([AuthSettingsWriteScope])),
+          ),
+        ),
+      );
+      yield* toggleServer.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("toggle-rscode"),
+        tag: WS_METHODS.serverSetPluginEnabled,
+        payload: { pluginId: "rscode", enabled: true },
+        headers: Headers.empty,
+      });
+      const toggleExit = yield* Queue.take(toggleReplies);
+      assert.deepEqual(
+        (toggleExit as { readonly exit?: { readonly value?: unknown } }).exit?.value,
+        {
+          pluginId: "rscode",
+          enabled: true,
+        },
+      );
+      assert.deepEqual(
+        (yield* plugins.current).pluginEditors.map((editor) => editor.id),
+        ["rscode"],
+      );
+
+      // Session lacking settings:write must be rejected by RpcAuthorization middleware.
+      const deniedReplies = yield* Queue.unbounded<unknown>();
+      const deniedServer = yield* RpcServer.makeNoSerialization(
+        pickWsRpcs([WS_METHODS.serverSetPluginEnabled]),
+        {
+          ...WS_RPC_SERVER_OPTIONS,
+          onFromServer: (response) =>
+            response._tag === "Exit" ? Queue.offer(deniedReplies, response) : Effect.void,
+        },
+      ).pipe(
+        Effect.provide(
+          makeServerConfigRpcLayer("config-plugins-denied", []).pipe(
+            Layer.provide(configRpcServices),
+            Layer.merge(RpcAuthorization.layer([])),
+          ),
+        ),
+      );
+      yield* deniedServer.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("toggle-denied"),
+        tag: WS_METHODS.serverSetPluginEnabled,
+        payload: { pluginId: "rscode", enabled: false },
+        headers: Headers.empty,
+      });
+      const deniedExit = yield* Queue.take(deniedReplies);
+      assert.equal(
+        (deniedExit as { readonly exit?: { readonly _tag?: string } }).exit?._tag,
+        "Failure",
+      );
 
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),

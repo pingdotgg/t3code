@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { ManagedPolicyLimits } from "@t3tools/contracts";
+import { PluginId, type ManagedPolicyLimits } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 import * as FileSystem from "effect/FileSystem";
@@ -30,6 +30,7 @@ import * as DesktopShellEnvironment from "../../shell/DesktopShellEnvironment.ts
 import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
+import * as ElectronShell from "../../electron/ElectronShell.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
@@ -39,6 +40,7 @@ import {
   pickFolder,
   probeRemoteEditors,
   readMedia,
+  setPluginEditors,
   syncHtmlFullscreen,
   toLocalBackendPath,
 } from "./window.ts";
@@ -515,4 +517,35 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       assert.include(editors, "vscode");
       assert.include(editors, "webstorm");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("probeRemoteEditors includes registered plugin editors with a remoteScheme", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const binDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-remote-plugin-editors-" });
+    const rscodeBin = path.join(binDir, "rscode");
+    yield* fs.writeFileString(rscodeBin, "#!/bin/sh\n");
+    yield* fs.chmod(rscodeBin, 0o755);
+
+    yield* setPluginEditors.handler([
+      {
+        pluginId: PluginId.make("rscode"),
+        id: "rscode",
+        label: "RSCode",
+        commands: ["rscode"],
+        launchStyle: "goto",
+        remoteScheme: "rscode",
+      },
+    ]);
+
+    const editors = yield* probeRemoteEditors.handler(undefined).pipe(
+      Effect.provideService(HostProcess.Environment, {
+        HOME: binDir,
+        PATH: binDir,
+      }),
+      Effect.provideService(HostProcess.Platform, "linux"),
+    );
+    assert.include(editors, "rscode");
+  }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, ElectronShell.layer))),
 );

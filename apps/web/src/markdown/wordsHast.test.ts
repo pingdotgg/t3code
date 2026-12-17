@@ -1,3 +1,4 @@
+import { EDITORS, PluginId, type ExternalEditorDescriptor } from "@t3tools/contracts";
 import type { Element, Root } from "hast";
 import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
@@ -508,6 +509,22 @@ describe("wordsHast", () => {
     );
     expect(html).not.toMatch(/onload|javascript|position|<a |<script/);
     expect(html).toContain('aria-label="y"');
+  });
+
+  it("preserves custom plugin editor link schemes only when those editors are configured", () => {
+    const rscodeEditor: ExternalEditorDescriptor = {
+      pluginId: PluginId.make("rscode"),
+      id: "rscode",
+      label: "RSCode",
+      commands: ["rscode"],
+      launchStyle: "goto",
+      remoteScheme: "rscode",
+    };
+    const markdown = "[open](rscode://file/repo/src/main.ts:12:4)";
+    expect(wordsHtml(markdown)).toBe('<p dir="ltr"><a>open</a></p>');
+    expect(wordsHtml(markdown, { editors: [...EDITORS, rscodeEditor] })).toBe(
+      '<p dir="ltr"><a href="rscode://file/repo/src/main.ts:12:4">open</a></p>',
+    );
   });
 });
 

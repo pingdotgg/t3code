@@ -1,3 +1,9 @@
+import {
+  EDITORS,
+  mergeExternalEditors,
+  type ExternalEditorDescriptor,
+  type PluginEditorDescriptor,
+} from "@t3tools/contracts";
 import type { Element, ElementContent, Root, Text } from "hast";
 import {
   init as initWords,
@@ -72,6 +78,7 @@ export interface WordsHastOptions {
   /** `★ Insight ───` blocks render as insight callouts. */
   readonly insights: boolean;
   readonly extensions: MarkdownExtensions;
+  readonly editors?: ReadonlyArray<ExternalEditorDescriptor> | undefined;
 }
 
 const CODEX_DIRECTIVES = ["codex-file-citation", "codex-followup", "artifact-template"];
@@ -1163,6 +1170,37 @@ const addHeadingIds = rehypeHeadingIds();
 const addTextDirection = rehypeTextDirection();
 const preserveImageSourceMeta = rehypePreserveImageSourceMeta();
 const normalizeLocalFileLinks = rehypeNormalizeLocalFileLinks();
+const localFileNormalizersByEditors = new WeakMap<
+  ReadonlyArray<ExternalEditorDescriptor>,
+  ReturnType<typeof rehypeNormalizeLocalFileLinks>
+>();
+const mergedEditorsByPluginEditors = new WeakMap<
+  ReadonlyArray<PluginEditorDescriptor>,
+  ReadonlyArray<ExternalEditorDescriptor>
+>();
+
+export function mergedMarkdownEditors(
+  pluginEditors: ReadonlyArray<PluginEditorDescriptor> | undefined,
+): ReadonlyArray<ExternalEditorDescriptor> | undefined {
+  if (pluginEditors === undefined || pluginEditors.length === 0) return undefined;
+  let merged = mergedEditorsByPluginEditors.get(pluginEditors);
+  if (merged === undefined) {
+    merged = mergeExternalEditors(pluginEditors);
+    mergedEditorsByPluginEditors.set(pluginEditors, merged);
+  }
+  return merged;
+}
+
+function localFileNormalizerForEditors(editors?: ReadonlyArray<ExternalEditorDescriptor>) {
+  if (editors === undefined || editors === EDITORS) return normalizeLocalFileLinks;
+  let normalizer = localFileNormalizersByEditors.get(editors);
+  if (normalizer === undefined) {
+    normalizer = rehypeNormalizeLocalFileLinks({ editors });
+    localFileNormalizersByEditors.set(editors, normalizer);
+  }
+  return normalizer;
+}
+
 const groupChipPunctuation = rehypeChipPunctuation();
 
 const INSIGHT_OPENING = /^( {0,3})(`?)★ Insight[ \t]+─{3,}\2[ \t]*$/u;
@@ -1527,8 +1565,8 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
   };
   transform(tree, walk, false, false);
   preserveImageSourceMeta(tree as never);
-  normalizeLocalFileLinks(tree as never);
-  const hast = sanitizeChatHast(tree);
+  localFileNormalizerForEditors(options.editors)(tree as never);
+  const hast = sanitizeChatHast(tree, options.editors === EDITORS ? undefined : options.editors);
   if (insights) {
     restorePositions(hast, insights.toOriginal);
     // Stashed math sits outside the tree, and its wrapper copies the offsets when restored.

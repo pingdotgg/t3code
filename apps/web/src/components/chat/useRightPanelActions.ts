@@ -205,6 +205,20 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "device");
   };
   const addDeviceSurfaceStable = useStableCallback(addDeviceSurface);
+  const openPluginPanelSurface = (panel: {
+    readonly pluginId: string;
+    readonly id: string;
+    readonly title: string;
+  }) => {
+    if (!activeThreadRef) return;
+    useRightPanelStore.getState().openPluginPanel(activeThreadRef, {
+      environmentId: activeThreadRef.environmentId,
+      pluginId: panel.pluginId,
+      panelId: panel.id,
+      title: panel.title,
+    });
+  };
+  const openPluginPanelSurfaceStable = useStableCallback(openPluginPanelSurface);
   const openFileSurface = (relativePath: string, tabMode?: FileTabMode) => {
     if (!activeThreadRef || !activeProject) return;
     useRightPanelStore.getState().openFile(activeThreadRef, relativePath, undefined, tabMode);
@@ -399,6 +413,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     onToggleDiffStable,
     openChangesFromThreadPanelStable,
     openFileSurfaceStable,
+    openPluginPanelSurfaceStable,
     toggleRightPanelMaximizedStable,
     toggleRightPanelStable,
     toggleThreadPanelStable,

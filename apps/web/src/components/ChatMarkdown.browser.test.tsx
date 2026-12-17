@@ -1,7 +1,7 @@
-import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId, PluginId, ThreadId } from "@t3tools/contracts";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { readAloudText } from "@t3tools/shared/read-aloud";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, type Atom } from "effect/reactivity";
 import { type ReactElement } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -72,9 +72,25 @@ vi.mock(import("../state/server"), async (original) => {
       settings: { providerInstances: {} },
       providers: [],
     });
-  const hostConfigs: Record<string, ReturnType<typeof hostConfig>> = {
+  const hostConfigs: Record<string, Atom.Atom<Record<string, unknown>>> = {
     "host-linux": hostConfig("linux", false),
     "host-windows": hostConfig("windows", true),
+    "plugin-rscode": Atom.make<Record<string, unknown>>({
+      environment: { platform: { os: "linux" }, capabilities: { windowsDrivePaths: false } },
+      availableEditors: ["rscode"],
+      pluginEditors: [
+        {
+          pluginId: PluginId.make("rscode"),
+          id: "rscode",
+          label: "RSCode",
+          commands: ["rscode"],
+          launchStyle: "goto",
+          remoteScheme: "rscode",
+        },
+      ],
+      settings: { providerInstances: {} },
+      providers: [],
+    }),
   };
   return {
     ...actual,
@@ -1719,4 +1735,19 @@ it("reads a list item's word from its text, not from a formula's TeX beside it",
   expect(last && readAloudSourceAt("reply", markdown, last, (last as Text).data.indexOf("x"))).toBe(
     markdown.lastIndexOf("x"),
   );
+});
+
+it("keeps plugin editor URI links intact when the thread environment registers the plugin editor", async () => {
+  await using screen = await render(
+    <ChatMarkdown
+      cwd="/repo"
+      threadRef={{
+        environmentId: EnvironmentId.make("plugin-rscode"),
+        threadId: ThreadId.make("thread-plugin"),
+      }}
+      text="[Open in RSCode](rscode://file/repo/src/main.ts:12:4)"
+    />,
+  );
+  const anchor = screen.container.querySelector("a");
+  expect(anchor?.getAttribute("href")).toBe("rscode://file/repo/src/main.ts:12:4");
 });

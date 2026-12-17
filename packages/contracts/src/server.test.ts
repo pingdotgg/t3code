@@ -347,7 +347,7 @@ describe("server config forward compatibility", () => {
       version: 1,
       type: "discoveryUpdated",
       payload: {
-        availableEditors: ["zed", "future-editor", "file-manager"],
+        availableEditors: ["zed", "future-editor", "Invalid Editor!", "file-manager"],
         shellRevealInFileManager: true,
         shellRevealInFileManagerKind: "finder",
         remoteOpenTargets: [
@@ -365,7 +365,7 @@ describe("server config forward compatibility", () => {
       version: 1,
       type: "discoveryUpdated",
       payload: {
-        availableEditors: ["zed", "file-manager"],
+        availableEditors: ["zed", "future-editor", "file-manager"],
         shellRevealInFileManager: true,
         shellRevealInFileManagerKind: "finder",
         remoteOpenTargets: [{ kind: "mdns", host: "box.local" }],

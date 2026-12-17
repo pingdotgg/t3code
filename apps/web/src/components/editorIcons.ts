@@ -1,5 +1,10 @@
-import type { EditorId } from "@t3tools/contracts";
-import { FolderClosedIcon } from "lucide-react";
+import type {
+  EditorId,
+  PluginEditorDescriptor,
+  PluginId,
+  PluginRelativeIconPath,
+} from "@t3tools/contracts";
+import { Code2Icon, FolderClosedIcon } from "lucide-react";
 
 import { isMacPlatform, isWindowsPlatform } from "~/lib/utils";
 import {
@@ -35,11 +40,16 @@ export interface EditorIconOption {
   readonly Icon: Icon;
   readonly value: EditorId;
   readonly kind: "brand" | "generic";
+  readonly pluginId?: PluginId;
+  readonly iconRelativePath?: PluginRelativeIconPath;
 }
 
 /** Editor logos in picker order. */
-export function editorIconOptions(platform: string): ReadonlyArray<EditorIconOption> {
-  return [
+export function editorIconOptions(
+  platform: string,
+  pluginEditors: ReadonlyArray<PluginEditorDescriptor> = [],
+): ReadonlyArray<EditorIconOption> {
+  const builtInOptions: ReadonlyArray<EditorIconOption> = [
     {
       Icon: CursorIcon,
       value: "cursor",
@@ -155,4 +165,20 @@ export function editorIconOptions(platform: string): ReadonlyArray<EditorIconOpt
       kind: isMacPlatform(platform) || isWindowsPlatform(platform) ? "brand" : "generic",
     },
   ];
+  if (pluginEditors.length === 0) return builtInOptions;
+  const builtInIds = new Set(builtInOptions.map((option) => option.value));
+  const pluginOptions: Array<EditorIconOption> = [];
+  for (const editor of pluginEditors) {
+    if (builtInIds.has(editor.id)) continue;
+    pluginOptions.push({
+      Icon: Code2Icon,
+      value: editor.id,
+      kind: "generic",
+      pluginId: editor.pluginId,
+      ...(editor.iconRelativePath === undefined
+        ? {}
+        : { iconRelativePath: editor.iconRelativePath }),
+    });
+  }
+  return pluginOptions.length === 0 ? builtInOptions : [...builtInOptions, ...pluginOptions];
 }

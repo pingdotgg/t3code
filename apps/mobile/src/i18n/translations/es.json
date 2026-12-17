@@ -7446,6 +7446,25 @@
   "52e0f2acd8eefc92": "Imagen adjunta",
   "a9406cb603a18154": "Imágenes adjuntas",
   "d18a37db2d462005": ["Archivo: ", ["name"]],
+  "fd2bbe0d214f4977": [
+    "Se alcanzó el límite de claves de almacenamiento del plugin (",
+    ["limit"],
+    ")."
+  ],
+  "e899ae0aca05bd1f": "Error en la solicitud al host del plugin.",
+  "78e27a6dccdb0b19": "Las notificaciones toast no están disponibles en este host.",
+  "c94063e4e9103161": "Abrir archivos no está disponible en este host.",
+  "4d6a8d6ccae7574d": "La sesión actual no tiene el ámbito orchestration:operate.",
+  "c8b478a0c0b645da": "Enviar prompts no está disponible en este host.",
+  "7f3372beb21bbe87": "Abrir URL externas no está disponible en este host.",
+  "e69e0f1e50c8bdf5": "Solicitud del puente del plugin mal formada.",
+  "c48822880fb72b03": [
+    "Al plugin '",
+    ["pluginId"],
+    "' le falta el permiso necesario '",
+    ["permission"],
+    "'."
+  ],
   "9de35f14a75f98a8": "Tienes el control",
   "643c9b87c32198a6": "El agente tiene el control",
   "d7e20b83b8345d80": "Otro espectador tiene el control",
@@ -8071,7 +8090,13 @@
   "82aeb2358dc16045": ["Esperando a ", ["groups"]],
   "1bd9dfcadea4c554": ["Ejecutando ", ["groups"]],
   "5caab9cd43475707": ["Esperándote · ", ["kind"]],
-  "ece450a743ee54dc": ["Esperándote · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Esperándote · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Te necesita",
   "94d9357656f20c22": ["Esperándote · ", ["tasks"]],
   "d0a56145cb89b208": "Esperando a un subagente",
@@ -10421,6 +10446,7 @@
   "83f1507db48c66df": "se restablece ahora",
   "39adbae8d6cc5a6e": ["en ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "60b330d6c0b5f65c": "Plugins",
   "816a5b426cba009e": "Archivados",
   "16da8b4d8924a6a2": "Chat",
   "e16a5f04ad34bea6": "Editar tarea programada",
@@ -12094,6 +12120,26 @@
   "dfabc4c20ab78d41": "Ninguna licencia coincide con esa búsqueda.",
   "3cb585534932b731": "Este aviso de licencia no está disponible.",
   "df2361ee48971150": "Código fuente del proyecto",
+  "aaad0baf3fdc202c": "No se pudo actualizar el plugin",
+  "d086d53e4cb7cf8f": "No se pudo completar la acción.",
+  "a90fe31c3a50225b": "Plugins instalados",
+  "81c7869924ccf38b": ["Directorio de plugins: ", ["path"]],
+  "b103f7da35397008": "No hay plugins instalados",
+  "24a39bee1fdab40c": "Coloca carpetas de plugins en el directorio de plugins del host para cargarlos en tiempo de ejecución.",
+  "541e502b41824f62": "Abrir paneles de plugins",
+  "b29f473745e3efdd": "Diagnóstico de plugins",
+  "30b0335741b87387": "Plugin desconocido",
+  "1fd84d1550e1213f": "error",
+  "50117ce640921344": "advertencia",
+  "967290cd86bdb53e": [["plugin"], " (", ["severity"], ")"],
+  "00553f265c834874": ["Editores: ", ["editors"]],
+  "ae705071c775c126": ["Paneles: ", ["panels"]],
+  "8f303b71ed2ac63b": ["Permisos: ", ["permissions"]],
+  "3aff56729777b489": "Detección",
+  "a23d8e99afd7404a": "Manifiesto",
+  "f66b00c2cf4bf51f": "Activación",
+  "d018016efa59ce5b": "Conflicto",
+  "99e5e7953214d7cd": "Conecta un entorno para inspeccionar y gestionar sus plugins en tiempo de ejecución.",
   "29a061fbe49d10e2": "No se pudo actualizar el proyecto",
   "968bcc4426330d6d": "Esta conexión ya no puede cambiarlo.",
   "0a024541e6199e37": ["No se pudo actualizar \"", ["project"], "\""],
@@ -12329,6 +12375,10 @@
   "b97458947ebf9019": "clonar en carpetas por host",
   "a9030c9eba6d00fd": "vincular máquina",
   "1760c55a7a195c2c": "caché de clones",
+  "a4dd217a098e5fe2": "plugins",
+  "b3bf34a73f0abc7a": "extensiones",
+  "0e459c06584fb189": "paneles",
+  "5922bebc4c8ef0f4": "editores",
   "356b52cd742988fa": "compactación en segundo plano",
   "e35396ecf826c594": "No se pudo importar el contenido compartido",
   "e081de9587c0d7b0": "No se pudo guardar el contenido compartido.",
@@ -12668,6 +12718,53 @@
   "14e81fc5c0d311d9": "Contraer la entrada del usuario",
   "d6b5637818cf8693": "Selecciona todas las opciones que correspondan",
   "545e67cafc32dc6b": "Esta conexión no puede enviar respuestas.",
+  "47a725b2c11b2baa": "Este panel del plugin ya no está activo.",
+  "b353ddeb8f7494b5": "Esta conexión no puede abrir archivos en un editor externo.",
+  "cb2aab7a665a089c": "No se encontró ningún editor disponible en este entorno.",
+  "e91a07570fc38af2": "Abre un hilo de proyecto para abrir rutas de archivos relativas.",
+  "cd8e6bae265e8c9c": "No se pudo abrir el archivo en el editor externo.",
+  "d82e1393b5ea5ec7": "Esta conexión no puede enviar prompts a un hilo.",
+  "8d8ba25222c5bb8a": "Abre un hilo antes de enviar un prompt desde este plugin.",
+  "09c0f3fba6c14200": ["¿Enviar prompt desde ", ["plugin"], "?"],
+  "2fc2a3c4598f0725": "Rechazado por el usuario.",
+  "99f5b6cce4b4961c": "Los enlaces externos del plugin deben usar http(s).",
+  "c9cdfa07adddb683": ["¿Abrir enlace desde ", ["plugin"], "?"],
+  "6d0960c60a8b8a90": "No se pudo abrir el enlace.",
+  "cc423ba542c74378": "Recargar",
+  "4cb4e7726236bd87": [["plugin"], ": ", ["panel"]],
+  "c4d9db19446d56e0": "Ajustes de plugins",
+  "4eb369bdc08b8895": "Plugin",
+  "cac09f4e1b54b780": "Cerrar plugin",
+  "c4faa8df37b01605": [
+    "El plugin ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " navegó fuera de su página y fue detenido."
+  ],
+  "98ca9c247f98e57b": [
+    "No se pudo cargar ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")"
+  ],
+  "f95434526ad2903f": "Este panel del plugin no está disponible.",
+  "875649746ee46c66": [
+    "El plugin ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " está desactivado."
+  ],
   "24072b0c95f5549b": [
     "Clonando ",
     {
@@ -13626,7 +13723,14 @@
   "9f93cd2411723c4a": "Mantén pulsado un hilo. Elige «Más» → «Añadir al grupo» o, si ya está agrupado, «Más» → «Grupo». Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
   "3842b7c563d94e76": "Mantén pulsado un hilo. En «Más» y luego «Organizar» si aparece, elige «Añadir al grupo» o «Mover al grupo». Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " hilo"], "other": [["shown"], " hilos"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " hilo"],
+        "other": [["shown"], " hilos"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Muestra los hilos del grupo.",

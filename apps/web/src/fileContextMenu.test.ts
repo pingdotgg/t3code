@@ -1,4 +1,9 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  PluginId,
+  type EditorId,
+  type PluginEditorDescriptor,
+} from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { useFileContextMenu } from "./fileContextMenu";
@@ -6,13 +11,17 @@ import type { RemoteOpenResolution } from "./remoteOpen";
 
 const state = vi.hoisted(() => ({
   remoteOpen: { state: { mode: "local-exec" }, isResolved: true } as RemoteOpenResolution,
+  availableEditors: ["cursor", "file-manager"] as readonly EditorId[],
+  pluginEditors: [] as readonly PluginEditorDescriptor[],
+  remoteEditors: ["vscode"] as readonly EditorId[],
   openInEditor: vi.fn(async () => ({ _tag: "Success" })),
   openRemoteEditorUrl: vi.fn(async (_url: string) => true),
 }));
 
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: () => ({
-    availableEditors: ["cursor", "file-manager"],
+    availableEditors: state.availableEditors,
+    pluginEditors: state.pluginEditors,
     shellRevealInFileManager: true,
     shellRevealInFileManagerKind: "xdg-open",
     environment: { platform: { os: "linux" } },
@@ -31,7 +40,7 @@ vi.mock("./state/use-atom-command", () => ({ useAtomCommand: () => state.openInE
 vi.mock(import("./remoteOpen"), async (original) => ({
   ...(await original()),
   useRemoteOpenResolution: () => state.remoteOpen,
-  useRemoteCapableEditors: () => ["vscode"],
+  useRemoteCapableEditors: () => state.remoteEditors,
   openRemoteEditorUrl: state.openRemoteEditorUrl,
 }));
 
@@ -108,5 +117,51 @@ describe("useFileContextMenu", () => {
         },
       ],
     ]);
+  });
+
+  it("includes runtime plugin editors like RSCode for local and remote opening", async () => {
+    state.availableEditors = ["rscode"];
+    state.remoteEditors = ["rscode"];
+    state.pluginEditors = [
+      {
+        pluginId: PluginId.make("rscode"),
+        id: "rscode",
+        label: "RSCode",
+        commands: ["rscode"],
+        launchStyle: "goto",
+        remoteScheme: "rscode",
+      },
+    ];
+    state.remoteOpen = { state: { mode: "local-exec" }, isResolved: true };
+    state.openInEditor.mockClear();
+    state.openRemoteEditorUrl.mockClear();
+
+    const localMenu = useFileContextMenu(BASE_TARGET.environmentId);
+    expect(localMenu.buildItems(BASE_TARGET)).toEqual([
+      {
+        id: "open-with",
+        label: "Open with",
+        children: [{ id: "editor:rscode", label: "RSCode" }],
+      },
+    ]);
+    await localMenu.activate("editor:rscode", BASE_TARGET);
+    expect(state.openInEditor).toHaveBeenCalledWith({
+      environmentId: BASE_TARGET.environmentId,
+      input: { cwd: "/workspace/project/src/index.ts", editor: "rscode", position: {} },
+    });
+
+    state.remoteOpen = {
+      state: { mode: "remote-links", host: { kind: "ssh-alias", host: "box", username: "me" } },
+      isResolved: true,
+    };
+    const remoteMenu = useFileContextMenu(BASE_TARGET.environmentId);
+    await remoteMenu.activate("editor:rscode", BASE_TARGET);
+    expect(state.openRemoteEditorUrl).toHaveBeenCalledWith(
+      "rscode://vscode-remote/ssh-remote+me%40box/workspace/project/src/index.ts:1:1",
+    );
+
+    state.availableEditors = ["cursor", "file-manager"];
+    state.pluginEditors = [];
+    state.remoteEditors = ["vscode"];
   });
 });

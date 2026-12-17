@@ -2966,6 +2966,25 @@
   "a9406cb603a18154": "Bifogade bilder",
   "d18a37db2d462005": ["Fil: ", ["name"]],
   "27a6b1d0f7d6626c": "Ny tråd",
+  "fd2bbe0d214f4977": [
+    "Gränsen för insticksprogrammets lagringsnycklar (",
+    ["limit"],
+    ") har nåtts."
+  ],
+  "e899ae0aca05bd1f": "Begäran till insticksprogrammets värd misslyckades.",
+  "78e27a6dccdb0b19": "Toast-aviseringar är inte tillgängliga i den här värden.",
+  "c94063e4e9103161": "Att öppna filer är inte tillgängligt i den här värden.",
+  "4d6a8d6ccae7574d": "Den aktuella sessionen saknar behörigheten orchestration:operate.",
+  "c8b478a0c0b645da": "Att skicka prompter är inte tillgängligt i den här värden.",
+  "7f3372beb21bbe87": "Att öppna externa URL:er är inte tillgängligt i den här värden.",
+  "e69e0f1e50c8bdf5": "Felaktigt formaterad begäran till insticksprogrammets brygga.",
+  "c48822880fb72b03": [
+    "Insticksprogrammet \"",
+    ["pluginId"],
+    "\" saknar behörigheten \"",
+    ["permission"],
+    "\"."
+  ],
   "65a50986c7272583": "Skrivskyddad",
   "9de35f14a75f98a8": "Du har kontrollen",
   "643c9b87c32198a6": "Agenten har kontrollen",
@@ -6651,6 +6670,9 @@
   "6e63446be265174c": "Öppna ärenden",
   "c239ef746faef305": "Använd T3 Code i en annan app (MCP)",
   "c4a57796810f295b": "Öppna arbetsflöden",
+  "cb34fbff9368a3a7": ["Öppna insticksprogram: ", ["plugin"], " (", ["environment"], ")"],
+  "648435108f3e811d": ["Öppna insticksprogram: ", ["plugin"]],
+  "11eb13cd6edf299f": ["Öppna instickspanel: ", ["plugin"]],
   "cb786d50180baabf": "Öppna användning",
   "43bf8f748f083289": "Fokusera nästa område i arbetsytan",
   "b67bb846c01caafa": "Fokusera föregående område i arbetsytan",
@@ -10344,6 +10366,15 @@
   "41a63028636d3638": "Uppdatera den här miljöns T3 Code-server för att bläddra bland pull requests.",
   "9d4dd7d1d3c2c1bf": "Ärenden är inte tillgängliga",
   "c9036646186708d6": "Uppdatera T3 Code-servern i den här miljön för att bläddra bland ärenden.",
+  "f2c23d8b059b5184": [
+    "Instickspanelen ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " är inaktiverad eller inte tillgänglig."
+  ],
+  "8f4518fc40bd4111": "Stäng flik",
   "d11234c744676a1e": ["Visa ", ["label"]],
   "993dcd04611f9571": "Spara säkert",
   "c4e024a0269050de": ["Ta bort sidochatten ”", ["title"], "”?"],
@@ -13390,6 +13421,45 @@
   "7f5a37821edc1814": "Tillåten",
   "86a2917f997a6e61": "Tillåt",
   "7293917d0331ceb3": "Kunde inte kontrollera behörigheter. Vi försöker igen automatiskt.",
+  "8043f267ede392d9": "Att öppna filer är inte tillgängligt i den här vyn.",
+  "4ddb8b37a1ce31b2": "Att skicka prompter är inte tillgängligt i den här vyn.",
+  "b353ddeb8f7494b5": "Den här anslutningen kan inte öppna filer i en extern redigerare.",
+  "8adc98c2df1425f5": "Ingen tillgänglig redigerare hittades för att öppna den här filen.",
+  "cc8f4a7f200b121b": "Kunde inte öppna filen.",
+  "d82e1393b5ea5ec7": "Den här anslutningen kan inte skicka prompter till en tråd.",
+  "bd90434b8596f129": "Välj eller starta en tråd innan du skickar en prompt.",
+  "40b599f048fe385f": "Kunde inte skicka prompten.",
+  "99f5b6cce4b4961c": "Externa länkar för insticksprogram måste använda http(s).",
+  "4cb4e7726236bd87": [["plugin"], ": ", ["panel"]],
+  "98ca9c247f98e57b": [
+    "Det gick inte att läsa in ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")"
+  ],
+  "8c56199a15cd9899": "Läser in insticksprogram…",
+  "8a5fa394b9546b50": "Länkstig för insticksprogram",
+  "c4d9db19446d56e0": "Inställningar för insticksprogram",
+  "ebf33274ee2bbd52": "Insticksprogram",
+  "cd4c91fb1798319a": "Anslut miljön för att öppna det här insticksprogrammet.",
+  "2e40d1481cc0f917": "Tillbaka till trådar",
+  "606333eb1a6cd807": [
+    "Insticksprogrammet ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " är för närvarande inaktiverat."
+  ],
+  "f95434526ad2903f": "Den här instickspanelen är inte tillgänglig.",
+  "c96bdb5ebcb75c88": "Hantera insticksprogram",
   "7bf72c5da65c0021": "Kunde inte uppdatera röstinmatning för anteckningar",
   "78c2fb198de6b9b1": "Navigering",
   "7a48cfcf7874524b": "Bakåt",
@@ -17854,6 +17924,49 @@
   "dfabc4c20ab78d41": "Inga licenser matchar sökningen.",
   "a6f0345697704afa": "Läser in meddelanden om öppen källkod…",
   "b52370a0dcac31a2": "Spela upp förhandsvisningen av panelanimeringen igen",
+  "aaad0baf3fdc202c": "Det gick inte att uppdatera insticksprogrammet",
+  "5b718d9ae093a67a": "Det gick inte att öppna mappen för insticksprogram",
+  "3330356df49e16c3": "Katalog för insticksprogram",
+  "8070b9c6541ef778": "Lägg mappar för insticksprogram med ett plugin.json-manifest i den här katalogen på miljöns värd för att lägga till redigerare eller paneler vid körning utan att bygga om.",
+  "8d33206836d58c05": "Mapp för insticksprogram",
+  "92e13dade36733ec": "Anslut till en miljö för att granska dess insticksprogramskatalog.",
+  "a90fe31c3a50225b": "Installerade insticksprogram",
+  "b103f7da35397008": "Inga insticksprogram installerade",
+  "afc016b414621ce6": "Lägg till en undermapp för insticksprogram i insticksprogramskatalogen för att läsa in tillagda redigerare eller paneler.",
+  "c37bc749441a21a1": ["Aktivera ", ["plugin"]],
+  "b29f473745e3efdd": "Diagnostik för insticksprogram",
+  "094934ee1e57196f": "Valideringsvarningar eller fel från manifest i mappen för insticksprogram.",
+  "4eb369bdc08b8895": "Insticksprogram",
+  "7d2a7e68d954e401": "Öppna mapp",
+  "9cf9b1ece4c7dbf1": [
+    "Körtidsinsticksprogram som hittats på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "d8839067ca6af2fb": [
+    "Redigerare: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "ef8711fcd6194784": [
+    "Panel: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1fd704533855ba4a": [
+    "Behörigheter: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "1ecf552066a9867c": ["Skicka ", ["signal"]],
   "7048eb1a797cac72": [
     "Skicka ",
@@ -20460,6 +20573,10 @@
   "5351d8c32e601f49": "Sidofältets markering",
   "4206a8260db40259": "Terminalens bakgrund",
   "921e608e5fef7ef6": "Fel",
+  "4a0c18c0035d0e4e": "Upptäckt",
+  "0e40f13ba31f6e74": "Manifest",
+  "31e97044e4e3c269": "Aktivering",
+  "10c9a229801bec9e": "Konflikt",
   "f9dacebb4b0c056b": [
     "”",
     ["label"],
@@ -21139,6 +21256,7 @@
   "6cc80e231e32f6d3": "Kortkommandon",
   "c1d65ff684515b18": "Schemalagda uppgifter",
   "6d094f19f872ffda": "Verktyg",
+  "60b330d6c0b5f65c": "Insticksprogram",
   "d539069ef50b4453": "Versionshantering och ärenden",
   "e3c934558953f8ae": "Delning och åtkomst",
   "cb42df13dee0dc91": "Hemligheter",
@@ -21294,6 +21412,7 @@
   "17705d2a5c2f4986": "uppdatera tillgänglighet versioner autentiseringsstatus modeller bakgrundskontroller sekunder av",
   "d0a704131bf21945": "verktyg tools mcp server lägg till redigera ta bort logga in logga ut oauth gateway koppling token återkalla",
   "152ac21fae301582": "importera mcp servrar claude codex grok cursor kiro antigravity konfiguration",
+  "d8b74c7462a21017": "insticksprogram tillägg externa redigerare paneler rscode plugin.json mapp diagnostik",
   "9218dce2812c9f0d": "tillåt inaktivera aktivera öppna styr förhandsvisning verktyg sessioner projekt åsidosätt",
   "81aca3de1b2118ca": "enhetsvärdar ssh fjärr mac mini identitet nyckel anslutning eas expo moln simlock pool gateway lokala simulatorer",
   "13af20be1cca2a7e": "Agenter kan använda enheter",

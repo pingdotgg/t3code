@@ -116,4 +116,42 @@ describe("ElectronShell", () => {
       assert.equal(openExternalMock.mock.calls.length, 0);
     }).pipe(Effect.provide(ElectronShell.layer)),
   );
+
+  it.effect("opens registered plugin editor remote and local file URLs safely", () =>
+    Effect.gen(function* () {
+      openExternalMock.mockResolvedValue(undefined);
+
+      const electronShell = yield* ElectronShell.ElectronShell;
+      assert.equal(
+        yield* electronShell.openExternal("rscode://file/Users/me/repo/file.md:12"),
+        false,
+      );
+
+      yield* electronShell.setPluginEditors([
+        {
+          id: "rscode",
+          label: "RSCode",
+          commands: ["rscode"],
+          launchStyle: "goto",
+          remoteScheme: "rscode",
+        },
+      ]);
+
+      assert.equal(
+        yield* electronShell.openExternal(
+          "rscode://vscode-remote/ssh-remote+user%40example.com/home/user/project",
+        ),
+        true,
+      );
+      assert.equal(
+        yield* electronShell.openExternal("rscode://file/Users/me/repo/file.md:12"),
+        true,
+      );
+      assert.equal(yield* electronShell.openExternal("rscode://evil/action"), false);
+      assert.deepEqual(openExternalMock.mock.calls, [
+        ["rscode://vscode-remote/ssh-remote+user%40example.com/home/user/project"],
+        ["rscode://file/Users/me/repo/file.md:12"],
+      ]);
+    }).pipe(Effect.provide(ElectronShell.layer)),
+  );
 });

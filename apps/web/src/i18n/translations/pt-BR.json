@@ -2963,6 +2963,21 @@
   "a9406cb603a18154": "Imagens anexadas",
   "d18a37db2d462005": ["Arquivo: ", ["name"]],
   "27a6b1d0f7d6626c": "Nova thread",
+  "fd2bbe0d214f4977": ["Limite de chaves de armazenamento do plugin (", ["limit"], ") atingido."],
+  "e899ae0aca05bd1f": "A solicitação ao host do plugin falhou.",
+  "78e27a6dccdb0b19": "As notificações toast não estão disponíveis neste host.",
+  "c94063e4e9103161": "Não é possível abrir arquivos neste host.",
+  "4d6a8d6ccae7574d": "A sessão atual não possui o escopo orchestration:operate.",
+  "c8b478a0c0b645da": "Não é possível enviar prompts neste host.",
+  "7f3372beb21bbe87": "Não é possível abrir URLs externas neste host.",
+  "e69e0f1e50c8bdf5": "Solicitação malformada da ponte do plugin.",
+  "c48822880fb72b03": [
+    "O plugin '",
+    ["pluginId"],
+    "' não possui a permissão necessária '",
+    ["permission"],
+    "'."
+  ],
   "65a50986c7272583": "Somente leitura",
   "9de35f14a75f98a8": "Você tem o controle",
   "643c9b87c32198a6": "O agente tem o controle",
@@ -6714,6 +6729,9 @@
   "6e63446be265174c": "Abrir issues",
   "c239ef746faef305": "Usar o T3 Code em outro app (MCP)",
   "c4a57796810f295b": "Abrir workflows",
+  "cb34fbff9368a3a7": ["Abrir plugin: ", ["plugin"], " (", ["environment"], ")"],
+  "648435108f3e811d": ["Abrir plugin: ", ["plugin"]],
+  "11eb13cd6edf299f": ["Abrir painel do plugin: ", ["plugin"]],
   "cb786d50180baabf": "Abrir uso",
   "43bf8f748f083289": "Focar a próxima área do workspace",
   "b67bb846c01caafa": "Focar a área anterior do workspace",
@@ -10420,6 +10438,15 @@
   "41a63028636d3638": "Atualize o servidor do T3 Code deste ambiente para navegar pelos pull requests.",
   "9d4dd7d1d3c2c1bf": "Issues indisponíveis",
   "c9036646186708d6": "Atualize o servidor do T3 Code deste ambiente para navegar pelas issues.",
+  "f2c23d8b059b5184": [
+    "O painel do plugin ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " está desativado ou indisponível."
+  ],
+  "8f4518fc40bd4111": "Fechar aba",
   "d11234c744676a1e": ["Mostrar ", ["label"]],
   "993dcd04611f9571": "Salvar com segurança",
   "c4e024a0269050de": ["Excluir o chat paralelo \"", ["title"], "\"?"],
@@ -13488,6 +13515,45 @@
   "7f5a37821edc1814": "Permitido",
   "86a2917f997a6e61": "Permitir",
   "7293917d0331ceb3": "Não foi possível verificar as permissões. Vamos tentar novamente automaticamente.",
+  "8043f267ede392d9": "Não é possível abrir arquivos nesta visualização.",
+  "4ddb8b37a1ce31b2": "Não é possível enviar prompts nesta visualização.",
+  "b353ddeb8f7494b5": "Esta conexão não pode abrir arquivos em um editor externo.",
+  "8adc98c2df1425f5": "Nenhum editor disponível encontrado para abrir este arquivo.",
+  "cc8f4a7f200b121b": "Não foi possível abrir o arquivo.",
+  "d82e1393b5ea5ec7": "Esta conexão não pode enviar prompts para uma thread.",
+  "bd90434b8596f129": "Selecione ou inicie uma thread antes de enviar um prompt.",
+  "40b599f048fe385f": "Não foi possível enviar o prompt.",
+  "99f5b6cce4b4961c": "Links externos de plugins devem usar http(s).",
+  "4cb4e7726236bd87": [["plugin"], ": ", ["panel"]],
+  "98ca9c247f98e57b": [
+    "Não foi possível carregar ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")"
+  ],
+  "8c56199a15cd9899": "Carregando plugin…",
+  "8a5fa394b9546b50": "Navegação estrutural do plugin",
+  "c4d9db19446d56e0": "Configurações de plugins",
+  "ebf33274ee2bbd52": "Plugins",
+  "cd4c91fb1798319a": "Conecte o ambiente para abrir este plugin.",
+  "2e40d1481cc0f917": "Voltar para as threads",
+  "606333eb1a6cd807": [
+    "O plugin ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " está desativado no momento."
+  ],
+  "f95434526ad2903f": "Este painel do plugin não está disponível.",
+  "c96bdb5ebcb75c88": "Gerenciar plugins",
   "7bf72c5da65c0021": "Não foi possível atualizar a entrada de voz da anotação",
   "78c2fb198de6b9b1": "Navegação",
   "7a48cfcf7874524b": "Voltar",
@@ -17992,6 +18058,49 @@
   "dfabc4c20ab78d41": "Nenhuma licença corresponde a essa pesquisa.",
   "a6f0345697704afa": "Carregando avisos de código aberto…",
   "b52370a0dcac31a2": "Repetir a pré-visualização da animação do painel",
+  "aaad0baf3fdc202c": "Falha ao atualizar o plugin",
+  "5b718d9ae093a67a": "Falha ao abrir a pasta de plugins",
+  "3330356df49e16c3": "Diretório de plugins",
+  "8070b9c6541ef778": "Adicione pastas de plugins contendo um manifesto plugin.json neste diretório no host do ambiente para incluir editores ou painéis em tempo de execução sem recompilar.",
+  "8d33206836d58c05": "Pasta de plugins",
+  "92e13dade36733ec": "Conecte-se a um ambiente para inspecionar o diretório de plugins.",
+  "a90fe31c3a50225b": "Plugins instalados",
+  "b103f7da35397008": "Nenhum plugin instalado",
+  "afc016b414621ce6": "Adicione uma subpasta de plugin no diretório de plugins para carregar editores ou painéis fornecidos.",
+  "c37bc749441a21a1": ["Ativar ", ["plugin"]],
+  "b29f473745e3efdd": "Diagnóstico de plugins",
+  "094934ee1e57196f": "Avisos ou erros de validação dos manifestos na pasta de plugins.",
+  "4eb369bdc08b8895": "Plugin",
+  "7d2a7e68d954e401": "Abrir pasta",
+  "9cf9b1ece4c7dbf1": [
+    "Plugins de tempo de execução descobertos em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "d8839067ca6af2fb": [
+    "Editor: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "ef8711fcd6194784": [
+    "Painel: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1fd704533855ba4a": [
+    "Permissões: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "1ecf552066a9867c": ["Enviar ", ["signal"]],
   "7048eb1a797cac72": [
     "Enviar ",
@@ -20599,6 +20708,10 @@
   "5351d8c32e601f49": "Seleção da barra lateral",
   "4206a8260db40259": "Fundo do terminal",
   "921e608e5fef7ef6": "Erro",
+  "4a0c18c0035d0e4e": "Descoberta",
+  "0e40f13ba31f6e74": "Manifesto",
+  "31e97044e4e3c269": "Ativação",
+  "10c9a229801bec9e": "Conflito",
   "f9dacebb4b0c056b": [
     "“",
     ["label"],
@@ -21273,6 +21386,7 @@
   "6cc80e231e32f6d3": "Atalhos de teclado",
   "c1d65ff684515b18": "Tarefas agendadas",
   "6d094f19f872ffda": "Ferramentas",
+  "60b330d6c0b5f65c": "Plugins",
   "d539069ef50b4453": "Controle de versão e issues",
   "e3c934558953f8ae": "Compartilhamento e acesso",
   "cb42df13dee0dc91": "Segredos",
@@ -21428,6 +21542,7 @@
   "17705d2a5c2f4986": "atualizar disponibilidade versões estado de autenticação modelos verificações em segundo plano segundos desativado",
   "d0a704131bf21945": "ferramentas tools mcp servidor adicionar editar remover entrar sair oauth gateway conector token revogar",
   "152ac21fae301582": "importar mcp servidores claude codex grok cursor kiro antigravity configuração",
+  "d8b74c7462a21017": "plugins extensões editores externos painéis rscode plugin.json pasta diagnóstico",
   "9218dce2812c9f0d": "permitir desativar ativar abrir controlar ferramentas de pré-visualização sessões substituição por projeto",
   "81aca3de1b2118ca": "dispositivo hosts ssh remoto mac mini identidade chave conexão eas expo nuvem simlock pool gateway simuladores locais",
   "13af20be1cca2a7e": "Agentes podem usar dispositivos",

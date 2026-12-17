@@ -734,7 +734,7 @@ export const make = Effect.gen(function* () {
           menuTemplate.push({ type: "separator" });
         }
 
-        if (Option.isSome(ElectronShell.parseSafeExternalUrl(params.linkURL))) {
+        if (Option.isSome(electronShell.parseSafeExternalUrl(params.linkURL))) {
           menuTemplate.push(
             {
               label: m(msg("Copy Link")),
@@ -870,7 +870,7 @@ export const make = Effect.gen(function* () {
       }
 
       event.preventDefault();
-      if (Option.isSome(ElectronShell.parseSafeExternalUrl(url))) {
+      if (Option.isSome(electronShell.parseSafeExternalUrl(url))) {
         void runPromise(electronShell.openExternal(url));
       }
     });
@@ -930,7 +930,7 @@ export const make = Effect.gen(function* () {
       // The document must stay the empty one the app draws into.
       popout.webContents.on("will-navigate", (event, url) => {
         event.preventDefault();
-        if (Option.isSome(ElectronShell.parseSafeExternalUrl(url))) {
+        if (Option.isSome(electronShell.parseSafeExternalUrl(url))) {
           void runPromise(electronShell.openExternal(url));
         }
       });

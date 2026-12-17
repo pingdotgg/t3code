@@ -11,14 +11,19 @@ import {
   ExternalLauncherUnknownEditorError,
   ExternalLauncherUnsupportedEditorError,
   ExternalLauncherUnsupportedTargetError,
+  mergeExternalEditors,
+  SAFE_PLUGIN_COMMAND_PATTERN,
   type EditorId,
+  type ExternalEditorDescriptor,
   type FileManagerRevealKind,
   type LaunchEditorInput,
+  type PluginEditorDescriptor,
 } from "@t3tools/contracts";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isCommandAvailable, resolveSpawnCommand } from "@t3tools/shared/shell";
+import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -28,11 +33,14 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as EnvironmentPlugins from "../environmentPlugins.ts";
 import { makeStaleWhileRevalidate } from "../environment/staleWhileRevalidate.ts";
 import * as WindowsShellOpen from "./windowsShellOpen.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
@@ -144,8 +152,38 @@ function parseTargetPathAndPosition(target: string): Option.Option<TargetPathAnd
   });
 }
 
+function sanitizePluginEditorDescriptor(
+  editor: PluginEditorDescriptor,
+): ExternalEditorDescriptor | null {
+  const safeCommands = editor.commands.filter((command) =>
+    SAFE_PLUGIN_COMMAND_PATTERN.test(command),
+  );
+  if (safeCommands.length === 0) return null;
+  const [first, ...rest] = safeCommands;
+  if (first === undefined) return null;
+  return {
+    ...editor,
+    commands: [first, ...rest],
+  };
+}
+
+function pluginEditorsCacheKey(editors: ReadonlyArray<ExternalEditorDescriptor>): string {
+  return editors
+    .map((editor) =>
+      [
+        editor.id,
+        editor.label,
+        editor.launchStyle,
+        editor.commands?.join(",") ?? "",
+        editor.baseArgs?.join(",") ?? "",
+        editor.installNames?.join(",") ?? "",
+      ].join("\u001f"),
+    )
+    .join("\u001e");
+}
+
 function resolveCommandEditorArgs(
-  editor: (typeof EDITORS)[number],
+  editor: ExternalEditorDescriptor,
   target: string,
   isDirectory: boolean,
   projectRoot: string | undefined,
@@ -473,6 +511,7 @@ function buildBrowserLaunch(
 const buildAvailableEditors = Effect.fn("externalLauncher.buildAvailableEditors")(function* (
   platform: NodeJS.Platform,
   env: NodeJS.ProcessEnv,
+  editors: ReadonlyArray<ExternalEditorDescriptor> = EDITORS,
 ): Effect.fn.Return<
   ReadonlyArray<EditorId>,
   never,
@@ -480,7 +519,7 @@ const buildAvailableEditors = Effect.fn("externalLauncher.buildAvailableEditors"
 > {
   const available: EditorId[] = [];
 
-  for (const editor of EDITORS) {
+  for (const editor of editors) {
     if (editor.commands === null) {
       if ((yield* resolveUsableFileManagerCommand(platform, env)) !== undefined) {
         available.push(editor.id);
@@ -512,10 +551,12 @@ const readEditorEnv = Effect.fn("externalLauncher.readEditorEnv")(function* () {
   return hasGraphicalLinuxSession(env) ? env : { ...env, ...(yield* readGraphicalSessionEnv()) };
 });
 
-const resolveAvailableEditors = Effect.fn("externalLauncher.resolveAvailableEditors")(function* () {
+const resolveAvailableEditors = Effect.fn("externalLauncher.resolveAvailableEditors")(function* (
+  editors: ReadonlyArray<ExternalEditorDescriptor> = EDITORS,
+) {
   const platform = yield* HostProcess.Platform;
   const env = yield* readEditorEnv();
-  return yield* buildAvailableEditors(platform, env);
+  return yield* buildAvailableEditors(platform, env, editors);
 });
 
 const resolveFileManagerRevealKind = Effect.fn("externalLauncher.resolveFileManagerRevealKind")(
@@ -546,6 +587,7 @@ export class ExternalLauncher extends Context.Service<
 
 const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
   input: LaunchEditorInput,
+  pluginEditors: ReadonlyArray<PluginEditorDescriptor> = [],
 ): Effect.fn.Return<
   EditorLaunch,
   ExternalLauncherError,
@@ -558,9 +600,20 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
     "externalLauncher.cwd": input.cwd,
     "externalLauncher.platform": platform,
   });
-  const editorDef = EDITORS.find((editor) => editor.id === input.editor);
-  if (!editorDef) {
+  const matchedEditor = mergeExternalEditors(pluginEditors).find(
+    (editor) => editor.id === input.editor,
+  );
+  if (!matchedEditor) {
     return yield* new ExternalLauncherUnknownEditorError({ editor: input.editor });
+  }
+  let editorDef: ExternalEditorDescriptor = matchedEditor;
+  if (matchedEditor.pluginId !== undefined) {
+    const pluginMatch = pluginEditors.find((editor) => editor.id === matchedEditor.id);
+    const sanitized = pluginMatch ? sanitizePluginEditorDescriptor(pluginMatch) : null;
+    if (sanitized === null) {
+      return yield* new ExternalLauncherUnsupportedEditorError({ editor: input.editor });
+    }
+    editorDef = sanitized;
   }
 
   const target = input.cwd;
@@ -903,6 +956,7 @@ const revealWindowsItem = Effect.fn("externalLauncher.revealWindowsItem")(functi
 
 const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
   input: LaunchEditorInput,
+  pluginEditors: ReadonlyArray<PluginEditorDescriptor>,
   folderHandlers: Effect.Effect<WindowsFolderHandlers>,
   serviceSession: Effect.Effect<boolean>,
   revealInDesktopApp: (path: string) => Effect.Effect<boolean>,
@@ -913,7 +967,7 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
   const cwd = expandHomePath(input.cwd, home);
   const projectRoot =
     input.projectRoot === undefined ? undefined : expandHomePath(input.projectRoot, home);
-  const launch = yield* resolveEditorLaunch({ ...input, cwd, projectRoot });
+  const launch = yield* resolveEditorLaunch({ ...input, cwd, projectRoot }, pluginEditors);
   if (input.editor === "file-manager" && input.reveal === true) {
     const platform = yield* HostProcess.Platform;
     if (
@@ -1177,13 +1231,70 @@ export const make = Effect.gen(function* () {
       (opener) => Effect.sync(opener.close),
     )).open;
 
+  const environmentPlugins = yield* Effect.serviceOption(
+    EnvironmentPlugins.EnvironmentPluginsService,
+  );
+  const pluginEditorsCache = yield* Ref.make<{
+    readonly key: string;
+    readonly expiresAtMs: number;
+    readonly ids: ReadonlyArray<EditorId>;
+  } | null>(null);
+  const pluginProbeSemaphore = yield* Semaphore.make(1);
+
+  const readActivePluginEditors = (): Effect.Effect<ReadonlyArray<PluginEditorDescriptor>> =>
+    Option.match(environmentPlugins, {
+      onNone: () => Effect.succeed([]),
+      onSome: (service) => service.current.pipe(Effect.map((catalog) => catalog.pluginEditors)),
+    });
+
+  const resolvePluginEditorIds = Effect.fn("externalLauncher.resolvePluginEditorIds")(function* () {
+    const pluginEditors = yield* readActivePluginEditors();
+    if (pluginEditors.length === 0) {
+      return [] as ReadonlyArray<EditorId>;
+    }
+    const safeEditors = pluginEditors.flatMap((editor) => {
+      const sanitized = sanitizePluginEditorDescriptor(editor);
+      return sanitized === null ? [] : [sanitized];
+    });
+    if (safeEditors.length === 0) {
+      return [] as ReadonlyArray<EditorId>;
+    }
+    const key = pluginEditorsCacheKey(safeEditors);
+    return yield* pluginProbeSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        const nowMs = yield* Clock.currentTimeMillis;
+        const cached = yield* Ref.get(pluginEditorsCache);
+        if (cached !== null && cached.key === key && cached.expiresAtMs > nowMs) {
+          return cached.ids;
+        }
+        const ids = yield* provideCommandResolutionServices(
+          resolveAvailableEditors(safeEditors),
+        ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+        yield* Ref.set(pluginEditorsCache, {
+          key,
+          expiresAtMs: nowMs + 60_000,
+          ids,
+        });
+        return ids;
+      }),
+    );
+  });
+
   // Forwarders retain the underlying launcher and discovery spans.
   return ExternalLauncher.of({
     resolveAvailableEditors: Effect.fnUntraced(function* () {
-      return yield* cachedAvailableEditors.read;
+      const [builtIn, pluginIds] = yield* Effect.all(
+        [cachedAvailableEditors.read, resolvePluginEditorIds()],
+        { concurrency: "unbounded" },
+      );
+      return pluginIds.length === 0 ? builtIn : [...new Set([...builtIn, ...pluginIds])];
     }),
     resolveSettledAvailableEditors: Effect.fnUntraced(function* () {
-      return yield* cachedAvailableEditors.settled;
+      const [builtIn, pluginIds] = yield* Effect.all(
+        [cachedAvailableEditors.settled, resolvePluginEditorIds()],
+        { concurrency: "unbounded" },
+      );
+      return pluginIds.length === 0 ? builtIn : [...new Set([...builtIn, ...pluginIds])];
     }),
     resolveFileManagerRevealKind: Effect.fnUntraced(function* () {
       return yield* cachedFileManagerRevealKind.read;
@@ -1199,9 +1310,11 @@ export const make = Effect.gen(function* () {
     ),
     launchEditor: Effect.fnUntraced(
       function* (input) {
+        const pluginEditors = yield* readActivePluginEditors();
         return yield* provideCommandResolutionServices(
           launchEditor(
             input,
+            pluginEditors,
             cachedWindowsFolderHandlers,
             cachedWindowsServiceSession,
             revealInDesktopApp,

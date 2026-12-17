@@ -1,4 +1,11 @@
-import { AuthOrchestrationOperateScope, EnvironmentId, type EditorId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentId,
+  PluginId,
+  PluginRelativeIconPath,
+  type EditorId,
+  type PluginEditorDescriptor,
+} from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -10,12 +17,26 @@ const state = vi.hoisted(() => ({
   allowed: new Set<string>(),
   remote: { mode: "local-exec" } as RemoteOpenState,
   clientEditors: ["vscode"] as readonly EditorId[],
+  pluginEditors: [] as readonly PluginEditorDescriptor[],
+  pluginIconAssetUrl: null as string | null,
   run: vi.fn(),
   openUrl: vi.fn(),
   setPreferred: vi.fn(),
   markHintSeen: vi.fn(),
   listeners: new Set<() => void>(),
 }));
+
+vi.mock(import("../../state/server"), async (importOriginal) => {
+  const actual = await importOriginal();
+  const { Atom } = await import("effect/reactivity");
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      configValueAtom: (() => Atom.make(() => ({ pluginEditors: state.pluginEditors }))) as never,
+    },
+  };
+});
 
 vi.mock(import("../../state/session"), async (importOriginal) => {
   const { useSyncExternalStore } = await import("react");
@@ -63,6 +84,20 @@ vi.mock(import("../../remoteOpen"), async (importOriginal) => ({
   useRemoteOpenHint: () => [false, state.markHintSeen] as const,
   openRemoteEditorUrl: state.openUrl,
 }));
+vi.mock(import("~/assets/longLivedAssetUrls"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useLongLivedAssetUrl: ((...args: Parameters<typeof actual.useLongLivedAssetUrl>) =>
+      state.pluginIconAssetUrl !== null
+        ? {
+            _tag: "Success" as const,
+            url: state.pluginIconAssetUrl,
+            expiresAt: Date.now() + 60_000,
+          }
+        : actual.useLongLivedAssetUrl(...args)) as typeof actual.useLongLivedAssetUrl,
+  };
+});
 
 import { OpenInPicker } from "./OpenInPicker";
 import type { FileManagerAction } from "./OpenInPicker.logic";
@@ -79,6 +114,8 @@ async function setup() {
   state.allowed.clear();
   state.remote = { mode: "local-exec" };
   state.clientEditors = editors;
+  state.pluginEditors = [];
+  state.pluginIconAssetUrl = null;
   state.run.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.openUrl.mockReset().mockResolvedValue(true);
   state.setPreferred.mockReset();
@@ -228,5 +265,64 @@ describe("no detected editor", () => {
 
     await renderPicker([]);
     expect(primaryButton().querySelector("svg")).not.toBeNull();
+  });
+});
+
+describe("runtime plugin editors", () => {
+  it("renders and launches RSCode in local and remote modes", async () => {
+    await using fixture = await setup();
+    const { renderPicker, byLabel, click } = fixture;
+    state.allowed.add(selected);
+    state.pluginEditors = [
+      {
+        pluginId: PluginId.make("rscode"),
+        id: "rscode",
+        label: "RSCode",
+        commands: ["rscode"],
+        launchStyle: "goto",
+        remoteScheme: "rscode",
+      },
+    ];
+
+    await renderPicker(["rscode"], true);
+    const panelButton = byLabel("Open in RSCode");
+    await click(panelButton);
+    expect(state.run).toHaveBeenLastCalledWith({
+      environmentId: selected,
+      input: { cwd: "/work/project", editor: "rscode", position: {} },
+    });
+
+    state.remote = {
+      mode: "remote-links",
+      host: { kind: "ssh-alias", host: "devbox", username: "dev" },
+    };
+    state.clientEditors = ["rscode"];
+    await renderPicker(["rscode"], true);
+    await click(byLabel("Open in RSCode"));
+    expect(state.openUrl).toHaveBeenLastCalledWith(
+      "rscode://vscode-remote/ssh-remote+dev%40devbox/work/project?windowId=_blank",
+    );
+  });
+
+  it("falls back to the generic SVG icon if a plugin editor icon fails to load", async () => {
+    await using fixture = await setup();
+    const { renderPicker, byLabel } = fixture;
+    state.allowed.add(selected);
+    state.pluginIconAssetUrl = "data:image/png;base64,invalid";
+    state.pluginEditors = [
+      {
+        pluginId: PluginId.make("rscode"),
+        id: "rscode",
+        label: "RSCode",
+        commands: ["rscode"],
+        launchStyle: "goto",
+        iconRelativePath: PluginRelativeIconPath.make("icon.png"),
+      },
+    ];
+
+    await renderPicker(["rscode"], true);
+    const panelButton = byLabel("Open in RSCode");
+    await expect.poll(() => panelButton.querySelector("img")).toBeNull();
+    expect(panelButton.querySelector("svg")).not.toBeNull();
   });
 });

@@ -1,3 +1,4 @@
+import type { ExternalEditorDescriptor } from "@t3tools/contracts";
 import type { Paragraph, PhrasingContent, Root, RootContent } from "mdast";
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
 import { type PluggableList, type Processor, type Transformer, unified } from "unified";
@@ -23,6 +24,7 @@ import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuati
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "./path.ts";
 import {
   CHAT_MARKDOWN_SANITIZE_SCHEMA,
+  createChatMarkdownSanitizeSchema,
   chatMarkdownImageSource,
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
@@ -260,13 +262,26 @@ function rehypeRawWhenPresent(this: Processor) {
     needsHtmlParser(tree, TOP_SCOPE) ? transform(tree, file) : undefined;
 }
 
-export const CHAT_MARKDOWN_REHYPE_PLUGINS: PluggableList = [
-  rehypePreserveBareAnchorPlaceholders,
-  rehypeRawWhenPresent,
-  rehypePreserveImageSourceMeta,
-  rehypeNormalizeLocalFileLinks,
-  [rehypeSanitize, CHAT_MARKDOWN_SANITIZE_SCHEMA],
-];
+export function createChatMarkdownRehypePlugins(options?: {
+  readonly editors?: ReadonlyArray<ExternalEditorDescriptor>;
+}): PluggableList {
+  return [
+    rehypePreserveBareAnchorPlaceholders,
+    rehypeRawWhenPresent,
+    rehypePreserveImageSourceMeta,
+    options?.editors === undefined
+      ? rehypeNormalizeLocalFileLinks
+      : [rehypeNormalizeLocalFileLinks, { editors: options.editors }],
+    [
+      rehypeSanitize,
+      options?.editors === undefined
+        ? CHAT_MARKDOWN_SANITIZE_SCHEMA
+        : createChatMarkdownSanitizeSchema(options.editors),
+    ],
+  ];
+}
+
+export const CHAT_MARKDOWN_REHYPE_PLUGINS: PluggableList = createChatMarkdownRehypePlugins();
 
 const isImageNode = (node: PhrasingContent | undefined): boolean =>
   node?.type === "image" ||

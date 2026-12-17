@@ -1,4 +1,5 @@
 import { ReadAloudPreference } from "./readAloud.ts";
+import { PluginId } from "./plugin.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
   AuthOrchestrationOperateScope,
@@ -1763,6 +1764,10 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /** Runtime plugin IDs explicitly disabled by the user on this environment. */
+  disabledPluginIds: Schema.Array(PluginId)
+    .check(Schema.isMaxLength(256))
+    .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -2437,6 +2442,7 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Struct({ projectId: ProjectId, name: McpServerName }),
   ),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  disabledPluginIds: Schema.optionalKey(Schema.Array(PluginId).check(Schema.isMaxLength(256))),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 

@@ -1,4 +1,9 @@
-import { isLocalEditorFileUrl, LOCAL_FILE_LINK_SCHEMES } from "@t3tools/contracts";
+import {
+  type ExternalEditorDescriptor,
+  isLocalEditorFileUrl,
+  LOCAL_FILE_LINK_SCHEMES,
+  localFileLinkSchemes,
+} from "@t3tools/contracts";
 import type { Root } from "hast";
 import { defaultSchema, sanitize, type Schema } from "hast-util-sanitize";
 
@@ -181,7 +186,10 @@ function normalizeHrefScheme(href: string): string {
   });
 }
 
-function normalizeLocalFileHref(href: string): string {
+function normalizeLocalFileHref(
+  href: string,
+  editors?: ReadonlyArray<ExternalEditorDescriptor>,
+): string {
   if (/^sandbox:/i.test(href)) {
     return parseMarkdownSandboxFileLink(href) ? href.replace(/^sandbox:/i, "sandbox:") : "";
   }
@@ -189,19 +197,22 @@ function normalizeLocalFileHref(href: string): string {
   if (!href.includes(":")) return href;
   try {
     const url = new URL(href);
-    return isLocalEditorFileUrl(url) ? url.href : href;
+    return isLocalEditorFileUrl(url, editors) ? url.href : href;
   } catch {
     // Not an absolute URL; the sanitizer decides.
     return href;
   }
 }
 
-export function rehypeNormalizeLocalFileLinks() {
+export function rehypeNormalizeLocalFileLinks(options?: {
+  readonly editors?: ReadonlyArray<ExternalEditorDescriptor>;
+}) {
+  const editors = options?.editors;
   return (tree: MarkdownImageHastNode) => {
     const visit = (node: MarkdownImageHastNode) => {
       const href = node.properties?.href;
       if (node.type === "element" && node.tagName === "a" && typeof href === "string") {
-        const normalized = normalizeLocalFileHref(normalizeHrefScheme(href));
+        const normalized = normalizeLocalFileHref(normalizeHrefScheme(href), editors);
         if (normalized !== href) node.properties = { ...node.properties, href: normalized };
       }
       node.children?.forEach(visit);
@@ -211,52 +222,74 @@ export function rehypeNormalizeLocalFileLinks() {
   };
 }
 
-export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
-  ...defaultSchema,
-  attributes: {
-    ...defaultSchema.attributes,
-    "*": (defaultSchema.attributes?.["*"] ?? []).filter((attribute) => attribute !== "title"),
-    // Fence languages plus the two math classes the web chat's math plugin emits.
-    code: [
-      ["className", /^language-./, "math-inline", "math-display"],
-      "dataCodeMeta",
-      "dataInlineCode",
-    ],
-    blockquote: [...(defaultSchema.attributes?.blockquote ?? []), "dataAlert"],
-    // Spaces typed at the start of a user's line (keepLeadingWhitespace).
-    span: [...(defaultSchema.attributes?.span ?? []), "dataLeadingWhitespace"],
-    div: [...(defaultSchema.attributes?.div ?? []), ...CODEX_ARTIFACT_TEMPLATE_HAST_PROPERTIES],
-    a: [...(defaultSchema.attributes?.a ?? []), "dataPullRequestAutolink", "dataBareDrivePath"],
-    img: [
-      ...(defaultSchema.attributes?.img ?? []),
-      "dataDarkSrc",
-      "dataLightSrc",
-      "dataLocalSrc",
-      "dataMarkdownTitle",
-      "dataStandalone",
-    ],
-  },
-  protocols: {
-    ...defaultSchema.protocols,
-    href: [
-      ...(defaultSchema.protocols?.href ?? []),
-      "file",
-      "sandbox",
-      "t3-citation",
-      "t3-context",
-      THREAD_LINK_PROTOCOL,
-      // Scheme only: the renderer's URL transform checks the rest of the link shape.
-      ...LOCAL_FILE_LINK_SCHEMES,
-    ],
-    src: IMAGE_SRC_PROTOCOLS,
-    dataDarkSrc: IMAGE_SRC_PROTOCOLS,
-    dataLightSrc: IMAGE_SRC_PROTOCOLS,
-  },
-} satisfies Schema;
+export function createChatMarkdownSanitizeSchema(
+  editors?: ReadonlyArray<ExternalEditorDescriptor>,
+): Schema {
+  const editorSchemes =
+    editors === undefined ? LOCAL_FILE_LINK_SCHEMES : localFileLinkSchemes(editors);
+  return {
+    ...defaultSchema,
+    attributes: {
+      ...defaultSchema.attributes,
+      "*": (defaultSchema.attributes?.["*"] ?? []).filter((attribute) => attribute !== "title"),
+      // Fence languages plus the two math classes the web chat's math plugin emits.
+      code: [
+        ["className", /^language-./, "math-inline", "math-display"],
+        "dataCodeMeta",
+        "dataInlineCode",
+      ],
+      blockquote: [...(defaultSchema.attributes?.blockquote ?? []), "dataAlert"],
+      // Spaces typed at the start of a user's line (keepLeadingWhitespace).
+      span: [...(defaultSchema.attributes?.span ?? []), "dataLeadingWhitespace"],
+      div: [...(defaultSchema.attributes?.div ?? []), ...CODEX_ARTIFACT_TEMPLATE_HAST_PROPERTIES],
+      a: [...(defaultSchema.attributes?.a ?? []), "dataPullRequestAutolink", "dataBareDrivePath"],
+      img: [
+        ...(defaultSchema.attributes?.img ?? []),
+        "dataDarkSrc",
+        "dataLightSrc",
+        "dataLocalSrc",
+        "dataMarkdownTitle",
+        "dataStandalone",
+      ],
+    },
+    protocols: {
+      ...defaultSchema.protocols,
+      href: [
+        ...(defaultSchema.protocols?.href ?? []),
+        "file",
+        "sandbox",
+        "t3-citation",
+        "t3-context",
+        THREAD_LINK_PROTOCOL,
+        // Scheme only: the renderer's URL transform checks the rest of the link shape.
+        ...editorSchemes,
+      ],
+      src: IMAGE_SRC_PROTOCOLS,
+      dataDarkSrc: IMAGE_SRC_PROTOCOLS,
+      dataLightSrc: IMAGE_SRC_PROTOCOLS,
+    },
+  };
+}
+
+export const CHAT_MARKDOWN_SANITIZE_SCHEMA: Schema = createChatMarkdownSanitizeSchema();
+
+const sanitizeSchemasByEditors = new WeakMap<ReadonlyArray<ExternalEditorDescriptor>, Schema>();
+
+function sanitizeSchemaForEditors(editors?: ReadonlyArray<ExternalEditorDescriptor>): Schema {
+  if (editors === undefined) return CHAT_MARKDOWN_SANITIZE_SCHEMA;
+  let schema = sanitizeSchemasByEditors.get(editors);
+  if (schema === undefined) {
+    schema = createChatMarkdownSanitizeSchema(editors);
+    sanitizeSchemasByEditors.set(editors, schema);
+  }
+  return schema;
+}
 
 /** Sanitizes one tree with the chat's schema, as the last rehype plugin does. */
-export const sanitizeChatHast = (tree: Root): Root =>
-  sanitize(tree, CHAT_MARKDOWN_SANITIZE_SCHEMA) as Root;
+export const sanitizeChatHast = (
+  tree: Root,
+  editors?: ReadonlyArray<ExternalEditorDescriptor>,
+): Root => sanitize(tree, sanitizeSchemaForEditors(editors)) as Root;
 
 export type ChatMarkdownImageProperties = {
   readonly src?: unknown;

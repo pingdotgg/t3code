@@ -951,14 +951,14 @@ describe("RpcSessionFactory", () => {
           { command: "terminal.toggle", shortcut },
         ],
         issues: [{ kind: "keybindings.future-issue", message: "From a newer server" }],
-        availableEditors: ["some-future-editor", "zed"],
+        availableEditors: ["some-future-editor", "Invalid Editor!", "zed"],
       });
       yield* Fiber.join(readyFiber);
 
       const config = yield* session.initialConfig;
       expect(config.keybindings).toEqual([{ command: "terminal.toggle", shortcut }]);
       expect(config.issues).toEqual([]);
-      expect(config.availableEditors).toEqual(["zed"]);
+      expect(config.availableEditors).toEqual(["some-future-editor", "zed"]);
     }),
   );
 
@@ -1811,6 +1811,94 @@ describe("RpcSessionFactory", () => {
       expect(
         remoteSocket.sent.map((message) => decodeJson(message)).filter(isRpcRequest),
       ).toHaveLength(1);
+    }),
+  );
+
+  it.effect("streams and replays runtimePlugins updates when opted in", () =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory({ runtimePlugins: true });
+      const session = yield* factory.connect(PREPARED);
+      const readyFiber = yield* Effect.forkChild(session.ready);
+      const socket = yield* awaitSocket(sockets);
+      socket.open();
+      yield* completeInitialConfig(socket, ENCODED_SERVER_CONFIG, {
+        runtimePlugins: true,
+        workspaceSnapshotsOnDemand: true,
+        discoveryDeltas: true,
+        checkStampDeltas: true,
+      });
+      yield* Fiber.join(readyFiber);
+
+      const received: Array<ServerConfigStreamEventType> = [];
+      const firstStreamFiber = yield* session.subscribeServerConfig({ runtimePlugins: true }).pipe(
+        Stream.take(2),
+        Stream.runForEach((event) => Effect.sync(() => received.push(event))),
+        Effect.forkChild,
+      );
+      yield* Effect.yieldNow;
+
+      const pluginsPayload = {
+        plugins: [
+          {
+            id: "rscode-tools",
+            name: "RSCode Tools",
+            version: "0.1.0",
+            enabled: true,
+            permissions: ["notifications" as const],
+            editors: [
+              {
+                pluginId: "rscode-tools",
+                id: "rscode",
+                label: "RSCode",
+                commands: ["rscode"] as const,
+                launchStyle: "goto" as const,
+                remoteScheme: "rscode",
+              },
+            ],
+            panels: [],
+          },
+        ],
+        pluginEditors: [
+          {
+            pluginId: "rscode-tools",
+            id: "rscode",
+            label: "RSCode",
+            commands: ["rscode"] as const,
+            launchStyle: "goto" as const,
+            remoteScheme: "rscode",
+          },
+        ],
+        diagnostics: [],
+      };
+      yield* publishConfigEvents(socket, [
+        {
+          version: 1,
+          type: "pluginsUpdated",
+          payload: pluginsPayload,
+        },
+      ]);
+      yield* Fiber.join(firstStreamFiber);
+      expect(received[0]?.type).toBe("snapshot");
+      expect(received[1]).toEqual({
+        version: 1,
+        type: "pluginsUpdated",
+        payload: pluginsPayload,
+      });
+
+      const replayed: Array<ServerConfigStreamEventType> = [];
+      yield* session.subscribeServerConfig({ runtimePlugins: true }).pipe(
+        Stream.take(2),
+        Stream.runForEach((event) => Effect.sync(() => replayed.push(event))),
+      );
+      expect(replayed[0]?.type).toBe("snapshot");
+      if (replayed[0]?.type === "snapshot") {
+        expect(replayed[0].config.plugins).toBeUndefined();
+      }
+      expect(replayed[1]).toEqual({
+        version: 1,
+        type: "pluginsUpdated",
+        payload: pluginsPayload,
+      });
     }),
   );
 

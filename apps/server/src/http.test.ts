@@ -1588,3 +1588,84 @@ describe("downloadContentDisposition", () => {
     expect(downloadContentDisposition('we"ird\n.pdf')).toBe('attachment; filename="we_ird_.pdf"');
   });
 });
+
+describe("plugin-asset sandbox and opaque-origin CORS", () => {
+  it.effect(
+    "serves HTML entries with sandbox CSP and sibling modules with CORS headers even in dev mode",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-plugin-http-" });
+          const htmlPath = path.join(directory, "index.html");
+          const modulePath = path.join(directory, "app.js");
+          yield* fs.writeFileString(
+            htmlPath,
+            '<!doctype html><html><body><script type="module" src="./app.js"></script></body></html>',
+          );
+          yield* fs.writeFileString(modulePath, "export const x = 1;");
+
+          const htmlRes = yield* ServerHttp.assetFileResponse({
+            path: htmlPath,
+            renderIntent: "plugin-asset",
+            pluginCsp: { connectDomains: ["https://api.example.com"] },
+            assetPrefixUrl: "https://host.example/api/assets/tok123/ui/index.html",
+            initialTheme: "dark",
+          });
+          expect(htmlRes.status).toBe(200);
+          expect(htmlRes.headers["cache-control"]).toBe("private, no-cache");
+          expect(htmlRes.headers["referrer-policy"]).toBe("no-referrer");
+          expect(htmlRes.headers["content-security-policy"]).toBe(
+            "sandbox allow-scripts allow-forms allow-popups allow-downloads",
+          );
+          expect(htmlRes.headers["access-control-allow-origin"]).toBeUndefined();
+          const htmlBody = yield* Effect.promise(() => HttpServerResponse.toWeb(htmlRes).text());
+          expect(htmlBody).toContain("https://host.example/api/assets/tok123/");
+          expect(htmlBody).toContain("https://api.example.com");
+
+          const layerRoute = Layer.effectDiscard(
+            Effect.gen(function* () {
+              const router = yield* HttpRouter.HttpRouter;
+              yield* router.add(
+                "GET",
+                "/api/assets/*",
+                ServerHttp.assetFileResponse({
+                  path: modulePath,
+                  renderIntent: "plugin-asset",
+                }),
+              );
+            }),
+          );
+          const layerDevConfig = Layer.effect(
+            ServerConfig.ServerConfig,
+            Effect.map(ServerConfig.ServerConfig, (config) => ({
+              ...config,
+              devUrl: new URL("http://127.0.0.1:5733"),
+            })),
+          ).pipe(
+            Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "http-plugin-cors-" })),
+          );
+          const layerApp = Layer.merge(layerRoute, ServerHttp.layerBrowserApiCors).pipe(
+            Layer.provide(layerDevConfig),
+            Layer.provideMerge(layerFileResponse),
+          );
+          const { handler, dispose } = HttpRouter.toWebHandler(layerApp, { disableLogger: true });
+          yield* Effect.addFinalizer(() => Effect.promise(dispose));
+
+          const opaqueOriginJs = yield* Effect.promise(() =>
+            handler(
+              new Request("http://127.0.0.1:3773/api/assets/tok123/ui/app.js", {
+                headers: { origin: "null" },
+              }),
+            ),
+          );
+          expect(opaqueOriginJs.status).toBe(200);
+          expect(opaqueOriginJs.headers.get("content-type")).toBe("text/javascript");
+          expect(opaqueOriginJs.headers.get("access-control-allow-origin")).toBe("*");
+          expect(opaqueOriginJs.headers.get("cross-origin-resource-policy")).toBe("cross-origin");
+          expect(opaqueOriginJs.headers.get("cache-control")).toBe("private, no-cache");
+        }),
+      ).pipe(Effect.provide(layerFileResponse)),
+  );
+});

@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { collectEnabledPluginPanels } from "@t3tools/client-runtime/plugins";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
@@ -50,6 +51,8 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
+  buildRemoteOpenUrl,
+  mergeExternalEditors,
   type DesktopWslState,
   type EnvironmentId,
   type FilesystemBrowseResult,
@@ -84,6 +87,7 @@ import {
   PinIcon,
   PinOffIcon,
   PlugIcon,
+  SquareArrowOutUpRightIcon,
   SquarePenIcon,
   TextSearchIcon,
   UserPlusIcon,
@@ -138,6 +142,10 @@ import { sourceControlEnvironment } from "../state/sourceControl";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
+import { shellEnvironment } from "../state/shell";
+import { editorLabelForPlatform } from "../editorLabels";
+import { openRemoteEditorUrl, useRemoteCapableEditors, useRemoteOpenState } from "../remoteOpen";
+import { PluginAssetIcon, PluginPanelIcon } from "./plugins/PluginPanelIcon";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
 import { useStartTriage } from "../hooks/useStartTriage";
@@ -597,6 +605,15 @@ function OpenCommandPaletteDialog(props: {
       )
     : undefined;
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
+  const openInEditor = useAtomCommand(shellEnvironment.openInEditor, {
+    reportFailure: false,
+  });
+  const activeThreadRemoteOpen = useRemoteOpenState(activeThread?.environmentId ?? null);
+  const activeThreadRemoteEditors = useRemoteCapableEditors(activeThread?.environmentId ?? null);
+  const activeThreadCanOperateHost = useEnvironmentScope(
+    activeThread?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
   const activeThreadServerConfig = useServerConfigs().get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
   );
@@ -1865,7 +1882,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (activeThread !== null) {
+  if (activeThread != null) {
     const thread = activeThread;
     actionItems.push({
       kind: "action",
@@ -2095,6 +2112,141 @@ function OpenCommandPaletteDialog(props: {
         await navigate({ to: "/workflows" });
       },
     });
+  }
+
+  for (const environment of environments) {
+    const panels = collectEnabledPluginPanels(environment.serverConfig?.plugins);
+    for (const panel of panels) {
+      if (panel.location === "sidebar") {
+        actionItems.push({
+          kind: "action",
+          value: `action:plugin-sidebar:${environment.environmentId}:${panel.pluginId}:${panel.id}`,
+          searchTerms: [
+            panel.title,
+            panel.pluginId,
+            panel.id,
+            environment.label,
+            "plugin",
+            ...(panel.description ? [panel.description] : []),
+          ],
+          title:
+            environments.length > 1
+              ? gt`Open plugin: ${{ plugin: panel.title }} (${{ environment: environment.label }})`
+              : gt`Open plugin: ${{ plugin: panel.title }}`,
+          icon: (
+            <PluginPanelIcon
+              environmentId={environment.environmentId}
+              pluginId={panel.pluginId}
+              iconRelativePath={panel.iconRelativePath}
+              className={ITEM_ICON_CLASS}
+            />
+          ),
+          run: async () => {
+            await navigate({
+              to: "/plugins/$environmentId/$pluginId/$panelId",
+              params: {
+                environmentId: environment.environmentId,
+                pluginId: panel.pluginId,
+                panelId: panel.id,
+              },
+            });
+          },
+        });
+      } else if (activeThread != null && environment.environmentId === activeThread.environmentId) {
+        const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+        actionItems.push({
+          kind: "action",
+          value: `action:plugin-panel:${panel.pluginId}:${panel.id}`,
+          searchTerms: [
+            panel.title,
+            panel.pluginId,
+            panel.id,
+            "plugin",
+            "panel",
+            ...(panel.description ? [panel.description] : []),
+          ],
+          title: gt`Open plugin panel: ${{ plugin: panel.title }}`,
+          icon: (
+            <PluginPanelIcon
+              environmentId={activeThread.environmentId}
+              pluginId={panel.pluginId}
+              iconRelativePath={panel.iconRelativePath}
+              className={ITEM_ICON_CLASS}
+            />
+          ),
+          run: async () => {
+            useRightPanelStore.getState().openPluginPanel(threadRef, {
+              environmentId: activeThread.environmentId,
+              pluginId: panel.pluginId,
+              panelId: panel.id,
+              title: panel.title,
+            });
+          },
+        });
+      }
+    }
+  }
+
+  if (activeThread != null) {
+    const openInCwd = activeThread.worktreePath ?? activeCopyProject?.workspaceRoot ?? null;
+    const editorIds =
+      activeThreadRemoteOpen.mode === "local-exec" && activeThreadCanOperateHost
+        ? (activeThreadServerConfig?.availableEditors ?? [])
+        : activeThreadRemoteOpen.mode === "remote-links"
+          ? activeThreadRemoteEditors
+          : [];
+    const pluginEditors = activeThreadServerConfig?.pluginEditors ?? [];
+    const externalEditors = mergeExternalEditors(pluginEditors);
+    if (openInCwd !== null) {
+      for (const editorId of editorIds) {
+        if (editorId === "file-manager") continue;
+        const editorLabel = editorLabelForPlatform(
+          editorId,
+          navigator.platform,
+          messages,
+          externalEditors,
+        );
+        const pluginEditor = pluginEditors.find((candidate) => candidate.id === editorId);
+        actionItems.push({
+          kind: "action",
+          value: `action:open-in-editor:${editorId}`,
+          searchTerms: ["open in", "editor", editorLabel, editorId],
+          title: gt`Open in ${{ editor: editorLabel }}`,
+          icon:
+            pluginEditor?.iconRelativePath !== undefined ? (
+              <PluginAssetIcon
+                environmentId={activeThread.environmentId}
+                pluginId={pluginEditor.pluginId}
+                relativePath={pluginEditor.iconRelativePath}
+                FallbackIcon={SquareArrowOutUpRightIcon}
+                className={ITEM_ICON_CLASS}
+              />
+            ) : (
+              <SquareArrowOutUpRightIcon className={ITEM_ICON_CLASS} />
+            ),
+          run: async () => {
+            if (activeThreadRemoteOpen.mode === "remote-links") {
+              const url = buildRemoteOpenUrl({
+                editor: editorId,
+                ...activeThreadRemoteOpen.host,
+                absolutePath: openInCwd,
+                editors: externalEditors,
+              });
+              if (url !== undefined) await openRemoteEditorUrl(url);
+              return;
+            }
+            await openInEditor({
+              environmentId: activeThread.environmentId,
+              input: {
+                cwd: openInCwd,
+                editor: editorId,
+                position: {},
+              },
+            });
+          },
+        });
+      }
+    }
   }
 
   actionItems.push({

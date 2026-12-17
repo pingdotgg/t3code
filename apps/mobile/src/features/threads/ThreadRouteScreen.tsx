@@ -40,6 +40,8 @@ import {
   EnvironmentId,
   isProviderNativeSubagentThread,
   MessageId,
+  type PluginId,
+  type PluginPanelId,
   type RunId,
   ThreadId,
   type ProjectScript,
@@ -69,6 +71,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { connectionRetryLabel } from "./floating-working-status";
+import { collectEnabledPluginPanels } from "@t3tools/client-runtime/plugins";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useThreadShell } from "../../state/entities";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
@@ -144,6 +147,7 @@ import {
   threadUnavailableReason,
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
+import { PluginPanelInspectorPane } from "./PluginPanelWebView";
 import { ThreadHeader } from "./ThreadHeader";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import {
@@ -154,7 +158,12 @@ import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./threa
 import { InspectorContentScope, ThreadInspectorPreview } from "./thread-inspector-preview";
 import { useStartSideChat } from "./useStartSideChat";
 import { useThreadStatusAnnouncements } from "./useThreadStatusAnnouncements";
-import type { ThreadInspectorMode, ThreadInspectorTarget } from "./thread-inspector-navigation";
+import {
+  parsePluginInspectorMode,
+  pluginInspectorMode,
+  type ThreadInspectorMode,
+  type ThreadInspectorTarget,
+} from "./thread-inspector-navigation";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import {
   forgetWorkspaceThread,
@@ -894,6 +903,10 @@ function ThreadRouteContent(
     if (previewTarget) revealPreview();
   }, [previewTarget]);
   const routeEnvironmentRuntime = useRemoteEnvironmentRuntime(environmentId);
+  const pluginPanels = collectEnabledPluginPanels(
+    routeEnvironmentRuntime?.serverConfig?.plugins,
+    "right-panel",
+  );
   const routeConnectionState = useRouteConnectionState(
     environmentId,
     routeEnvironmentRuntime?.connectionState,
@@ -1059,6 +1072,35 @@ function ThreadRouteContent(
         }}
       />
     ) : null;
+  const openPluginInspector = (mode: ThreadInspectorMode) => {
+    navigation.setParams({ inspector: undefined });
+    setChosenInspectorMode(mode);
+    showInspector();
+  };
+  const openPluginModal = (panel: { readonly pluginId: PluginId; readonly id: PluginPanelId }) => {
+    if (environmentId === null) return;
+    navigation.navigate("ThreadPluginPanel", {
+      environmentId: String(environmentId),
+      pluginId: String(panel.pluginId),
+      panelId: String(panel.id),
+      ...(selectedThread ? { threadId: String(selectedThread.id) } : {}),
+    });
+  };
+  const activePluginTarget = parsePluginInspectorMode(inspectorMode);
+  const inspectorPluginEntries: Array<{
+    readonly pluginId: PluginId;
+    readonly panelId: PluginPanelId;
+  }> = pluginPanels.map((panel) => ({ pluginId: panel.pluginId, panelId: panel.id }));
+  if (
+    activePluginTarget !== null &&
+    !inspectorPluginEntries.some(
+      (entry) =>
+        entry.pluginId === activePluginTarget.pluginId &&
+        entry.panelId === activePluginTarget.panelId,
+    )
+  ) {
+    inspectorPluginEntries.push(activePluginTarget);
+  }
   const inspectorContent: InspectorContent | null =
     inspectorMode === null
       ? null
@@ -1077,6 +1119,23 @@ function ThreadRouteContent(
             { key: "files", render: renderFilesInspector, prewarm: true },
             { key: "git", render: renderGitInspector, prewarm: true },
             { key: "agents", render: renderAgentsInspector },
+            ...(environmentId !== null
+              ? inspectorPluginEntries.map((entry) => ({
+                  key: pluginInspectorMode(entry.pluginId, entry.panelId),
+                  render: () => (
+                    <PluginPanelInspectorPane
+                      environmentId={environmentId}
+                      pluginId={entry.pluginId}
+                      panelId={entry.panelId}
+                      threadId={selectedThread?.id ?? null}
+                      inspectorPresentation={{
+                        onMaximize: () =>
+                          openPluginModal({ pluginId: entry.pluginId, id: entry.panelId }),
+                      }}
+                    />
+                  ),
+                }))
+              : []),
             ...(props.renderInspector ? [{ key: "route", render: props.renderInspector }] : []),
           ],
         };
@@ -1534,6 +1593,16 @@ function ThreadRouteContent(
       onPress: () => toggleActivity("background"),
     });
   }
+  if (props.inspectorPresentation !== undefined) {
+    for (const panel of pluginPanels) {
+      activityItems.push({
+        id: `thread-plugin:${panel.pluginId}:${panel.id}`,
+        title: panel.title,
+        icon: "cube",
+        onPress: () => openPluginModal(panel),
+      });
+    }
+  }
   const activityMenu: AppBarMenu | null = activityItems.length
     ? { title: gt`More actions`, icon: "ellipsis", items: activityItems }
     : null;
@@ -1596,6 +1665,9 @@ function ThreadRouteContent(
               cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
+              pluginPanels={pluginPanels}
+              onOpenPluginInspector={openPluginInspector}
+              onOpenPluginModal={openPluginModal}
               onReturnToThread={props.onReturnToThread}
             />
           )

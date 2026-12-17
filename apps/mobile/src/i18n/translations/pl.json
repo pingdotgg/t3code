@@ -8173,6 +8173,21 @@
   "52e0f2acd8eefc92": "Załączony obraz",
   "a9406cb603a18154": "Załączone obrazy",
   "d18a37db2d462005": ["Plik: ", ["name"]],
+  "fd2bbe0d214f4977": ["Osiągnięto limit kluczy pamięci wtyczki (", ["limit"], ")."],
+  "e899ae0aca05bd1f": "Żądanie do hosta wtyczki nie powiodło się.",
+  "78e27a6dccdb0b19": "Powiadomienia toast są niedostępne na tym hoście.",
+  "c94063e4e9103161": "Otwieranie plików jest niedostępne na tym hoście.",
+  "4d6a8d6ccae7574d": "Bieżąca sesja nie ma uprawnienia orchestration:operate.",
+  "c8b478a0c0b645da": "Wysyłanie promptów jest niedostępne na tym hoście.",
+  "7f3372beb21bbe87": "Otwieranie zewnętrznych adresów URL jest niedostępne na tym hoście.",
+  "e69e0f1e50c8bdf5": "Nieprawidłowe żądanie mostka wtyczki.",
+  "c48822880fb72b03": [
+    "Wtyczce '",
+    ["pluginId"],
+    "' brakuje wymaganego uprawnienia '",
+    ["permission"],
+    "'."
+  ],
   "9de35f14a75f98a8": "Masz kontrolę",
   "643c9b87c32198a6": "Agent ma kontrolę",
   "d7e20b83b8345d80": "Inny widz ma kontrolę",
@@ -8819,7 +8834,13 @@
   "82aeb2358dc16045": ["Oczekiwanie na ", ["groups"]],
   "1bd9dfcadea4c554": ["Uruchomiono ", ["groups"]],
   "5caab9cd43475707": ["Czeka na ciebie · ", ["kind"]],
-  "ece450a743ee54dc": ["Czeka na ciebie · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Czeka na ciebie · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Czeka na ciebie",
   "94d9357656f20c22": ["Czeka na ciebie · ", ["tasks"]],
   "d0a56145cb89b208": "Oczekiwanie na subagenta",
@@ -11202,6 +11223,7 @@
   "83f1507db48c66df": "resetuje się teraz",
   "39adbae8d6cc5a6e": ["za ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "60b330d6c0b5f65c": "Wtyczki",
   "816a5b426cba009e": "Archiwum",
   "16da8b4d8924a6a2": "Czat",
   "e16a5f04ad34bea6": "Edytuj zaplanowane zadanie",
@@ -13100,6 +13122,26 @@
   "dfabc4c20ab78d41": "Żadna licencja nie pasuje do tego wyszukiwania.",
   "3cb585534932b731": "To zawiadomienie licencyjne jest niedostępne.",
   "df2361ee48971150": "Źródło projektu",
+  "aaad0baf3fdc202c": "Nie udało się zaktualizować wtyczki",
+  "d086d53e4cb7cf8f": "Nie udało się wykonać akcji.",
+  "a90fe31c3a50225b": "Zainstalowane wtyczki",
+  "81c7869924ccf38b": ["Katalog wtyczek: ", ["path"]],
+  "b103f7da35397008": "Brak zainstalowanych wtyczek",
+  "24a39bee1fdab40c": "Umieść foldery wtyczek w katalogu wtyczek hosta, aby ładować je w czasie wykonywania.",
+  "541e502b41824f62": "Otwórz panele wtyczek",
+  "b29f473745e3efdd": "Diagnostyka wtyczek",
+  "30b0335741b87387": "Nieznana wtyczka",
+  "1fd84d1550e1213f": "błąd",
+  "50117ce640921344": "ostrzeżenie",
+  "967290cd86bdb53e": [["plugin"], " (", ["severity"], ")"],
+  "00553f265c834874": ["Edytory: ", ["editors"]],
+  "ae705071c775c126": ["Panele: ", ["panels"]],
+  "8f303b71ed2ac63b": ["Uprawnienia: ", ["permissions"]],
+  "3aff56729777b489": "Wykrywanie",
+  "a23d8e99afd7404a": "Manifest",
+  "f66b00c2cf4bf51f": "Aktywacja",
+  "d018016efa59ce5b": "Konflikt",
+  "99e5e7953214d7cd": "Połącz środowisko, aby przeglądać jego wtyczki uruchomieniowe i zarządzać nimi.",
   "29a061fbe49d10e2": "Nie udało się zaktualizować projektu",
   "968bcc4426330d6d": "To połączenie nie może już tego zmieniać.",
   "0a024541e6199e37": ["Nie udało się zaktualizować „", ["project"], "”"],
@@ -13340,6 +13382,10 @@
   "b97458947ebf9019": "klonuj do folderów hosta",
   "a9030c9eba6d00fd": "połącz maszynę",
   "1760c55a7a195c2c": "pamięć podręczna klonów",
+  "a4dd217a098e5fe2": "wtyczki",
+  "b3bf34a73f0abc7a": "rozszerzenia",
+  "0e459c06584fb189": "panele",
+  "5922bebc4c8ef0f4": "edytory",
   "356b52cd742988fa": "kompaktowanie w tle",
   "e35396ecf826c594": "Nie udało się zaimportować udostępnionej treści",
   "e081de9587c0d7b0": "Nie udało się zapisać udostępnionej treści.",
@@ -13683,6 +13729,53 @@
   "14e81fc5c0d311d9": "Zwiń dane użytkownika",
   "d6b5637818cf8693": "Zaznacz wszystkie pasujące odpowiedzi",
   "545e67cafc32dc6b": "To połączenie nie może przesłać odpowiedzi.",
+  "47a725b2c11b2baa": "Ten panel wtyczki nie jest już aktywny.",
+  "b353ddeb8f7494b5": "To połączenie nie może otwierać plików w zewnętrznym edytorze.",
+  "cb2aab7a665a089c": "Nie znaleziono dostępnego edytora w tym środowisku.",
+  "e91a07570fc38af2": "Otwórz wątek projektu, aby otwierać względne ścieżki plików.",
+  "cd8e6bae265e8c9c": "Nie można otworzyć pliku w zewnętrznym edytorze.",
+  "d82e1393b5ea5ec7": "To połączenie nie może wysyłać promptów do wątku.",
+  "8d8ba25222c5bb8a": "Otwórz wątek przed wysłaniem promptu z tej wtyczki.",
+  "09c0f3fba6c14200": ["Wysłać prompt z wtyczki ", ["plugin"], "?"],
+  "2fc2a3c4598f0725": "Odrzucono przez użytkownika.",
+  "99f5b6cce4b4961c": "Zewnętrzne linki wtyczki muszą używać protokołu http(s).",
+  "c9cdfa07adddb683": ["Otworzyć link z wtyczki ", ["plugin"], "?"],
+  "6d0960c60a8b8a90": "Nie udało się otworzyć linku.",
+  "cc423ba542c74378": "Odśwież",
+  "4cb4e7726236bd87": [["plugin"], ": ", ["panel"]],
+  "c4d9db19446d56e0": "Ustawienia wtyczek",
+  "4eb369bdc08b8895": "Wtyczka",
+  "cac09f4e1b54b780": "Zamknij wtyczkę",
+  "c4faa8df37b01605": [
+    "Wtyczka ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " opuściła stronę i została zatrzymana."
+  ],
+  "98ca9c247f98e57b": [
+    "Nie można wczytać ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")"
+  ],
+  "f95434526ad2903f": "Ten panel wtyczki jest niedostępny.",
+  "875649746ee46c66": [
+    "Wtyczka ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " jest wyłączona."
+  ],
   "24072b0c95f5549b": [
     "Klonowanie ",
     {

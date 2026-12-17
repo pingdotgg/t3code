@@ -760,6 +760,18 @@
     "./turnFoldReplies": {
       "types": "./src/turnFoldReplies.ts",
       "import": "./src/turnFoldReplies.ts"
+    },
+    "./pluginManifest": {
+      "types": "./src/pluginManifest.ts",
+      "import": "./src/pluginManifest.ts"
+    },
+    "./pluginSandbox": {
+      "types": "./src/pluginSandbox.ts",
+      "import": "./src/pluginSandbox.ts"
+    },
+    "./pluginBridge": {
+      "types": "./src/pluginBridge.ts",
+      "import": "./src/pluginBridge.ts"
     }
   },
   "scripts": {

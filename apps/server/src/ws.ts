@@ -66,6 +66,7 @@ import {
   type EditorId,
   type ExecutionEnvironmentCapabilities,
   type FileManagerRevealKind,
+  type PluginEditorDescriptor,
   type OrchestrationV2Command,
   type GitActionProgressEvent,
   type GitManagerServiceError,
@@ -155,6 +156,7 @@ import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as SwarmBoardQuery from "./orchestration-v2/SwarmBoardQuery.ts";
 import * as ServerConfig from "./config.ts";
+import * as EnvironmentPlugins from "./environmentPlugins.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -404,6 +406,7 @@ const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
   launcher: EditorDiscovery,
+  pluginEditorChanges: Stream.Stream<ReadonlyArray<PluginEditorDescriptor>>,
   remoteOpenTargets: Pick<RemoteOpenTargets.RemoteOpenTargets["Service"], "resolveTargets">,
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
   environmentLabel: Effect.Effect<string>,
@@ -433,21 +436,24 @@ const withLateConfigDiscovery = <E, R>(
           : Effect.succeed(event),
     ),
   );
-  const lateEditorConfig = Stream.fromEffect(launcher.resolveAvailableEditors()).pipe(
-    Stream.filter(
-      (editors) =>
-        editors.join() !== config.availableEditors.join() ||
-        (editors.includes("file-manager") && config.shellRevealInFileManagerKind === undefined),
+  const lateEditorConfig = Stream.merge(
+    Stream.fromEffect(launcher.resolveAvailableEditors()).pipe(
+      Stream.filter(
+        (editors) =>
+          editors.join() !== config.availableEditors.join() ||
+          (editors.includes("file-manager") && config.shellRevealInFileManagerKind === undefined),
+      ),
     ),
+    pluginEditorChanges.pipe(
+      Stream.changesWith((previous, next) => sameJsonValue(previous, next)),
+      Stream.drop(1),
+      Stream.mapEffect(() => launcher.resolveAvailableEditors()),
+    ),
+  ).pipe(
     // Unbounded, unlike the snapshot: this exists to deliver a probe that
-    // outlasts the snapshot's timeout.
+    // outlasts the snapshot's timeout, or reacts when runtime editor plugins change.
     Stream.mapEffect((editors) =>
       resolveEditorConfig(editors, launcher.resolveFileManagerRevealKind()),
-    ),
-    Stream.filter(
-      (editorConfig) =>
-        editorConfig.availableEditors.join() !== config.availableEditors.join() ||
-        editorConfig.shellRevealInFileManagerKind !== config.shellRevealInFileManagerKind,
     ),
     Stream.map((editorConfig) => ({ type: "editorsResolved" as const, editorConfig })),
   );
@@ -486,6 +492,13 @@ const withLateConfigDiscovery = <E, R>(
       (current, event): readonly [ClientServerConfig, ReadonlyArray<ServerConfigStreamEvent>] => {
         switch (event.type) {
           case "editorsResolved": {
+            if (
+              event.editorConfig.availableEditors.join() === current.availableEditors.join() &&
+              event.editorConfig.shellRevealInFileManagerKind ===
+                current.shellRevealInFileManagerKind
+            ) {
+              return [current, []];
+            }
             const {
               availableEditors: _editors,
               shellRevealInFileManager: _reveal,
@@ -1229,6 +1242,7 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.subscribeServerConfig,
   WS_METHODS.serverGetSettings,
   WS_METHODS.serverUpdateSettings,
+  WS_METHODS.serverSetPluginEnabled,
   WS_METHODS.serverUpsertKeybinding,
   WS_METHODS.serverRemoveKeybinding,
   WS_METHODS.serverRefreshProviders,
@@ -2249,6 +2263,7 @@ export const layerServerConfigWsRpc = (options: {
       const { currentSession, settingsClient, directFileAttachments } = options;
       const keybindings = yield* Keybindings.Keybindings;
       const featureFlags = yield* FeatureFlags.FeatureFlags;
+      const environmentPlugins = yield* EnvironmentPlugins.EnvironmentPluginsService;
       const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
       const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
       const remoteOpenTargets = yield* RemoteOpenTargets.RemoteOpenTargets;
@@ -2448,6 +2463,7 @@ export const layerServerConfigWsRpc = (options: {
           Effect.map(serverSettings.getSettings, (settings) =>
             ServerSettings.redactServerSettingsForClient(settings, settingsClient),
           ),
+        [WS_METHODS.serverSetPluginEnabled]: (input) => environmentPlugins.setPluginEnabled(input),
         [WS_METHODS.serverUpdateSettings]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* ({
@@ -2625,6 +2641,15 @@ export const layerServerConfigWsRpc = (options: {
                 ? Stream.empty
                 : yield* keybindings.subscribeChanges;
               const settingsChanges = yield* serverSettings.subscribeChanges;
+              const pluginChanges = yield* environmentPlugins.subscribeChanges;
+              const pluginEditorQueue =
+                input.runtimePlugins === true
+                  ? yield* Queue.unbounded<ReadonlyArray<PluginEditorDescriptor>>()
+                  : null;
+              const pluginEditorChanges =
+                pluginEditorQueue !== null
+                  ? Stream.fromQueue(pluginEditorQueue)
+                  : pluginChanges.pipe(Stream.map((catalog) => catalog.pluginEditors));
               const remoteTargets = yield* Effect.forkScoped(remoteOpenTargets.resolveTargets(), {
                 startImmediately: true,
               });
@@ -2712,6 +2737,20 @@ export const layerServerConfigWsRpc = (options: {
                       })),
                     )
                   : Stream.empty;
+              const pluginUpdates =
+                pluginEditorQueue !== null
+                  ? pluginChanges.pipe(
+                      Stream.tap((catalog) =>
+                        Queue.offer(pluginEditorQueue, catalog.pluginEditors),
+                      ),
+                      Stream.map((payload) => ({
+                        version: 1 as const,
+                        type: "pluginsUpdated" as const,
+                        payload,
+                      })),
+                      Stream.ensuring(Queue.shutdown(pluginEditorQueue)),
+                    )
+                  : Stream.empty;
               const usageLimitSourceUpdates =
                 input.usageLimitSources === true
                   ? usageLimitSources.streamChanges.pipe(
@@ -2751,7 +2790,10 @@ export const layerServerConfigWsRpc = (options: {
                     settingsUpdates,
                     Stream.merge(
                       environmentThemeUpdates,
-                      Stream.merge(usageLimitSourceUpdates, hostPressureUpdates),
+                      Stream.merge(
+                        pluginUpdates,
+                        Stream.merge(usageLimitSourceUpdates, hostPressureUpdates),
+                      ),
                     ),
                   ),
                 ),
@@ -2775,6 +2817,7 @@ export const layerServerConfigWsRpc = (options: {
                   resolveFileManagerRevealKind: () =>
                     externalLauncher.resolveSettledFileManagerRevealKind(),
                 },
+                pluginEditorChanges,
                 { resolveTargets: () => remoteOpenTargets.resolveSettledTargets() },
                 { resolve: () => directDiscovery.settled },
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
@@ -4659,6 +4702,7 @@ const layerWsRpc = (
                 input.resource._tag === "attachment" ||
                 input.resource._tag === "native-app-icon" ||
                 input.resource._tag === "environment-theme-background" ||
+                input.resource._tag === "plugin-asset" ||
                 input.resource._tag === "tool-output-image" ||
                 input.resource._tag === SOURCE_CONTROL_MEDIA_ASSET ||
                 // A network path is served only from the thread's project, looked up below.

@@ -2986,6 +2986,21 @@
   "a9406cb603a18154": "Images jointes",
   "d18a37db2d462005": ["Fichier : ", ["name"]],
   "27a6b1d0f7d6626c": "Nouveau fil",
+  "fd2bbe0d214f4977": ["Limite de clés de stockage du plugin (", ["limit"], ") atteinte."],
+  "e899ae0aca05bd1f": "La requête vers l’hôte du plugin a échoué.",
+  "78e27a6dccdb0b19": "Les notifications toast ne sont pas disponibles sur cet hôte.",
+  "c94063e4e9103161": "L’ouverture de fichiers n’est pas disponible sur cet hôte.",
+  "4d6a8d6ccae7574d": "La session actuelle ne dispose pas du champ d’application orchestration:operate.",
+  "c8b478a0c0b645da": "L’envoi de prompts n’est pas disponible sur cet hôte.",
+  "7f3372beb21bbe87": "L’ouverture d’URL externes n’est pas disponible sur cet hôte.",
+  "e69e0f1e50c8bdf5": "Requête du pont de plugin mal formée.",
+  "c48822880fb72b03": [
+    "Le plugin « ",
+    ["pluginId"],
+    " » ne dispose pas de l’autorisation requise « ",
+    ["permission"],
+    " »."
+  ],
   "65a50986c7272583": "Lecture seule",
   "9de35f14a75f98a8": "Vous avez le contrôle",
   "643c9b87c32198a6": "L’agent a le contrôle",
@@ -6755,6 +6770,9 @@
   "6e63446be265174c": "Ouvrir les tickets",
   "c239ef746faef305": "Utiliser T3 Code dans une autre app (MCP)",
   "c4a57796810f295b": "Ouvrir les workflows",
+  "cb34fbff9368a3a7": ["Ouvrir le plugin : ", ["plugin"], " (", ["environment"], ")"],
+  "648435108f3e811d": ["Ouvrir le plugin : ", ["plugin"]],
+  "11eb13cd6edf299f": ["Ouvrir le panneau du plugin : ", ["plugin"]],
   "cb786d50180baabf": "Ouvrir l’utilisation",
   "43bf8f748f083289": "Activer la zone de travail suivante",
   "b67bb846c01caafa": "Activer la zone de travail précédente",
@@ -10456,6 +10474,15 @@
   "41a63028636d3638": "Mettez à jour le serveur T3 Code de cet environnement pour parcourir les pull requests.",
   "9d4dd7d1d3c2c1bf": "Tickets indisponibles",
   "c9036646186708d6": "Mettez à jour le serveur T3 Code de cet environnement pour parcourir les tickets.",
+  "f2c23d8b059b5184": [
+    "Le panneau du plugin ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " est désactivé ou indisponible."
+  ],
+  "8f4518fc40bd4111": "Fermer l’onglet",
   "d11234c744676a1e": ["Afficher ", ["label"]],
   "993dcd04611f9571": "Enregistrer de façon sécurisée",
   "c4e024a0269050de": ["Supprimer la discussion annexe « ", ["title"], " » ?"],
@@ -13526,6 +13553,45 @@
   "7f5a37821edc1814": "Autorisé",
   "86a2917f997a6e61": "Autoriser",
   "7293917d0331ceb3": "Impossible de vérifier les autorisations. Nous réessaierons automatiquement.",
+  "8043f267ede392d9": "L’ouverture de fichiers n’est pas disponible dans cette vue.",
+  "4ddb8b37a1ce31b2": "L’envoi de prompts n’est pas disponible dans cette vue.",
+  "b353ddeb8f7494b5": "Cette connexion ne peut pas ouvrir de fichiers dans un éditeur externe.",
+  "8adc98c2df1425f5": "Aucun éditeur disponible n’a été trouvé pour ouvrir ce fichier.",
+  "cc8f4a7f200b121b": "Impossible d’ouvrir le fichier.",
+  "d82e1393b5ea5ec7": "Cette connexion ne peut pas envoyer de prompts à une conversation.",
+  "bd90434b8596f129": "Sélectionnez ou démarrez une conversation avant d’envoyer un prompt.",
+  "40b599f048fe385f": "Impossible d’envoyer le prompt.",
+  "99f5b6cce4b4961c": "Les liens externes des plugins doivent utiliser http(s).",
+  "4cb4e7726236bd87": [["plugin"], " : ", ["panel"]],
+  "98ca9c247f98e57b": [
+    "Impossible de charger ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")"
+  ],
+  "8c56199a15cd9899": "Chargement du plugin…",
+  "8a5fa394b9546b50": "Fil d’Ariane du plugin",
+  "c4d9db19446d56e0": "Paramètres des plugins",
+  "ebf33274ee2bbd52": "Plugins",
+  "cd4c91fb1798319a": "Connectez l’environnement pour ouvrir ce plugin.",
+  "2e40d1481cc0f917": "Retour aux conversations",
+  "606333eb1a6cd807": [
+    "Le plugin ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " est actuellement désactivé."
+  ],
+  "f95434526ad2903f": "Ce panneau du plugin est indisponible.",
+  "c96bdb5ebcb75c88": "Gérer les plugins",
   "7bf72c5da65c0021": "Impossible de mettre à jour la saisie vocale des annotations",
   "78c2fb198de6b9b1": "Navigation",
   "7a48cfcf7874524b": "Précédent",
@@ -18045,6 +18111,49 @@
   "dfabc4c20ab78d41": "Aucune licence ne correspond à cette recherche.",
   "a6f0345697704afa": "Chargement des mentions open source…",
   "b52370a0dcac31a2": "Rejouer l’aperçu de l’animation du panneau",
+  "aaad0baf3fdc202c": "Échec de la mise à jour du plugin",
+  "5b718d9ae093a67a": "Impossible d’ouvrir le dossier des plugins",
+  "3330356df49e16c3": "Répertoire des plugins",
+  "8070b9c6541ef778": "Déposez des dossiers de plugins contenant un manifeste plugin.json dans ce répertoire sur l’hôte de l’environnement pour ajouter des éditeurs ou des panneaux à l’exécution sans recompiler.",
+  "8d33206836d58c05": "Dossier des plugins",
+  "92e13dade36733ec": "Connectez-vous à un environnement pour inspecter son répertoire de plugins.",
+  "a90fe31c3a50225b": "Plugins installés",
+  "b103f7da35397008": "Aucun plugin installé",
+  "afc016b414621ce6": "Ajoutez un sous-dossier de plugin dans le répertoire des plugins pour charger les éditeurs ou panneaux fournis.",
+  "c37bc749441a21a1": ["Activer ", ["plugin"]],
+  "b29f473745e3efdd": "Diagnostics des plugins",
+  "094934ee1e57196f": "Avertissements ou erreurs de validation provenant des manifestes du dossier des plugins.",
+  "4eb369bdc08b8895": "Plugin",
+  "7d2a7e68d954e401": "Ouvrir le dossier",
+  "9cf9b1ece4c7dbf1": [
+    "Plugins d’exécution détectés sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "d8839067ca6af2fb": [
+    "Éditeur : ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "ef8711fcd6194784": [
+    "Panneau : ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1fd704533855ba4a": [
+    "Autorisations : ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "1ecf552066a9867c": ["Envoyer ", ["signal"]],
   "7048eb1a797cac72": [
     "Envoyer ",
@@ -20669,6 +20778,10 @@
   "5351d8c32e601f49": "Sélection de la barre latérale",
   "4206a8260db40259": "Arrière-plan du terminal",
   "921e608e5fef7ef6": "Erreur",
+  "4a0c18c0035d0e4e": "Découverte",
+  "0e40f13ba31f6e74": "Manifeste",
+  "31e97044e4e3c269": "Activation",
+  "10c9a229801bec9e": "Conflit",
   "f9dacebb4b0c056b": [
     "« ",
     ["label"],
@@ -21365,6 +21478,7 @@
   "6cc80e231e32f6d3": "Raccourcis clavier",
   "c1d65ff684515b18": "Tâches planifiées",
   "6d094f19f872ffda": "Outils",
+  "60b330d6c0b5f65c": "Plugins",
   "d539069ef50b4453": "Gestion de versions et tickets",
   "e3c934558953f8ae": "Partage et accès",
   "cb42df13dee0dc91": "Secrets",
@@ -21520,6 +21634,7 @@
   "17705d2a5c2f4986": "actualiser disponibilité versions état d’authentification modèles sondes en arrière-plan secondes désactivé",
   "d0a704131bf21945": "outils tools mcp serveur ajouter modifier retirer connexion déconnexion oauth passerelle connecteur jeton révoquer",
   "152ac21fae301582": "importer mcp serveurs claude codex grok cursor kiro antigravity configuration",
+  "d8b74c7462a21017": "plugins extensions éditeurs externes panneaux rscode plugin.json dossier diagnostics",
   "9218dce2812c9f0d": "autoriser désactiver activer ouvrir piloter aperçu outils sessions remplacement par projet",
   "81aca3de1b2118ca": "appareil hôtes ssh distant mac mini identité clé connexion eas expo cloud simlock pool passerelle simulateurs locaux",
   "13af20be1cca2a7e": "Les agents peuvent utiliser les appareils",

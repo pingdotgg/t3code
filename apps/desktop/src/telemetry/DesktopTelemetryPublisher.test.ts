@@ -88,7 +88,9 @@ describe("DesktopTelemetryPublisher", () => {
               layerElectronApp([]),
               layerPower,
               layerHistory,
-              Layer.mock(ElectronShell.ElectronShell, {}),
+              Layer.mock(ElectronShell.ElectronShell, {
+                parseSafeExternalUrl: () => Option.none(),
+              }),
               Layer.succeed(DesktopShellEnvironment.DesktopShellEnvironment, {
                 installIntoProcess: Effect.succeed(true),
                 awaitDiscovery: Effect.succeed(true),

@@ -14,14 +14,17 @@ import {
 import { useProjects, useQuietThreadShell, useServerConfigs } from "~/state/entities";
 import type {
   ContextMenuItem,
-  EnvironmentId,
   IssueTrackerKind,
+  PluginPanelDescriptor,
   PreviewSessionSnapshot,
   ProjectId,
   PullRequestState,
   ResolvedKeybindingsConfig,
   ThreadId,
 } from "@t3tools/contracts";
+import { EnvironmentId, PluginId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import {
@@ -93,6 +96,7 @@ import {
   Menu,
   MenuItem,
   MenuPopup,
+  MenuSeparator,
   MenuShortcut,
   MenuSub,
   MenuSubPopup,
@@ -129,6 +133,7 @@ import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { PluginPanelIcon } from "./plugins/PluginPanelIcon";
 
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;
@@ -197,6 +202,8 @@ export interface RightPanelTabsProps {
   /** Overrides the default reason while side chats are available but cannot start. */
   sideChatDisabledReason?: string | null;
   pullRequestStatusSeeds?: Readonly<Record<string, PullRequestTabStatusSeed>>;
+  pluginPanels?: ReadonlyArray<PluginPanelDescriptor>;
+  onOpenPluginPanel?: (panel: PluginPanelDescriptor) => void;
   children: ReactNode;
 }
 
@@ -388,6 +395,9 @@ function RightPanelEmptyState(props: {
   subagentsAvailable: boolean;
   sideChatAvailable: boolean;
   sideChatDisabledReason: string | null;
+  environmentId: EnvironmentId | null;
+  pluginPanels: ReadonlyArray<PluginPanelDescriptor>;
+  onOpenPluginPanel?: ((panel: PluginPanelDescriptor) => void) | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -646,6 +656,24 @@ function RightPanelEmptyState(props: {
               />
             ),
           )}
+          {props.pluginPanels.map((panel) => (
+            <button
+              key={`plugin:${panel.pluginId}:${panel.id}`}
+              type="button"
+              onClick={() => props.onOpenPluginPanel?.(panel)}
+              className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors hover:bg-accent/60"
+            >
+              <span className="relative inline-flex shrink-0">
+                <PluginPanelIcon
+                  environmentId={props.environmentId}
+                  pluginId={panel.pluginId}
+                  iconRelativePath={panel.iconRelativePath}
+                  className="size-4"
+                />
+              </span>
+              <span className="min-w-0 flex-1 truncate">{panel.title}</span>
+            </button>
+          ))}
         </div>
       </div>
     </div>
@@ -687,6 +715,8 @@ function surfaceTitle(
       // Until the thread's own title loads.
       return resolve(msg("Thread"));
     case "workflow-run":
+      return surface.title;
+    case "plugin":
       return surface.title;
     case "linked-thread":
       return linkedThreadTitle(surface, resolve(msg`Thread on ${{ label: surface.label }}`));
@@ -735,6 +765,9 @@ function previewFaviconOf(
   return { url, capturedUrl };
 }
 
+const decodeSurfaceEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
+const decodeSurfacePluginId = Schema.decodeUnknownOption(PluginId);
+
 function SurfaceIcon({
   surface,
   previewUrl,
@@ -743,6 +776,7 @@ function SurfaceIcon({
   environmentId,
   pullRequestStatusSeed,
   subagentsStatus,
+  pluginPanels,
 }: {
   surface: RightPanelSurface;
   previewUrl: string | null;
@@ -751,6 +785,7 @@ function SurfaceIcon({
   environmentId: EnvironmentId | null;
   pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
   subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
+  pluginPanels: ReadonlyArray<PluginPanelDescriptor>;
 }) {
   switch (surface.kind) {
     case "preview":
@@ -803,6 +838,25 @@ function SurfaceIcon({
       return <MessagesSquare className="size-3 shrink-0" />;
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
+
+    case "plugin": {
+      const panel = pluginPanels.find(
+        (candidate) => candidate.pluginId === surface.pluginId && candidate.id === surface.panelId,
+      );
+      return (
+        <PluginPanelIcon
+          environmentId={
+            surface.environmentId
+              ? (Option.getOrNull(decodeSurfaceEnvironmentId(surface.environmentId)) ??
+                environmentId)
+              : environmentId
+          }
+          pluginId={Option.getOrNull(decodeSurfacePluginId(surface.pluginId))}
+          iconRelativePath={panel?.iconRelativePath}
+          className="size-3"
+        />
+      );
+    }
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />
@@ -1058,6 +1112,7 @@ function RightPanelTab(
     environmentId: EnvironmentId | null;
     pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
     subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
+    pluginPanels: ReadonlyArray<PluginPanelDescriptor>;
     renaming: boolean;
     canRename: boolean;
     ownsDesktopTitleBar: boolean;
@@ -1130,6 +1185,7 @@ function RightPanelTab(
           environmentId={props.environmentId}
           pullRequestStatusSeed={props.pullRequestStatusSeed}
           subagentsStatus={props.subagentsStatus}
+          pluginPanels={props.pluginPanels}
         />
         {props.pending ? (
           <span
@@ -1430,7 +1486,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         ]
       : []),
   ] as const;
-  const canAddSurface = addSurfaceActions.some((action) => action.available);
+  const rightPanelPluginPanels = (props.pluginPanels ?? []).filter(
+    (panel) => panel.location === "right-panel",
+  );
+  const canAddSurface =
+    addSurfaceActions.some((action) => action.available) || rightPanelPluginPanels.length > 0;
 
   if ((props.open === false || !canAddSurface) && addSurfaceMenuOpen) setAddSurfaceMenuOpen(false);
 
@@ -1793,6 +1853,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       environmentId={props.environmentId}
                       pullRequestStatusSeed={props.pullRequestStatusSeeds?.[surface.id]}
                       subagentsStatus={props.subagentsStatus}
+                      pluginPanels={rightPanelPluginPanels}
                       renaming={renamingDevice === surface.id}
                       canRename={props.onRenameDevice !== undefined}
                       ownsDesktopTitleBar={ownsDesktopTitleBar}
@@ -1895,6 +1956,21 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         </SurfaceMenuItem>
                       );
                     })}
+                    {rightPanelPluginPanels.length > 0 ? <MenuSeparator /> : null}
+                    {rightPanelPluginPanels.map((panel) => (
+                      <MenuItem
+                        key={`plugin:${panel.pluginId}:${panel.id}`}
+                        onClick={() => props.onOpenPluginPanel?.(panel)}
+                      >
+                        <PluginPanelIcon
+                          environmentId={props.environmentId}
+                          pluginId={panel.pluginId}
+                          iconRelativePath={panel.iconRelativePath}
+                          className="size-3.5"
+                        />
+                        {panel.title}
+                      </MenuItem>
+                    ))}
                   </MenuPopup>
                 </Menu>
               ) : null}
@@ -1985,6 +2061,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             subagentsAvailable={props.subagentsAvailable === true}
             sideChatAvailable={props.sideChatAvailable === true}
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
+            environmentId={props.environmentId}
+            pluginPanels={rightPanelPluginPanels}
+            onOpenPluginPanel={props.onOpenPluginPanel}
           />
         ) : (
           props.children

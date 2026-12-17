@@ -359,6 +359,9 @@ function layerTest(input: {
               input.openedExternalUrls?.push(url);
               return true;
             }),
+          parseSafeExternalUrl: (rawUrl) => ElectronShell.parseSafeExternalUrl(rawUrl),
+          setPluginEditors: () => Effect.void,
+          getPluginEditors: Effect.succeed([]),
           openSystemSettings: () => Effect.succeed(true),
           copyText: input.onCopyText ?? (() => Effect.void),
           showItemInFolder: () => Effect.void,

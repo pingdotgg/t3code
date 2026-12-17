@@ -19,6 +19,11 @@ describe("WebSocket RPC contracts", () => {
     ).toBe(true);
     expect(
       Exit.isSuccess(
+        decodeAsset({ relativeUrl: "/api/assets/token.sig/ui/index.html", expiresAt }),
+      ),
+    ).toBe(true);
+    expect(
+      Exit.isSuccess(
         decodeUpload({
           relativeUrl: "/api/attachments/upload/token.sig",
           expiresAt,
@@ -33,6 +38,8 @@ describe("WebSocket RPC contracts", () => {
       "https://other.example/document",
       "//other.example/document",
       "/api/assets/token/../../../other",
+      "/api/assets/token/ui/../other",
+      "/api/assets/token/ui//index.html",
     ]) {
       expect(Exit.isFailure(decodeAsset({ relativeUrl, expiresAt }))).toBe(true);
       expect(

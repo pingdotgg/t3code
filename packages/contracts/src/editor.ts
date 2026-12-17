@@ -4,11 +4,12 @@ import { PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 export const EditorLaunchStyle = Schema.Literals(["direct-path", "goto", "line-column"]);
 export type EditorLaunchStyle = typeof EditorLaunchStyle.Type;
 
-type EditorDefinition = {
+export type EditorDefinition = {
   readonly id: string;
   readonly label: string;
   readonly commands: readonly [string, ...string[]] | null;
   readonly baseArgs?: readonly string[];
+  readonly installNames?: readonly string[];
   readonly launchStyle: EditorLaunchStyle;
   readonly remoteScheme?: string;
   readonly jetbrainsProductCode?: string;
@@ -149,8 +150,54 @@ export const EDITORS = [
   { id: "devin", label: "Devin", commands: ["devin-desktop"], launchStyle: "goto" },
 ] as const satisfies ReadonlyArray<EditorDefinition>;
 
-export const EditorId = Schema.Literals(EDITORS.map((e) => e.id));
+export const BUILT_IN_EDITOR_IDS = EDITORS.map((editor) => editor.id);
+
+export const BuiltInEditorId = Schema.Literals(BUILT_IN_EDITOR_IDS);
+export type BuiltInEditorId = typeof BuiltInEditorId.Type;
+
+const BUILT_IN_EDITOR_ID_SET: ReadonlySet<string> = new Set(BUILT_IN_EDITOR_IDS);
+
+export const isBuiltInEditorId = (id: string): id is BuiltInEditorId =>
+  BUILT_IN_EDITOR_ID_SET.has(id);
+
+const EDITOR_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+
+export const EditorId = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(64),
+  Schema.isPattern(EDITOR_ID_PATTERN),
+);
 export type EditorId = typeof EditorId.Type;
+
+export interface ExternalEditorDescriptor {
+  readonly id: EditorId;
+  readonly label: string;
+  readonly commands: readonly [string, ...string[]] | null;
+  readonly baseArgs?: readonly string[];
+  readonly installNames?: readonly string[];
+  readonly launchStyle: EditorLaunchStyle;
+  readonly remoteScheme?: string;
+  readonly jetbrainsProductCode?: string;
+  readonly pluginId?: string;
+  readonly iconRelativePath?: string;
+}
+
+export const mergeExternalEditors = (
+  extraEditors: ReadonlyArray<ExternalEditorDescriptor> = [],
+): ReadonlyArray<ExternalEditorDescriptor> => {
+  if (extraEditors.length === 0) {
+    return EDITORS;
+  }
+  const seen = new Set<string>(BUILT_IN_EDITOR_IDS);
+  const merged: Array<ExternalEditorDescriptor> = [...EDITORS];
+  for (const editor of extraEditors) {
+    if (seen.has(editor.id)) {
+      continue;
+    }
+    seen.add(editor.id);
+    merged.push(editor);
+  }
+  return merged;
+};
 
 export const FileManagerRevealKind = Schema.Literals(["finder", "file-explorer", "files"]);
 export type FileManagerRevealKind = typeof FileManagerRevealKind.Type;
@@ -173,44 +220,76 @@ export const LaunchEditorInput = Schema.Struct({
 });
 export type LaunchEditorInput = typeof LaunchEditorInput.Type;
 
-const remoteSchemeOf = (editor: EditorDefinition): string | undefined =>
+const remoteSchemeOf = (editor: ExternalEditorDescriptor): string | undefined =>
   editor.remoteScheme ?? (editor.jetbrainsProductCode === undefined ? undefined : "jetbrains");
 
 export const REMOTE_CAPABLE_EDITOR_IDS: ReadonlyArray<EditorId> = EDITORS.flatMap((editor) =>
   remoteSchemeOf(editor) !== undefined ? [editor.id] : [],
 );
 
-export const remoteSchemeForEditor = (id: EditorId): string | undefined => {
-  const editor = EDITORS.find((candidate) => candidate.id === id);
+export const remoteSchemeForEditor = (
+  editorOrId: EditorId | ExternalEditorDescriptor,
+  editors: ReadonlyArray<ExternalEditorDescriptor> = EDITORS,
+): string | undefined => {
+  const editor =
+    typeof editorOrId === "string"
+      ? editors.find((candidate) => candidate.id === editorOrId)
+      : editorOrId;
   return editor === undefined ? undefined : remoteSchemeOf(editor);
 };
 
 // `goto` editors share VS Code's `file:line:col` addressing, so their remote schemes also open
 // a local file as `<scheme>://file/<absolute path>[:line[:col]]`. Zed and JetBrains differ.
-export const LOCAL_FILE_LINK_SCHEMES: ReadonlyArray<string> = EDITORS.flatMap((editor) =>
-  editor.launchStyle === "goto" && "remoteScheme" in editor ? [editor.remoteScheme] : [],
-);
+export const localFileLinkSchemes = (
+  editors: ReadonlyArray<ExternalEditorDescriptor> = EDITORS,
+): ReadonlyArray<string> =>
+  Array.from(
+    new Set(
+      editors.flatMap((editor) =>
+        editor.launchStyle === "goto" && editor.remoteScheme !== undefined
+          ? [editor.remoteScheme]
+          : [],
+      ),
+    ),
+  );
 
-export const isLocalEditorFileUrl = (url: URL): boolean =>
-  LOCAL_FILE_LINK_SCHEMES.includes(url.protocol.slice(0, -1)) &&
-  url.host === "file" &&
-  url.username.length === 0 &&
-  url.password.length === 0 &&
-  url.pathname.length > 1;
+export const LOCAL_FILE_LINK_SCHEMES: ReadonlyArray<string> = localFileLinkSchemes();
+
+export const isLocalEditorFileUrl = (
+  url: URL,
+  editors?: ReadonlyArray<ExternalEditorDescriptor>,
+): boolean => {
+  const schemes = editors === undefined ? LOCAL_FILE_LINK_SCHEMES : localFileLinkSchemes(editors);
+  return (
+    schemes.includes(url.protocol.slice(0, -1)) &&
+    url.host === "file" &&
+    url.username.length === 0 &&
+    url.password.length === 0 &&
+    url.pathname.length > 1
+  );
+};
 
 export const buildRemoteOpenUrl = (input: {
-  readonly editor: EditorId;
+  readonly editor: EditorId | ExternalEditorDescriptor;
   readonly host: string;
   readonly username?: string;
   readonly absolutePath: string;
   readonly isFile?: boolean;
+  readonly editors?: ReadonlyArray<ExternalEditorDescriptor>;
 }): string | undefined => {
-  const scheme = remoteSchemeForEditor(input.editor);
+  const editorList: ReadonlyArray<ExternalEditorDescriptor> = input.editors ?? EDITORS;
+  const editor: ExternalEditorDescriptor | undefined =
+    typeof input.editor === "string"
+      ? editorList.find((candidate) => candidate.id === input.editor)
+      : input.editor;
+  if (editor === undefined) {
+    return undefined;
+  }
+  const scheme = remoteSchemeOf(editor);
   if (scheme === undefined) {
     return undefined;
   }
-  const editor = EDITORS.find((candidate) => candidate.id === input.editor);
-  if (editor !== undefined && "jetbrainsProductCode" in editor) {
+  if (editor.jetbrainsProductCode !== undefined) {
     const params = new URLSearchParams({
       h: input.host,
       launchIde: "true",
@@ -226,7 +305,7 @@ export const buildRemoteOpenUrl = (input: {
   const posixPath = input.absolutePath.replaceAll("\\", "/");
   const rootedPath = posixPath.startsWith("/") ? posixPath : `/${posixPath}`;
   const encodedHost = encodeURIComponent(input.host);
-  if (input.editor === "zed") {
+  if (editor.id === "zed") {
     // Zed roots paths on the system drive, so omit the Windows drive prefix.
     const zedPath = /^[Cc]:[\\/]/.test(input.absolutePath) ? rootedPath.slice(3) : rootedPath;
     const encodedZedPath = zedPath.split("/").map(encodeURIComponent).join("/");

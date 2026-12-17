@@ -103,6 +103,7 @@ import {
   type EnvironmentId,
   type MessageId,
   type ModelSelection,
+  type PluginPanelDescriptor,
   type PreviewAnnotationPayload,
   ProviderInstanceId,
   type ServerProvider,
@@ -2057,6 +2058,9 @@ export default function ChatView(props: ChatViewProps) {
   const openInEnvironmentId = activeThread?.environmentId ?? environmentId;
   const availableEditors =
     useAtomValue(serverEnvironment.configValueAtom(openInEnvironmentId))?.availableEditors ?? [];
+  const rightPanelPluginPanels: ReadonlyArray<PluginPanelDescriptor> = useAtomValue(
+    serverEnvironment.pluginPanelsAtom(openInEnvironmentId),
+  ).filter((panel) => panel.location === "right-panel");
   const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
   const remoteOpenState = useRemoteOpenState(openInEnvironmentId);
   const showOpenInPicker = shouldShowOpenInPicker({
@@ -2872,6 +2876,7 @@ export default function ChatView(props: ChatViewProps) {
     onOpenToolDiffStable,
     openChangesFromThreadPanelStable,
     openFileSurfaceStable,
+    openPluginPanelSurfaceStable,
     toggleRightPanelMaximizedStable,
     toggleRightPanelStable,
     toggleThreadPanelStable,
@@ -3929,6 +3934,10 @@ export default function ChatView(props: ChatViewProps) {
       onSendAnnotation={sendPreviewAnnotationStable}
       onCloseSurface={closeRightPanelSurface}
       sideChatParentPanel={sideChatParentPanel}
+      activeThreadId={isServerThread ? activeThreadId : null}
+      activeThreadTitle={isServerThread ? activeThread.title : null}
+      activeWorktreePath={activeThread.worktreePath}
+      onSendPluginPrompt={isServerThread ? sendAppMessageStable : undefined}
       onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
       onOpenInMainView={openSurfaceInMainView}
       terminal={{
@@ -4821,6 +4830,8 @@ export default function ChatView(props: ChatViewProps) {
           subagentsStatus={subagentsTabStatus}
           sideChatAvailable={sideChat.available}
           sideChatDisabledReason={sideChatDisabledReason}
+          pluginPanels={rightPanelPluginPanels}
+          onOpenPluginPanel={openPluginPanelSurfaceStable}
         >
           {rightPanelContent}
         </ChatRightPanel>

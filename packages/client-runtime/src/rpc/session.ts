@@ -189,6 +189,7 @@ export interface RpcSessionOptions {
   readonly keybindingsOverridesOnly?: boolean;
   readonly sparseSettings?: boolean;
   readonly environmentThemes?: boolean | ((target: ConnectionTarget) => boolean);
+  readonly runtimePlugins?: boolean | ((target: ConnectionTarget) => boolean);
   readonly usageLimitSources?: boolean;
   readonly hostPressure?: boolean;
   readonly usageLimitsCommand?: boolean;
@@ -227,6 +228,7 @@ type EnvironmentThemesUpdatedEvent = Extract<
   ServerConfigStreamEvent,
   { readonly type: "environmentThemesUpdated" }
 >;
+type PluginsUpdatedEvent = Extract<ServerConfigStreamEvent, { readonly type: "pluginsUpdated" }>;
 type UsageLimitSourcesUpdatedEvent = Extract<
   ServerConfigStreamEvent,
   { readonly type: "usageLimitSourcesUpdated" }
@@ -240,6 +242,7 @@ interface ServerConfigReplayState {
   readonly projection: ServerConfigProjection;
   readonly revision: number;
   readonly themesEvent: EnvironmentThemesUpdatedEvent | undefined;
+  readonly pluginsEvent: PluginsUpdatedEvent | undefined;
   readonly sourcesEvent: UsageLimitSourcesUpdatedEvent | undefined;
   readonly pressureEvent: HostPressureUpdatedEvent | undefined;
 }
@@ -261,6 +264,7 @@ function serverConfigReplayEvents(
   return [
     snapshot,
     ...(state.themesEvent === undefined ? [] : [state.themesEvent]),
+    ...(state.pluginsEvent === undefined ? [] : [state.pluginsEvent]),
     ...(state.sourcesEvent === undefined ? [] : [state.sourcesEvent]),
     ...(state.pressureEvent === undefined ? [] : [state.pressureEvent]),
   ];
@@ -322,11 +326,16 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       typeof options.environmentThemes === "function"
         ? options.environmentThemes(target)
         : options.environmentThemes === true;
+    const runtimePlugins =
+      typeof options.runtimePlugins === "function"
+        ? options.runtimePlugins(target)
+        : options.runtimePlugins === true;
     return {
       ...(options.omitKeybindings === true ? { omitKeybindings: true } : {}),
       ...(keybindingsOverridesOnly ? { keybindingsOverridesOnly: true } : {}),
       ...(options.sparseSettings === true ? { sparseSettings: true } : {}),
       ...(environmentThemes ? { environmentThemes: true } : {}),
+      ...(runtimePlugins ? { runtimePlugins: true } : {}),
       ...(options.usageLimitSources === true ? { usageLimitSources: true } : {}),
       ...(options.hostPressure === true ? { hostPressure: true } : {}),
       ...(options.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
@@ -714,6 +723,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
               }),
               themesEvent:
                 event.type === "environmentThemesUpdated" ? event : previous?.themesEvent,
+              pluginsEvent: event.type === "pluginsUpdated" ? event : previous?.pluginsEvent,
               sourcesEvent:
                 event.type === "usageLimitSourcesUpdated"
                   ? event

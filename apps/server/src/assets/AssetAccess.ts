@@ -1,6 +1,8 @@
 import type { AssetResource } from "@t3tools/contracts";
 import {
   AssetAttachmentNotFoundError,
+  AssetPluginAssetNotFoundError,
+  AssetPluginAssetValidationError,
   AssetSourceControlMediaUrlValidationError,
   AssetPreviewTypeValidationError,
   AssetProjectFaviconInspectionError,
@@ -13,6 +15,8 @@ import {
   AssetWorkspacePathValidationError,
   AssetWorkspaceResolutionError,
   AssetWorkspaceRootNormalizationError,
+  PluginCsp,
+  PluginId,
   SOURCE_CONTROL_MEDIA_ASSET,
   ThreadId,
   NativeAppIconReference,
@@ -28,6 +32,7 @@ import {
 } from "@t3tools/shared/filePreview";
 import { readImageDimensions, type ImageDimensions } from "@t3tools/shared/imageDimensions";
 import { MCP_APP_MAX_HTML_BYTES } from "@t3tools/shared/mcpApp";
+import { normalizePluginRelativePathInput } from "@t3tools/shared/pluginManifest";
 import {
   isProjectFaviconPath,
   PROJECT_FAVICON_FALLBACK_MARKER,
@@ -49,6 +54,7 @@ import * as AssetSigner from "./AssetSigner.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as EnvironmentPlugins from "../environmentPlugins.ts";
 import { findThemeBackground } from "../environmentTheme.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -193,6 +199,15 @@ const AssetClaimsSchema = Schema.Union([
   }),
   Schema.Struct({
     version: Schema.Literal(1),
+    kind: Schema.Literal("plugin-asset"),
+    pluginId: PluginId,
+    pluginDirRealPath: Schema.String,
+    csp: Schema.optionalKey(PluginCsp),
+    revision: Schema.optionalKey(Schema.String),
+    expiresAt: Schema.Number,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
     kind: Schema.Literal("tool-output-image"),
     threadId: ThreadId,
     itemId: TurnItemId,
@@ -223,8 +238,9 @@ export type ResolvedAsset =
       readonly fileName?: string;
       readonly mimeType?: string;
       readonly file?: OpenMediaFile;
-      readonly renderIntent?: "mcp-app" | "file-preview";
+      readonly renderIntent?: "mcp-app" | "file-preview" | "plugin-asset";
       readonly mcpAppDocumentProof?: string;
+      readonly pluginCsp?: PluginCsp;
     }
   | {
       readonly kind: "bytes";
@@ -238,6 +254,16 @@ export type ResolvedAsset =
       readonly repository?: string;
       readonly expiresAt: number;
     };
+
+const isStrictlyWithinDirectory = (path: Path.Path, candidate: string, root: string) => {
+  const relative = path.relative(root, candidate);
+  return (
+    relative !== "" &&
+    relative !== ".." &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
+  );
+};
 
 function decodeClaims(encodedPayload: string): AssetClaims | null {
   try {
@@ -935,6 +961,94 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       fileName = `${input.resource.themeId}-background`;
       break;
     }
+    case "plugin-asset": {
+      const config = yield* ServerConfig.ServerConfig;
+      const pluginId = input.resource.pluginId;
+      const normalizedRelPath = normalizePluginRelativePathInput(input.resource.path);
+      const segments = normalizedRelPath.split("/");
+      if (
+        segments.some(
+          (segment) =>
+            segment === "" ||
+            segment === "." ||
+            segment === ".." ||
+            segment.startsWith(".") ||
+            segment.includes("\\") ||
+            segment.includes("\0"),
+        )
+      ) {
+        return yield* new AssetPluginAssetValidationError({
+          resource: input.resource,
+          detail: "Relative path contains invalid or hidden segments.",
+        });
+      }
+      const pluginDirPath = path.join(config.pluginsDir, pluginId);
+      const pluginDirRealPath = Option.getOrNull(
+        yield* ProjectFaviconResolver.optionOnNotFound(canonicalPath(pluginDirPath)).pipe(
+          Effect.orElseSucceed(() => Option.none<string>()),
+        ),
+      );
+      if (pluginDirRealPath === null) {
+        return yield* new AssetPluginAssetNotFoundError({ resource: input.resource });
+      }
+      const pluginDirStat = yield* ProjectFaviconResolver.optionOnNotFound(
+        fileSystem.stat(pluginDirRealPath),
+      ).pipe(Effect.orElseSucceed(() => Option.none<FileSystem.File.Info>()));
+      if (Option.isNone(pluginDirStat) || pluginDirStat.value.type !== "Directory") {
+        return yield* new AssetPluginAssetNotFoundError({ resource: input.resource });
+      }
+      const candidatePath = path.resolve(pluginDirRealPath, ...segments);
+      const canonicalFile = Option.getOrNull(
+        yield* ProjectFaviconResolver.optionOnNotFound(canonicalPath(candidatePath)).pipe(
+          Effect.orElseSucceed(() => Option.none<string>()),
+        ),
+      );
+      if (canonicalFile === null) {
+        const linkStat = yield* ProjectFaviconResolver.optionOnNotFound(
+          fileSystem.lstat(candidatePath),
+        ).pipe(Effect.orElseSucceed(() => Option.none<FileSystem.File.Info>()));
+        if (Option.isSome(linkStat)) {
+          return yield* new AssetPluginAssetValidationError({
+            resource: input.resource,
+            detail: "Plugin asset path resolves outside the plugin directory.",
+          });
+        }
+        return yield* new AssetPluginAssetNotFoundError({ resource: input.resource });
+      }
+      if (!isStrictlyWithinDirectory(path, canonicalFile, pluginDirRealPath)) {
+        return yield* new AssetPluginAssetValidationError({
+          resource: input.resource,
+          detail: "Plugin asset path resolves outside the plugin directory.",
+        });
+      }
+      const openedRevision = yield* openMediaFile(canonicalFile).pipe(
+        Effect.map((file) => (file === null ? null : mediaFileRevision(file.info))),
+        Effect.scoped,
+        Effect.orElseSucceed(() => null),
+      );
+      if (openedRevision === null) {
+        return yield* new AssetPluginAssetNotFoundError({ resource: input.resource });
+      }
+      const pluginsService = yield* Effect.serviceOption(
+        EnvironmentPlugins.EnvironmentPluginsService,
+      );
+      const pluginCsp = Option.isSome(pluginsService)
+        ? (yield* pluginsService.value.current).plugins.find((plugin) => plugin.id === pluginId)
+            ?.csp
+        : undefined;
+      fileRevision = openedRevision;
+      claims = {
+        version: 1,
+        kind: "plugin-asset",
+        pluginId,
+        pluginDirRealPath,
+        ...(pluginCsp !== undefined ? { csp: pluginCsp } : {}),
+        revision: openedRevision,
+        expiresAt,
+      };
+      fileName = normalizedRelPath;
+      break;
+    }
     case "native-app-icon": {
       claims = {
         version: 1,
@@ -997,8 +1111,12 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
             ),
           )
       : undefined;
+  const encodedAssetSuffix =
+    claims.kind === "plugin-asset"
+      ? fileName.split("/").map(encodeURIComponent).join("/")
+      : encodeURIComponent(fileName);
   return {
-    relativeUrl: `${ASSET_ROUTE_PREFIX}/${token}/${encodeURIComponent(fileName)}`,
+    relativeUrl: `${ASSET_ROUTE_PREFIX}/${token}/${encodedAssetSuffix}`,
     expiresAt,
     ...(sourcePath !== undefined ? { sourcePath } : {}),
     ...(imageDimensions !== null ? { imageDimensions } : {}),
@@ -1125,6 +1243,53 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
     const nativeAppIconResolver = yield* NativeAppIconResolver.NativeAppIconResolver;
     const iconPath = yield* nativeAppIconResolver.resolve(claims.app);
     return iconPath ? ({ kind: "file", path: iconPath } satisfies ResolvedAsset) : null;
+  }
+
+  if (claims.kind === "plugin-asset") {
+    if (relativePath === "") return null;
+    const rawSegments = relativePath.split("/");
+    const decodedSegments: Array<string> = [];
+    for (const rawSegment of rawSegments) {
+      const decoded = decodeRelativePath(rawSegment);
+      if (
+        decoded === null ||
+        decoded === "" ||
+        decoded === "." ||
+        decoded === ".." ||
+        decoded.startsWith(".") ||
+        decoded.includes("/") ||
+        decoded.includes("\\") ||
+        decoded.includes("\0")
+      ) {
+        return null;
+      }
+      decodedSegments.push(decoded);
+    }
+    const path = yield* Path.Path;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const candidatePath = path.resolve(claims.pluginDirRealPath, ...decodedSegments);
+    const canonicalFile = Option.getOrNull(
+      yield* ProjectFaviconResolver.optionOnNotFound(canonicalPath(candidatePath)),
+    );
+    if (
+      canonicalFile === null ||
+      !isStrictlyWithinDirectory(path, canonicalFile, claims.pluginDirRealPath)
+    ) {
+      return null;
+    }
+    const info = yield* ProjectFaviconResolver.optionOnNotFound(fileSystem.stat(canonicalFile));
+    if (Option.isNone(info) || info.value.type !== "File") {
+      return null;
+    }
+    const openFile = yield* openMediaFile(canonicalFile).pipe(Effect.orElseSucceed(() => null));
+    if (openFile === null) return null;
+    return {
+      kind: "file",
+      path: canonicalFile,
+      file: openFile,
+      renderIntent: "plugin-asset",
+      ...(claims.csp !== undefined ? { pluginCsp: claims.csp } : {}),
+    } satisfies ResolvedAsset;
   }
 
   const decodedPath = decodeRelativePath(relativePath);

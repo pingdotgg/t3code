@@ -6,12 +6,13 @@ import {
   DesktopEnvironmentBootstrapSchema,
   DesktopMediaReadSchema,
   DesktopThemeSchema,
-  EDITORS,
   EditorId,
+  mergeExternalEditors,
   PickedThemeFileSchema,
   PickFolderOptionsSchema,
+  PluginEditorDescriptor,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
-  REMOTE_CAPABLE_EDITOR_IDS,
+  remoteSchemeForEditor,
   SystemSettingsPaneSchema,
   type DesktopEnvironmentBootstrap,
   type PickedThemeFile,
@@ -560,23 +561,35 @@ export const openSystemSettings = DesktopIpc.makeIpcMethod({
 
 const REMOTE_EDITOR_PROBE_CONCURRENCY = 8;
 
+export const setPluginEditors = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SET_PLUGIN_EDITORS_CHANNEL,
+  payload: Schema.Array(PluginEditorDescriptor),
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.setPluginEditors")(function* (editors) {
+    const shell = yield* ElectronShell.ElectronShell;
+    yield* shell.setPluginEditors(editors);
+  }),
+});
+
 export const probeRemoteEditors = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PROBE_REMOTE_EDITORS_CHANNEL,
   payload: Schema.Undefined,
   result: Schema.Array(EditorId),
   handler: Effect.fn("desktop.ipc.window.probeRemoteEditors")(function* () {
     const env = yield* HostProcess.Environment;
+    const shellOption = yield* Effect.serviceOption(ElectronShell.ElectronShell);
+    const pluginEditors = Option.isSome(shellOption)
+      ? yield* shellOption.value.getPluginEditors
+      : [];
+    const remoteEditors = mergeExternalEditors(pluginEditors).filter(
+      (editor) => remoteSchemeForEditor(editor) !== undefined,
+    );
     const resolved = yield* Effect.forEach(
-      REMOTE_CAPABLE_EDITOR_IDS,
-      (editorId) => {
-        const editor = EDITORS.find((editor) => editor.id === editorId);
-        return editor
-          ? resolveEditorCommand(editor, env).pipe(Effect.map(Option.isSome))
-          : Effect.succeed(false);
-      },
+      remoteEditors,
+      (editor) => resolveEditorCommand(editor, env).pipe(Effect.map(Option.isSome)),
       { concurrency: REMOTE_EDITOR_PROBE_CONCURRENCY },
     );
-    return REMOTE_CAPABLE_EDITOR_IDS.filter((_, index) => resolved[index]);
+    return remoteEditors.filter((_, index) => resolved[index]).map((editor) => editor.id);
   }),
 });
 

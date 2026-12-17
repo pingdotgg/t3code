@@ -2,11 +2,16 @@ import {
   connectionRoutes,
   type ConnectionRoute,
   type ConnectionTarget,
+  type EnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
 import {
+  mergeExternalEditors,
   REMOTE_CAPABLE_EDITOR_IDS,
+  remoteSchemeForEditor,
   type EditorId,
   type EnvironmentId,
+  type ExternalEditorDescriptor,
+  type PluginEditorDescriptor,
   type RemoteOpenTarget,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -150,6 +155,7 @@ const remoteOpenResolutionAtom = Atom.family((environmentId: EnvironmentId) =>
 );
 
 const UNRESOLVED_REMOTE_OPEN_ATOM = Atom.make(UNRESOLVED_REMOTE_OPEN);
+const EMPTY_ENVIRONMENT_PRESENTATION_ATOM = Atom.make<EnvironmentPresentation | null>(null);
 
 export function useRemoteOpenResolution(environmentId: EnvironmentId | null): RemoteOpenResolution {
   return useAtomValue(
@@ -169,21 +175,133 @@ export function remoteFallbackEditors(identity: BrowserIdentity): ReadonlyArray<
   return os === "iOS" || os === "Android" ? [] : REMOTE_FALLBACK_EDITORS;
 }
 
-// Probed once per page: installed editors rarely change, and the probe spawns processes.
-const remoteCapableEditorsAtom = Atom.make((get): ReadonlyArray<EditorId> => {
-  const probe = window.desktopBridge?.probeRemoteEditors;
-  probe?.().then(
-    (ids) => {
-      const remoteCapable = ids.filter((id) => REMOTE_CAPABLE_EDITOR_IDS.includes(id));
-      if (remoteCapable.length > 0) get.setSelf(remoteCapable);
-    },
-    () => undefined,
-  );
-  return remoteFallbackEditors(navigator);
+function pluginEditorsEqual(
+  left: ReadonlyArray<PluginEditorDescriptor>,
+  right: ReadonlyArray<PluginEditorDescriptor>,
+): boolean {
+  if (left.length !== right.length) return false;
+  return left.every((editor, index) => {
+    const other = right[index];
+    return (
+      other !== undefined &&
+      editor.pluginId === other.pluginId &&
+      editor.id === other.id &&
+      editor.label === other.label &&
+      editor.launchStyle === other.launchStyle &&
+      editor.remoteScheme === other.remoteScheme &&
+      editor.jetbrainsProductCode === other.jetbrainsProductCode &&
+      editor.commands.length === other.commands.length &&
+      editor.commands.every((cmd, cmdIndex) => cmd === other.commands[cmdIndex])
+    );
+  });
+}
+
+// Probed once per connected plugin editor set: installed editors rarely change, and probing spawns processes.
+const allPluginEditorsAtom = Atom.make((get): ReadonlyArray<PluginEditorDescriptor> => {
+  const presentations = get(environmentPresentations.presentationsAtom);
+  const byId = new Map<string, PluginEditorDescriptor>();
+  for (const presentation of presentations.values()) {
+    for (const editor of presentation.serverConfig?.pluginEditors ?? []) {
+      const existing = byId.get(editor.id);
+      if (
+        existing === undefined ||
+        (remoteSchemeForEditor(existing) === undefined &&
+          remoteSchemeForEditor(editor) !== undefined)
+      ) {
+        byId.set(editor.id, editor);
+      }
+    }
+  }
+  const next = Array.from(byId.values());
+  const previous = Option.getOrNull(get.self<ReadonlyArray<PluginEditorDescriptor>>());
+  return previous !== null && pluginEditorsEqual(previous, next) ? previous : next;
+}).pipe(Atom.withLabel("all-plugin-editors"));
+
+const pluginRemoteEditorIds = (
+  editors: ReadonlyArray<ExternalEditorDescriptor>,
+): ReadonlyArray<EditorId> =>
+  editors.flatMap((editor) => (remoteSchemeForEditor(editor) !== undefined ? [editor.id] : []));
+
+export const remoteCapableEditorsAtom = Atom.make((get): ReadonlyArray<EditorId> => {
+  const pluginEditors = get(allPluginEditorsAtom);
+  const pluginRemoteIds = new Set(pluginRemoteEditorIds(pluginEditors));
+  const fallback = remoteFallbackEditors(navigator);
+  const bridge = window.desktopBridge;
+  if (bridge !== undefined) {
+    let cancelled = false;
+    get.addFinalizer(() => {
+      cancelled = true;
+    });
+    const syncAndProbe = async () => {
+      try {
+        await bridge.setPluginEditors?.(pluginEditors);
+      } catch {
+        // Older desktop bridges may ignore plugin syncing; probing built-ins still proceeds.
+      }
+      if (cancelled) return;
+      const ids = await bridge.probeRemoteEditors();
+      if (cancelled) return;
+      const remoteCapable = ids.filter(
+        (id) => REMOTE_CAPABLE_EDITOR_IDS.includes(id) || pluginRemoteIds.has(id),
+      );
+      get.setSelf(remoteCapable);
+    };
+    void syncAndProbe().catch(() => undefined);
+    const previous = Option.getOrNull(get.self<ReadonlyArray<EditorId>>());
+    return previous !== null
+      ? previous.filter((id) => REMOTE_CAPABLE_EDITOR_IDS.includes(id) || pluginRemoteIds.has(id))
+      : fallback;
+  }
+  const os = browserClientOs(navigator);
+  if (os === "iOS" || os === "Android") return [];
+  return Array.from(new Set([...fallback, ...pluginRemoteIds]));
 }).pipe(Atom.keepAlive, Atom.withLabel("remote-capable-editors"));
 
-export function useRemoteCapableEditors(): ReadonlyArray<EditorId> {
-  return useAtomValue(remoteCapableEditorsAtom);
+export function resolveRemoteCapableEditorsForEnvironment(input: {
+  readonly probed: ReadonlyArray<EditorId>;
+  readonly environmentId?: EnvironmentId | null | undefined;
+  readonly envPluginEditors?: ReadonlyArray<PluginEditorDescriptor> | undefined;
+  readonly isDesktopRenderer: boolean;
+  readonly fallbackEditors: ReadonlyArray<EditorId>;
+  readonly isMobileBrowser: boolean;
+}): ReadonlyArray<EditorId> {
+  const envRemoteIds = new Set(
+    input.environmentId == null ? [] : pluginRemoteEditorIds(input.envPluginEditors ?? []),
+  );
+  if (input.isDesktopRenderer) {
+    // Only offer plugin editors allowed for this specific environment (plus built-ins).
+    return input.probed.filter(
+      (id) => REMOTE_CAPABLE_EDITOR_IDS.includes(id) || envRemoteIds.has(id),
+    );
+  }
+  if (input.isMobileBrowser) return [];
+  return Array.from(new Set([...input.fallbackEditors, ...envRemoteIds]));
+}
+
+export function useRemoteCapableEditors(
+  environmentId?: EnvironmentId | null,
+): ReadonlyArray<EditorId> {
+  const probed = useAtomValue(remoteCapableEditorsAtom);
+  const presentation = useAtomValue(
+    environmentId
+      ? environmentPresentations.presentationAtom(environmentId)
+      : EMPTY_ENVIRONMENT_PRESENTATION_ATOM,
+  );
+  const os = browserClientOs(navigator);
+  return resolveRemoteCapableEditorsForEnvironment({
+    probed,
+    environmentId,
+    envPluginEditors: presentation?.serverConfig?.pluginEditors,
+    isDesktopRenderer: window.desktopBridge !== undefined,
+    fallbackEditors: remoteFallbackEditors(navigator),
+    isMobileBrowser: os === "iOS" || os === "Android",
+  });
+}
+
+export function mergeExternalEditorsForConfig(
+  pluginEditors: ReadonlyArray<PluginEditorDescriptor> | undefined,
+): ReadonlyArray<ExternalEditorDescriptor> {
+  return mergeExternalEditors(pluginEditors);
 }
 
 /** Resolves false when the desktop refuses the URL, including unsupported editor schemes. */

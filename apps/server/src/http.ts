@@ -6,6 +6,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
+  type PluginCsp,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "@t3tools/contracts";
 import { isDevProxiedPath } from "@t3tools/shared/devProxy";
@@ -13,8 +14,10 @@ import {
   injectMcpAppCookieBootstrap,
   injectMcpAppDocumentBootstrap,
   injectMcpAppThemeBootstrap,
+  MCP_APP_COLOR_SCHEME_PARAM,
   MCP_APP_MAX_HTML_BYTES,
 } from "@t3tools/shared/mcpApp";
+import { injectPluginCsp, injectPluginDocumentBootstrap } from "@t3tools/shared/pluginSandbox";
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
@@ -277,8 +280,11 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     readonly fileName?: string;
     readonly mimeType?: string;
     readonly file?: OpenMediaFile;
-    readonly renderIntent?: "mcp-app" | "file-preview";
+    readonly renderIntent?: "mcp-app" | "file-preview" | "plugin-asset";
     readonly mcpAppDocumentProof?: string;
+    readonly pluginCsp?: PluginCsp;
+    readonly assetPrefixUrl?: string;
+    readonly initialTheme?: "light" | "dark";
     readonly forwardHtmlEscape?: boolean;
   },
   rangeHeader?: string,
@@ -291,6 +297,37 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
   },
 ) {
   const headers = assetResponseHeaders(asset.path, asset);
+  const isPluginAsset = asset.renderIntent === "plugin-asset";
+  const isPluginHtml =
+    isPluginAsset && !asset.download && headers["Content-Type"] === "text/html; charset=utf-8";
+  if (isPluginHtml) {
+    const bytes = yield* readMcpAppHtml(asset.path);
+    if (bytes === null) {
+      return HttpServerResponse.text("Plugin entry HTML is too large to preview.", { status: 413 });
+    }
+    headers["Cache-Control"] = "private, no-cache";
+    headers["Referrer-Policy"] = "no-referrer";
+    const html = pipe(
+      new TextDecoder().decode(bytes),
+      (raw) =>
+        injectPluginCsp(
+          raw,
+          asset.pluginCsp,
+          asset.assetPrefixUrl === undefined ? undefined : { assetPrefixUrl: asset.assetPrefixUrl },
+        ),
+      (withCsp) =>
+        injectPluginDocumentBootstrap(
+          withCsp,
+          asset.initialTheme === undefined ? undefined : { initialTheme: asset.initialTheme },
+        ),
+    );
+    return bytesOrHeadResponse(new TextEncoder().encode(html), headers, method);
+  }
+  if (isPluginAsset) {
+    headers["Cache-Control"] = "private, no-cache";
+    headers["Access-Control-Allow-Origin"] = "*";
+    headers["Cross-Origin-Resource-Policy"] = "cross-origin";
+  }
   const isFilePreview = asset.renderIntent === "file-preview";
   if (isFilePreview) {
     // The signed URL stays the same while the workspace file changes, so a reload must revalidate.
@@ -590,7 +627,12 @@ export const layerBrowserApiCors = Layer.unwrap(
           const path = request.url.split("?", 1)[0];
           if (path === MCP_HTTP_PATH || path?.startsWith(`${MCP_HTTP_PATH}/up/`)) return httpEffect;
           if (!withDevCors) return withWildcardCors;
-          if (request.headers.origin !== undefined) return withDevCors;
+          if (request.headers.origin !== undefined) {
+            if (path?.startsWith(`${ASSET_ROUTE_PREFIX}/`) && request.headers.origin === "null") {
+              return request.method === "OPTIONS" ? withWildcardCors : httpEffect;
+            }
+            return withDevCors;
+          }
           if (request.method === "OPTIONS") {
             return Effect.map(withWildcardCors, withVaryOrigin);
           }
@@ -835,8 +877,20 @@ export const layerAssetRoute = HttpRouter.add(
         ),
       );
     }
+    const colorSchemeParam = url.value.searchParams.get(MCP_APP_COLOR_SCHEME_PARAM);
+    const initialTheme =
+      colorSchemeParam === "light" || colorSchemeParam === "dark" ? colorSchemeParam : undefined;
     return yield* assetFileResponse(
-      { ...asset, forwardHtmlEscape: url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM) },
+      {
+        ...asset,
+        forwardHtmlEscape: url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM),
+        ...("renderIntent" in asset && asset.renderIntent === "plugin-asset"
+          ? {
+              assetPrefixUrl: url.value.toString(),
+              ...(initialTheme !== undefined ? { initialTheme } : {}),
+            }
+          : {}),
+      },
       request.method === "GET" ? request.headers.range : undefined,
       request.headers["if-range"],
       request.method === "HEAD" ? "HEAD" : "GET",

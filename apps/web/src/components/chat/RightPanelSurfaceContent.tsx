@@ -1,18 +1,26 @@
-import { useGT } from "gt-react";
+import { T, useGT, Var } from "gt-react";
+import { findPluginById, findPluginPanel } from "@t3tools/client-runtime/plugins";
+import { useAtomValue } from "@effect/atom-react";
 import type {
   EditorId,
-  EnvironmentId,
   IssueTrackerKind,
   PreviewAnnotationPayload,
   ProjectId,
   ProjectScript,
   ResolvedKeybindingsConfig,
   ScopedThreadRef,
+  ThreadId,
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import { EnvironmentId, PluginId, PluginPanelId } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { lazy, Suspense } from "react";
+import { Button } from "../ui/button";
+import { PluginFrame } from "../plugins/PluginFrame";
+import { serverEnvironment } from "../../state/server";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
@@ -77,6 +85,10 @@ interface RightPanelFileProps {
   readonly onPendingChange: (relativePath: string, pending: boolean) => void;
 }
 
+const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
+const decodePluginId = Schema.decodeUnknownOption(PluginId);
+const decodePluginPanelId = Schema.decodeUnknownOption(PluginPanelId);
+
 export function RightPanelSurfaceContent(props: {
   readonly surface: RightPanelSurface | null;
   readonly activeSurfaceId: string | null;
@@ -102,6 +114,10 @@ export function RightPanelSurfaceContent(props: {
   readonly issuesSupported: boolean;
   readonly files: RightPanelFileProps;
   readonly sideChatParentPanel: SideChatParentPanel;
+  readonly activeThreadId?: ThreadId | null;
+  readonly activeThreadTitle?: string | null;
+  readonly activeWorktreePath?: string | null;
+  readonly onSendPluginPrompt?: ((text: string) => Promise<void>) | undefined;
   readonly onBackToSubagents?: (() => void) | undefined;
   readonly onOpenInMainView?:
     | ((surface: Extract<RightPanelSurface, { kind: "thread" | "linked-thread" }>) => void)
@@ -310,6 +326,25 @@ export function RightPanelSurfaceContent(props: {
           />
         </Suspense>
       );
+    case "plugin":
+      return (
+        <PluginRightPanelSurface
+          environmentId={
+            Option.getOrNull(decodeEnvironmentId(surface.environmentId ?? props.environmentId)) ??
+            props.environmentId
+          }
+          surface={surface}
+          panelThreadRef={threadRef}
+          projectId={props.files.projectId ?? null}
+          projectName={props.files.projectName}
+          projectCwd={props.files.workspaceRoot ?? null}
+          threadId={props.serverThreadRef?.threadId ?? props.activeThreadId ?? null}
+          threadTitle={props.activeThreadTitle ?? null}
+          worktreePath={props.activeWorktreePath ?? null}
+          onSendPluginPrompt={props.onSendPluginPrompt}
+          onCloseSurface={() => onCloseSurface(surface)}
+        />
+      );
     case "files":
     case "file": {
       const files = props.files;
@@ -350,4 +385,84 @@ export function RightPanelSurfaceContent(props: {
       );
     }
   }
+}
+
+function PluginRightPanelSurface({
+  environmentId,
+  surface,
+  panelThreadRef,
+  projectId,
+  projectName,
+  projectCwd,
+  threadId,
+  threadTitle,
+  worktreePath,
+  onSendPluginPrompt,
+  onCloseSurface,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly surface: Extract<RightPanelSurface, { kind: "plugin" }>;
+  readonly panelThreadRef: ScopedThreadRef;
+  readonly projectId: ProjectId | null;
+  readonly projectName: string | null;
+  readonly projectCwd: string | null;
+  readonly threadId: ThreadId | null;
+  readonly threadTitle: string | null;
+  readonly worktreePath: string | null;
+  readonly onSendPluginPrompt: ((text: string) => Promise<void>) | undefined;
+  readonly onCloseSurface: () => void;
+}) {
+  const catalog = useAtomValue(serverEnvironment.pluginsValueAtom(environmentId));
+  const pluginId = Option.getOrNull(decodePluginId(surface.pluginId));
+  const panelId = Option.getOrNull(decodePluginPanelId(surface.panelId));
+  const matched =
+    catalog && pluginId !== null && panelId !== null
+      ? findPluginPanel(catalog, pluginId, panelId)
+      : undefined;
+  const plugin =
+    matched?.plugin ??
+    (catalog && pluginId !== null ? findPluginById(catalog, pluginId) : undefined);
+  const panel = matched?.panel;
+  const available =
+    plugin !== undefined &&
+    plugin.enabled &&
+    panel !== undefined &&
+    panel.location === "right-panel";
+
+  if (!available) {
+    return (
+      <div className="flex size-full flex-col items-center justify-center gap-3 p-6 text-center">
+        <p className="text-muted-foreground text-xs">
+          <T>
+            Plugin panel <Var>{surface.title}</Var> is disabled or unavailable.
+          </T>
+        </p>
+        <Button size="xs" variant="outline" onClick={onCloseSurface}>
+          <T>Close tab</T>
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <PluginFrame
+      key={`${environmentId}:${plugin.id}:${panel.id}`}
+      environmentId={environmentId}
+      plugin={plugin}
+      panel={panel}
+      panelThreadRef={panelThreadRef}
+      projectId={projectId}
+      projectName={projectName}
+      projectCwd={projectCwd}
+      threadId={threadId}
+      threadTitle={threadTitle}
+      worktreePath={worktreePath}
+      onSendPrompt={
+        onSendPluginPrompt === undefined
+          ? undefined
+          : async (params) => onSendPluginPrompt(params.text)
+      }
+      className="min-h-0 flex-1"
+    />
+  );
 }

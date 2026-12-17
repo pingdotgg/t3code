@@ -218,6 +218,13 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`restart`,
     msg({ context: "settings search keyword" })`manage environments`,
   ],
+  SettingsPlugins: [
+    msg({ context: "settings search keyword" })`plugins`,
+    msg({ context: "settings search keyword" })`extensions`,
+    msg({ context: "settings search keyword" })`panels`,
+    msg({ context: "settings search keyword" })`editors`,
+    msg({ context: "settings search keyword" })`diagnostics`,
+  ],
   SettingsAbout: [
     msg({ context: "settings search keyword" })`version`,
     msg({ context: "settings search keyword" })`diagnostics`,

@@ -1,3 +1,4 @@
+import { PluginId, type ExternalEditorDescriptor } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 import { type PluggableList, unified } from "unified";
 import rehypeRaw from "rehype-raw";
@@ -11,6 +12,7 @@ import {
   CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS,
   CHAT_USER_MARKDOWN_REMARK_PLUGINS,
   chatMarkdownImageSources,
+  createChatMarkdownRehypePlugins,
   remarkAssistantInsights,
 } from "./markdownPipeline.ts";
 import { markdownImageSizeKey } from "./markdownLinks.ts";
@@ -751,4 +753,34 @@ it("keys image sources by the host path the renderer loads", () => {
     "/tmp/a&b.png",
     "/abs/five&six.webp",
   ]);
+});
+
+it("allows plugin editor schemes when createChatMarkdownRehypePlugins receives descriptors", () => {
+  const rscodeEditor: ExternalEditorDescriptor = {
+    pluginId: PluginId.make("rscode"),
+    id: "rscode",
+    label: "RSCode",
+    commands: ["rscode"],
+    launchStyle: "goto",
+    remoteScheme: "rscode",
+  };
+  const run = (rehypePlugins: typeof CHAT_MARKDOWN_REHYPE_PLUGINS) => {
+    const processor = unified()
+      .use(remarkParse)
+      .use(CHAT_MARKDOWN_REMARK_PLUGINS)
+      .use(remarkRehype, { allowDangerousHtml: true })
+      .use(rehypePlugins);
+    return processor.runSync(
+      processor.parse("[open](rscode://file/repo/src/main.ts:12:4)"),
+    ) as unknown as {
+      children: Array<{ children?: Array<{ properties?: { href?: string } }> }>;
+    };
+  };
+  expect(
+    run(createChatMarkdownRehypePlugins({ editors: [rscodeEditor] })).children[0]?.children?.[0]
+      ?.properties?.href,
+  ).toBe("rscode://file/repo/src/main.ts:12:4");
+  expect(
+    run(CHAT_MARKDOWN_REHYPE_PLUGINS).children[0]?.children?.[0]?.properties?.href,
+  ).toBeUndefined();
 });

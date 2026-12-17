@@ -15,10 +15,13 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { EDITORS } from "@t3tools/contracts";
+import { EDITORS, PLUGIN_MANIFEST_FILENAME } from "@t3tools/contracts";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import * as ServerConfig from "../config.ts";
+import * as EnvironmentPlugins from "../environmentPlugins.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 import * as ExternalLauncher from "./externalLauncher.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
@@ -1456,4 +1459,149 @@ it.effect("opens JetBrains IDEs on Windows through idea64.exe when bin is on PAT
       Option.some(path.join(bin, "idea64.exe")),
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "probes, launches, and immediately withdraws plugin-contributed editors like rscode while rejecting unsafe commands",
+  () =>
+    Effect.gen(function* () {
+      if (windowsHost) return;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-plugin-editor-launch-" });
+      const binDir = path.join(root, "bin");
+      const pluginsDir = path.join(root, "userdata", "plugins");
+      const rscodeDir = path.join(pluginsDir, "rscode");
+      const unsafeDir = path.join(pluginsDir, "unsafe-ed");
+      yield* fs.makeDirectory(binDir, { recursive: true });
+      yield* fs.makeDirectory(rscodeDir, { recursive: true });
+      yield* fs.makeDirectory(unsafeDir, { recursive: true });
+      const rscodeExe = path.join(binDir, "rscode");
+      yield* fs.writeFileString(rscodeExe, "#!/bin/sh\n");
+      yield* fs.chmod(rscodeExe, 0o755);
+
+      yield* fs.writeFileString(
+        path.join(rscodeDir, PLUGIN_MANIFEST_FILENAME),
+        JSON.stringify({
+          id: "rscode",
+          name: "RSCode",
+          version: "1.0.0",
+          editors: [
+            {
+              id: "rscode",
+              label: "RSCode",
+              commands: ["rscode"],
+              baseArgs: ["--reuse-window"],
+              launchStyle: "goto",
+              remoteScheme: "rscode",
+            },
+          ],
+        }),
+      );
+      yield* fs.writeFileString(
+        path.join(unsafeDir, PLUGIN_MANIFEST_FILENAME),
+        JSON.stringify({
+          id: "unsafe-ed",
+          name: "Unsafe",
+          version: "1.0.0",
+          editors: [
+            {
+              id: "unsafe",
+              label: "Unsafe",
+              commands: ["sh -c evil"],
+              launchStyle: "direct-path",
+            },
+          ],
+        }),
+      );
+
+      const spawned: Array<ChildProcess.StandardCommand> = [];
+      const layerSpawner = Layer.succeed(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make((command) =>
+          Effect.sync(() => {
+            if (ChildProcess.isStandardCommand(command)) {
+              spawned.push(command);
+            }
+            return makeMockDetachedHandle();
+          }),
+        ),
+      );
+      const settingsLayer = ServerSettingsService.layerTest();
+      const configLayer = ServerConfig.layerTest(process.cwd(), root);
+      const pluginsLayer = EnvironmentPlugins.layer.pipe(
+        Layer.provideMerge(configLayer),
+        Layer.provideMerge(settingsLayer),
+        Layer.provideMerge(NodeServices.layer),
+      );
+      const envLayer = ConfigProvider.layer(
+        ConfigProvider.fromEnv({ env: { HOME: root, PATH: binDir } }),
+      );
+      const platformLayer = Layer.succeed(HostProcess.Platform, "linux");
+      const resolutionLayer = Layer.succeed(SpawnExecutableResolution, (command) => command);
+      const launcherLayer = ExternalLauncher.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            pluginsLayer,
+            NodeServices.layer,
+            layerSpawner,
+            platformLayer,
+            resolutionLayer,
+            envLayer,
+          ),
+        ),
+      );
+      const testLayer = Layer.mergeAll(
+        launcherLayer,
+        pluginsLayer,
+        platformLayer,
+        resolutionLayer,
+        envLayer,
+      );
+
+      yield* Effect.gen(function* () {
+        const launcher = yield* ExternalLauncher.ExternalLauncher;
+        const plugins = yield* EnvironmentPlugins.EnvironmentPluginsService;
+
+        const initialEditors = yield* launcher.resolveAvailableEditors();
+        assert.include(initialEditors, "rscode");
+        assert.notInclude(initialEditors, "unsafe");
+
+        yield* launcher.launchEditor({
+          editor: "rscode",
+          cwd: "/repo/src/app.ts",
+          position: { line: 12, column: 4 },
+        });
+        assert.equal(spawned.length, 1);
+        assert.equal(spawned[0]?.command, "rscode");
+        assert.deepEqual(spawned[0]?.args, ["--reuse-window", "--goto", "/repo/src/app.ts:12:4"]);
+
+        // Unsafe command plugin is refused even if launched directly.
+        const unsafeExit = yield* launcher
+          .launchEditor({ editor: "unsafe", cwd: "/repo" })
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(unsafeExit));
+        if (Exit.isFailure(unsafeExit)) {
+          assert.instanceOf(
+            Cause.squash(unsafeExit.cause),
+            ExternalLauncher.ExternalLauncherUnsupportedEditorError,
+          );
+        }
+
+        // Disabling immediately invalidates probe cache and refuses further launches.
+        yield* plugins.setPluginEnabled({ pluginId: "rscode", enabled: false });
+        assert.notInclude(yield* launcher.resolveSettledAvailableEditors(), "rscode");
+
+        const disabledExit = yield* launcher
+          .launchEditor({ editor: "rscode", cwd: "/repo" })
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(disabledExit));
+        if (Exit.isFailure(disabledExit)) {
+          assert.instanceOf(
+            Cause.squash(disabledExit.cause),
+            ExternalLauncher.ExternalLauncherUnknownEditorError,
+          );
+        }
+      }).pipe(Effect.provide(testLayer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

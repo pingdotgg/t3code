@@ -1,9 +1,11 @@
 import {
   buildRemoteOpenUrl,
+  mergeExternalEditors,
   type EditorId,
   type EnvironmentId,
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
 import { useMessages, msg } from "gt-react";
 import { useEffect } from "react";
 
@@ -15,6 +17,7 @@ import { announce } from "../../lib/announce";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { openRemoteEditorUrl, useRemoteCapableEditors, useRemoteOpenState } from "../../remoteOpen";
 import { registerCommands } from "../../shortcuts/dispatcher";
+import { serverEnvironment } from "../../state/server";
 import { shellEnvironment } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -59,7 +62,10 @@ export function useOpenFavoriteEditorShortcut({
   const m = useMessages();
   const openInEditorMutation = useAtomCommand(shellEnvironment.openInEditor, "open in editor");
   const remote = useRemoteOpenState(environmentId);
-  const remoteCapableEditors = useRemoteCapableEditors();
+  const remoteCapableEditors = useRemoteCapableEditors(environmentId);
+  const pluginEditors =
+    useAtomValue(serverEnvironment.configValueAtom(environmentId))?.pluginEditors ?? [];
+  const externalEditors = mergeExternalEditors(pluginEditors);
   // Matches the picker: remote editors run on the viewing machine.
   const [preferredEditor] = usePreferredEditor(
     remote.mode === "local-exec" ? availableEditors : remoteCapableEditors,
@@ -80,12 +86,13 @@ export function useOpenFavoriteEditorShortcut({
       if (!openInCwd || !preferredEditor) return;
 
       event.preventDefault();
-      const label = editorLabelForPlatform(preferredEditor, navigator.platform, m);
+      const label = editorLabelForPlatform(preferredEditor, navigator.platform, m, externalEditors);
       if (remote.mode === "remote-links") {
         const url = buildRemoteOpenUrl({
           editor: preferredEditor,
           ...remote.host,
           absolutePath: openInCwd,
+          editors: externalEditors,
         });
         if (url === undefined) return;
         void openRemoteEditorUrl(url).then((opened) => {
@@ -111,6 +118,7 @@ export function useOpenFavoriteEditorShortcut({
     view,
     enabled,
     environmentId,
+    externalEditors,
     keybindings,
     openInCwd,
     openInEditorMutation,

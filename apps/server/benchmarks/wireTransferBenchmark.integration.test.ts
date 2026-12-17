@@ -185,6 +185,7 @@ const CLIENT_SERVER_CONFIG_OPT_INS = {
   sparseSettings: true,
   settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
   environmentThemes: true,
+  runtimePlugins: true,
   usageLimitSources: true,
   hostPressure: true,
   usageLimitsCommand: true,

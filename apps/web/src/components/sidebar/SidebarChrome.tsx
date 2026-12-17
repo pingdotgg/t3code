@@ -1,3 +1,4 @@
+import { collectEnabledPluginPanels } from "@t3tools/client-runtime/plugins";
 import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
@@ -16,7 +17,11 @@ import {
 import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
-import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
+import {
+  useEnvironments,
+  useIssuesSupported,
+  usePullRequestsSupported,
+} from "../../state/environments";
 import { T3Wordmark } from "../T3Wordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
@@ -42,6 +47,8 @@ import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { PluginPanelIcon } from "../plugins/PluginPanelIcon";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -238,6 +245,17 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
+  const { environments } = useEnvironments();
+  const connectedConfigCount = environments.filter(
+    (environment) => environment.serverConfig !== null,
+  ).length;
+  const sidebarPluginEntries = environments.flatMap((environment) =>
+    collectEnabledPluginPanels(environment.serverConfig?.plugins, "sidebar").map((panel) => ({
+      environmentId: environment.environmentId,
+      environmentLabel: environment.label,
+      panel,
+    })),
+  );
   const [hiddenEntries] = useHiddenNavigationEntries();
   const closeMobileSidebar = () => {
     if (isMobile) {
@@ -321,6 +339,80 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               label={gt`Usage`}
               onClick={handleUsageClick}
             />
+          ) : null}
+          {sidebarPluginEntries.length === 1 && sidebarPluginEntries[0] !== undefined ? (
+            <SidebarUtilityItem
+              icon={
+                <PluginPanelIcon
+                  environmentId={sidebarPluginEntries[0].environmentId}
+                  pluginId={sidebarPluginEntries[0].panel.pluginId}
+                  iconRelativePath={sidebarPluginEntries[0].panel.iconRelativePath}
+                />
+              }
+              label={sidebarPluginEntries[0].panel.title}
+              onClick={() => {
+                const entry = sidebarPluginEntries[0];
+                if (entry === undefined) return;
+                closeMobileSidebar();
+                void navigate({
+                  to: "/plugins/$environmentId/$pluginId/$panelId",
+                  params: {
+                    environmentId: entry.environmentId,
+                    pluginId: entry.panel.pluginId,
+                    panelId: entry.panel.id,
+                  },
+                });
+              }}
+            />
+          ) : sidebarPluginEntries.length > 1 ? (
+            <SidebarMenuItem className="shrink-0">
+              <Menu>
+                <SharedTooltipTrigger
+                  render={
+                    <MenuTrigger
+                      render={
+                        <SidebarMenuButton aria-label={gt`Plugins`} size="icon">
+                          <PluginPanelIcon environmentId={null} pluginId={null} />
+                        </SidebarMenuButton>
+                      }
+                    />
+                  }
+                  label={gt`Plugins`}
+                  side="top"
+                />
+                <MenuPopup align="start" side="top" sideOffset={6}>
+                  {sidebarPluginEntries.map((entry) => (
+                    <MenuItem
+                      key={`${entry.environmentId}:${entry.panel.pluginId}:${entry.panel.id}`}
+                      onClick={() => {
+                        closeMobileSidebar();
+                        void navigate({
+                          to: "/plugins/$environmentId/$pluginId/$panelId",
+                          params: {
+                            environmentId: entry.environmentId,
+                            pluginId: entry.panel.pluginId,
+                            panelId: entry.panel.id,
+                          },
+                        });
+                      }}
+                    >
+                      <PluginPanelIcon
+                        environmentId={entry.environmentId}
+                        pluginId={entry.panel.pluginId}
+                        iconRelativePath={entry.panel.iconRelativePath}
+                        className="size-3.5"
+                      />
+                      <span className="min-w-0 flex-1 truncate">{entry.panel.title}</span>
+                      {connectedConfigCount > 1 ? (
+                        <span className="text-muted-foreground text-xs">
+                          {entry.environmentLabel}
+                        </span>
+                      ) : null}
+                    </MenuItem>
+                  ))}
+                </MenuPopup>
+              </Menu>
+            </SidebarMenuItem>
           ) : null}
         </>
       )}

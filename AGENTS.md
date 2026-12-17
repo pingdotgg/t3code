@@ -155,3 +155,8 @@ Read the matching doc before changing code in that area; code review enforces th
 - No continuously repainting animations; they peg the GPU on high-refresh displays.
 - Security matters, but do not over-index on dev-mode or maintainer-only features. Read [SECURITY.md](SECURITY.md) before auditing or triaging reports.
 - If a rule here fights the task in front of you, say so loudly and get a human sign-off before breaking it.
+
+## Swarm and Sub-agents Rules
+
+- for PLANING (e.x: plan openspec-eplore or openspec-propose) use Highest Thinking level (e.x: Hydrogen Extera , claude Opus )
+- for impelement and apply (e.x : openspec-applay-changes) use Mid level (e.x: Hydrohen medium) Thinking level for NOT COMPLEX AND CRITICAL implemention tasks but for CRITICAL AND COMPLEX tasks use Hight (e.x: Hydrogen High) Thinkng level

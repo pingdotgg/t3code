@@ -9,6 +9,12 @@ import {
 import {
   type DesktopUpdateChannel,
   type EnvironmentId,
+  type ExternalEditorDescriptor,
+  mergeExternalEditors,
+  type PluginDescriptor,
+  type PluginDiagnostic,
+  type PluginEditorDescriptor,
+  type PluginPanelDescriptor,
   type ProviderInstanceId,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig,
@@ -33,6 +39,9 @@ import {
   type WorkflowRunsSnapshot,
   WS_METHODS,
 } from "@t3tools/contracts";
+
+const EMPTY_PLUGIN_DIAGNOSTICS: ReadonlyArray<PluginDiagnostic> = [];
+const EMPTY_PLUGIN_PANELS: ReadonlyArray<PluginPanelDescriptor> = [];
 import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   mergeWithDefaultKeybindings,
@@ -55,6 +64,11 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import {
+  collectEnabledPluginPanels,
+  EMPTY_PLUGIN_EDITORS,
+  EMPTY_PLUGINS,
+} from "../plugins/catalog.ts";
 import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
@@ -675,6 +689,7 @@ export interface ServerConfigSubscriptionOptions {
   readonly keybindingsOverridesOnly?: boolean;
   readonly sparseSettings?: boolean;
   readonly environmentThemes?: boolean | ((target: ConnectionTarget) => boolean);
+  readonly runtimePlugins?: boolean | ((target: ConnectionTarget) => boolean);
   readonly usageLimitSources?: boolean;
   readonly hostPressure?: boolean;
   readonly usageLimitsCommand?: boolean;
@@ -805,6 +820,10 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       // Pressure is live-only.
       const {
         environmentThemes: _themes,
+        plugins: _plugins,
+        pluginEditors: _pluginEditors,
+        pluginDiagnostics: _pluginDiagnostics,
+        pluginsDirectoryPath: _pluginsDirectoryPath,
         usageLimitSources: _sources,
         lastEventLoopStall: _stall,
         hostPressure: _pressure,
@@ -878,6 +897,10 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       typeof subscription.environmentThemes === "function"
         ? subscription.environmentThemes(supervisor.target)
         : subscription.environmentThemes === true;
+    const runtimePlugins =
+      typeof subscription.runtimePlugins === "function"
+        ? subscription.runtimePlugins(supervisor.target)
+        : subscription.runtimePlugins === true;
     const configUpdates = subscribe(WS_METHODS.subscribeServerConfig, {
       ...(subscription.omitKeybindings === true ? { omitKeybindings: true } : {}),
       ...(keybindingsOverridesOnly
@@ -893,6 +916,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
           }
         : {}),
       ...(environmentThemes ? { environmentThemes: true } : {}),
+      ...(runtimePlugins ? { runtimePlugins: true } : {}),
       ...(subscription.usageLimitSources === true ? { usageLimitSources: true } : {}),
       ...(subscription.hostPressure === true ? { hostPressure: true } : {}),
       ...(subscription.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
@@ -1300,6 +1324,7 @@ export function createServerEnvironmentAtoms<R, E>(
     readonly keybindingsOverridesOnly?: boolean;
     readonly sparseSettings?: boolean;
     readonly environmentThemes?: ServerConfigSubscriptionOptions["environmentThemes"];
+    readonly runtimePlugins?: ServerConfigSubscriptionOptions["runtimePlugins"];
     readonly usageLimitSources?: boolean;
     readonly hostPressure?: boolean;
     readonly usageLimitsCommand?: boolean;
@@ -1337,6 +1362,9 @@ export function createServerEnvironmentAtoms<R, E>(
             ...(options.sparseSettings === true ? { sparseSettings: true } : {}),
             ...(options.environmentThemes !== undefined
               ? { environmentThemes: options.environmentThemes }
+              : {}),
+            ...(options.runtimePlugins !== undefined
+              ? { runtimePlugins: options.runtimePlugins }
               : {}),
             ...(options.usageLimitSources === true ? { usageLimitSources: true } : {}),
             ...(options.hostPressure === true ? { hostPressure: true } : {}),
@@ -1787,6 +1815,32 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:providers:${environmentId}`),
     ),
   );
+  const pluginsValueAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make<ReadonlyArray<PluginDescriptor>>(
+      (get) => get(configValueAtom(environmentId))?.plugins ?? EMPTY_PLUGINS,
+    ).pipe(Atom.withLabel(`environment-data:server:plugins:${environmentId}`)),
+  );
+  const pluginEditorsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make<ReadonlyArray<PluginEditorDescriptor>>(
+      (get) => get(configValueAtom(environmentId))?.pluginEditors ?? EMPTY_PLUGIN_EDITORS,
+    ).pipe(Atom.withLabel(`environment-data:server:plugin-editors:${environmentId}`)),
+  );
+  const externalEditorsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make<ReadonlyArray<ExternalEditorDescriptor>>((get) =>
+      mergeExternalEditors(get(pluginEditorsAtom(environmentId))),
+    ).pipe(Atom.withLabel(`environment-data:server:external-editors:${environmentId}`)),
+  );
+  const pluginDiagnosticsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make<ReadonlyArray<PluginDiagnostic>>(
+      (get) => get(configValueAtom(environmentId))?.pluginDiagnostics ?? EMPTY_PLUGIN_DIAGNOSTICS,
+    ).pipe(Atom.withLabel(`environment-data:server:plugin-diagnostics:${environmentId}`)),
+  );
+  const pluginPanelsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make<ReadonlyArray<PluginPanelDescriptor>>((get) => {
+      const panels = collectEnabledPluginPanels(get(pluginsValueAtom(environmentId)));
+      return panels.length === 0 ? EMPTY_PLUGIN_PANELS : panels;
+    }).pipe(Atom.withLabel(`environment-data:server:plugin-panels:${environmentId}`)),
+  );
   // Changes only when what `tools.list` reads does: MCP/skill settings or providers' skill scans.
   const toolsListInputs = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
@@ -2050,6 +2104,16 @@ export function createServerEnvironmentAtoms<R, E>(
     threadGroupsEnabledAtom,
     usageModelFilterAtom,
     providersValueAtom,
+    pluginsValueAtom,
+    pluginEditorsAtom,
+    externalEditorsAtom,
+    pluginDiagnosticsAtom,
+    pluginPanelsAtom,
+    setPluginEnabled: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:set-plugin-enabled",
+      tag: WS_METHODS.serverSetPluginEnabled,
+      concurrency: configConcurrency,
+    }),
     /** A thread's MCP servers and skills; `enabled` reads its overrides as of the last fetch. */
     toolsList: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:tools-list",

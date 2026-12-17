@@ -17,6 +17,7 @@ import {
   applyServerConfigProjection,
   expandServerConfigStreamEvent,
   reuseUnchanged,
+  withoutEnvironmentThemes,
 } from "./serverConfigProjection.ts";
 
 describe("reuseUnchanged", () => {
@@ -486,5 +487,97 @@ describe("applyServerConfigProjection checkStampsUpdated", () => {
       },
     });
     expect(Option.getOrThrow(unchanged).config).toBe(config);
+  });
+
+  it("projects pluginsUpdated with stable references, carries across snapshots, and strips on cache sanitization", () => {
+    const base = {
+      providers: [],
+      availableEditors: [],
+      settings: DEFAULT_SERVER_SETTINGS,
+      environment: { capabilities: { runtimePlugins: true } },
+    } as unknown as ServerConfig;
+    const initial = applyServerConfigProjection(Option.none(), {
+      version: 1,
+      type: "snapshot",
+      config: base,
+    });
+
+    const pluginPayload = {
+      plugins: [
+        {
+          id: "rscode-tools",
+          name: "RSCode Tools",
+          version: "0.1.0",
+          enabled: true,
+          permissions: ["context:read" as const],
+          editors: [
+            {
+              pluginId: "rscode-tools",
+              id: "rscode",
+              label: "RSCode",
+              commands: ["rscode"] as const,
+              launchStyle: "goto" as const,
+              remoteScheme: "rscode",
+            },
+          ],
+          panels: [],
+        },
+      ],
+      pluginEditors: [
+        {
+          pluginId: "rscode-tools",
+          id: "rscode",
+          label: "RSCode",
+          commands: ["rscode"] as const,
+          launchStyle: "goto" as const,
+          remoteScheme: "rscode",
+        },
+      ],
+      diagnostics: [
+        {
+          pluginId: "broken-plugin",
+          severity: "warning" as const,
+          phase: "manifest" as const,
+          message: "Minor warning",
+        },
+      ],
+      pluginsDirectoryPath: "/tmp/plugins",
+    };
+
+    const afterPlugins = applyServerConfigProjection(initial, {
+      version: 1,
+      type: "pluginsUpdated",
+      payload: pluginPayload,
+    });
+    const configAfterPlugins = Option.getOrThrow(afterPlugins).config;
+    expect(configAfterPlugins.plugins).toEqual(pluginPayload.plugins);
+    expect(configAfterPlugins.pluginEditors).toEqual(pluginPayload.pluginEditors);
+    expect(configAfterPlugins.pluginDiagnostics).toEqual(pluginPayload.diagnostics);
+    expect(configAfterPlugins.pluginsDirectoryPath).toBe("/tmp/plugins");
+
+    const repeated = applyServerConfigProjection(afterPlugins, {
+      version: 1,
+      type: "pluginsUpdated",
+      payload: structuredClone(pluginPayload),
+    });
+    expect(Option.getOrThrow(repeated).config).toBe(configAfterPlugins);
+
+    const afterReconnectSnapshot = applyServerConfigProjection(afterPlugins, {
+      version: 1,
+      type: "snapshot",
+      config: base,
+    });
+    expect(Option.getOrThrow(afterReconnectSnapshot).config.plugins).toBe(
+      configAfterPlugins.plugins,
+    );
+    expect(Option.getOrThrow(afterReconnectSnapshot).config.pluginEditors).toBe(
+      configAfterPlugins.pluginEditors,
+    );
+
+    const stripped = withoutEnvironmentThemes(configAfterPlugins);
+    expect(stripped.plugins).toBeUndefined();
+    expect(stripped.pluginEditors).toBeUndefined();
+    expect(stripped.pluginDiagnostics).toBeUndefined();
+    expect(stripped.pluginsDirectoryPath).toBeUndefined();
   });
 });

@@ -20,12 +20,16 @@ export interface ServerConfigProjection {
 }
 
 /**
- * Published themes, usage-limit sources and host pressure are current machine
- * state, so a cache could restore a set the machine no longer reports.
+ * Published themes, runtime plugins, usage-limit sources and host pressure are current
+ * machine state, so a cache could restore a set the machine no longer reports.
  */
 export function withoutEnvironmentThemes(config: ServerConfig): ServerConfig {
   if (
     config.environmentThemes === undefined &&
+    config.plugins === undefined &&
+    config.pluginEditors === undefined &&
+    config.pluginDiagnostics === undefined &&
+    config.pluginsDirectoryPath === undefined &&
     config.usageLimitSources === undefined &&
     config.hostPressure === undefined
   ) {
@@ -33,6 +37,10 @@ export function withoutEnvironmentThemes(config: ServerConfig): ServerConfig {
   }
   const {
     environmentThemes: _themes,
+    plugins: _plugins,
+    pluginEditors: _pluginEditors,
+    pluginDiagnostics: _pluginDiagnostics,
+    pluginsDirectoryPath: _pluginsDirectoryPath,
     usageLimitSources: _sources,
     hostPressure: _pressure,
     ...rest
@@ -182,6 +190,16 @@ export function applyServerConfigProjection(
       const carriedThemes = Option.isSome(current)
         ? current.value.config.environmentThemes
         : undefined;
+      const carriedPlugins = Option.isSome(current) ? current.value.config.plugins : undefined;
+      const carriedPluginEditors = Option.isSome(current)
+        ? current.value.config.pluginEditors
+        : undefined;
+      const carriedPluginDiagnostics = Option.isSome(current)
+        ? current.value.config.pluginDiagnostics
+        : undefined;
+      const carriedPluginsDirectoryPath = Option.isSome(current)
+        ? current.value.config.pluginsDirectoryPath
+        : undefined;
       const carriedSources = Option.isSome(current)
         ? current.value.config.usageLimitSources
         : undefined;
@@ -198,6 +216,14 @@ export function applyServerConfigProjection(
           event.config.providers,
         ),
         ...(carriedThemes === undefined ? {} : { environmentThemes: carriedThemes }),
+        ...(carriedPlugins === undefined ? {} : { plugins: carriedPlugins }),
+        ...(carriedPluginEditors === undefined ? {} : { pluginEditors: carriedPluginEditors }),
+        ...(carriedPluginDiagnostics === undefined
+          ? {}
+          : { pluginDiagnostics: carriedPluginDiagnostics }),
+        ...(carriedPluginsDirectoryPath === undefined
+          ? {}
+          : { pluginsDirectoryPath: carriedPluginsDirectoryPath }),
         ...(carriedSources === undefined ? {} : { usageLimitSources: carriedSources }),
         ...(carriedPressure === undefined ? {} : { hostPressure: carriedPressure }),
       };
@@ -257,6 +283,33 @@ export function applyServerConfigProjection(
         latestEvent: event,
         source: "live",
       }));
+    case "pluginsUpdated":
+      return Option.map(current, (projection) => {
+        const plugins = reuseUnchanged(projection.config.plugins, event.payload.plugins);
+        const pluginEditors = reuseUnchanged(
+          projection.config.pluginEditors,
+          event.payload.pluginEditors,
+        );
+        const pluginDiagnostics = reuseUnchanged(
+          projection.config.pluginDiagnostics,
+          event.payload.diagnostics,
+        );
+        const { pluginsDirectoryPath: _previousDir, ...rest } = projection.config;
+        const nextConfig: ServerConfig = {
+          ...rest,
+          plugins,
+          pluginEditors,
+          pluginDiagnostics,
+          ...(event.payload.pluginsDirectoryPath === undefined
+            ? {}
+            : { pluginsDirectoryPath: event.payload.pluginsDirectoryPath }),
+        };
+        return {
+          config: reuseUnchanged(projection.config, nextConfig),
+          latestEvent: event,
+          source: "live",
+        };
+      });
     case "hostPressureUpdated":
       return Option.flatMap(current, (projection) => {
         // The same projection, so screens do not re-render, but still Some so the

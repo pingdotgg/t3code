@@ -7430,6 +7430,21 @@
   "52e0f2acd8eefc92": "Imagem anexada",
   "a9406cb603a18154": "Imagens anexadas",
   "d18a37db2d462005": ["Arquivo: ", ["name"]],
+  "fd2bbe0d214f4977": ["Limite de chaves de armazenamento do plugin (", ["limit"], ") atingido."],
+  "e899ae0aca05bd1f": "Falha na solicitação ao host do plugin.",
+  "78e27a6dccdb0b19": "Notificações toast não estão disponíveis neste host.",
+  "c94063e4e9103161": "Abrir arquivos não está disponível neste host.",
+  "4d6a8d6ccae7574d": "A sessão atual não possui o escopo orchestration:operate.",
+  "c8b478a0c0b645da": "Enviar prompts não está disponível neste host.",
+  "7f3372beb21bbe87": "Abrir URLs externas não está disponível neste host.",
+  "e69e0f1e50c8bdf5": "Solicitação da ponte do plugin malformada.",
+  "c48822880fb72b03": [
+    "O plugin '",
+    ["pluginId"],
+    "' não possui a permissão necessária '",
+    ["permission"],
+    "'."
+  ],
   "9de35f14a75f98a8": "Você tem o controle",
   "643c9b87c32198a6": "O agente tem o controle",
   "d7e20b83b8345d80": "Outro espectador tem o controle",
@@ -8071,7 +8086,13 @@
   "82aeb2358dc16045": ["Aguardando ", ["groups"]],
   "1bd9dfcadea4c554": ["Executando ", ["groups"]],
   "5caab9cd43475707": ["Aguardando você · ", ["kind"]],
-  "ece450a743ee54dc": ["Aguardando você · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Aguardando você · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Precisa de você",
   "94d9357656f20c22": ["Aguardando você · ", ["tasks"]],
   "d0a56145cb89b208": "Aguardando um subagente",
@@ -10415,6 +10436,7 @@
   "83f1507db48c66df": "renova agora",
   "39adbae8d6cc5a6e": ["em ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "60b330d6c0b5f65c": "Plugins",
   "816a5b426cba009e": "Arquivados",
   "16da8b4d8924a6a2": "Chat",
   "e16a5f04ad34bea6": "Editar tarefa agendada",
@@ -12077,6 +12099,26 @@
   "dfabc4c20ab78d41": "Nenhuma licença corresponde a essa pesquisa.",
   "3cb585534932b731": "Este aviso de licença não está disponível.",
   "df2361ee48971150": "Código-fonte do projeto",
+  "aaad0baf3fdc202c": "Falha ao atualizar o plugin",
+  "d086d53e4cb7cf8f": "Não foi possível concluir a ação.",
+  "a90fe31c3a50225b": "Plugins instalados",
+  "81c7869924ccf38b": ["Diretório de plugins: ", ["path"]],
+  "b103f7da35397008": "Nenhum plugin instalado",
+  "24a39bee1fdab40c": "Adicione pastas de plugins ao diretório de plugins do host para carregá-los em tempo de execução.",
+  "541e502b41824f62": "Abrir painéis de plugins",
+  "b29f473745e3efdd": "Diagnóstico de plugins",
+  "30b0335741b87387": "Plugin desconhecido",
+  "1fd84d1550e1213f": "erro",
+  "50117ce640921344": "aviso",
+  "967290cd86bdb53e": [["plugin"], " (", ["severity"], ")"],
+  "00553f265c834874": ["Editores: ", ["editors"]],
+  "ae705071c775c126": ["Painéis: ", ["panels"]],
+  "8f303b71ed2ac63b": ["Permissões: ", ["permissions"]],
+  "3aff56729777b489": "Descoberta",
+  "a23d8e99afd7404a": "Manifesto",
+  "f66b00c2cf4bf51f": "Ativação",
+  "d018016efa59ce5b": "Conflito",
+  "99e5e7953214d7cd": "Conecte um ambiente para inspecionar e gerenciar seus plugins em tempo de execução.",
   "29a061fbe49d10e2": "Falha ao atualizar o projeto",
   "968bcc4426330d6d": "Esta conexão não pode mais alterá-lo.",
   "0a024541e6199e37": ["Falha ao atualizar \"", ["project"], "\""],
@@ -12312,6 +12354,10 @@
   "b97458947ebf9019": "clonar em pastas por host",
   "a9030c9eba6d00fd": "vincular máquina",
   "1760c55a7a195c2c": "cache de clones",
+  "a4dd217a098e5fe2": "plugins",
+  "b3bf34a73f0abc7a": "extensões",
+  "0e459c06584fb189": "painéis",
+  "5922bebc4c8ef0f4": "editores",
   "356b52cd742988fa": "compactação em segundo plano",
   "e35396ecf826c594": "Não foi possível importar o conteúdo compartilhado",
   "e081de9587c0d7b0": "Não foi possível salvar o conteúdo compartilhado.",
@@ -12652,6 +12698,53 @@
   "14e81fc5c0d311d9": "Recolher entrada do usuário",
   "d6b5637818cf8693": "Selecione todas as opções aplicáveis",
   "545e67cafc32dc6b": "Esta conexão não pode enviar respostas.",
+  "47a725b2c11b2baa": "Este painel do plugin não está mais ativo.",
+  "b353ddeb8f7494b5": "Esta conexão não pode abrir arquivos em um editor externo.",
+  "cb2aab7a665a089c": "Nenhum editor disponível encontrado neste ambiente.",
+  "e91a07570fc38af2": "Abra uma thread do projeto para abrir caminhos de arquivo relativos.",
+  "cd8e6bae265e8c9c": "Não foi possível abrir o arquivo no editor externo.",
+  "d82e1393b5ea5ec7": "Esta conexão não pode enviar prompts para uma thread.",
+  "8d8ba25222c5bb8a": "Abra uma thread antes de enviar um prompt deste plugin.",
+  "09c0f3fba6c14200": ["Enviar prompt de ", ["plugin"], "?"],
+  "2fc2a3c4598f0725": "Recusado pelo usuário.",
+  "99f5b6cce4b4961c": "Links externos do plugin devem usar http(s).",
+  "c9cdfa07adddb683": ["Abrir link de ", ["plugin"], "?"],
+  "6d0960c60a8b8a90": "Não foi possível abrir o link.",
+  "cc423ba542c74378": "Recarregar",
+  "4cb4e7726236bd87": [["plugin"], ": ", ["panel"]],
+  "c4d9db19446d56e0": "Configurações de plugins",
+  "4eb369bdc08b8895": "Plugin",
+  "cac09f4e1b54b780": "Fechar plugin",
+  "c4faa8df37b01605": [
+    "O plugin ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " saiu da página e foi interrompido."
+  ],
+  "98ca9c247f98e57b": [
+    "Não foi possível carregar ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")"
+  ],
+  "f95434526ad2903f": "Este painel do plugin está indisponível.",
+  "875649746ee46c66": [
+    "O plugin ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " está desativado."
+  ],
   "24072b0c95f5549b": [
     "Clonando ",
     {
@@ -13618,7 +13711,14 @@
   "9f93cd2411723c4a": "Toque e segure uma thread. Escolha “Mais” → “Adicionar ao grupo” ou, se já estiver em um grupo, “Mais” → “Grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "3842b7c563d94e76": "Toque e segure uma thread. Em “Mais” e depois “Organizar”, se aparecer, escolha “Adicionar ao grupo” ou “Mover para o grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread"],
+        "other": [["shown"], " threads"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Mostra as threads do grupo.",

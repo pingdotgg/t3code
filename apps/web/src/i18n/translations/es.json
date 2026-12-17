@@ -2973,6 +2973,25 @@
   "a9406cb603a18154": "Imágenes adjuntas",
   "d18a37db2d462005": ["Archivo: ", ["name"]],
   "27a6b1d0f7d6626c": "Nuevo hilo",
+  "fd2bbe0d214f4977": [
+    "Se alcanzó el límite de claves de almacenamiento del complemento (",
+    ["limit"],
+    ")."
+  ],
+  "e899ae0aca05bd1f": "La solicitud al host del complemento falló.",
+  "78e27a6dccdb0b19": "Las notificaciones emergentes no están disponibles en este host.",
+  "c94063e4e9103161": "No es posible abrir archivos en este host.",
+  "4d6a8d6ccae7574d": "La sesión actual no tiene el permiso orchestration:operate.",
+  "c8b478a0c0b645da": "No es posible enviar prompts en este host.",
+  "7f3372beb21bbe87": "No es posible abrir URL externas en este host.",
+  "e69e0f1e50c8bdf5": "Solicitud de puente del complemento con formato incorrecto.",
+  "c48822880fb72b03": [
+    "Al complemento «",
+    ["pluginId"],
+    "» le falta el permiso requerido «",
+    ["permission"],
+    "»."
+  ],
   "65a50986c7272583": "Solo lectura",
   "9de35f14a75f98a8": "Tienes el control",
   "643c9b87c32198a6": "El agente tiene el control",
@@ -6707,6 +6726,9 @@
   "6e63446be265174c": "Abrir issues",
   "c239ef746faef305": "Usar T3 Code en otra app (MCP)",
   "c4a57796810f295b": "Abrir flujos de trabajo",
+  "cb34fbff9368a3a7": ["Abrir complemento: ", ["plugin"], " (", ["environment"], ")"],
+  "648435108f3e811d": ["Abrir complemento: ", ["plugin"]],
+  "11eb13cd6edf299f": ["Abrir panel del complemento: ", ["plugin"]],
   "cb786d50180baabf": "Abrir uso",
   "43bf8f748f083289": "Enfocar la siguiente área de trabajo",
   "b67bb846c01caafa": "Enfocar el área de trabajo anterior",
@@ -10379,6 +10401,15 @@
   "41a63028636d3638": "Actualiza el servidor de T3 Code de este entorno para explorar pull requests.",
   "9d4dd7d1d3c2c1bf": "Issues no disponibles",
   "c9036646186708d6": "Actualiza el servidor de T3 Code de este entorno para explorar issues.",
+  "f2c23d8b059b5184": [
+    "El panel del complemento ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " está desactivado o no está disponible."
+  ],
+  "8f4518fc40bd4111": "Cerrar pestaña",
   "d11234c744676a1e": ["Mostrar ", ["label"]],
   "993dcd04611f9571": "Guardar de forma segura",
   "c4e024a0269050de": ["¿Eliminar el chat lateral \"", ["title"], "\"?"],
@@ -13454,6 +13485,45 @@
   "7f5a37821edc1814": "Permitido",
   "86a2917f997a6e61": "Permitir",
   "7293917d0331ceb3": "No se pudieron comprobar los permisos. Lo volveremos a intentar automáticamente.",
+  "8043f267ede392d9": "No es posible abrir archivos en esta vista.",
+  "4ddb8b37a1ce31b2": "No es posible enviar prompts en esta vista.",
+  "b353ddeb8f7494b5": "Esta conexión no puede abrir archivos en un editor externo.",
+  "8adc98c2df1425f5": "No se encontró ningún editor disponible para abrir este archivo.",
+  "cc8f4a7f200b121b": "No se pudo abrir el archivo.",
+  "d82e1393b5ea5ec7": "Esta conexión no puede enviar prompts a un hilo.",
+  "bd90434b8596f129": "Selecciona o inicia un hilo antes de enviar un prompt.",
+  "40b599f048fe385f": "No se pudo enviar el prompt.",
+  "99f5b6cce4b4961c": "Los enlaces externos de complementos deben usar http(s).",
+  "4cb4e7726236bd87": [["plugin"], ": ", ["panel"]],
+  "98ca9c247f98e57b": [
+    "No se pudo cargar ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")"
+  ],
+  "8c56199a15cd9899": "Cargando complemento…",
+  "8a5fa394b9546b50": "Ruta de navegación del complemento",
+  "c4d9db19446d56e0": "Ajustes de complementos",
+  "ebf33274ee2bbd52": "Complementos",
+  "cd4c91fb1798319a": "Conecta el entorno para abrir este complemento.",
+  "2e40d1481cc0f917": "Volver a los hilos",
+  "606333eb1a6cd807": [
+    "El complemento ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " está desactivado actualmente."
+  ],
+  "f95434526ad2903f": "Este panel del complemento no está disponible.",
+  "c96bdb5ebcb75c88": "Gestionar complementos",
   "7bf72c5da65c0021": "No se pudo actualizar la entrada de voz de la anotación",
   "78c2fb198de6b9b1": "Navegación",
   "7a48cfcf7874524b": "Atrás",
@@ -17954,6 +18024,49 @@
   "dfabc4c20ab78d41": "Ninguna licencia coincide con esa búsqueda.",
   "a6f0345697704afa": "Cargando avisos de código abierto…",
   "b52370a0dcac31a2": "Repetir la vista previa de la animación del panel",
+  "aaad0baf3fdc202c": "Error al actualizar el complemento",
+  "5b718d9ae093a67a": "Error al abrir la carpeta de complementos",
+  "3330356df49e16c3": "Directorio de complementos",
+  "8070b9c6541ef778": "Coloca carpetas de complementos que contengan un manifiesto plugin.json en este directorio del host del entorno para añadir editores o paneles en tiempo de ejecución sin recompilar.",
+  "8d33206836d58c05": "Carpeta de complementos",
+  "92e13dade36733ec": "Conéctate a un entorno para inspeccionar su directorio de complementos.",
+  "a90fe31c3a50225b": "Complementos instalados",
+  "b103f7da35397008": "No hay complementos instalados",
+  "afc016b414621ce6": "Añade una subcarpeta de complemento dentro del directorio de complementos para cargar editores o paneles aportados.",
+  "c37bc749441a21a1": ["Activar ", ["plugin"]],
+  "b29f473745e3efdd": "Diagnóstico de complementos",
+  "094934ee1e57196f": "Advertencias o errores de validación de los manifiestos en la carpeta de complementos.",
+  "4eb369bdc08b8895": "Complemento",
+  "7d2a7e68d954e401": "Abrir carpeta",
+  "9cf9b1ece4c7dbf1": [
+    "Complementos en tiempo de ejecución detectados en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "d8839067ca6af2fb": [
+    "Editor: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "ef8711fcd6194784": [
+    "Panel: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1fd704533855ba4a": [
+    "Permisos: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "1ecf552066a9867c": ["Enviar ", ["signal"]],
   "7048eb1a797cac72": [
     "Enviar ",
@@ -20565,6 +20678,10 @@
   "5351d8c32e601f49": "Selección de la barra lateral",
   "4206a8260db40259": "Fondo de la terminal",
   "921e608e5fef7ef6": "Error",
+  "4a0c18c0035d0e4e": "Detección",
+  "0e40f13ba31f6e74": "Manifiesto",
+  "31e97044e4e3c269": "Activación",
+  "10c9a229801bec9e": "Conflicto",
   "f9dacebb4b0c056b": [
     "«",
     ["label"],
@@ -21234,6 +21351,7 @@
   "6cc80e231e32f6d3": "Atajos de teclado",
   "c1d65ff684515b18": "Tareas programadas",
   "6d094f19f872ffda": "Herramientas",
+  "60b330d6c0b5f65c": "Complementos",
   "d539069ef50b4453": "Control de versiones e issues",
   "e3c934558953f8ae": "Compartir y acceso",
   "cb42df13dee0dc91": "Secretos",
@@ -21389,6 +21507,7 @@
   "17705d2a5c2f4986": "actualizar disponibilidad versiones estado de autenticación modelos sondeos en segundo plano segundos desactivado",
   "d0a704131bf21945": "herramientas tools mcp servidor añadir editar quitar iniciar sesión cerrar sesión oauth gateway conector token revocar",
   "152ac21fae301582": "importar mcp servidores claude codex grok cursor kiro antigravity configuración",
+  "d8b74c7462a21017": "complementos plugins extensiones editores externos paneles rscode plugin.json carpeta diagnóstico",
   "9218dce2812c9f0d": "permitir desactivar activar abrir controlar herramientas de vista previa sesiones proyecto anulación",
   "81aca3de1b2118ca": "hosts de dispositivos ssh remoto mac mini identidad clave conexión eas expo nube simlock grupo gateway simuladores locales",
   "13af20be1cca2a7e": "Los agentes pueden usar dispositivos",

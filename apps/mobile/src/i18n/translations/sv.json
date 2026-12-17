@@ -7397,6 +7397,21 @@
   "52e0f2acd8eefc92": "Bifogad bild",
   "a9406cb603a18154": "Bifogade bilder",
   "d18a37db2d462005": ["Fil: ", ["name"]],
+  "fd2bbe0d214f4977": ["Gränsen för tilläggets lagringsnycklar (", ["limit"], ") har nåtts."],
+  "e899ae0aca05bd1f": "Begäran till tilläggsvärden misslyckades.",
+  "78e27a6dccdb0b19": "Toast-aviseringar är inte tillgängliga på den här värden.",
+  "c94063e4e9103161": "Att öppna filer är inte tillgängligt på den här värden.",
+  "4d6a8d6ccae7574d": "Den aktuella sessionen saknar behörigheten orchestration:operate.",
+  "c8b478a0c0b645da": "Att skicka prompter är inte tillgängligt på den här värden.",
+  "7f3372beb21bbe87": "Att öppna externa URL:er är inte tillgängligt på den här värden.",
+  "e69e0f1e50c8bdf5": "Felaktig begäran till tilläggsbryggan.",
+  "c48822880fb72b03": [
+    "Tillägget '",
+    ["pluginId"],
+    "' saknar nödvändig behörighet '",
+    ["permission"],
+    "'."
+  ],
   "9de35f14a75f98a8": "Du har kontrollen",
   "643c9b87c32198a6": "Agenten har kontrollen",
   "d7e20b83b8345d80": "En annan tittare har kontrollen",
@@ -8004,7 +8019,13 @@
   "82aeb2358dc16045": ["Väntar på ", ["groups"]],
   "1bd9dfcadea4c554": ["Kör ", ["groups"]],
   "5caab9cd43475707": ["Väntar på dig · ", ["kind"]],
-  "ece450a743ee54dc": ["Väntar på dig · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Väntar på dig · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Behöver dig",
   "94d9357656f20c22": ["Väntar på dig · ", ["tasks"]],
   "d0a56145cb89b208": "Väntar på en subagent",
@@ -10340,6 +10361,7 @@
   "83f1507db48c66df": "återställs nu",
   "39adbae8d6cc5a6e": ["om ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "60b330d6c0b5f65c": "Tillägg",
   "816a5b426cba009e": "Arkiv",
   "16da8b4d8924a6a2": "Chatt",
   "e16a5f04ad34bea6": "Redigera schemalagd uppgift",
@@ -11984,6 +12006,26 @@
   "dfabc4c20ab78d41": "Inga licenser matchar sökningen.",
   "3cb585534932b731": "Licensmeddelandet är inte tillgängligt.",
   "df2361ee48971150": "Projektkälla",
+  "aaad0baf3fdc202c": "Kunde inte uppdatera tillägg",
+  "d086d53e4cb7cf8f": "Åtgärden kunde inte slutföras.",
+  "a90fe31c3a50225b": "Installerade tillägg",
+  "81c7869924ccf38b": ["Tilläggskatalog: ", ["path"]],
+  "b103f7da35397008": "Inga tillägg installerade",
+  "24a39bee1fdab40c": "Lägg tilläggsmappar i värdens tilläggskatalog för att ladda dem under körning.",
+  "541e502b41824f62": "Öppna tilläggspaneler",
+  "b29f473745e3efdd": "Tilläggsdiagnostik",
+  "30b0335741b87387": "Okänt tillägg",
+  "1fd84d1550e1213f": "fel",
+  "50117ce640921344": "varning",
+  "967290cd86bdb53e": [["plugin"], " (", ["severity"], ")"],
+  "00553f265c834874": ["Redigerare: ", ["editors"]],
+  "ae705071c775c126": ["Paneler: ", ["panels"]],
+  "8f303b71ed2ac63b": ["Behörigheter: ", ["permissions"]],
+  "3aff56729777b489": "Upptäckt",
+  "a23d8e99afd7404a": "Manifest",
+  "f66b00c2cf4bf51f": "Aktivering",
+  "d018016efa59ce5b": "Konflikt",
+  "99e5e7953214d7cd": "Anslut en miljö för att granska och hantera dess körtidstillägg.",
   "29a061fbe49d10e2": "Kunde inte uppdatera projektet",
   "968bcc4426330d6d": "Den här anslutningen kan inte längre ändra det.",
   "0a024541e6199e37": ["Kunde inte uppdatera ”", ["project"], "”"],
@@ -12219,6 +12261,10 @@
   "b97458947ebf9019": "klona till värdmappar",
   "a9030c9eba6d00fd": "länka dator",
   "1760c55a7a195c2c": "klonings-cache",
+  "a4dd217a098e5fe2": "tillägg",
+  "b3bf34a73f0abc7a": "extensions",
+  "0e459c06584fb189": "paneler",
+  "5922bebc4c8ef0f4": "redigerare",
   "356b52cd742988fa": "komprimering i bakgrunden",
   "e35396ecf826c594": "Kunde inte importera delat innehåll",
   "e081de9587c0d7b0": "Det delade innehållet kunde inte sparas.",
@@ -12559,6 +12605,53 @@
   "14e81fc5c0d311d9": "Fäll ihop användarindata",
   "d6b5637818cf8693": "Välj alla som stämmer",
   "545e67cafc32dc6b": "Den här anslutningen kan inte skicka svar.",
+  "47a725b2c11b2baa": "Den här tilläggspanelen är inte längre aktiv.",
+  "b353ddeb8f7494b5": "Den här anslutningen kan inte öppna filer i en extern redigerare.",
+  "cb2aab7a665a089c": "Ingen tillgänglig redigerare hittades i den här miljön.",
+  "e91a07570fc38af2": "Öppna en projekttråd för att öppna relativa filsökvägar.",
+  "cd8e6bae265e8c9c": "Kunde inte öppna filen i extern redigerare.",
+  "d82e1393b5ea5ec7": "Den här anslutningen kan inte skicka prompter till en tråd.",
+  "8d8ba25222c5bb8a": "Öppna en tråd innan du skickar en prompt från det här tillägget.",
+  "09c0f3fba6c14200": ["Skicka prompt från ", ["plugin"], "?"],
+  "2fc2a3c4598f0725": "Avvisades av användaren.",
+  "99f5b6cce4b4961c": "Externa tilläggslänkar måste använda http(s).",
+  "c9cdfa07adddb683": ["Öppna länk från ", ["plugin"], "?"],
+  "6d0960c60a8b8a90": "Länken kunde inte öppnas.",
+  "cc423ba542c74378": "Ladda om",
+  "4cb4e7726236bd87": [["plugin"], ": ", ["panel"]],
+  "c4d9db19446d56e0": "Tilläggsinställningar",
+  "4eb369bdc08b8895": "Tillägg",
+  "cac09f4e1b54b780": "Stäng tillägg",
+  "c4faa8df37b01605": [
+    "Tillägget ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " navigerade bort och stoppades."
+  ],
+  "98ca9c247f98e57b": [
+    "Kunde inte läsa in ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")"
+  ],
+  "f95434526ad2903f": "Den här tilläggspanelen är inte tillgänglig.",
+  "875649746ee46c66": [
+    "Tillägget ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " är inaktiverat."
+  ],
   "24072b0c95f5549b": [
     "Klonar ",
     {
@@ -13503,7 +13596,14 @@
   "9f93cd2411723c4a": "Tryck länge på en tråd. Välj ”Mer” → ”Lägg till i grupp” eller ”Mer” → ”Grupp” om tråden redan ingår i en grupp. Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
   "3842b7c563d94e76": "Tryck länge på en tråd. Öppna ”Mer” och sedan ”Organisera” om det visas. Välj ”Lägg till i grupp” eller ”Flytta till grupp”. Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " tråd"], "other": [["shown"], " trådar"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " tråd"],
+        "other": [["shown"], " trådar"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Visar gruppens trådar.",

@@ -3,7 +3,16 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, RunId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  PluginId,
+  PluginPanelId,
+  RunId,
+  ThreadId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -33,6 +42,7 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
+  "plugin",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -121,6 +131,14 @@ export type RightPanelSurface =
       kind: "workflow-run";
       environmentId: string;
       runId: string;
+      title: string;
+    }
+  | {
+      id: `plugin:${string}:${string}`;
+      kind: "plugin";
+      environmentId?: string;
+      pluginId: string;
+      panelId: string;
       title: string;
     };
 
@@ -213,8 +231,24 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "plugin"
     >,
+  ) => void;
+  openPluginPanel: (
+    ref: ScopedThreadRef,
+    panel: {
+      readonly environmentId?: string;
+      readonly pluginId: string;
+      readonly panelId: string;
+      readonly title: string;
+    },
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
@@ -348,6 +382,7 @@ const singletonSurface = (
     | "thread"
     | "linked-thread"
     | "workflow-run"
+    | "plugin"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -873,6 +908,30 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         }),
                       ];
                     }
+                    const decodePersistedEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
+                    const decodePersistedPluginId = Schema.decodeUnknownOption(PluginId);
+                    const decodePersistedPluginPanelId = Schema.decodeUnknownOption(PluginPanelId);
+
+                    if (surface.kind === "plugin") {
+                      if (
+                        !("pluginId" in surface) ||
+                        typeof surface.pluginId !== "string" ||
+                        Option.isNone(decodePersistedPluginId(surface.pluginId)) ||
+                        !("panelId" in surface) ||
+                        typeof surface.panelId !== "string" ||
+                        Option.isNone(decodePersistedPluginPanelId(surface.panelId)) ||
+                        ("environmentId" in surface &&
+                          surface.environmentId !== undefined &&
+                          (typeof surface.environmentId !== "string" ||
+                            Option.isNone(decodePersistedEnvironmentId(surface.environmentId)))) ||
+                        !("title" in surface) ||
+                        typeof surface.title !== "string"
+                      ) {
+                        return [];
+                      }
+                      const expectedId = `plugin:${surface.pluginId}:${surface.panelId}` as const;
+                      return [surface.id === expectedId ? surface : { ...surface, id: expectedId }];
+                    }
                     if (surface.kind !== "terminal") return [surface];
                     if (
                       !("resourceId" in surface) ||
@@ -1124,6 +1183,20 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               return upsertSurface(current, existing ?? browserSurface(null));
             }
             return upsertSurface(current, singletonSurface(kind));
+          }),
+        ),
+      openPluginPanel: (ref, panel) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const surface: RightPanelSurface = {
+              id: `plugin:${panel.pluginId}:${panel.panelId}`,
+              kind: "plugin",
+              ...(panel.environmentId === undefined ? {} : { environmentId: panel.environmentId }),
+              pluginId: panel.pluginId,
+              panelId: panel.panelId,
+              title: panel.title,
+            };
+            return upsertSurface(current, surface);
           }),
         ),
       openDevice: (ref, target, automatic = false) =>
