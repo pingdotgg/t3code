@@ -3071,6 +3071,103 @@ it.effect("a message waits for the worktree a launch is still preparing", () =>
   }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
 );
 
+it.effect("queues a send behind a run whose instance was removed", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:removed-instance");
+    const providerThreadId = ProviderThreadId.make("provider-thread:removed-instance");
+    const removed = ProviderInstanceId.make("removedSeat");
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-removed-instance"),
+      threadId,
+      projectId: ProjectId.make("project:removed-instance"),
+      title: "Removed instance",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* projections.apply({
+      id: EventId.make("removed-instance:provider-thread"),
+      type: "provider-thread.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: providerThreadId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        providerSessionId: null,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        status: "active",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    for (const [ordinal, status, selection] of [
+      [1, "running", modelSelection],
+      [2, "queued", { instanceId: removed, model: modelSelection.model }],
+    ] as const) {
+      yield* projections.apply({
+        id: EventId.make(`removed-instance:run:${ordinal}`),
+        type: "run.created",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: RunId.make(`run:removed-instance:${ordinal}`),
+          threadId,
+          ordinal,
+          providerInstanceId: selection.instanceId,
+          modelSelection: selection,
+          providerThreadId,
+          userMessageId: MessageId.make(`message:removed-instance:${ordinal}`),
+          rootNodeId: NodeId.make(`node:removed-instance:${ordinal}`),
+          activeAttemptId: RunAttemptId.make(`attempt:removed-instance:${ordinal}`),
+          status,
+          queuePosition: status === "queued" ? 1 : null,
+          requestedAt: now,
+          startedAt: status === "running" ? now : null,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+    }
+
+    const messageId = MessageId.make("message:removed-instance:send");
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("send-removed-instance"),
+      threadId,
+      messageId,
+      text: "Report back",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      explicitQueue: true,
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+
+    const sent = (yield* projections.getThreadProjection(threadId)).runs.find(
+      (run) => run.userMessageId === messageId,
+    );
+    assert.equal(sent?.status, "queued");
+    assert.equal(sent?.modelSelection.instanceId, instanceId);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("refuses a live question answer keyed by an unknown question id", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3418,6 +3515,47 @@ it.effect("deletes a thread without reading its finished runs' history", () =>
       threadId,
     });
     assert.isNotNull((yield* projections.getThread(threadId)).deletedAt);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("starts an agent pull request watch without reading runs Stop cannot have reached", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:agent-watch-history");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-agent-watch-history"),
+      threadId,
+      projectId: ProjectId.make("project:agent-watch-history"),
+      title: "Agent watch",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    // A run cancelled before it started is never the latest executed run; reading it fails.
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, payload_json,
+        provider_instance_id)
+      VALUES ('never-started', ${threadId}, 1, 'codex', 'cancelled', '2026-12-01T00:00:00.000Z',
+        '{"obsolete":true}', 'codex')`;
+    const exit = yield* Effect.exit(
+      orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("agent-watch-history"),
+        threadId,
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 15,
+        watching: true,
+        link: { url: "https://github.com/pingdotgg/t3code/pull/15", source: "agent" },
+      }),
+    );
+    assert.isTrue(Exit.isSuccess(exit), String(exit));
   }).pipe(Effect.provide(layerTest)),
 );
 
