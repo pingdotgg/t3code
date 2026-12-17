@@ -263,10 +263,11 @@ describe("Spec: Steering & Completion Races", () => {
       Story.runs(t1, ["running", "queued"]),
       Story.when(Thread.queue(t1, "plain follow-up")),
       Story.projection(t1, (p) => {
+        const running = p.runs.find((run) => run.status === "running");
         const queued = p.runs.filter((run) => run.status === "queued");
         assert.deepStrictEqual(
-          queued.map((run) => run.needsOwnTurn === true),
-          [true, false],
+          queued.map((run) => run.needsOwnTurnWhileRunId),
+          [running?.id, undefined],
         );
       }),
       Story.when(Thread.promoteQueued(t1, 0)),

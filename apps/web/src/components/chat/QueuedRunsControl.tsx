@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   deriveThreadQueueWorkflowState,
+  isQueuedCommand,
   queuedRunMoves,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import {
@@ -337,7 +338,11 @@ export function QueuedRunsControl({
           const lastCollapsedRow = collapsible && !showAll && position === visibleItems.length - 1;
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
           const movesCommandFirst =
-            item.serverIndex !== null && queued[item.serverIndex]!.run.needsOwnTurn === true;
+            isQueuedCommand({
+              text: item.message?.text ?? item.text,
+              attachments: item.attachments,
+            }) ||
+            (item.serverIndex !== null && queued[item.serverIndex]!.movesFirst);
           return (
             <li
               key={item.key}

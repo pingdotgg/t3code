@@ -6962,22 +6962,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
-  // Recorded on the queued run so clients hide Steer where promotion would be refused.
-  const queuedMessageNeedsOwnTurn = Effect.fn("Orchestrator.queuedMessageNeedsOwnTurn")(function* (
-    command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
+  // Recorded on the queued run so clients hide Send now while that run would refuse the steer.
+  const ownTurnWhileRunId = Effect.fn("Orchestrator.ownTurnWhileRunId")(function* (
     runs: ReadonlyArray<OrchestrationV2Run>,
     message: Pick<OrchestrationV2ConversationMessage, "text" | "attachments">,
-    providerInstanceId: ProviderInstanceId,
   ) {
-    if (isSlashCommand(message)) {
-      return (
-        parseGoalCommand(message) === null ||
-        (yield* goalDriverFor(command, providerInstanceId).pipe(
-          Effect.orElseSucceed(() => undefined),
-        )) === undefined
-      );
-    }
-    return yield* providerNeedsOwnTurn(runs.findLast(isLiveRun), message.text);
+    const live = runs.findLast(isLiveRun);
+    return live !== undefined &&
+      !isSlashCommand(message) &&
+      (yield* providerNeedsOwnTurn(live, message.text))
+      ? live.id
+      : undefined;
   });
 
   const refuseAboveDispatchModeLimit = Effect.fn("orchestrationV2.dispatch.refuseAboveModeLimit")(
@@ -9419,14 +9414,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         activeAttemptId: attemptId,
         status: "queued",
         ...(command.explicitQueue === true ? { explicitQueue: true as const } : {}),
-        ...((yield* queuedMessageNeedsOwnTurn(
-          command,
-          projection.runs,
-          command,
-          modelSelection.instanceId,
-        ))
-          ? { needsOwnTurn: true }
-          : {}),
+        ...(yield* ownTurnWhileRunId(projection.runs, command).pipe(
+          Effect.map((runId) => (runId === undefined ? {} : { needsOwnTurnWhileRunId: runId })),
+        )),
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
@@ -14333,21 +14323,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
-    const needsOwnTurn = yield* queuedMessageNeedsOwnTurn(
-      command,
-      projection.runs,
-      { text: command.text, attachments: command.attachments ?? queuedMessage.attachments },
-      modelSelection.instanceId,
-    );
+    const needsOwnTurnWhileRunId = yield* ownTurnWhileRunId(projection.runs, {
+      text: command.text,
+      attachments: command.attachments ?? queuedMessage.attachments,
+    });
+    const { needsOwnTurnWhileRunId: _previousFlag, ...unflaggedRun } = queuedRun;
     let updatedRun =
-      command.modelSelection === undefined && needsOwnTurn === (queuedRun.needsOwnTurn === true)
+      command.modelSelection === undefined &&
+      needsOwnTurnWhileRunId === queuedRun.needsOwnTurnWhileRunId
         ? queuedRun
         : {
-            ...queuedRun,
+            ...unflaggedRun,
             ...(command.modelSelection === undefined
               ? {}
               : { modelSelection, providerInstanceId: modelSelection.instanceId }),
-            needsOwnTurn,
+            ...(needsOwnTurnWhileRunId === undefined ? {} : { needsOwnTurnWhileRunId }),
           };
     if (
       updatedRun.steerWhenReadyRunId !== undefined &&

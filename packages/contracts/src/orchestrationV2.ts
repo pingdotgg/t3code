@@ -949,8 +949,8 @@ export const OrchestrationV2Run = Schema.Struct({
   queueHeld: Schema.optional(Schema.Boolean),
   /** The sender asked for a separate turn; it holds back later auto sends only once it has waited a while. */
   explicitQueue: Schema.optional(Schema.Literal(true)),
-  /** The live turn cannot take this queued message (a command or a skill), so it can't steer. */
-  needsOwnTurn: Schema.optional(Schema.Boolean),
+  /** While this run is live it would decline this queued message as a steer (a skill, say). */
+  needsOwnTurnWhileRunId: Schema.optional(RunId),
   steerWhenReadyRunId: Schema.optional(RunId),
   requestedAt: Schema.DateTimeUtc,
   startedAt: Schema.NullOr(Schema.DateTimeUtc),

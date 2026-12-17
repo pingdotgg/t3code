@@ -138,7 +138,7 @@ describe("thread workflows", () => {
             },
           ],
         },
-        { id: "message-later", text: "Later" },
+        { id: "message-later", text: "Later", attachments: [] },
       ],
       providerTurns: [
         {
@@ -193,7 +193,7 @@ describe("thread workflows", () => {
         { id: "queued", ordinal: 2, status: "queued", userMessageId: "second" },
       ],
       messages: [
-        { id: "first", text: "First" },
+        { id: "first", text: "First", attachments: [] },
         { id: "second", text, attachments: [] },
       ],
       providerThreads: [
@@ -222,9 +222,9 @@ describe("thread workflows", () => {
         { id: "result", status: "queued", userMessageId: "c", ordinal: 3, outputSchema: {} },
       ],
       messages: [
-        { id: "a", text: "A" },
-        { id: "b", text: "B" },
-        { id: "c", text: "C" },
+        { id: "a", text: "A", attachments: [] },
+        { id: "b", text: "B", attachments: [] },
+        { id: "c", text: "C", attachments: [] },
       ],
       providerThreads: [],
       providerTurns: [],
@@ -238,6 +238,47 @@ describe("thread workflows", () => {
     ]);
   });
 
+  it.each([
+    ["the live run", "active", [true, true]],
+    ["a finished run", "previous", [false, false]],
+  ] as const)("keeps a skill first in line only while %s declines it", (_, runId, movesFirst) => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: null },
+      turnItems: [],
+      runs: [
+        { id: "previous", status: "completed", ordinal: 1 },
+        { id: "active", status: "running", ordinal: 2 },
+        {
+          id: "skill",
+          status: "queued",
+          userMessageId: "a",
+          ordinal: 3,
+          needsOwnTurnWhileRunId: runId,
+        },
+        {
+          id: "later",
+          status: "queued",
+          userMessageId: "b",
+          ordinal: 4,
+          needsOwnTurnWhileRunId: runId,
+        },
+      ],
+      messages: [
+        { id: "a", text: "use $full-send", attachments: [] },
+        { id: "b", text: "and $full-send again", attachments: [] },
+      ],
+      providerThreads: [],
+      providerTurns: [],
+      providerSessions: [],
+    } as never);
+
+    expect(state.queuedRuns.map((queued) => queued.movesFirst)).toEqual(movesFirst);
+    expect(state.queuedRuns.map(({ startsOwnTurn }) => startsOwnTurn)).toEqual([
+      movesFirst[0],
+      false,
+    ]);
+  });
+
   it.each(["completed"])(
     "allows sending a held message after a %s turn without a live session",
     (status) => {
@@ -248,7 +289,7 @@ describe("thread workflows", () => {
           { id: "previous", status, ordinal: 1 },
           { id: "queued", status: "queued", userMessageId: "message", ordinal: 2, queueHeld: true },
         ],
-        messages: [{ id: "message", text: "Send this" }],
+        messages: [{ id: "message", text: "Send this", attachments: [] }],
         providerThreads: [],
         providerTurns: [],
         providerSessions: [],
@@ -280,7 +321,7 @@ describe("thread workflows", () => {
         thread: { id: "thread", activeProviderThreadId: null },
         turnItems: [],
         runs: [{ id: "held", status, userMessageId: "message", ordinal: 1, queueHeld: true }],
-        messages: [{ id: "message", text: "Saved message" }],
+        messages: [{ id: "message", text: "Saved message", attachments: [] }],
         providerThreads: [],
         providerTurns: [],
         providerSessions: [],
@@ -338,7 +379,7 @@ describe("thread workflows", () => {
             taskIds: ["task:child"],
           },
         },
-        { id: "message-visible", text: "Visible queued message" },
+        { id: "message-visible", text: "Visible queued message", attachments: [] },
       ],
       providerTurns: [],
       providerThreads: [],
@@ -373,8 +414,8 @@ describe("thread workflows", () => {
         },
       ],
       messages: [
-        { id: "message-promoted", text: "Run now" },
-        { id: "message-still-queued", text: "Wait longer" },
+        { id: "message-promoted", text: "Run now", attachments: [] },
+        { id: "message-still-queued", text: "Wait longer", attachments: [] },
       ],
       providerTurns: [],
       providerThreads: [],
@@ -403,7 +444,7 @@ describe("thread workflows", () => {
           },
           { id: "queued", status: "queued", userMessageId: "message", ordinal: 2 },
         ],
-        messages: [{ id: "message", text: "Queued" }],
+        messages: [{ id: "message", text: "Queued", attachments: [] }],
         providerTurns: [
           {
             id: "provider-turn-active",
