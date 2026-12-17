@@ -5,6 +5,7 @@ import { isMacPlatform } from "../../lib/utils";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { getTerminalFocusOwner } from "../../lib/terminalFocus";
 import { isInSideChatPane } from "../../lib/sideChatPane";
+import { isPreviewFocused } from "../../lib/previewFocus";
 import type { ThreadId } from "@t3tools/contracts";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 /**
@@ -28,13 +29,14 @@ export function usePasteToFocusComposer(
       }
     };
     const handler = (event: ClipboardEvent) => {
+      // Consumed by any paste, routed or not, so it cannot leak into the next one.
+      const bypassAutoAttachment = Date.now() <= pasteAsTextShortcutUntilRef.current;
+      pasteAsTextShortcutUntilRef.current = 0;
       if (isCommandPaletteOpen() || isInSideChatPane(event.target)) return;
-      if (getTerminalFocusOwner() !== null) return;
+      if (getTerminalFocusOwner() !== null || isPreviewFocused()) return;
       if (composerRef.current?.isModelPickerOpen()) return;
       const clipboardData = event.clipboardData;
       if (clipboardData === null || !shouldPasteToFocusComposer(event)) return;
-      const bypassAutoAttachment = Date.now() <= pasteAsTextShortcutUntilRef.current;
-      pasteAsTextShortcutUntilRef.current = 0;
       if (composerRef.current?.pasteTextAtEnd(clipboardData, { bypassAutoAttachment })) {
         event.preventDefault();
         event.stopPropagation();
