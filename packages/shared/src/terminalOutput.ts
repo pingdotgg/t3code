@@ -657,8 +657,10 @@ class Terminal {
       case "A":
         return this.moveTo(this.row - count, this.col);
       case "B":
+      case "e":
         return this.moveTo(this.row + count, this.col);
       case "C":
+      case "a":
         return this.moveTo(this.row, this.col + count);
       case "D":
         return this.moveTo(this.row, this.col - count);
@@ -667,6 +669,7 @@ class Terminal {
       case "F":
         return this.moveTo(this.row - count, 0);
       case "G":
+      case "`":
         return this.moveTo(this.row, count - 1);
       case "Z":
         // Backtab from an exact stop moves to the preceding stop.
@@ -680,6 +683,19 @@ class Terminal {
       case "f":
         // Rows count from the top of the window: there is no fixed screen height.
         return this.moveTo(count - 1, Math.max(1, numbers[1] || 1) - 1);
+      case "b": {
+        // REP repeats the cell left of the cursor (two columns for a wide glyph). A cell may hold many
+        // combining marks, so the copies are capped at about maxChars UTF-16 units, like ICH.
+        const cell = (start: number) =>
+          sliceLine(this.lines[this.row]!, Math.max(0, start), this.col)
+            .map((run) => run.text)
+            .join("");
+        const wide = cell(this.col - 2);
+        const character = wide !== "" && characterWidth(wide) === 2 ? wide : cell(this.col - 1);
+        const copies = Math.min(count, Math.ceil(this.maxChars / character.length));
+        if (character !== "") this.write(character.repeat(copies));
+        return;
+      }
       case "X": {
         const line = this.lines[this.row]!;
         const width = Math.min(count, lineWidth(line) - this.col);
@@ -690,6 +706,13 @@ class Terminal {
       case "K":
         this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, numbers[0] ?? 0);
         return;
+      case "M": {
+        // Rows below move up and blank rows refill the bottom, keeping the window's height.
+        const deleted = this.lines.splice(this.row, count).length;
+        this.lines.push(...Array.from({ length: deleted }, () => []));
+        this.col = 0;
+        return;
+      }
       case "J": {
         const mode = numbers[0] ?? 0;
         if (mode === 0) {
@@ -709,6 +732,16 @@ class Terminal {
         }
         return;
       }
+      case "L":
+        // Lines pushed past the live window fall off, as they do below a screen's bottom.
+        this.lines.splice(
+          this.row,
+          0,
+          ...Array.from({ length: Math.min(count, LIVE_LINES) }, () => []),
+        );
+        this.lines.length = Math.min(this.lines.length, LIVE_LINES);
+        this.col = 0;
+        return;
       case "s":
         this.saved = { row: this.row, col: this.col };
         return;
@@ -722,6 +755,12 @@ class Terminal {
   escape(sequence: string): void {
     if (sequence[1] === "[") {
       this.csi(sequence.slice(2, -1), sequence.at(-1)!);
+    } else if (sequence === `${ESC}c`) {
+      // RIS clears like `clear` (ESC[3J ESC[2J) and also resets the pen and saved cursor.
+      this.csi("3", "J");
+      this.csi("2", "J");
+      this.pen = "";
+      this.saved = null;
     } else if (sequence === `${ESC}7`) {
       this.saved = { row: this.row, col: this.col, pen: this.pen };
     } else if (sequence === `${ESC}8`) {
@@ -731,6 +770,13 @@ class Terminal {
       }
     } else if (sequence === `${ESC}M`) {
       this.moveTo(this.row - 1, this.col);
+    } else if (sequence === `${ESC}E`) {
+      this.newline();
+    } else if (sequence === `${ESC}D`) {
+      // IND is a line feed that keeps the column.
+      const col = this.col;
+      this.newline();
+      this.col = col;
     }
   }
 
@@ -1279,9 +1325,18 @@ function lastFrame(line: string): string {
 }
 
 export function terminalOutputCollapseRedraws(text: string): string {
-  return /\r(?!\n)/.test(text)
-    ? text.replaceAll("\r\n", "\n").split("\n").map(lastFrame).join("\n")
-    : text;
+  if (!/\r(?!\n)/.test(text)) return text;
+  const normalized = text.replaceAll("\r\n", "\n");
+  let result = "";
+  let start = 0;
+  for (let at = normalized.indexOf("\r"); at !== -1; at = normalized.indexOf("\r", start)) {
+    const line = normalized.lastIndexOf("\n", at) + 1;
+    const newline = normalized.indexOf("\n", at);
+    const end = newline === -1 ? normalized.length : newline;
+    result += normalized.slice(start, line) + lastFrame(normalized.slice(line, end));
+    start = end;
+  }
+  return result + normalized.slice(start);
 }
 
 const SAVED_CSI = /(?:\u001b\0*\[|\u009b)([0-?\0]*)([ -/][ -/\0]*)?([@-~])/uy;
@@ -1401,7 +1456,9 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         index = SAVED_CSI.lastIndex;
         skipControl(start, index);
         if (!replayEdits) continue;
-        const [, rawParams, intermediates, command] = csi;
+        const [, rawParams, intermediates, final] = csi;
+        // Replay HPA and HPR like CHA and CUF, as live command output does.
+        const command = final === "`" ? "G" : final === "a" ? "C" : final;
         const params = rawParams!.replaceAll("\0", "");
         if (intermediates || !/^[\d;]*$/u.test(params)) continue;
         const [first, second] = params.split(";", 2).map(Number);
