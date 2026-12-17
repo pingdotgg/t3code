@@ -2158,7 +2158,12 @@
   "03964e427345c66f": "Esta vista previa supera el límite de tamaño. Los cambios mostrados están incompletos. Los recuentos incluyen todos los cambios.",
   "c935146ed628e321": "Esta vista previa supera el límite de tamaño. Los cambios mostrados están incompletos.",
   "2db0c95613f59c24": "App",
-  "8e6c40ede6a0d64d": [["product"], " para Android, compilado con NitroUI. Comparte ", ["package"], " con los demás clientes."],
+  "8e6c40ede6a0d64d": [
+    ["product"],
+    " para Android, compilado con NitroUI. Comparte ",
+    ["package"],
+    " con los demás clientes."
+  ],
   "32aa10fee0fdcaeb": [
     ["product"],
     " para iOS, creado con NitroUI. Comparte ",
@@ -2197,7 +2202,11 @@
   "c6b699978e3dfc11": "No se pudieron cargar los documentos legales",
   "0b069aa27d11360d": "Intentar de nuevo",
   "ca49803f0ea85df9": "Diagnóstico de conexión",
-  "529a904149d3529b": ["Cuando la app se conecta a un equipo mediante ", ["product"], ", registra cuánto tardó cada paso, cualquier tipo de error, un ID para esta sesión de la app y la versión de la app. Las trazas nunca incluyen tus hilos, prompts ni código."],
+  "529a904149d3529b": [
+    "Cuando la app se conecta a un equipo mediante ",
+    ["product"],
+    ", registra cuánto tardó cada paso, cualquier tipo de error, un ID para esta sesión de la app y la versión de la app. Las trazas nunca incluyen tus hilos, prompts ni código."
+  ],
   "ae81653f020635c8": "Enviar trazas de conexión",
   "16f7045d6e848fd9": "Fallos al iniciar",
   "f10fcce752292110": "Leyendo registro de fallos…",
@@ -2261,7 +2270,7 @@
   "f9881573052f2f43": "Navegación flotante con un botón de redactar aparte.",
   "ca84d713416648b5": "Barra de navegación y barra lateral estándar de Android.",
   "9ef3a733ac26bb62": "Llamadas a herramientas en el chat",
-  "f81a46ae2bdf1781": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. «Ocultar correctos» mantiene los fallos. «Zen» muestra solo las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
+  "f81a46ae2bdf1781": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. «Ocultar las correctas» mantiene los fallos. «Zen» muestra solo las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
   "55aec29d7cfee3b8": "Texto",
   "f4ae9e9654a0e0dc": "Tamaño del texto",
   "0fd6203341cdd1b0": [["size"], " pt"],
@@ -2822,7 +2831,11 @@
     ["environment"],
     ", pero no cambiarlos."
   ],
-  "139f2f9796aca470": ["Algunos ajustes están gestionados por ", ["organizations"], " y no se pueden cambiar aquí."],
+  "139f2f9796aca470": [
+    "Algunos ajustes están gestionados por ",
+    ["organizations"],
+    " y no se pueden cambiar aquí."
+  ],
   "3a062e698b951ddc": "Proyecto no disponible",
   "7f82a2bdd249e4f9": "Usar valores predeterminados",
   "8a0d63098b57730b": "Espacio de trabajo predeterminado",
@@ -2841,7 +2854,7 @@
   "2cbe9321e5d8acd4": "Resolver automáticamente los hilos inactivos",
   "0aa9a814847ee5cd": "Días de inactividad",
   "330452831840724c": "Entre entornos",
-  "3a974b8cdd5bd597": "Los valores predeterminados de cierre automático difieren",
+  "3a974b8cdd5bd597": "Los valores predeterminados de resolución automática difieren",
   "5c596848e31e0797": "Aplicar los valores predeterminados de resolución automática",
   "c3634a39f8c033a6": "Revocar",
   "fffe0c4762768026": "Restablecer todo",
@@ -3267,9 +3280,9 @@
   "34cee2928e7ad757": "Cargando modelos de transcripción…",
   "e1a304bf7c2b8eb1": "Clave de API",
   "4e4c434d64935a3a": "Valor",
-  "428d92940f992eef": "Clave API introducida · Toca para editar",
-  "d4865d642a47cb99": "Reemplazar clave API guardada",
-  "3bb51add3e84fb82": "Introducir clave API",
+  "428d92940f992eef": "Clave de API introducida · Toca para editar",
+  "d4865d642a47cb99": "Reemplazar la clave de API guardada",
+  "3bb51add3e84fb82": "Introducir clave de API",
   "57625397fb49833e": ["Clave de API de ", ["provider"]],
   "5b10a3dbb23c1e15": "Usar clave",
   "fc5c2fb72e2a45ce": "Referencia secreta",
@@ -8040,7 +8053,7 @@
       }
     ]
   ],
-  "4ef14ea53a1ee0ae": "supervisión",
+  "4ef14ea53a1ee0ae": "monitor",
   "f333bc44746a3a7f": [
     [
       "count",
