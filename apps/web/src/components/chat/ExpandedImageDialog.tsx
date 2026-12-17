@@ -310,7 +310,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             <Button
               type="button"
               size="icon"
-              variant="media-close"
+              variant="media-action"
               onClick={cancelEdit}
               aria-label={gt`Cancel drawing`}
             >
@@ -403,7 +403,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 type="button"
                 ref={closeButtonRef}
                 size="icon"
-                variant="media-close"
+                variant="media-action"
                 onClick={close}
                 aria-label={isVideo ? gt`Close video preview` : gt`Close image preview`}
               >
