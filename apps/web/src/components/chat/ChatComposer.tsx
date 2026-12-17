@@ -333,7 +333,11 @@ import {
 } from "@t3tools/client-runtime/providerSkills";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Kbd } from "../ui/kbd";
-import { PastedSecretCard, useCanStorePastedSecrets } from "./SecretRequestCard";
+import {
+  fillPendingSecretRequest,
+  PastedSecretCard,
+  useCanStorePastedSecrets,
+} from "./SecretRequestCard";
 import {
   useHasSoftwareKeyboard,
   useSoftwareKeyboardOpen,
@@ -3879,15 +3883,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     text: string,
     selection: { readonly start: number; readonly end: number } | null,
   ): boolean => {
-    if (!canStorePastedSecrets) return false;
     const secret = detectPastedSecret(text);
     if (secret === null) return false;
+    const threadId = activeThreadId ?? routeThreadRef.threadId;
+    // The agent is already asking for a secret here: answer it in its card, not a second one.
+    if (canOperateThread && fillPendingSecretRequest(environmentId, threadId, secret.value)) {
+      return true;
+    }
+    if (!canStorePastedSecrets) return false;
     const next = {
       id: (pastedSecretRef.current?.id ?? 0) + 1,
       secret,
       text,
       environmentId,
-      threadId: activeThreadId ?? routeThreadRef.threadId,
+      threadId,
       draftKey: attachmentTargetKeyRef.current,
       owner: pastedSecretOwner(),
       prompt: promptRef.current,

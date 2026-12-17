@@ -33,5 +33,6 @@ When you paste something that is clearly an API key (for example an OpenRouter, 
 - **Save securely** writes the key to a private file that this thread's agent can read for 24 hours. Your message gets the key's name and that file instead of the key, so the key never appears in the conversation.
 - **Paste as is** inserts the key like any other paste.
 - Pressing **Escape** in the card inserts nothing; the key is still on your clipboard.
+- If the agent is already asking for a secret in this thread, the pasted key goes into the agent's card instead, so you answer there and no second card opens.
 - To skip the card, paste with **Ctrl+Shift+V** (**Cmd+Shift+V** on macOS).
 - The card appears only when the paste is the key alone and the server is new enough to store it. Otherwise the key goes into your message like any other paste.

@@ -42,7 +42,15 @@ import {
   MinusIcon,
   ShieldCheckIcon,
 } from "lucide-react";
-import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 
 import { serverEnvironment } from "../../state/server";
@@ -89,6 +97,71 @@ export function SecretRequestCard(props: {
 }
 
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
+
+// One secret card per thread. A key pasted into the composer goes to the agent's pending card when
+// one is mounted, and a pending card that mounts takes over a key still held above the composer.
+type SecretCardSlot = {
+  readonly kind: "request" | "paste";
+  readonly environmentId: EnvironmentId;
+  readonly threadId: string;
+};
+interface MountedSecretCard {
+  readonly kind: SecretCardSlot["kind"];
+  /** Request cards take a value; a paste card gives its value up and closes. */
+  readonly take: (value: string) => void;
+  readonly yieldValue: () => string | null;
+}
+const mountedSecretCards = new Map<string, Set<MountedSecretCard>>();
+const secretCardSlotKey = (environmentId: EnvironmentId, threadId: string) =>
+  `${environmentId}\u0000${threadId}`;
+const mountedOfKind = (key: string, kind: SecretCardSlot["kind"]) =>
+  [...(mountedSecretCards.get(key) ?? [])].filter((card) => card.kind === kind);
+
+/** True when the thread's pending agent card took the pasted key, so no second card opens. */
+export function fillPendingSecretRequest(
+  environmentId: EnvironmentId,
+  threadId: string,
+  value: string,
+): boolean {
+  const request = mountedOfKind(secretCardSlotKey(environmentId, threadId), "request").at(-1);
+  request?.take(value);
+  return request !== undefined;
+}
+
+function useSecretCardSlot(
+  slot: SecretCardSlot | undefined,
+  card: Omit<MountedSecretCard, "kind">,
+) {
+  const take = useEffectEvent(card.take);
+  const yieldValue = useEffectEvent(card.yieldValue);
+  const kind = slot?.kind;
+  const environmentId = slot?.environmentId;
+  const threadId = slot?.threadId;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds this card's entry in the thread's card registry until unmount
+  useEffect(() => {
+    if (kind === undefined || environmentId === undefined || threadId === undefined) return;
+    const key = secretCardSlotKey(environmentId, threadId);
+    const mounted: MountedSecretCard = {
+      kind,
+      take: (value) => take(value),
+      yieldValue: () => yieldValue(),
+    };
+    const cards = mountedSecretCards.get(key) ?? new Set<MountedSecretCard>();
+    mountedSecretCards.set(key, cards.add(mounted));
+    // The agent asked while a pasted key was waiting above the composer: move it to the agent's card.
+    const request = mountedOfKind(key, "request").at(-1);
+    if (request !== undefined) {
+      for (const paste of mountedOfKind(key, "paste")) {
+        const value = paste.yieldValue();
+        if (value !== null) request.take(value);
+      }
+    }
+    return () => {
+      cards.delete(mounted);
+      if (cards.size === 0) mountedSecretCards.delete(key);
+    };
+  }, [kind, environmentId, threadId]);
+}
 
 /** A label written as an environment variable name, the only kind worth repeating as a prefix. */
 const VARIABLE_NAME = /^[A-Z_][A-Z0-9_]{0,47}$/;
@@ -165,6 +238,7 @@ function PendingSecretRequestForm(props: {
       multiple={multiple}
       sources={multiple ? NO_SOURCES : configuredSources}
       prefix={!multiple && VARIABLE_NAME.test(item.label) ? item.label : null}
+      slot={{ kind: "request", environmentId: props.environmentId, threadId: item.threadId }}
       canSave={(values) => secretRequestAnswerInput(item, { type: "save", values }) !== null}
       onReply={(reply) => {
         const input = secretRequestAnswerInput(item, reply);
@@ -250,6 +324,7 @@ export function PastedSecretCard(props: {
       }}
       // Closing without a choice inserts nothing; the key is still on the clipboard.
       onEscape={() => props.onClose(null)}
+      slot={{ kind: "paste", environmentId: props.environmentId, threadId: props.threadId }}
     />
   );
 }
@@ -277,6 +352,7 @@ function SecretCardForm(props: {
   /** Takes Decline's place for a card no agent is waiting on. */
   readonly secondaryAction?: { readonly label: ReactNode; readonly onClick: () => void };
   readonly onEscape?: () => void;
+  readonly slot?: SecretCardSlot;
 }) {
   const { inputs, multiple, prefix, sources } = props;
   const messages = useMessages();
@@ -291,6 +367,7 @@ function SecretCardForm(props: {
   const [error, setError] = useState<string | null>(null);
   // Enter and click can both submit before a render.
   const inFlight = useRef(false);
+  const formRef = useRef<HTMLFormElement>(null);
   const inputId = (index: number) => `${formId}-${index}`;
   const describedBy = error !== null ? `${privacyId} ${errorId}` : privacyId;
   const canSave = source === null ? props.canSave(values) : reference.trim().length > 0;
@@ -330,6 +407,31 @@ function SecretCardForm(props: {
     close();
   };
 
+  useSecretCardSlot(props.slot, {
+    take: (value) => {
+      if (inFlight.current) return;
+      const hidden = inputs.flatMap((input, index) => (input.secret ? [index] : []));
+      const index =
+        hidden.find((i) => secretRequestValue(values, inputs[i]?.key ?? "").length === 0) ??
+        hidden[0];
+      const input = index === undefined ? undefined : inputs[index];
+      if (index === undefined || input === undefined) return;
+      flushSync(() => {
+        setSourceId(null);
+        setError(null);
+        setValues((current) => ({ ...current, [input.key]: value }));
+      });
+      formRef.current?.ownerDocument.getElementById(inputId(index))?.focus();
+    },
+    yieldValue: () => {
+      const close = props.onEscape;
+      if (inFlight.current || close === undefined) return null;
+      const value = secretRequestValue(values, inputs[0]?.key ?? "").trim();
+      leave(close);
+      return value.length > 0 ? value : null;
+    },
+  });
+
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (source === null) {
@@ -360,6 +462,7 @@ function SecretCardForm(props: {
 
   return (
     <form
+      ref={formRef}
       data-v2-item-type={props.itemType}
       className={cn(
         "flex min-w-0 flex-col",

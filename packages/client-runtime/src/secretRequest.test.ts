@@ -240,12 +240,11 @@ describe("detectPastedSecret", () => {
   const base62 = (length: number) => "aB3dEF5gH7jK9mN1pQ2rS4tU6vW8xY0zA".repeat(8).slice(0, length);
   const aiza = `AIza${base62(35)}`;
 
-  it("names a known key shape and masks all but its prefix and last four characters", () => {
+  it("names a known key shape", () => {
     const key = `sk-or-v1-${hex(64)}`;
     expect(detectPastedSecret(`${key}\n`)).toEqual({
       value: key,
       name: "OPENROUTER_API_KEY",
-      masked: `sk-or-v1-••••••••${key.slice(-4)}`,
     });
     expect(detectPastedSecret(`ghp_${base62(36)}`)?.name).toBe("GITHUB_TOKEN");
     expect(detectPastedSecret(`sk-ant-api03-${base62(93)}AA`)?.name).toBe("ANTHROPIC_API_KEY");

@@ -362,7 +362,7 @@ export function secretRequestFailureMessage(failure: unknown, resolve: M = mSour
 
 interface PastedKeyShape {
   readonly name: string;
-  /** Group 1 is the prefix kept visible when masked; group 2, if any, is the random part. */
+  /** Group 1 is the documented prefix; group 2, if any, is the random part. */
   readonly pattern: RegExp;
   /** The random part's alphabet, checked so camelCase names and readable slugs don't match. */
   readonly body: "alnum" | "letters" | null;
@@ -445,8 +445,6 @@ export interface PastedSecret {
   readonly value: string;
   /** The paste's own name, or one guessed from the key's shape. */
   readonly name: string;
-  /** The shape's prefix, dots, and the last four characters. */
-  readonly masked: string;
 }
 
 // Random bodies have both cases with two capitals in a row somewhere (and a digit, when the
@@ -462,7 +460,7 @@ function matchPastedKey(value: string) {
     const prefix = match[1] ?? "";
     const body = match[2] ?? value.slice(prefix.length);
     if (shape.body !== null && !looksRandom(body, shape.body)) return null;
-    return { name: shape.name, prefix };
+    return shape.name;
   }
   return null;
 }
@@ -477,13 +475,9 @@ export function detectPastedSecret(text: string): PastedSecret | null {
     return null;
   }
   const value = assignment?.[3] ?? trimmed;
-  const key = matchPastedKey(value);
-  if (key === null) return null;
-  return {
-    value,
-    name: assignment?.[1] ?? key.name,
-    masked: `${key.prefix}${"•".repeat(8)}${value.slice(-4)}`,
-  };
+  const name = matchPastedKey(value);
+  if (name === null) return null;
+  return { value, name: assignment?.[1] ?? name };
 }
 
 /** What the message carries in place of a stored key; the file path is all the agent needs. */
