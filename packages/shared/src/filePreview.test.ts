@@ -292,6 +292,8 @@ describe("attachment preview classification", () => {
     ["setup.cfg", "", "text"],
     ["build.ninja", "application/octet-stream", "text"],
     ["BUILD.gn", "", "text"],
+    ["binding.gyp", "", "text"],
+    ["common.gypi", "application/octet-stream", "text"],
     ["Android.bp", "application/octet-stream", "text"],
     ["rules.MAK", "", "text"],
     ["config.jsonnet", "", "text"],
