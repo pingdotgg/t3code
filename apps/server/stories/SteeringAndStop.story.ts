@@ -791,6 +791,53 @@ describe("Regressions: Steering & Stop Safety", () => {
     },
   );
 
+  it.effect("tells the sending thread when Stop drops its unread MCP steer", () => {
+    const sender = Thread.ref("mcp-steer-sender");
+    const target = Thread.ref("mcp-steer-target");
+    const handoff = "Please review the auth module and reply to me";
+    return story(
+      Story.when(Thread.create(sender)),
+      Story.runningTurn(target, "busy work"),
+      Story.when(
+        Thread.steer(target, handoff, {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: sender,
+        }),
+      ),
+      Story.call(Provider.steerTurn, { threadId: target }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(target, { status: "pending" })),
+
+      Story.when(Thread.stop(target)),
+      Story.call(Provider.interruptTurn, { threadId: target }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnCompleted(target)),
+
+      // The target thread records the dropped steer.
+      Story.projection(target, (p) => {
+        assert.isTrue(
+          p.turnItems.some(
+            (item) =>
+              item.type === "system_notice" && item.title === "Steer delivery not confirmed",
+          ),
+        );
+      }),
+      // The sending thread already moved on; it must learn the handoff was dropped.
+      Story.projection(sender, (p) => {
+        const mentionsHandoff = (text: string | undefined) =>
+          text !== undefined && text.includes(handoff);
+        assert.isTrue(
+          p.messages.some((message) => mentionsHandoff(message.text)) ||
+            p.turnItems.some(
+              (item) => item.type === "system_notice" && mentionsHandoff(item.message),
+            ),
+          "sender thread got no notice that its steer was dropped",
+        );
+      }),
+    );
+  });
+
   it.effect(
     "holds queued messages including an unread steer in order when the provider stream ends",
     () => {
