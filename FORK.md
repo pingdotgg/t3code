@@ -426,3 +426,15 @@ Why: every string the fork added is translated into all 11 locales; the catalogs
 apps/web/src/i18n/translations/*.json
 apps/desktop/src/i18n/translations/*.json
 ```
+
+## Warm Claude sessions
+
+Why: Claude's CLI stays alive for 15 minutes after its thread is hidden, and for 4 hours while the thread is on screen, instead of being released after 2 idle minutes and resumed on the next message.
+
+```
+apps/server/src/orchestration-v2/ProviderSessionManager.ts
+apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
+apps/server/src/provider/Drivers/ClaudeDriver.ts
+apps/server/src/provider/ProviderInstanceRegistry.ts
+apps/server/src/provider/ProviderInstanceRegistry.test.ts
+```

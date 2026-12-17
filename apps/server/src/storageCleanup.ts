@@ -414,7 +414,12 @@ const make = Effect.gen(function* () {
     ) {
       const root = yield* fs.realPath(worktreePath);
       const skipped = yield* sharedPnpmVirtualStore(root);
-      const incomplete = { bytes: null, reason: "worktree could not be fully inspected" };
+      // Cleanup re-walks a worktree it kept on every sweep, so traces need to say which check kept it.
+      const incomplete = (cause: string) =>
+        Effect.as(Effect.annotateCurrentSpan({ "storage_cleanup.keep_cause": cause }), {
+          bytes: null,
+          reason: "worktree could not be fully inspected",
+        });
       // A plain folder is not a checkout, so a repository at its root counts like one below it.
       const repositories = new Set(inspectRepositories === "plain-folder" ? [] : [pathKey(root)]);
       const ownCheckouts = new Set(
@@ -435,7 +440,8 @@ const make = Effect.gen(function* () {
           maxOutputBytes: 64 * 1024,
           appendTruncationMarker: true,
         });
-        if (submodules.stdoutTruncated || submodules.stderrTruncated) return incomplete;
+        if (submodules.stdoutTruncated || submodules.stderrTruncated)
+          return yield* incomplete("submodule_list_truncated");
         for (const submodule of submodules.stdout.split("\0").filter(Boolean)) {
           repositories.add(pathKey(path.resolve(submodule)));
           repositories.add(pathKey(path.resolve(submodule, ".git")));
@@ -470,6 +476,45 @@ const make = Effect.gen(function* () {
           // Statting a network path makes Windows sign in to its host with the user's credentials.
           if (isNetworkPath(gitDir)) return false;
           return !(yield* fs.exists(path.isAbsolute(gitDir) ? gitDir : `${directory}/${gitDir}`));
+        },
+        Effect.orElseSucceed(() => false),
+      );
+      // A bare-repository layout committed by the checkout (a test fixture) is its tracked content.
+      // Asked from the parent: Git run inside the folder would open it as the repository.
+      const isTrackedBareFixture = Effect.fn("storageCleanup.isTrackedBareFixture")(
+        function* (directory: string, names: ReadonlyArray<string>) {
+          if (inspectRepositories !== true) return false;
+          if (names.some((name) => name.toLowerCase() === ".git")) return false;
+          const markers = names.filter((name) =>
+            ["head", "objects", "refs"].includes(name.toLowerCase()),
+          );
+          const folder = path.basename(directory);
+          const result = yield* git.execute({
+            operation: "StorageCleanup.trackedBareFixture",
+            cwd: path.dirname(directory),
+            args: [
+              "--literal-pathspecs",
+              "ls-files",
+              "-z",
+              "--",
+              ...markers.map((marker) => `${folder}/${marker}`),
+            ],
+            maxOutputBytes: 64 * 1024,
+          });
+          const tracked = result.stdout.split("\0").filter(Boolean);
+          // Without exclude rules this lists ignored files too: a local ref or object Git status hides.
+          const untracked = yield* git.execute({
+            operation: "StorageCleanup.trackedBareFixture",
+            cwd: path.dirname(directory),
+            args: ["--literal-pathspecs", "ls-files", "-z", "--others", "--", folder],
+            maxOutputBytes: 1024,
+          });
+          if (untracked.stdout.length > 0) return false;
+          return markers.every((marker) =>
+            tracked.some(
+              (file) => file === `${folder}/${marker}` || file.startsWith(`${folder}/${marker}/`),
+            ),
+          );
         },
         Effect.orElseSucceed(() => false),
       );
@@ -517,15 +562,23 @@ const make = Effect.gen(function* () {
           { concurrency: "unbounded" },
         );
         for (const result of inspected) {
-          if (result === null) return incomplete;
+          if (result === null) return yield* incomplete("symlinked_directory");
           if (inspectRepositories && isNestedRepository(result.target, result.names)) {
             const names = yield* Effect.filter(result.names, (name) =>
               name.toLowerCase() === ".git"
                 ? Effect.map(isDanglingGitfile(result.target, name), (dangling) => !dangling)
                 : Effect.succeed(true),
             );
-            if (isNestedRepository(result.target, names))
+            if (
+              isNestedRepository(result.target, names) &&
+              !(yield* isTrackedBareFixture(result.target, names))
+            ) {
+              yield* Effect.annotateCurrentSpan({
+                "storage_cleanup.keep_cause": "nested_repository",
+                "storage_cleanup.nested_repository": path.relative(root, result.target),
+              });
               return { bytes: null, reason: "contains a nested Git repository" };
+            }
           }
           let children = result.children;
           if (!bytesExceeded) {
@@ -541,11 +594,12 @@ const make = Effect.gen(function* () {
               children = (yield* readDirectoriesOnly(result.target)).children;
             }
             directories += children.length;
-            if (directories > WORKTREE_BYTES_ENTRY_LIMIT) return incomplete;
+            if (directories > WORKTREE_BYTES_ENTRY_LIMIT)
+              return yield* incomplete("directory_limit");
           }
           for (const name of children) {
             const child = path.join(result.target, name);
-            if (!inside(root, child)) return incomplete;
+            if (!inside(root, child)) return yield* incomplete("outside_worktree");
             if (ownCheckouts.size === 0 || !ownCheckouts.has(pathKey(child))) pending.push(child);
           }
         }
@@ -554,7 +608,12 @@ const make = Effect.gen(function* () {
     },
     // No time limit: the entry cap bounds the walk, and a removal that timed out would
     // repeat the whole walk on every sweep without ever deleting the worktree.
-    Effect.orElseSucceed(() => ({ bytes: null, reason: "worktree could not be fully inspected" })),
+    Effect.catch(() =>
+      Effect.as(Effect.annotateCurrentSpan({ "storage_cleanup.keep_cause": "error" }), {
+        bytes: null,
+        reason: "worktree could not be fully inspected",
+      }),
+    ),
   );
   // For walks under a workspace lease, which provider startup waits on, or repeated under one.
   const measureWorktreeBounded = (...args: Parameters<typeof measureWorktree>) =>
@@ -2504,7 +2563,13 @@ const make = Effect.gen(function* () {
       repositoryScope: number | null;
     }>`
       WITH RECURSIVE retained_checkpoint_threads(thread_id) AS (
-        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
+        -- Only deleted threads are cleaned, so seed from what live run forks show.
+        SELECT CASE WHEN json_valid(payload_json)
+          THEN json_extract(payload_json, '$.forkedFrom.threadId') END
+        FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NULL
+          AND (CASE WHEN json_valid(payload_json)
+            THEN json_extract(payload_json, '$.forkedFrom.type') END) = 'run'
         UNION
         SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
         FROM orchestration_v2_projection_threads t
