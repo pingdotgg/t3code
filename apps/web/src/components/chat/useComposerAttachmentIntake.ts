@@ -371,9 +371,11 @@ export function useComposerAttachmentIntake(input: {
     // answer keeps the drop: an option picked during the read sets its attachments aside.
     const heldFileIds = new Set(getComposerDraft(attachmentDraftTarget)?.files.map((f) => f.id));
     const repeatedFiles = acceptedFiles.filter((file) => !heldFileIds.has(file.id));
-    const keepDistinctFiles = async () => {
-      if (repeatedFiles.length === 0 || questionAttachmentTarget) return;
+    // Claimed while the fallbacks still run, so a waiting send cannot slip in between them.
+    const keepDistinctFiles = async (fallbacks: Promise<void>) => {
+      if (repeatedFiles.length === 0 || questionAttachmentTarget) return fallbacks;
       await pendingDraftWork.stageAttachment(attachmentTargetKey, async () => {
+        await fallbacks;
         let storedAll = true;
         for (const file of repeatedFiles) {
           // Another paste can add a match during a read, so read until none is left unread.
@@ -453,8 +455,7 @@ export function useComposerAttachmentIntake(input: {
       });
     };
     if (acceptedImages.length === 0) {
-      await applyLocalPathFallbacks();
-      await keepDistinctFiles();
+      await keepDistinctFiles(applyLocalPathFallbacks());
       return { inserted: insertedAny, staged: stagedCount };
     }
 
@@ -482,8 +483,7 @@ export function useComposerAttachmentIntake(input: {
       imageAttachmentsGetChips && !insertedAny
         ? composerEditorRef.current?.captureAttachmentInsertion()
         : undefined;
-    await applyLocalPathFallbacks();
-    await keepDistinctFiles();
+    await keepDistinctFiles(applyLocalPathFallbacks());
     if (insertedAny) {
       pendingInsertion?.dispose();
       pendingInsertion = undefined;
