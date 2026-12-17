@@ -1,7 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import {
   CommandId,
   DEFAULT_SERVER_SETTINGS,
@@ -678,13 +677,11 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
             : Effect.succeed(remoteStatusDetails());
         }),
     });
+    const fs = FileSystem.layerNoop({ realPath: Effect.succeed });
     const workflow = GitWorkflowService.layerGitOnly.pipe(
-      Layer.provide([
-        git,
-        layerStubVcsDriverRegistry,
-        FileSystem.layerNoop({ realPath: Effect.succeed }),
-      ]),
+      Layer.provide([git, layerStubVcsDriverRegistry, fs]),
     );
+    const dependencies = Layer.mergeAll(git, workflow, fs, Path.layer);
     const projects = ["/slow", "/fast"].map((workspaceRoot) => ({
       id: ProjectId.make(workspaceRoot),
       workspaceRoot,
@@ -697,14 +694,7 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
       projects,
       { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
       pacing,
-    ).pipe(
-      Effect.provide([
-        git,
-        workflow,
-        FileSystem.layerNoop({ realPath: Effect.succeed }),
-        Path.layer,
-      ]),
-    );
+    ).pipe(Effect.provide(dependencies));
     const passAfter = (seconds: number) =>
       Effect.gen(function* () {
         attempts.length = 0;
@@ -730,14 +720,7 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
       projectsBig,
       { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
       pacing,
-    ).pipe(
-      Effect.provide([
-        git,
-        workflow,
-        FileSystem.layerNoop({ realPath: Effect.succeed }),
-        Path.layer,
-      ]),
-    );
+    ).pipe(Effect.provide(dependencies));
     const bigPassAfter = (seconds: number) =>
       Effect.gen(function* () {
         attempts.length = 0;
@@ -757,10 +740,12 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
 
 it.effect("automatic pull only updates enabled, behind, clean default-branch checkouts", () =>
   Effect.gen(function* () {
+    const fetched: string[] = [];
     const pulled: string[] = [];
     const workingTreeReads: string[] = [];
     const remoteFacts = (cwd: string) =>
       remoteStatusDetails({
+        isRepo: cwd !== "/plain",
         branch: cwd === "/feature" ? "feature" : "main",
         isDefaultBranch: cwd !== "/feature",
         aheadCount: cwd === "/ahead" ? 1 : 0,
@@ -771,6 +756,7 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
         Effect.gen(function* () {
           // Ahead/behind must come from the fetch this pass waits for, not old references.
           assert.isTrue(yield* GitVcsDriver.AwaitStatusFetch);
+          fetched.push(cwd);
           return remoteFacts(cwd);
         }),
       // The working-tree scan is the expensive part, so only a behind checkout may pay for it.
@@ -792,13 +778,13 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
           return { status: "pulled" as const, refName: "main", upstreamRef: "origin/main" };
         }),
     });
+    const fs = FileSystem.layerNoop({
+      realPath: (cwd) => Effect.succeed(cwd === "/opted-out" ? "/other" : cwd),
+    });
     const workflow = GitWorkflowService.layerGitOnly.pipe(
-      Layer.provide([
-        git,
-        layerStubVcsDriverRegistry,
-        FileSystem.layerNoop({ realPath: Effect.succeed }),
-      ]),
+      Layer.provide([git, layerStubVcsDriverRegistry, fs]),
     );
+    const dependencies = Layer.mergeAll(git, workflow, fs, Path.layer);
     const project = (workspaceRoot: string) => ({
       id: ProjectId.make(workspaceRoot),
       workspaceRoot,
@@ -832,222 +818,37 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
         "/switched": true,
         "/disabled": false,
       }),
-    ).pipe(
-      Effect.provide([
-        git,
-        workflow,
-        FileSystem.layerNoop({ realPath: Effect.succeed }),
-        Path.layer,
-      ]),
-    );
+    ).pipe(Effect.provide(dependencies));
 
     assert.deepStrictEqual(pulled, ["/clean"]);
     assert.deepStrictEqual(workingTreeReads, ["/clean", "/dirty", "/switched"]);
 
     pulled.length = 0;
+    fetched.length = 0;
     yield* ServerRuntimeStartup.autoPullProjects(
-      [project("/inherited"), project("/opted-out"), project("/dirty")],
+      [
+        project("/inherited"),
+        project("/opted-out"),
+        project("/dirty"),
+        {
+          ...project("/plain"),
+          trackedFolders: [
+            { path: "/repo", name: "repo" },
+            { path: "/other", name: "opted-out via symlink" },
+            { path: "/parent/docs", name: "docs" },
+            { path: "/plain/stale", name: "stale", discovered: true },
+          ],
+        },
+      ],
       { ...overrides({ "/opted-out": false }), defaultAutoPull: true },
     ).pipe(
-      Effect.provide([
-        git,
-        workflow,
-        FileSystem.layerNoop({ realPath: Effect.succeed }),
-        Path.layer,
-      ]),
+      Effect.updateService(GitWorkflowService.GitWorkflowService, (service) => ({
+        ...service,
+        repositoryRoot: (cwd) => Effect.succeed(cwd === "/parent/docs" ? "/parent" : cwd),
+      })),
+      Effect.provide(dependencies),
     );
-    assert.deepStrictEqual(pulled, ["/inherited"]);
+    assert.deepStrictEqual(fetched.sort(), ["/dirty", "/inherited", "/plain", "/repo"]);
+    assert.deepStrictEqual(pulled.sort(), ["/inherited", "/repo"]);
   }),
-);
-
-it.effect(
-  "automatic pull updates tracked repositories of a plain project folder while preserving guards",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-
-        const runGit = (cwd: string, args: ReadonlyArray<string>) =>
-          spawner
-            .string(
-              ChildProcess.make("git", [...args], {
-                cwd,
-                env: {
-                  ...process.env,
-                  GIT_AUTHOR_NAME: "T3 Test",
-                  GIT_AUTHOR_EMAIL: "test@example.com",
-                  GIT_COMMITTER_NAME: "T3 Test",
-                  GIT_COMMITTER_EMAIL: "test@example.com",
-                },
-              }),
-            )
-            .pipe(Effect.map((out) => out.trim()));
-
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-autopull-tracked-" });
-        const workspaceRoot = path.join(root, "plain-project");
-        yield* fs.makeDirectory(workspaceRoot, { recursive: true });
-
-        const makeCloneBehindRemote = (name: string, parentDir: string) =>
-          Effect.gen(function* () {
-            const remoteDir = path.join(root, `${name}-remote.git`);
-            const seedDir = path.join(root, `${name}-seed`);
-            const cloneDir = path.join(parentDir, name);
-            yield* fs.makeDirectory(remoteDir, { recursive: true });
-            yield* fs.makeDirectory(seedDir, { recursive: true });
-            yield* runGit(remoteDir, ["init", "--bare", "--initial-branch=main"]);
-            yield* runGit(seedDir, ["init", "--initial-branch=main"]);
-            yield* fs.writeFileString(path.join(seedDir, "README.md"), "v1\n");
-            yield* runGit(seedDir, ["add", "README.md"]);
-            yield* runGit(seedDir, ["commit", "-m", "init"]);
-            yield* runGit(seedDir, ["remote", "add", "origin", remoteDir]);
-            yield* runGit(seedDir, ["push", "-u", "origin", "main"]);
-            yield* runGit(parentDir, ["clone", remoteDir, name]);
-            const pushCommit = (content: string, message: string) =>
-              Effect.gen(function* () {
-                yield* fs.writeFileString(path.join(seedDir, "README.md"), content);
-                yield* runGit(seedDir, ["add", "README.md"]);
-                yield* runGit(seedDir, ["commit", "-m", message]);
-                yield* runGit(seedDir, ["push", "origin", "main"]);
-                return yield* runGit(seedDir, ["rev-parse", "HEAD"]);
-              });
-            const initialHead = yield* runGit(cloneDir, ["rev-parse", "HEAD"]);
-            const remoteHead = yield* pushCommit("v2\n", "remote update");
-            return { cwd: cloneDir, initialHead, remoteHead, pushCommit };
-          });
-
-        const discoveredRepo = yield* makeCloneBehindRemote("repo-discovered", workspaceRoot);
-        const manualRepo = yield* makeCloneBehindRemote("repo-manual", root);
-        const dirtyRepo = yield* makeCloneBehindRemote("repo-dirty", workspaceRoot);
-        yield* fs.writeFileString(path.join(dirtyRepo.cwd, "README.md"), "dirty local edit\n");
-
-        const containerRepo = yield* makeCloneBehindRemote("repo-container", root);
-        const plainInsideContainer = path.join(containerRepo.cwd, "docs");
-        yield* fs.makeDirectory(path.join(plainInsideContainer, ".git"), { recursive: true });
-
-        const optedOutRepo = yield* makeCloneBehindRemote("repo-opted-out", root);
-        const optedOutViaAlias = yield* makeCloneBehindRemote("repo-opted-out-alias", root);
-        const aliasLink = path.join(root, "link-to-opted-out");
-        yield* fs.symlink(optedOutViaAlias.cwd, aliasLink);
-        const optedOutAliasRootRepo = yield* makeCloneBehindRemote(
-          "repo-opted-out-alias-root",
-          root,
-        );
-        const optedOutAliasRootLink = path.join(root, "link-as-opted-out-project");
-        yield* fs.symlink(optedOutAliasRootRepo.cwd, optedOutAliasRootLink);
-
-        const ignoredRepo = yield* makeCloneBehindRemote("repo-ignored", workspaceRoot);
-        yield* fs.writeFileString(
-          path.join(workspaceRoot, "t3.json"),
-          JSON.stringify({ ignoreRepositories: ["repo-ignored"] }),
-        );
-
-        const realGitLayer = GitVcsDriver.layer.pipe(
-          Layer.provide(VcsProcess.layer),
-          Layer.provide(
-            ServerConfig.layerTest(root, { prefix: "t3code-autopull-real-git-" }).pipe(
-              Layer.provideMerge(NodeServices.layer),
-              Layer.provideMerge(NodeCrypto.layer),
-            ),
-          ),
-        );
-        const realWorkflowLayer = GitWorkflowService.layerGitOnly.pipe(
-          Layer.provide(realGitLayer),
-          Layer.provide(
-            VcsDriverRegistry.layer.pipe(
-              Layer.provide(VcsProcess.layer),
-              Layer.provide(NodeServices.layer),
-              Layer.provide(NodeCrypto.layer),
-            ),
-          ),
-          Layer.provide(NodeServices.layer),
-        );
-
-        const projectList = [
-          {
-            id: ProjectId.make("multi-repo"),
-            workspaceRoot,
-            autoPull: true,
-            trackedFolders: [
-              { path: discoveredRepo.cwd, name: "repo-discovered", discovered: true },
-              { path: ignoredRepo.cwd, name: "repo-ignored", discovered: true },
-              { path: manualRepo.cwd, name: "repo-manual" },
-              { path: plainInsideContainer, name: "docs" },
-              { path: optedOutRepo.cwd, name: "repo-opted-out" },
-              { path: aliasLink, name: "link-to-opted-out" },
-              { path: optedOutAliasRootRepo.cwd, name: "repo-opted-out-alias-root" },
-            ],
-          },
-          {
-            id: ProjectId.make("opted-out"),
-            workspaceRoot: optedOutRepo.cwd,
-            autoPull: false,
-          },
-          {
-            id: ProjectId.make("opted-out-alias"),
-            workspaceRoot: optedOutViaAlias.cwd,
-            autoPull: false,
-          },
-          {
-            id: ProjectId.make("opted-out-alias-root"),
-            workspaceRoot: optedOutAliasRootLink,
-            autoPull: false,
-          },
-        ];
-        const pullSettings = {
-          ...DEFAULT_SERVER_SETTINGS,
-          defaultAutoPull: true,
-          projectSettingsOverrides: {
-            [ProjectId.make("opted-out")]: { defaultAutoPull: false },
-            [ProjectId.make("opted-out-alias")]: { defaultAutoPull: false },
-            [ProjectId.make("opted-out-alias-root")]: { defaultAutoPull: false },
-          },
-        };
-        const pacing: ServerRuntimeStartup.AutoPullPacing = {
-          interval: Duration.seconds(30),
-          roots: new Map(),
-        };
-
-        // First pass (startup)
-        yield* ServerRuntimeStartup.autoPullProjects(projectList, pullSettings, pacing).pipe(
-          Effect.provide([realGitLayer, realWorkflowLayer]),
-        );
-
-        assert.equal(
-          yield* runGit(discoveredRepo.cwd, ["rev-parse", "HEAD"]),
-          discoveredRepo.remoteHead,
-        );
-        assert.equal(yield* runGit(manualRepo.cwd, ["rev-parse", "HEAD"]), manualRepo.remoteHead);
-        assert.equal(yield* runGit(dirtyRepo.cwd, ["rev-parse", "HEAD"]), dirtyRepo.initialHead);
-        assert.equal(
-          yield* runGit(containerRepo.cwd, ["rev-parse", "HEAD"]),
-          containerRepo.initialHead,
-        );
-        assert.equal(
-          yield* runGit(optedOutRepo.cwd, ["rev-parse", "HEAD"]),
-          optedOutRepo.initialHead,
-        );
-        assert.equal(
-          yield* runGit(optedOutViaAlias.cwd, ["rev-parse", "HEAD"]),
-          optedOutViaAlias.initialHead,
-        );
-        assert.equal(
-          yield* runGit(optedOutAliasRootRepo.cwd, ["rev-parse", "HEAD"]),
-          optedOutAliasRootRepo.initialHead,
-        );
-        assert.equal(
-          yield* runGit(ignoredRepo.cwd, ["rev-parse", "HEAD"]),
-          ignoredRepo.initialHead,
-        );
-
-        // Second pass (periodic interval) pulls newly pushed commits on clean default branch.
-        const secondRemoteHead = yield* discoveredRepo.pushCommit("v3\n", "periodic update");
-        yield* TestClock.adjust(Duration.seconds(30));
-        yield* ServerRuntimeStartup.autoPullProjects(projectList, pullSettings, pacing).pipe(
-          Effect.provide([realGitLayer, realWorkflowLayer]),
-        );
-        assert.equal(yield* runGit(discoveredRepo.cwd, ["rev-parse", "HEAD"]), secondRemoteHead);
-      }),
-    ).pipe(Effect.provide(NodeServices.layer)),
 );

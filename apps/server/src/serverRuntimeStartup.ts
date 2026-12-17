@@ -10,7 +10,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
@@ -209,13 +209,6 @@ export interface AutoPullPacing {
   readonly roots: Map<string, { readonly consecutiveFailures: number; readonly retryAtMs: number }>;
 }
 
-const normalizeAutoPullPathKey = (value: string, isWindows: boolean) => {
-  const caseInsensitive = isWindows || /^[A-Za-z]:[\\/]/.test(value);
-  const normalized = caseInsensitive ? value.replaceAll("\\", "/") : value;
-  const trimmed = normalized.replace(/\/+$/, "") || normalized;
-  return caseInsensitive ? trimmed.toLowerCase() : trimmed;
-};
-
 export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
   projects: ReadonlyArray<Pick<Project, "id" | "workspaceRoot" | "autoPull" | "trackedFolders">>,
   settings = DEFAULT_SERVER_SETTINGS,
@@ -224,76 +217,65 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
   const git = yield* GitVcsDriver.GitVcsDriver;
   const workflow = yield* GitWorkflowService.GitWorkflowService;
   const fileSystem = yield* FileSystem.FileSystem;
-  const isWindows = (yield* HostProcess.Platform) === "win32";
-  const canonicalPathKey = (target: string) =>
-    fileSystem.realPath(target).pipe(
-      Effect.orElseSucceed(() => target),
-      Effect.map((resolved) => normalizeAutoPullPathKey(resolved, isWindows)),
-    );
-
-  // Resolve every project root canonically so a symlink or alias in another project's
-  // tracked folders still honours that project's own automatic-pull setting.
-  const projectRootKeys = new Set(
-    yield* Effect.forEach(projects, (project) => canonicalPathKey(project.workspaceRoot), {
-      concurrency: 8,
-    }),
+  const enabled = new Set(
+    projects.filter(
+      (project) => resolveProjectSettings(settings, project.id).settings.defaultAutoPull,
+    ),
   );
+  if (enabled.size === 0) return;
 
-  const enabled = projects.filter(
-    (project) => resolveProjectSettings(settings, project.id).settings.defaultAutoPull,
+  const canonicalPath = (cwd: string) =>
+    fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => null));
+  const rootKey = (cwd: string) =>
+    canonicalPath(cwd).pipe(Effect.map((real) => normalizeProjectPathForComparison(real ?? cwd)));
+
+  // A tracked folder that is itself a project follows that project's setting, even via a symlink.
+  const roots = yield* Effect.forEach(
+    projects,
+    (project) => rootKey(project.workspaceRoot).pipe(Effect.map((key) => [project, key] as const)),
+    { concurrency: 8 },
   );
-  const candidates = new Map<string, { readonly cwd: string; readonly tracked: boolean }>();
-  for (const project of enabled) {
-    const key = yield* canonicalPathKey(project.workspaceRoot);
-    if (!candidates.has(key)) {
-      candidates.set(key, { cwd: project.workspaceRoot, tracked: false });
-    }
+  const projectKeys = new Set(roots.map(([, key]) => key));
+  const candidates = new Map<string, string>();
+  for (const [project, key] of roots) {
+    if (enabled.has(project)) candidates.set(key, project.workspaceRoot);
   }
-  for (const project of enabled) {
-    // Re-read discovery from disk so stale discovered entries excluded by `ignoreRepositories`
-    // are dropped before scheduling pulls, while preserving manually tracked folders.
-    const folders = yield* projectFolders({
-      workspaceRoot: project.workspaceRoot,
-      trackedFolders: project.trackedFolders ?? [],
-    });
-    for (const folder of folders) {
-      const key = yield* canonicalPathKey(folder.path);
-      // A folder that is a project of its own follows that project's setting.
-      if (projectRootKeys.has(key) || candidates.has(key)) continue;
-      candidates.set(key, { cwd: folder.path, tracked: true });
-    }
+
+  // Refresh discovery on each pass so changes to ignoreRepositories take effect immediately.
+  const folders = yield* Effect.forEach(
+    enabled,
+    (project) =>
+      projectFolders({
+        workspaceRoot: project.workspaceRoot,
+        trackedFolders: project.trackedFolders ?? [],
+      }),
+    { concurrency: 4 },
+  );
+  for (const folder of folders.flat()) {
+    const cwd = yield* canonicalPath(folder.path);
+    if (cwd === null) continue;
+    const key = normalizeProjectPathForComparison(cwd);
+    if (!projectKeys.has(key) && !candidates.has(key)) candidates.set(key, cwd);
   }
 
   const passStartedAtMs = yield* Clock.currentTimeMillis;
-  const dueRoots = pacing
-    ? [...candidates.values()].filter(
-        ({ cwd }) => (pacing.roots.get(cwd)?.retryAtMs ?? 0) <= passStartedAtMs,
-      )
-    : [...candidates.values()];
+  const dueRoots = [...candidates].filter(
+    ([, cwd]) => (pacing?.roots.get(cwd)?.retryAtMs ?? 0) <= passStartedAtMs,
+  );
 
   yield* Effect.forEach(
     dueRoots,
-    ({ cwd, tracked }) =>
+    ([key, cwd]) =>
       Effect.gen(function* () {
         const startedAtMs = yield* Clock.currentTimeMillis;
         const failure = yield* Effect.gen(function* () {
           const skip = (reason: string) =>
             Effect.logDebug("Skipped automatic project pull", { cwd, reason });
-          // Git looks upward from a folder, so a tracked folder is pulled only as its own root.
-          if (tracked) {
-            const realCwd = yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => null));
-            if (realCwd === null) return yield* skip("not-a-repository");
+          // Git looks upward from a plain tracked folder. Never fetch or pull its parent.
+          if (!projectKeys.has(key)) {
             const repoRoot = yield* workflow.repositoryRoot(cwd);
             if (repoRoot === null) return yield* skip("not-a-repository");
-            const realRepoRoot = yield* fileSystem
-              .realPath(repoRoot)
-              .pipe(Effect.orElseSucceed(() => repoRoot));
-            if (
-              normalizeAutoPullPathKey(realRepoRoot, isWindows) !==
-              normalizeAutoPullPathKey(realCwd, isWindows)
-            ) {
-              return yield* skip("not-a-repository-root");
-            }
+            if ((yield* rootKey(repoRoot)) !== key) return yield* skip("not-a-repository-root");
           }
           // Startup checks once, so it waits for the fetch rather than reading the old references.
           // The remote status is cheap; the working-tree scan runs only for a checkout that is behind.
