@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   detectComposerTrigger,
+  isTriggerAtPromptStart,
   parseSideChatCommand,
   serializeComposerFileLink,
 } from "./composerTrigger.ts";
@@ -202,6 +203,21 @@ describe("serializeComposerFileLink", () => {
 });
 
 describe("parseSideChatCommand", () => {
+  it("recognizes a side command after only leading image chips and keeps later references", () => {
+    const first = "![one.png](t3-context://v1/image/image_1)";
+    const second = "![two shots.png](t3-context://v1/image/image_2)";
+    const file = "[notes.txt](t3-context://v1/file/file_1)";
+    const prefix = `  ${first} \n${second} `;
+    const question = `compare with ${first}`;
+    const text = `${prefix}/btw ${question}`;
+    expect(isTriggerAtPromptStart(text, { rangeStart: prefix.length })).toBe(true);
+    expect(parseSideChatCommand(text)).toEqual({ prompt: question });
+    for (const before of [`${first} look `, `${file} `, `look ${first} `]) {
+      expect(isTriggerAtPromptStart(`${before}/clear`, { rangeStart: before.length })).toBe(false);
+      expect(parseSideChatCommand(`${before}/side`)).toBeNull();
+    }
+  });
+
   it("reads an optional prompt after /side or /btw", () => {
     expect(parseSideChatCommand("/side")).toEqual({ prompt: "" });
     expect(parseSideChatCommand("  /SIDE  why does this fail?\nline two ")).toEqual({
