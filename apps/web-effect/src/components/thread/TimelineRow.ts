@@ -3620,7 +3620,11 @@ function subagentLink(
       h.span.class("flex min-w-0 flex-1 items-center gap-1.5").children(
         h.span
           .attr("aria-hidden", "true")
-          .class("flex size-6 shrink-0 items-center justify-center")
+          .class(
+            "flex shrink-0 items-center justify-center",
+            // The inset keeps the logo where a centered 16px icon sits in the 24px column.
+            brand.showBadge ? "h-6 min-w-6 pl-1" : "size-6",
+          )
           .children(
             subagentMark(h, brand, { size: 16, badge: "initials", surface: "var(--background)" }),
           ),
