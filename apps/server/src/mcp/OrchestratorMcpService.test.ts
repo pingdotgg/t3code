@@ -2659,24 +2659,6 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       // The project's config gained a model after the last scan.
       let providers = scanned(opencode.models);
       const rescanned = scanned([{ ...opencode.models[0]!, slug: "uni/medium-gpt" }]);
-      const dependencies = Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        Layer.mock(ThreadManagementService.ThreadManagementService)({}),
-        ServerSettings.layerTest({}),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({
-          getProviders: Effect.sync(() => providers),
-          refreshWorkspaceSnapshot: () => Effect.sync(() => (providers = rescanned)),
-        }),
-        adapterRegistryLayer([opencode.instanceId]),
-        Layer.mock(ProjectService.ProjectService)({
-          getById: () => Effect.succeedSome({ id: projectId, workspaceRoot } as never),
-          workspaceScanDirectory: Effect.succeed,
-        }),
-        Layer.mock(SecretRequests.SecretRequests)({}),
-        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-      );
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         const outside = { ...scope, thread: undefined };
@@ -2686,7 +2668,25 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         assert.deepEqual(listed(yield* service.capabilities(outside, { projectId })), [
           "uni/medium-gpt",
         ]);
-      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            wrapProviderRegistry: (real) =>
+              ProviderRegistry.ProviderRegistry.of({
+                ...real,
+                getProviders: Effect.sync(() => providers),
+                refreshWorkspaceSnapshot: () => Effect.sync(() => (providers = rescanned)),
+              }),
+            adapterInstanceIds: [opencode.instanceId],
+            wrapProjects: (real) =>
+              ProjectService.ProjectService.of({
+                ...real,
+                getById: () => Effect.succeedSome({ id: projectId, workspaceRoot } as never),
+                workspaceScanDirectory: Effect.succeed,
+              }),
+          }),
+        ),
+      );
     }),
   );
 
