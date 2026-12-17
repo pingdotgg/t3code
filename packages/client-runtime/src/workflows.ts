@@ -523,7 +523,11 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: MFunctionType = m
         const open = below.filter((child) => child.run.endedAt === null);
         return open.length === 1
           ? resolve(msg("Runs {run}", { run: open[0]!.run.title }))
-          : resolve(msg("{count} runs under way", { count: open.length }));
+          : resolve(
+              msg("{count, plural, one {{count} run under way} other {{count} runs under way}}", {
+                count: open.length,
+              }),
+            );
       }
       return detail === ""
         ? resolve(msg("Waiting", { $context: "what a workflow run is doing now" }))
