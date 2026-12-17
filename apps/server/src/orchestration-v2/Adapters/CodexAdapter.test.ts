@@ -1061,6 +1061,60 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   );
 
   it.effect.each([
+    { runtimeMode: "approval-required" as const },
+    { runtimeMode: "full-access" as const },
+  ])(
+    "tells the thread once to reconnect a Codex App it cannot sign in to ($runtimeMode)",
+    ({ runtimeMode }) =>
+      Effect.gen(function* () {
+        const responses: unknown[] = [];
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: `codex-apps-reauth-${runtimeMode}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                for (const elicitationId of ["reauth-1", "reauth-2"]) {
+                  responses.push(
+                    yield* controller.sendServerRequest("mcpServer/elicitation/request", {
+                      threadId,
+                      turnId,
+                      serverName: "codex_apps",
+                      mode: "url",
+                      elicitationId,
+                      url: "https://example.invalid/reconnect",
+                      message: "Reconnect Calendar on ChatGPT to restore access for this request.",
+                      _meta: {
+                        _codex_apps: {
+                          connector_auth_failure: {
+                            is_auth_failure: true,
+                            auth_reason: "reauthentication_required",
+                            connector_name: "Calendar",
+                          },
+                        },
+                      },
+                    }),
+                  );
+                }
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+        const turn = yield* thread.startTurn("What is on my calendar today?", {
+          runtimePolicy: { runtimeMode },
+        });
+        yield* turn.awaitTerminal();
+
+        assert.deepEqual(responses, [{ action: "cancel" }, { action: "cancel" }]);
+        const notices = harness
+          .turnItems()
+          .filter(
+            (item) => item.type !== "user_message" && /reconnect/i.test(JSON.stringify(item)),
+          );
+        assert.lengthOf(notices, 1);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
     { serverName: "t3-code-direct", offersAlways: false },
     { serverName: "deploys", offersAlways: true },
   ])(
