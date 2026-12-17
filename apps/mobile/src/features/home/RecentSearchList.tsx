@@ -3,7 +3,6 @@ import {
   I18nManager,
   Platform,
   Pressable,
-  ScrollView,
   type Insets,
   type StyleProp,
   type ViewStyle,
@@ -13,6 +12,7 @@ import {
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useThreadSearchHistory } from "./useThreadSearchHistory";
 
 export function RecentSearchList(props: {
@@ -37,11 +37,11 @@ export function RecentSearchList(props: {
         props.surface === "drawer" ? "bg-drawer" : "bg-screen",
       )}
     >
-      <ScrollView
+      <NativeScrollView
         style={{ flex: 1 }}
         accessibilityLabel={gt`Recent searches`}
         keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
+        keyboardDismissMode="none"
         showsVerticalScrollIndicator={false}
         contentInsetAdjustmentBehavior={props.contentInsetAdjustmentBehavior}
         contentInset={props.contentInset}
@@ -106,7 +106,7 @@ export function RecentSearchList(props: {
             </AppText>
           </Pressable>
         </View>
-      </ScrollView>
+      </NativeScrollView>
     </View>
   );
 }

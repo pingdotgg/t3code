@@ -27,7 +27,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   const onSearchQueryChange = search.onChangeText;
   const searchInputRef = useRef<TextInputInstance>(null);
   const rememberSearch = useRememberThreadSearch();
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(() => search.value.length > 0);
   const searching = searchOpen || search.value.length > 0;
   const openSearch = () => {
     sidebar?.onRequestVisibility();
@@ -76,14 +76,24 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
       search={{
         inputRef: searchInputRef,
         value: search.value,
-        onChangeText: onSearchQueryChange,
+        onChangeText: (value) => {
+          if (searching && !searchOpen) {
+            setSearchOpen(true);
+            search.onActiveChange?.(true);
+          }
+          onSearchQueryChange(value);
+        },
         placeholder: search.placeholder,
         accessibilityLabel: search.accessibilityLabel,
         active: searching,
         onOpen: openSearch,
         onClose: closeSearch,
         onSubmit: () => rememberSearch(search.value),
-        onClear: () => rememberSearch(search.value),
+        onClear: () => {
+          rememberSearch(search.value);
+          setSearchOpen(true);
+          search.onActiveChange?.(true);
+        },
       }}
       menus={
         connectionState.hasConnections
