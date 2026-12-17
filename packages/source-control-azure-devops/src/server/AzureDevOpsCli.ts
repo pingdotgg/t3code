@@ -36,6 +36,8 @@ const azureDevOpsCommandErrorFields = {
   cause: Schema.Defect(),
   /** What a configured server answered over REST, 0 when it did not; absent for `az`. */
   status: Schema.optional(Schema.Int),
+  /** Specific detail from server configuration or transport when present. */
+  reason: Schema.optional(Schema.String),
 };
 
 export class AzureDevOpsCliUnavailableError extends Schema.TaggedError<AzureDevOpsCliUnavailableError>()(
@@ -56,6 +58,7 @@ export class AzureDevOpsCliAuthenticationError extends Schema.TaggedError<AzureD
   azureDevOpsCommandErrorFields,
 ) {
   get detail(): string {
+    if (this.reason !== undefined) return this.reason;
     return this.status === undefined
       ? "Azure DevOps CLI is not authenticated. Run `az devops login` and retry."
       : "Azure DevOps Server rejected the access token. Check it in Settings → Source control & issues.";
@@ -98,6 +101,7 @@ export class AzureDevOpsCommandFailedError extends Schema.TaggedError<AzureDevOp
   azureDevOpsCommandErrorFields,
 ) {
   get detail(): string {
+    if (this.reason !== undefined) return this.reason;
     if (this.status === undefined) return "Azure DevOps CLI command failed.";
     return this.status === 0
       ? "Azure DevOps Server could not be reached."

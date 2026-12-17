@@ -86,11 +86,16 @@ describe("Azure DevOps remotes", () => {
     // Azure DevOps Server runs on any hostname; only its `_git` route names it.
     for (const remote of [
       "https://ado.example.com/tfs/Collection/Project/_git/Repo",
+      "https://ado.example.com/tfs/Collection/Project/_git/Repo?x=/foo",
       "ssh://ssh-ado.example.com:22/tfs/Collection/Project/_git/Repo",
+      "git@ssh-ado.example.com:tfs/Collection/Project/_git/Repo",
     ]) {
       expect(recognizeRemoteWith(definition, remote)?.kind, remote).toBe("azure-devops");
     }
     expect(recognizeRemoteWith(definition, "https://ado.example.com/tfs/Project/Repo")).toBeNull();
+    expect(
+      recognizeRemoteWith(definition, "https://ado.example.com/tfs/C/P/R?x=/_git/foo"),
+    ).toBeNull();
   });
 });
 
@@ -119,6 +124,12 @@ describe("Azure DevOps repository keys", () => {
         "ado.example.com/tfs/collection/project/_git/repo",
       );
     }
+    // Literal `ssh-`/`ssh.` HTTPS hostnames are not aliases and keep their own hostname.
+    expect(
+      registry.repositoryKeyFromRemote(
+        "https://ssh-ado.example.com/tfs/Collection/Project/_git/Repo",
+      ),
+    ).toBe("ssh-ado.example.com/tfs/collection/project/_git/repo");
   });
 
   it("gives a project with spaces in its name the same key over SSH as over HTTPS", () => {

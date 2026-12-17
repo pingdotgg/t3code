@@ -4,7 +4,7 @@ import {
   SourceControlProviderKind,
   TrimmedString,
 } from "@t3tools/contracts";
-import { canonicalRepositoryPath } from "@t3tools/shared/git";
+import { canonicalRepositoryPath, parseGitRemoteRepository } from "@t3tools/shared/git";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
@@ -27,10 +27,22 @@ const WORK_ITEM_PATH = /^\/([^/]+\/[^/]+)\/_workitems\/edit\/(\d+)(?:\/|$)/u;
 // A legacy organization is its hostname: https://{organization}.visualstudio.com/{project}/...
 const LEGACY_WORK_ITEM_PATH = /^\/([^/]+)\/_workitems\/edit\/(\d+)(?:\/|$)/u;
 const CHECKOUT_COMMAND = /^az\s+repos\s+pr\s+checkout\s+(.+)$/i;
-const SERVER_REMOTE = /\/_git\/[^/]+\/?$/u;
+const SERVER_REPOSITORY_PATH = /(?:^|\/)_git\/[^/]+$/u;
+const SERVER_REPOSITORY_KEY = /^([^/]+\/(?:[^/]+\/)*_git\/[^/]+)$/u;
 // A server that takes SSH on `ssh.{host}` or `ssh-{host}` names its repositories on `{host}`,
 // as Azure does with `ssh.dev.azure.com`.
-const SERVER_REPOSITORY_KEY = /^(?:ssh[.-])?([^/]+\/(?:[^/]+\/)*_git\/[^/]+)$/u;
+const SERVER_SSH_REPOSITORY_KEY = /^(?:ssh[.-])?([^/]+\/(?:[^/]+\/)*_git\/[^/]+)$/u;
+
+function isSshRemoteUrl(remoteUrl: string | undefined): boolean {
+  if (remoteUrl === undefined) return false;
+  const trimmed = remoteUrl.trim();
+  return /^ssh:\/\//i.test(trimmed) || !/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed);
+}
+
+function isServerRemote(remoteUrl: string): boolean {
+  const parsed = parseGitRemoteRepository(remoteUrl, { keepGitSuffix: true });
+  return parsed !== null && SERVER_REPOSITORY_PATH.test(parsed.path);
+}
 
 // `ssh.dev.azure.com` is the default SSH clone host (git@ssh.dev.azure.com:v3/org/project/repo),
 // so any `*.dev.azure.com` subdomain is Azure. Legacy hosts stay under `.visualstudio.com`,
@@ -49,13 +61,14 @@ function isAzureHostname(hostname: string): boolean {
  * everywhere a person sees it. A project cloned over SSH would otherwise be a different repository
  * to every comparison made against a pull request URL, which arrives in the web spelling.
  */
-function repositoryKeyFromRemote(key: string): string | null {
+function repositoryKeyFromRemote(key: string, remoteUrl?: string): string | null {
   const match =
     /^(ssh\.dev\.azure\.com|vs-ssh\.visualstudio\.com)\/v3\/([^/]+)\/([^/]+)\/([^/]+)$/u.exec(key);
   if (match === null) {
     // Azure takes a name as written, so its keys keep the `.git` other hosts drop.
-    return isAzureHostname(key.split("/", 1)[0]!)
-      ? key
+    if (isAzureHostname(key.split("/", 1)[0]!)) return key;
+    return isSshRemoteUrl(remoteUrl)
+      ? (SERVER_SSH_REPOSITORY_KEY.exec(key)?.[1] ?? null)
       : (SERVER_REPOSITORY_KEY.exec(key)?.[1] ?? null);
   }
   const [, host, organization, project, repository] = match;
@@ -221,7 +234,7 @@ export const definition = defineSourceControl({
   recognizeRemote: ({ remoteUrl, host, hostname }) =>
     isAzureHostname(hostname)
       ? { kind: KIND, name: "Azure DevOps", baseUrl: `https://${host}` }
-      : SERVER_REMOTE.test(remoteUrl)
+      : isServerRemote(remoteUrl)
         ? { kind: KIND, name: "Azure DevOps Server", baseUrl: `https://${host}` }
         : null,
   /**

@@ -21,7 +21,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import * as Stream from "effect/Stream";
+import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http";
 
 import { definition, settings } from "../shared/definition.ts";
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
@@ -48,14 +49,21 @@ const REQUEST_TIMEOUT = "30 seconds";
 const PROBE_TIMEOUT = "5 seconds";
 /** The identity Azure reads as nobody, which clears auto-complete. */
 const NO_IDENTITY = "00000000-0000-0000-0000-000000000000";
+const DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+const ERROR_BODY_MAX_BYTES = 8 * 1024;
 
 type CliError = AzureDevOpsCli.AzureDevOpsCliError;
 type PullRequestCliError = AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCliError;
 
+class ResponseTooLargeError extends Schema.TaggedError<ResponseTooLargeError>()(
+  "ResponseTooLargeError",
+  { maxBytes: Schema.Int },
+) {}
+
 /** Where the configured server answers, and for whom. */
 interface Endpoint {
   readonly cwd: string;
-  /** `{origin}/{collection}`, which every route hangs below. */
+  /** `{apiBase}/{collection}`, which every route hangs below. */
   readonly collectionUrl: string;
   readonly accessToken: string;
   readonly apiVersion: string;
@@ -69,7 +77,25 @@ interface Server extends Endpoint {
   readonly webUrl: string;
   readonly webOrigin: string;
   readonly apiOrigin: string;
+  readonly webBaseUrl: string;
+  readonly apiBaseUrl: string;
 }
+
+type ServerConfig =
+  | {
+      readonly _tag: "ready";
+      readonly web: URL;
+      readonly api: URL;
+      readonly accessToken: string;
+      readonly apiVersion: string;
+    }
+  | {
+      readonly _tag: "misconfigured";
+      readonly web: URL;
+      readonly status: "unauthenticated" | "unknown";
+      readonly reason: string;
+      readonly cause?: unknown;
+    };
 
 export class AzureDevOpsServer extends Context.Service<
   AzureDevOpsServer,
@@ -128,7 +154,65 @@ function decoded(segment: string): string {
 
 const ref = (name: string) => (name.startsWith("refs/") ? name : `refs/heads/${name}`);
 
-function failure(cwd: string, status: number, cause: unknown): CliError {
+function isLoopbackHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return lower === "localhost" || lower === "127.0.0.1" || lower === "::1" || lower === "[::1]";
+}
+
+function isSecureApiUrl(url: URL): boolean {
+  return url.protocol === "https:" || (url.protocol === "http:" && isLoopbackHost(url.hostname));
+}
+
+function urlPathSegments(url: URL): ReadonlyArray<string> {
+  return url.pathname.split("/").filter((segment) => segment.length > 0);
+}
+
+function readLimitedText(
+  response: HttpClientResponse.HttpClientResponse,
+  maxBytes: number,
+  options?: { readonly truncate?: boolean },
+) {
+  return Effect.suspend(() => {
+    const contentLength = Number(response.headers["content-length"]);
+    if (options?.truncate !== true && Number.isFinite(contentLength) && contentLength > maxBytes) {
+      return Effect.fail(new ResponseTooLargeError({ maxBytes }));
+    }
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    return response.stream.pipe(
+      Stream.mapEffect((chunk) => {
+        const remaining = maxBytes - totalBytes;
+        if (options?.truncate === true) {
+          if (remaining > 0) {
+            const slice = chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk;
+            chunks.push(slice);
+            totalBytes += slice.byteLength;
+          }
+          return Effect.succeed(totalBytes >= maxBytes);
+        }
+        if (chunk.byteLength > remaining) {
+          return Effect.fail(new ResponseTooLargeError({ maxBytes }));
+        }
+        chunks.push(chunk);
+        totalBytes += chunk.byteLength;
+        return Effect.succeed(false);
+      }),
+      Stream.takeUntil((done) => done),
+      Stream.runDrain,
+      Effect.map(() => {
+        const merged = new Uint8Array(totalBytes);
+        let offset = 0;
+        for (const chunk of chunks) {
+          merged.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        return new TextDecoder().decode(merged);
+      }),
+    );
+  });
+}
+
+function failure(cwd: string, status: number, cause: unknown, reason?: string): CliError {
   const fields = {
     operation: "execute" as const,
     command: "az" as const,
@@ -136,6 +220,7 @@ function failure(cwd: string, status: number, cause: unknown): CliError {
     argumentCount: 0,
     cause,
     status,
+    ...(reason === undefined ? {} : { reason }),
   };
   // Azure DevOps Services answers a refused token with its sign-in page and 203.
   if (status === 401 || status === 403 || status === 203) {
@@ -144,6 +229,24 @@ function failure(cwd: string, status: number, cause: unknown): CliError {
   if (status === 429) return new AzureDevOpsCli.AzureDevOpsCliRateLimitError(fields);
   if (status === 404) return new AzureDevOpsCli.AzureDevOpsPullRequestNotFoundError(fields);
   return new AzureDevOpsCli.AzureDevOpsCommandFailedError(fields);
+}
+
+function configFailure(
+  cwd: string,
+  config: Extract<ServerConfig, { readonly _tag: "misconfigured" }>,
+): CliError {
+  const fields = {
+    operation: "execute" as const,
+    command: "az" as const,
+    cwd,
+    argumentCount: 0,
+    cause: config.cause ?? config.reason,
+    status: 0,
+    reason: config.reason,
+  };
+  return config.status === "unauthenticated"
+    ? new AzureDevOpsCli.AzureDevOpsCliAuthenticationError(fields)
+    : new AzureDevOpsCli.AzureDevOpsCommandFailedError(fields);
 }
 
 const read = <A>(
@@ -227,29 +330,56 @@ const make = Effect.gen(function* () {
   // A project keeps its id, which policy evaluations are filed under.
   const projectIds = new Map<string, string>();
 
-  const configured = host.settings.getWithSecrets(definition.kind).pipe(
-    Effect.flatMap((all) => {
-      const saved = readSourceControlHostSettings(
-        settings,
-        all.sourceControlHosts[definition.kind],
-      );
-      const web = URL.parse(saved.url);
-      if (web === null || !/^https?:$/u.test(web.protocol)) return Effect.succeed(null);
-      const api = URL.parse(saved.apiUrl) ?? web;
-      return requireSettingsSecretLiteral(saved.accessToken, all.secretProviders).pipe(
-        // A token nobody could read is sent as none, and the server's refusal says to check it.
-        Effect.orElseSucceed(() => ""),
-        Effect.map((accessToken) => ({
-          web,
-          api,
-          accessToken,
-          apiVersion: saved.apiVersion || "7.1",
-        })),
-      );
-    }),
-    // Unreadable settings configure no server, so `az` answers as before.
-    Effect.orElseSucceed(() => null),
-  );
+  const configured: Effect.Effect<ServerConfig | null> = host.settings
+    .getWithSecrets(definition.kind)
+    .pipe(
+      Effect.flatMap((all): Effect.Effect<ServerConfig | null> => {
+        const saved = readSourceControlHostSettings(
+          settings,
+          all.sourceControlHosts[definition.kind],
+        );
+        const web = URL.parse(saved.url);
+        if (web === null || !/^https?:$/u.test(web.protocol)) return Effect.succeed(null);
+        const api = saved.apiUrl.length > 0 ? URL.parse(saved.apiUrl) : web;
+        if (api === null || !/^https?:$/u.test(api.protocol)) {
+          return Effect.succeed({
+            _tag: "misconfigured",
+            web,
+            status: "unknown",
+            reason: "Azure DevOps Server API URL is invalid.",
+          });
+        }
+        if (!isSecureApiUrl(api)) {
+          return Effect.succeed({
+            _tag: "misconfigured",
+            web,
+            status: "unknown",
+            reason:
+              "Azure DevOps Server API URL must use HTTPS (HTTP is allowed only for localhost).",
+          });
+        }
+        return requireSettingsSecretLiteral(saved.accessToken, all.secretProviders).pipe(
+          Effect.map((accessToken): ServerConfig => ({
+            _tag: "ready",
+            web,
+            api,
+            accessToken,
+            apiVersion: saved.apiVersion || "7.1",
+          })),
+          Effect.catch((error) =>
+            Effect.succeed<ServerConfig>({
+              _tag: "misconfigured",
+              web,
+              status: "unauthenticated",
+              reason: error.message,
+              cause: error,
+            }),
+          ),
+        );
+      }),
+      // Unreadable settings configure no server, so `az` answers as before.
+      Effect.orElseSucceed(() => null),
+    );
 
   const primaryRemoteUrl = (cwd: string) =>
     host.git.remotes(cwd).pipe(
@@ -264,32 +394,55 @@ const make = Effect.gen(function* () {
   const serverFor = Effect.fn("AzureDevOpsServer.serverFor")(function* (input: {
     readonly cwd: string;
     readonly remoteUrl?: string;
-  }): Effect.fn.Return<Server | null> {
+  }): Effect.fn.Return<Server | null, CliError> {
     const config = yield* configured;
     if (config === null) return null;
     const remoteUrl = input.remoteUrl ?? (yield* primaryRemoteUrl(input.cwd));
     const written =
       remoteUrl === null ? null : parseGitRemoteRepository(remoteUrl, { keepGitSuffix: true });
     const key =
-      written === null
+      written === null || remoteUrl === null
         ? null
-        : definition.repositoryKeyFromRemote(`${written.host}/${written.path}`);
+        : definition.repositoryKeyFromRemote(`${written.host}/${written.path}`, remoteUrl);
     const [hostname, ...path] = key?.split("/") ?? [];
     const at = path.lastIndexOf("_git");
     const project = path[at - 1];
     const repository = path[at + 1];
-    // The token goes only to the configured server, for `{collection}/{project}/_git/{name}`.
     if (
-      hostname !== config.web.hostname ||
+      remoteUrl === null ||
+      hostname === undefined ||
       project === undefined ||
       repository === undefined ||
       path.length !== at + 2
     ) {
       return null;
     }
+    const httpRemote = URL.parse(remoteUrl.trim());
+    const isHttpRemote =
+      httpRemote !== null && (httpRemote.protocol === "http:" || httpRemote.protocol === "https:");
+    // Match full authority (including port) for HTTP(S) remotes; SSH uses its own port.
+    const hostMatches = isHttpRemote
+      ? httpRemote.host.toLowerCase() === config.web.host.toLowerCase()
+      : hostname === config.web.hostname.toLowerCase();
+    const collectionSegments = path.slice(0, at - 1);
+    const webBaseSegments = urlPathSegments(config.web);
+    const webBaseMatches =
+      collectionSegments.length >= webBaseSegments.length &&
+      webBaseSegments.every(
+        (segment, index) => collectionSegments[index]?.toLowerCase() === segment.toLowerCase(),
+      );
+    // The token goes only to the configured server, for `{webBase}/{collection}/{project}/_git/{name}`.
+    if (!hostMatches || !webBaseMatches) return null;
+    if (config._tag === "misconfigured") {
+      return yield* configFailure(input.cwd, config);
+    }
+    const apiBaseSegments = urlPathSegments(config.api);
+    const relativeCollection = collectionSegments.slice(webBaseSegments.length);
+    const webBaseUrl = [config.web.origin, ...webBaseSegments].join("/");
+    const apiBaseUrl = [config.api.origin, ...apiBaseSegments].join("/");
     return {
       cwd: input.cwd,
-      collectionUrl: [config.api.origin, ...path.slice(0, at - 1)].join("/"),
+      collectionUrl: [apiBaseUrl, ...relativeCollection].join("/"),
       accessToken: config.accessToken,
       apiVersion: config.apiVersion,
       project: decoded(project),
@@ -297,6 +450,8 @@ const make = Effect.gen(function* () {
       webUrl: `${config.web.origin}/${path.join("/")}`,
       webOrigin: config.web.origin,
       apiOrigin: config.api.origin,
+      webBaseUrl,
+      apiBaseUrl,
     };
   });
 
@@ -310,9 +465,11 @@ const make = Effect.gen(function* () {
       readonly body?: unknown;
       /** Routes Azure has never taken out of preview refuse a plain version. */
       readonly preview?: boolean;
+      readonly maxBytes?: number;
     },
   ): Effect.Effect<string, CliError> => {
     const unreachable = (cause: unknown) => failure(server.cwd, 0, cause);
+    const maxBytes = request.maxBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
     const base = HttpClientRequest.make(request.method ?? "GET")(
       `${server.collectionUrl}/${request.path}`,
       {
@@ -331,10 +488,25 @@ const make = Effect.gen(function* () {
             : base.pipe(HttpClientRequest.bodyJsonUnsafe(request.body)),
         )
         .pipe(Effect.mapError(unreachable));
-      const text = yield* response.text.pipe(Effect.mapError(unreachable));
-      return response.status >= 200 && response.status < 300 && response.status !== 203
-        ? text
-        : yield* failure(server.cwd, response.status, text.slice(0, 2000));
+      if (response.status < 200 || response.status >= 300 || response.status === 203) {
+        // Classify from response headers even if reading the diagnostic body stream fails.
+        const diagnostic = yield* readLimitedText(response, ERROR_BODY_MAX_BYTES, {
+          truncate: true,
+        }).pipe(Effect.orElseSucceed(() => ""));
+        return yield* failure(server.cwd, response.status, diagnostic.slice(0, 2000));
+      }
+      return yield* readLimitedText(response, maxBytes).pipe(
+        Effect.mapError((error) =>
+          error._tag === "ResponseTooLargeError"
+            ? failure(
+                server.cwd,
+                response.status,
+                error,
+                `Azure DevOps Server response exceeded the ${maxBytes}-byte limit.`,
+              )
+            : unreachable(error),
+        ),
+      );
     }).pipe(
       Effect.timeout(REQUEST_TIMEOUT),
       Effect.mapError((error) => (Cause.isTimeoutError(error) ? unreachable(error) : error)),
@@ -357,9 +529,13 @@ const make = Effect.gen(function* () {
       if (config === null) return Effect.succeed(null);
       const auth = (status: SourceControlProviderAuth["status"], detail?: string) =>
         providerAuth({ status, host: config.web.host, detail });
+      if (config._tag === "misconfigured") {
+        return Effect.succeed(auth(config.status, config.reason));
+      }
+      const apiBaseUrl = [config.api.origin, ...urlPathSegments(config.api)].join("/");
       return viewer({
         cwd: "",
-        collectionUrl: config.api.href.replace(/\/+$/u, ""),
+        collectionUrl: apiBaseUrl,
         accessToken: config.accessToken,
         apiVersion: config.apiVersion,
       }).pipe(
@@ -387,7 +563,7 @@ const make = Effect.gen(function* () {
       viaCli: (input: I) => Effect.Effect<A, E>,
       viaServer: (server: Server, input: I) => Effect.Effect<A, E>,
     ) =>
-    (input: I) =>
+    (input: I): Effect.Effect<A, E | CliError> =>
       serverFor(input).pipe(
         Effect.flatMap((server) => (server === null ? viaCli(input) : viaServer(server, input))),
       );
@@ -421,14 +597,29 @@ const make = Effect.gen(function* () {
   });
 
   const below =
-    <A>(route: string, operation: string, decode: (raw: string) => Result.Result<A, unknown>) =>
+    <A>(
+      route: string,
+      operation: string,
+      decode: (raw: string) => Result.Result<A, unknown>,
+      maxBytes?: number,
+    ) =>
     (
       server: Server,
       input: { readonly number: number; readonly location: AzureDevOpsRepositoryLocation },
     ): Effect.Effect<A, PullRequestCliError> =>
-      send(server, { path: `${pullRequestPath(server, input)}/${route}` }).pipe(
-        Effect.flatMap((raw) => read(server, operation, raw, decode)),
-      );
+      send(server, {
+        path: `${pullRequestPath(server, input)}/${route}`,
+        ...(maxBytes === undefined ? {} : { maxBytes }),
+      }).pipe(Effect.flatMap((raw) => read(server, operation, raw, decode)));
+
+  const lookupIdentities = (server: Server, operation: string, filterValue: string) =>
+    send(server, {
+      path: "_apis/identities",
+      query: { searchFilter: "General", filterValue, queryMembership: "None" },
+    }).pipe(
+      Effect.flatMap((raw) => read(server, operation, raw, decodeIdentities)),
+      Effect.map((result) => result.value),
+    );
 
   return (
     cli: AzureDevOpsCli.AzureDevOpsCli["Service"],
@@ -447,6 +638,7 @@ const make = Effect.gen(function* () {
             "searchCriteria.status": AzureDevOpsCli.toAzureStatus(input.state),
             $top: String(input.limit ?? 20),
           },
+          maxBytes: AzureDevOpsPullRequestCli.PULL_REQUEST_LIST_MAX_OUTPUT_BYTES,
         }).pipe(
           Effect.flatMap((raw) => {
             const listed = decodeAzureDevOpsPullRequestListJson(rows(raw));
@@ -487,8 +679,18 @@ const make = Effect.gen(function* () {
       }),
 
       createPullRequest: routed(cli.createPullRequest, (server, input) =>
-        // T3 wrote the body file itself, so one it cannot read back is a defect.
-        Effect.orDie(fileSystem.readFileString(input.bodyFile)).pipe(
+        fileSystem.readFileString(input.bodyFile).pipe(
+          Effect.mapError(
+            (cause) =>
+              new AzureDevOpsCli.AzureDevOpsCommandFailedError({
+                operation: "execute",
+                command: "az",
+                cwd: server.cwd,
+                argumentCount: 0,
+                cause,
+                reason: "Could not read the pull request description file.",
+              }),
+          ),
           Effect.flatMap((description) =>
             send(server, {
               method: "POST",
@@ -537,11 +739,29 @@ const make = Effect.gen(function* () {
         pullRequests.listPullRequests,
         Effect.fn("AzureDevOpsServer.listPullRequests")(function* (server, input) {
           const author = input.involvement === "authored" ? input.viewer : input.author;
-          // Azure filters by identity id, and the only one known here is the viewer's.
           const viewerId =
             input.involvement === "reviewing" || author === input.viewer
               ? (yield* viewer(server)).id
               : undefined;
+          let creatorId = author === input.viewer ? viewerId : undefined;
+          let filterLocally = false;
+          if (author !== undefined && author !== input.viewer) {
+            const matched = yield* lookupIdentities(server, "listPullRequests", author).pipe(
+              Effect.orElseSucceed(() => null),
+            );
+            if (matched !== null && matched.length === 1) {
+              creatorId = matched[0]!.id;
+            } else if (matched !== null && matched.length === 0) {
+              return { items: [], truncated: false, cursorAdvance: 0 };
+            } else {
+              // Multiple identities (or an unsupported lookup) fall back to local author matching.
+              filterLocally = true;
+            }
+          }
+          const skip = Math.max(
+            input.cursor?.delivered ?? 0,
+            Number(input.cursor?.resumeAfter ?? 0) || 0,
+          );
           const raw = yield* send(server, {
             path: `${repositoryPath(server)}/pullrequests`,
             query: {
@@ -549,12 +769,11 @@ const make = Effect.gen(function* () {
               ...(viewerId !== undefined && input.involvement === "reviewing"
                 ? { "searchCriteria.reviewerId": viewerId }
                 : {}),
-              ...(viewerId !== undefined && author === input.viewer
-                ? { "searchCriteria.creatorId": viewerId }
-                : {}),
+              ...(creatorId !== undefined ? { "searchCriteria.creatorId": creatorId } : {}),
               $top: String(input.limit),
-              $skip: String(input.cursor?.delivered ?? 0),
+              $skip: String(skip),
             },
+            maxBytes: AzureDevOpsPullRequestCli.PULL_REQUEST_LIST_MAX_OUTPUT_BYTES,
           });
           const page = yield* read(
             server,
@@ -562,17 +781,21 @@ const make = Effect.gen(function* () {
             rows(raw),
             decodePullRequestListJson,
           );
+          const items = (
+            filterLocally && author !== undefined
+              ? page.items.filter(
+                  (pullRequest) => pullRequest.author?.login.toLowerCase() === author.toLowerCase(),
+                )
+              : page.items
+          ).map((pullRequest) => linked(server, pullRequest));
+          const truncated = page.rawCount >= input.limit;
           return {
-            items: page.items
-              .filter(
-                (pullRequest) =>
-                  author === undefined ||
-                  author === input.viewer ||
-                  pullRequest.author?.login.toLowerCase() === author.toLowerCase(),
-              )
-              .map((pullRequest) => linked(server, pullRequest)),
-            truncated: page.rawCount >= input.limit,
+            items,
+            truncated,
             cursorAdvance: page.rawCount,
+            ...(filterLocally && truncated && items.length === 0
+              ? { resumeAfter: String(skip + page.rawCount) }
+              : {}),
           };
         }),
       ),
@@ -608,10 +831,15 @@ const make = Effect.gen(function* () {
             if (!Result.isSuccess(page)) return yield* unreadable(page.failure);
             // A build's page is on the web host, which the API host's answer does not name.
             for (const check of page.success.checks) {
-              checks.push({
-                ...check,
-                url: check.url?.replace(server.apiOrigin, server.webOrigin) ?? null,
-              });
+              const url =
+                check.url === null
+                  ? null
+                  : check.url.startsWith(server.apiBaseUrl)
+                    ? `${server.webBaseUrl}${check.url.slice(server.apiBaseUrl.length)}`
+                    : check.url.startsWith(server.apiOrigin)
+                      ? `${server.webOrigin}${check.url.slice(server.apiOrigin.length)}`
+                      : check.url;
+              checks.push({ ...check, url });
             }
             if (page.success.rawCount < perPage) return sortChecks(checks);
           }
@@ -621,7 +849,12 @@ const make = Effect.gen(function* () {
 
       listThreads: routed(
         pullRequests.listThreads,
-        below("threads", "listThreads", decodeThreadsJson),
+        below(
+          "threads",
+          "listThreads",
+          decodeThreadsJson,
+          AzureDevOpsPullRequestCli.REVIEW_HISTORY_MAX_OUTPUT_BYTES,
+        ),
       ),
 
       listLabels: routed(pullRequests.listLabels, below("labels", "listLabels", decodeLabelsJson)),
@@ -642,6 +875,7 @@ const make = Effect.gen(function* () {
                 $top: String(AzureDevOpsPullRequestCli.CHANGE_ENTRIES_PER_PAGE),
                 $skip: String(skip),
               },
+              maxBytes: AzureDevOpsPullRequestCli.CHANGE_ENTRIES_MAX_OUTPUT_BYTES,
             });
             const page = yield* read(
               server,
@@ -673,6 +907,7 @@ const make = Effect.gen(function* () {
             includeContentMetadata: "true",
             $format: "json",
           },
+          maxBytes: AzureDevOpsPullRequestCli.ITEM_CONTENT_MAX_OUTPUT_BYTES,
         }).pipe(
           Effect.flatMap((raw) => read(server, "readItemContent", raw, decodeItemContentJson)),
         ),
@@ -732,26 +967,33 @@ const make = Effect.gen(function* () {
         pullRequests.setPullRequestReviewers,
         Effect.fn("AzureDevOpsServer.setPullRequestReviewers")(function* (server, input) {
           for (const reviewer of input.reviewers) {
-            const raw = yield* send(server, {
-              path: "_apis/identities",
-              query: { searchFilter: "General", filterValue: reviewer, queryMembership: "None" },
-            });
-            const identities = yield* read(
+            if (!AzureDevOpsPullRequestCli.isReviewerName(reviewer)) {
+              return yield* new AzureDevOpsPullRequestCli.AzureDevOpsReviewerNameError({
+                command: "az",
+                cwd: server.cwd,
+              });
+            }
+          }
+          // Resolve every reviewer before issuing any write so an invalid entry never leaves partial edits.
+          const resolvedIds: string[] = [];
+          for (const reviewer of input.reviewers) {
+            const [identity, ...others] = yield* lookupIdentities(
               server,
               "setPullRequestReviewers",
-              raw,
-              decodeIdentities,
+              reviewer.trim(),
             );
-            const [identity, ...others] = identities.value;
             if (identity === undefined || others.length > 0) {
               return yield* new AzureDevOpsPullRequestCli.AzureDevOpsReviewerNameError({
                 command: "az",
                 cwd: server.cwd,
               });
             }
+            resolvedIds.push(identity.id);
+          }
+          for (const identityId of resolvedIds) {
             yield* send(server, {
               method: input.requested ? "PUT" : "DELETE",
-              path: `${pullRequestPath(server, input)}/reviewers/${identity.id}`,
+              path: `${pullRequestPath(server, input)}/reviewers/${identityId}`,
               ...(input.requested ? { body: { vote: 0 } } : {}),
             });
           }
