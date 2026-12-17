@@ -238,6 +238,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --animate-skeleton: skeleton 2.4s infinite;
   /* Duty-cycled indicator animations: long holds with stepped ramps, so the
      compositor updates discrete frames instead of every vsync. */
+  --animate-thread-packet: thread-packet 900ms ease-in-out both;
   --animate-status-pulse: status-pulse 2s infinite;
   --animate-status-ping: status-ping 2s infinite;
   /* Stash pulses hold a highlight for 1.2s; the row then eases back over 200ms, the count snaps.
@@ -2891,4 +2892,14 @@ code {
 
 .messages-timeline-scroll:focus-visible {
   outline: none;
+}
+
+@keyframes thread-packet {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(32px);
+    opacity: 0;
+  }
 }

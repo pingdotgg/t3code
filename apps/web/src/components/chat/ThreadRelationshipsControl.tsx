@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { ThreadMessages, threadExchanges } from "./ThreadMessages";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
@@ -781,9 +782,21 @@ export function ThreadRelationshipsPanel(props: {
   const delegatedFrom = currentThread?.delegatedFrom;
   const hasProjectionSubagents = partitionProjectionSubagents(projection).eligible.length > 0;
 
+  const exchanges =
+    props.showLineage && projection && !hidingAnywhere
+      ? threadExchanges(
+          projection,
+          (id) =>
+            graph.nodes.get(id)?.thread?.title ||
+            resolvedThreadTitles[id] ||
+            subagentsByThreadId.get(id)?.title ||
+            id,
+        )
+      : [];
   const lineageVisible =
     props.showLineage &&
-    (related.length > 0 ||
+    (exchanges.length > 0 ||
+      related.length > 0 ||
       active.length > 0 ||
       previous.length > 0 ||
       runningCount > 0 ||
@@ -1199,6 +1212,7 @@ export function ThreadRelationshipsPanel(props: {
           }
           // A lone "Previous agents" row names itself; the heading returns for status or actions.
           showHeading={
+            exchanges.length > 0 ||
             hasSubagents ||
             runningCount > 0 ||
             canDetach ||
@@ -1296,6 +1310,13 @@ export function ThreadRelationshipsPanel(props: {
               }
             </ThreadLineageGroup>
           ))}
+          {exchanges.length > 0 && projection ? (
+            <ThreadMessages
+              key={scopedThreadKey(ref)}
+              rows={exchanges}
+              current={projection.thread.title}
+            />
+          ) : null}
         </ThreadDetailsSection>
       ) : null}
       {sideChatsVisible ? (

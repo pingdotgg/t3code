@@ -142,6 +142,8 @@ function setup() {
       forkedFrom: null,
     },
     runs: [{ id: "run", ordinal: 1, status: "completed" }],
+    messages: [],
+    visibleTurnItems: [],
     subagents: [],
     contextTransfers: [],
     providerThreads: [],
@@ -226,6 +228,56 @@ it("waits for the title lookup before showing a transfer whose thread has no she
   state.threadTitlesLookup = "failed";
   await using failed = await render(panel);
   await expect.element(failed.getByText(deletedSideChat, { exact: true })).toBeVisible();
+});
+
+it("shows direct messages in both directions without a parent or child relationship", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  const peer = ThreadId.make("reviewer");
+  const send = {
+    type: "dynamic_tool",
+    toolName: "t3_thread_send",
+    input: { threadId: peer, message: "Check the retry limit" },
+    status: "completed",
+    id: "send",
+    updatedAt: projection.thread.updatedAt,
+  };
+  state.projection = {
+    ...projection,
+    messages: [
+      {
+        id: "reply",
+        role: "user",
+        threadId: projection.thread.id,
+        senderThreadId: peer,
+        text: "Three attempts",
+        createdAt: projection.thread.updatedAt,
+      },
+      { id: "local", role: "user", threadId: projection.thread.id, text: "Local prompt" },
+    ],
+    visibleTurnItems: [
+      { visibility: "local", item: send },
+      { visibility: "inherited", item: { ...send, id: "inherited" } },
+      { visibility: "local", item: { ...send, id: "failed", status: "failed" } },
+    ],
+  };
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats
+    />,
+  );
+  const toggle = screen.getByRole("button", { name: /Thread messages.*2/ });
+  await toggle.click();
+  await expect.element(screen.getByRole("img", { name: "Received" })).toBeVisible();
+  await expect.element(screen.getByRole("img", { name: "Sent" })).toBeVisible();
+  await screen.getByText("Three attempts").first().click();
+  await expect.element(screen.getByText("Three attempts").last()).toBeVisible();
+  await expect.element(screen.getByText("Check the retry limit").first()).toBeVisible();
+  await toggle.click();
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
 });
 
 it("opens an idle child beside the thread, and in its place with the modifier", async () => {
