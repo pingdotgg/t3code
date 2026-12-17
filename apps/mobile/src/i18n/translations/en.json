@@ -7920,7 +7920,13 @@
   "82aeb2358dc16045": ["Waiting on ", ["groups"]],
   "1bd9dfcadea4c554": ["Running ", ["groups"]],
   "5caab9cd43475707": ["Waiting on you · ", ["kind"]],
-  "ece450a743ee54dc": ["Waiting on you · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Waiting on you · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Needs you",
   "94d9357656f20c22": ["Waiting on you · ", ["tasks"]],
   "d0a56145cb89b208": "Waiting on a subagent",
@@ -10007,6 +10013,34 @@
   "5ce2e1997e265e92": "This link names a pull request T3 Code cannot read.",
   "7e2a2a42f64ae9aa": "This link has no prompt.",
   "a1c2c8fb58478ef7": "This link names a repository T3 Code cannot read.",
+  "0a02c9a45637f4ef": "Agent queued",
+  "71b9d7a30a9a86c2": "Agent delayed",
+  "93222c289b247742": "Agent running",
+  "4a61ea41005610f6": "Waiting on CI",
+  "a62cd98b2f006445": "CI failed",
+  "c9f82c54022be707": "Watching",
+  "351202fec8f8d7c6": "Waiting on review",
+  "05d9a02dff993790": "No reviewer assigned",
+  "0bdf150040e8f222": "Waiting on approval",
+  "8e93fd7835b40e1d": "Merge conflict",
+  "43812f34881a7a09": "Rebase needed",
+  "9067481a458d3e3d": "Update overdue",
+  "e73169cb085309db": [["passed"], "/", ["total"]],
+  "e1d0df22b1af1221": ["CI: ", ["passed"], " of ", ["total"], " passed"],
+  "d8c04c48f0cafe13": ["checked ", ["when"]],
+  "9f3ba9a36709de6d": ["changed ", ["when"]],
+  "ab877d105ebd3acb": "T3 queued the update for the agent.",
+  "b04d0cdec8cbe0de": "T3 queued the update over two minutes ago. No matching agent run has started.",
+  "32d71ffec49f1118": "The agent started a run for this update.",
+  "2ad2fbb1631f6f5f": "CI is pending. T3 will notify the agent when checks fail or finish.",
+  "cc79263544cc5500": "A check failed. The agent has to inspect the failure before it can continue.",
+  "7eff5af4ad565e6e": "T3 is watching for changes.",
+  "3ce62f2e25ddb8ab": "A requested reviewer needs to approve this revision.",
+  "d994c6dfc304068d": "Approval required. No reviewer is assigned.",
+  "be759295db644e12": "A check is waiting for a maintainer to approve it.",
+  "c53056949aa8a52a": "The branch conflicts with the base branch. The agent has to resolve it.",
+  "d17d42837949e238": "The branch needs a rebase onto the base branch. The agent has to push it.",
+  "5b1d6b516184458d": "The last observation is stale. T3 needs a fresh status before it can tell who acts next.",
   "f6dd82054d2c8b75": [
     "After you stop, ",
     ["environment"],
@@ -13308,6 +13342,7 @@
   "712008dc3d24f18f": "This thread has no repository worktrees yet.",
   "c40dd083ef2241c1": "Show fewer",
   "97979066245a093e": ["Show ", ["count"], " more"],
+  "436e1d5d529777d4": [["duration"], " ago"],
   "969c326dfa29e816": "Other repositories…",
   "81b1680c7d256484": ["Adding a worktree of ", ["name"], "…"],
   "391e76391af3a049": "Add a tracked repository to this thread",
@@ -13405,7 +13440,14 @@
   "9f93cd2411723c4a": "Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.",
   "3842b7c563d94e76": "Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread"],
+        "other": [["shown"], " threads"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Shows the group's threads.",

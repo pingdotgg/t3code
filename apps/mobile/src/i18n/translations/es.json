@@ -8071,7 +8071,13 @@
   "82aeb2358dc16045": ["Esperando a ", ["groups"]],
   "1bd9dfcadea4c554": ["Ejecutando ", ["groups"]],
   "5caab9cd43475707": ["Esperándote · ", ["kind"]],
-  "ece450a743ee54dc": ["Esperándote · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Esperándote · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Te necesita",
   "94d9357656f20c22": ["Esperándote · ", ["tasks"]],
   "d0a56145cb89b208": "Esperando a un subagente",
@@ -10176,6 +10182,34 @@
   "5ce2e1997e265e92": "Este enlace apunta a una pull request que T3 Code no puede leer.",
   "7e2a2a42f64ae9aa": "Este enlace no tiene prompt.",
   "a1c2c8fb58478ef7": "Este enlace apunta a un repositorio que T3 Code no puede leer.",
+  "0a02c9a45637f4ef": "Agente en cola",
+  "71b9d7a30a9a86c2": "Agente demorado",
+  "93222c289b247742": "Agente activo",
+  "4a61ea41005610f6": "Esperando CI",
+  "a62cd98b2f006445": "Falló la CI",
+  "c9f82c54022be707": "En seguimiento",
+  "351202fec8f8d7c6": "Esperando revisión",
+  "05d9a02dff993790": "Sin revisor",
+  "0bdf150040e8f222": "Esperando aprobación",
+  "8e93fd7835b40e1d": "Conflicto de fusión",
+  "43812f34881a7a09": "Rebase necesario",
+  "9067481a458d3e3d": "Actualización atrasada",
+  "e73169cb085309db": [["passed"], "/", ["total"]],
+  "e1d0df22b1af1221": ["CI: ", ["passed"], " de ", ["total"], " superadas"],
+  "d8c04c48f0cafe13": ["comprobado ", ["when"]],
+  "9f3ba9a36709de6d": ["modificado ", ["when"]],
+  "ab877d105ebd3acb": "T3 puso la actualización en cola para el agente.",
+  "b04d0cdec8cbe0de": "Lleva más de dos minutos en cola sin que el agente empiece.",
+  "32d71ffec49f1118": "El agente empezó a procesar la actualización.",
+  "2ad2fbb1631f6f5f": "CI pendiente. T3 avisará al agente si falla o termina.",
+  "cc79263544cc5500": "El agente debe investigar la comprobación fallida.",
+  "7eff5af4ad565e6e": "T3 está pendiente de cambios.",
+  "3ce62f2e25ddb8ab": "Un revisor asignado debe aprobar esta revisión.",
+  "d994c6dfc304068d": "Se necesita aprobación. No hay revisor asignado.",
+  "be759295db644e12": "Un mantenedor debe autorizar la comprobación.",
+  "c53056949aa8a52a": "El agente debe resolver el conflicto con la rama base.",
+  "d17d42837949e238": "El agente debe hacer rebase y subir la rama.",
+  "5b1d6b516184458d": "T3 necesita datos recientes para saber quién debe actuar.",
   "f6dd82054d2c8b75": [
     "Cuando te detengas, ",
     ["environment"],
@@ -13529,6 +13563,7 @@
   "712008dc3d24f18f": "Este hilo aún no tiene worktrees de repositorio.",
   "c40dd083ef2241c1": "Mostrar menos",
   "97979066245a093e": ["Mostrar ", ["count"], " más"],
+  "436e1d5d529777d4": ["hace ", ["duration"]],
   "969c326dfa29e816": "Otros repositorios…",
   "81b1680c7d256484": ["Añadiendo un worktree de ", ["name"], "…"],
   "391e76391af3a049": "Añadir a este hilo un repositorio seguido",
@@ -13626,7 +13661,14 @@
   "9f93cd2411723c4a": "Mantén pulsado un hilo. Elige «Más» → «Añadir al grupo» o, si ya está agrupado, «Más» → «Grupo». Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
   "3842b7c563d94e76": "Mantén pulsado un hilo. En «Más» y luego «Organizar» si aparece, elige «Añadir al grupo» o «Mover al grupo». Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " hilo"], "other": [["shown"], " hilos"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " hilo"],
+        "other": [["shown"], " hilos"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Muestra los hilos del grupo.",

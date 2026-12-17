@@ -8118,7 +8118,13 @@
   "82aeb2358dc16045": ["En attente de ", ["groups"]],
   "1bd9dfcadea4c554": ["Exécution de ", ["groups"]],
   "5caab9cd43475707": ["En attente de toi · ", ["kind"]],
-  "ece450a743ee54dc": ["En attente de toi · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "En attente de toi · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Attend ton action",
   "94d9357656f20c22": ["En attente de toi · ", ["tasks"]],
   "d0a56145cb89b208": "En attente d’un sous-agent",
@@ -10223,6 +10229,34 @@
   "5ce2e1997e265e92": "Ce lien désigne une pull request que T3 Code ne peut pas lire.",
   "7e2a2a42f64ae9aa": "Ce lien ne contient aucun prompt.",
   "a1c2c8fb58478ef7": "Ce lien désigne un dépôt que T3 Code ne peut pas lire.",
+  "0a02c9a45637f4ef": "Agent en file",
+  "71b9d7a30a9a86c2": "Agent en retard",
+  "93222c289b247742": "Agent actif",
+  "4a61ea41005610f6": "En attente de CI",
+  "a62cd98b2f006445": "Échec de la CI",
+  "c9f82c54022be707": "Suivi actif",
+  "351202fec8f8d7c6": "En attente de revue",
+  "05d9a02dff993790": "Aucun relecteur",
+  "0bdf150040e8f222": "Approbation en attente",
+  "8e93fd7835b40e1d": "Conflit de fusion",
+  "43812f34881a7a09": "Rebase requis",
+  "9067481a458d3e3d": "Mise à jour en retard",
+  "e73169cb085309db": [["passed"], "/", ["total"]],
+  "e1d0df22b1af1221": ["CI : ", ["passed"], " sur ", ["total"], " réussis"],
+  "d8c04c48f0cafe13": ["vérifié ", ["when"]],
+  "9f3ba9a36709de6d": ["modifié ", ["when"]],
+  "ab877d105ebd3acb": "T3 a mis à jour la file de l’agent.",
+  "b04d0cdec8cbe0de": "La mise à jour attend depuis plus de deux minutes sans démarrage de l’agent.",
+  "32d71ffec49f1118": "L’agent a commencé à traiter la mise à jour.",
+  "2ad2fbb1631f6f5f": "CI en attente. T3 préviendra l’agent en cas d’échec ou à la fin.",
+  "cc79263544cc5500": "L’agent doit examiner le contrôle en échec.",
+  "7eff5af4ad565e6e": "T3 surveille les changements.",
+  "3ce62f2e25ddb8ab": "Un relecteur désigné doit approuver cette révision.",
+  "d994c6dfc304068d": "Approbation requise. Aucun relecteur désigné.",
+  "be759295db644e12": "Un responsable doit autoriser le contrôle.",
+  "c53056949aa8a52a": "L’agent doit résoudre le conflit avec la branche de base.",
+  "d17d42837949e238": "L’agent doit effectuer un rebase et pousser la branche.",
+  "5b1d6b516184458d": "T3 doit actualiser les données pour savoir qui doit agir.",
   "f6dd82054d2c8b75": [
     "Une fois l’enregistrement arrêté, ",
     ["environment"],
@@ -13574,6 +13608,7 @@
   "712008dc3d24f18f": "Ce fil n’a pas encore de worktrees de dépôt.",
   "c40dd083ef2241c1": "Afficher moins",
   "97979066245a093e": ["Afficher ", ["count"], " de plus"],
+  "436e1d5d529777d4": ["il y a ", ["duration"]],
   "969c326dfa29e816": "Autres dépôts…",
   "81b1680c7d256484": ["Ajout d’un worktree de ", ["name"], "…"],
   "391e76391af3a049": "Ajouter un dépôt suivi à ce fil",
@@ -13671,7 +13706,14 @@
   "9f93cd2411723c4a": "Appuyez longuement sur un fil. Choisissez « Plus » → « Ajouter au groupe » ou, s’il est déjà groupé, « Plus » → « Groupe ». Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
   "3842b7c563d94e76": "Appuyez longuement sur un fil. Dans « Plus » puis « Organiser » si présent, choisissez « Ajouter au groupe » ou « Déplacer vers le groupe ». Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " fil"], "other": [["shown"], " fils"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " fil"],
+        "other": [["shown"], " fils"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests : ", ["count"]],
   "3e9a8eef15d24479": "Affiche les fils du groupe.",

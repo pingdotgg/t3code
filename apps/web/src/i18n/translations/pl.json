@@ -6464,6 +6464,34 @@
   "5ce2e1997e265e92": "Ten link wskazuje pull request, którego T3 Code nie może odczytać.",
   "7e2a2a42f64ae9aa": "Ten link nie ma promptu.",
   "a1c2c8fb58478ef7": "Ten link wskazuje repozytorium, którego T3 Code nie może odczytać.",
+  "0a02c9a45637f4ef": "Agent w kolejce",
+  "71b9d7a30a9a86c2": "Opóźnienie agenta",
+  "93222c289b247742": "Agent pracuje",
+  "4a61ea41005610f6": "Czeka na CI",
+  "a62cd98b2f006445": "Błąd CI",
+  "c9f82c54022be707": "Obserwacja",
+  "351202fec8f8d7c6": "Czeka na recenzję",
+  "05d9a02dff993790": "Brak recenzenta",
+  "0bdf150040e8f222": "Czeka na zgodę",
+  "8e93fd7835b40e1d": "Konflikt scalania",
+  "43812f34881a7a09": "Wymagany rebase",
+  "9067481a458d3e3d": "Opóźniona aktualizacja",
+  "e73169cb085309db": [["passed"], "/", ["total"]],
+  "e1d0df22b1af1221": ["CI: zaliczono ", ["passed"], " z ", ["total"]],
+  "d8c04c48f0cafe13": ["sprawdzono ", ["when"]],
+  "9f3ba9a36709de6d": ["zmieniono ", ["when"]],
+  "ab877d105ebd3acb": "T3 dodało aktualizację do kolejki agenta.",
+  "b04d0cdec8cbe0de": "Aktualizacja czeka ponad dwie minuty. Agent jeszcze nie zaczął.",
+  "32d71ffec49f1118": "Agent zaczął przetwarzać aktualizację.",
+  "2ad2fbb1631f6f5f": "CI w toku. T3 powiadomi agenta o błędzie lub zakończeniu.",
+  "cc79263544cc5500": "Agent musi sprawdzić przyczynę błędu.",
+  "7eff5af4ad565e6e": "T3 obserwuje zmiany.",
+  "3ce62f2e25ddb8ab": "Wyznaczony recenzent musi zatwierdzić tę wersję.",
+  "d994c6dfc304068d": "Wymagana zgoda. Nie wyznaczono recenzenta.",
+  "be759295db644e12": "Opiekun musi zatwierdzić uruchomienie kontroli.",
+  "c53056949aa8a52a": "Agent musi rozwiązać konflikt z gałęzią bazową.",
+  "d17d42837949e238": "Agent musi wykonać rebase i wysłać zmiany.",
+  "5b1d6b516184458d": "T3 potrzebuje aktualnych danych, by wskazać, kto ma działać.",
   "f6dd82054d2c8b75": [
     "Po zatrzymaniu ",
     ["environment"],
@@ -9288,7 +9316,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }
+            {
+              "cr": "change requesty",
+              "mr": "merge requesty",
+              "other": "pull requesty"
+            }
           ]
         ],
         "many": [
@@ -9297,7 +9329,11 @@
           [
             "term",
             "select",
-            { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }
+            {
+              "cr": "change requestów",
+              "mr": "merge requestów",
+              "other": "pull requestów"
+            }
           ]
         ],
         "one": [
@@ -9306,7 +9342,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -9315,7 +9355,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesta", "mr": "merge requesta", "other": "pull requesta" }
+            {
+              "cr": "change requesta",
+              "mr": "merge requesta",
+              "other": "pull requesta"
+            }
           ]
         ]
       }
@@ -14755,7 +14799,17 @@
   "ec4bf0bce12d6b9c": "Podlinkowywanie...",
   "3e42814d5a07cf27": "Podlinkuj",
   "2fa87a620c5db1e0": "Podlinkuj pull requesta",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " chce scalić do ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " chce scalić do ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Nie udało się zapisać dostępu opiekuna",
   "0132728080519974": [
     "Nie udało się skopiować linku do ",
@@ -16600,7 +16654,14 @@
   "90084d8fffa782d8": "Powiązane przez Ciebie",
   "d7ed527e069220cf": "Utworzone z tego wątku",
   "8f6d43742110dd63": "Powiązane przez agenta",
-  "a3d03da7c8b9912e": ["powiązano", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "powiązano",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Znalezione w stacku",
   "edd5611a96a67013": "Odrzucone",
   "3d6039f3e56f6448": "Oczekiwanie na stan hosta",
@@ -17376,7 +17437,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -25374,7 +25440,20 @@
   "a0a40e4f3b7652dd": [["label"], ": wpisy"],
   "6bfbb7478e35f0f6": "słownik",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" przez ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " przez ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ]
 }

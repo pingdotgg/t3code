@@ -8071,7 +8071,13 @@
   "82aeb2358dc16045": ["Aguardando ", ["groups"]],
   "1bd9dfcadea4c554": ["Executando ", ["groups"]],
   "5caab9cd43475707": ["Aguardando você · ", ["kind"]],
-  "ece450a743ee54dc": ["Aguardando você · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Aguardando você · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Precisa de você",
   "94d9357656f20c22": ["Aguardando você · ", ["tasks"]],
   "d0a56145cb89b208": "Aguardando um subagente",
@@ -10176,6 +10182,34 @@
   "5ce2e1997e265e92": "Este link aponta para um pull request que o T3 Code não consegue ler.",
   "7e2a2a42f64ae9aa": "Este link não tem prompt.",
   "a1c2c8fb58478ef7": "Este link aponta para um repositório que o T3 Code não consegue ler.",
+  "0a02c9a45637f4ef": "Agente na fila",
+  "71b9d7a30a9a86c2": "Agente atrasado",
+  "93222c289b247742": "Agente ativo",
+  "4a61ea41005610f6": "Aguardando CI",
+  "a62cd98b2f006445": "Falha na CI",
+  "c9f82c54022be707": "Monitorando",
+  "351202fec8f8d7c6": "Aguardando revisão",
+  "05d9a02dff993790": "Sem revisor",
+  "0bdf150040e8f222": "Aguardando aprovação",
+  "8e93fd7835b40e1d": "Conflito de merge",
+  "43812f34881a7a09": "Rebase necessário",
+  "9067481a458d3e3d": "Atualização atrasada",
+  "e73169cb085309db": [["passed"], "/", ["total"]],
+  "e1d0df22b1af1221": ["CI: ", ["passed"], " de ", ["total"], " passaram"],
+  "d8c04c48f0cafe13": ["verificado ", ["when"]],
+  "9f3ba9a36709de6d": ["alterado ", ["when"]],
+  "ab877d105ebd3acb": "O T3 colocou a atualização na fila do agente.",
+  "b04d0cdec8cbe0de": "A atualização aguarda há mais de dois minutos sem o agente iniciar.",
+  "32d71ffec49f1118": "O agente começou a processar a atualização.",
+  "2ad2fbb1631f6f5f": "CI pendente. O T3 avisará o agente em caso de falha ou conclusão.",
+  "cc79263544cc5500": "O agente precisa investigar a falha na verificação.",
+  "7eff5af4ad565e6e": "O T3 monitora alterações.",
+  "3ce62f2e25ddb8ab": "Um revisor designado precisa aprovar esta versão.",
+  "d994c6dfc304068d": "Aprovação necessária. Nenhum revisor designado.",
+  "be759295db644e12": "Um mantenedor precisa aprovar a verificação.",
+  "c53056949aa8a52a": "O agente deve resolver o conflito com a branch base.",
+  "d17d42837949e238": "O agente precisa fazer rebase e enviar a branch.",
+  "5b1d6b516184458d": "O T3 precisa de dados atuais para identificar quem deve agir.",
   "f6dd82054d2c8b75": [
     "Depois que você parar, ",
     ["environment"],
@@ -13521,6 +13555,7 @@
   "712008dc3d24f18f": "Esta thread ainda não tem worktrees de repositório.",
   "c40dd083ef2241c1": "Mostrar menos",
   "97979066245a093e": ["Mostrar mais ", ["count"]],
+  "436e1d5d529777d4": ["há ", ["duration"]],
   "969c326dfa29e816": "Outros repositórios…",
   "81b1680c7d256484": ["Adicionando um worktree de ", ["name"], "…"],
   "391e76391af3a049": "Adicionar um repositório rastreado a esta thread",
@@ -13618,7 +13653,14 @@
   "9f93cd2411723c4a": "Toque e segure uma thread. Escolha “Mais” → “Adicionar ao grupo” ou, se já estiver em um grupo, “Mais” → “Grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "3842b7c563d94e76": "Toque e segure uma thread. Em “Mais” e depois “Organizar”, se aparecer, escolha “Adicionar ao grupo” ou “Mover para o grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread"],
+        "other": [["shown"], " threads"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Mostra as threads do grupo.",

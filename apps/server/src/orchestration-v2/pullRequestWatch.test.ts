@@ -60,6 +60,7 @@ const detail = (overrides: Partial<Detail> = {}): Detail => ({
   mergeability: "mergeable",
   viewer: "agent-user",
   author: { login: "agent-user", name: null, avatarUrl: null },
+  reviewers: [],
   ...overrides,
 });
 
@@ -873,5 +874,126 @@ describe("evaluatePullRequestWatch", () => {
       anHourLater(watch({ awaitingBaseline: "all" }), detail({ checks: [] })).flat(),
       ["no-checks"],
     );
+  });
+});
+
+describe("pullRequestWatchEvidence", () => {
+  const at = Date.parse("2026-10-02T12:05:00.000Z");
+
+  it("records when the host was read, when the watch changed and how many checks there are", () => {
+    const failing = detail({ checks: [check("lint", "success"), check("test", "failure")] });
+    const first = evaluate(watch(), failing, noRemarks, at);
+    assert.equal(first.next.lastCheckedAt, "2026-10-02T12:05:00.000Z");
+    assert.equal(first.next.lastChangedAt, "2026-10-02T12:05:00.000Z");
+    assert.deepEqual(first.next.checks, { total: 2, passed: 1, failed: 1, pending: 0 });
+  });
+
+  it("keeps the change apart from the read, and stamps the read once per window", () => {
+    const failing = detail({ checks: [check("lint", "success"), check("test", "failure")] });
+    const first = evaluate(watch(), failing, noRemarks, at);
+    const steady = evaluate(first.next, failing, noRemarks, at + 60_000);
+    assert.equal(steady.next.lastCheckedAt, first.next.lastCheckedAt);
+    assert.equal(steady.next.lastChangedAt, first.next.lastChangedAt);
+    const later = evaluate(steady.next, failing, noRemarks, at + 5 * 60_000);
+    assert.equal(later.next.lastCheckedAt, "2026-10-02T12:10:00.000Z");
+    assert.equal(later.next.lastChangedAt, first.next.lastChangedAt);
+  });
+
+  it("keeps the counts it had when a read could not see the checks", () => {
+    const failing = detail({ checks: [check("lint", "success"), check("test", "failure")] });
+    const first = evaluate(watch(), failing, noRemarks, at);
+    const unread = detail({
+      checks: [{ ...check("lint", "success"), placeholder: true }],
+    });
+    const second = evaluate(first.next, unread, noRemarks, at + 60_000);
+    assert.deepEqual(second.next.checks, first.next.checks);
+  });
+
+  it("records the review the host reported", () => {
+    const required = detail({
+      reviewDecision: "review-required",
+      reviewers: [{ login: "reviewer", name: null, avatarUrl: null }],
+    });
+    assert.deepEqual(evaluate(watch(), required, noRemarks, at).next.review, {
+      decision: "review-required",
+      requested: 1,
+    });
+    assert.deepEqual(
+      evaluate(watch(), detail({ reviewDecision: null }), noRemarks, at).next.review,
+      {
+        decision: null,
+        requested: 0,
+      },
+    );
+    assert.deepEqual(evaluate(watch(), detail(), noRemarks, at).next.review, { requested: 0 });
+  });
+
+  it("drops the wake and the counts of the head before it when the head moves", () => {
+    const failing = detail({ checks: [check("lint", "success"), check("test", "failure")] });
+    const first = evaluate(
+      watch({
+        wake: { key: "k1", messageId: "m1", queuedAt: "2026-10-02T12:00:00.000Z" },
+      }),
+      failing,
+      noRemarks,
+      at,
+    );
+    assert.deepEqual(first.next.checks, { total: 2, passed: 1, failed: 1, pending: 0 });
+    assert.equal(first.next.wake?.key, "k1");
+
+    const moved = evaluate(
+      first.next,
+      { ...failing, headSha: "bbbbbbbbbb" },
+      noRemarks,
+      at + 60_000,
+    );
+    assert.isUndefined(moved.next.wake);
+    assert.deepEqual(moved.next.checks, { total: 2, passed: 1, failed: 1, pending: 0 });
+
+    // A read that cannot see the checks of the new head keeps nothing of the old one.
+    const unread = evaluate(
+      first.next,
+      {
+        ...failing,
+        headSha: "bbbbbbbbbb",
+        checks: [{ ...check("lint", "success"), placeholder: true }],
+      },
+      noRemarks,
+      at + 60_000,
+    );
+    assert.isUndefined(unread.next.wake);
+    assert.deepEqual(unread.next.checks, { total: 0, passed: 0, failed: 0, pending: 0 });
+  });
+
+  it("counts a change of the checks or the review as a change of the watch", () => {
+    const running = detail({ checks: [check("lint", "pending")] });
+    const first = evaluate(watch(), running, noRemarks, at);
+    assert.equal(first.next.lastChangedAt, "2026-10-02T12:05:00.000Z");
+
+    // The same checks, read again: nothing changed.
+    const steady = evaluate(first.next, running, noRemarks, at + 60_000);
+    assert.equal(steady.next.lastChangedAt, first.next.lastChangedAt);
+
+    // A check that finished changes the counts, so the watch changed.
+    const finished = evaluate(
+      steady.next,
+      detail({ checks: [check("lint", "success")] }),
+      noRemarks,
+      at + 120_000,
+    );
+    assert.equal(finished.next.lastChangedAt, "2026-10-02T12:07:00.000Z");
+
+    // A review that was asked for changes the watch too.
+    const reviewed = evaluate(
+      finished.next,
+      detail({
+        checks: [check("lint", "success")],
+        reviewDecision: "review-required",
+        reviewers: [{ login: "reviewer", name: null, avatarUrl: null }],
+      }),
+      noRemarks,
+      at + 180_000,
+    );
+    assert.equal(reviewed.next.lastChangedAt, "2026-10-02T12:08:00.000Z");
   });
 });

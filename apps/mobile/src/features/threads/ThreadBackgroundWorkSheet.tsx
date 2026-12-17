@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { secondTick } from "@t3tools/client-runtime/clock";
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import { presentPendingBackgroundWork } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -14,8 +15,14 @@ import {
   isPullRequestWatchTask,
   pullRequestWatchTaskId,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { resolvePullRequestWaitStatus } from "@t3tools/shared/pullRequestWaitStatus";
+import {
+  pullRequestWaitEvidence,
+  pullRequestWaitNextAction,
+} from "@t3tools/shared/pullRequestWaitStatusCopy";
+import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as Haptics from "expo-haptics";
-import { T, Var, useGT, useMessages, plural, part } from "gt-react-native";
+import { T, Var, useGT, useMessages, plural, part, msg } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -361,6 +368,20 @@ function WatchRow({
   const gt = useGT();
   const pr = link.snapshot;
   const state = pr ? pullRequestStatus(pr, m) : null;
+  const now = secondTick.getSnapshot();
+  const wait =
+    link.watch === undefined ? null : resolvePullRequestWaitStatus({ watch: link.watch, now });
+  const waitEvidence =
+    wait === null
+      ? null
+      : pullRequestWaitEvidence(
+          wait,
+          {
+            formatAge: (at) =>
+              m(msg`${{ duration: formatDuration(Math.max(0, now - Date.parse(at)), m) }} ago`),
+          },
+          m,
+        );
   const checks =
     pr?.state === "open" && pr.checksState ? pullRequestChecksStatus(pr.checksState) : null;
   const conflict = pr ? pullRequestConflict(pr, m) : null;
@@ -401,6 +422,16 @@ function WatchRow({
         <Text className="font-t3-medium text-sm" numberOfLines={2}>
           {title}
         </Text>
+        {wait ? (
+          <Text numberOfLines={2} className="text-2xs text-foreground-muted">
+            {pullRequestWaitNextAction(wait, m)}
+          </Text>
+        ) : null}
+        {waitEvidence ? (
+          <Text numberOfLines={1} className="text-2xs text-foreground-muted">
+            {waitEvidence}
+          </Text>
+        ) : null}
         <View className="flex-row items-center gap-2">
           <PullRequestDiffStats
             additions={pr?.additions ?? 0}

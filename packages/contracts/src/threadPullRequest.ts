@@ -84,6 +84,42 @@ export const ThreadPullRequestKey = Schema.Struct({
 });
 export type ThreadPullRequestKey = typeof ThreadPullRequestKey.Type;
 
+/** How many checks the host reported on the last read of a watch. */
+export const ThreadPullRequestWatchChecks = Schema.Struct({
+  total: NonNegativeInt,
+  passed: NonNegativeInt,
+  failed: NonNegativeInt,
+  pending: NonNegativeInt,
+});
+export type ThreadPullRequestWatchChecks = typeof ThreadPullRequestWatchChecks.Type;
+
+/**
+ * A wake the watch queued for the agent, and what became of it.
+ *
+ * The key names this delivery and nothing else, so a retry of the same wake carries the same key
+ * and never becomes a second piece of agent work. The message is the one the wake was delivered
+ * in: the run that carries it is the agent taking the wake up.
+ */
+export const ThreadPullRequestWatchWake = Schema.Struct({
+  /** A unique id for this delivery, shared by every attempt of it. */
+  key: TrimmedNonEmptyString,
+  /** The message the wake was delivered in. */
+  messageId: TrimmedNonEmptyString,
+  queuedAt: IsoDateTime,
+  /** When the agent's run for this wake started. */
+  acknowledgedAt: Schema.optional(IsoDateTime),
+});
+export type ThreadPullRequestWatchWake = typeof ThreadPullRequestWatchWake.Type;
+
+/** The review the host reported for a watched pull request. */
+export const ThreadPullRequestWatchReview = Schema.Struct({
+  /** Absent when the host did not report it; null when no review is needed. */
+  decision: Schema.optional(Schema.NullOr(PullRequestReviewDecision)),
+  /** How many reviewers the host names as asked. */
+  requested: NonNegativeInt,
+});
+export type ThreadPullRequestWatchReview = typeof ThreadPullRequestWatchReview.Type;
+
 export const ThreadPullRequestWatch = Schema.Struct({
   startedAt: IsoDateTime,
   headSha: Schema.NullOr(TrimmedNonEmptyString),
@@ -127,6 +163,16 @@ export const ThreadPullRequestWatch = Schema.Struct({
   checksPending: Schema.optional(Schema.Boolean),
   /** How long the watch holds its thread. Absent means until every check finished. */
   until: Schema.optional(Schema.Literal("merged")),
+  /** When the host was last read for this watch. Absent on watches not read since it existed. */
+  lastCheckedAt: Schema.optional(IsoDateTime),
+  /** When the watched state last changed. Absent on watches that have not changed since they began. */
+  lastChangedAt: Schema.optional(IsoDateTime),
+  /** The check counts the host reported on the last read. */
+  checks: Schema.optional(ThreadPullRequestWatchChecks),
+  /** The wake this watch queued for the agent, and whether the agent took it up. */
+  wake: Schema.optional(ThreadPullRequestWatchWake),
+  /** The review the host reported on the last read. */
+  review: Schema.optional(ThreadPullRequestWatchReview),
 });
 export type ThreadPullRequestWatch = typeof ThreadPullRequestWatch.Type;
 

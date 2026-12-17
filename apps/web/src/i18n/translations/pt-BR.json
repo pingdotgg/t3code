@@ -5759,6 +5759,34 @@
   "5ce2e1997e265e92": "Este link aponta para um pull request que o T3 Code não consegue ler.",
   "7e2a2a42f64ae9aa": "Este link não tem prompt.",
   "a1c2c8fb58478ef7": "Este link aponta para um repositório que o T3 Code não consegue ler.",
+  "0a02c9a45637f4ef": "Agente na fila",
+  "71b9d7a30a9a86c2": "Agente atrasado",
+  "93222c289b247742": "Agente ativo",
+  "4a61ea41005610f6": "Aguardando CI",
+  "a62cd98b2f006445": "Falha na CI",
+  "c9f82c54022be707": "Monitorando",
+  "351202fec8f8d7c6": "Aguardando revisão",
+  "05d9a02dff993790": "Sem revisor",
+  "0bdf150040e8f222": "Aguardando aprovação",
+  "8e93fd7835b40e1d": "Conflito de merge",
+  "43812f34881a7a09": "Rebase necessário",
+  "9067481a458d3e3d": "Atualização atrasada",
+  "e73169cb085309db": [["passed"], "/", ["total"]],
+  "e1d0df22b1af1221": ["CI: ", ["passed"], " de ", ["total"], " passaram"],
+  "d8c04c48f0cafe13": ["verificado ", ["when"]],
+  "9f3ba9a36709de6d": ["alterado ", ["when"]],
+  "ab877d105ebd3acb": "O T3 colocou a atualização na fila do agente.",
+  "b04d0cdec8cbe0de": "A atualização aguarda há mais de dois minutos sem o agente iniciar.",
+  "32d71ffec49f1118": "O agente começou a processar a atualização.",
+  "2ad2fbb1631f6f5f": "CI pendente. O T3 avisará o agente em caso de falha ou conclusão.",
+  "cc79263544cc5500": "O agente precisa investigar a falha na verificação.",
+  "7eff5af4ad565e6e": "O T3 monitora alterações.",
+  "3ce62f2e25ddb8ab": "Um revisor designado precisa aprovar esta versão.",
+  "d994c6dfc304068d": "Aprovação necessária. Nenhum revisor designado.",
+  "be759295db644e12": "Um mantenedor precisa aprovar a verificação.",
+  "c53056949aa8a52a": "O agente deve resolver o conflito com a branch base.",
+  "d17d42837949e238": "O agente precisa fazer rebase e enviar a branch.",
+  "5b1d6b516184458d": "O T3 precisa de dados atuais para identificar quem deve agir.",
   "f6dd82054d2c8b75": [
     "Depois que você parar, ",
     ["environment"],
@@ -8424,7 +8452,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitação de alteração", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "solicitação de alteração",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8433,7 +8465,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitações de alteração", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "solicitações de alteração",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13651,7 +13687,17 @@
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
   "2fa87a620c5db1e0": "Vincular pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " quer mesclar em ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " quer mesclar em ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Não foi possível salvar o acesso dos mantenedores",
   "0132728080519974": [
     "Falha ao copiar o link ",
@@ -15302,7 +15348,14 @@
   "90084d8fffa782d8": "Vinculado por você",
   "d7ed527e069220cf": "Criado a partir desta thread",
   "8f6d43742110dd63": "Vinculado pelo agente",
-  "a3d03da7c8b9912e": ["vinculado", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "vinculado",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Encontrado na pilha",
   "edd5611a96a67013": "Dispensado",
   "3d6039f3e56f6448": "Aguardando o estado do host",
@@ -15335,10 +15388,24 @@
   "5f029a6440de2840": "Itens vinculados indisponíveis",
   "f4c3f09d10b451b3": "O ambiente da thread não está disponível.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " vinculado"], "other": [["count"], " vinculados"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vinculado"],
+        "other": [["count"], " vinculados"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " aberto"], "other": [["count"], " abertos"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aberto"],
+        "other": [["count"], " abertos"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Acompanhando: o agente é ativado quando as verificações terminam, alguém comenta ou o branch entra em conflito",
   "15a560968264b0ed": "Abrir",
@@ -16028,7 +16095,16 @@
   "e05df18a60c4310e": "Política compartilhada",
   "1a242d5421628927": "Controla se o trabalho em segundo plano pode rodar depois que um intervalo inscrito dispara.",
   "77fdf9a4e5c0285d": "Atualiza o status dos branches remotos em segundo plano.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de saúde dos provedores",
   "bae66b38e31db722": "Atualiza a disponibilidade, as versões e o estado de autenticação dos provedores. As atualizações do catálogo de modelos seguem as verificações de atualização dos provedores.",
   "4105164e21ea3baf": "Monitor de energia do host",
@@ -23682,7 +23758,20 @@
   "a0a40e4f3b7652dd": ["Entradas do ", ["label"]],
   "6bfbb7478e35f0f6": "dicionário",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ]
 }

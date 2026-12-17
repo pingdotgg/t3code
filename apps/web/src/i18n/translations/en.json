@@ -5654,6 +5654,34 @@
   "5ce2e1997e265e92": "This link names a pull request T3 Code cannot read.",
   "7e2a2a42f64ae9aa": "This link has no prompt.",
   "a1c2c8fb58478ef7": "This link names a repository T3 Code cannot read.",
+  "0a02c9a45637f4ef": "Agent queued",
+  "71b9d7a30a9a86c2": "Agent delayed",
+  "93222c289b247742": "Agent running",
+  "4a61ea41005610f6": "Waiting on CI",
+  "a62cd98b2f006445": "CI failed",
+  "c9f82c54022be707": "Watching",
+  "351202fec8f8d7c6": "Waiting on review",
+  "05d9a02dff993790": "No reviewer assigned",
+  "0bdf150040e8f222": "Waiting on approval",
+  "8e93fd7835b40e1d": "Merge conflict",
+  "43812f34881a7a09": "Rebase needed",
+  "9067481a458d3e3d": "Update overdue",
+  "e73169cb085309db": [["passed"], "/", ["total"]],
+  "e1d0df22b1af1221": ["CI: ", ["passed"], " of ", ["total"], " passed"],
+  "d8c04c48f0cafe13": ["checked ", ["when"]],
+  "9f3ba9a36709de6d": ["changed ", ["when"]],
+  "ab877d105ebd3acb": "T3 queued the update for the agent.",
+  "b04d0cdec8cbe0de": "T3 queued the update over two minutes ago. No matching agent run has started.",
+  "32d71ffec49f1118": "The agent started a run for this update.",
+  "2ad2fbb1631f6f5f": "CI is pending. T3 will notify the agent when checks fail or finish.",
+  "cc79263544cc5500": "A check failed. The agent has to inspect the failure before it can continue.",
+  "7eff5af4ad565e6e": "T3 is watching for changes.",
+  "3ce62f2e25ddb8ab": "A requested reviewer needs to approve this revision.",
+  "d994c6dfc304068d": "Approval required. No reviewer is assigned.",
+  "be759295db644e12": "A check is waiting for a maintainer to approve it.",
+  "c53056949aa8a52a": "The branch conflicts with the base branch. The agent has to resolve it.",
+  "d17d42837949e238": "The branch needs a rebase onto the base branch. The agent has to push it.",
+  "5b1d6b516184458d": "The last observation is stale. T3 needs a fresh status before it can tell who acts next.",
   "f6dd82054d2c8b75": [
     "After you stop, ",
     ["environment"],
@@ -8253,7 +8281,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8262,7 +8294,11 @@
           [
             "term",
             "select",
-            { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13402,7 +13438,17 @@
   "ec4bf0bce12d6b9c": "Linking...",
   "3e42814d5a07cf27": "Link",
   "2fa87a620c5db1e0": "Link pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " wants to merge into ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wants to merge into ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Could not save maintainer access",
   "0132728080519974": [
     "Failed to copy ",
@@ -15074,7 +15120,14 @@
   "90084d8fffa782d8": "Linked by you",
   "d7ed527e069220cf": "Created from this thread",
   "8f6d43742110dd63": "Linked by the agent",
-  "a3d03da7c8b9912e": ["linked", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "linked",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Found in the stack",
   "edd5611a96a67013": "Dismissed",
   "3d6039f3e56f6448": "Waiting for host state",
@@ -15106,10 +15159,24 @@
   "5f029a6440de2840": "Linked items unavailable",
   "f4c3f09d10b451b3": "The thread's environment is not available.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " linked"], "other": [["count"], " linked"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " linked"],
+        "other": [["count"], " linked"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " open"], "other": [["count"], " open"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open"],
+        "other": [["count"], " open"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts",
   "15a560968264b0ed": "Open",
@@ -15797,7 +15864,16 @@
   "e05df18a60c4310e": "Shared policy",
   "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
   "77fdf9a4e5c0285d": "Refresh remote branch status in the background.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "second", "other": "seconds" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "second",
+        "other": "seconds"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Provider health interval",
   "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
   "4105164e21ea3baf": "Host power monitor",
@@ -23369,7 +23445,22 @@
   "a0a40e4f3b7652dd": [["label"], " entries"],
   "6bfbb7478e35f0f6": "dictionary",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" ", "via", " ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " ",
+        "via",
+        " ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ]
 }

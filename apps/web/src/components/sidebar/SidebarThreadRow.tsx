@@ -28,8 +28,11 @@ import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state
 import {
   formatWorkingDurationLabel,
   resolveThreadProviderStack,
+  threadRuntimeIsActive,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
+import { resolveThreadWaitStatus } from "@t3tools/client-runtime/state/thread-wait-status";
+import { pullRequestWaitRowLabel } from "@t3tools/shared/pullRequestWaitStatusCopy";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { secondTick, toServerClock } from "@t3tools/client-runtime/clock";
 import {
@@ -752,6 +755,8 @@ export function resolveThreadStatusPresentation(
     readonly goal: boolean;
     readonly woke: boolean;
     readonly unread: boolean;
+    /** What the thread waits for, when a watched pull request holds it. */
+    readonly waitLabel?: string | null | undefined;
   },
 ) {
   return input.status === "preparing" || input.status === "working"
@@ -767,7 +772,7 @@ export function resolveThreadStatusPresentation(
       }
     : input.status === "waiting"
       ? {
-          label: gt({ context: "thread status" })`Waiting`,
+          label: input.waitLabel ?? gt({ context: "thread status" })`Waiting`,
           icon: "waiting" as const,
           className: "text-muted-foreground",
         }
@@ -831,6 +836,7 @@ export function resolveSidebarThreadStatus(
   lastVisitedAt: string | undefined,
   wokeAt: string | null,
   gt: ReturnType<typeof useGT>,
+  waitLabel?: string | null | undefined,
 ) {
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
   const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
@@ -857,6 +863,7 @@ export function resolveSidebarThreadStatus(
           goal: thread.goal?.status === "active",
           woke: isWoke,
           unread: isUnread,
+          waitLabel,
         });
   return { status, topStatus, isWoke, isUnread };
 }
@@ -865,6 +872,8 @@ export function ThreadTopStatusLabel(props: {
   topStatus: NonNullable<ReturnType<typeof resolveSidebarThreadStatus>["topStatus"]>;
   status: ThreadListStatus;
   thread: Pick<SidebarThreadSummary, "environmentId" | "latestRun" | "runtime">;
+  /** What the thread waits for, when a watched pull request holds it. */
+  wait?: ReactNode;
 }) {
   const { topStatus, status, thread } = props;
   const durationStart =
@@ -879,7 +888,7 @@ export function ThreadTopStatusLabel(props: {
       {/* Not a live region: a collapsed sidebar is inert, so
           BackgroundThreadAnnouncer and the open thread's
           timeline speak status changes instead. */}
-      {topStatus.label}
+      {props.wait ?? topStatus.label}
       {durationStart !== null ? (
         <span aria-hidden>
           <WorkingDuration environmentId={thread.environmentId} startedAt={durationStart} />
@@ -887,6 +896,29 @@ export function ThreadTopStatusLabel(props: {
       ) : null}
     </span>
   );
+}
+
+/**
+ * What a thread row waits for, when a watched pull request holds it.
+ *
+ * The label reads the clock it subscribes to, so it keeps up with the wait without the row
+ * asking for a new one.
+ */
+function SidebarThreadWaitLabel({
+  thread,
+  fallback,
+}: {
+  thread: SidebarThreadSummary;
+  fallback: string;
+}) {
+  const nowMinute = useNowMinute();
+  const messages = useMessages();
+  const wait = resolveThreadWaitStatus({
+    pullRequests: thread.pullRequests,
+    now: Date.parse(`${nowMinute}:00.000Z`),
+    agentRunning: threadRuntimeIsActive(thread.runtime),
+  });
+  return <>{wait === null ? fallback : pullRequestWaitRowLabel(wait, messages)}</>;
 }
 
 type SidebarThreadRowProps = {
@@ -1135,6 +1167,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
     : null;
 
+  // A watched pull request can hold the thread, so the row says what it waits for.
   const { isUnread, status, isWoke, topStatus } = resolveSidebarThreadStatus(
     thread,
     lastVisitedAt,
@@ -1712,7 +1745,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const statusNode = pendingSync ? (
     <PendingSyncLabel />
   ) : topStatus ? (
-    <ThreadTopStatusLabel topStatus={topStatus} status={status} thread={thread} />
+    <ThreadTopStatusLabel
+      topStatus={topStatus}
+      status={status}
+      thread={thread}
+      {...(status === "waiting" && (thread.pullRequests?.length ?? 0) > 0
+        ? {
+            wait: <SidebarThreadWaitLabel thread={thread} fallback={topStatus.label} />,
+          }
+        : {})}
+    />
   ) : null;
   const itemNode = (token: SidebarRowToken): ReactNode => {
     switch (token.id) {

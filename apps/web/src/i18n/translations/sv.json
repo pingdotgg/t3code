@@ -5724,6 +5724,34 @@
   "5ce2e1997e265e92": "Den här länken pekar på en pull request som T3 Code inte kan läsa.",
   "7e2a2a42f64ae9aa": "Den här länken har ingen prompt.",
   "a1c2c8fb58478ef7": "Den här länken pekar på ett repo som T3 Code inte kan läsa.",
+  "0a02c9a45637f4ef": "Agent i kö",
+  "71b9d7a30a9a86c2": "Agent försenad",
+  "93222c289b247742": "Agenten arbetar",
+  "4a61ea41005610f6": "Väntar på CI",
+  "a62cd98b2f006445": "CI misslyckades",
+  "c9f82c54022be707": "Bevakar",
+  "351202fec8f8d7c6": "Väntar på granskning",
+  "05d9a02dff993790": "Ingen granskare",
+  "0bdf150040e8f222": "Väntar på godkännande",
+  "8e93fd7835b40e1d": "Sammanslagningskonflikt",
+  "43812f34881a7a09": "Rebase krävs",
+  "9067481a458d3e3d": "Försenad uppdatering",
+  "e73169cb085309db": [["passed"], "/", ["total"]],
+  "e1d0df22b1af1221": ["CI: ", ["passed"], " av ", ["total"], " godkända"],
+  "d8c04c48f0cafe13": ["kontrollerad ", ["when"]],
+  "9f3ba9a36709de6d": ["ändrad ", ["when"]],
+  "ab877d105ebd3acb": "T3 har lagt uppdateringen i agentens kö.",
+  "b04d0cdec8cbe0de": "Uppdateringen har väntat i över två minuter utan att agenten startat.",
+  "32d71ffec49f1118": "Agenten har börjat hantera uppdateringen.",
+  "2ad2fbb1631f6f5f": "CI pågår. T3 meddelar agenten vid fel eller när kontrollerna är klara.",
+  "cc79263544cc5500": "Agenten behöver undersöka felet.",
+  "7eff5af4ad565e6e": "T3 bevakar ändringar.",
+  "3ce62f2e25ddb8ab": "En tillfrågad granskare behöver godkänna versionen.",
+  "d994c6dfc304068d": "Godkännande krävs. Ingen granskare är utsedd.",
+  "be759295db644e12": "En underhållare måste godkänna kontrollen.",
+  "c53056949aa8a52a": "Agenten behöver lösa konflikten med basgrenen.",
+  "d17d42837949e238": "Agenten behöver göra rebase och pusha grenen.",
+  "5b1d6b516184458d": "T3 behöver aktuell status för att avgöra vem som står på tur.",
   "f6dd82054d2c8b75": [
     "När du stoppar skickar ",
     ["environment"],
@@ -8330,7 +8358,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäran", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "ändringsbegäran",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8339,7 +8371,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäranden", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "ändringsbegäranden",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13549,7 +13585,17 @@
   "ec4bf0bce12d6b9c": "Länkar...",
   "3e42814d5a07cf27": "Länka",
   "2fa87a620c5db1e0": "Länka pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " vill merga in i ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vill merga in i ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Kunde inte spara underhållaråtkomst",
   "0132728080519974": [
     "Kunde inte kopiera länken till ",
@@ -15199,7 +15245,14 @@
   "90084d8fffa782d8": "Länkad av dig",
   "d7ed527e069220cf": "Skapad från den här tråden",
   "8f6d43742110dd63": "Länkad av agenten",
-  "a3d03da7c8b9912e": ["länkad", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "länkad",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Hittad i stacken",
   "edd5611a96a67013": "Avfärdad",
   "3d6039f3e56f6448": "Väntar på värdens status",
@@ -15231,10 +15284,24 @@
   "5f029a6440de2840": "Länkade objekt är inte tillgängliga",
   "f4c3f09d10b451b3": "Trådens miljö är inte tillgänglig.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " länkad"], "other": [["count"], " länkade"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " länkad"],
+        "other": [["count"], " länkade"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " öppen"], "other": [["count"], " öppna"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " öppen"],
+        "other": [["count"], " öppna"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Bevakar: agenten vaknar när kontrollerna är klara, någon kommenterar eller grenen får konflikter",
   "15a560968264b0ed": "Öppna",
@@ -15913,7 +15980,16 @@
   "e05df18a60c4310e": "Delad policy",
   "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
   "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "sekund", "other": "sekunder" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "sekund",
+        "other": "sekunder"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall för leverantörshälsa",
   "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
   "4105164e21ea3baf": "Strömövervakning av värd",
@@ -23510,7 +23586,20 @@
   "a0a40e4f3b7652dd": ["Poster i ", ["label"]],
   "6bfbb7478e35f0f6": "ordlistan",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ]
 }

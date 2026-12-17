@@ -1,4 +1,5 @@
 import { pullRequestAuthorPriority } from "@t3tools/client-runtime/thread-pull-requests";
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentId,
@@ -7,16 +8,24 @@ import type {
   PullRequestRef,
   ScopedThreadRef,
   ThreadPullRequestLink,
+  ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import { pullRequestWatchTaskId } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { resolvePullRequestWaitStatus } from "@t3tools/shared/pullRequestWaitStatus";
+import {
+  pullRequestWaitEvidence,
+  pullRequestWaitNextAction,
+} from "@t3tools/shared/pullRequestWaitStatusCopy";
 import { Atom } from "effect/reactivity";
 import { useGT, useMessages, plural, part } from "gt-react";
 import { useState, type MouseEvent } from "react";
 
 import { cn } from "~/lib/utils";
+import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { textDirection } from "~/textDirection";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useProjects, useQuietThreadShell } from "~/state/entities";
+import { useNowMinute } from "~/hooks/useNowMinute";
 import {
   linkedThreadPullRequestReference,
   sharedPullRequestSummaryAtom,
@@ -75,6 +84,7 @@ function WatchedPullRequest({
   link,
   reference,
   pr,
+  agentRunning,
   showRepository,
   onOpen,
 }: {
@@ -82,6 +92,7 @@ function WatchedPullRequest({
   link: ThreadPullRequestLink;
   reference: PullRequestRef | null;
   pr: ReturnType<typeof watchDetails>;
+  agentRunning: boolean;
   showRepository: boolean;
   onOpen: (event: MouseEvent<HTMLElement>) => void;
 }) {
@@ -98,74 +109,104 @@ function WatchedPullRequest({
       <span className={review.toneClassName}>{m(review.label)}</span>
     ) : null;
   return (
-    <div className={THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS}>
-      <SharedTooltipTrigger
-        {...BACKGROUND_WORK_TOOLTIP}
-        variant="glass"
-        label={
-          <div className="grid max-w-80 gap-1 text-left text-xs wrap-anywhere whitespace-normal">
-            <span className="font-medium">{title}</span>
-            <span className="text-muted-foreground">
-              {link.repository} #{link.number}
-              {pr.title ? ` · ${state.label}` : null}
-            </span>
-            {pr.baseBranch && pr.headBranch ? (
-              <span>
-                {pr.baseBranch} ← {pr.headBranch}
+    <>
+      <div className={THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS}>
+        <SharedTooltipTrigger
+          {...BACKGROUND_WORK_TOOLTIP}
+          variant="glass"
+          label={
+            <div className="grid max-w-80 gap-1 text-left text-xs wrap-anywhere whitespace-normal">
+              <span className="font-medium">{title}</span>
+              <span className="text-muted-foreground">
+                {link.repository} #{link.number}
+                {pr.title ? ` · ${state.label}` : null}
               </span>
-            ) : null}
-            {pr.author ? <span className="text-muted-foreground">@{pr.author}</span> : null}
-          </div>
-        }
-        render={
-          <ThreadDetailsControl
-            part="inlinePrimary"
-            aria-description={state.label}
-            onClick={onOpen}
-            onAuxClick={onOpen}
-            onPointerEnter={preloadPullRequestDetailPanel}
-            onFocus={preloadPullRequestDetailPanel}
+              {pr.baseBranch && pr.headBranch ? (
+                <span>
+                  {pr.baseBranch} ← {pr.headBranch}
+                </span>
+              ) : null}
+              {pr.author ? <span className="text-muted-foreground">@{pr.author}</span> : null}
+            </div>
+          }
+          render={
+            <ThreadDetailsControl
+              part="inlinePrimary"
+              aria-description={state.label}
+              onClick={onOpen}
+              onAuxClick={onOpen}
+              onPointerEnter={preloadPullRequestDetailPanel}
+              onFocus={preloadPullRequestDetailPanel}
+            />
+          }
+        >
+          <state.Icon aria-hidden className={cn("size-4 shrink-0", state.toneClassName)} />
+          <span className="flex min-w-0 flex-1 items-center gap-x-3 max-sm:flex-col max-sm:items-start max-sm:gap-y-0.5">
+            <span className="flex min-w-0 items-baseline gap-2 max-sm:w-full sm:flex-1">
+              <span
+                className="min-w-0 max-sm:line-clamp-2 max-sm:leading-4 max-sm:wrap-anywhere max-sm:whitespace-normal sm:truncate"
+                dir={textDirection(title)}
+              >
+                {title}
+              </span>
+              {showRepository && pr.title ? (
+                <span className="max-w-1/3 shrink-0 truncate text-xs font-normal text-muted-foreground">
+                  {link.repository}
+                </span>
+              ) : null}
+            </span>
+            <span className="flex max-w-full items-center gap-3 text-xs font-normal text-muted-foreground empty:hidden sm:max-w-1/2">
+              {pr.additions !== undefined && pr.deletions !== undefined ? (
+                <PullRequestDiffStat
+                  className="shrink-0 sm:order-last"
+                  additions={pr.additions}
+                  deletions={pr.deletions}
+                />
+              ) : null}
+              {status ? <span className="truncate">{status}</span> : null}
+            </span>
+          </span>
+        </SharedTooltipTrigger>
+        {checksState && reference ? (
+          <PullRequestChecksPopover
+            variant="count"
+            align="end"
+            checksState={checksState}
+            environmentId={threadRef.environmentId}
+            reference={reference}
+            threadRef={threadRef}
+            render={<ThreadDetailsControl part="inlineMeta" />}
           />
-        }
-      >
-        <state.Icon aria-hidden className={cn("size-4 shrink-0", state.toneClassName)} />
-        <span className="flex min-w-0 flex-1 items-center gap-x-3 max-sm:flex-col max-sm:items-start max-sm:gap-y-0.5">
-          <span className="flex min-w-0 items-baseline gap-2 max-sm:w-full sm:flex-1">
-            <span
-              className="min-w-0 max-sm:line-clamp-2 max-sm:leading-4 max-sm:wrap-anywhere max-sm:whitespace-normal sm:truncate"
-              dir={textDirection(title)}
-            >
-              {title}
-            </span>
-            {showRepository && pr.title ? (
-              <span className="max-w-1/3 shrink-0 truncate text-xs font-normal text-muted-foreground">
-                {link.repository}
-              </span>
-            ) : null}
-          </span>
-          <span className="flex max-w-full items-center gap-3 text-xs font-normal text-muted-foreground empty:hidden sm:max-w-1/2">
-            {pr.additions !== undefined && pr.deletions !== undefined ? (
-              <PullRequestDiffStat
-                className="shrink-0 sm:order-last"
-                additions={pr.additions}
-                deletions={pr.deletions}
-              />
-            ) : null}
-            {status ? <span className="truncate">{status}</span> : null}
-          </span>
-        </span>
-      </SharedTooltipTrigger>
-      {checksState && reference ? (
-        <PullRequestChecksPopover
-          variant="count"
-          align="end"
-          checksState={checksState}
-          environmentId={threadRef.environmentId}
-          reference={reference}
-          threadRef={threadRef}
-          render={<ThreadDetailsControl part="inlineMeta" />}
-        />
-      ) : null}
+        ) : null}
+      </div>
+      {link.watch === undefined ? null : (
+        <WatchedPullRequestWait watch={link.watch} agentRunning={agentRunning} />
+      )}
+    </>
+  );
+}
+
+/** Who acts next on the watch, and the evidence behind it. */
+function WatchedPullRequestWait({
+  watch,
+  agentRunning,
+}: {
+  watch: ThreadPullRequestWatch;
+  agentRunning: boolean;
+}) {
+  const gt = useGT();
+  const nowMinute = useNowMinute();
+  const now = Date.parse(`${nowMinute}:00.000Z`);
+  const status = resolvePullRequestWaitStatus({ watch, now, agentRunning });
+  const evidence = pullRequestWaitEvidence(
+    status,
+    { formatAge: (at) => formatRelativeTimeLabel(at, now, gt) },
+    gt,
+  );
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5 px-2.5 pb-1 pt-0.5 text-xs text-muted-foreground">
+      <div className="whitespace-normal">{pullRequestWaitNextAction(status, gt)}</div>
+      {evidence ? <div className="whitespace-normal">{evidence}</div> : null}
     </div>
   );
 }
@@ -249,6 +290,7 @@ export function WatchedPullRequests({
             link={link}
             reference={reference}
             pr={pr}
+            agentRunning={threadRuntimeIsActive(thread?.runtime)}
             showRepository={showRepository}
             onOpen={(event) => {
               if (openLink(event, link.url)) onClose();

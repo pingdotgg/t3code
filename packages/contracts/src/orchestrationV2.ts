@@ -4220,6 +4220,21 @@ const OrchestrationV2InternalCommand = Schema.Union([
     ),
   }),
   /**
+   * Marks the wake of a watch as taken up by the agent's run.
+   *
+   * The wake is patched in place, so a read that lands at the same time keeps its answer.
+   */
+  Schema.Struct({
+    type: Schema.Literal("thread.pull-request-watch.acknowledge"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    ...ThreadPullRequestKey.fields,
+    startedAt: IsoDateTime,
+    /** The wake this acknowledgement is about; another wake is left alone. */
+    key: TrimmedNonEmptyString,
+    acknowledgedAt: IsoDateTime,
+  }),
+  /**
    * Lifts the fence from a thread that was moved here over a link below full access. Internal:
    * only a user of this environment may, and no MCP caller can send it.
    */

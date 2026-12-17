@@ -25,6 +25,14 @@
       "types": "./src/pullRequestAnchor.ts",
       "import": "./src/pullRequestAnchor.ts"
     },
+    "./pullRequestWaitStatus": {
+      "types": "./src/pullRequestWaitStatus.ts",
+      "import": "./src/pullRequestWaitStatus.ts"
+    },
+    "./pullRequestWaitStatusCopy": {
+      "types": "./src/pullRequestWaitStatusCopy.ts",
+      "import": "./src/pullRequestWaitStatusCopy.ts"
+    },
     "./changedFileKind": {
       "types": "./src/changedFileKind.ts",
       "import": "./src/changedFileKind.ts"

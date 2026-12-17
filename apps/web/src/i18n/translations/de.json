@@ -5814,6 +5814,34 @@
   "5ce2e1997e265e92": "Dieser Link verweist auf einen Pull Request, den T3 Code nicht lesen kann.",
   "7e2a2a42f64ae9aa": "Dieser Link enthält keinen Prompt.",
   "a1c2c8fb58478ef7": "Dieser Link verweist auf ein Repository, das T3 Code nicht lesen kann.",
+  "0a02c9a45637f4ef": "Agent eingereiht",
+  "71b9d7a30a9a86c2": "Agent verzögert",
+  "93222c289b247742": "Agent aktiv",
+  "4a61ea41005610f6": "Wartet auf CI",
+  "a62cd98b2f006445": "CI fehlgeschlagen",
+  "c9f82c54022be707": "Beobachtung aktiv",
+  "351202fec8f8d7c6": "Wartet auf Prüfung",
+  "05d9a02dff993790": "Niemand zugewiesen",
+  "0bdf150040e8f222": "Wartet auf Freigabe",
+  "8e93fd7835b40e1d": "Mergekonflikt",
+  "43812f34881a7a09": "Rebase nötig",
+  "9067481a458d3e3d": "Update überfällig",
+  "e73169cb085309db": [["passed"], "/", ["total"]],
+  "e1d0df22b1af1221": ["CI: ", ["passed"], " von ", ["total"], " bestanden"],
+  "d8c04c48f0cafe13": ["geprüft ", ["when"]],
+  "9f3ba9a36709de6d": ["geändert ", ["when"]],
+  "ab877d105ebd3acb": "T3 hat das Update für den Agenten eingereiht.",
+  "b04d0cdec8cbe0de": "Seit über zwei Minuten wartet das Update auf den Agenten.",
+  "32d71ffec49f1118": "Der Agent hat das Update aufgegriffen.",
+  "2ad2fbb1631f6f5f": "CI läuft. T3 meldet dem Agenten Fehler und den Abschluss.",
+  "cc79263544cc5500": "Der Agent muss den fehlgeschlagenen Check prüfen.",
+  "7eff5af4ad565e6e": "T3 wartet auf Änderungen.",
+  "3ce62f2e25ddb8ab": "Die angefragte Person muss die Änderung freigeben.",
+  "d994c6dfc304068d": "Freigabe nötig. Niemand ist zugewiesen.",
+  "be759295db644e12": "Ein Maintainer muss den Check freigeben.",
+  "c53056949aa8a52a": "Der Agent muss den Konflikt mit dem Basisbranch lösen.",
+  "d17d42837949e238": "Der Agent muss den Branch nach dem Rebase pushen.",
+  "5b1d6b516184458d": "T3 braucht aktuelle Daten, um den nächsten Schritt zu bestimmen.",
   "f6dd82054d2c8b75": [
     "Wenn du stoppst, sendet ",
     ["environment"],
@@ -13762,7 +13790,17 @@
   "ec4bf0bce12d6b9c": "Wird verknüpft...",
   "3e42814d5a07cf27": "Verknüpfen",
   "2fa87a620c5db1e0": "Pull Request verknüpfen",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " möchte mergen in ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " möchte mergen in ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Maintainer-Zugriff konnte nicht gespeichert werden",
   "0132728080519974": [
     [
@@ -15333,7 +15371,14 @@
   "90084d8fffa782d8": "Von dir verknüpft",
   "d7ed527e069220cf": "Aus diesem Thread erstellt",
   "8f6d43742110dd63": "Vom Agenten verknüpft",
-  "a3d03da7c8b9912e": ["verknüpft", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "verknüpft",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Im Stack gefunden",
   "edd5611a96a67013": "Verworfen",
   "3d6039f3e56f6448": "Warte auf Status des Hosts",
@@ -15362,10 +15407,24 @@
   "5f029a6440de2840": "Verknüpfte Elemente nicht verfügbar",
   "f4c3f09d10b451b3": "Die Umgebung des Threads ist nicht verfügbar.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " verknüpft"], "other": [["count"], " verknüpft"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " verknüpft"],
+        "other": [["count"], " verknüpft"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " offen"], "other": [["count"], " offen"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " offen"],
+        "other": [["count"], " offen"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat",
   "15a560968264b0ed": "Öffnen",
@@ -16062,7 +16121,16 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sekunde",
+        "other": "Sekunden"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -23744,7 +23812,20 @@
   "a0a40e4f3b7652dd": [["label"], ": Einträge"],
   "6bfbb7478e35f0f6": "Wörterbuch",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" über ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " über ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ]
 }

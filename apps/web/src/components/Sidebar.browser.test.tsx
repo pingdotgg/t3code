@@ -1317,6 +1317,29 @@ describe("sidebar thread card layout", () => {
         completedAt: waitingSince,
       },
       runningSubagentCount: 0,
+      pullRequests: [395, 396].map((number) => ({
+        host: "github.com",
+        repository: "acme/app",
+        number,
+        url: `https://github.com/acme/app/pull/${number}`,
+        source: "manual" as const,
+        linkedAt: waitingSince,
+        snapshot: null,
+        stack: null,
+        watch: {
+          startedAt: waitingSince,
+          headSha: "abc123",
+          failedChecks: [],
+          passed: false,
+          passedChecks: [],
+          remarksThrough: waitingSince,
+          remarkIds: [],
+          conflicting: false,
+          wakes: 0,
+          checksPending: true,
+          checks: { total: 3, passed: 2, pending: 1, failed: 0 },
+        },
+      })),
       pendingBackgroundTasks: [395, 396].map((number) => ({
         kind: "monitor" as const,
         taskId: `pull-request-watch:github.com/acme/app#${number}`,
@@ -1328,6 +1351,7 @@ describe("sidebar thread card layout", () => {
       ...waiting,
       id: ThreadId.make("thread-retry"),
       title: "Verify the build",
+      pullRequests: [],
       pendingBackgroundTasks: [
         {
           taskId: "scheduled-retry:capacity",
@@ -1374,6 +1398,7 @@ describe("sidebar thread card layout", () => {
       await userEvent.click(workingToggle);
     }
 
+    await expect.element(screen.getByText("Waiting on CI · 2/3", { exact: false })).toBeVisible();
     await expect.element(screen.getByText("#395, #396")).toBeVisible();
     await expect.element(screen.getByText("Build search index")).toBeVisible();
     await expect.element(screen.getByText("42%")).toBeVisible();

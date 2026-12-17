@@ -1,3 +1,9 @@
+import { resolveThreadWaitStatus } from "@t3tools/client-runtime/state/thread-wait-status";
+import {
+  pullRequestWaitRowLabel,
+  pullRequestWaitNextAction,
+} from "@t3tools/shared/pullRequestWaitStatusCopy";
+import { useMinuteClockMs } from "../../lib/useSecondClock.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -110,19 +116,32 @@ export function ThreadBackgroundWorkScreen() {
     threadId: params.threadId,
   }));
   const { presentation } = usePendingBackgroundWork(threadRef, m);
+  const pullRequests = useAtomValue(
+    environmentThreadShells.threadShellAtom(threadRef),
+    (shell) => shell?.pullRequests,
+  );
+  const wait = resolveThreadWaitStatus({ pullRequests, now: useMinuteClockMs() });
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <ScrollPage paddingHorizontal={20} paddingBottom={24}>
-        {presentation === null ? (
-          <Text
-            key="empty"
-            fontSize={14}
-            color={theme.muted}
-            textAlign="center"
-            layout={{ paddingTop: 24 }}
-          >
-            {m(msg("Nothing running in the background."))}
+        {wait && (
+          <Text fontSize={14} color={theme.foreground}>
+            #{String(wait.number)} · {pullRequestWaitRowLabel(wait, m)} ·{" "}
+            {pullRequestWaitNextAction(wait, m)}
           </Text>
+        )}
+        {presentation === null ? (
+          wait ? null : (
+            <Text
+              key="empty"
+              fontSize={14}
+              color={theme.muted}
+              textAlign="center"
+              layout={{ paddingTop: 24 }}
+            >
+              {m(msg("Nothing running in the background."))}
+            </Text>
+          )
         ) : (
           presentation.items.map((item) => (
             <BackgroundWorkRow

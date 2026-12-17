@@ -8004,7 +8004,13 @@
   "82aeb2358dc16045": ["Väntar på ", ["groups"]],
   "1bd9dfcadea4c554": ["Kör ", ["groups"]],
   "5caab9cd43475707": ["Väntar på dig · ", ["kind"]],
-  "ece450a743ee54dc": ["Väntar på dig · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Väntar på dig · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Behöver dig",
   "94d9357656f20c22": ["Väntar på dig · ", ["tasks"]],
   "d0a56145cb89b208": "Väntar på en subagent",
@@ -10105,6 +10111,34 @@
   "5ce2e1997e265e92": "Den här länken pekar på en pull request som T3 Code inte kan läsa.",
   "7e2a2a42f64ae9aa": "Den här länken har ingen prompt.",
   "a1c2c8fb58478ef7": "Den här länken pekar på ett repo som T3 Code inte kan läsa.",
+  "0a02c9a45637f4ef": "Agent i kö",
+  "71b9d7a30a9a86c2": "Agent försenad",
+  "93222c289b247742": "Agenten arbetar",
+  "4a61ea41005610f6": "Väntar på CI",
+  "a62cd98b2f006445": "CI misslyckades",
+  "c9f82c54022be707": "Bevakar",
+  "351202fec8f8d7c6": "Väntar på granskning",
+  "05d9a02dff993790": "Ingen granskare",
+  "0bdf150040e8f222": "Väntar på godkännande",
+  "8e93fd7835b40e1d": "Sammanslagningskonflikt",
+  "43812f34881a7a09": "Rebase krävs",
+  "9067481a458d3e3d": "Försenad uppdatering",
+  "e73169cb085309db": [["passed"], "/", ["total"]],
+  "e1d0df22b1af1221": ["CI: ", ["passed"], " av ", ["total"], " godkända"],
+  "d8c04c48f0cafe13": ["kontrollerad ", ["when"]],
+  "9f3ba9a36709de6d": ["ändrad ", ["when"]],
+  "ab877d105ebd3acb": "T3 har lagt uppdateringen i agentens kö.",
+  "b04d0cdec8cbe0de": "Uppdateringen har väntat i över två minuter utan att agenten startat.",
+  "32d71ffec49f1118": "Agenten har börjat hantera uppdateringen.",
+  "2ad2fbb1631f6f5f": "CI pågår. T3 meddelar agenten vid fel eller när kontrollerna är klara.",
+  "cc79263544cc5500": "Agenten behöver undersöka felet.",
+  "7eff5af4ad565e6e": "T3 bevakar ändringar.",
+  "3ce62f2e25ddb8ab": "En tillfrågad granskare behöver godkänna versionen.",
+  "d994c6dfc304068d": "Godkännande krävs. Ingen granskare är utsedd.",
+  "be759295db644e12": "En underhållare måste godkänna kontrollen.",
+  "c53056949aa8a52a": "Agenten behöver lösa konflikten med basgrenen.",
+  "d17d42837949e238": "Agenten behöver göra rebase och pusha grenen.",
+  "5b1d6b516184458d": "T3 behöver aktuell status för att avgöra vem som står på tur.",
   "f6dd82054d2c8b75": [
     "När du stoppar skickar ",
     ["environment"],
@@ -13406,6 +13440,7 @@
   "712008dc3d24f18f": "Den här tråden har inga repo-worktrees än.",
   "c40dd083ef2241c1": "Visa färre",
   "97979066245a093e": ["Visa ", ["count"], " till"],
+  "436e1d5d529777d4": ["för ", ["duration"], " sedan"],
   "969c326dfa29e816": "Andra repon…",
   "81b1680c7d256484": ["Lägger till en worktree av ", ["name"], "…"],
   "391e76391af3a049": "Lägg till ett spårat repo i den här tråden",
@@ -13503,7 +13538,14 @@
   "9f93cd2411723c4a": "Tryck länge på en tråd. Välj ”Mer” → ”Lägg till i grupp” eller ”Mer” → ”Grupp” om tråden redan ingår i en grupp. Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
   "3842b7c563d94e76": "Tryck länge på en tråd. Öppna ”Mer” och sedan ”Organisera” om det visas. Välj ”Lägg till i grupp” eller ”Flytta till grupp”. Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " tråd"], "other": [["shown"], " trådar"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " tråd"],
+        "other": [["shown"], " trådar"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Visar gruppens trådar.",

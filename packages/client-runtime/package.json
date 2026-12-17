@@ -519,6 +519,10 @@
       "types": "./src/state/threadStatus.ts",
       "default": "./src/state/threadStatus.ts"
     },
+    "./state/thread-wait-status": {
+      "types": "./src/state/threadWaitStatus.ts",
+      "default": "./src/state/threadWaitStatus.ts"
+    },
     "./state/thread-list-environments": {
       "types": "./src/state/threadListEnvironments.ts",
       "default": "./src/state/threadListEnvironments.ts"

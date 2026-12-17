@@ -20,7 +20,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { staleThreadRowEnvironmentIdsAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useVisibleSecondClock } from "./use-visible-second-clock";
+import { useVisibleSecondClock, useVisibleMinuteClock } from "./use-visible-second-clock";
 import type { ThreadMoveDestination } from "./threadOrder";
 import type {
   EnvironmentProject,
@@ -30,6 +30,7 @@ import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state
 import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
+  threadRuntimeIsActive,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
 import {
@@ -41,6 +42,8 @@ import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
+import { resolveThreadWaitStatus } from "@t3tools/client-runtime/state/thread-wait-status";
+import { pullRequestWaitRowLabel } from "@t3tools/shared/pullRequestWaitStatusCopy";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { StackActions, useNavigation } from "@react-navigation/native";
@@ -297,6 +300,22 @@ export function threadRowStatusLabel(
     return { ...label, label: msg({ context: "thread status, working toward a goal" })`Goal` };
   }
   return label ?? (options.unread ? DONE_STATUS_LABEL : undefined);
+}
+
+/**
+ * What a thread waits for, when a watched pull request holds it.
+ *
+ * The label reads the clock it subscribes to, so it keeps up with the wait on its own.
+ */
+function useThreadWaitLabel(thread: EnvironmentThreadShell): string | null {
+  const now = useVisibleMinuteClock();
+  const m = useMessages();
+  const wait = resolveThreadWaitStatus({
+    pullRequests: thread.pullRequests,
+    now,
+    agentRunning: threadRuntimeIsActive(thread.runtime),
+  });
+  return wait === null ? null : pullRequestWaitRowLabel(wait, m);
 }
 
 export type ThreadRowStatusValue =
@@ -1440,9 +1459,16 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     // A completion read from rows that are still checking in can be old news.
     unread: isUnread && !syncing,
   });
+  // A watched pull request can hold the thread, so the row says what it waits for.
+  const waitLabel = useThreadWaitLabel(thread);
   const statusLabel = statusEntry && {
     ...statusEntry,
-    label: statusEntry.label === null ? null : m(statusEntry.label),
+    label:
+      status === "waiting" && waitLabel !== null
+        ? waitLabel
+        : statusEntry.label === null
+          ? null
+          : m(statusEntry.label),
   };
   const recede = shouldRecedeThreadListRow({
     status,
