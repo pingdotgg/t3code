@@ -88,6 +88,7 @@ import {
   useSyncExternalStore,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type DragEvent as ReactDragEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
@@ -146,7 +147,7 @@ import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAnd
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
 import { useClientSettings } from "../hooks/useSettings";
 import { useMediaQuery } from "../hooks/useMediaQuery";
-import { SPLIT_OPEN_EVENT, SPLIT_WORKSPACE_QUERY } from "../splitWorkspace";
+import { SPLIT_OPEN_EVENT, SPLIT_WORKSPACE_QUERY, startSplitDraftDrag } from "../splitWorkspace";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import {
@@ -1099,7 +1100,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const groupTintEnabled = useClientSettings((settings) => settings.sidebarThreadGroupTint);
   const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
-  const newThreadContext = useHandleNewThread();
+  const newThreadContext = useHandleNewThread(true);
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -3696,6 +3697,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     openCommandPalette({ open: "new-thread-in" });
   };
 
+  const handleNewThreadDrag = useStableCallback((event: ReactDragEvent<HTMLButtonElement>) => {
+    const viewed = newThreadContext.activeThread ?? newThreadContext.activeDraftThread;
+    const scopedProjectRef = resolveScopedNewThreadProjectRef({
+      shiftKey: event.shiftKey,
+      scopedProjectGroups: boringSidebarEnabled ? [] : scopedProjectGroups,
+      viewed,
+    });
+    const projectRef =
+      scopedProjectRef ??
+      resolveThreadActionProjectRef({
+        ...newThreadContext,
+        activeThread: newThreadContext.activeThread ?? undefined,
+      });
+    if (
+      !projectRef ||
+      !readEnvironmentScope(projectRef.environmentId, AuthOrchestrationOperateScope)
+    ) {
+      event.preventDefault();
+      return;
+    }
+    startSplitDraftDrag(event.dataTransfer, (openInPane) => {
+      void handleNewThread(projectRef, { openInPane });
+    });
+  });
+
   const newThreadShortcutLabel =
     shortcutLabelForCommand(keybindings, "chat.new") ??
     (shouldCreateNewThreadInCurrentProject(false, scopeGroups.length, projectGroups.length)
@@ -3750,6 +3776,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 />
               }
               onNewThread={handleNewThreadClick}
+              onNewThreadDrag={canSplit ? handleNewThreadDrag : undefined}
               newThreadDisabled={projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}
               newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}

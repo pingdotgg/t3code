@@ -50,7 +50,7 @@ const CHAT_ROUTE_ID = "/_chat";
  * the scope is registered once instead of re-registering on every store change.
  */
 export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () => void {
-  const handleNewThread = createNewThreadHandler(router);
+  const handleNewThread = createNewThreadHandler(router, true);
   const scratch = createScratchProjectActions({
     environments: () =>
       [...appAtomRegistry.get(environmentPresentations.presentationsAtom)].map(

@@ -238,6 +238,7 @@ function BoringSidebarMultilineRow() {
 function SplitWorkspaceRow() {
   const searchableSetting = useSearchableSetting();
   const enabled = useScopedSettings((settings) => settings.splitWorkspaceEnabled);
+  const newThreadPlacement = useScopedSettings((settings) => settings.splitWorkspaceNewThread);
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
   return (
@@ -252,7 +253,24 @@ function SplitWorkspaceRow() {
           aria-label={gt`Split Workspace`}
         />
       }
-    />
+    >
+      {enabled && newThreadPlacement !== "ask" ? (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span className="text-muted-foreground">
+            {newThreadPlacement === "new-panel"
+              ? gt`New threads open in a new panel`
+              : gt`New threads open in the active panel`}
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => updateSettings({ splitWorkspaceNewThread: "ask" })}
+          >
+            <T>Ask again when creating a thread</T>
+          </Button>
+        </div>
+      ) : null}
+    </SettingsRow>
   );
 }
 
