@@ -169,6 +169,7 @@ interface XmlNode {
   docxHidden?: boolean;
   docxHiddenContent?: boolean;
   wordPictureDescription?: string;
+  wordScript?: "superscript" | "subscript";
   spaceCount?: number;
   wordOutlineHeadingLevel?: number;
   wordMergeCovered?: boolean;
@@ -823,6 +824,33 @@ function xml(
       extension === ".odt" &&
       node.name === "hidden-text" &&
       namespaceOf(tag.name, [...stack, node]) === ODF_TEXT_NS;
+    if (extension === ".docx" && node.name === "vertAlign" && parent.name === "rPr") {
+      const run = stack.at(-2);
+      const scope = [...stack, node];
+      const namespace = namespaceOf(tag.name, scope);
+      if (
+        run?.name === "r" &&
+        namespace &&
+        WORDPROCESSINGML_NAMESPACES.has(namespace) &&
+        namespaceOf(openTags.at(-1)!.name, stack) === namespace &&
+        namespaceOf(openTags.at(-2)!.name, stack.slice(0, -1)) === namespace
+      ) {
+        const value = Object.entries(tag.attributes).find(
+          ([name]) => name.endsWith(":val") && namespaceOf(name, scope) === namespace,
+        )?.[1];
+        if (value === "superscript" || value === "subscript") run.wordScript = value;
+      }
+    }
+    if (
+      parent.wordScript &&
+      node.name === "t" &&
+      WORDPROCESSINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
+    ) {
+      const value = node.children.join("");
+      const number = value.trim();
+      if (/^(?:[+−-]?\d+|[+−-])$/u.test(number))
+        node.children = [value.replace(number, scriptNumber(number, parent.wordScript))];
+    }
     if (extension === ".pptx" && parent.name === "r") {
       if (node.name === "rPr" && tag.attributes.baseline) {
         const baseline = tag.attributes.baseline.trim();
@@ -842,11 +870,11 @@ function xml(
         if (/^[+−-]$/u.test(value)) parent.pptxRaisedSign = node;
         else if (/^[+−-]?\d+$/u.test(value)) {
           // Preserve the printed digits without guessing whether this is a power or a note.
-          node.children = [pptxSuperscript(value)];
+          node.children = [scriptNumber(value)];
           // A formatting change can split the raised sign and digits into adjacent runs.
           const previous = stack.at(-2)?.children.at(-2);
           const sign = typeof previous === "string" ? undefined : previous?.pptxRaisedSign;
-          if (sign && /^\d/u.test(value)) sign.children = [pptxSuperscript(sign.children.join(""))];
+          if (sign && /^\d/u.test(value)) sign.children = [scriptNumber(sign.children.join(""))];
         }
       }
     }
@@ -1139,10 +1167,7 @@ function xml(
     // Keep raised numbers distinct from adjacent digits without interpreting them as powers.
     // A sign can arrive in its own callback (separate span or CDATA), so it converts alone too.
     if (node.odfSuperscript && value.length <= MAX_OUTPUT && /^(?:[+−-]?\d+|[+−-])$/.test(value))
-      value = value
-        .replaceAll(/\d/g, (digit) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[Number(digit)]!)
-        .replace(/^[−-]/, "⁻")
-        .replace(/^\+/, "⁺");
+      value = scriptNumber(value);
     // Keep whitespace in Word, DrawingML and math text runs (<w:t>, <a:t>, <m:t>).
     if (office && node.name !== "t" && /^[\t\n\r ]*$/.test(value)) return;
     node.children.push(value);
@@ -1211,12 +1236,14 @@ function slideRelationshipId(slide: XmlNode, inheritedAttributes: XmlNode["attrs
   return slide.attrs["r:id"] ?? slide.attrs.id;
 }
 
-function pptxSuperscript(value: string) {
+function scriptNumber(value: string, script: "superscript" | "subscript" = "superscript") {
+  const sub = script === "subscript";
+  const digits = sub ? "₀₁₂₃₄₅₆₇₈₉" : "⁰¹²³⁴⁵⁶⁷⁸⁹";
   return value
     .slice(0, MAX_OUTPUT)
-    .replaceAll(/./gu, (c) =>
-      c === "+" ? "⁺" : c === "-" || c === "−" ? "⁻" : "⁰¹²³⁴⁵⁶⁷⁸⁹"[Number(c)]!,
-    );
+    .replaceAll(/\d/g, (digit) => digits[Number(digit)]!)
+    .replace(/^[−-]/, sub ? "₋" : "⁻")
+    .replace(/^\+/, sub ? "₊" : "⁺");
 }
 
 function pptxFirstSlideNumber(value: string | undefined) {
