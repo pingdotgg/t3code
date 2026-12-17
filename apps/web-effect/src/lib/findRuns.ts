@@ -62,15 +62,6 @@ export function collectFindRuns(scope: Element, collapseSpaces = false): Array<F
     nodes = [];
   };
   const visit = (node: Node, inPre: boolean) => {
-    const element = node instanceof Element ? node : null;
-    if (element?.matches("svg")) return;
-    if (element?.matches('[data-thread-find-ignore], [role="toolbar"], .sr-only')) {
-      flush();
-      return;
-    }
-    const tag = element?.tagName.toLowerCase() ?? "";
-    const block = THREAD_FIND_BLOCK_TAGS.has(tag);
-    if (block) flush();
     if (node.nodeType === Node.TEXT_NODE) {
       const value = node.nodeValue ?? "";
       const start = text.length;
@@ -89,8 +80,22 @@ export function collectFindRuns(scope: Element, collapseSpaces = false): Array<F
         text += shown.text;
         nodes.push({ node, start, end: text.length, domOffsets: shown.domOffsets });
       }
+      return;
     }
-    for (const child of node.childNodes) visit(child, inPre || tag === "pre");
+    const element = node instanceof Element ? node : null;
+    if (element?.matches("svg")) return;
+    if (element?.matches('[data-thread-find-ignore], [role="toolbar"], .sr-only')) {
+      flush();
+      return;
+    }
+    const tag = element?.tagName.toLowerCase() ?? "";
+    const block = THREAD_FIND_BLOCK_TAGS.has(tag);
+    if (block) flush();
+    // A highlighted code block can have thousands of short token spans. Walk the
+    // sibling chain directly instead of asking every node for a live NodeList.
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+      visit(child, inPre || tag === "pre");
+    }
     if (block) flush();
   };
   visit(scope, false);
