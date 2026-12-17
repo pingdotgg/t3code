@@ -2,6 +2,7 @@ import * as CodexSampleUsage from "./CodexSampleUsage.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- the suite seeds and grows real
 // transcript trees on disk, outside the service's Effect FileSystem.
 import * as NodeFSP from "node:fs/promises";
+import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -37,6 +38,7 @@ import * as Option from "effect/Option";
 import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
@@ -2770,6 +2772,173 @@ describe("UsageService", () => {
         `interruption left the next matching request pending at scheduler check ${orphanedAt}`,
       );
     }),
+  );
+
+  it.effect(
+    "parses each cold transcript once across overlapping windows and keeps the settled summary cached",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, settings, home } = yield* setup;
+        const paths = Array.from({ length: 12 }, (_, i) =>
+          NodePath.join(NodePath.dirname(transcript), `session-${i}.jsonl`),
+        );
+        yield* Effect.forEach(paths, (file, i) =>
+          Effect.promise(() =>
+            NodeFSP.writeFile(file, claudeLine(i, i + 1, "claude-fable-5", `session-${i % 5}`)),
+          ),
+        );
+        const windows = ["2026-07-01", "2026-07-20", "2026-07-31"].map(
+          (sinceDay): UsageSummaryInput => ({ ...WINDOW, sinceDay: UsageDay.make(sinceDay) }),
+        );
+        const serviceLayer = (prefix: string) =>
+          layerService({ prefix, home, settings, ratesDocument: COPY_RATES });
+        const sequential = yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          return yield* Effect.forEach(windows, (input) => service.readSummary(input));
+        }).pipe(Effect.provide(serviceLayer("overlap-sequential")));
+
+        const parsedFiles: unknown[] = [];
+        let dirScans = 0;
+        const parseTracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options);
+            const end = span.end.bind(span);
+            span.end = (endTime, exit) => {
+              end(endTime, exit);
+              if (options.name === "UsageService.scanTranscriptDir") {
+                dirScans += 1;
+                const parsed = span.attributes.get("usage.files_parsed");
+                if (parsed !== undefined) parsedFiles.push(parsed);
+              }
+            };
+            return span;
+          },
+        });
+        const { overlapping, followUpDirScans } = yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const overlapping = yield* Effect.forEach(
+            windows,
+            (input) => service.readSummary(input),
+            {
+              concurrency: "unbounded",
+            },
+          );
+          // Every overlapping window reused the settled cold cache entries, so a follow-up maxStaleMs read hits summaryCache.
+          const scansBefore = dirScans;
+          const cached = yield* Effect.forEach(windows, (input) =>
+            service.readSummary({ ...input, maxStaleMs: 60_000 }),
+          );
+          for (const [index, summary] of cached.entries()) {
+            assert.strictEqual(summary.revision, overlapping[index]!.revision);
+          }
+          return { overlapping, followUpDirScans: dirScans - scansBefore };
+        }).pipe(Effect.withTracer(parseTracer), Effect.provide(serviceLayer("overlap-concurrent")));
+
+        // Each window scans the same 12 cold transcripts; only one scan parses each.
+        assert.strictEqual(
+          parsedFiles.reduce((sum: number, count) => sum + Number(count), 0),
+          paths.length,
+        );
+        assert.strictEqual(followUpDirScans, 0);
+        for (const [index, summary] of overlapping.entries()) {
+          assert.strictEqual(totalOutputTokens(summary), 78);
+          assert.deepStrictEqual(summary.buckets, sequential[index]!.buckets);
+          assert.deepStrictEqual(summary.sources, sequential[index]!.sources);
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "answers a narrow window while a wide-only cold transcript is blocked and preserves walk-order dedupe",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, settings, home } = yield* setup;
+        const dir = NodePath.dirname(transcript);
+        const placeholderA = NodePath.join(dir, "file-a.jsonl");
+        const placeholderB = NodePath.join(dir, "file-b.jsonl");
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(placeholderA, "");
+          await NodeFSP.writeFile(placeholderB, "");
+        });
+        const names = yield* Effect.promise(() => NodeFSP.readdir(dir));
+        const firstPath = NodePath.join(dir, names[0]!);
+        const secondPath = NodePath.join(dir, names[1]!);
+        const oldSeconds =
+          DateTime.toEpochMillis(DateTime.makeUnsafe("2026-07-10T10:00:00Z")) / 1000;
+        const recentSeconds =
+          DateTime.toEpochMillis(DateTime.makeUnsafe("2026-08-01T10:00:00Z")) / 1000;
+        const dupLine = (timestamp: string, outputTokens: number, sessionId: string) =>
+          `${JSON.stringify({
+            type: "assistant",
+            timestamp,
+            requestId: "req_dup",
+            sessionId,
+            message: {
+              id: "msg_dup",
+              model: "claude-fable-5",
+              usage: { input_tokens: 10, output_tokens: outputTokens },
+            },
+          })}\n`;
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(firstPath, dupLine("2026-07-10T10:00:00Z", 100, "session-old"));
+          await NodeFSP.utimes(firstPath, oldSeconds, oldSeconds);
+          await NodeFSP.writeFile(secondPath, dupLine("2026-08-01T10:00:00Z", 55, "session-new"));
+          await NodeFSP.utimes(secondPath, recentSeconds, recentSeconds);
+        });
+
+        const blockedOpen = yield* Deferred.make<void>();
+        const releaseOpen = Promise.withResolvers<void>();
+        const opens = new Map<string, number>();
+        const mutableFsp = NodeModule.createRequire(import.meta.url)(
+          "node:fs/promises",
+        ) as typeof NodeFSP;
+        const originalOpen = mutableFsp.open;
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            mutableFsp.open = function (filePath, ...rest) {
+              const target = typeof filePath === "string" ? filePath : String(filePath);
+              if (target === firstPath || target === secondPath) {
+                opens.set(target, (opens.get(target) ?? 0) + 1);
+              }
+              if (target === firstPath) {
+                Deferred.doneUnsafe(blockedOpen, Exit.void);
+                return releaseOpen.promise.then(() => originalOpen.call(this, filePath, ...rest));
+              }
+              return originalOpen.call(this, filePath, ...rest);
+            };
+            NodeModule.syncBuiltinESMExports();
+          }),
+          () =>
+            Effect.sync(() => {
+              mutableFsp.open = originalOpen;
+              NodeModule.syncBuiltinESMExports();
+            }),
+        );
+
+        const service = yield* UsageService.make.pipe(
+          Effect.provide(layerService({ prefix: "overlap-narrow-unblocked", home, settings })),
+        );
+        const wideWindow: UsageSummaryInput = { ...WINDOW, sinceDay: UsageDay.make("2026-07-01") };
+        const narrowWindow: UsageSummaryInput = {
+          ...WINDOW,
+          sinceDay: UsageDay.make("2026-07-28"),
+        };
+
+        const wideFiber = yield* Effect.forkChild(service.readSummary(wideWindow));
+        yield* Deferred.await(blockedOpen);
+
+        // Narrow window completes while the wide-only file is still blocked.
+        const narrow = yield* service.readSummary(narrowWindow);
+        assert.strictEqual(totalOutputTokens(narrow), 55);
+
+        releaseOpen.resolve();
+        const wide = yield* Fiber.join(wideFiber);
+        // Walk order wins for the duplicate key even though the narrow scan published secondPath first.
+        assert.strictEqual(totalOutputTokens(wide), 100);
+        assert.strictEqual(wide.buckets[0]?.day, "2026-07-10");
+        assert.strictEqual(opens.get(firstPath), 1);
+        assert.strictEqual(opens.get(secondPath), 1);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("persists only changed transcripts and restores their usage after deletion", () =>
