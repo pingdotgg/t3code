@@ -104,7 +104,15 @@ const MARKUP_COMPATIBILITY_NS = "http://schemas.openxmlformats.org/markup-compat
 const EPUB_TEXT_MEDIA_TYPES = new Set(["application/xhtml+xml", "image/svg+xml"]);
 const EPUB_OPS_NS = "http://www.idpf.org/2007/ops";
 const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
-const MATHML_EXPRESSIONS = new Set(["mfrac", "msup", "msub", "msubsup", "msqrt", "mroot"]);
+const MATHML_EXPRESSIONS = new Set([
+  "mfrac",
+  "msup",
+  "msub",
+  "msubsup",
+  "msqrt",
+  "mroot",
+  "mphantom",
+]);
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ODF_DRAW_NS = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
 const ODF_DRAW_OOO_NS = "http://openoffice.org/2010/draw";
@@ -295,7 +303,11 @@ function omitRepeatedWordDescription(figure: XmlNode | string | undefined, capti
   const parts = [...text(figure)].filter((part) => typeof part !== "string" || part.trim());
   if (
     parts.length === 1 &&
-    picture.imageDescription === [...separateMathExpressions(text(caption))].join("").trim()
+    picture.imageDescription ===
+      [...separateMathExpressions(text(caption))]
+        .filter((part) => typeof part === "string")
+        .join("")
+        .trim()
   )
     delete picture.imageDescription;
 }
@@ -473,7 +485,10 @@ function formatOfficeMathNary(node: XmlNode) {
 
 // A derivative's primes already read correctly inline, even when split across runs.
 function isPrimeScript(node: XmlNode) {
-  return text(node).every((part) => typeof part === "string" && /^[\s′″‴⁗']*$/u.test(part));
+  return text(node).every(
+    (part) =>
+      part === MATH_EXPRESSION_BOUNDARY || (typeof part === "string" && /^[\s′″‴⁗']*$/u.test(part)),
+  );
 }
 
 function formatOfficeMathScript(node: XmlNode) {
@@ -564,6 +579,13 @@ function formatMathmlTable(node: XmlNode, ancestors: readonly XmlNode[]) {
 }
 
 function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
+  if (node.name === "mphantom") {
+    // Phantom content occupies space. Keep a boundary so the digits on either side don't merge.
+    node.mathExpression = node.children.length > 0;
+    node.children = [];
+    node.hasText = false;
+    return;
+  }
   if (node.children.some((child) => typeof child === "string" && child.trim())) return;
   const operands = children(node);
   // MathML treats all children of msqrt as a single row, even without an explicit mrow.
@@ -579,9 +601,13 @@ function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
     !left ||
     !right ||
     operands.length !== (node.name === "msubsup" ? 3 : 2) ||
-    !operands.every(hasVisibleText)
+    !hasVisibleText(left)
   )
     return;
+  // In msubsup either script can be a phantom that only reserves space for its sibling.
+  const showRight = hasVisibleText(right);
+  const showUpper = upper && hasVisibleText(upper);
+  if (!showRight && !showUpper) return;
   if (node.name === "mroot") {
     node.mathExpression = true;
     node.children = ["root[", right, "](", left, ")"];
@@ -605,8 +631,9 @@ function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
       );
     };
     const operator = fraction ? "/" : node.name === "msup" ? "^" : "_";
-    node.children = [...group(left), operator, ...group(right)];
-    if (upper) node.children.push(...(isPrimeScript(upper) ? [upper] : ["^", ...group(upper)]));
+    node.children = group(left);
+    if (showRight) node.children.push(operator, ...group(right));
+    if (showUpper) node.children.push(...(isPrimeScript(upper) ? [upper] : ["^", ...group(upper)]));
   }
 }
 
@@ -2748,13 +2775,12 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       if (notesCut) throw new Truncation("XML node limit");
     } else if ([".odt", ".ods", ".odp"].includes(extension)) {
       const odfFamily = (): OdfStyleFamily => ({ common: new Map(), automatic: new Map() });
-      // Impress saves raised runs with the same text styles as Writer.
-      const odfTextStyles: OdfTextStyles | undefined =
-        extension === ".ods" ? undefined : { text: odfFamily(), paragraph: odfFamily() };
+      // Impress and Calc save raised and hidden runs with the same text styles as Writer.
+      const odfTextStyles: OdfTextStyles = { text: odfFamily(), paragraph: odfFamily() };
       // Layers are declared in styles.xml and referenced by draw:layer on each object.
       const odfHiddenLayers = extension === ".odp" ? new Set<string>() : undefined;
-      const namedStyles = odfTextStyles && files.get(part("styles.xml"));
-      if (odfTextStyles && namedStyles !== undefined) {
+      const namedStyles = files.get(part("styles.xml"));
+      if (namedStyles !== undefined) {
         try {
           xml(namedStyles, extension, undefined, odfTextStyles, odfHiddenLayers);
         } catch {

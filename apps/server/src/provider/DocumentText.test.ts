@@ -617,13 +617,16 @@ describe("DocumentText", () => {
           ext: "ods",
           parts: {
             "content.xml":
-              '<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
-              '<table:table table:name="Cargo&#xD;&#xA;East"><table:table-row><table:table-cell><text:p>Violet</text:p></table:table-cell><table:table-cell office:value="19"/></table:table-row><table:table-row table:number-rows-repeated="1048575"><table:table-cell/></table:table-row></table:table>' +
+              '<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
+              '<office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties style:text-position="super 58%"/></style:style>' +
+              '<style:style style:name="T2" style:family="text"><style:text-properties text:display="none"/></style:style></office:automatic-styles>' +
+              '<table:table table:name="Cargo&#xD;&#xA;East"><table:table-row><table:table-cell><text:p>Violet</text:p></table:table-cell><table:table-cell office:value="19"/>' +
+              '<table:table-cell><text:p>10<text:span text:style-name="T1">6</text:span><text:span text:style-name="T2">Draft</text:span> m</text:p></table:table-cell></table:table-row><table:table-row table:number-rows-repeated="1048575"><table:table-cell/></table:table-row></table:table>' +
               '<table:table table:name="Second"><table:table-row><table:table-cell><text:p>South</text:p></table:table-cell></table:table-row></table:table>' +
               "</office:document>",
           },
-          expected: ["## Sheet: Cargo East\nViolet\t19", "## Sheet: Second\nSouth"],
-          absent: ["[Extracted text truncated"],
+          expected: ["## Sheet: Cargo East\nViolet\t19\t10⁶ m", "## Sheet: Second\nSouth"],
+          absent: ["[Extracted text truncated", "Draft"],
         },
         {
           ext: "odp",
@@ -665,6 +668,11 @@ describe("DocumentText", () => {
               "<mtr><mtd><mtext>&quot;1, 2&quot;</mtext></mtd>" +
               "<mtd><mtext>A, </mtext><mtable><mtr><mtd><mtext>1, 2</mtext></mtd>" +
               "<mtd><mn>3</mn></mtd></mtr></mtable></mtd></mtr></mtable></math></td></tr></table>" +
+              '<p>Changes: <math xmlns="http://www.w3.org/1998/Math/MathML"><mphantom><mo>−</mo></mphantom><mn>42</mn><mo>,</mo><mo>−</mo><mn>42</mn><mphantom><mn>0</mn></mphantom><mn>7</mn></math>.</p>' +
+              '<p>Padded scripts: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
+              "<msubsup><mi>x</mi><mphantom><mn>1</mn></mphantom><mn>2</mn></msubsup><mo>+</mo>" +
+              "<msubsup><mi>x</mi><mi>i</mi><mphantom><mn>2</mn></mphantom></msubsup><mo>+</mo>" +
+              "<msup><mi>f</mi><mrow><mphantom><mn>1</mn></mphantom><mo>′</mo></mrow></msup></math>.</p>" +
               '<p>Capacity: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mn>10</mn></msup></math> values.</p>' +
               '<p>Scale: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mfrac><mn>1</mn><mn>2</mn></mfrac></msup><mi>x</mi></math>.</p>' +
               '<p>Slope: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mi>f</mi><mo>′</mo></msup><mo>(</mo><mi>x</mi><mo>+</mo><mn>1</mn><msup><mo>)</mo><mn>2</mn></msup></math>.</p>' +
@@ -692,6 +700,8 @@ describe("DocumentText", () => {
             "Choose (n, k) ways.",
             "10⁶ vs 106, 10⁻³, log₂16 = 4, Ca²⁺",
             'A = (1, 2; [empty], 3)\t1 2, "1, 2"; """1, 2""", "A, (""1, 2"", 3)"',
+            "Changes: 42,−42 7.",
+            "Padded scripts: x^2+x_i+f′.",
             "Capacity: 2^10 values.",
             "Scale: 2^(1/2) x.",
             "Slope: f′(x+1)^2.",
@@ -759,6 +769,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + ".txt", "Stale text");
           if (item.ext === "xlsx")
             NodeFS.writeFileSync(path + "-v2.txt", "## Sheet: Inventory\nWest\t9");
+          if (item.ext === "ods") NodeFS.writeFileSync(path + "-v2.txt", "106 mDraft");
           if (item.ext === "pptx") {
             NodeFS.writeFileSync(path + ".txt", "106 vs 106 requests");
             NodeFS.writeFileSync(path + "-v2.txt", "10−3 vs 10−3");
@@ -780,14 +791,15 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v6.txt", "106 vs 106, 10−3, log216 = 4, Ca2+");
             NodeFS.writeFileSync(path + "-v7.txt", "A = (1235)");
             NodeFS.writeFileSync(path + "-v8.txt", "1 2, 1, 2");
+            NodeFS.writeFileSync(path + "-v9.txt", "Changes: −42,−4207.");
           }
           const sidecar =
             item.ext === "odt"
               ? path + "-v4.txt"
-              : item.ext === "docx" || item.ext === "pptx"
+              : item.ext === "pptx"
                 ? path + "-v11.txt"
                 : item.ext === "epub"
-                  ? path + "-v9.txt"
+                  ? path + "-v10.txt"
                   : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
@@ -811,6 +823,33 @@ describe("DocumentText", () => {
           );
         }
       }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("extracts a Word document whose caption after a figure holds a text box table", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const { local, central, end } = buildZip({
+        "word/document.xml":
+          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wps="urn:wps"><w:body>' +
+          '<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">' +
+          '<wp:docPr descr="Sales chart"/>' +
+          '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+          '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr descr="./icon.png"/></pic:nvPicPr></pic:pic>' +
+          "</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>" +
+          '<w:p><w:pPr><w:pStyle w:val="Caption"/></w:pPr><w:r><w:t>Sales chart</w:t></w:r>' +
+          "<w:r><w:drawing><wps:wsp><wps:txbx><w:txbxContent>" +
+          "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Item</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Q1</w:t></w:r></w:p></w:tc></w:tr></w:tbl>" +
+          "</w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
+          "<w:p><w:r><w:t>Body text after figure.</w:t></w:r></w:p>" +
+          "</w:body></w:document>",
+      });
+      const path = NodePath.join(config.attachmentsDir, "caption-text-box.docx");
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      const extracted = yield* Effect.promise(() => extractDocumentText(path, ".docx"));
+      expect(extracted).toContain("Body text after figure.");
+      expect(extracted).toContain("Item\tQ1");
+      expect(extracted).not.toContain("[Skipped document part:");
     }).pipe(Effect.provide(layer)),
   );
 });
