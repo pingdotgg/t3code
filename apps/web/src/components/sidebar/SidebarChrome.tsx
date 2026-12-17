@@ -1,4 +1,10 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  MousePointerClickIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -58,6 +64,7 @@ import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUp
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useDesktopLauncher } from "../../state/desktopControl";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
@@ -286,6 +293,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
+  const openDesktopLauncher = useDesktopLauncher();
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -365,6 +373,22 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleIssuesClick}
             />
           ) : null}
+          {openDesktopLauncher === null ? null : (
+            <SidebarMenuItem className="shrink-0">
+              <SharedTooltipTrigger
+                render={
+                  <SidebarMenuButton
+                    aria-label={gt`Ask TruHub on this Mac`}
+                    onClick={openDesktopLauncher}
+                    size="icon"
+                  >
+                    <MousePointerClickIcon />
+                  </SidebarMenuButton>
+                }
+                label={gt`Ask TruHub on this Mac (hold Control, press Shift twice)`}
+              />
+            </SidebarMenuItem>
+          )}
           {!hiddenEntries.includes("usage") ? (
             <SidebarUtilityItem
               icon={<ChartNoAxesColumnIcon />}

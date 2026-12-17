@@ -6662,6 +6662,8 @@
   "abd95723403df0ca": ["Ny tråd i ", ["project"]],
   "7ad1ff3a368cfe88": "Ny tråd i...",
   "571ffaa4bc0b1432": "Ny tråd utan projekt",
+  "4527960dfc3ee113": "Ask TruHub on this Mac",
+  "0ae8d138dfebf651": "Opens the pill to type or talk to an agent that uses your Mac",
   "9a9813c9ac981d18": "Triagera ett ärende",
   "e11e974339bb75ad": "En agent undersöker ett problem i T3 Code och hjälper till att skapa ett ärende",
   "f6386ab1adfc0f0a": "Sök i aktuell tråd",
@@ -18239,7 +18241,7 @@
   "a9a30551ce8c448f": "Simlock-enhetsvärdar",
   "852caba091be79ab": "På en Mac klonas nya worktrees från en utcheckning som cachas i T3-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
-  "56a0bddcdf00e4e2": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. To stop an agent, press Escape twice, the Stop button at the top of its window, or Control-Option-Space.",
+  "a45240807aa5b528": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. To stop an agent, press Escape twice, the Stop button at the top of its window, or Control-Option-Escape.",
   "c873e51e3965beb2": "Desktop control",
   "ccf627a7ff271d53": "Click finder URL",
   "031db09221cee2c2": "A Holo-3.1 server that finds things on screen from a description, so agents can click \"the Send button\" instead of guessing pixels. Leave empty to turn this off.",
@@ -22904,6 +22906,7 @@
   "2fbd421139ce3c29": "Gå tillbaka",
   "c4828c33d09ed09c": "Gå framåt",
   "18600b36873c0a35": "T3 Code start",
+  "a76a8c7445f19626": "Ask TruHub on this Mac (hold Control, press Shift twice)",
   "aba2fe3ecdb4e1ed": [
     [
       "count",

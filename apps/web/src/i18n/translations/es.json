@@ -6718,6 +6718,8 @@
   "abd95723403df0ca": ["Nuevo hilo en ", ["project"]],
   "7ad1ff3a368cfe88": "Nuevo hilo en...",
   "571ffaa4bc0b1432": "Nuevo hilo sin proyecto",
+  "4527960dfc3ee113": "Ask TruHub on this Mac",
+  "0ae8d138dfebf651": "Opens the pill to type or talk to an agent that uses your Mac",
   "9a9813c9ac981d18": "Analizar un problema",
   "e11e974339bb75ad": "Un agente investiga un problema de T3 Code y te ayuda a abrir una issue",
   "f6386ab1adfc0f0a": "Buscar en el hilo actual",
@@ -18335,7 +18337,7 @@
   "a9a30551ce8c448f": "Hosts de dispositivos Simlock",
   "852caba091be79ab": "En un Mac, clona los nuevos worktrees desde un checkout en caché en la carpeta de inicio de T3 en lugar de escribir cada archivo. Usa el checkout normal de Git cuando no puede. Al desactivarlo se elimina la caché.",
   "eaa192350a5a77de": "Checkout rápido de worktrees",
-  "56a0bddcdf00e4e2": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. To stop an agent, press Escape twice, the Stop button at the top of its window, or Control-Option-Space.",
+  "a45240807aa5b528": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. To stop an agent, press Escape twice, the Stop button at the top of its window, or Control-Option-Escape.",
   "c873e51e3965beb2": "Desktop control",
   "ccf627a7ff271d53": "Click finder URL",
   "031db09221cee2c2": "A Holo-3.1 server that finds things on screen from a description, so agents can click \"the Send button\" instead of guessing pixels. Leave empty to turn this off.",
@@ -23024,6 +23026,7 @@
   "2fbd421139ce3c29": "Atrás",
   "c4828c33d09ed09c": "Adelante",
   "18600b36873c0a35": "Inicio de T3 Code",
+  "a76a8c7445f19626": "Ask TruHub on this Mac (hold Control, press Shift twice)",
   "aba2fe3ecdb4e1ed": [
     [
       "count",

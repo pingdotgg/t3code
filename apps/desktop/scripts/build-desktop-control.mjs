@@ -23,7 +23,9 @@ if (hostPlatform !== "darwin") {
   ];
   if (targets === undefined) throw new Error(`Unsupported macOS architecture: ${values.arch}`);
   const root = NodeURL.fileURLToPath(new URL("../../../native/desktop-control/", import.meta.url));
-  const sources = ["DesktopControl.swift"].map((file) => NodePath.resolve(root, file));
+  const sources = ["DesktopControl.swift", "Launcher.swift"].map((file) =>
+    NodePath.resolve(root, file),
+  );
   // Embedded so the bare helper has a bundle identity; macOS shows menu bar items only for those.
   const infoPlist = NodePath.resolve(root, "Info.plist");
   const output =

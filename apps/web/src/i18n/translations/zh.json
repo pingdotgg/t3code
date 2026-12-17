@@ -6096,6 +6096,8 @@
   "abd95723403df0ca": ["在 ", ["project"], " 中新建会话"],
   "7ad1ff3a368cfe88": "在以下位置新建会话…",
   "571ffaa4bc0b1432": "不关联项目新建会话",
+  "4527960dfc3ee113": "Ask TruHub on this Mac",
+  "0ae8d138dfebf651": "Opens the pill to type or talk to an agent that uses your Mac",
   "9a9813c9ac981d18": "排查 issue",
   "e11e974339bb75ad": "由智能体排查 T3 Code 的问题并协助提交 issue",
   "f6386ab1adfc0f0a": "在当前会话中查找",
@@ -17073,7 +17075,7 @@
   "a9a30551ce8c448f": "Simlock 设备主机",
   "852caba091be79ab": "在 Mac 上，从缓存在 T3 主目录中的工作副本克隆新的工作树，无需逐个写入每个文件。无法使用时改为 Git 的常规检出。关闭后会删除缓存。",
   "eaa192350a5a77de": "快速创建工作树",
-  "56a0bddcdf00e4e2": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. To stop an agent, press Escape twice, the Stop button at the top of its window, or Control-Option-Space.",
+  "a45240807aa5b528": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. To stop an agent, press Escape twice, the Stop button at the top of its window, or Control-Option-Escape.",
   "c873e51e3965beb2": "Desktop control",
   "ccf627a7ff271d53": "Click finder URL",
   "031db09221cee2c2": "A Holo-3.1 server that finds things on screen from a description, so agents can click \"the Send button\" instead of guessing pixels. Leave empty to turn this off.",
@@ -21564,6 +21566,7 @@
   "2fbd421139ce3c29": "后退",
   "c4828c33d09ed09c": "前进",
   "18600b36873c0a35": "T3 Code 首页",
+  "a76a8c7445f19626": "Ask TruHub on this Mac (hold Control, press Shift twice)",
   "aba2fe3ecdb4e1ed": [
     [
       "count",

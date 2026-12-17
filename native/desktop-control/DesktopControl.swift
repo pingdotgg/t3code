@@ -6,10 +6,13 @@
 //   {"id":2,"op":"capture","display":ID,"width":W,"height":H,"jpeg"?:true,"quiet"?:true,"rect"?:{x,y,width,height}}
 //                                                -> {"data":"<base64>"}; rect is in the display's points
 //   {"id":3,"op":"act","steps":[...]}             -> {"results":[{"status":"done"|"failed","detail"?,"ms"}],"stopped"?:REASON}
+//   {"id":4,"op":"launcher"}                      -> opens the pill's composer (Launcher.swift)
+//   {"id":5,"op":"status","working":B,"text":T}   -> the agent's turn: working, or over with a last word
 //
 // Lines without an "id" are events. {"event":"stop","reason":"escape"|"button"|"shortcut"} means the
-// user stopped the agent: Escape twice, the pill's Stop button, or Control-Option-Space. A running
-// batch ends at once; the server ends the agent's turn.
+// user stopped the agent: Escape twice, the pill's Stop button, or Control-Option-Escape. A running
+// batch ends at once; the server ends the agent's turn. {"event":"prompt","text":T} is a request the
+// user typed or said into the pill; a batch it lands in ends with "stopped":"steer".
 //
 // While a batch runs the helper borrows the real pointer, as OpenAI Skydive does: it hides the
 // cursor, moves the hidden pointer to each target, posts ordinary HID events, and at the end of the
@@ -199,7 +202,9 @@ var userTap: CFMachPort?
 var lastEscape = Date.distantPast
 
 func installUserTap() {
-  let types: [CGEventType] = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .keyDown]
+  let types: [CGEventType] = [
+    .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .keyDown, .flagsChanged,
+  ]
   let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
   userTap = CGEvent.tapCreate(
     tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
@@ -208,7 +213,9 @@ func installUserTap() {
       if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
         if let userTap { CGEvent.tapEnable(tap: userTap, enable: true) }
       } else if event.getIntegerValueField(.eventSourceUserData) != eventTag {
-        if type == .keyDown {
+        if type == .flagsChanged {
+          summonGesture.flagsChanged(event)
+        } else if type == .keyDown {
           if event.getIntegerValueField(.keyboardEventKeycode) == Int64(escapeKeyCode),
             event.getIntegerValueField(.keyboardEventAutorepeat) == 0
           {
@@ -250,7 +257,7 @@ func requestStop(_ why: String) {
   session.finish("Stopped")
 }
 
-/// Control-Option-Space, held only while the agent is at work.
+/// Control-Option-Escape, held only while the agent is at work.
 final class Hotkey {
   private var ref: EventHotKeyRef?
   private var installed = false
@@ -264,7 +271,7 @@ final class Hotkey {
     }
     guard ref == nil else { return }
     RegisterEventHotKey(
-      UInt32(kVK_Space), UInt32(controlKey | optionKey), EventHotKeyID(signature: 0x5452_5548, id: 1),
+      UInt32(kVK_Escape), UInt32(controlKey | optionKey), EventHotKeyID(signature: 0x5452_5548, id: 1),
       GetApplicationEventTarget(), 0, &ref)
   }
 
@@ -274,40 +281,70 @@ final class Hotkey {
   }
 }
 
-/// The agent is at work from its first request until it has been quiet for a while. Main thread only.
+/// The agent is at work from its first request until its turn ends, as the server reports with
+/// "status". A caller with no turn to report falls back to a quiet period. Main thread only.
 final class Session {
   private(set) var active = false
-  private var busy = 0
+  private var running = 0
+  private var tracked = false
   private var idle: DispatchWorkItem?
   private let hotkey = Hotkey()
   private static let quiet: TimeInterval = 20
 
+  /// A batch or capture is in progress; read from the request thread.
+  var busy: Bool { onMain { running > 0 } }
+
   func begin(_ status: String) {
     idle?.cancel()
-    busy += 1
-    if !active {
-      active = true
-      hotkey.register()
-      menuBar.refresh()
-    }
-    pill.show(status)
+    running += 1
+    start()
+    launcher.agentWorking(status)
   }
 
-  func say(_ status: String) { if active { pill.set(status) } }
+  func say(_ status: String) { if active { launcher.say(status) } }
 
   func end() {
-    busy = max(0, busy - 1)
-    guard active, busy == 0 else { return }
+    running = max(0, running - 1)
+    guard active, running == 0 else { return }
+    if tracked {
+      launcher.say("Thinking")
+      return
+    }
     let item = DispatchWorkItem { [weak self] in self?.finish("Done") }
     idle = item
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.quiet, execute: item)
   }
 
+  /// The server's word on the agent's turn.
+  func track(working: Bool, text: String) {
+    if working {
+      tracked = true
+      idle?.cancel()
+      start()
+      launcher.agentWorking(running > 0 ? text : "Thinking")
+    } else {
+      finish(text)
+    }
+  }
+
   func finish(_ word: String) {
     idle?.cancel()
+    tracked = false
+    guard active else {
+      launcher.agentFinished(word)
+      return
+    }
     active = false
     hotkey.unregister()
-    pill.fade(word)
+    overlay.hideCursor()
+    launcher.agentFinished(word)
+    menuBar.refresh()
+  }
+
+  private func start() {
+    guard !active else { return }
+    active = true
+    hotkey.register()
     menuBar.refresh()
   }
 }
@@ -340,8 +377,8 @@ struct Mark {
   }
 }
 
-// TruHub indigo, #4655e8.
-let inkColor = NSColor(srgbRed: 0x46 / 255, green: 0x55 / 255, blue: 0xE8 / 255, alpha: 1)
+// TruHub's mark blue, #4d8eff.
+let inkColor = NSColor(srgbRed: 0x4D / 255, green: 0x8E / 255, blue: 0xFF / 255, alpha: 1)
 
 func color(hex: String?) -> NSColor? {
   guard let hex, hex.hasPrefix("#"), hex.count == 7, let value = UInt32(hex.dropFirst(), radix: 16) else { return nil }
@@ -458,36 +495,364 @@ func label(_ text: String, at topLeft: NSPoint, box: NSColor? = inkColor, words:
   (text as NSString).draw(at: NSPoint(x: rect.minX + 8, y: rect.minY + 4), withAttributes: attributes)
 }
 
-final class CursorView: NSView {
-  var caption: String?
-  override var isFlipped: Bool { true }
+// MARK: - Agent cursor
 
-  override func draw(_ dirtyRect: NSRect) {
-    let arrow = NSBezierPath()
-    let outline: [NSPoint] = [
-      NSPoint(x: 2, y: 2), NSPoint(x: 2, y: 24), NSPoint(x: 8, y: 19), NSPoint(x: 12, y: 28),
-      NSPoint(x: 16, y: 26), NSPoint(x: 12, y: 17), NSPoint(x: 19, y: 17),
-    ]
-    arrow.move(to: outline[0])
-    outline.dropFirst().forEach { arrow.line(to: $0) }
-    arrow.close()
-    inkColor.setFill()
-    arrow.fill()
-    NSColor.white.setStroke()
-    arrow.lineWidth = 1.5
-    arrow.stroke()
-    if let caption { label(caption, at: NSPoint(x: 24, y: 22)) }
+func srgb(_ hex: UInt32, _ alpha: CGFloat = 1) -> NSColor {
+  NSColor(
+    srgbRed: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255,
+    blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
+}
+
+let truhubBlue = srgb(0x4D8EFF)
+
+/// The swept-wing dart, in a 24-point sprite whose hotspot is (2.5, 2.5), top-left origin.
+let dartPath: CGPath = {
+  let path = CGMutablePath()
+  path.move(to: CGPoint(x: 3.75, y: 2.35))
+  path.addQuadCurve(to: CGPoint(x: 18.20, y: 10.90), control: CGPoint(x: 11.40, y: 6.10))
+  path.addCurve(to: CGPoint(x: 17.70, y: 13.90), control1: CGPoint(x: 19.60, y: 11.75), control2: CGPoint(x: 19.30, y: 13.75))
+  path.addQuadCurve(to: CGPoint(x: 11.30, y: 14.40), control: CGPoint(x: 14.40, y: 14.10))
+  path.addCurve(to: CGPoint(x: 9.75, y: 15.55), control1: CGPoint(x: 10.60, y: 14.46), control2: CGPoint(x: 10.05, y: 14.90))
+  path.addQuadCurve(to: CGPoint(x: 7.00, y: 20.80), control: CGPoint(x: 8.50, y: 18.10))
+  path.addCurve(to: CGPoint(x: 4.05, y: 20.25), control1: CGPoint(x: 6.25, y: 22.20), control2: CGPoint(x: 4.35, y: 21.85))
+  path.addQuadCurve(to: CGPoint(x: 2.35, y: 3.75), control: CGPoint(x: 3.10, y: 12.10))
+  path.addCurve(to: CGPoint(x: 3.75, y: 2.35), control1: CGPoint(x: 2.20, y: 2.25), control2: CGPoint(x: 2.25, y: 2.20))
+  path.closeSubpath()
+  return path
+}()
+
+func shape(_ path: CGPath, fill: NSColor? = nil, stroke: NSColor? = nil, width: CGFloat = 0) -> CAShapeLayer {
+  let layer = CAShapeLayer()
+  layer.path = path
+  layer.fillColor = fill?.cgColor
+  layer.strokeColor = stroke?.cgColor
+  layer.lineWidth = width
+  layer.lineJoin = .round
+  layer.lineCap = .round
+  return layer
+}
+
+/// The dart drawn as the spec's stack: dark hairline, white halo, blue sheen, inner bevel.
+func dartLayer(scale: CGFloat = 1, halo: CGFloat = 3.5) -> CALayer {
+  var transform = CGAffineTransform(scaleX: scale, y: scale)
+  let path = dartPath.copy(using: &transform) ?? dartPath
+  let box = CALayer()
+  box.frame = CGRect(x: 0, y: 0, width: 24 * scale, height: 24 * scale)
+  box.addSublayer(shape(path, stroke: srgb(0x0A0D14, 0.22), width: halo + 1))
+  box.addSublayer(shape(path, stroke: .white, width: halo))
+  let sheen = CAGradientLayer()
+  sheen.frame = box.bounds
+  sheen.colors = [srgb(0x5E9BFF).cgColor, srgb(0x3678F2).cgColor]
+  sheen.startPoint = CGPoint(x: 0.15, y: 0.05)
+  sheen.endPoint = CGPoint(x: 0.85, y: 0.95)
+  sheen.mask = shape(path, fill: .black)
+  box.addSublayer(sheen)
+  let bevel = shape(path, stroke: NSColor(white: 1, alpha: 0.22), width: 1)
+  bevel.mask = shape(path, fill: .black)
+  box.addSublayer(bevel)
+  return box
+}
+
+func timing(_ a: Float, _ b: Float, _ c: Float, _ d: Float) -> CAMediaTimingFunction {
+  CAMediaTimingFunction(controlPoints: a, b, c, d)
+}
+
+/// The agent's pointer, after Skydive's: a tailless dart that leans into its glide, presses down and
+/// rings on a click, grips on a drag and turns into a caret to type. Every motion is a one-shot
+/// animation; at rest nothing repaints.
+final class CursorView: NSView {
+  static let size = NSSize(width: 280, height: 96)
+  static let hotspot = CGPoint(x: 28, y: 28)
+
+  private let body = CALayer()
+  private let dart = dartLayer()
+  private let echoes = [dartLayer(), dartLayer()]
+  private let caret = CALayer()
+  private let grip = CALayer()
+  private let captionBox = CALayer()
+  private let captionText = CATextLayer()
+  private var angle: CGFloat = 0
+  private var last: (point: CGPoint, time: TimeInterval)?
+  private var lastPulse: TimeInterval = 0
+  private(set) var typing = false
+  private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    layer = CALayer()
+    wantsLayer = true
+    layer?.isGeometryFlipped = true
+    let hot = Self.hotspot
+
+    for (index, echo) in echoes.enumerated() {
+      echo.anchorPoint = CGPoint(x: 2.5 / 24, y: 2.5 / 24)
+      echo.position = hot
+      echo.opacity = 0
+      echo.setValue(index, forKey: "echo")
+      layer?.addSublayer(echo)
+    }
+
+    body.frame = CGRect(x: 0, y: 0, width: 24, height: 24)
+    body.anchorPoint = CGPoint(x: 2.5 / 24, y: 2.5 / 24)
+    body.position = hot
+    body.shadowColor = NSColor.black.cgColor
+    body.shadowOpacity = 0.34
+    body.shadowOffset = CGSize(width: 0, height: 2)
+    body.shadowRadius = 4
+    body.shadowPath = dartPath
+    body.addSublayer(dart)
+    layer?.addSublayer(body)
+
+    let bar = CGMutablePath()
+    bar.addRoundedRect(in: CGRect(x: -1, y: -9, width: 2, height: 18), cornerWidth: 1, cornerHeight: 1)
+    bar.addRoundedRect(in: CGRect(x: -3, y: -9.75, width: 6, height: 1.5), cornerWidth: 0.75, cornerHeight: 0.75)
+    bar.addRoundedRect(in: CGRect(x: -3, y: 8.25, width: 6, height: 1.5), cornerWidth: 0.75, cornerHeight: 0.75)
+    caret.frame = CGRect(origin: hot, size: .zero)
+    caret.shadowColor = NSColor.black.cgColor
+    caret.shadowOpacity = 0.28
+    caret.shadowOffset = CGSize(width: 0, height: 1)
+    caret.shadowRadius = 1.5
+    caret.addSublayer(shape(bar, stroke: srgb(0x0A0D14, 0.22), width: 4))
+    caret.addSublayer(shape(bar, stroke: .white, width: 3))
+    caret.addSublayer(shape(bar, fill: truhubBlue))
+    let pip = dartLayer(scale: 0.45, halo: 2.5)
+    pip.frame.origin = CGPoint(x: 6, y: 6)
+    caret.addSublayer(pip)
+    caret.opacity = 0
+    layer?.addSublayer(caret)
+
+    let ring = CGMutablePath()
+    ring.addEllipse(in: CGRect(x: -5.5, y: -5.5, width: 11, height: 11))
+    let dot = CGMutablePath()
+    dot.addEllipse(in: CGRect(x: -1.5, y: -1.5, width: 3, height: 3))
+    grip.frame = CGRect(origin: hot, size: .zero)
+    grip.addSublayer(shape(ring, stroke: .white, width: 2.75))
+    grip.addSublayer(shape(ring, stroke: truhubBlue, width: 1.5))
+    grip.addSublayer(shape(dot, fill: truhubBlue))
+    grip.opacity = 0
+    layer?.insertSublayer(grip, below: body)
+
+    captionBox.backgroundColor = srgb(0x121318, 0.9).cgColor
+    captionBox.cornerRadius = 11
+    captionBox.borderColor = NSColor(white: 1, alpha: 0.12).cgColor
+    captionBox.borderWidth = 1
+    captionBox.shadowColor = NSColor.black.cgColor
+    captionBox.shadowOpacity = 0.28
+    captionBox.shadowOffset = CGSize(width: 0, height: 2)
+    captionBox.shadowRadius = 3
+    let bullet = CALayer()
+    bullet.frame = CGRect(x: 8, y: 8.5, width: 5, height: 5)
+    bullet.cornerRadius = 2.5
+    bullet.backgroundColor = truhubBlue.cgColor
+    captionBox.addSublayer(bullet)
+    captionText.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+    captionText.fontSize = 11
+    captionText.foregroundColor = srgb(0xF5F7FA).cgColor
+    captionText.truncationMode = .end
+    captionText.contentsScale = 2
+    captionBox.addSublayer(captionText)
+    captionBox.isHidden = true
+    layer?.addSublayer(captionBox)
+  }
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    let scale = window?.backingScaleFactor ?? 2
+    captionText.contentsScale = scale
+    layer?.sublayers?.forEach { $0.contentsScale = scale }
+  }
+
+  /// Quiet changes: no implicit animation unless one is asked for.
+  private func still(_ change: () -> Void) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    change()
+    CATransaction.commit()
+  }
+
+  private func animate(
+    _ target: CALayer, _ key: String, from: Any?, to: Any, ms: Double, curve: CAMediaTimingFunction,
+    delay: Double = 0
+  ) {
+    let animation = CABasicAnimation(keyPath: key)
+    animation.fromValue = from ?? target.presentation()?.value(forKeyPath: key)
+    animation.toValue = to
+    animation.duration = ms / 1000
+    animation.timingFunction = curve
+    if delay > 0 {
+      animation.beginTime = CACurrentMediaTime() + delay
+      animation.fillMode = .backwards
+    }
+    target.add(animation, forKey: key)
+    still { target.setValue(to, forKeyPath: key) }
+  }
+
+  var caption: String? {
+    didSet {
+      guard caption != oldValue else { return }
+      still {
+        guard let caption, !caption.isEmpty else { captionBox.isHidden = true; return }
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]
+        let width = min(180, ceil((caption as NSString).size(withAttributes: attributes).width) + 8 + 5 + 5 + 9)
+        captionBox.frame = CGRect(x: Self.hotspot.x + 18, y: Self.hotspot.y + 18, width: width, height: 22)
+        captionText.frame = CGRect(x: 18, y: 4, width: width - 18 - 9, height: 15)
+        captionText.string = caption
+        captionBox.isHidden = false
+      }
+      captionBox.add(CATransition(), forKey: "fade")
+    }
+  }
+
+  func appear() {
+    last = nil
+    if reduceMotion {
+      animate(body, "opacity", from: 0, to: 1, ms: 140, curve: timing(0.2, 0, 0.2, 1))
+      return
+    }
+    still { body.opacity = 1 }
+    animate(body, "transform.scale", from: 0.7, to: 1, ms: 180, curve: timing(0.22, 1.28, 0.36, 1))
+    animate(body, "opacity", from: 0, to: 1, ms: 180, curve: timing(0.2, 0, 0.2, 1))
+    burst(from: 2, to: 11, width: 1.25, color: truhubBlue.withAlphaComponent(0.5), halo: false, ms: 220)
+  }
+
+  func disappear(then done: @escaping () -> Void) {
+    CATransaction.begin()
+    CATransaction.setCompletionBlock(done)
+    if !reduceMotion {
+      animate(body, "transform.scale", from: nil, to: 0.78, ms: 160, curve: timing(0.4, 0, 1, 1))
+    }
+    animate(body, "opacity", from: nil, to: 0, ms: 160, curve: timing(0.4, 0, 1, 1))
+    animate(caret, "opacity", from: nil, to: 0, ms: 160, curve: timing(0.4, 0, 1, 1))
+    CATransaction.commit()
+    typing = false
+    caption = nil
+  }
+
+  /// One step of a glide: lean into the motion, and leave a faint wake when it is fast.
+  func moved(to tip: CGPoint) {
+    let now = CACurrentMediaTime()
+    defer { last = (tip, now) }
+    guard let last, now > last.time, !reduceMotion, !typing else { return }
+    let dx = tip.x - last.point.x
+    let dy = tip.y - last.point.y
+    let speed = hypot(dx, dy) / (now - last.time)
+    let limit = CGFloat.pi / 15
+    let target = max(-limit, min(limit, atan2(dy, dx) - 0.98)) * min(1, speed / 900)
+    angle += (target - angle) * 0.25
+    let fast = speed > 600
+    let unit = speed > 0 ? CGPoint(x: dx / hypot(dx, dy), y: dy / hypot(dx, dy)) : .zero
+    still {
+      body.setAffineTransform(CGAffineTransform(rotationAngle: angle).scaledBy(x: bodyScale, y: bodyScale))
+      for (index, echo) in echoes.enumerated() {
+        let back = CGFloat(index + 1) * 5
+        echo.position = CGPoint(x: Self.hotspot.x - unit.x * back, y: Self.hotspot.y - unit.y * back)
+        echo.setAffineTransform(CGAffineTransform(rotationAngle: angle).scaledBy(x: 1 - 0.06 * CGFloat(index + 1), y: 1 - 0.06 * CGFloat(index + 1)))
+        echo.opacity = fast ? (index == 0 ? 0.2 : 0.09) : 0
+      }
+    }
+  }
+
+  private var bodyScale: CGFloat = 1
+
+  /// The glide arrived: straighten up and let the wake go.
+  func settle() {
+    last = nil
+    guard angle != 0 || echoes.contains(where: { $0.opacity > 0 }) else { return }
+    angle = 0
+    let curve = timing(0.16, 1, 0.3, 1)
+    animate(body, "transform", from: nil, to: CATransform3DMakeScale(bodyScale, bodyScale, 1), ms: 140, curve: curve)
+    for echo in echoes { animate(echo, "opacity", from: nil, to: 0, ms: 140, curve: curve) }
+  }
+
+  func press(down: Bool, right: Bool = false, second: Bool = false) {
+    if down {
+      if !reduceMotion {
+        bodyScale = 0.88
+        animate(body, "transform", from: nil, to: CATransform3DMakeScale(0.88, 0.88, 1), ms: 70, curve: timing(0.2, 0, 0, 1))
+      }
+      burst(from: 3, to: second ? 13 : 16, width: 1.75, color: right ? srgb(0x8AB4FF) : truhubBlue, halo: true, ms: 260, dashed: right)
+      if !second { contactDot() }
+    } else if !reduceMotion {
+      bodyScale = 1
+      animate(body, "transform", from: nil, to: CATransform3DIdentity, ms: 130, curve: timing(0.22, 1.2, 0.36, 1))
+    }
+  }
+
+  func gripping(_ on: Bool) {
+    if on {
+      bodyScale = 0.92
+      let lean = reduceMotion ? CATransform3DMakeScale(0.92, 0.92, 1)
+        : CATransform3DRotate(CATransform3DMakeScale(0.92, 0.92, 1), -CGFloat.pi / 45, 0, 0, 1)
+      animate(body, "transform", from: nil, to: lean, ms: 80, curve: timing(0.2, 0, 0, 1))
+      still { grip.setAffineTransform(.identity) }
+      animate(grip, "opacity", from: 0, to: 1, ms: 80, curve: timing(0.2, 0, 0, 1))
+    } else {
+      bodyScale = 1
+      let curve = timing(0.16, 1, 0.3, 1)
+      animate(body, "transform", from: nil, to: CATransform3DIdentity, ms: 140, curve: curve)
+      animate(grip, "transform.scale", from: 1, to: 10 / 5.5, ms: 140, curve: curve)
+      animate(grip, "opacity", from: 1, to: 0, ms: 140, curve: curve)
+    }
+  }
+
+  func typing(_ on: Bool) {
+    guard on != typing else { return }
+    typing = on
+    let curve = timing(0.2, 0, 0.2, 1)
+    animate(caret, "opacity", from: nil, to: on ? 1 : 0, ms: 140, curve: curve)
+    animate(body, "opacity", from: nil, to: on ? 0 : 1, ms: 140, curve: curve)
+  }
+
+  /// A typed character flashes the caret, at most every 120 ms.
+  func keystroke() {
+    let now = CACurrentMediaTime()
+    guard typing, now - lastPulse >= 0.12, let fill = caret.sublayers?[2] as? CAShapeLayer else { return }
+    lastPulse = now
+    animate(fill, "fillColor", from: srgb(0x74ACFF).cgColor, to: truhubBlue.cgColor, ms: 100, curve: timing(0.2, 0, 0.2, 1))
+  }
+
+  private func contactDot() {
+    let dot = CGMutablePath()
+    dot.addEllipse(in: CGRect(x: -2, y: -2, width: 4, height: 4))
+    let layer = shape(dot, fill: truhubBlue)
+    layer.position = Self.hotspot
+    self.layer?.insertSublayer(layer, below: body)
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { layer.removeFromSuperlayer() }
+    animate(layer, "opacity", from: 1, to: 0, ms: 260, curve: timing(0.16, 1, 0.3, 1))
+    CATransaction.commit()
+  }
+
+  private func burst(
+    from: CGFloat, to: CGFloat, width: CGFloat, color: NSColor, halo: Bool, ms: Double, dashed: Bool = false
+  ) {
+    let circle = CGMutablePath()
+    circle.addEllipse(in: CGRect(x: -1, y: -1, width: 2, height: 2))
+    let ring = CALayer()
+    ring.position = Self.hotspot
+    if halo { ring.addSublayer(shape(circle, stroke: .white, width: 3.5 / to)) }
+    let line = shape(circle, stroke: color, width: width / to)
+    if dashed { line.lineDashPattern = [NSNumber(value: 4 / to), NSNumber(value: 3 / to)] }
+    ring.addSublayer(line)
+    layer?.insertSublayer(ring, below: body)
+    let curve = timing(0.16, 1, 0.3, 1)
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { ring.removeFromSuperlayer() }
+    animate(ring, "transform.scale", from: from, to: to, ms: ms, curve: curve)
+    animate(ring, "opacity", from: 0.95, to: 0, ms: ms, curve: curve)
+    CATransaction.commit()
   }
 }
 
 final class Overlay {
   private var inkPanels: [(display: CGDirectDisplayID, panel: NSPanel, view: InkView)] = []
   private var cursorPanel: NSPanel?
-  private let cursorView = CursorView()
+  let cursorView = CursorView(frame: NSRect(origin: .zero, size: CursorView.size))
   private(set) var marks: [Mark] = []
   private var nextId = 1
   private var cursorTip: CGPoint?
-  private static let cursorSize = NSSize(width: 420, height: 64)
+  private var cursorShown = false
 
   func rebuild() {
     inkPanels.forEach { $0.panel.orderOut(nil) }
@@ -501,7 +866,7 @@ final class Overlay {
       return (display.id, panel, view)
     }
     redrawInk()
-    if let cursorTip { placeCursor(at: cursorTip) }
+    if let cursorTip, cursorShown { placeCursor(at: cursorTip) }
   }
 
   func add(
@@ -536,151 +901,35 @@ final class Overlay {
 
   func placeCursor(at tip: CGPoint, caption: String? = nil, keepCaption: Bool = true) {
     cursorTip = tip
-    if !keepCaption || caption != nil { cursorView.caption = caption; cursorView.needsDisplay = true }
+    if !keepCaption || caption != nil { cursorView.caption = caption }
     let panel = cursorPanel ?? {
-      let panel = overlayPanel(frame: NSRect(origin: .zero, size: Self.cursorSize), levelOffset: 2)
-      cursorView.frame = NSRect(origin: .zero, size: Self.cursorSize)
+      let panel = overlayPanel(frame: NSRect(origin: .zero, size: CursorView.size), levelOffset: 2)
       panel.contentView = cursorView
       cursorPanel = panel
       return panel
     }()
     let corner = cocoaPoint(tip)
-    panel.setFrameOrigin(NSPoint(x: corner.x - 2, y: corner.y - Self.cursorSize.height + 2))
-    panel.orderFrontRegardless()
+    let hot = CursorView.hotspot
+    panel.setFrameOrigin(NSPoint(x: corner.x - hot.x, y: corner.y - (CursorView.size.height - hot.y)))
+    if !cursorShown {
+      cursorShown = true
+      panel.orderFrontRegardless()
+      cursorView.appear()
+    } else {
+      cursorView.moved(to: tip)
+    }
+  }
+
+  func hideCursor() {
+    guard cursorShown, let panel = cursorPanel else { return }
+    cursorShown = false
+    cursorView.disappear { [weak self] in
+      if self?.cursorShown == false { panel.orderOut(nil) }
+    }
   }
 }
 
 let overlay = Overlay()
-
-// MARK: - Pill: what the agent is doing, and Stop
-
-// TruHub's mark (apps/web/public/truly-free-mark.svg).
-let markSVG = """
-  <svg width="383" height="383" viewBox="0 0 383 383" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" \
-  d="M352.815 66.3309C326.962 102.261 312.935 119.783 276.55 119.783C240.165 119.783 203.684 119.712 167.227 119.712C148.436 96.9709 114.756 93.7633 92.0156 112.554L106.45 130.029C70.0889 130.029 56.0615 147.575 30.209 183.481C70.4719 183.481 110.711 183.505 150.998 183.505L193.87 234.707C213.403 258.764 212.134 294.91 200.931 316.741C239.902 287.083 265.251 236.91 228.459 192.984L220.632 183.649L242.726 183.553C279.111 183.553 293.138 166.031 318.991 130.1C271.284 130.1 223.576 130.076 175.845 130.053L167.203 119.735C167.203 90.2205 191.117 66.307 220.632 66.307C220.632 66.2591 341.756 66.3309 352.815 66.3309Z" \
-  fill="#4D8EFF"/></svg>
-  """
-
-final class PillView: NSView {
-  static let height: CGFloat = 30
-  private static let font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
-  private let mark = NSImage(data: Data(markSVG.utf8))
-  var status = ""
-
-  override var isFlipped: Bool { true }
-  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-  var preferredWidth: CGFloat {
-    let text = (status as NSString).size(withAttributes: [.font: Self.font]).width
-    return ceil(10 + 16 + 8 + text + 10 + 22 + 4)
-  }
-
-  private var stopRect: NSRect { NSRect(x: bounds.width - 26, y: 4, width: 22, height: 22) }
-
-  override func draw(_ dirtyRect: NSRect) {
-    let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 14.5, yRadius: 14.5)
-    NSColor(srgbRed: 0.08, green: 0.08, blue: 0.1, alpha: 0.92).setFill()
-    shape.fill()
-    NSColor(white: 1, alpha: 0.12).setStroke()
-    shape.lineWidth = 1
-    shape.stroke()
-    mark?.draw(in: NSRect(x: 10, y: 7, width: 16, height: 16))
-    let attributes: [NSAttributedString.Key: Any] = [
-      .font: Self.font, .foregroundColor: NSColor(white: 1, alpha: 0.92),
-    ]
-    let size = (status as NSString).size(withAttributes: attributes)
-    (status as NSString).draw(at: NSPoint(x: 34, y: (bounds.height - size.height) / 2), withAttributes: attributes)
-    NSColor(white: 1, alpha: 0.14).setFill()
-    NSBezierPath(ovalIn: stopRect).fill()
-    NSColor.white.setFill()
-    NSBezierPath(roundedRect: stopRect.insetBy(dx: 7, dy: 7), xRadius: 1.5, yRadius: 1.5).fill()
-  }
-
-  override func mouseDown(with event: NSEvent) {
-    // The agent's own clicks carry the tag; only the user can press Stop.
-    if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == eventTag { return }
-    if stopRect.insetBy(dx: -4, dy: -4).contains(convert(event.locationInWindow, from: nil)) {
-      requestStop("button")
-    }
-  }
-}
-
-final class Pill {
-  private let view = PillView()
-  private lazy var panel: NSPanel = {
-    let panel = overlayPanel(frame: NSRect(x: 0, y: 0, width: 120, height: PillView.height), levelOffset: 3)
-    panel.ignoresMouseEvents = false
-    panel.contentView = view
-    return panel
-  }()
-  private var generation = 0
-  private var top: CGPoint?
-
-  /// Zero when the pill has never been shown; screenshots leave this window out.
-  var windowNumber: Int { panel.isVisible ? panel.windowNumber : 0 }
-
-  func show(_ status: String) {
-    generation += 1
-    top = workingWindowTop()
-    panel.alphaValue = 1
-    set(status)
-    panel.orderFrontRegardless()
-  }
-
-  func set(_ status: String) {
-    view.status = status
-    let width = view.preferredWidth
-    let anchor = top ?? workingWindowTop()
-    let corner = cocoaPoint(CGPoint(x: anchor.x - width / 2, y: anchor.y + PillView.height))
-    panel.setFrame(NSRect(x: corner.x, y: corner.y, width: width, height: PillView.height), display: false)
-    view.frame = NSRect(x: 0, y: 0, width: width, height: PillView.height)
-    view.needsDisplay = true
-  }
-
-  /// Shows a last word, then fades out once.
-  func fade(_ word: String) {
-    guard panel.isVisible else { return }
-    set(word)
-    generation += 1
-    let mine = generation
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [self] in
-      guard generation == mine else { return }
-      NSAnimationContext.runAnimationGroup({ $0.duration = 0.4; panel.animator().alphaValue = 0 }) { [self] in
-        if generation == mine { panel.orderOut(nil) }
-      }
-    }
-  }
-
-  /// The top centre of the front app's window, or of the main display, in global points.
-  private func workingWindowTop() -> CGPoint {
-    let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
-    let windows =
-      CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-      as? [[String: Any]] ?? []
-    for window in windows
-    where (window[kCGWindowOwnerPID as String] as? pid_t) == pid && (window[kCGWindowLayer as String] as? Int) == 0 {
-      if let bounds = window[kCGWindowBounds as String] as? NSDictionary,
-        let rect = CGRect(dictionaryRepresentation: bounds), rect.width > 200, rect.height > 100
-      {
-        return CGPoint(x: rect.midX, y: max(rect.minY, safeTop(at: CGPoint(x: rect.midX, y: rect.midY))) + 12)
-      }
-    }
-    let main = CGDisplayBounds(CGMainDisplayID())
-    return CGPoint(x: main.midX, y: safeTop(at: CGPoint(x: main.midX, y: main.midY)) + 12)
-  }
-
-  /// The highest y on that point's screen clear of the menu bar and the camera notch.
-  private func safeTop(at p: CGPoint) -> CGFloat {
-    let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
-    let cocoa = NSPoint(x: p.x, y: mainHeight - p.y)
-    guard let screen = NSScreen.screens.first(where: { NSMouseInRect(cocoa, $0.frame, false) }) ?? NSScreen.main
-    else { return p.y }
-    let inset = max(screen.safeAreaInsets.top, screen.frame.maxY - screen.visibleFrame.maxY)
-    return mainHeight - screen.frame.maxY + inset
-  }
-}
-
-let pill = Pill()
 
 // MARK: - Menu bar: the marks on screen, clearing them, and Stop
 
@@ -693,14 +942,9 @@ final class MenuBar: NSObject, NSMenuDelegate {
     return image
   }()
 
-  /// Shown while there are marks or the agent is at work. Main thread only.
+  /// Shown while desktop control is on, which is while this helper runs. Main thread only.
   func refresh() {
     let count = overlay.marks.count
-    guard count > 0 || session.active else {
-      if let item { NSStatusBar.system.removeStatusItem(item) }
-      item = nil
-      return
-    }
     let item =
       self.item
       ?? {
@@ -719,6 +963,10 @@ final class MenuBar: NSObject, NSMenuDelegate {
 
   func menuNeedsUpdate(_ menu: NSMenu) {
     menu.removeAllItems()
+    let ask = NSMenuItem(title: "Ask TruHub…  ⌃ then ⇧⇧", action: #selector(askTruHub), keyEquivalent: "")
+    ask.target = self
+    menu.addItem(ask)
+    menu.addItem(.separator())
     let marks = overlay.marks
     let heading = NSMenuItem(
       title: marks.isEmpty ? "No marks on screen" : "Marks on screen", action: nil, keyEquivalent: "")
@@ -737,7 +985,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
       menu.addItem(all)
     }
     menu.addItem(.separator())
-    let stop = NSMenuItem(title: "Stop agent  ⌃⌥Space", action: session.active ? #selector(stopAgent) : nil, keyEquivalent: "")
+    let stop = NSMenuItem(title: "Stop agent  ⌃⌥Esc", action: session.active ? #selector(stopAgent) : nil, keyEquivalent: "")
     stop.target = self
     stop.isEnabled = session.active
     menu.addItem(stop)
@@ -746,6 +994,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
   @objc private func clearOne(_ sender: NSMenuItem) { _ = overlay.clear(id: sender.tag) }
   @objc private func clearAll() { _ = overlay.clear(id: nil) }
   @objc private func stopAgent() { requestStop("button") }
+  @objc private func askTruHub() { launcher.summon() }
 }
 
 let menuBar = MenuBar()
@@ -773,6 +1022,16 @@ func post(_ event: CGEvent?) {
   guard let event else { return }
   event.setIntegerValueField(.eventSourceUserData, value: eventTag)
   event.post(tap: .cghidEventTap)
+}
+
+/// Keys go to the front app; while the user types in the pill, which then holds the keyboard, they
+/// go straight to that app's process instead, as Skydive's do.
+func postKey(_ event: CGEvent?) {
+  guard let event else { return }
+  let target = onMain { launcher.hasKeyboard ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil }
+  guard let target, target != getpid() else { return post(event) }
+  event.setIntegerValueField(.eventSourceUserData, value: eventTag)
+  event.postToPid(target)
 }
 
 let eventSource = CGEventSource(stateID: .privateState)
@@ -823,6 +1082,7 @@ func glide(to target: CGPoint, caption: String?, dragging button: CGMouseButton?
     pointer.renew()
     if !done { Thread.sleep(forTimeInterval: 0.008) }
   }
+  DispatchQueue.main.async { overlay.cursorView.settle() }
 }
 
 func click(at p: CGPoint, button: CGMouseButton, count: Int) throws {
@@ -831,18 +1091,24 @@ func click(at p: CGPoint, button: CGMouseButton, count: Int) throws {
     button == .right ? (.rightMouseDown, .rightMouseUp) : (.leftMouseDown, .leftMouseUp)
   for state in 1...count {
     for type in [down, up] {
+      let pressed = type == down
+      DispatchQueue.main.async {
+        overlay.cursorView.press(down: pressed, right: button == .right, second: state > 1)
+      }
       let event = CGEvent(mouseEventSource: eventSource, mouseType: type, mouseCursorPosition: p, mouseButton: button)
       event?.setIntegerValueField(.mouseEventClickState, value: Int64(state))
       post(event)
-      Thread.sleep(forTimeInterval: 0.01)
+      Thread.sleep(forTimeInterval: state < count && !pressed ? 0.07 : 0.01)
     }
   }
 }
 
 func drag(from a: CGPoint, to b: CGPoint) throws {
   try glide(to: a, caption: nil)
+  DispatchQueue.main.async { overlay.cursorView.gripping(true) }
   post(CGEvent(mouseEventSource: eventSource, mouseType: .leftMouseDown, mouseCursorPosition: a, mouseButton: .left))
   Thread.sleep(forTimeInterval: 0.05)
+  defer { DispatchQueue.main.async { overlay.cursorView.gripping(false) } }
   try glide(to: b, caption: nil, dragging: .left)
   post(CGEvent(mouseEventSource: eventSource, mouseType: .leftMouseUp, mouseCursorPosition: b, mouseButton: .left))
 }
@@ -853,13 +1119,16 @@ func scroll(at p: CGPoint?, dx: Int32, dy: Int32) throws {
 }
 
 func type(_ text: String) throws {
+  DispatchQueue.main.async { overlay.cursorView.typing(true) }
+  defer { DispatchQueue.main.async { overlay.cursorView.typing(false) } }
   for character in text {
+    DispatchQueue.main.async { overlay.cursorView.keystroke() }
     if stopRequested() { throw Stopped() }
     let units = Array(String(character).utf16)
     for down in [true, false] {
       let event = CGEvent(keyboardEventSource: eventSource, virtualKey: 0, keyDown: down)
       event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-      post(event)
+      postKey(event)
     }
     Thread.sleep(forTimeInterval: 0.004)
     pointer.renew()
@@ -870,7 +1139,7 @@ func press(keyCode: CGKeyCode, flags: UInt64) {
   for down in [true, false] {
     let event = CGEvent(keyboardEventSource: eventSource, virtualKey: keyCode, keyDown: down)
     event?.flags = CGEventFlags(rawValue: flags)
-    post(event)
+    postKey(event)
     Thread.sleep(forTimeInterval: 0.01)
   }
 }
@@ -919,7 +1188,7 @@ func capture(display id: CGDirectDisplayID, width: Int, height: Int, jpeg: Bool,
   guard let display = content.displays.first(where: { $0.displayID == id }) else {
     throw NSError(domain: "t3", code: 1, userInfo: [NSLocalizedDescriptionKey: "no-such-display"])
   }
-  let pillWindow = onMain { pill.windowNumber }
+  let pillWindow = onMain { launcher.windowNumber }
   let hidden = content.windows.filter { pillWindow != 0 && $0.windowID == CGWindowID(pillWindow) }
   let configuration = SCStreamConfiguration()
   configuration.width = width
@@ -1052,6 +1321,14 @@ func handle(_ line: String) async {
     onMain { session.begin(steps.first.map { status(for: $0) } ?? "Working") }
     defer { DispatchQueue.main.async { session.end() } }
     answer(act(steps))
+  case "launcher":
+    onMain { launcher.summon() }
+    answer([:])
+  case "status":
+    let working = request["working"] as? Bool ?? false
+    let text = request["text"] as? String ?? (working ? "Thinking" : "Done")
+    onMain { session.track(working: working, text: text) }
+    answer([:])
   default:
     reply(["id": id, "ok": false, "error": "unknown-op"])
   }
@@ -1068,6 +1345,7 @@ struct DesktopControlHelper {
     NotificationCenter.default.addObserver(
       forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
     ) { _ in overlay.rebuild() }
+    menuBar.refresh()
     // Requests run one at a time, off the main thread, so the overlay keeps drawing during a batch.
     Thread.detachNewThread {
       while let line = readLine() {

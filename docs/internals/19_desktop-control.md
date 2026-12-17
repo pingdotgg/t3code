@@ -7,7 +7,7 @@ when the server starts with `T3CODE_FEATURE_FLAGS` containing `desktop_control`.
 without a restart; turning it off ends the helper, which takes the agent's cursor and ink with it.
 
 There is one mode, and it is permissive on purpose: no dry runs, confirmations, refusals or waits.
-Add a limit only when the maintainers ask for one. A stop on the Mac (Escape twice, the pill's Stop, or Control-Option-Space) reaches the server as a helper event with no request id. It interrupts the thread that last used the desktop, and the server refuses that thread's desktop calls until its run changes, because a model may keep calling tools after its turn is interrupted. Those keys stop only while the agent is at work, so Escape stays Escape otherwise.
+Add a limit only when the maintainers ask for one. A stop on the Mac (Escape twice, the pill's Stop, or Control-Option-Escape) reaches the server as a helper event with no request id. It interrupts the thread that last used the desktop, and the server refuses that thread's desktop calls until its run changes, because a model may keep calling tools after its turn is interrupted. Those keys stop only while the agent is at work, so Escape stays Escape otherwise.
 
 The command grammar follows [freefall](https://github.com/walidboulanouar/freefall) by Walid
 Boulanouar (MIT, "Copyright (c) 2026 Freefall contributors"). The pointer handling follows what
@@ -64,6 +64,14 @@ later keeps its notice in the file that holds it.
 - **Screenshots include the overlay on purpose**, so the agent sees its own cursor and ink; the
   observe result also lists the marks with their ids. The pill is the exception: it is left out,
   and the agent's own clicks on it are ignored.
+- **The pill is a launcher, so the helper runs whenever desktop control is on.** `layerLauncher` builds
+  `DesktopControl` at server startup (the MCP toolkit's copy is the same memoized layer), and it
+  restarts a helper that exits. A request typed or said into the pill is a `prompt` event: it steers
+  the turn of the thread that last used the desktop, ending its batch with `stopped: "steer"` (not a
+  stop, so the turn may go on), or starts a thread in the scratch project. The pill's status follows
+  that thread's runs from `run.updated` events, which queue behind a running batch like any request.
+- **Keys go to the app, not the pill.** While the user types in the pill it holds the keyboard, so
+  the agent's typing is posted to the front app's process instead of the HID tap.
 - **The pill and the menu bar item need a real app.** The helper runs as an accessory app, since a
   prohibited one gets no clicks, and carries an embedded `Info.plist`: macOS 26 shows menu bar
   items only for processes with a bundle identity.

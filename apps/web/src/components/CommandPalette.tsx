@@ -70,6 +70,7 @@ import {
   ArrowUpIcon,
   BotIcon,
   BugIcon,
+  MousePointerClickIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
   ChevronRightIcon,
@@ -288,6 +289,7 @@ import {
   CommandPaletteThreadQueryContext,
   useCommandPaletteThreadItems,
 } from "./CommandPaletteThreadItems";
+import { useDesktopLauncher } from "../state/desktopControl";
 import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
 import { useExtensionCommandItems } from "../extensions/useExtensionCommandItems";
 import { useCommandPaletteThemeItems } from "./CommandPaletteThemeItems";
@@ -1010,6 +1012,7 @@ function OpenCommandPaletteDialog(props: {
   const canTriage =
     useAtomValue(serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId)) &&
     supportsTriage(triageEnvironmentId);
+  const openDesktopLauncher = useDesktopLauncher();
   const currentProject = resolveCommandPaletteProject(
     projectByKey,
     currentProjectEnvironmentId,
@@ -1684,6 +1687,18 @@ function OpenCommandPaletteDialog(props: {
       icon: <MessageSquareDashedIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "chat.newWithoutProject",
       run: () => startScratchThread(scratchTargetEnvironmentId),
+    });
+  }
+
+  if (openDesktopLauncher !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:desktop-launcher",
+      searchTerms: ["ask", "desktop", "mac", "computer", "pill", "control", "voice"],
+      title: gt`Ask TruHub on this Mac`,
+      description: gt`Opens the pill to type or talk to an agent that uses your Mac`,
+      icon: <MousePointerClickIcon className={ITEM_ICON_CLASS} />,
+      run: async () => openDesktopLauncher(),
     });
   }
 

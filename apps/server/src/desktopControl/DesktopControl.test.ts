@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { RunId, ThreadId } from "@t3tools/contracts";
+import { type OrchestrationV2RunStatus, RunId, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -31,6 +31,11 @@ const setup = (options: {
   readonly platform?: NodeJS.Platform;
   readonly act?: DesktopControl.HelperActOutput;
   readonly stops?: Queue.Queue<DesktopControl.StopReason>;
+  readonly prompts?: Queue.Queue<string>;
+  readonly runs?: Queue.Queue<{
+    readonly threadId: ThreadId;
+    readonly status: OrchestrationV2RunStatus;
+  }>;
   /** What the click finder answers, in turn; unset means none is set up. */
   readonly found?: ReadonlyArray<{ readonly x: number; readonly y: number }>;
 }) => {
@@ -51,7 +56,10 @@ const setup = (options: {
   });
   const sent: Array<ReadonlyArray<DesktopControl.HelperStep>> = [];
   const interrupted: Array<{ threadId: string; reason: string }> = [];
-  const shell = { run: RunId.make("run-1") };
+  const shell = { run: RunId.make("run-1"), running: true };
+  const steered: Array<{ threadId: string; text: string }> = [];
+  const launched: Array<{ text: string; like: string | undefined }> = [];
+  const statuses: Array<{ working: boolean; text: string }> = [];
   const helper = DesktopControl.MacHelper.of({
     info: Effect.succeed(info),
     capture: (_display, _size, captureOptions) =>
@@ -61,6 +69,10 @@ const setup = (options: {
       }),
     stop: Effect.void,
     stops: options.stops === undefined ? Stream.never : Stream.fromQueue(options.stops),
+    prompts: options.prompts === undefined ? Stream.never : Stream.fromQueue(options.prompts),
+    exits: Stream.never,
+    openLauncher: Effect.void,
+    status: (working, text) => Effect.sync(() => void statuses.push({ working, text })),
     act: (steps) =>
       Effect.sync(() => {
         sent.push(steps);
@@ -68,8 +80,15 @@ const setup = (options: {
       }),
   });
   const turns = DesktopControl.Turns.of({
-    current: () => Effect.sync(() => ({ run: shell.run })),
+    current: () => Effect.sync(() => ({ run: shell.run, running: shell.running })),
     interrupt: (threadId, reason) => Effect.sync(() => void interrupted.push({ threadId, reason })),
+    steer: (threadId, text) => Effect.sync(() => void steered.push({ threadId, text })),
+    launch: (text, like) =>
+      Effect.sync(() => {
+        launched.push({ text, like });
+        return ThreadId.make("thread-new");
+      }),
+    runs: options.runs === undefined ? Stream.never : Stream.fromQueue(options.runs),
   });
   const layer = Layer.effect(DesktopControl.DesktopControl, DesktopControl.make()).pipe(
     Layer.provide(Layer.succeed(DesktopControl.MacHelper, helper)),
@@ -85,7 +104,7 @@ const setup = (options: {
       ),
     ),
   );
-  return { sent, interrupted, shell, captures, asked, layer };
+  return { sent, interrupted, shell, captures, asked, steered, launched, statuses, layer };
 };
 
 describe("DesktopControl", () => {
@@ -210,6 +229,49 @@ describe("DesktopControl", () => {
           shell.run = RunId.make("run-2");
           yield* desktop.act({ commands: "click 3 3" }, thread);
           expect(sent).toHaveLength(2);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect(
+    "a pill request steers the running turn, or starts a thread whose turn the pill shows",
+    () =>
+      Effect.gen(function* () {
+        const prompts = yield* Queue.unbounded<string>();
+        const runs = yield* Queue.unbounded<{
+          readonly threadId: ThreadId;
+          readonly status: OrchestrationV2RunStatus;
+        }>();
+        const { shell, steered, launched, statuses, layer } = setup({
+          prompts,
+          runs,
+          act: { results: [{ status: "done" }], stopped: "steer" },
+        });
+        yield* Effect.gen(function* () {
+          const desktop = yield* DesktopControl.DesktopControl;
+          const steering = yield* desktop.act({ commands: "click 1 1\nclick 2 2" }, thread);
+          expect(steering.stopped).toContain("new request from the TruHub pill");
+          expect(steering.results.map((r) => r.status)).toEqual(["done", "skipped"]);
+
+          yield* Queue.offer(prompts, "use the blue one");
+          yield* Effect.yieldNow;
+          expect(steered).toEqual([{ threadId: "thread-a", text: "use the blue one" }]);
+          // A steered batch is not a stop: the same turn may keep using the desktop.
+          yield* desktop.act({ commands: "click 3 3" }, thread);
+
+          shell.running = false;
+          yield* Queue.offer(prompts, "now email it to Bryant");
+          yield* Effect.yieldNow;
+          expect(launched).toEqual([{ text: "now email it to Bryant", like: "thread-a" }]);
+          expect(statuses.at(-1)).toEqual({ working: true, text: "Thinking" });
+
+          yield* Queue.offer(runs, { threadId: ThreadId.make("thread-a"), status: "completed" });
+          yield* Queue.offer(runs, { threadId: ThreadId.make("thread-new"), status: "completed" });
+          yield* Effect.yieldNow;
+          expect(statuses).toEqual([
+            { working: true, text: "Thinking" },
+            { working: false, text: "Done" },
+          ]);
         }).pipe(Effect.provide(layer));
       }),
   );
