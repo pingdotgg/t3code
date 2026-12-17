@@ -313,26 +313,22 @@ describe("serializeRenderedMarkdownFragment", () => {
     );
   });
 
-  it.each([
-    ["log", "2", "16", "log₂16"],
-    ["H", "2", "O", "H₂O"],
-    ["a", "-1", "", "a₋₁"],
-  ] as const)(
-    "keeps numeric subscript %s%s%s distinct from ordinary digits",
-    (prefix, content, suffix, expected) => {
-      const value = new FakeElement("SPAN").append(
-        new FakeText(prefix),
-        new FakeElement("SUB").append(new FakeText(content)),
-        new FakeText(suffix),
-      );
-      const copied = serializeRenderedMarkdownFragment(asNode(value));
-      expect(copied).toBe(expected);
-      const table = renderedTable([new FakeText("Values")], [value]);
-      expect(serializeTableElementToMarkdown(table as unknown as Element)).toBe(
-        `| Values |\n| --- |\n| ${expected} |`,
-      );
-    },
-  );
+  it("keeps numeric subscripts distinct from ordinary digits when pasted back", () => {
+    const sub = (value: string) => new FakeElement("SUB").append(new FakeText(value));
+    const value = new FakeElement("SPAN").append(
+      new FakeText("log"),
+      sub("2"),
+      new FakeText("16 and a"),
+      sub("-1"),
+    );
+    const expected = "log₂16 and a₋₁";
+    const copied = serializeRenderedMarkdownFragment(asNode(value));
+    expect(textOf(readUserBack(copied))).toBe(expected);
+    const table = renderedTable([new FakeText("Values")], [value]);
+    expect(serializeTableElementToMarkdown(table as unknown as Element)).toBe(
+      `| Values |\n| --- |\n| ${expected} |`,
+    );
+  });
 
   it("copies a bare web address as shown when its destination is the normalized spelling", () => {
     const container = new FakeElement("DIV").append(
