@@ -165,8 +165,8 @@ interface XmlNode {
   truncated?: boolean;
   imageDescription?: string;
   pptxHidden?: boolean;
-  pptxRaised?: boolean;
-  pptxRaisedSign?: XmlNode;
+  pptxScript?: "superscript" | "subscript" | undefined;
+  pptxScriptSign?: XmlNode;
   docxHidden?: boolean;
   docxHiddenContent?: boolean;
   wordPictureDescription?: string;
@@ -875,26 +875,35 @@ function xml(
       if (node.name === "rPr" && tag.attributes.baseline) {
         const baseline = tag.attributes.baseline.trim();
         // DrawingML stores percentages in thousandths or with an explicit % sign.
-        parent.pptxRaised =
-          /^\+?\d+(?:(?:\.\d+)?%)?$/u.test(baseline) &&
-          Number.parseFloat(baseline) > 0 &&
+        const shift = Number.parseFloat(baseline);
+        parent.pptxScript =
+          /^[+-]?\d+(?:(?:\.\d+)?%)?$/u.test(baseline) &&
+          shift !== 0 &&
           DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "") &&
-          DRAWINGML_NAMESPACES.has(namespaceOf(openTags.at(-1)!.name, stack) ?? "");
+          DRAWINGML_NAMESPACES.has(namespaceOf(openTags.at(-1)!.name, stack) ?? "")
+            ? shift > 0
+              ? "superscript"
+              : "subscript"
+            : undefined;
       }
       if (
-        parent.pptxRaised &&
+        parent.pptxScript &&
         node.name === "t" &&
         DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
       ) {
         const value = node.children.join("");
-        if (/^[+−-]$/u.test(value)) parent.pptxRaisedSign = node;
+        if (/^[+−-]$/u.test(value)) parent.pptxScriptSign = node;
         else if (/^[+−-]?\d+$/u.test(value)) {
           // Preserve the printed digits without guessing whether this is a power or a note.
-          node.children = [scriptNumber(value)];
-          // A formatting change can split the raised sign and digits into adjacent runs.
+          node.children = [scriptNumber(value, parent.pptxScript)];
+          // A formatting change can split the shifted sign and digits into adjacent runs.
           const previous = stack.at(-2)?.children.at(-2);
-          const sign = typeof previous === "string" ? undefined : previous?.pptxRaisedSign;
-          if (sign && /^\d/u.test(value)) sign.children = [scriptNumber(sign.children.join(""))];
+          const sign =
+            typeof previous === "string" || previous?.pptxScript !== parent.pptxScript
+              ? undefined
+              : previous.pptxScriptSign;
+          if (sign && /^\d/u.test(value))
+            sign.children = [scriptNumber(sign.children.join(""), parent.pptxScript)];
         }
       }
     }
