@@ -2100,13 +2100,13 @@ export function deriveMessagesTimelineRows(
     const agentIds: string[] = [];
     const running: string[] = [];
     const settled: string[] = [];
-    let live = 0;
+    const items: Array<OrchestrationV2ProjectedTurnItem["item"]> = [];
     for (const entry of group.entries) {
       if (entry.kind !== "event" || entry.projectedItem.item.type !== "subagent") continue;
       const item = entry.projectedItem.item;
       agentIds.push(entry.id);
+      items.push(item);
       const isLive = isLiveSubagentTurnItem(item);
-      if (isLive) live++;
       if (
         item.status === "failed" ||
         item.status === "waiting" ||
@@ -2123,7 +2123,7 @@ export function deriveMessagesTimelineRows(
     if (agentIds.length === 0) continue;
     const groupId = `collapsed-work:${runId}`;
     const collapsed = active && input.expandedWorkGroupIds?.has(groupId);
-    const agents = { running: live };
+    const agents = { running: countLiveSubagentTurnItems(items) };
     if (active) workingAgents = { ...agents, groupId, expanded: !collapsed };
     else agentsByRun.set(runId, agents);
     const count = running.length + settled.length - INLINE_AGENT_LIMIT;

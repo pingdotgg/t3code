@@ -2306,12 +2306,11 @@ function mobileAgentRows(
   const visible = new Set<ThreadFeedActivity>();
   const running: ThreadFeedActivity[] = [];
   const settled: ThreadFeedActivity[] = [];
-  let active = 0;
+  const active = countLiveSubagentTurnItems(agents.map(({ projectedItem }) => projectedItem.item));
   for (const activity of agents) {
     const { item } = activity.projectedItem;
     if (item.type !== "subagent") continue;
     const live = isLiveSubagentTurnItem(item);
-    if (live) active++;
     if (
       item.status === "failed" ||
       item.status === "waiting" ||

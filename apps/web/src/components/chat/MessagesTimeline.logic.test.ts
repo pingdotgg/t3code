@@ -2834,6 +2834,9 @@ describe("linked timeline resources", () => {
     expect(rows.find((row) => row.kind === "thinking")).toMatchObject({
       label: "Waiting on 2 subagents",
     });
+    expect(rows.find((row) => row.kind === "working")).toMatchObject({
+      agents: { running: 2 },
+    });
   });
 
   it("keeps created-chat summaries after the final answer and folds only their timeline rows", () => {
