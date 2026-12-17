@@ -14272,5 +14272,10 @@
     "”."
   ],
   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
-  "184a922d82984a2b": "Färdighetens instruktioner skulle göra meddelandet för långt att skicka. Korta ner utkastet eller välj en kortare färdighet."
+  "184a922d82984a2b": "Färdighetens instruktioner skulle göra meddelandet för långt att skicka. Korta ner utkastet eller välj en kortare färdighet.",
+  "0a0aefcbfebac904": [["hop"], " · Misslyckades"],
+  "1200e62a6d540c14": [["hop"], " · Inte kontrollerad"],
+  "35191466396e93e0": ["+", ["percent"], " % nu"],
+  "eb1790e015a8b351": ["+", ["percent"], " % Återställs strax"],
+  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]]
 }
