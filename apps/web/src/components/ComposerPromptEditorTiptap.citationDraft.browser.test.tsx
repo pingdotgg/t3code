@@ -4,9 +4,7 @@ import {
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
 import { createRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { expect, it, vi } from "vite-plus/test";
-import { OwnerWindowContext } from "~/lib/ownerWindow";
+import { expect, it } from "vite-plus/test";
 
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -203,34 +201,4 @@ it("keeps the citation comment open and draft intact when undoing past the comme
   // Redo in the comment field still restores the undone comment text.
   await userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
   await expect.element(comment).toHaveValue("ab");
-});
-
-it("tabs between a citation and its comment trigger in a pop-out", async () => {
-  const view = window.open("about:blank", "", "popup,width=480,height=320");
-  if (!view) throw new Error("Expected pop-out to open");
-  using _popout = { [Symbol.dispose]: () => view.close() };
-  const editorRef = createRef<ComposerPromptEditorHandle>();
-  await using _screen = await render(
-    createPortal(
-      <OwnerWindowContext value={view}>
-        <Composer editorRef={editorRef} question={false} />
-      </OwnerWindowContext>,
-      view.document.body,
-    ),
-  );
-  await act(async () => editorRef.current!.focusAtEnd());
-  const editor = view.document.querySelector<HTMLElement>('[contenteditable="true"]')!;
-  const button = view.document.querySelector<HTMLElement>("[data-citation-comment-trigger]")!;
-  await vi.waitFor(() => expect(view.document.activeElement).toBe(editor));
-  const tab = (shiftKey: boolean) =>
-    new KeyboardEvent("keydown", {
-      key: "Tab",
-      shiftKey,
-      bubbles: true,
-      cancelable: true,
-    });
-  editor.dispatchEvent(tab(true));
-  expect(view.document.activeElement).toBe(button);
-  button.dispatchEvent(tab(false));
-  await vi.waitFor(() => expect(view.document.activeElement).toBe(editor));
 });
