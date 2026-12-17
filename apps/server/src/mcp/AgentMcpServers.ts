@@ -81,7 +81,8 @@ function jsonEntry(name: string, entry: unknown, project?: string): FoundMcpServ
   if (!isRecord(entry)) return undefined;
   const valuesToEnter: Array<string> = [];
   const dropped = Object.keys(entry).filter((key) => !JSON_ENTRY_KEYS.has(key));
-  const disabled = entry.disabled === true || entry.enabled === false;
+  // As in a pasted settings.json entry: `enabled` wins over `disabled` when both are set.
+  const disabled = "enabled" in entry ? entry.enabled === false : entry.disabled === true;
   const common = {
     valuesToEnter,
     dropped,
