@@ -14,7 +14,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { useShallow } from "zustand/react/shallow";
 import { terminalContextDisplayLabels } from "~/lib/terminalContext";
 import { cn } from "~/lib/utils";
@@ -78,42 +78,40 @@ const EMPTY_COMPOSER_PARTS = {
 } as const;
 
 const EMPTY_ENVIRONMENT_IDS: ReadonlyArray<EnvironmentId> = [];
-const EMPTY_WANTED_THREAD_KEYS: ReadonlySet<string> = new Set();
+const EMPTY_DRAFT_TERMINAL_LABELS: ReadonlyMap<string, string> = new Map();
 const EMPTY_PROJECTS: ReadonlyArray<EnvironmentProject> = [];
 
 /** Terminal labels for draft threads; an unsent draft stays listed while it has a terminal. */
 export function useDraftTerminalLabels(): ReadonlyMap<string, string> {
-  const draftRefsKey = useComposerDraftStore((store) => {
-    const refs: Array<[EnvironmentId, ThreadId]> = [];
-    for (const session of Object.values(store.draftThreadsByThreadKey)) {
-      if (session.promotedTo == null) refs.push([session.environmentId, session.threadId]);
-    }
-    if (refs.length === 0) return "";
-    refs.sort((left, right) =>
-      left[0] === right[0] ? left[1].localeCompare(right[1]) : left[0].localeCompare(right[0]),
-    );
-    return JSON.stringify(refs);
-  });
-  const { environmentIds, wantedThreadKeys } = (() => {
-    if (draftRefsKey === "") {
-      return {
-        environmentIds: EMPTY_ENVIRONMENT_IDS,
-        wantedThreadKeys: EMPTY_WANTED_THREAD_KEYS,
-      };
-    }
-    const refs = JSON.parse(draftRefsKey) as Array<[EnvironmentId, ThreadId]>;
+  const draftEnvironmentIdsKey = useComposerDraftStore((store) => {
     const envIds = new Set<EnvironmentId>();
-    const threadKeys = new Set<string>();
-    for (const [environmentId, threadId] of refs) {
-      envIds.add(environmentId);
-      threadKeys.add(`${environmentId}:${threadId}`);
+    for (const session of Object.values(store.draftThreadsByThreadKey)) {
+      if (session.promotedTo == null) envIds.add(session.environmentId);
     }
-    return {
-      environmentIds: [...envIds],
-      wantedThreadKeys: threadKeys,
-    };
-  })();
-  return useTerminalLabelsByThreadKey(environmentIds, wantedThreadKeys);
+    if (envIds.size === 0) return "";
+    return [...envIds].toSorted().join("\n");
+  });
+  const environmentIds =
+    draftEnvironmentIdsKey === ""
+      ? EMPTY_ENVIRONMENT_IDS
+      : (draftEnvironmentIdsKey.split("\n") as EnvironmentId[]);
+  const environmentTerminalLabels = useTerminalLabelsByThreadKey(environmentIds);
+  const matchedEntriesKey = useComposerDraftStore((store) => {
+    if (environmentTerminalLabels.size === 0) return "";
+    const entries: Array<[string, string]> = [];
+    for (const session of Object.values(store.draftThreadsByThreadKey)) {
+      if (session.promotedTo != null) continue;
+      const key = `${session.environmentId}:${session.threadId}`;
+      const label = environmentTerminalLabels.get(key);
+      if (label !== undefined) entries.push([key, label]);
+    }
+    if (entries.length === 0) return "";
+    entries.sort((left, right) => left[0].localeCompare(right[0]));
+    return JSON.stringify(entries);
+  });
+  return matchedEntriesKey === ""
+    ? EMPTY_DRAFT_TERMINAL_LABELS
+    : new Map(JSON.parse(matchedEntriesKey) as Array<[string, string]>);
 }
 
 export function draftTerminalLabel(
@@ -367,7 +365,16 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   ) => void;
   onFileDropDraft: (draftId: DraftId, files: File[]) => void;
 }) {
-  const draftThreadsByThreadKey = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
+  const draftThreadsByThreadKey = useComposerDraftStore(
+    useShallow((store) =>
+      Object.fromEntries(
+        props.draftIds.flatMap((draftId) => {
+          const session = store.draftThreadsByThreadKey[draftId];
+          return session ? [[draftId, session] as const] : [];
+        }),
+      ),
+    ),
+  );
   const draftsByThreadKey = useComposerDraftStore(
     useShallow((store) =>
       Object.fromEntries(

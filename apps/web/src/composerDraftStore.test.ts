@@ -2119,4 +2119,43 @@ describe("composerDraftStore checkout pull request", () => {
 
     expect(toLink()).toBeNull();
   });
+
+  it("coalesces mapping, sticky state, model override, and seeded prompt into one notification", () => {
+    const notifications = vi.fn();
+    store().setStickyModelSelection(
+      createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.3-codex"),
+    );
+    const unsubscribe = useComposerDraftStore.subscribe(notifications);
+    const override = createModelSelection(
+      ProviderInstanceId.make("claudeAgent"),
+      "claude-sonnet-4-6",
+    );
+
+    store().setLogicalProjectDraftThreadId("logical-coalesce", projectRef, draftId, {
+      threadId,
+      envMode: "local",
+      applySticky: true,
+      modelSelection: override,
+      seedPrompt: "Seeded prompt",
+    });
+    unsubscribe();
+
+    expect(notifications).toHaveBeenCalledTimes(1);
+    const draft = store().getComposerDraft(draftId);
+    expect(draft?.prompt).toBe("Seeded prompt");
+    expect(draft?.activeProvider).toBe(ProviderInstanceId.make("claudeAgent"));
+    expect(draft?.modelSelectionByProvider[ProviderInstanceId.make("codex")]?.model).toBe(
+      "gpt-5.3-codex",
+    );
+    expect(draft?.modelSelectionByProvider[ProviderInstanceId.make("claudeAgent")]?.model).toBe(
+      "claude-sonnet-4-6",
+    );
+
+    // Existing user prompt is preserved when re-preparing the same draft.
+    store().setLogicalProjectDraftThreadId("logical-coalesce", projectRef, draftId, {
+      threadId,
+      seedPrompt: "Should not overwrite",
+    });
+    expect(store().getComposerDraft(draftId)?.prompt).toBe("Seeded prompt");
+  });
 });

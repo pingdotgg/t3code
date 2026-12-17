@@ -311,7 +311,6 @@ const EMPTY_TERMINAL_LABELS: ReadonlyMap<string, string> = new Map();
 /** First terminal label of each thread that has one, keyed `${environmentId}:${threadId}`. */
 export function useTerminalLabelsByThreadKey(
   environmentIds: ReadonlyArray<EnvironmentId>,
-  wantedThreadKeys?: ReadonlySet<string>,
 ): ReadonlyMap<string, string> {
   const readable = useEnvironmentsWithScope(
     environmentIds.map((environmentId) => ({ environmentId })),
@@ -325,10 +324,7 @@ export function useTerminalLabelsByThreadKey(
       results.forEach((raw, index) => {
         const environmentId = readableIds[index];
         for (const [threadId, label] of JSON.parse(raw) as Array<[string, string]>) {
-          const key = `${environmentId}:${threadId}`;
-          if (wantedThreadKeys === undefined || wantedThreadKeys.has(key)) {
-            entries.push([key, label]);
-          }
+          entries.push([`${environmentId}:${threadId}`, label]);
         }
       });
       return entries.length === 0 ? "" : JSON.stringify(entries);

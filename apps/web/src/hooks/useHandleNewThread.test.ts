@@ -335,9 +335,11 @@ describe("useNewThreadHandler", () => {
     );
 
     expect(opened?.draftId).toBe("draft-open");
-    expect(testState.draftStore.setPrompt).toHaveBeenCalledWith(
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
+      "remote-project",
+      { environmentId: "environment-ssh", projectId: "project-remote" },
       "draft-open",
-      "Read the playbook. ",
+      expect.objectContaining({ seedPrompt: "Read the playbook. " }),
     );
   });
 });

@@ -1889,6 +1889,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     resetComposerTrigger,
   ]);
 
+  // Opening another draft used to remount this view; server navigation and promotion never did.
+  const [dialogsDraftId, setDialogsDraftId] = useState(draftId);
+  if (draftId !== null && draftId !== dialogsDraftId) {
+    setDialogsDraftId(draftId);
+    setPreviewFileId(null);
+    setAddProviderRequest(null);
+  }
   const composerSessionKey = `${draftId ?? ""}:${activeThreadId ?? ""}:${isLiteralPendingAnswer}`;
   const [shownComposerSessionKey, setShownComposerSessionKey] = useState(composerSessionKey);
   if (shownComposerSessionKey !== composerSessionKey) {
