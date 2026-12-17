@@ -1,4 +1,5 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -28,7 +29,10 @@ const MANAGED_ENDPOINT_SWEEP_LIST_REQUEST_LIMIT = 10;
 // against the list timeout; leave room for the cron's other requests.
 const MANAGED_ENDPOINT_SWEEP_LIST_CONCURRENCY = 4;
 // Cloudflare's filtered list over a large backlog can outlast the 8 s limit request paths use.
-const MANAGED_ENDPOINT_SWEEP_LIST_TIMEOUT = "30 seconds";
+const MANAGED_ENDPOINT_SWEEP_LIST_TIMEOUT = "25 seconds";
+// No page starts after this, so even a slow Cloudflare leaves time under the 55 s sweep timeout to
+// queue what was listed: a slow sweep queues less instead of nothing.
+const MANAGED_ENDPOINT_SWEEP_LIST_BUDGET_MS = 25_000;
 const MANAGED_ENDPOINT_LEGACY_AGE_BUCKET_DAYS = [7, 30, 90] as const;
 // Hosts without recovery (T3 Code 0.0.42 and older) cannot replace deleted tunnels; allow a longer
 // absence. Clients then tell people to update that host.
@@ -198,29 +202,36 @@ const make = Effect.gen(function* () {
     // Cloudflare's filtered list takes 10-17 s per page over a large backlog. Listed one at a time,
     // the pages used up the whole delete budget and sweeps deleted nothing.
     const listing = yield* Semaphore.make(MANAGED_ENDPOINT_SWEEP_LIST_CONCURRENCY);
+    const listingStartedAt = yield* Clock.currentTimeMillis;
     const listStatus = Effect.fn("relay.managed_endpoint_reaper.list")(function* (
       status: "down" | "inactive",
     ) {
       const cutoff = cutoffFor(status);
       const cutoffIso = DateTime.formatIso(cutoff);
-      const listPage = (page: number) => {
+      const listPage = Effect.fn("relay.managed_endpoint_reaper.list_page")(function* (
+        page: number,
+      ) {
+        const elapsed = (yield* Clock.currentTimeMillis) - listingStartedAt;
+        if (page > 1 && elapsed >= MANAGED_ENDPOINT_SWEEP_LIST_BUDGET_MS) {
+          truncated = true;
+          return undefined;
+        }
         listRequests += 1;
-        return tunnels
-          .list(
-            {
-              isDeleted: false,
-              includePrefix: prefix,
-              status,
-              existedAt: cutoffIso,
-              ...(status === "down" ? { wasInactiveAt: cutoffIso } : {}),
-              page,
-              perPage: MANAGED_ENDPOINT_SWEEP_PAGE_SIZE,
-            },
-            { timeout: MANAGED_ENDPOINT_SWEEP_LIST_TIMEOUT },
-          )
-          .pipe(Semaphore.withPermit(listing));
-      };
+        return yield* tunnels.list(
+          {
+            isDeleted: false,
+            includePrefix: prefix,
+            status,
+            existedAt: cutoffIso,
+            ...(status === "down" ? { wasInactiveAt: cutoffIso } : {}),
+            page,
+            perPage: MANAGED_ENDPOINT_SWEEP_PAGE_SIZE,
+          },
+          { timeout: MANAGED_ENDPOINT_SWEEP_LIST_TIMEOUT },
+        );
+      }, Semaphore.withPermit(listing));
       const first = yield* listPage(1);
+      if (first === undefined) return;
       const totalCount =
         typeof first.resultInfo?.totalCount === "number" ? first.resultInfo.totalCount : undefined;
       totals[status] = totalCount ?? null;
@@ -229,10 +240,8 @@ const make = Effect.gen(function* () {
         slot,
         limit: Math.floor(MANAGED_ENDPOINT_SWEEP_LIST_REQUEST_LIMIT / 2) - 1,
       });
-      const responses = [
-        first,
-        ...(yield* Effect.forEach(pages, listPage, { concurrency: "unbounded" })),
-      ];
+      const later = yield* Effect.forEach(pages, listPage, { concurrency: "unbounded" });
+      const responses = [first, ...later.filter((response) => response !== undefined)];
       if (
         totalCount !== undefined &&
         Math.ceil(totalCount / MANAGED_ENDPOINT_SWEEP_PAGE_SIZE) > responses.length
