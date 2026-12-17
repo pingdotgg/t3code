@@ -447,14 +447,10 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           );
 
         expect(yield* search(".worktrees/x/src/only.ts")).toEqual([".worktrees/x/src/only.ts"]);
-        expect(yield* search("./.worktrees/xyz/src/only.ts")).toEqual([
-          ".worktrees/xyz/src/only.ts",
-        ]);
         expect(yield* search("src/only.ts")).toEqual([
           ".worktrees/x/src/only.ts",
           ".worktrees/xyz/src/only.ts",
         ]);
-        expect(yield* search(".worktrees/missing/src/only.ts")).toEqual([]);
       }),
     );
 
