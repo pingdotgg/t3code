@@ -35,8 +35,10 @@ export const isHostedAppPairingUrl = (value: string) => {
 /** This page's own pairing URL; a loopback page or the desktop's app:// one no device can open. */
 export const currentOriginPairingUrl = (credential: string, href: string): string | null => {
   const url = new URL("/pair", href);
+  // Every `.localhost` name resolves to loopback (RFC 6761), so it names the scanning device.
   return (url.protocol !== "http:" && url.protocol !== "https:") ||
-    isLocalLoopbackHost(url.hostname)
+    isLocalLoopbackHost(url.hostname) ||
+    /(?:^|\.)localhost\.?$/u.test(url.hostname)
     ? null
     : setPairingTokenOnUrl(url, credential).toString();
 };
