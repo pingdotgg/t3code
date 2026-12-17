@@ -17391,8 +17391,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               "USING COVERING INDEX orchestration_v2_projection_run_attempts_root_latest_idx",
             );
 
-            const nodeQuery = traced.statements.find((statement) =>
-              statement.includes("orchestration_v2_projection_nodes_thread_run_idx"),
+            const nodeQuery = traced.statements.find(
+              (statement) =>
+                statement.includes("orchestration_v2_projection_nodes_root_idx") &&
+                !statement.includes("orchestration_v2_projection_turn_items"),
             );
             assert.isDefined(nodeQuery);
             const nodePlan = (yield* sql.unsafe<{ readonly detail: string }>(
@@ -17402,7 +17404,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               .join("\n");
             assert.include(
               nodePlan,
-              "USING COVERING INDEX orchestration_v2_projection_nodes_thread_run_idx",
+              "USING COVERING INDEX orchestration_v2_projection_nodes_root_idx (node_id=?)",
             );
 
             return { page, bucketCountQuery: bucketCountQuery! };

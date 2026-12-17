@@ -3,7 +3,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 /**
  * Two-level ordinal bucket counts (`>> 10` fine, `>> 26` coarse, matching `ProjectionStore.ts`)
- * and covering run-attempt / node indexes for bounded history pagination reads.
+ * and a covering run-attempt index for bounded history pagination reads.
  */
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -99,13 +99,5 @@ export default Effect.gen(function* () {
     ON orchestration_v2_projection_run_attempts(
       run_id, root_node_id, attempt_ordinal DESC, attempt_id, status
     )
-  `;
-
-  // Extends the (thread_id, run_id) index under the same name so window node-root lookups cluster
-  // by run while existing INDEXED BY hints keep resolving.
-  yield* sql`DROP INDEX IF EXISTS orchestration_v2_projection_nodes_thread_run_idx`;
-  yield* sql`
-    CREATE INDEX orchestration_v2_projection_nodes_thread_run_idx
-    ON orchestration_v2_projection_nodes(thread_id, run_id, node_id, root_node_id)
   `;
 });

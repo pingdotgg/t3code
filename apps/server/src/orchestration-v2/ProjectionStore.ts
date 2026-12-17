@@ -9452,47 +9452,34 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }
       }
 
-      const nodeRootByNodeId = new Map<string, string | null>();
+      const nodeRootByNodeId = new Map<string, string>();
       if (options.includePersistentOutput && latestAttemptByRunRoot.size > 0) {
-        const neededRunIds = new Set<string>();
         const neededNodeIds = new Set<string>();
         for (const row of rows) {
           if (
-            row.run_id === null ||
-            row.node_id === null ||
-            !latestAttemptByRunRoot.has(row.run_id)
+            row.node_id !== null &&
+            row.run_id !== null &&
+            latestAttemptByRunRoot.has(row.run_id)
           ) {
-            continue;
+            neededNodeIds.add(row.node_id);
           }
-          neededRunIds.add(row.run_id);
-          neededNodeIds.add(row.node_id);
         }
-        if (neededRunIds.size > 0) {
-          const clustered = yield* sql<{
-            readonly node_id: string;
+        if (neededNodeIds.size > 0) {
+          // A LEFT JOIN keeps json_each outermost: a WHERE on node, or a CROSS JOIN with this
+          // partial index hint, lets SQLite scan the node index instead of probing each id.
+          const nodes = yield* sql<{
+            readonly node_id: string | null;
             readonly root_node_id: string | null;
           }>`
             SELECT node.node_id, node.root_node_id
-            FROM json_each(${encodeIdList([...neededRunIds])}) AS wanted
-            CROSS JOIN orchestration_v2_projection_nodes AS node
-              INDEXED BY orchestration_v2_projection_nodes_thread_run_idx
-              ON node.thread_id = ${threadId} AND node.run_id = wanted.value`;
-          for (const node of clustered) nodeRootByNodeId.set(node.node_id, node.root_node_id);
-          const missingNodeIds = [...neededNodeIds].filter(
-            (nodeId) => !nodeRootByNodeId.has(nodeId),
-          );
-          if (missingNodeIds.length > 0) {
-            const fallback = yield* sql<{
-              readonly node_id: string;
-              readonly root_node_id: string;
-            }>`
-              SELECT node.node_id, node.root_node_id
-              FROM json_each(${encodeIdList(missingNodeIds)}) AS wanted
-              LEFT JOIN orchestration_v2_projection_nodes AS node
-                INDEXED BY orchestration_v2_projection_nodes_root_idx
-                ON node.node_id = wanted.value AND node.root_node_id IS NOT NULL
-              WHERE node.node_id IS NOT NULL`;
-            for (const node of fallback) nodeRootByNodeId.set(node.node_id, node.root_node_id);
+            FROM json_each(${encodeIdList([...neededNodeIds])}) AS wanted
+            LEFT JOIN orchestration_v2_projection_nodes AS node
+              INDEXED BY orchestration_v2_projection_nodes_root_idx
+              ON node.node_id = wanted.value AND node.root_node_id IS NOT NULL`;
+          for (const node of nodes) {
+            if (node.node_id !== null && node.root_node_id !== null) {
+              nodeRootByNodeId.set(node.node_id, node.root_node_id);
+            }
           }
         }
       }
