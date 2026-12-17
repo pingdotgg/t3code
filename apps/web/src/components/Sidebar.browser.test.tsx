@@ -1530,7 +1530,9 @@ describe("sidebar thread group collapse", () => {
     vi.mocked(useQuietThreadShells).mockReturnValue(threads(["kept"], ["other-1", "other-2"]));
     await screen.rerender(ui());
     await vi.waitFor(() => {
-      expect(screen.container.querySelector('[data-testid="sidebar-snoozed-header"]')).not.toBeNull();
+      expect(
+        screen.container.querySelector('[data-testid="sidebar-snoozed-header"]'),
+      ).not.toBeNull();
     });
     expect(listed()).toEqual(["kept"]);
 

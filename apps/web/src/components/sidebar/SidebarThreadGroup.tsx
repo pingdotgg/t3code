@@ -250,7 +250,9 @@ export function useSidebarOutlines(input: {
       [...outlines.values()].map((outline) => [outline.group.id, outline]),
     ),
     toggleGroup,
-    orderedThreadKeys: threadKeys.filter((key) => !outlineHidesRow(outlines.get(key), key, routeKey)),
+    orderedThreadKeys: threadKeys.filter(
+      (key) => !outlineHidesRow(outlines.get(key), key, routeKey),
+    ),
   };
 }
 
