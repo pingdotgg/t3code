@@ -12226,7 +12226,6 @@
   "33a9e42f7fd97095": "Resize workspace rows",
   "5ba01efd672a020f": "Use up to four main threads in one workspace on wide screens.",
   "2e27d966cb784887": "Split Workspace",
-  "486196d917bcf283": "beta split panels multiple threads side by side",
   "cfdf8054912808e0": "Open to the side",
   "22010a342e747c37": "Where should the new thread open?",
   "1ffa917d5aac3b03": "Open another panel to keep all current conversations visible.",
@@ -12235,5 +12234,7 @@
   "0497b87a98cd1296": "New threads open in a new panel",
   "6bdab0cbc74dc73c": "New threads open in the active panel",
   "716723cfbdee52ff": "Ask again when creating a thread",
-  "702686f194689cec": "Don't ask again"
+  "702686f194689cec": "Don't ask again",
+  "8dabb545ec882201": "beta split panels multiple threads side by side dim inactive opacity",
+  "e5e1352f7cc0393e": "Dim inactive panels"
 }

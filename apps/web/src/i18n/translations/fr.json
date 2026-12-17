@@ -12826,7 +12826,6 @@
   "33a9e42f7fd97095": "Redimensionner les lignes de l’espace de travail",
   "5ba01efd672a020f": "Sur les écrans larges, utilisez jusqu’à quatre fils principaux dans un même espace de travail.",
   "2e27d966cb784887": "Espace de travail divisé",
-  "486196d917bcf283": "bêta diviser panneaux plusieurs fils côte à côte",
   "cfdf8054912808e0": "Ouvrir à côté",
   "22010a342e747c37": "Où ouvrir le nouveau fil ?",
   "1ffa917d5aac3b03": "Ouvrez un autre panneau pour garder toutes les conversations en cours visibles.",
@@ -12835,5 +12834,7 @@
   "0497b87a98cd1296": "Les nouveaux fils s’ouvrent dans un nouveau panneau",
   "6bdab0cbc74dc73c": "Les nouveaux fils s’ouvrent dans le panneau actif",
   "716723cfbdee52ff": "Redemander à la création d’un fil",
-  "702686f194689cec": "Ne plus demander"
+  "702686f194689cec": "Ne plus demander",
+  "8dabb545ec882201": "bêta diviser panneaux plusieurs fils côte à côte estomper inactifs opacité",
+  "e5e1352f7cc0393e": "Estomper les panneaux inactifs"
 }

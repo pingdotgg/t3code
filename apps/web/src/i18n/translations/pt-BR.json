@@ -12717,7 +12717,6 @@
   "33a9e42f7fd97095": "Redimensionar linhas do espaço de trabalho",
   "5ba01efd672a020f": "Em telas largas, use até quatro threads principais em um único espaço de trabalho.",
   "2e27d966cb784887": "Espaço de trabalho dividido",
-  "486196d917bcf283": "beta dividir painéis várias threads lado a lado",
   "cfdf8054912808e0": "Abrir ao lado",
   "22010a342e747c37": "Onde você quer abrir a nova conversa?",
   "1ffa917d5aac3b03": "Abra outro painel para manter todas as conversas atuais visíveis.",
@@ -12726,5 +12725,7 @@
   "0497b87a98cd1296": "Novas conversas são abertas em um novo painel",
   "6bdab0cbc74dc73c": "Novas conversas são abertas no painel ativo",
   "716723cfbdee52ff": "Voltar a perguntar ao criar uma conversa",
-  "702686f194689cec": "Não perguntar novamente"
+  "702686f194689cec": "Não perguntar novamente",
+  "8dabb545ec882201": "beta dividir painéis várias threads lado a lado esmaecer inativos opacidade",
+  "e5e1352f7cc0393e": "Esmaecer painéis inativos"
 }

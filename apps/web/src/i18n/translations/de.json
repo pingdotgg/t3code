@@ -13006,7 +13006,6 @@
   "33a9e42f7fd97095": "Zeilenhöhe im Arbeitsbereich ändern",
   "5ba01efd672a020f": "Auf breiten Bildschirmen kannst du bis zu vier Hauptthreads in einem Arbeitsbereich nutzen.",
   "2e27d966cb784887": "Geteilter Arbeitsbereich",
-  "486196d917bcf283": "Beta teilen Panels mehrere Threads nebeneinander",
   "cfdf8054912808e0": "Daneben öffnen",
   "22010a342e747c37": "Wo soll der neue Thread geöffnet werden?",
   "1ffa917d5aac3b03": "Öffne einen weiteren Bereich, damit alle aktuellen Unterhaltungen sichtbar bleiben.",
@@ -13015,5 +13014,7 @@
   "0497b87a98cd1296": "Neue Threads öffnen sich in einem neuen Bereich",
   "6bdab0cbc74dc73c": "Neue Threads öffnen sich im aktiven Bereich",
   "716723cfbdee52ff": "Beim Erstellen eines Threads wieder fragen",
-  "702686f194689cec": "Nicht erneut fragen"
+  "702686f194689cec": "Nicht erneut fragen",
+  "8dabb545ec882201": "Beta teilen Panels mehrere Threads nebeneinander abdunkeln inaktiv Deckkraft",
+  "e5e1352f7cc0393e": "Inaktive Bereiche abdunkeln"
 }

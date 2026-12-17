@@ -1,6 +1,7 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { useSyncExternalStore } from "react";
 
 import { DraftId } from "./lib/draftId";
 import { readLocalStorageValue, setLocalStorageItem } from "./hooks/useLocalStorage";
@@ -125,8 +126,27 @@ export function readSplitDraftIds(): ReadonlySet<string> {
   );
 }
 
+const layoutListeners = new Set<() => void>();
+
+function subscribeSplitLayout(listener: () => void) {
+  layoutListeners.add(listener);
+  return () => {
+    layoutListeners.delete(listener);
+  };
+}
+
+/** The open panels' thread keys in panel order, one per line so the snapshot stays stable. */
+export function useSplitPaneKeys() {
+  return useSyncExternalStore(subscribeSplitLayout, () =>
+    readSplitLayout()
+      .panes.map((pane) => splitTargetKey(pane.target))
+      .join("\n"),
+  );
+}
+
 export function saveSplitLayout(layout: SplitLayout) {
   liveLayout = layout;
+  for (const listener of layoutListeners) listener();
   try {
     setLocalStorageItem(storageKey, layout, layoutSchema);
   } catch {
@@ -234,6 +254,7 @@ export function promoteSplitPane(layout: SplitLayout, id: string, threadRef: Sco
 }
 
 export const SPLIT_OPEN_EVENT = "t3code:split-open";
+export const SPLIT_JUMP_EVENT = "t3code:split-jump";
 export const SPLIT_NEW_THREAD_EVENT = "t3code:split-new-thread";
 const SPLIT_NEW_THREAD_DRAG_TYPE = "application/x-t3code-new-split-thread";
 

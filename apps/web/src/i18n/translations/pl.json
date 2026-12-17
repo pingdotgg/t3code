@@ -13538,7 +13538,6 @@
   "33a9e42f7fd97095": "Zmień wysokość wierszy obszaru roboczego",
   "5ba01efd672a020f": "Na szerokich ekranach możesz używać do czterech głównych wątków w jednym obszarze roboczym.",
   "2e27d966cb784887": "Podzielony obszar roboczy",
-  "486196d917bcf283": "beta podział panele wiele wątków obok siebie",
   "cfdf8054912808e0": "Otwórz obok",
   "22010a342e747c37": "Gdzie otworzyć nowy wątek?",
   "1ffa917d5aac3b03": "Otwórz kolejny panel, aby wszystkie bieżące rozmowy pozostały widoczne.",
@@ -13547,5 +13546,7 @@
   "0497b87a98cd1296": "Nowe wątki otwierają się w nowym panelu",
   "6bdab0cbc74dc73c": "Nowe wątki otwierają się w aktywnym panelu",
   "716723cfbdee52ff": "Pytaj ponownie przy tworzeniu wątku",
-  "702686f194689cec": "Nie pytaj ponownie"
+  "702686f194689cec": "Nie pytaj ponownie",
+  "8dabb545ec882201": "beta podział panele wiele wątków obok siebie przygaszanie nieaktywne krycie",
+  "e5e1352f7cc0393e": "Przygaszaj nieaktywne panele"
 }
