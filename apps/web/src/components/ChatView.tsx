@@ -20,7 +20,6 @@ import {
 import {
   deriveAvailableRevertTurnCounts,
   hasThreadStartCheckpoint,
-  deriveThreadPendingBackgroundTasks,
   presentThreadShellFromProjection,
 } from "./ChatView.logic";
 import { usePullRequestDraftThread } from "./chat/usePullRequestDraftThread";
@@ -127,6 +126,7 @@ import {
   deriveLatestThreadRun,
   presentProviderStarting,
   pendingProviderStartup,
+  deriveThreadPendingBackgroundTasks,
   deriveThreadStructureRuntime,
   limitRecoveryOwnsSnooze,
 } from "@t3tools/client-runtime/state/thread-execution";
@@ -145,6 +145,7 @@ import {
   codexFeedbackMessage,
   deriveWorkspaceMutationId,
   isCompleteTurnItemRow,
+  resolveThreadSyncPhase,
   shouldShowLoadEarlierControl,
   type CodexFeedbackSubmission,
 } from "@t3tools/client-runtime/state/threads";
@@ -411,7 +412,6 @@ import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
-import { resolveThreadSyncPhase } from "../threadSync";
 import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
 import {
   deriveLatestContextWindowSnapshot,

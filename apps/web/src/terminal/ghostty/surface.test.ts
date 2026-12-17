@@ -5,8 +5,13 @@ import {
   nextTerminalAttachSeedState,
 } from "@t3tools/client-runtime/state/terminal";
 import { synchronizeTerminalSession } from "../../components/ThreadTerminalDrawer";
+import { webGhosttyHost } from "./host";
 
-import { GhosttyTerminalCore, type GhosttyCell, type GhosttyRow } from "./core";
+import {
+  GhosttyTerminalCore,
+  type GhosttyCell,
+  type GhosttyRow,
+} from "@t3tools/terminal-ghostty/core";
 import {
   advanceTerminalSelectionClickSequence,
   applyTerminalCopyEvent,
@@ -18,11 +23,11 @@ import {
   type GhosttyTerminalSurfaceOptions,
 } from "./surface";
 
-vi.mock("./vendor/ghostty-vt.wasm?url", async () => ({
-  default: (await import("./vendor/ghostty-vt.wasm?inline")).default,
+vi.mock("@t3tools/terminal-ghostty/vendor/ghostty-vt.wasm?url", async () => ({
+  default: (await import("@t3tools/terminal-ghostty/vendor/ghostty-vt.wasm?inline")).default,
 }));
-vi.mock("./vendor/ghostty-write-pty.wasm?url&no-inline", async () => ({
-  default: (await import("./vendor/ghostty-write-pty.wasm?inline")).default,
+vi.mock("@t3tools/terminal-ghostty/vendor/ghostty-write-pty.wasm?url&no-inline", async () => ({
+  default: (await import("@t3tools/terminal-ghostty/vendor/ghostty-write-pty.wasm?inline")).default,
 }));
 
 describe("GhosttyTerminalSurface visibility", () => {
@@ -249,6 +254,7 @@ describe("GhosttyTerminalSurface visibility", () => {
       },
       async create(options: Partial<GhosttyTerminalSurfaceOptions> = {}) {
         const surface = await GhosttyTerminalSurface.create(mount as unknown as HTMLElement, {
+          host: webGhosttyHost,
           theme: {
             foreground: { r: 255, g: 255, b: 255 },
             background: { r: 0, g: 0, b: 0 },

@@ -3,10 +3,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
 import { useNavigation } from "@react-navigation/native";
 import {
-  claimThreadOpen,
   filterSearchableThreads,
   nextShownOrder,
-  threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
@@ -86,6 +84,7 @@ import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
+import { threadOpens } from "../../state/threadOpens";
 
 const PALETTE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "commandPalette",
@@ -556,7 +555,7 @@ export function CommandPalette(props: {
           .map((label) => `\u2068${label}\u2069`)
           .join(" · "),
         searchTerms: [],
-        threadSearch: threadSearchSubject(
+        threadSearch: threadOpens.subject(
           thread,
           project?.isScratch ? null : project?.title,
           environments.length > 1 ? environment : null,
@@ -655,7 +654,7 @@ export function CommandPalette(props: {
     if (messageId) requestThreadMessageJump(item.key, messageId);
     // A pick sends its open with the query, always, so the server records it;
     // the thread screen then skips its own open. The open thread is no pick.
-    if (thread && !item.secondary) claimThreadOpen(thread.environmentId, thread.id, Date.now());
+    if (thread && !item.secondary) threadOpens.claim(thread.environmentId, thread.id, Date.now());
     if (thread && thread.lastVisitedAt !== undefined && !item.secondary) {
       void visitThread({
         environmentId: thread.environmentId,

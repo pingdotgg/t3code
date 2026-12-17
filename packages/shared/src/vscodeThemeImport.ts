@@ -1,24 +1,28 @@
 import { parse, type ParseError } from "jsonc-parser";
-import { type M, mSource, msg } from "gt-react";
-
-import { translatableError } from "@t3tools/client-runtime/errors";
+import { mSource, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import {
   createVividThemeColors,
   getStandardThemeColors,
+  readableThemeColorOn,
+  themeColorToHex,
+} from "./themeColors.ts";
+import {
   getThemeModes,
   isReservedThemeId,
+  localizedError,
   parseThemeFile,
-  readableThemeColorOn,
   renameTheme,
-  themeColorToHex,
   themeIdFromName,
   THEME_FILE_VERSION,
-  type ThemeAppearance,
-  type ThemeColorRole,
-  type ThemeDefinition,
-} from "./themePalette";
-import type { ThemeSyntax } from "@t3tools/shared/themePalettes";
+} from "./themeFile.ts";
+import type {
+  ThemeAppearance,
+  ThemeColorRole,
+  ThemeDefinition,
+  ThemeSyntax,
+} from "./themePalettes.ts";
 
 type VsCodeRgba = { r: number; g: number; b: number; a: number };
 type VsCodeRgb = { r: number; g: number; b: number };
@@ -226,13 +230,13 @@ export function isVsCodeThemeFile(value: unknown): boolean {
   return hasWorkbenchColors || Array.isArray(value.tokenColors);
 }
 
-export function parseThemeImport(source: string, m: M = mSource): ThemeDefinition {
+export function parseThemeImport(source: string, resolve: M = mSource): ThemeDefinition {
   const errors: ParseError[] = [];
   const value: unknown = parse(source, errors, { allowTrailingComma: true });
-  if (errors.length > 0) throw translatableError(msg("That theme file is not valid JSON."));
+  if (errors.length > 0) throw localizedError(resolve, msg("That theme file is not valid JSON."));
   return isVsCodeThemeFile(value)
-    ? parseVsCodeThemeFile(value, m)
-    : parseThemeFile(JSON.parse(source));
+    ? parseVsCodeThemeFile(value, resolve)
+    : parseThemeFile(JSON.parse(source), resolve);
 }
 
 function resolveAppearance(value: Record<string, unknown>, canvas: VsCodeRgb): ThemeAppearance {
@@ -252,27 +256,33 @@ export function humanizeThemeName(raw: string): string {
     .join(" ");
 }
 
-const themeNameGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+let graphemeSegmenter: Intl.Segmenter | undefined;
+// Created on first use: only the web clients import this module, and Hermes lacks Intl.Segmenter.
+const themeNameGraphemes = (value: string) =>
+  // oxlint-disable-next-line t3code/no-hermes-unsupported-apis -- web-only subpath export
+  (graphemeSegmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" })).segment(value);
+
 export function truncateThemeName(value: string): string {
   let end = 0;
-  for (const { index, segment } of themeNameGraphemes.segment(value)) {
+  for (const { index, segment } of themeNameGraphemes(value)) {
     if (index + segment.length > 48) return value.slice(0, end);
     end = index + segment.length;
   }
   return value;
 }
 
-function resolveName(value: Record<string, unknown>, m: M): string {
+function resolveName(value: Record<string, unknown>, resolve: M): string {
   for (const candidate of [value.displayName, value.name]) {
     if (typeof candidate !== "string") continue;
     const truncated = truncateThemeName(humanizeThemeName(candidate));
     if (truncated.length > 0) return truncated;
   }
-  return m(msg("VS Code theme"));
+  return resolve(msg("VS Code theme"));
 }
 
-export function parseVsCodeThemeFile(value: unknown, m: M = mSource): ThemeDefinition {
-  if (!isRecord(value)) throw translatableError(msg("Theme files must contain a JSON object."));
+export function parseVsCodeThemeFile(value: unknown, resolve: M = mSource): ThemeDefinition {
+  if (!isRecord(value))
+    throw localizedError(resolve, msg("Theme files must contain a JSON object."));
   const colors = isRecord(value.colors) ? value.colors : {};
 
   const pick = (...keys: ReadonlyArray<string>): VsCodeRgba | null => {
@@ -289,7 +299,8 @@ export function parseVsCodeThemeFile(value: unknown, m: M = mSource): ThemeDefin
 
   const canvasColor = pick("editor.background", "editorPane.background");
   if (!canvasColor) {
-    throw translatableError(
+    throw localizedError(
+      resolve,
       msg(
         'That VS Code theme has no "editor.background" color, so there is nothing to build a palette from.',
       ),
@@ -476,21 +487,24 @@ export function parseVsCodeThemeFile(value: unknown, m: M = mSource): ThemeDefin
   );
   overrides.accentForeground = readableOn(accentHex, derived.accentForeground, "button.foreground");
 
-  const name = resolveName(value, m);
+  const name = resolveName(value, resolve);
   const generatedId = themeIdFromName(name);
   const syntax = parseTokenColors(
     value.tokenColors,
     canvas,
     solidOver(canvas, "editor.foreground", "foreground"),
   );
-  return parseThemeFile({
-    version: THEME_FILE_VERSION,
-    ...(isReservedThemeId(generatedId) ? { id: `${generatedId}-vscode` } : {}),
-    name,
-    appearance,
-    colors: { ...derived, ...overrides },
-    ...(syntax ? { syntax: { [appearance]: syntax } } : {}),
-  });
+  return parseThemeFile(
+    {
+      version: THEME_FILE_VERSION,
+      ...(isReservedThemeId(generatedId) ? { id: `${generatedId}-vscode` } : {}),
+      name,
+      appearance,
+      colors: { ...derived, ...overrides },
+      ...(syntax ? { syntax: { [appearance]: syntax } } : {}),
+    },
+    resolve,
+  );
 }
 
 export function pairVsCodeThemes(
@@ -558,7 +572,7 @@ export function pairVsCodeThemes(
 
 export function numberedThemeName(label: string, suffix: string): string {
   const suffixId = themeIdFromName(suffix);
-  const base = Array.from(themeNameGraphemes.segment(label), ({ segment }) => segment);
+  const base = Array.from(themeNameGraphemes(label), ({ segment }) => segment);
   while (base.length > 0) {
     const stem = base.join("").trimEnd();
     const name = `${stem}${suffix}`;

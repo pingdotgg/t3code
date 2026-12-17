@@ -7,6 +7,23 @@ export type RankedSearchResult<T> = {
 // A dot is only a prefix as "./" or "../"; ".github" and ".env" name dotfiles.
 export const PATH_QUERY_PREFIX_PATTERN = /^(?:[@/]|\.{1,2}(?=\/|$))+/;
 
+const NON_ASCII = /[^\x00-\x7f]/;
+
+/** Accents dropped, lower case, spaces collapsed: for matching names as typed. */
+export function normalizeSearchText(value: string): string {
+  // ASCII is unchanged by NFKD, mark removal, and the final-sigma fold.
+  if (!NON_ASCII.test(value)) {
+    return value.toLowerCase().replace(/\s+/g, " ").trim();
+  }
+  return value
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/ς/g, "σ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function normalizeSearchQuery(
   input: string,
   options?: {
