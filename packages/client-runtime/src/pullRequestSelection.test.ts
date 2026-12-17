@@ -47,6 +47,16 @@ describe("pull request selection draft", () => {
     expect(changeBatches([])).toEqual([]);
   });
 
+  it("matches Greek final sigma inside labels and descriptions like the PR filters", () => {
+    const labels = [
+      { name: "ΚΟΣΜΟΣ", description: null },
+      { name: "help", description: "κόσμος" },
+      { name: "other", description: null },
+    ];
+    expect(matchingPullRequestLabels(labels, "ΚΟΣ")).toEqual([labels[0]]);
+    expect(matchingPullRequestLabels(labels, "κός")).toEqual([labels[1]]);
+  });
+
   it("finds labels by names and descriptions typed without their accents", () => {
     const label = (name: string, description: string | null = null) => ({
       name,
