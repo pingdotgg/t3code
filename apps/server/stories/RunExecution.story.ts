@@ -161,6 +161,49 @@ describe("Spec: Run Execution", () => {
     },
   );
 
+  it.effect.each([true, false] as const)(
+    "records lost background work on idle session exit and wakes only when awaited (%s)",
+    (awaited) => {
+      const idleExitStory = Story.make({
+        name: `idle-exit-bg-${String(awaited)}`,
+        providers: {
+          claudeAgent: { driver: "claudeAgent", backgroundTasksEndWithProcess: true },
+        },
+      });
+      const t1 = Thread.ref(`idle-exit-bg-${String(awaited)}`);
+      const taskId = "b8sleep180";
+      return idleExitStory(
+        Story.runningTurn(t1, "Sleep 180 seconds in the background and wait for it."),
+        Story.emit(
+          Provider.backgroundTasks(t1, [
+            {
+              taskId,
+              kind: "command",
+              description: "sleep 180",
+              ...(awaited ? { awaited: true } : {}),
+            },
+          ]),
+        ),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.emit(Provider.streamEnded(t1)),
+        ...(awaited
+          ? [
+              Story.turnStarts(t1, new RegExp(taskId)),
+              Story.emit(Provider.turnCompleted(t1)),
+              Story.runs(t1, ["completed", "completed"]),
+            ]
+          : [Story.runs(t1, ["completed"])]),
+        Story.projection(t1, (p) => {
+          assert.deepEqual(
+            p.runs[0]?.restartCancelledBackgroundWork?.map((work) => work.id),
+            [taskId],
+          );
+          assert.equal(p.messages.filter((message) => message.createdBy === "user").length, 1);
+        }),
+      );
+    },
+  );
+
   it.effect("settles a run's native children when a workspace handoff ends its root turn", () => {
     const parent = Thread.ref("handoff-parent");
     const child = Thread.ref("handoff-child");

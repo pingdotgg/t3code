@@ -97,10 +97,12 @@ export interface Target {
  * time. Functions and symbols are read from those ASTs, not serialized.
  * Suspend thunks are not evaluated during generation; their contents and other
  * unsupported nodes use the interpreter.
- * Installation replaces generated entries, but parsers that already captured
- * older entries keep them. Type-side and flipped ASTs are separate registry
- * keys; generate and install them separately when needed. Importing the
- * generated module alone does not install anything.
+ * Installation preserves existing compiled dependencies. If you explicitly
+ * target a dependency and the compiler generates a decoder for it, installation
+ * replaces its entry. Parsers that captured older entries keep them.
+ * Type-side and flipped ASTs are separate registry keys; generate and install
+ * them separately when needed. Importing the generated module alone does not
+ * install anything.
  * In particular, target `SchemaAST.toType(schema.ast)` with `make` to prepare
  * construction when it differs from the encoded root. Target
  * `SchemaAST.flip(schema.ast)` with `decode` to prepare encoding. Unsupported
@@ -214,12 +216,15 @@ export const compile = (targets: ReadonlyArray<Target>): string => {
     }
   }
 
+  const explicitTargets = new Set<SchemaAST.AST>()
   targets.forEach((target, index) => {
+    if (target.operations.length === 0) return
+    explicitTargets.add(target.ast)
     for (const operation of operationOrder) {
       if (target.operations.includes(operation)) visit(target.ast, `asts[${index}]`, operation)
     }
   })
-  for (const plan of seen.values()) {
+  for (const [ast, plan] of seen) {
     bindings.push(`const ${plan.name}=${plan.reference};`)
     const source = compiler(plan.sources)
     if (source !== undefined) {
@@ -229,7 +234,8 @@ export const compile = (targets: ReadonlyArray<Target>): string => {
         factoryNames.set(source, factory)
         factories.push(`function ${factory}(ast,resolve,operation){const R=runtime;${source}}`)
       }
-      installations.push(`${helper("setCompiler")}(${plan.name},${factory});`)
+      const install = explicitTargets.has(ast) ? "setCompiler" : "setCompilerDependency"
+      installations.push(`${helper(install)}(${plan.name},${factory});`)
     }
   }
   return [

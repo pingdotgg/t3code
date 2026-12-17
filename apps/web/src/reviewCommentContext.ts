@@ -77,7 +77,9 @@ export function buildFileReviewComment(input: {
   const startLine = Math.max(1, Math.min(input.startLine, input.endLine));
   const endLine = Math.max(startLine, Math.max(input.startLine, input.endLine));
   // Lines break where the editor breaks them: at `\n`, `\r\n` and a lone `\r`.
-  const selectedLines = input.contents.split(/\r\n|\r|\n/).slice(startLine - 1, endLine);
+  const selectedLines = input.contents
+    .split(/\r\n|\r|\n/, Math.min(endLine, 0xffffffff))
+    .slice(startLine - 1);
   const trimmedText = input.text.trim();
   const sectionId = `file:${input.filePath}`;
   return {
@@ -100,7 +102,7 @@ export function buildFileReviewComment(input: {
 }
 
 function stripTrailingNewline(value: string): string {
-  return value.endsWith("\n") ? value.slice(0, -1) : value;
+  return value.replace(/\r?\n$|\r$/, "");
 }
 
 function buildDiffReviewLines(
@@ -448,6 +450,19 @@ function formatDiffReviewRangeLabel(lines: ReadonlyArray<DiffExcerptLine>): stri
   return firstNumber === lastNumber
     ? `${marker}${firstNumber}`
     : `${marker}${firstNumber} to ${marker}${lastNumber}`;
+}
+
+/** The endpoint drawn lower in stacked view, where Pierre pins the comment button. */
+export function diffSelectionBottom(
+  fileDiff: FileDiffMetadata,
+  range: SelectedLineRange,
+): { lineNumber: number; side: SelectionSide | undefined } {
+  const start = { lineNumber: range.start, side: range.side };
+  const end = { lineNumber: range.end, side: range.endSide ?? range.side };
+  return findDiffReviewLineIndex(fileDiff, start.lineNumber, start.side) >
+    findDiffReviewLineIndex(fileDiff, end.lineNumber, end.side)
+    ? start
+    : end;
 }
 
 export function diffReviewSelectionId(fileKey: string, range: SelectedLineRange): string {

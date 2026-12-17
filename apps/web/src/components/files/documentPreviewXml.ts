@@ -28,6 +28,7 @@ const namespacePrefixes: Record<string, string> = {
   "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0": "svg",
   "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0": "presentation",
   "http://openoffice.org/2010/draw": "drawooo",
+  "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0": "loext",
   "http://www.w3.org/1999/xlink": "xlink",
   "http://www.w3.org/1999/xhtml": "",
   "http://www.idpf.org/2007/opf": "",
@@ -159,7 +160,9 @@ export function text(node: XmlNode): string {
     const reading = node.children.map(text).join("");
     return reading.trim() ? `(${reading})` : "";
   }
-  return node.name === "#text" ? node.text : node.children.map(text).join("");
+  if (node.name === "#text") return node.text;
+  if (node.children.length === 1) return text(node.children[0]!);
+  return node.children.map(text).join("");
 }
 // A plain-text title cannot place an XHTML ruby reading above its base, so keep it in
 // brackets, as an <rp> fallback would, unless the book already gives <rp> brackets.

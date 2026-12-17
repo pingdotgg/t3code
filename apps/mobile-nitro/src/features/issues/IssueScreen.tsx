@@ -15,7 +15,7 @@ import { AsyncResult } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import {
@@ -523,10 +523,9 @@ function LinkedThreadsRow(props: Rows["linkedThreads"]) {
 /** apps/mobile's WorkflowRunsAbout under the linked threads: the runs about this issue. */
 function WorkflowRunsRow(props: Rows["workflowRuns"]) {
   const { params } = useIssueContext();
-  const { environmentId, input } = issueTarget(params);
+  const { input } = issueTarget(params);
   return (
     <WorkflowRunsAbout
-      environmentId={environmentId}
       item={{
         subject: props.detail.url,
         issue: { ...input, host: params.host ?? props.detail.host },
@@ -797,7 +796,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
       });
   };
 
-  const [rows] = useState(() => createListDataSource<Rows>());
+  const [rows] = useState(() => new ListDataSource<Rows>());
   const canReact = access?.react === true;
   const shownError = mutationError ?? olderCommentsError ?? (detail ? detailError : null);
 
