@@ -13368,67 +13368,7 @@
       "v": "v"
     }
   ],
-  "68597236ccd42185": [["pct"], "% cache · BYO sub"],
-  "443d5c52dc005bbd": [["pct"], "% cache · ", ["amount"], " saved · BYO sub"],
   "99893256bc171fd8": "Code Wrapped",
-  "eccddbec0223f2bc": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "% FRESH"
-  ],
-  "42f032566d9dc2a2": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "% CACHED"
-  ],
-  "74507ade12eb7ef2": "1 PROMPT",
-  "f6176bb29ae856e5": "AGENT ACTIONS",
-  "f1c45ca870d7c8d6": "TOKENS PROCESSED",
-  "34c3a9159e0ff298": "API-EQUIVALENT VALUE",
-  "d8eb6be2eaa912d1": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " tokens processed"
-  ],
-  "348c66695219cb06": "Peak agents",
-  "9fd6d666750adc9c": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " threads ·",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " subagents"
-  ],
-  "2360ffcc942af636": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "% of prompts"
-  ],
-  "913964363f912c1a": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " solo · ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    "×"
-  ],
   "f86e230035fbc5eb": "Filtrar issues",
   "34bb3200495d37ad": "Filtrar pull requests",
   "51e4c77f8ed218f0": [
@@ -14494,7 +14434,6 @@
   "5234e37f28c1f6f1": "threads",
   "2b40652a58d7ef60": "SUA PERSONALIDADE DEV",
   "1b1d2ee157478e7c": ["Horário de pico · ", ["hour"]],
-  "c2aba98788afb139": ["Meu ", ["year"]],
   "af5d5f051cbd7966": "MODELO PRINCIPAL",
   "c941bec7d750a24a": "AGENT LEVERAGE",
   "70523e2d95fcf776": "agent actions executed.",
@@ -14514,7 +14453,6 @@
   "84766be232769a8c": "Sem prompts",
   "9ebac7dbd2f502bb": "ainda.",
   "c8a3e99799378b96": "Inicie uma conversa para começar.",
-  "5eb8c8980296dbfb": "Próximo",
   "7fac7f6b896f0afc": ["Wrapped ", ["year"]],
   "11cfcc662c90ba50": ["Code Wrapped ", ["year"]],
   "edb62033d5bb5ea0": "Ver meu ano",
@@ -14523,106 +14461,6 @@
   "4d820e4ff9ef13b2": "Veja seu ano em todas as máquinas conectadas",
   "115c69de3202f664": "Abrir",
   "ab54e301106724ea": "Fechar Wrapped",
-  "7ac89ba0b3b137c2": "Before Alpha",
-  "425d40282fb319c8": "Class of Beta",
-  "d6f4904f061fd98b": "Class of Alpha",
-  "eb8992acf5d4544f": "SUA ERA T3",
-  "d46104237a557973": [
-    "Primeira conversa salva · ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "aeabcefe05fef6c3": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " prompts ·",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " threads ·",
-    " ",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " active days"
-  ],
-  "62e9c1042298d66f": "prompts",
-  "c446865d1f4f2925": "threads",
-  "f83d432c2f599372": [
-    "Sequência de ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " dias · ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
-  "6316fb137a5ff54a": "PEAK CONCURRENCY",
-  "d4a101ef070613c1": "Peak agents at once.",
-  "6c8d2f58e1a29366": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " threads · ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " ",
-    "subagents"
-  ],
-  "9bc6f3eba0d9d094": "worked autonomously.",
-  "92555ca92bfa27b5": "24-HOUR DAYS",
-  "98b7766824fc6279": "40-HOUR WORKWEEKS",
-  "221a5ed552eee367": [
-    "LONGEST SOLO · ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "% OF A DAY"
-  ],
-  "46616ce1015f875c": "STOP PRESSED",
-  "37fffd5020f9803a": "SUA PERSONALIDADE DEV",
-  "7eedeeb47c05bca8": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " · ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " peak"
-  ],
-  "790531e866cded9a": "MODELO PRINCIPAL",
-  "689dcd1382738687": "AGENT LEVERAGE",
-  "8349fe6d3b34d5cd": "agent actions executed.",
-  "90cb5d2469dce24b": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " LINKED PRS"
-  ],
-  "74f44b168cceb15d": "Show $",
-  "70b672e4635a8b7e": "Hide $",
-  "cd8ccd4b937873e1": "Dark",
-  "fdd81c55ee7946f3": "Light",
-  "13488d9b83ff07dc": "Share",
-  "8dd9d6a52f3dd876": "Replay",
   "9db16884c1c9d324": "Back",
   "16728a3fd4420802": "Uma máquina",
   "224ba0d341d5ae9e": [
@@ -14653,13 +14491,6 @@
   "28de21c5967a60ff": "Sem prompts",
   "fe8402d57690f680": "ainda.",
   "f603a12cbb2dadaa": "Inicie uma conversa para começar.",
-  "ab13c5c335b86656": [
-    "Wrapped ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "0f8bee1d8602ddf7": "Reconnect",
   "39f4c68f8012fc31": "Get my year",
   "7d904f6a0af06682": "indisponível.",
