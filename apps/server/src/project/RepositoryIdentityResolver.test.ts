@@ -397,7 +397,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-cleared-url-test-",
+        prefix: "t2-repository-identity-cleared-url-test-",
       });
 
       yield* git(cwd, ["init"]);
@@ -468,7 +468,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       const path = yield* Path.Path;
       const makeRepository = Effect.fnUntraced(function* (name: string) {
         const dir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: `t3-repository-identity-${name}-`,
+          prefix: `t2-repository-identity-${name}-`,
         });
         yield* git(dir, ["init"]);
         return dir;
@@ -545,7 +545,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-relative-global-",
+        prefix: "t2-repository-identity-relative-global-",
       });
       yield* git(cwd, ["init"]);
 
@@ -783,7 +783,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const cwd = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-repository-identity-timeout-test-",
+          prefix: "t2-repository-identity-timeout-test-",
         });
         yield* git(cwd, ["init"]);
         yield* git(cwd, ["remote", "add", "origin", "git@github.com:T3Tools/t2code.git"]);

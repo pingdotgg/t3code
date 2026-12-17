@@ -7441,7 +7441,7 @@ index 947a9e2851ee8ccd744b029c1c0cbab0fc5965a5..17386eaed18f5e35a5b87c50124ee0c6
    }
    if (lines === undefined || lines === 0) {
 -    return "single-line";
-+    // T3: no hint for text that merely fits on one line today; most of it wraps at other widths
++    // T2: no hint for text that merely fits on one line today; most of it wraps at other widths
 +    // or in other languages, and the hint fired for hundreds of sites.
 +    return undefined;
    }

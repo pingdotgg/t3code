@@ -261,7 +261,7 @@ it.live("skips .git segments but keeps .gitignore and .github searchable", () =>
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const vcsProcess = yield* VcsProcess.VcsProcess;
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-git-segment-" });
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-search-git-segment-" });
     yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
     yield* fileSystem.makeDirectory(path.join(cwd, ".github"));
     yield* fileSystem.makeDirectory(path.join(cwd, "linked"));

@@ -34,7 +34,7 @@ it.effect("isolates provider bindings and preserves opaque credentials", () =>
     Effect.provide(
       ServerSecretStore.layer.pipe(
         Layer.provide(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-credential-store-" }),
+          ServerConfig.layerTest(process.cwd(), { prefix: "t2-provider-credential-store-" }),
         ),
         Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),

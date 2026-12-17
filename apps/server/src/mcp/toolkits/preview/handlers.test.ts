@@ -167,7 +167,7 @@ describe("claimPreviewRecording", () => {
       expect(yield* fileSystem.exists(pendingPath)).toBe(true);
     }).pipe(
       Effect.provide(
-        ServerConfig.layerTest(process.cwd(), { prefix: "t3-preview-recording-" }).pipe(
+        ServerConfig.layerTest(process.cwd(), { prefix: "t2-preview-recording-" }).pipe(
           Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
       ),

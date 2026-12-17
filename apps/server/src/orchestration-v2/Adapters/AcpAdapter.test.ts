@@ -3987,8 +3987,8 @@ describe("AcpAdapter", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const workspace = yield* fs.makeTempDirectoryScoped({ prefix: "t3-acp-edit-cwd-" });
-        const elsewhere = yield* fs.makeTempDirectoryScoped({ prefix: "t3-acp-edit-out-" });
+        const workspace = yield* fs.makeTempDirectoryScoped({ prefix: "t2-acp-edit-cwd-" });
+        const elsewhere = yield* fs.makeTempDirectoryScoped({ prefix: "t2-acp-edit-out-" });
         const inside = path.join(workspace, "src", "a.ts");
         const outside = path.join(elsewhere, "b.ts");
         const options = [

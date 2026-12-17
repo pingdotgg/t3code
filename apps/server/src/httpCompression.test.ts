@@ -318,7 +318,7 @@ describe("HTTP compression and SSE stream delivery", () => {
 // Blocks each of Node's 4 default libuv workers in open() on a FIFO, as a pending macOS privacy prompt does.
 const wedgeLibuvPool = Effect.acquireRelease(
   Effect.sync(() => {
-    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-libuv-wedge-"));
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t2-libuv-wedge-"));
     const fifos = Array.from({ length: 4 }, (_, index) => NodePath.join(dir, `fifo-${index}`));
     for (const fifo of fifos) NodeChildProcess.execFileSync("mkfifo", [fifo]);
     for (const fifo of fifos) NodeFS.open(fifo, "r", () => {});

@@ -955,7 +955,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: `t3-wire-bench-${mode}-` });
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: `t2-wire-bench-${mode}-` });
       const terminalCwd = path.join(tempDir, "workspace");
       const terminalLogsDir = path.join(tempDir, "terminal-logs");
       yield* fs.makeDirectory(terminalCwd, { recursive: true });
@@ -1007,7 +1007,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       const layerCoreServices = Layer.mergeAll(
         layerPersistence,
         ProjectStore.layer.pipe(Layer.provide(layerPersistence)),
-        ServerConfigModule.layerTest(terminalCwd, { prefix: `t3-wire-bench-cfg-${mode}-` }),
+        ServerConfigModule.layerTest(terminalCwd, { prefix: `t2-wire-bench-cfg-${mode}-` }),
         NodeCrypto.layer,
       ).pipe(Layer.provideMerge(NodeServices.layer));
 
@@ -1209,13 +1209,12 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         headPath: () => Effect.succeed(null),
       });
 
+      const layerAutoFetch = Layer.succeed(
+        VcsAutomaticFetchInterval.VcsAutomaticFetchInterval,
+        Effect.succeed(Duration.hours(1)),
+      );
       const layerVcs = VcsStatusBroadcaster.layer.pipe(
-        Layer.provide(
-          Layer.succeed(
-            VcsAutomaticFetchInterval.VcsAutomaticFetchInterval,
-            Effect.succeed(Duration.hours(1)),
-          ),
-        ),
+        Layer.provide(layerAutoFetch),
         Layer.provide(layerGitWorkflow),
       );
 

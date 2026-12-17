@@ -19,7 +19,7 @@ const layerFor = (mode: ServerConfig.RuntimeMode) =>
         ServerConfig.ServerConfig,
         ServerConfig.ServerConfig.useSync((config) => ({ ...config, mode })),
       ).pipe(
-        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-thread-browser-" })),
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t2-thread-browser-" })),
       ),
     ),
     Layer.provideMerge(NodeCrypto.layer),

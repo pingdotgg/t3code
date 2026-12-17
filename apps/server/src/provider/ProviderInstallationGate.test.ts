@@ -76,7 +76,7 @@ it.effect("waits while another server on the machine replaces the installation i
     const fileSystem = yield* FileSystem.FileSystem;
     // The lock files another server process would see.
     const marker = fileInstallingMarker(
-      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-installing-" }),
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-installing-" }),
     );
     const otherServer = ProviderInstallationGate.make(marker);
     const thisServer = ProviderInstallationGate.make(marker);

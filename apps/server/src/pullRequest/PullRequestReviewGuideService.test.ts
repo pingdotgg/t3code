@@ -249,7 +249,7 @@ const makeService = (input: {
             : { worktreesDirectory: input.worktreesDirectory }),
         }),
       ),
-      Layer.provide(ServerConfig.layerTest(input.root, { prefix: "t3-review-guide-config-" })),
+      Layer.provide(ServerConfig.layerTest(input.root, { prefix: "t2-review-guide-config-" })),
     );
     const context = yield* Layer.build(
       input.gitDriver === undefined

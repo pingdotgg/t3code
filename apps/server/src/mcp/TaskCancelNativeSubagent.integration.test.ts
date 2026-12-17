@@ -93,7 +93,7 @@ const cancelBackgroundOnlyTask = (
         OrchestratorMcpService.layer.pipe(
           Layer.provideMerge(
             McpToolkitSupport.makeMcpTestBaseLayer({
-              prefix: "t3-task-cancel-native-",
+              prefix: "t2-task-cancel-native-",
               name: "task-cancel-native-subagent",
               databaseLayer,
               adapterRegistry: layerAdapters,

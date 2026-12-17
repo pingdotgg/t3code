@@ -122,7 +122,7 @@ const layerSeededSecretStore = ServerSecretStore.layer.pipe(
       expiredStoredToken,
     ),
   ),
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-cli-token-manager-" })),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t2-cli-token-manager-" })),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   Layer.orDie,
 );

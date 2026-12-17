@@ -32,7 +32,7 @@ const platformLayer = NodeHttpPlatform.layer.pipe(Layer.provideMerge(NodeService
 const makeRealAuthLayer = () => {
   const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
   const layerConfig = ServerConfig.layerTest(process.cwd(), {
-    prefix: "t3-preview-stream-auth-",
+    prefix: "t2-preview-stream-auth-",
   }).pipe(Layer.provide(layerNode));
   const layerDatabase = SqlitePersistence.layerMemory;
   const layerSecretStore = ServerSecretStore.layer.pipe(

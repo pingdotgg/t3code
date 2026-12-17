@@ -249,7 +249,7 @@ const makeImporter = Effect.fn(function* (
   const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
   const layerWorkspacePaths = WorkspacePaths.layer.pipe(Layer.provide(NodeServices.layer));
   const layerConfig = ServerConfig.layerTest("/workspace/project", {
-    prefix: "t3-agent-importer-",
+    prefix: "t2-agent-importer-",
   }).pipe(Layer.provide(layerNode));
   const layerProjectStore = ProjectStore.layer.pipe(Layer.provide(layerDatabase));
   const layerSeedProject = Layer.effectDiscard(

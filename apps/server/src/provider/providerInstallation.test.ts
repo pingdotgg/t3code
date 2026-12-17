@@ -81,7 +81,7 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
   let protectedPaths: ReadonlyArray<string> = [];
   const configured = input.instance ?? instance();
   const installationInfra = Layer.mergeAll(
-    ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-install-route-test-" }),
+    ServerConfig.layerTest(process.cwd(), { prefix: "t2-provider-install-route-test-" }),
     ModelManifest.layerTest,
     Layer.succeed(HostProcess.Environment, {}),
     Layer.succeed(

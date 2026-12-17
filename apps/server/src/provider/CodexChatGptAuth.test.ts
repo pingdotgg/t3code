@@ -44,7 +44,7 @@ const makeTestSecretStore = Effect.fnUntraced(function* () {
   const path = yield* Path.Path;
   const ctx = yield* Layer.build(
     ServerSecretStore.layer.pipe(
-      Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-codex-chatgpt-auth-" })),
+      Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t2-codex-chatgpt-auth-" })),
     ),
   );
   const base = Context.get(ctx, ServerSecretStore.ServerSecretStore);

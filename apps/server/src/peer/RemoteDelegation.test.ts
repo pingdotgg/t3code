@@ -971,7 +971,7 @@ const makeLaptop = (
       Layer.provide(NodeCrypto.layer),
       Layer.provideMerge(layerThreads),
       Layer.provide(
-        ServerConfig.layerTest(process.cwd(), { prefix: "t3-remote-delegation-laptop-" }).pipe(
+        ServerConfig.layerTest(process.cwd(), { prefix: "t2-remote-delegation-laptop-" }).pipe(
           Layer.provide(NodeServices.layer),
         ),
       ),

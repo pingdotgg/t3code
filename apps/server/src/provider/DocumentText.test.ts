@@ -18,7 +18,7 @@ import * as ServerConfig from "../config.ts";
 import * as DocumentText from "./DocumentText.ts";
 
 const layer = Layer.merge(
-  ServerConfig.layerTest(process.cwd(), { prefix: "t3-document-text-" }),
+  ServerConfig.layerTest(process.cwd(), { prefix: "t2-document-text-" }),
   DocumentText.layer,
 ).pipe(Layer.provideMerge(NodeServices.layer));
 
