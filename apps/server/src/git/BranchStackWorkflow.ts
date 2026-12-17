@@ -1699,7 +1699,12 @@ export const make = Effect.gen(function* () {
       yield* assertIdle(cwd);
       if (input.action === "edit" && !status.managed)
         return yield* failure(cwd, "Adopt this branch stack before editing its layers.");
-      const branches = [...(input.branches ?? status.layers.map((layer) => layer.branch))];
+      const missingBranches = new Set(
+        status.layers.filter((layer) => layer.headSha === null).map((layer) => layer.branch),
+      );
+      const branches = (input.branches ?? status.layers.map((layer) => layer.branch)).filter(
+        (branch) => !missingBranches.has(branch),
+      );
       const base = input.base ?? status.base;
       const currentBranch = yield* text(cwd, ["symbolic-ref", "--short", "HEAD"]);
       if (!branches.includes(currentBranch))

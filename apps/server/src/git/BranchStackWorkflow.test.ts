@@ -97,6 +97,49 @@ it.layer(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer)))("branch 
         expect(yield* f.stacks.canAutoTrack(f.cwd, ["b"])).toBe(false);
       }).pipe(Effect.scoped),
   );
+  it.effect.each(["edit", "split", "explicit-split"] as const)(
+    "removes a deleted tip when saving layers: %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        yield* f.adopt;
+        const point = yield* f.git(["rev-parse", "b"]);
+        const tip = yield* f.commit("extra.txt", "extra\n");
+        yield* f.git(["branch", "-D", "c"]);
+        const refs = yield* f.git(["show-ref"]);
+        const tree = yield* f.git(["rev-parse", "HEAD^{tree}"]);
+        const result = yield* f.stacks.manage(
+          {
+            cwd: f.cwd,
+            action: "edit",
+            ...(mode === "explicit-split" ? { branches: ["a", "b", "c"] } : {}),
+            ...(mode !== "edit"
+              ? { splitPoints: [point], expectedBranch: "b", expectedHeadSha: tip }
+              : {}),
+          },
+          [],
+          undefined,
+          undefined,
+          () => Effect.succeed("split-layer"),
+        );
+        const names = mode === "edit" ? ["a", "b"] : ["a", "split-layer", "b"];
+        expect(result.layers.map((layer) => layer.branch)).toEqual(names);
+        expect(
+          decodeSavedStacks(
+            yield* f.fs.readFileString(f.path.join(f.cwd, ".git/t3-branch-stacks.json")),
+          )[0]?.layers.map((layer) => layer.branch),
+        ).toEqual(names);
+        expect(yield* f.git(["rev-parse", "HEAD"])).toBe(tip);
+        expect(yield* f.git(["rev-parse", "HEAD^{tree}"])).toBe(tree);
+        expect(
+          (yield* f.git(["show-ref"]))
+            .split("\n")
+            .filter((line) => !line.endsWith(" refs/heads/split-layer"))
+            .join("\n"),
+        ).toBe(refs);
+        if (mode !== "edit") expect(yield* f.git(["rev-parse", "split-layer"])).toBe(point);
+      }).pipe(Effect.scoped),
+  );
   it.effect("splits the current layer at commit boundaries without moving any existing refs", () =>
     Effect.gen(function* () {
       const f = yield* fixture;
