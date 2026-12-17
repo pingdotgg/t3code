@@ -85,7 +85,7 @@ import {
   threadDetailsExpandedKey,
 } from "./threadDetailsExpanded.ts";
 import { localeOf, messagesFor } from "../../i18n/messages.ts";
-import { diffCountsLabel } from "../../lib/diffStats.ts";
+import { diffCountsLabel, diffTotal } from "../../lib/diffStats.ts";
 import { ProjectScriptItem } from "../../model.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as DiffQueries from "../panel/diffQueries.ts";
@@ -2425,13 +2425,13 @@ function changesRow(h: H, m: M, changes: VcsChanges) {
                 .class(
                   changes.insertions ? "text-diff-addition-foreground" : "text-muted-foreground",
                 )
-                .children(`+${changes.insertions.toLocaleString(localeOf(m))}`),
+                .children(`+${diffTotal(changes.insertions, localeOf(m))}`),
               h.span
                 .attr("aria-hidden", "true")
                 .class(
                   changes.deletions ? "text-diff-deletion-foreground" : "text-muted-foreground",
                 )
-                .children(`-${changes.deletions.toLocaleString(localeOf(m))}`),
+                .children(`-${diffTotal(changes.deletions, localeOf(m))}`),
             ),
         ),
       );
