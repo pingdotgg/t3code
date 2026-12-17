@@ -101,8 +101,10 @@ function foldPdfFindCharacters(text: string) {
   // NFC makes a letter and its separate accent the one character a query types. It follows the
   // lowercasing, which lets more compose (capital iota takes a diaeresis, lowercase an acute too),
   // and the dropped dot, which lets the marks behind it join the i.
+  // Limit NFKC to fullwidth letters and digits and Latin ligatures: 10² is not 102.
   return text
     .toLowerCase()
+    .replace(/[\uff10-\uff19\uff41-\uff5a\ufb00-\ufb06]/g, (char) => char.normalize("NFKC"))
     .normalize("NFC")
     .replace(/i\u0307/g, "i")
     .normalize("NFC")
