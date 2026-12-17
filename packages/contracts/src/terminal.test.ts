@@ -98,6 +98,11 @@ describe("terminal path edge whitespace", () => {
     updatedAt: "2026-04-20T00:00:00.000Z",
   };
 
+  it("keeps trailing whitespace in snapshot and summary cwd", () => {
+    expect(decodeSnapshot(baseSnapshot).cwd).toBe(spacedWorktree);
+    expect(decodeSummary(baseSummary).cwd).toBe(spacedWorktree);
+  });
+
   it("keeps trailing whitespace in open, attach, snapshot, and summary cwd and worktreePath", () => {
     const opened = decodeOpen({
       threadId: "thread-1",
@@ -118,9 +123,7 @@ describe("terminal path edge whitespace", () => {
     expect(opened.worktreePath).toBe(spacedWorktree);
     expect(attached.cwd).toBe(spacedWorktree);
     expect(attached.worktreePath).toBe(spacedWorktree);
-    expect(snapshot.cwd).toBe(spacedWorktree);
     expect(snapshot.worktreePath).toBe(spacedWorktree);
-    expect(summary.cwd).toBe(spacedWorktree);
     expect(summary.worktreePath).toBe(spacedWorktree);
   });
 });
