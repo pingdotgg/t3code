@@ -355,6 +355,8 @@ Why: one settings page lists skills and plugins for Claude and Codex and updates
 apps/web/src/components/settings/PluginsSettingsSection.tsx
 apps/web/src/components/settings/ToolsSettingsPanel.tsx
 apps/web/src/components/chat/ComposerToolChips.tsx
+apps/web/src/components/chat/composerToolChips.logic.ts
+apps/web/src/components/chat/composerToolChips.logic.test.ts
 apps/server/src/provider/PluginInventory.ts
 apps/server/src/provider/PluginInventory.test.ts
 apps/server/src/provider/CodexProvider.ts
