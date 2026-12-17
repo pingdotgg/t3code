@@ -9,6 +9,7 @@ import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/re
 import { useWorktreeSetup } from "./use-worktree-setup";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { AppBar, type AppBarMenu, type AppBarMenuItem } from "../../components/ui/AppBar";
+import { useControlTheme } from "../../components/ui/useControlTheme";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import {
@@ -28,7 +29,7 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
@@ -159,6 +160,8 @@ import {
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
 import { InspectorContentScope, ThreadInspectorPreview } from "./thread-inspector-preview";
 import { useStartSideChat } from "./useStartSideChat";
+import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { buildSideChatsControl } from "./sideChatsControl";
 import { useThreadStatusAnnouncements } from "./useThreadStatusAnnouncements";
 import type { ThreadInspectorMode, ThreadInspectorTarget } from "./thread-inspector-navigation";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -1520,29 +1523,37 @@ function ThreadRouteContent(
     delayedSyncLabel !== null &&
     contentPresentation.kind === "ready" &&
     !syncError;
+  const { colors } = useControlTheme();
+  const openLinkedThread = useOpenLinkedThread();
+  const handleOpenSideChat = useStableCallback(openLinkedThread);
   const sideChats = useSideChats(selectedThreadDetailRef);
+  const getLiveSideChats = useStableCallback(() => sideChats);
   const pendingSideChats = sideChats.filter(resolveThreadRequest);
+  const sideChatsControl = buildSideChatsControl({
+    hasLiveThread: selectedThread !== null,
+    sideChats,
+    colors,
+    getLiveSideChats,
+    onOpenSideChat: handleOpenSideChat,
+    resolve: m,
+  });
   const tasks = selectedThread?.pendingBackgroundTasks ?? [];
   const canShowActivity =
     contentPresentation.kind === "ready" && !threadHandoffClosesComposer(selectedThread?.handoff);
   // Work waiting on the user always shows its own line; the toggle is for the rest.
   const canShowBackground = canShowActivity && tasks.some((task) => task.needsUserAction !== true);
-  const canShowSideChats = canShowActivity && sideChats.length > pendingSideChats.length;
-  const [activity, setActivity] = useState<{
-    thread: string | null;
-    kind: "side-chats" | "background";
-  } | null>(null);
+  const [backgroundActivityThread, setBackgroundActivityThread] = useState<string | null>(null);
   if (
-    activity &&
-    (activity.thread !== routeThreadIdentity ||
-      (activity.kind === "side-chats" ? !canShowSideChats : !canShowBackground))
+    backgroundActivityThread !== null &&
+    (backgroundActivityThread !== routeThreadIdentity || !canShowBackground)
   ) {
-    setActivity(null);
+    setBackgroundActivityThread(null);
   }
-  const hideActivity = () => setActivity(null);
-  const toggleActivity = (kind: "side-chats" | "background") =>
-    setActivity((current) =>
-      current?.kind === kind ? null : { thread: routeThreadIdentity, kind },
+  const showingBackground = backgroundActivityThread !== null;
+  const hideBackground = () => setBackgroundActivityThread(null);
+  const toggleBackground = () =>
+    setBackgroundActivityThread((current) =>
+      current === routeThreadIdentity ? null : routeThreadIdentity,
     );
   const hasSubagents = useThreadHasSubagents(
     props.inspectorPresentation ? null : selectedThreadDetailRef,
@@ -1556,22 +1567,13 @@ function ThreadRouteContent(
       onPress: handleOpenAgentsInspector,
     });
   }
-  if (canShowSideChats) {
-    activityItems.push({
-      id: "thread-side-chats",
-      title: m(msg("Side chats")),
-      icon: "bubble.left.and.bubble.right",
-      selected: activity?.kind === "side-chats",
-      onPress: () => toggleActivity("side-chats"),
-    });
-  }
   if (canShowBackground) {
     activityItems.push({
       id: "thread-background-work",
       title: gt`Background work`,
       icon: "terminal",
-      selected: activity?.kind === "background",
-      onPress: () => toggleActivity("background"),
+      selected: showingBackground,
+      onPress: toggleBackground,
     });
   }
   const activityMenu: AppBarMenu | null = activityItems.length
@@ -1582,6 +1584,7 @@ function ThreadRouteContent(
       title={selectedThread?.title ?? gt`Thread`}
       subtitle={threadStatusLabel ?? undefined}
       activityMenu={activityMenu}
+      sideChatsControl={sideChatsControl}
       {...props.inspectorPresentation}
     />
   ) : null;
@@ -1632,6 +1635,7 @@ function ThreadRouteContent(
               originLabel={headerOriginLabel}
               gitControls={threadGitControlProps}
               activityMenu={activityMenu}
+              sideChatsControl={sideChatsControl}
               hasThreadCwd={selectedThreadCwd !== null}
               cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
               inspectorMode={inspectorMode}
@@ -1643,9 +1647,8 @@ function ThreadRouteContent(
         canOperateThread={canOperateThread}
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
         selectedThreadDetailRef={selectedThreadDetailRef}
-        sideChats={activity?.kind === "side-chats" ? sideChats : pendingSideChats}
-        onCloseSideChats={activity?.kind === "side-chats" ? hideActivity : undefined}
-        onCloseBackground={activity?.kind === "background" ? hideActivity : undefined}
+        sideChats={pendingSideChats}
+        onCloseBackground={showingBackground ? hideBackground : undefined}
         onOpenAgentsInspector={props.inspectorPresentation ? undefined : handleOpenAgentsInspector}
         contentPresentation={contentPresentation}
         syncing={syncingMessages}
