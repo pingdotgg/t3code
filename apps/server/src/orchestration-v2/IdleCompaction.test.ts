@@ -10,6 +10,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
@@ -30,6 +31,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import { idleCompactionWindow, type IdleCompactionRecords } from "./IdleCompaction.ts";
@@ -514,6 +516,61 @@ describe("IdleCompactionService", () => {
     }),
   );
 
+  it.effect("waits for a background copy still being prepared for the same provider thread", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const data = records({ cacheExpiresInMs: 2 * MINUTE_MS });
+      const dispatched: Array<string> = [];
+      const runtimeLayer = makeIdleCompactionRuntime({
+        settings: { idleCompaction: "beforeCacheExpires", backgroundCompactionEnabled: true },
+        onDispatch: (commandId) => {
+          dispatched.push(commandId);
+        },
+      });
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const compactions = yield* BackgroundCompactionService.BackgroundCompactions;
+        yield* sink.write({ events: seedEventsFromRecords(data, "preparing") });
+        const start = { appThreadId: threadId, providerThreadId };
+        expect(yield* compactions.reserve(start)).toBe(true);
+        expect(
+          yield* compactions.begin(start, {
+            ...start,
+            providerSessionId: ProviderSessionId.make("provider-session"),
+            providerInstanceId: instanceId,
+            sourceNativeThreadId: "native-thread",
+            modelSelection,
+            requiresUnpinnedHead: true,
+            usedTokensAtCut: 250_000,
+          }),
+        ).toBe(true);
+        const service = yield* IdleCompactionService.make;
+        yield* service.start();
+        yield* Effect.yieldNow;
+        // The idle window is already open, so main dispatches `/compact` at once.
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("preparing-completed"),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: at(),
+              payload: data.runs[0]!,
+            },
+          ],
+        });
+        for (let index = 0; index < 50; index++) yield* Effect.yieldNow;
+        // A foreground compaction now would duplicate the copy and discard it when it lands.
+        expect(dispatched).toEqual([]);
+        // The copy failed, so the idle timer falls back to a plain `/compact`, once.
+        yield* compactions.dropWhere(() => true);
+        for (let index = 0; index < 50; index++) yield* Effect.yieldNow;
+      }).pipe(Effect.provide(runtimeLayer));
+      expect(dispatched).toEqual([`server:idle-compact:${threadId}:${runId}`]);
+    }),
+  );
+
   it.effect.each([
     { label: "after the cache expires", nextRunInMs: 2 * 60 * MINUTE_MS, dispatches: 1 },
     { label: "while the cache is warm", nextRunInMs: 30 * MINUTE_MS, dispatches: 0 },
@@ -630,6 +687,71 @@ describe("IdleCompactionService", () => {
         yield* Deferred.await(done);
       }).pipe(Effect.provide(runtimeLayer), Effect.withTracer(tracer));
       expect(dispatches).toBe(test.dispatches);
+    }),
+  );
+
+  it.effect("waits for the turn-end checkpoint before compacting inside the lead window", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      // The run completed with under two minutes of warm cache left, so the deadline is now.
+      const data = records({ cacheExpiresInMs: MINUTE_MS });
+      let dispatches = 0;
+      const done = yield* Deferred.make<void>();
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (...args) => {
+            end(...args);
+            if (span.name === "IdleCompactionService.compactWhenDue") {
+              Deferred.doneUnsafe(done, Effect.void);
+            }
+          };
+          return span;
+        },
+      });
+      const runtimeLayer = makeIdleCompactionRuntime({
+        settings: { idleCompaction: "beforeCacheExpires" },
+        onDispatch: () => {
+          dispatches++;
+        },
+      });
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        yield* sink.write({ events: seedEventsFromRecords(data, "lead-window") });
+        yield* outbox.enqueue([
+          {
+            id: "effect:idle-compaction-lead-capture",
+            commandId: CommandId.make("command:idle-compaction-lead-capture"),
+            threadId,
+            request: {
+              type: "checkpoint.capture",
+              runId,
+              scopeId: CheckpointScopeId.make("scope:idle-compaction-lead-capture"),
+            },
+          },
+        ]);
+        const service = yield* IdleCompactionService.make;
+        yield* service.start();
+        yield* Effect.yieldNow;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("lead-window-completed"),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: at(),
+              payload: data.runs[0]!,
+            },
+          ],
+        });
+        yield* Deferred.await(done);
+      }).pipe(Effect.provide(runtimeLayer), Effect.withTracer(tracer));
+      // Dispatching now spends the run's one idempotent command id while dispatch still treats
+      // the run as busy, so the compaction never starts once the checkpoint lands.
+      expect(dispatches).toBe(0);
     }),
   );
 
