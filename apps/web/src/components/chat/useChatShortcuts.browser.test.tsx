@@ -693,3 +693,18 @@ it("stops the run on bare Escape from an empty ProseMirror composer", async () =
   await userEvent.keyboard("{Escape}");
   expect(stops).toEqual(["main"]);
 });
+
+it("does not type an IME processing key into the composer before composition starts", async () => {
+  const composerKeys: string[] = [];
+  await using _screen = await render(<Chat composerKeys={composerKeys} />, options);
+  const key = new KeyboardEvent("keydown", {
+    key: "a",
+    code: "KeyA",
+    keyCode: 229,
+    bubbles: true,
+    cancelable: true,
+  });
+  document.body.dispatchEvent(key);
+  expect(key.defaultPrevented).toBe(false);
+  expect(composerKeys).toEqual([]);
+});
