@@ -30,22 +30,18 @@ export const NEVER_FOR_BOTS: ReadonlySet<string> = new Set([
   "SendMessage",
   ...[
     "t3_thread_launch",
-    "t3_thread_send",
+    // `t3_thread_send` is not here: a personal bot may send on its owner's own turn (see
+    // BOT_THREAD_SEND_TOOL). Attachments stay closed: they would hand the bot's files over.
     "t3_thread_send_attachments",
     "t3_thread_transfer",
     "t3_thread_handoff",
     "t3_queue",
     "t3_worktree_handoff",
-    "t3_mcp_server_update",
-    "t3_environment_link",
-    "t3_environment_unlink",
     "t3_pending_request",
     // Workflow runs start agents elsewhere and answer their questions; an import starts a run.
     "t3_workflow",
     "t3_thread_import",
     "create_threads",
-    "schedule_task",
-    "run_scheduled_task_now",
     // An owner's lever: a stranger must not prompt a team bot into stopping a bot.
     "t3_bot_kill_switch",
     // Messaging acts as the owner's own person: a bot has its own relay identity and must not
@@ -56,6 +52,31 @@ export const NEVER_FOR_BOTS: ReadonlySet<string> = new Set([
     // Desktop control acts as the person at the Mac the server runs on.
   ].map((tool) => mcpToolName(T3_MCP_SERVER_NAME, tool)),
 ]);
+
+/**
+ * What a Personal bot with `configureTruHub` may use to change TruHub for its owner, and only on
+ * the owner's own turns and routines: another person's turn drops the ability
+ * (`botTurnToolPolicy`), and each handler and the MCP fence check the owner's turn again.
+ */
+export const BOT_OWNER_CONFIGURE_TOOLS: ReadonlySet<string> = new Set(
+  [
+    "t3_settings_read",
+    "t3_settings_update",
+    "t3_connection_start",
+    "t3_connection_status",
+    "t3_bot_update",
+    "t3_keybindings_read",
+    "t3_keybinding_upsert",
+    "t3_keybinding_remove",
+    "t3_mcp_server_update",
+    "t3_environment_link",
+    "t3_environment_unlink",
+    "schedule_task",
+    "run_scheduled_task_now",
+  ].map((tool) => mcpToolName(T3_MCP_SERVER_NAME, tool)),
+);
+
+const configuresTruHub = (policy: BotToolPolicy) => policy.configureTruHub?.enabled === true;
 
 /** Every build-time extension's agent tools (`ext_<id>_*`) on T3's MCP server. */
 const EXTENSION_TOOL_PREFIX = `mcp__${T3_MCP_SERVER_NAME}__ext_`;
@@ -72,6 +93,13 @@ export const BOT_MESSAGE_OWNER_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_me
 
 /** Every bot may ask its owner for a credential through the secret card, unless denied. */
 export const BOT_REQUEST_SECRET_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_request_secret");
+
+/**
+ * A personal bot may message its owner's other threads, only on a turn the owner asked for (in
+ * T3 Code or a verified DM). Every other turn denies it, so the model never sees it; the MCP
+ * server checks the bot, asker and target again when it is called.
+ */
+export const BOT_THREAD_SEND_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_thread_send");
 
 /** Every bot may list the names of the secrets its owner saved for it, unless denied. */
 export const BOT_SECRETS_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "bot_secrets");
@@ -185,6 +213,7 @@ export function botToolHardNo(toolName: string): boolean {
 export function botToolAllowed(policy: BotToolPolicy, toolName: string): boolean {
   if (botToolHardNo(toolName)) return false;
   if (NEVER_FOR_BOTS.has(toolName)) return false;
+  if (BOT_OWNER_CONFIGURE_TOOLS.has(toolName) && !configuresTruHub(policy)) return false;
   // Extension tools act as the environment's person, as Messaging does.
   if (toolName.startsWith(EXTENSION_TOOL_PREFIX)) return false;
   const server = /^mcp__(.+?)__/su.exec(toolName)?.[1];
@@ -193,6 +222,7 @@ export function botToolAllowed(policy: BotToolPolicy, toolName: string): boolean
   if (policy.deny.some((glob) => globMatches(glob, toolName))) return false;
   if (
     toolName === BOT_MESSAGE_OWNER_TOOL ||
+    toolName === BOT_THREAD_SEND_TOOL ||
     toolName === BOT_REQUEST_SECRET_TOOL ||
     toolName === BOT_SECRETS_TOOL
   ) {
@@ -222,13 +252,32 @@ export const BOT_SHELL_TOOLS: ReadonlyArray<string> = ["Bash", "PowerShell", "Mo
  */
 export function botTurnToolPolicy(
   policy: BotToolPolicy,
+  input: {
+    readonly ownerTurn: boolean;
+    readonly operator?: boolean;
+    /** A personal bot's turn its owner asked for: it may message the owner's threads. */
+    readonly threadSend?: boolean;
+  },
+): BotToolPolicy {
+  const turn = turnPolicyFor(policy, input);
+  return input.threadSend === true || turn.deny.includes(BOT_THREAD_SEND_TOOL)
+    ? turn
+    : { ...turn, deny: [...turn.deny, BOT_THREAD_SEND_TOOL] };
+}
+
+function turnPolicyFor(
+  policy: BotToolPolicy,
   input: { readonly ownerTurn: boolean; readonly operator?: boolean },
 ): BotToolPolicy {
-  if (input.ownerTurn || !policy.allow.includes(BOT_FULL_ACCESS_GLOB)) return policy;
+  if (input.ownerTurn) return policy;
+  // Configuring TruHub is for the owner alone, whatever the bot's allow list says.
+  const { configureTruHub: _ownerOnly, ...rest } = policy;
+  const shared = policy.configureTruHub === undefined ? policy : rest;
+  if (!policy.allow.includes(BOT_FULL_ACCESS_GLOB)) return shared;
   const kept = policy.allow.filter((glob) => glob !== BOT_FULL_ACCESS_GLOB);
   const allow = kept.length > 0 ? kept : [...BOT_SHARED_ALLOW_GLOBS];
   return {
-    ...policy,
+    ...shared,
     allow: input.operator === true ? [...new Set([...allow, ...BOT_SHELL_TOOLS])] : allow,
   };
 }
@@ -304,8 +353,10 @@ export function claudeDisallowedToolsForBot(
   const servers = mcpServers
     .filter((server) => !botMcpServerAllowed(policy, server))
     .map((server) => `mcp__${server}`);
-  const exact = [...policy.deny, ...NEVER_FOR_BOTS].filter(
-    (name) => /^mcp__[^*]+$/.test(name) || /^mcp__[^*]+?__\*$/.test(name),
-  );
+  const exact = [
+    ...policy.deny,
+    ...NEVER_FOR_BOTS,
+    ...(configuresTruHub(policy) ? [] : BOT_OWNER_CONFIGURE_TOOLS),
+  ].filter((name) => /^mcp__[^*]+$/.test(name) || /^mcp__[^*]+?__\*$/.test(name));
   return Array.from(new Set([...servers, ...exact]));
 }

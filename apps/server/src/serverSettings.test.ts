@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_SERVER_SETTINGS,
   type ManagedPolicyDocument,
   ModelSelection,
@@ -112,6 +113,37 @@ function strictSecretReferencePaths(
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
+  it.effect("persists and revokes one Codex tool approval without losing another", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const approval = {
+        projectId: ProjectId.make("project-first"),
+        instanceId: ProviderInstanceId.make("codex"),
+        server: "t3-code-direct",
+        tool: "delegate_task",
+      } as const;
+      const other = { ...approval, projectId: ProjectId.make("project-other") };
+      yield* Effect.all(
+        [
+          service.updateSettings({ rememberCodexMcpToolApproval: approval }),
+          service.updateSettings({ rememberCodexMcpToolApproval: other }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const saved = yield* decodeServerSettingsJson(yield* fs.readFileString(config.settingsPath));
+      assert.sameDeepMembers([...saved.codexMcpToolApprovals], [approval, other]);
+      const secondTool = { ...approval, tool: "t3_thread_wait" };
+      yield* service.updateSettings({ rememberCodexMcpToolApproval: secondTool });
+      yield* service.updateSettings({ revokeCodexMcpToolApprovals: [approval, secondTool] });
+      const revoked = yield* decodeServerSettingsJson(
+        yield* fs.readFileString(config.settingsPath),
+      );
+      assert.deepEqual(revoked.codexMcpToolApprovals, [other]);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("persists and broadcasts model preferences to other connected clients", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -421,7 +453,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           });
           const fallbackSelection = {
             instanceId: fallbackInstanceId,
-            model: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model,
+            // Codex writes with its own text model, not the default instance's.
+            model: DEFAULT_TEXT_GENERATION_MODEL,
           };
           assert.deepEqual(next.textGenerationModelSelection, fallbackSelection);
           assert.deepEqual(
@@ -1554,6 +1587,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           },
           docs: { enabled: false },
         },
+      });
+
+      const removal = { removeProjectMcpServer: { projectId: project, name: "linear" } };
+      yield* serverSettings.updateProjectMcpServer(project, "docs", null);
+      const removed = yield* serverSettings.updateSettings(removal);
+      assert.deepStrictEqual(removed.projectSettingsOverrides[project], {
+        defaultAutoPull: false,
+        mcpServers: {},
       });
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );

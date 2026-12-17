@@ -7,8 +7,12 @@ import {
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
@@ -25,6 +29,7 @@ import {
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import { assertBotPersonalOwnerAccess } from "./botOrchestrationAccess.ts";
+import * as McpCallBudget from "./McpCallBudget.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import {
   assertFullAccessNamingLink,
@@ -58,7 +63,14 @@ let declare: <P, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
   remote: RemoteCheck<P> | undefined,
   forwarded?: Forwarded<P, A, E, R>,
+  audit?: Audit,
 ) => Declaration<(params: P) => Effect.Effect<A, E, R>>;
+
+/** An audited tool logs every call, keeps to its caller's call budget and gives up at `timeout`. */
+interface Audit {
+  readonly timeout: Duration.Duration;
+}
+const AUDIT: Audit = { timeout: Duration.minutes(2) };
 
 /**
  * What a call bound for a linked environment checks here before it goes: the
@@ -79,6 +91,7 @@ type Forwarded<P, A, E, R> = (
 let forwardedOf: <Handler>(
   declaration: Declaration<Handler>,
 ) => Forwarded<never, unknown, unknown, unknown> | undefined;
+let auditOf: <Handler>(declaration: Declaration<Handler>) => Audit | undefined;
 
 type CheckedHandlerOf<D> = D extends Declaration<infer Handler> ? Handler : never;
 
@@ -97,28 +110,33 @@ export class Declaration<out Handler> {
   readonly #handle: Handler;
   readonly #remote: RemoteCheck<never> | undefined;
   readonly #forwarded: Forwarded<never, unknown, unknown, unknown> | undefined;
+  readonly #audit: Audit | undefined;
   private constructor(
     token: typeof builtHere,
     handle: Handler,
     remote: RemoteCheck<never> | undefined,
     forwarded: Forwarded<never, unknown, unknown, unknown> | undefined,
+    audit: Audit | undefined,
   ) {
     refuseOutsideConstruction(token);
     this.#handle = handle;
     this.#remote = remote;
     this.#forwarded = forwarded;
+    this.#audit = audit;
   }
   static {
-    declare = (handle, remote, forwarded) =>
+    declare = (handle, remote, forwarded, audit) =>
       new Declaration(
         builtHere,
         handle,
         remote,
         forwarded as Forwarded<never, unknown, unknown, unknown> | undefined,
+        audit,
       );
     checkedHandler = Struct.lambda<CheckedHandler>((declaration) => declaration.#handle);
     remoteCheckOf = (declaration) => declaration.#remote;
     forwardedOf = (declaration) => declaration.#forwarded;
+    auditOf = (declaration) => declaration.#audit;
   }
 }
 
@@ -186,7 +204,7 @@ export const writes = <P, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
   options?: {
     /** Whether a linked caller may make it, as for uploads its own sends need. */
-    readonly linkedCallers?: "allowed";
+    readonly linkedCallers?: "allowed" | { readonly refused: string };
   },
 ) =>
   declare(
@@ -195,7 +213,10 @@ export const writes = <P, A, E, R>(
         Effect.tap((caller) =>
           options?.linkedCallers === "allowed"
             ? Effect.void
-            : assertNotLinked(caller, "change this environment's scheduled tasks"),
+            : assertNotLinked(
+                caller,
+                options?.linkedCallers?.refused ?? "change this environment's scheduled tasks",
+              ),
         ),
         Effect.flatMap(() => handle(params)),
       ),
@@ -336,6 +357,8 @@ export const either = <P, A, E, R, A2, E2, R2>(
           message: "This action acts as the calling thread, which is here. Omit environmentId.",
         }),
       ),
+    undefined,
+    auditOf(first) ?? auditOf(second),
   );
 };
 
@@ -351,6 +374,7 @@ export const afterForwarding = <P, A, E, R, E2, R2>(
     checkedHandler(declaration) as (params: P) => Effect.Effect<A, E | E2, R | R2>,
     remoteCheckOf(declaration) as RemoteCheck<P> | undefined,
     forwarded,
+    auditOf(declaration),
   );
 
 const fullAccessRequired =
@@ -388,6 +412,8 @@ export const writesEnvironment = <P, A, E, R>(
       orchestratingCaller.pipe(
         Effect.tap((caller) => assertFullAccess(caller, fullAccessRequired)),
       ),
+    undefined,
+    AUDIT,
   );
 };
 
@@ -452,6 +478,87 @@ const THREAD_ONLY = new Set<unknown>([
 ]);
 
 /**
+ * Marks a declaration audited (house rules REVIEW-06, REVIEW-07): one log line per call, refused
+ * calls included, a per-caller call budget, and a timeout. `writesEnvironment` is audited already.
+ */
+export const audited = <P, A, E, R>(
+  declaration: Declaration<(params: P) => Effect.Effect<A, E, R>>,
+  timeout: Duration.Duration = AUDIT.timeout,
+) =>
+  declare(
+    checkedHandler(declaration),
+    remoteCheckOf(declaration) as RemoteCheck<P> | undefined,
+    forwardedOf(declaration) as Forwarded<P, A, E, R> | undefined,
+    { timeout },
+  );
+
+const rateLimited = () =>
+  new OrchestratorMcpFailure({
+    code: "rate_limited",
+    message: `Over ${McpCallBudget.CALLS_PER_MINUTE} calls a minute to T3 Code's configuration tools. Wait a minute, then retry.`,
+  });
+
+const timedOut = (tool: string) =>
+  new OrchestratorMcpFailure({
+    code: "timed_out",
+    message: `${tool} did not finish in time and was stopped. Read the current state before you retry.`,
+  });
+
+/** Arguments stay out of the log line: they carry prompts, paths and secrets. */
+const withAudit =
+  <A, E, R>(tool: string, audit: Audit, handle: (params: unknown) => Effect.Effect<A, E, R>) =>
+  (params: unknown) =>
+    Effect.gen(function* () {
+      const startedAt = yield* Clock.currentTimeMillis;
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const budget = yield* McpCallBudget.McpCallBudget;
+      const span = yield* Effect.currentSpan.pipe(Effect.option);
+      const environmentId =
+        Predicate.hasProperty(params, "environmentId") && typeof params.environmentId === "string"
+          ? params.environmentId
+          : undefined;
+      const call: Effect.Effect<A, E | OrchestratorMcpFailure, R> = budget.take(
+        McpInvocationContext.pendingUploadOwner(scope),
+        startedAt,
+      )
+        ? handle(params).pipe(
+            Effect.timeoutOrElse({
+              duration: audit.timeout,
+              orElse: () => Effect.fail(timedOut(tool)),
+            }),
+          )
+        : Effect.fail(rateLimited());
+      return yield* call.pipe(
+        Effect.onExit((exit) =>
+          Effect.gen(function* () {
+            const durationMs = (yield* Clock.currentTimeMillis) - startedAt;
+            const failed = Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause);
+            const error = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : Option.none();
+            const errorCode = Option.isSome(error)
+              ? ToolFailures.declaredFailureCode(error.value)
+              : undefined;
+            yield* Effect.logInfo("MCP audited call").pipe(
+              Effect.annotateLogs({
+                "mcp.tool": tool,
+                "mcp.caller": scope.thread !== undefined ? "thread" : "client",
+                "mcp.environmentId": scope.environmentId,
+                ...(scope.thread === undefined ? {} : { "mcp.threadId": scope.thread.threadId }),
+                ...(scope.client === undefined ? {} : { "mcp.client": scope.client.label }),
+                ...(environmentId === undefined
+                  ? {}
+                  : { "mcp.targetEnvironmentId": environmentId }),
+                ...(Option.isSome(span) ? { "mcp.traceId": span.value.traceId } : {}),
+                "mcp.outcome": Exit.isSuccess(exit) ? "ok" : failed ? "error" : "cancelled",
+                ...(errorCode === undefined ? {} : { "mcp.errorCode": errorCode }),
+                "mcp.durationMs": durationMs,
+              }),
+            );
+          }),
+        ),
+      );
+    });
+
+/**
  * Every tool that takes a linked environment runs there the same way: its
  * declaration checks the caller here, and the same call goes to the other
  * environment, which checks the rest. The handler here never sees
@@ -502,6 +609,15 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         });
         return forwarded === undefined ? result : yield* forwarded(params, target, result);
       });
+  }
+  for (const [name, declaration] of Object.entries<Declaration<unknown>>(declarations)) {
+    const audit = auditOf(declaration);
+    if (audit === undefined || handlers[name] === undefined) continue;
+    handlers[name] = withAudit(
+      name,
+      audit,
+      handlers[name] as (params: unknown) => Effect.Effect<unknown, unknown>,
+    );
   }
   // The MCP result of a declared failure is its message, so its code is noted here for analytics.
   for (const [name, handle] of Object.entries(handlers)) {

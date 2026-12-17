@@ -8,6 +8,7 @@ import {
   checkPrivateEnvironmentAccess,
   privateBotBindingWith,
 } from "../../../peer/privateBotEnvironment.ts";
+import { configuringBot, recordForBot, refuseOwnerTapForBot } from "../botConfigure/handlers.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
@@ -15,11 +16,13 @@ import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
 import {
   assertBotPersonalOwnerAccess,
+  assertBotMaySendTo,
   resolveEffectiveCallerRuntimeMode,
 } from "../../botOrchestrationAccess.ts";
 import { readCaller } from "../../threadAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as ToolFailures from "../../ToolFailures.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
 
@@ -29,6 +32,11 @@ const groupsHidden = Effect.map(
   (scope) => scope.threadGroups !== true,
 );
 const withoutGroup = <T extends { readonly group?: unknown }>({ group: _, ...thread }: T) => thread;
+
+const UNMATCHED_WAIT_CODES = {
+  finished: "task_not_found_finished",
+  never_listed: "task_not_found_never_listed",
+} as const;
 
 const handlers = {
   orchestrator_capabilities: McpToolAccess.afterForwarding(
@@ -179,18 +187,23 @@ const handlers = {
           needsUserAction: input.needsUserAction === true,
         })
         .pipe(
-          Effect.mapError(
-            (cause) =>
-              new OrchestratorMcpFailure({
-                code:
-                  cause.reason === "unmatched"
-                    ? "task_not_found"
-                    : cause.reason === "unsupported" || cause.reason === "user_action_unsupported"
-                      ? "invalid_request"
-                      : "orchestration_error",
-                message: cause.message,
-              }),
-          ),
+          Effect.mapError((cause) => {
+            const failure = new OrchestratorMcpFailure({
+              code:
+                cause.reason === "unmatched"
+                  ? "task_not_found"
+                  : cause.reason === "unsupported" || cause.reason === "user_action_unsupported"
+                    ? "invalid_request"
+                    : "orchestration_error",
+              message: cause.message,
+            });
+            // The agent reads one failure; analytics also learns whether the id was ever a task.
+            return cause.unmatchedKind === undefined
+              ? failure
+              : Object.defineProperty(failure, ToolFailures.FailureCode, {
+                  value: UNMATCHED_WAIT_CODES[cause.unmatchedKind],
+                });
+          }),
         );
     }),
   ),
@@ -214,7 +227,16 @@ const handlers = {
       { refused: "schedule tasks in this environment" },
     ),
     McpToolAccess.writes(
-      ({ scheduledTaskId, prompt, title, schedule, enabled, freshSession, bindToCurrentThread }) =>
+      ({
+        scheduledTaskId,
+        prompt,
+        title,
+        schedule,
+        enabled,
+        freshSession,
+        bindToCurrentThread,
+        sendMode,
+      }) =>
         Effect.gen(function* () {
           if (scheduledTaskId === undefined) return yield* Effect.die("unreachable");
           const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -227,6 +249,7 @@ const handlers = {
             enabled,
             freshSession,
             bindToCurrentThread,
+            sendMode,
           });
         }),
     ),
@@ -300,6 +323,7 @@ const handlers = {
       (input) =>
         Effect.gen(function* () {
           const scope = yield* McpInvocationContext.McpInvocationContext;
+          yield* assertBotMaySendTo(scope, input.threadId);
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           return yield* service.sendToThread(scope, input);
         }),
@@ -369,12 +393,24 @@ const handlers = {
   t3_environment_link: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
+      const who = yield* configuringBot();
+      yield* refuseOwnerTapForBot(who);
       const requests = yield* PeerLinkRequests.PeerLinkRequests;
-      return yield* requests.request(scope, input);
+      const result = yield* requests.request(scope, input);
+      yield* recordForBot(who, {
+        area: "environment-link",
+        summary: `a link to ${input.environmentId ?? input.url ?? input.hint ?? "another machine"}`,
+        before: null,
+        after: result,
+        undo: null,
+      });
+      return result;
     }),
   ),
   t3_environment_unlink: McpToolAccess.writesEnvironment(({ environmentId }) =>
     Effect.gen(function* () {
+      const who = yield* configuringBot();
+      yield* refuseOwnerTapForBot(who);
       const links = yield* PeerLinks.PeerLinks;
       const result = yield* links
         .unlink(environmentId)
@@ -384,6 +420,13 @@ const handlers = {
               new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
           ),
         );
+      yield* recordForBot(who, {
+        area: "environment-link",
+        summary: `the link to ${environmentId}`,
+        before: { environmentId },
+        after: null,
+        undo: null,
+      });
       return { environmentId, ...result };
     }),
   ),

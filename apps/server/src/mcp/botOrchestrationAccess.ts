@@ -4,6 +4,7 @@ import {
   OrchestratorMcpFailure,
   Project,
   ProjectId,
+  type ThreadId,
   type RuntimeMode,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -375,7 +376,7 @@ type BotPersonalOwnerAccess =
  * Verifies that a bot caller is an enabled, top-level personal bot running an active turn
  * requested directly by its owner (never a guest, sibling bot, team bot, or helper subagent).
  */
-const resolveBotPersonalOwnerAccess = Effect.fnUntraced(function* (
+export const resolveBotPersonalOwnerAccess = Effect.fnUntraced(function* (
   scope: McpInvocationScope,
 ): Effect.fn.Return<BotPersonalOwnerAccess> {
   const caller = scope.thread;
@@ -458,4 +459,32 @@ export const assertBotPersonalOwnerAccess = Effect.fnUntraced(function* (
     });
   }
   return access;
+});
+
+/**
+ * A bot may message a thread only on its owner's own turn of an enabled, top-level personal bot,
+ * and never another bot's thread: that would let one bot drive another. Others pass unchanged.
+ */
+export const assertBotMaySendTo = Effect.fnUntraced(function* (
+  scope: McpInvocationScope,
+  threadId: ThreadId,
+) {
+  const access = yield* resolveBotPersonalOwnerAccess(scope);
+  if (access.status === "not_bot") return;
+  if (access.status === "denied") {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: `A bot can message its owner's threads only when its owner asked, in a personal bot chat. ${access.reason}`,
+    });
+  }
+  const bots = yield* Effect.serviceOption(BotThreads.BotThreads);
+  const target = Option.isNone(bots)
+    ? null
+    : yield* bots.value.forThread(threadId).pipe(Effect.orElseSucceed(() => null));
+  if (target !== undefined) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "A bot cannot message another bot's thread.",
+    });
+  }
 });

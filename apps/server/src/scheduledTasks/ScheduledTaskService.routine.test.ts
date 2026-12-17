@@ -7,6 +7,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import * as Layer from "effect/Layer";
 import * as DateTime from "effect/DateTime";
 import * as Ref from "effect/Ref";
@@ -92,6 +93,7 @@ const withService = <A, E>(
       id: RunId.make("run:routine"),
       status: runStatus,
     } as OrchestrationV2Run;
+    let dispatchedMessageId = "";
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
       ManagedPolicy.layerTest(),
@@ -121,24 +123,41 @@ const withService = <A, E>(
       Layer.mock(ThreadManagementService.ThreadManagementService)({
         getThreadShell: () =>
           Effect.succeed({ projectId: "project:bots", deletedAt: null, archivedAt: null } as never),
+        // Upstream's outcome watch finds the run through the dispatched message, then waits on it.
+        getThreadEventSequence: () => Effect.succeed(0),
+        streamStoredEventsFrom: () => Stream.never,
         getProjectThreadRecords: (_thread, _fields, filter) =>
-          Effect.succeed(
-            (filter?.messageRoles?.includes("assistant") && answer !== undefined
-              ? {
-                  messages: [
-                    {
-                      id: "assistant:1",
-                      role: "assistant",
-                      text: answer,
-                      streaming: false,
-                      runId: run.id,
-                      createdAt: DateTime.makeUnsafe("2026-07-01T00:31:00.000Z"),
-                    },
-                  ],
-                }
-              : { runs: [run], turnItems: [], messages: [] }) as never,
+          Effect.sync(() => {
+            if (filter?.messageRoles?.includes("assistant") && answer !== undefined) {
+              return {
+                messages: [
+                  {
+                    id: "assistant:1",
+                    role: "assistant",
+                    text: answer,
+                    streaming: false,
+                    runId: run.id,
+                    createdAt: DateTime.makeUnsafe("2026-07-01T00:31:00.000Z"),
+                  },
+                ],
+              } as never;
+            }
+            const messageId = filter?.messageIds?.[0];
+            if (messageId !== undefined) {
+              dispatchedMessageId = messageId;
+              return { messages: [{ id: messageId, runId: run.id }] } as never;
+            }
+            return {
+              runs: [{ ...run, userMessageId: dispatchedMessageId }],
+              turnItems: [],
+              messages: [],
+            } as never;
+          }),
+        waitForThread: () =>
+          Effect.sync(
+            () =>
+              ({ run: { ...run, userMessageId: dispatchedMessageId }, timedOut: false }) as never,
           ),
-        waitForThread: () => Effect.succeed({ run } as never),
       }),
       Layer.mock(SecretRequests.SecretRequests)({}),
       Layer.succeed(RoutineHooks.RoutineHooks, recordingHooks),

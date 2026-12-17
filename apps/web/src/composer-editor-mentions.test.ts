@@ -1,5 +1,6 @@
 import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import { composerMathRanges } from "@t3tools/shared/composerInlineTokens";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -8,6 +9,7 @@ import {
   splitPromptIntoComposerSegments,
 } from "./composer-editor-mentions";
 import { formatTerminalContextReference } from "./lib/terminalContext";
+import { markdownMathRanges } from "./markdown/wordsHast";
 
 const citation: AssistantCitation = {
   version: 1,
@@ -110,6 +112,22 @@ describe("splitPromptIntoComposerSegments", () => {
       },
       { type: "text", text: " to verify" },
     ]);
+  });
+
+  it.each([
+    ["Paid $20 for [a.md](a.md) ($$x$$) ok", ["$$x$$"], ["mention"]],
+    ["Use $review on [a.md](a.md) and **$$x$$** now", ["$$x$$"], ["skill", "mention"]],
+    ["Use $review on [a.md](a.md) and ($x$) now", ["$x$"], ["skill", "mention"]],
+    ["$2 + ($$是$$x$$ and [a.md](a.md) ok", ["$2 + ($", "$是$", "$x$"], ["mention"]],
+  ])("keeps wrapped math after an amount or skill: %s", (text, formulas, chips) => {
+    expect(composerMathRanges(text, markdownMathRanges).map(({ source }) => source)).toEqual(
+      formulas,
+    );
+    expect(
+      splitPromptIntoComposerSegments(text)
+        .map((segment) => segment.type)
+        .filter((type) => type !== "text"),
+    ).toEqual(chips);
   });
 });
 

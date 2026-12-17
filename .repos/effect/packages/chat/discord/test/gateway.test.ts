@@ -1,7 +1,7 @@
 import * as DiscordChat from "@effect/chat-discord/DiscordChat"
 import { assert, describe, it } from "@effect/vitest"
 import * as DiscordConfig from "dfx/DiscordConfig"
-import { DiscordWS, type MessageSend, Reconnect } from "dfx/DiscordGateway/DiscordWS"
+import { DiscordWS, type MessageSend, type OpenOpts, Reconnect } from "dfx/DiscordGateway/DiscordWS"
 import { MesssagingLive } from "dfx/DiscordGateway/Messaging"
 import * as Shard from "dfx/DiscordGateway/Shard"
 import { type ShardState, ShardStateStore } from "dfx/DiscordGateway/Shard/StateStore"
@@ -65,19 +65,21 @@ const host = Effect.fnUntraced(function*(
 ) {
   const inbound = yield* Queue.unbounded<any>()
   const written: Array<MessageSend> = []
-  let onConnecting: Effect.Effect<void> = Effect.void
+  let attempt = 0
+  let onConnecting: OpenOpts["onConnecting"] = () => Effect.void
+  const open = Effect.suspend(() => onConnecting(++attempt))
   const socket = Layer.succeed(
     DiscordWS,
     DiscordWS.of({
-      connect: (options) =>
-        Effect.sync(() => {
-          onConnecting = options.onConnecting
-          return {
-            take: Queue.take(inbound),
-            setUrl: () => Effect.void,
-            write: (sent) => Effect.sync(() => void written.push(sent))
-          }
+      connect: (options) => {
+        onConnecting = options.onConnecting
+        return Effect.as(open, {
+          take: Queue.take(inbound),
+          setUrl: () => Effect.void,
+          resetUrl: Effect.void,
+          write: (sent) => Effect.sync(() => void written.push(sent))
         })
+      }
     })
   )
   const context = yield* Layer.build(
@@ -102,11 +104,10 @@ const host = Effect.fnUntraced(function*(
       payload.op === op
     ).map((payload) => payload.d)
   return {
-    receive: (payload: unknown) => Queue.offer(inbound, payload),
+    receive: (payload: unknown) => Queue.offer(inbound, { attempt, payload }),
     sent,
     reconnects: () => written.filter((payload) => payload === Reconnect).length,
-    /** The socket opened again, as dfx's does after it drops the connection. */
-    reopened: Effect.suspend(() => onConnecting)
+    reopened: open
   }
 })
 

@@ -176,6 +176,8 @@ export function TeamRelayActivityRow({ entry }: { readonly entry: TeamRelayThrea
           {gt`Approval request ${{ status: activity.status }}`}
         </p>
       );
+    case "host":
+      return null;
     case "actionResult":
       return activity.outcome === "done" ? null : (
         <p className={cn("py-0.5 text-messaging-muted text-xs", inset)} role="note">

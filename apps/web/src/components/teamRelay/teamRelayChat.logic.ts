@@ -1,5 +1,6 @@
 import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
 import { draftMentions } from "@t3tools/client-runtime/state/team-relay-messaging";
+import { isTimelineActivity } from "@t3tools/client-runtime/state/team-relay-thread-invites";
 import {
   TEAM_RELAY_MAX_UPLOAD_BYTES,
   type TeamRelayChatChannel,
@@ -65,7 +66,8 @@ export function mergeConversation(
       message,
       removed: live?.deleted.has(message.id) === true,
     });
-  for (const entry of activity.values()) items.push({ kind: "activity", id: entry.id, entry });
+  for (const entry of activity.values())
+    if (isTimelineActivity(entry)) items.push({ kind: "activity", id: entry.id, entry });
   return items.toSorted((a, b) => createdAt(a) - createdAt(b) || a.id.localeCompare(b.id));
 }
 

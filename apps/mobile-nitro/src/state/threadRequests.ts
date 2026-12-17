@@ -9,6 +9,7 @@ import {
   declinePendingApprovals,
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
+  questionAnswerModel,
   sendApprovalFeedback,
   seedUserInputDraftAnswers,
   type ThreadPendingApproval,
@@ -25,7 +26,12 @@ import type {
 import { Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "./registry.ts";
-import { environmentThreadDetails, threadEnvironment } from "./threads.ts";
+import {
+  composerSettingsAtom,
+  environmentThreadDetails,
+  reconcileAnswerModel,
+  threadEnvironment,
+} from "./threads.ts";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
@@ -160,12 +166,24 @@ export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput)
   if (answers === null || request.responseCapability === "not_resumable") {
     return Promise.resolve(undefined);
   }
-  return whileResponding(request.requestId, () =>
-    runAtomCommand(appAtomRegistry, threadEnvironment.respondToUserInput, {
+  const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
+  const pick = appAtomRegistry.get(composerSettingsAtom(ref)).modelSelection;
+  const selection = questionAnswerModel(request, thread?.projection.thread.modelSelection, pick);
+  return whileResponding(request.requestId, async () => {
+    const result = await runAtomCommand(appAtomRegistry, threadEnvironment.respondToUserInput, {
       environmentId: ref.environmentId,
-      input: { threadId: ref.threadId, requestId: request.requestId, answers },
-    }),
-  );
+      input: {
+        threadId: ref.threadId,
+        requestId: request.requestId,
+        answers,
+        ...selection,
+      },
+    });
+    if (result._tag === "Success" && selection.modelSelection) {
+      reconcileAnswerModel(ref, selection.modelSelection, result.value.sequence);
+    }
+    return result;
+  });
 }
 
 export function dismissUserInput(ref: ThreadRef, request: ThreadPendingUserInput) {

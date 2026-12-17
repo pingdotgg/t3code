@@ -19,6 +19,7 @@ import type {
 } from "@t3tools/contracts/settings";
 
 import type { TeamRelayLiveState } from "./teamRelay.ts";
+import { isTimelineActivity } from "./teamRelayThreadInvites.ts";
 
 /**
  * Messaging presentation shared by both mobile apps: which conversations to list, what a
@@ -160,7 +161,8 @@ export function mergeConversation(
   const items: MessagingTimelineItem[] = [];
   for (const message of messages.values())
     if (!live?.deleted.has(message.id)) items.push({ kind: "message", id: message.id, message });
-  for (const entry of activity.values()) items.push({ kind: "activity", id: entry.id, entry });
+  for (const entry of activity.values())
+    if (isTimelineActivity(entry)) items.push({ kind: "activity", id: entry.id, entry });
   return items.sort((a, b) => itemCreatedAt(a) - itemCreatedAt(b) || a.id.localeCompare(b.id));
 }
 

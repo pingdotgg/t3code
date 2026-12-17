@@ -1,8 +1,7 @@
 import { BotId, EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { type M, mSource, msg } from "gt-react";
 
 import type { DraftId } from "../../composerDraftStore";
-import { m } from "../../i18n/messages";
 
 import type { BotDrawerSection } from "../bots/botPresentation";
 import { extensionPaneTitle, isExtensionPanePath } from "../../extensions/webExtension";
@@ -439,7 +438,7 @@ export function isPaneHistoryEntry(value: unknown): value is PaneHistoryEntry {
   );
 }
 
-export function paneTargetFallbackTitle(target: PaneTarget): string {
+export function paneTargetFallbackTitle(target: PaneTarget, m: M = mSource): string {
   switch (target.kind) {
     case "thread":
       return m(msg("Thread"));

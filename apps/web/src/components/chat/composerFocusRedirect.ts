@@ -1,4 +1,5 @@
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+import { eventDocument, isElementOfAnyWindow } from "~/lib/ownerWindow";
 
 export const TYPE_TO_FOCUS_EDITABLE_SELECTOR = [
   "input",
@@ -39,14 +40,24 @@ export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
   '[data-context-menu="true"]',
 ].join(",");
 
+/** Thread find leaves Escape to a focused terminal or preview and to an open model picker. */
+export const threadFindTakesEscape = (context: {
+  terminalFocus: boolean;
+  previewFocus: boolean;
+  modelPickerOpen: boolean;
+}) => !context.terminalFocus && !context.previewFocus && !context.modelPickerOpen;
+
+/** Layers that dismiss on Escape before it reaches window-level shortcuts. */
+export const ESCAPE_LAYER_SELECTOR = `${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR},[data-composer-stash-drawer="true"],[data-mcp-app-fullscreen]`;
+
 export function eventPathContainsSelector(event: Event, selector: string): boolean {
   const path = event.composedPath();
   if (path.length === 0) {
-    return event.target instanceof Element && event.target.closest(selector) !== null;
+    return isElementOfAnyWindow(event.target) && event.target.closest(selector) !== null;
   }
   let lastElement: Element | null = null;
   for (const target of path) {
-    if (!(target instanceof Element)) continue;
+    if (!isElementOfAnyWindow(target)) continue;
     if (target.matches(selector)) return true;
     lastElement = target;
   }
@@ -64,7 +75,7 @@ const PENDING_USER_INPUT_OPTIONS_ATTRIBUTE = "data-pending-user-input-options";
 // mounts. When the panel opens after page load that listener runs after ours,
 // so we must leave its letters alone or the composer takes them first.
 function isSurfaceLauncherKey(event: KeyboardEvent): boolean {
-  const launcherKeys = document
+  const launcherKeys = eventDocument(event)
     .querySelector(`[${SURFACE_LAUNCHER_KEYS_ATTRIBUTE}]`)
     ?.getAttribute(SURFACE_LAUNCHER_KEYS_ATTRIBUTE)
     ?.toLowerCase();
@@ -76,7 +87,7 @@ function isSurfaceLauncherKey(event: KeyboardEvent): boolean {
 // shortcuts, so leave active option digits alone instead of typing into the composer.
 function isPendingUserInputOptionKey(event: KeyboardEvent): boolean {
   if (!/^[1-9]$/.test(event.key)) return false;
-  const rawCount = document
+  const rawCount = eventDocument(event)
     .querySelector(`[${PENDING_USER_INPUT_OPTIONS_ATTRIBUTE}]`)
     ?.getAttribute(PENDING_USER_INPUT_OPTIONS_ATTRIBUTE);
   if (!rawCount) return false;
@@ -91,7 +102,7 @@ function isKeyClaimedInPath(event: KeyboardEvent): boolean {
     .composedPath()
     .some(
       (target) =>
-        target instanceof Element &&
+        isElementOfAnyWindow(target) &&
         (target.getAttribute("aria-keyshortcuts")?.split(/\s+/).includes(key) ?? false),
     );
 }
@@ -102,8 +113,9 @@ export function shouldRedirectInputToComposer(event: Event): boolean {
   // Never persist or send secret-request typing through the composer.
   if (eventPathContainsSelector(event, SECRET_REQUEST_SELECTOR)) return false;
   if (eventPathContainsSelector(event, TYPE_TO_FOCUS_INTERACTIVE_SELECTOR)) return false;
-  if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)) return false;
-  if (document.querySelector('[data-chat-column-maximized-away="true"]')) return false;
+  const doc = eventDocument(event);
+  if (doc.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)) return false;
+  if (doc.querySelector('[data-chat-column-maximized-away="true"]')) return false;
   return true;
 }
 

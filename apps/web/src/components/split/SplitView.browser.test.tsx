@@ -49,11 +49,6 @@ vi.mock(
   },
 );
 
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-
 // The app's shell subscription outlives a test, so every test lists both threads.
 const main = threadWithHistory("split-main", 1);
 const side = threadWithHistory("split-side", 1);

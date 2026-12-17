@@ -17,6 +17,8 @@ import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/pro
 import { installChatRouteCommands } from "./chatRouteCommands";
 import * as dispatcher from "./dispatcher";
 
+// These tests are about the classic sidebar, which TruHub's defaults replace with the boring one.
+const CLASSIC_SIDEBAR_SETTINGS = { ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false };
 function project(id: string): Project {
   return {
     id: ProjectId.make(id),
@@ -38,7 +40,7 @@ describe("new thread commands", () => {
     { mode: "boring", count: 2, command: "chat.newLocal", picker: false },
   ] as const)("$mode sidebar, $count projects, $command: picker=$picker", (scenario) => {
     using _settings = vi.spyOn(settings, "getClientSettings").mockReturnValue({
-      ...DEFAULT_CLIENT_SETTINGS,
+      ...CLASSIC_SIDEBAR_SETTINGS,
       boringSidebarEnabled: scenario.mode === "boring",
     });
     using _projects = vi
@@ -79,7 +81,7 @@ describe("new thread commands", () => {
   it("starts in the project the sidebar is filtered to without opening the picker", () => {
     using _settings = vi
       .spyOn(settings, "getClientSettings")
-      .mockReturnValue(DEFAULT_CLIENT_SETTINGS);
+      .mockReturnValue(CLASSIC_SIDEBAR_SETTINGS);
     using _projects = vi
       .spyOn(entities, "readProjects")
       .mockReturnValue([project("active"), project("idle")]);
@@ -95,7 +97,7 @@ describe("new thread commands", () => {
     const idleKey = buildSidebarProjectSnapshots({
       projects: [project("idle")],
       groupScratchProjects: true,
-      settings: selectProjectGroupingSettings(DEFAULT_CLIENT_SETTINGS),
+      settings: selectProjectGroupingSettings(CLASSIC_SIDEBAR_SETTINGS),
       primaryEnvironmentId: null,
       resolveEnvironmentLabel: () => null,
     })[0]!.projectKey;

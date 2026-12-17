@@ -1,4 +1,5 @@
 import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import { Tool } from "effect/ai";
 
@@ -143,6 +144,25 @@ const compact = (
 };
 
 /**
+ * A tool parameter with a description the model sees. JSON Schema is drawn from a field's encoded
+ * side, so a description on a branded or trimmed type (an id, `TrimmedNonEmptyString`) is lost.
+ */
+export const describedField = <S extends Schema.Top>(schema: S, description: string) =>
+  Schema.toEncoded(schema).annotate({ description }).pipe(Schema.decodeTo(schema));
+
+// A strict tool rejects unknown keys at every level, so say so where the model reads the shape.
+const closed = (schema: Json): Json => {
+  if (Array.isArray(schema)) return schema.map(closed);
+  if (!Predicate.isObject(schema)) return schema;
+  const result: JsonObject = Object.fromEntries(
+    Object.entries(schema).map(([key, value]) => [key, closed(value)]),
+  );
+  return Predicate.isObject(schema.properties) && schema.additionalProperties === undefined
+    ? { ...result, additionalProperties: false }
+    : result;
+};
+
+/**
  * The input schema T3 advertises for a tool, without JSON noise every thread pays for. Optional
  * properties lose their `null` branch unless annotated `advertiseNull`. Tagged unions become one
  * object, array-or-object maps the object map. Decoding still uses the full schema.
@@ -156,7 +176,8 @@ export const advertisedJsonSchema = (tool: Tool.Any) => {
           .map((property) => String(property.name))
       : [],
   );
-  return compact(Tool.getJsonSchema(tool), false, keepsNull) as ReturnType<
+  const advertised = compact(Tool.getJsonSchema(tool), false, keepsNull);
+  return (Tool.getStrictMode(tool) === true ? closed(advertised) : advertised) as ReturnType<
     typeof Tool.getJsonSchema
   >;
 };

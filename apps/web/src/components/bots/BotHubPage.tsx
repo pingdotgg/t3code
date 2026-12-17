@@ -98,9 +98,12 @@ import {
 } from "./botPresentation";
 import { BotHubDrawer } from "./BotHubDrawer";
 import { BotFullAccessOffer } from "./BotFullAccessOffer";
+import { BotConfigureTruHubOffer } from "./BotConfigureTruHub";
 import { BotOwnerGatewayOffer } from "./BotOwnerGatewayOffer";
 import { BotSecretRequestCards } from "./BotSecretRequestCards";
 import { BotRoutineProposals } from "./BotRoutineProposals";
+import { BotGitHubSurface } from "./BotGitHubSurface";
+import { botPanelSurfaces } from "./botPanel.logic";
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -326,14 +329,7 @@ function BotHubBody({
     subagentRequest: childSubagentPendingRequest,
   });
 
-  const supportedSurfaces = rightPanelState.surfaces.filter(
-    (surface) =>
-      surface.kind === "preview" ||
-      (activeThreadRef !== null &&
-        (surface.kind === "subagents" ||
-          surface.kind === "thread" ||
-          surface.kind === "linked-thread")),
-  );
+  const supportedSurfaces = botPanelSurfaces(rightPanelState.surfaces, activeThreadRef !== null);
   const activeBotSurface =
     supportedSurfaces.find((surface) => surface.id === rightPanelState.activeSurfaceId) ?? null;
   const botRightPanelOpen = rightPanelState.isOpen && activeBotSurface !== null;
@@ -773,6 +769,14 @@ function BotHubBody({
                   visible={botRightPanelOpen}
                 />
               </Suspense>
+            ) : activeBotSurface.kind === "pull-request" || activeBotSurface.kind === "issue" ? (
+              <BotGitHubSurface
+                surface={activeBotSurface}
+                panelRef={panelRef}
+                environmentId={environmentId}
+                active={botRightPanelOpen}
+                getShortcutContext={getBotRightPanelShortcutContext}
+              />
             ) : activeBotSurface.kind === "subagents" && activeThreadRef !== null ? (
               <ThreadSubagentsPanel
                 key={scopedThreadKey(activeThreadRef)}
@@ -866,6 +870,12 @@ function BotChatCanvas({
           canOperate={canOperate}
           className="mx-auto w-full max-w-3xl px-4 pt-3"
         />
+        <BotConfigureTruHubOffer
+          environmentId={environmentId}
+          bot={bot}
+          canOperate={canOperate}
+          className="mx-auto w-full max-w-3xl px-4 pt-3"
+        />
         {activeThreadId === bot.latestThreadId ? (
           <BotRoutineProposals environmentId={environmentId} bot={bot} refreshKey={latestRunId} />
         ) : null}
@@ -903,6 +913,12 @@ function BotChatCanvas({
         className="mx-auto w-full max-w-3xl px-4 pt-3"
       />
       <BotOwnerGatewayOffer
+        environmentId={environmentId}
+        bot={bot}
+        canOperate={canOperate}
+        className="mx-auto w-full max-w-3xl px-4 pt-3"
+      />
+      <BotConfigureTruHubOffer
         environmentId={environmentId}
         bot={bot}
         canOperate={canOperate}

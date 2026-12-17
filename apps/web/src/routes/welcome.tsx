@@ -54,7 +54,7 @@ function WelcomeRouteView() {
   // A Set up asked for one computer never starts on another.
   const setupForEnvironment = resumeAgents && !resumeKnown ? undefined : setupInstanceId;
   // The root can remount this pending outlet after navigation; do not reopen setup.
-  const isWelcomeRoute = useLocation({ select: (location) => location.pathname === "/welcome" });
+  const isWelcomeRoute = useLocation({ select: ({ pathname }) => /^\/welcome\/?$/.test(pathname) });
   const [dismissed, setDismissed] = useState(false);
   const openNewThread = useNewThreadHandler();
   const plainSetup = !reviewProjects && !resumeAgents && setupInstanceId === undefined;
@@ -69,6 +69,11 @@ function WelcomeRouteView() {
           environmentId={environmentId}
           reviewProjects={reviewProjects}
           setupInstanceId={setupForEnvironment}
+          onCancel={
+            reviewProjects
+              ? () => void navigate({ to: "/settings/projects", replace: true })
+              : undefined
+          }
           onDone={async (projectRef) => {
             setDismissed(true);
             if (projectRef !== undefined) {

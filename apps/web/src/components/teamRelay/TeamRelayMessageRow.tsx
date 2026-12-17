@@ -9,7 +9,7 @@ import {
   teamRelayForwardComment,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { msg, T, useGT, type Msg } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import {
   useRef,
   useState,
@@ -37,7 +37,6 @@ import {
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-import { m } from "~/i18n/messages";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { cn } from "~/lib/utils";
 import ChatMarkdown from "../ChatMarkdown";
@@ -50,6 +49,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import { TeamRelayAttachments, type TeamRelayImagePreviewSource } from "./TeamRelayAttachments";
 import { TeamRelayAvatar } from "./TeamRelayAvatar";
+import { TeamRelayInviteCard, type TeamRelayInviteHandlers } from "./TeamRelayInviteCard";
 import { TeamRelayForwardCard } from "./TeamRelayForwardCard";
 import { useOpenTeamRelayProfile } from "./TeamRelayProfile";
 import {
@@ -145,6 +145,8 @@ export interface TeamRelayMessageHandlers {
     writeWindow?: BotWriteWindowChoice,
   ) => void;
   readonly onOpenThread: (groupId: string) => void;
+  /** Thread invite cards; without it a card shows its state but no buttons. */
+  readonly invites?: TeamRelayInviteHandlers;
 }
 
 function AgentBadge() {
@@ -242,7 +244,12 @@ export function TeamRelayMessageRow({
   const gt = useGT();
   const message = item.message;
   const forwarded = item.removed ? undefined : message.forwarded;
-  const text = forwarded ? teamRelayForwardComment(message.content) : message.content;
+  // An invite shows as its card; its text body is only the note, when there is one.
+  const text = message.threadInvite
+    ? (message.threadInvite.note ?? "")
+    : forwarded
+      ? teamRelayForwardComment(message.content)
+      : message.content;
   const react = (emoji: string) =>
     handlers.onReact(
       message,
@@ -487,6 +494,15 @@ export function TeamRelayMessageRow({
         )}
         {compact && (message.edited || message.pinned) && !item.removed ? (
           <div className="flex items-center gap-2">{meta}</div>
+        ) : null}
+        {!item.removed && message.threadInvite ? (
+          <TeamRelayInviteCard
+            message={message}
+            invite={message.threadInvite}
+            overview={overview}
+            handlers={handlers.invites}
+            busy={busy}
+          />
         ) : null}
         {!item.removed && message.approval !== undefined ? (
           <TeamRelayApprovalButtons
@@ -802,6 +818,7 @@ function MessageMenuItems({
 
 /** Copy and save for the image the row's menu opened on, through the app's media actions. */
 function ImageMenuItems({ image }: { readonly image: NonNullable<RowMenu["image"]> }) {
+  const m = useMessages();
   const { save, copyImage } = useMediaActions({ kind: "image", name: image.name, src: image.src });
   const run = (action: () => Promise<void>, failure: Msg | string) =>
     void action().catch((error: unknown) =>
