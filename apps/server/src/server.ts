@@ -678,7 +678,10 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
       return {
         relayHookBaseUrl: relayHookBaseUrl({
           relayUrl: new TextDecoder().decode(relayUrl.value),
-          tunnelName: Option.isSome(config) ? config.value.tunnelName : undefined,
+          // A Spacetime host's key ends its control database's name, as a Cloudflare one ends the tunnel's.
+          tunnelName: Option.isSome(config)
+            ? (config.value.tunnelName ?? config.value.spacetime?.database)
+            : undefined,
         }),
       };
     });

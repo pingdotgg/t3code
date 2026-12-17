@@ -121,7 +121,7 @@ export interface SpacetimeTunnelsConfig {
   readonly moduleBundle: Effect.Effect<Uint8Array>;
 }
 
-interface HostKey {
+export interface HostKey {
   readonly userId: string;
   readonly environmentId: string;
 }
@@ -155,6 +155,8 @@ export class SpacetimeTunnels extends Context.Service<
       },
       SpacetimeTunnelError
     >;
+    /** The host whose webhook URLs carry this key: the last part of its control database's name. */
+    readonly hookHost: (endpointKey: string) => Effect.Effect<HostKey | null, SpacetimeTunnelError>;
     /** Deletes the host's databases. Idempotent. */
     readonly removeHost: (input: HostKey) => Effect.Effect<void, SpacetimeTunnelError>;
     /** Deletes tunnel databases whose client access has expired. */
@@ -182,6 +184,7 @@ const disabled: SpacetimeTunnels["Service"] = {
       environmentId: input.environmentId,
     });
   }),
+  hookHost: () => Effect.succeed(null),
   removeHost: Effect.fn("SpacetimeTunnels.removeHost")(function* () {}),
   sweep: Effect.succeed({ deleted: 0 }),
 };
@@ -221,10 +224,9 @@ export const layer = (config: SpacetimeTunnelsConfig) =>
       const withHttp = <A, E>(effect: Effect.Effect<A, E, HttpClient.HttpClient>) =>
         Effect.provideService(effect, HttpClient.HttpClient, http);
 
+      const databaseName = (kind: "c" | "t", key: string) => `t3${kind}-${config.namespace}-${key}`;
       const newDatabaseName = (kind: "c" | "t") =>
-        random
-          .randomBytes(8)
-          .pipe(Effect.map((bytes) => `t3${kind}-${config.namespace}-${Hex.encode(bytes)}`));
+        random.randomBytes(8).pipe(Effect.map((bytes) => databaseName(kind, Hex.encode(bytes))));
 
       const publish = (database: string) =>
         config.moduleBundle.pipe(
@@ -425,6 +427,17 @@ export const layer = (config: SpacetimeTunnelsConfig) =>
             Effect.mapError(failWith("load-host", input.environmentId)),
           );
           return makeHostClient(host);
+        }),
+        hookHost: Effect.fn("relay.spacetime_tunnels.hook_host")(function* (endpointKey) {
+          const rows = yield* db
+            .select({
+              userId: relaySpacetimeHosts.userId,
+              environmentId: relaySpacetimeHosts.environmentId,
+            })
+            .from(relaySpacetimeHosts)
+            .where(eq(relaySpacetimeHosts.controlDatabase, databaseName("c", endpointKey)))
+            .pipe(Effect.mapError(failWith("load-host")));
+          return rows[0] ?? null;
         }),
         openTunnel: Effect.fn("relay.spacetime_tunnels.open_tunnel")(function* (input) {
           return yield* Effect.gen(function* () {

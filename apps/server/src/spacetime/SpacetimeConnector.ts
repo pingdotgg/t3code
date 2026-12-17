@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpMethod from "effect/http/HttpMethod";
 
 import { RELAY_URL_SECRET } from "../cloud/config.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -55,8 +56,12 @@ export class SpacetimeConnectorRelayUrlMissingError extends Schema.TaggedError<S
   }
 }
 
-// Only these reach the server from the control channel: the relay's signed health and mint calls.
+// Only these reach the server from the control channel: the relay's signed health and mint calls,
+// and the webhook requests it forwards (with their headers, which carry signatures).
 const FORWARDED_PATHS = new Set(["/api/t3-connect/health", "/api/t3-connect/mint-credential"]);
+const WEBHOOK_PATH = /^\/api\/hooks\/[^/?#]+\/[^/?#]+(?:\?|$)/;
+const WEBHOOK_METHODS = new Set(["GET", "POST", "PUT", "PATCH"]);
+const UNFORWARDED_HEADERS = new Set([CONTROL_REPLY_HEADER, "host", "content-length"]);
 const SERVE_READY_TIMEOUT = Duration.seconds(8);
 const LISTEN_TIMEOUT = Duration.seconds(8);
 
@@ -117,10 +122,10 @@ const runControlChannel = Effect.fn("SpacetimeConnector.runControlChannel")(func
   );
 
   const answer = Effect.fn("SpacetimeConnector.answer")(function* (
-    path: string,
-    headers: Readonly<Record<string, string>>,
+    head: typeof RequestHead.Type,
     body: Uint8Array,
   ) {
+    const { path, headers } = head;
     if (path === SERVE_TUNNEL_PATH) {
       const { database } = yield* decodeServeTunnel(textDecoder.decode(body));
       // A FiberMap forgets a fiber once it ends, so a listed one still serves.
@@ -132,18 +137,24 @@ const runControlChannel = Effect.fn("SpacetimeConnector.runControlChannel")(func
       );
       return { status: listening._tag === "Some" ? 200 : 502, body: "" };
     }
-    if (!FORWARDED_PATHS.has(path)) return { status: 404, body: "" };
-    const forwarded: Record<string, string> = {
-      host: controlHost,
-      "x-forwarded-proto": "https",
-    };
+    const webhook = WEBHOOK_PATH.test(path) && WEBHOOK_METHODS.has(head.method);
+    if (!webhook && !FORWARDED_PATHS.has(path)) return { status: 404, body: "" };
+    const forwarded: Record<string, string> = {};
+    for (const [name, value] of Object.entries(headers)) {
+      if (webhook ? !UNFORWARDED_HEADERS.has(name.toLowerCase()) : name === "content-type") {
+        forwarded[name] = value;
+      }
+    }
+    forwarded.host = controlHost;
+    forwarded["x-forwarded-proto"] = "https";
+    const request = HttpClientRequest.make(webhook ? (head.method as "GET") : "POST")(
+      `${input.localOrigin}${path}`,
+    ).pipe(HttpClientRequest.setHeaders(forwarded));
     const contentType = headers["content-type"];
-    if (contentType) forwarded["content-type"] = contentType;
     const response = yield* httpClient.execute(
-      HttpClientRequest.post(`${input.localOrigin}${path}`).pipe(
-        HttpClientRequest.setHeaders(forwarded),
-        HttpClientRequest.bodyUint8Array(body, contentType ?? "application/json"),
-      ),
+      HttpMethod.hasBody(request.method)
+        ? HttpClientRequest.bodyUint8Array(request, body, contentType ?? "application/json")
+        : request,
     );
     const responseType = response.headers["content-type"];
     return {
@@ -158,7 +169,7 @@ const runControlChannel = Effect.fn("SpacetimeConnector.runControlChannel")(func
     const head = yield* decodeRequestHead(frame.meta);
     const replyId = head.headers[CONTROL_REPLY_HEADER];
     if (!replyId) return;
-    const reply = yield* answer(head.path, head.headers, frame.data).pipe(
+    const reply = yield* answer(head, frame.data).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("A relay request failed", { path: head.path, cause }).pipe(
           Effect.as({ status: 502, body: "" }),
