@@ -14,6 +14,7 @@ import {
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
+  GitManagerError,
   type EnvironmentId,
   type GitRunStackedActionResult,
   type ScopedThreadRef,
@@ -25,6 +26,8 @@ import {
   sanitizeFeatureBranchName,
 } from "@t3tools/shared/git";
 import { Atom, AsyncResult } from "effect/reactivity";
+import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import { msg, select } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
@@ -48,7 +51,9 @@ import {
   threadEnvironment,
 } from "../../../state/threads.ts";
 import { vcsActionManager, vcsEnvironment } from "../../../state/vcs.ts";
-import { hideToast, showAlert, showToast } from "../../../ui/uikit.ts";
+import { confirmAlert, hideToast, showAlert, showToast } from "../../../ui/uikit.ts";
+
+const isGitManagerError = Schema.is(GitManagerError);
 
 type Navigation = StackNavigationProp<DetailRoutes>;
 
@@ -349,7 +354,7 @@ export async function pullThreadBranch(target: ThreadGitTarget): Promise<void> {
 
 export function runThreadGitAction(
   target: ThreadGitTarget,
-  input: GitActionRequestInput & Pick<RunVcsStackedActionInput, "onProgress">,
+  input: GitActionRequestInput & Pick<RunVcsStackedActionInput, "onProgress" | "expectedBranch">,
   navigation: Navigation,
 ): Promise<GitRunStackedActionResult | null> {
   return mutate(
@@ -357,24 +362,45 @@ export function runThreadGitAction(
     "run_change_request",
     m(msg("Running source control action")),
     async () => {
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        vcsActionManager.runStackedAction({
-          environmentId: target.environmentId,
-          cwd: target.cwd,
-        }),
-        {
-          actionId: randomUUID(),
-          action: input.action,
-          ...(input.commitMessage ? { commitMessage: input.commitMessage } : {}),
-          ...(input.featureBranch ? { featureBranch: input.featureBranch } : {}),
-          ...(input.expectedBranch !== undefined ? { expectedBranch: input.expectedBranch } : {}),
-          ...(input.filePaths?.length ? { filePaths: [...input.filePaths] } : {}),
-          threadId: target.threadId,
-          ...(input.onProgress ? { onProgress: input.onProgress } : {}),
-        },
-        { reportFailure: false },
-      );
+      const request = {
+        actionId: randomUUID(),
+        action: input.action,
+        ...(input.forceWithLease ? { forceWithLease: true } : {}),
+        ...(input.commitMessage ? { commitMessage: input.commitMessage } : {}),
+        ...(input.featureBranch ? { featureBranch: input.featureBranch } : {}),
+        ...(input.expectedBranch !== undefined ? { expectedBranch: input.expectedBranch } : {}),
+        ...(input.filePaths?.length ? { filePaths: [...input.filePaths] } : {}),
+        threadId: target.threadId,
+        ...(input.onProgress ? { onProgress: input.onProgress } : {}),
+      };
+      const action = vcsActionManager.runStackedAction({
+        environmentId: target.environmentId,
+        cwd: target.cwd,
+      });
+      let result = await runAtomCommand(appAtomRegistry, action, request, { reportFailure: false });
+      if (AsyncResult.isFailure(result) && !input.forceWithLease) {
+        const error = Cause.squash(result.cause);
+        if (isGitManagerError(error) && error.reason === "force-push-required") {
+          const confirmed = await confirmAlert({
+            title: m(msg("Force push with lease?")),
+            message: error.detail,
+            confirmTitle: m(msg("Force push with lease")),
+            destructive: true,
+          });
+          if (!confirmed) return AsyncResult.success(null);
+          result = await runAtomCommand(
+            appAtomRegistry,
+            action,
+            {
+              ...request,
+              actionId: randomUUID(),
+              forceWithLease: true,
+              expectedBranch: input.expectedBranch ?? target.branch,
+            },
+            { reportFailure: false },
+          );
+        }
+      }
       if (AsyncResult.isFailure(result)) return result;
       if (result.value.branch.status === "created" && result.value.branch.name) {
         const sync = await syncThreadBranch(target, target.cwd, {

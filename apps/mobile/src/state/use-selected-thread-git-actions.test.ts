@@ -1,4 +1,8 @@
-import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthSourceControlWriteScope,
+  GitManagerError,
+} from "@t3tools/contracts";
 import type { VcsListRefsResult } from "@t3tools/contracts";
 import { resolveAutoFeatureBranchName } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
@@ -26,6 +30,19 @@ const state = vi.hoisted(() => ({
   statusRefreshes: 0,
   readRefs: vi.fn(),
   cachedRefs: [] as VcsListRefsResult["refs"],
+  forceRequired: false,
+  confirmForce: false,
+  confirmations: 0,
+  forceRequests: [] as { forceWithLease: boolean; expectedBranch: string | null | undefined }[],
+}));
+
+vi.mock("../components/ui/Dialog", () => ({
+  confirm: ({ onConfirm, onCancel }: { onConfirm: () => void; onCancel: () => void }) => {
+    state.confirmations += 1;
+    if (state.confirmForce) onConfirm();
+    else onCancel();
+    return Promise.resolve();
+  },
 }));
 
 vi.mock("react", () => ({
@@ -120,8 +137,28 @@ vi.mock("./vcs", () => ({
     track: (_registry: unknown, _target: unknown, _operation: unknown, run: () => unknown) => run(),
     runStackedAction:
       (target: { cwd: string | null }) =>
-      async (input: { action: string; featureBranch?: boolean }) => {
+      async (input: {
+        action: string;
+        featureBranch?: boolean;
+        forceWithLease?: boolean;
+        expectedBranch?: string | null;
+      }) => {
         state.actionCwds.push(target.cwd);
+        state.forceRequests.push({
+          forceWithLease: input.forceWithLease === true,
+          expectedBranch: input.expectedBranch,
+        });
+        if (state.forceRequired && !input.forceWithLease)
+          return AsyncResult.failure(
+            Cause.fail(
+              new GitManagerError({
+                operation: "stack",
+                cwd: "/repo",
+                reason: "force-push-required",
+                detail: "A lower stack layer changed remotely.",
+              }),
+            ),
+          );
         if (input.featureBranch) state.branch = "feature";
         if (input.action === "commit") state.commits += 1;
         if (input.action === "push") state.pushes += 1;
@@ -154,6 +191,10 @@ describe("thread Git mutation permissions", () => {
     state.results = [];
     state.afterGitAction = undefined;
     state.statusRefreshes = 0;
+    state.forceRequired = false;
+    state.confirmForce = false;
+    state.confirmations = 0;
+    state.forceRequests = [];
   });
 
   it.each([false, true])(
@@ -183,6 +224,26 @@ describe("thread Git mutation permissions", () => {
     expect(state.thread.branch).toBe("main");
     expect(state.metadataRequests).toEqual([]);
   });
+
+  it.each([false, true])(
+    "requires explicit confirmation before force-pushing a lower layer: %s",
+    async (confirmed) => {
+      state.forceRequired = true;
+      state.confirmForce = confirmed;
+      state.branch = "upper";
+      const result = await useSelectedThreadGitActions().onRunSelectedThreadGitAction({
+        action: "push",
+      });
+      expect(state.confirmations).toBe(1);
+      expect(state.forceRequests[0]).toEqual({ forceWithLease: false, expectedBranch: "upper" });
+      expect(state.forceRequests).toHaveLength(confirmed ? 2 : 1);
+      if (confirmed)
+        expect(state.forceRequests[1]).toEqual({ forceWithLease: true, expectedBranch: "upper" });
+      expect(state.pushes).toBe(confirmed ? 1 : 0);
+      expect(result === null).toBe(!confirmed);
+      expect(state.results.map((entry) => entry.type)).toEqual(confirmed ? ["success"] : []);
+    },
+  );
 
   it("runs a tracked repository's actions in its folder without touching the thread", async () => {
     const actions = useSelectedThreadGitActions({

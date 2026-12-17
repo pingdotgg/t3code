@@ -15,12 +15,15 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   EnvironmentAuthorizationError,
+  GitManagerError,
   type GitRunStackedActionResult,
 } from "@t3tools/contracts";
 import { sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import { type M, useMessages, msg } from "gt-react-native";
 import { AsyncResult } from "effect/reactivity";
+import * as Dialog from "../components/ui/Dialog";
 
 import { useBranches } from "./queries";
 import { threadEnvironment } from "./threads";
@@ -42,6 +45,8 @@ import {
 import { useEnvironmentQuery } from "./query";
 import { useThreadSelection } from "./use-thread-selection";
 import { useSelectedThreadWorktree } from "./use-selected-thread-worktree";
+
+const isGitManagerError = Schema.is(GitManagerError);
 
 function refreshFailureMessage(cause: Cause.Cause<unknown>, m: M): string {
   const error = Cause.squash(cause);
@@ -172,15 +177,24 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
       });
     const result = options?.quiet
       ? await execute()
-      : await Effect.runPromiseExit(vcsActionManager.track(
-          appAtomRegistry,
-          target,
-          {
-            operation: "refresh_status",
-            label: m(msg("Refreshing source control status")),
-          },
-          () => Effect.promise(execute).pipe(Effect.flatMap((result) => result._tag === "Success" ? Effect.succeed(result.value) : Effect.failCause(result.cause))),
-        )).then(AsyncResult.fromExit);
+      : await Effect.runPromiseExit(
+          vcsActionManager.track(
+            appAtomRegistry,
+            target,
+            {
+              operation: "refresh_status",
+              label: m(msg("Refreshing source control status")),
+            },
+            () =>
+              Effect.promise(execute).pipe(
+                Effect.flatMap((result) =>
+                  result._tag === "Success"
+                    ? Effect.succeed(result.value)
+                    : Effect.failCause(result.cause),
+                ),
+              ),
+          ),
+        ).then(AsyncResult.fromExit);
     if (AsyncResult.isFailure(result)) {
       setPendingConnectionError(refreshFailureMessage(result.cause, m));
       return null;
@@ -239,7 +253,17 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
     const result =
       options?.managedExternally === true
         ? await run()
-        : await Effect.runPromiseExit(vcsActionManager.track(appAtomRegistry, target, { operation, label }, () => Effect.promise(run).pipe(Effect.flatMap((result) => result._tag === "Success" ? Effect.succeed(result.value) : Effect.failCause(result.cause))))).then(AsyncResult.fromExit);
+        : await Effect.runPromiseExit(
+            vcsActionManager.track(appAtomRegistry, target, { operation, label }, () =>
+              Effect.promise(run).pipe(
+                Effect.flatMap((result) =>
+                  result._tag === "Success"
+                    ? Effect.succeed(result.value)
+                    : Effect.failCause(result.cause),
+                ),
+              ),
+            ),
+          ).then(AsyncResult.fromExit);
     if (AsyncResult.isFailure(result)) {
       const error = Cause.squash(result.cause);
       const message =
@@ -427,7 +451,7 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
       "run_change_request",
       m(msg("Running source control action")),
       async ({ thread, cwd }) => {
-        const result = await runStackedAction({
+        const request = {
           actionId,
           action: input.action,
           ...(gitStatus ? { expectedBranch: gitStatus.refName } : {}),
@@ -440,7 +464,29 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
           ...(input.filePaths?.length ? { filePaths: [...input.filePaths] } : {}),
           threadId: thread.id,
           ...(input.onProgress ? { onProgress: input.onProgress } : {}),
-        });
+        };
+        let result = await runStackedAction(request);
+        if (AsyncResult.isFailure(result) && !input.forceWithLease) {
+          const error = Cause.squash(result.cause);
+          if (isGitManagerError(error) && error.reason === "force-push-required") {
+            const confirmed = await new Promise<boolean>((resolve) => {
+              void Dialog.confirm({
+                title: m(msg("Force push with lease?")),
+                message: error.detail,
+                confirmText: m(msg("Force push with lease")),
+                destructive: true,
+                onConfirm: () => resolve(true),
+                onCancel: () => resolve(false),
+              });
+            });
+            if (!confirmed) return AsyncResult.success(null);
+            result = await runStackedAction({
+              ...request,
+              actionId: uuidv4(),
+              forceWithLease: true,
+            });
+          }
+        }
         if (AsyncResult.isFailure(result)) {
           return result;
         }

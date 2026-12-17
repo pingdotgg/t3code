@@ -23453,5 +23453,23 @@
   ],
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
   "215ec8bfe5df602c": "Still inserting skill instructions into this message.",
-  "3f03e263cdc77407": "Send again once they appear in the draft."
+  "3f03e263cdc77407": "Send again once they appear in the draft.",
+  "57ae4168857067bb": "The local and upstream histories have diverged, so a regular push cannot update this branch.",
+  "a6b40f48f64dffbf": "This commits pending changes and rewrites the upstream branch.",
+  "d621a31904ee23f8": "This rewrites the upstream branch.",
+  "18ab2adf94320c5e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " local,",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " upstream"
+  ],
+  "550ec76451c8c4da": "Force pushing rewrites remote history for the stack through this branch. Publication stops if a remote branch changes again.",
+  "32196d6d3f48b672": "The lease prevents the push if it changed since this environment last fetched it."
 }

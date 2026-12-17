@@ -23755,5 +23755,23 @@
   ],
   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
   "215ec8bfe5df602c": "Aún se están insertando las instrucciones de la habilidad en este mensaje.",
-  "3f03e263cdc77407": "Vuelve a enviar cuando aparezcan en el borrador."
+  "3f03e263cdc77407": "Vuelve a enviar cuando aparezcan en el borrador.",
+  "57ae4168857067bb": "Los historiales local y remoto han divergido, por lo que un push normal no puede actualizar esta rama.",
+  "a6b40f48f64dffbf": "Esto confirma los cambios pendientes y reescribe la rama remota.",
+  "d621a31904ee23f8": "Esto reescribe la rama remota.",
+  "18ab2adf94320c5e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " locales,",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " remotos"
+  ],
+  "550ec76451c8c4da": "El push forzado reescribe el historial remoto de la pila hasta esta rama incluida. La publicación se detiene si una rama remota vuelve a cambiar.",
+  "32196d6d3f48b672": "La protección lease impide el push si la rama cambió desde la última descarga en este entorno."
 }

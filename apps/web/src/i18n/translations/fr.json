@@ -23863,5 +23863,23 @@
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
-  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon."
+  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon.",
+  "57ae4168857067bb": "Les historiques local et distant ont divergé ; un push normal ne peut donc pas mettre à jour cette branche.",
+  "a6b40f48f64dffbf": "Cette action crée un commit des modifications en attente et réécrit la branche distante.",
+  "d621a31904ee23f8": "Cette action réécrit la branche distante.",
+  "18ab2adf94320c5e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " locaux,",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " distants"
+  ],
+  "550ec76451c8c4da": "Le push forcé réécrit l’historique distant de la pile jusqu’à cette branche incluse. La publication s’arrête si une branche distante change à nouveau.",
+  "32196d6d3f48b672": "La protection lease empêche le push si la branche a changé depuis sa dernière récupération dans cet environnement."
 }

@@ -1168,12 +1168,15 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   );
 
   it.effect.each([
-    { action: "push", remoteMoved: false },
-    { action: "commit_push", remoteMoved: false },
-    { action: "push", remoteMoved: true },
+    { action: "push", remoteMoved: false, withoutUpstream: false },
+    { action: "commit_push", remoteMoved: false, withoutUpstream: false },
+    { action: "push", remoteMoved: true, withoutUpstream: false },
+    { action: "push", remoteMoved: false, withoutUpstream: true },
+    { action: "create_pr", remoteMoved: false, withoutUpstream: true },
+    { action: "commit_push_pr", remoteMoved: false, withoutUpstream: true },
   ] as const)(
     "applies confirmed force pushes to stack publication with atomic leases: %j",
-    ({ action, remoteMoved }) =>
+    ({ action, remoteMoved, withoutUpstream }) =>
       Effect.gen(function* () {
         const cwd = yield* createStackedBranches();
         const branches = ["stack/first", "stack/second", "stack/feature"];
@@ -1196,20 +1199,25 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         });
         yield* manager.manageStack({ cwd, action: "adopt", base: "main", branches });
         yield* runGit(cwd, ["checkout", "stack/second"]);
+        if (withoutUpstream) yield* runGit(cwd, ["branch", "--unset-upstream"]);
         for (const branch of branches.slice(0, 2))
           yield* runGit(cwd, [`--git-dir=${remote}`, "update-ref", `refs/heads/${branch}`, base]);
         const rejected = yield* runStackedAction(manager, { cwd, action: "push" }).pipe(
           Effect.result,
         );
         expect(Result.isFailure(rejected)).toBe(true);
-        if (Result.isFailure(rejected))
+        if (Result.isFailure(rejected)) {
           expect(rejected.failure.message).toContain("changed since the last stack sync");
+          expect(rejected.failure._tag).toBe("GitManagerError");
+          if (rejected.failure._tag === "GitManagerError")
+            expect(rejected.failure.reason).toBe("force-push-required");
+        }
         expect((yield* manager.stackStatus({ cwd, localOnly: true })).operation).toBeNull();
         for (const branch of branches.slice(0, 2))
           expect(
             (yield* runGit(cwd, [`--git-dir=${remote}`, "rev-parse", branch])).stdout.trim(),
           ).toBe(base);
-        if (action === "commit_push")
+        if (action === "commit_push" || action === "commit_push_pr")
           NodeFS.writeFileSync(
             NodePath.join(cwd, "pending.txt"),
             "Commit before publishing the stack\n",
@@ -1218,7 +1226,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           cwd,
           action,
           forceWithLease: true,
-          ...(action === "commit_push"
+          ...(action === "commit_push" || action === "commit_push_pr"
             ? { commitMessage: "Commit pending stack changes", splitCommits: false }
             : {}),
         }).pipe(Effect.result);
@@ -1247,7 +1255,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           }
           expect((yield* manager.stackStatus({ cwd, localOnly: true })).operation).toBeNull();
         }
-        if (action === "commit_push")
+        if (action === "commit_push" || action === "commit_push_pr")
           expect((yield* runGit(cwd, ["show", "stack/second:pending.txt"])).stdout.trim()).toBe(
             "Commit before publishing the stack",
           );

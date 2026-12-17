@@ -1387,10 +1387,12 @@ export const make = Effect.gen(function* () {
           remoteHead !== localHead &&
           !(remoteHead && (yield* isAncestor(cwd, localHead, remoteHead)))
         ) {
-          return yield* failure(
+          return yield* new GitManagerError({
+            operation: "stack",
             cwd,
-            `Remote branch ${layer.branch} changed since the last stack sync. Fetch and reconcile it before retrying.`,
-          );
+            reason: "force-push-required",
+            detail: `Remote branch ${layer.branch} changed since the last stack sync. Confirm a force push with lease to overwrite remote history for this stack.`,
+          });
         }
       }
 

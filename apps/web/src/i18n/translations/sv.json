@@ -23592,5 +23592,23 @@
   ],
   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
   "215ec8bfe5df602c": "Infogar fortfarande färdighetens instruktioner i det här meddelandet.",
-  "3f03e263cdc77407": "Skicka igen när de visas i utkastet."
+  "3f03e263cdc77407": "Skicka igen när de visas i utkastet.",
+  "57ae4168857067bb": "Den lokala historiken och uppströmshistoriken har gått isär, så en vanlig push kan inte uppdatera grenen.",
+  "a6b40f48f64dffbf": "Detta skapar en commit med väntande ändringar och skriver om uppströmsgrenen.",
+  "d621a31904ee23f8": "Detta skriver om uppströmsgrenen.",
+  "18ab2adf94320c5e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " lokala,",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " uppströms"
+  ],
+  "550ec76451c8c4da": "En tvingad push skriver om stackens fjärrhistorik till och med den här grenen. Publiceringen avbryts om en fjärrgren ändras igen.",
+  "32196d6d3f48b672": "Lease-skyddet stoppar pushen om grenen har ändrats sedan den senast hämtades i den här miljön."
 }
