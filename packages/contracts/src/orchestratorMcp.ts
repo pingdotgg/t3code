@@ -785,6 +785,7 @@ export const OrchestratorMcpImportedMessage = Schema.Struct({
 export type OrchestratorMcpImportedMessage = typeof OrchestratorMcpImportedMessage.Type;
 
 export const MAX_HANDOFF_SUBAGENT_BRANCHES = 500;
+export const MAX_HANDOFF_SIDE_CHATS = 100;
 
 export const OrchestratorMcpThreadImportInput = Schema.Struct({
   group: Schema.optional(ThreadGroup),
@@ -825,6 +826,17 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
     ).check(Schema.isMaxLength(MAX_HANDOFF_SUBAGENT_BRANCHES)),
   ),
   messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),
+  /** The thread's side chats, created under it here with the thread's checkout and model. */
+  sideChats: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        /** The side chat's id where it comes from, which names it in the import. */
+        threadId: ThreadId,
+        title: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+        messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),
+      }),
+    ).check(Schema.isMaxLength(MAX_HANDOFF_SIDE_CHATS)),
+  ),
   /** Sent as the thread's first message here, so its agent picks up where it left off. */
   continuationPrompt: Schema.optional(OrchestratorMcpPrompt),
 });

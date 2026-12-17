@@ -176,6 +176,33 @@ const make = Effect.gen(function* () {
             lastVisitedAt: null,
             deletedAt: null,
           };
+          // A side chat lives inside its thread, so it shares the thread's checkout and model.
+          const { movedSubagentBranches: _branches, group: _group, ...inherited } = thread;
+          const sideChats = yield* Effect.forEach(input.sideChats ?? [], (sideChat) =>
+            importedThreadId({ ...input.source, threadId: sideChat.threadId }).pipe(
+              Effect.map((id): ReadonlyArray<OrchestrationV2DomainEvent> => [
+                {
+                  id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${id}:created`),
+                  type: "thread.created",
+                  threadId: id,
+                  providerInstanceId: input.modelSelection.instanceId,
+                  occurredAt: now,
+                  payload: {
+                    ...inherited,
+                    id,
+                    title: sideChat.title,
+                    lineage: {
+                      parentThreadId: threadId,
+                      relationshipToParent: "fork",
+                      rootThreadId: threadId,
+                      sideChat: true,
+                    },
+                  },
+                },
+                ...historyEvents(id, sideChat.messages),
+              ]),
+            ),
+          );
           landed = yield* sink
             .write({
               events: [
@@ -188,6 +215,7 @@ const make = Effect.gen(function* () {
                   payload: thread,
                 },
                 ...historyEvents(threadId, input.messages),
+                ...sideChats.flat(),
               ],
             })
             .pipe(

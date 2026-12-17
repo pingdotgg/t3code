@@ -7,7 +7,9 @@ import {
   type OrchestratorMcpFailure,
   ThreadHandoffError,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ThreadHandoff,
+  MAX_HANDOFF_SIDE_CHATS,
   type OrchestratorMcpImportedMessage,
   type ProjectId,
   type RuntimeMode,
@@ -128,6 +130,15 @@ const MAX_SUBAGENTS_CARRIED = 500;
 const MAX_SUBAGENT_REPORT_CHARS = 8_000;
 const MAX_SUBAGENT_REPORTS_CHARS = 150_000;
 const MAX_SUBAGENT_LISTING_CHARS = 190_000;
+const MAX_IMPORT_BYTES = 4 * 1024 * 1024;
+const MAX_SIDE_CHAT_IMPORT_BYTES = 1024 * 1024;
+
+const unreadConversation = (cause: unknown) =>
+  new ThreadHandoffError({
+    reason: "failed",
+    message: "The conversation could not be read.",
+    cause,
+  });
 
 /** A branch name there for a subagent's work, distinct per move and per subagent checkout. */
 const movedBranch = (handoffId: string, index: number, from: string | null) => {
@@ -185,6 +196,36 @@ const reportMessages = (summary: string, sections: ReadonlyArray<string>) => {
     }
   }
   return reports;
+};
+
+/** The newest messages worth carrying, newest last, within `budget` bytes and `room` messages. */
+const recentImportable = (
+  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+  budget: number,
+  room: number,
+) => {
+  const carried: Array<OrchestratorMcpImportedMessage> = [];
+  let bytes = 0;
+  for (const message of messages.toReversed()) {
+    if (carried.length === room) break;
+    if (
+      message.streaming ||
+      message.notification !== undefined ||
+      message.delegatedCompletion !== undefined ||
+      message.text.trim() === ""
+    )
+      continue;
+    const imported = {
+      role: message.role === "user" ? ("user" as const) : ("assistant" as const),
+      text: message.text.slice(0, 200_000),
+      createdAt: DateTime.formatIso(message.createdAt),
+    };
+    const size = Buffer.byteLength(JSON.stringify(imported)) + 1;
+    if (bytes + size > budget) break;
+    bytes += size;
+    carried.push(imported);
+  }
+  return { messages: carried.reverse(), bytes };
 };
 
 const make = Effect.gen(function* () {
@@ -478,63 +519,73 @@ const make = Effect.gen(function* () {
     return reportMessages(summary, [...sections, ...missing, ...inventory]);
   };
 
-  const conversation = (threadId: ThreadId, reports: ReadonlyArray<string>) =>
+  /** The thread's messages, newest last, as far as `budget` bytes reach. */
+  const importedMessages = (threadId: ThreadId, budget: number, room = 2_000) =>
     threads
       .getThreadRecords(threadId, ["messages"], {
         messageRoles: ["user", "assistant"],
         recentMessageLimit: 2_000,
       })
       .pipe(
-        Effect.flatMap((records) =>
-          DateTime.now.pipe(
-            Effect.map((now) => {
-              const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
-                role: "assistant",
-                text,
-                createdAt: DateTime.formatIso(now),
-              }));
-              const messages: Array<OrchestratorMcpImportedMessage> = [];
-              let bytes = chunks.reduce(
-                (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
-                0,
-              );
-              for (const message of records.messages.toReversed()) {
-                if (messages.length + chunks.length === 2_000) break;
-                if (
-                  message.streaming ||
-                  message.notification !== undefined ||
-                  message.delegatedCompletion !== undefined ||
-                  message.text.trim() === ""
-                )
-                  continue;
-                const imported = {
-                  role: message.role === "user" ? ("user" as const) : ("assistant" as const),
-                  text: message.text.slice(0, 200_000),
-                  createdAt: DateTime.formatIso(message.createdAt),
-                };
-                bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
-                if (bytes > 4 * 1024 * 1024) break;
-                messages.push(imported);
-              }
-              if (chunks.length > 0) {
-                // Both import budgets favor recent messages. Keep the last exchange after the reports.
-                const user = messages.findIndex((message) => message.role === "user");
-                const assistant = messages.findIndex((message) => message.role === "assistant");
-                messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
-              }
-              return messages.reverse();
-            }),
-          ),
-        ),
-        Effect.mapError(
-          (cause) =>
-            new ThreadHandoffError({
-              reason: "failed",
-              message: "The conversation could not be read.",
-              cause,
-            }),
-        ),
+        Effect.map((records) => ({
+          thread: records.thread,
+          ...recentImportable(records.messages, budget, room),
+        })),
       );
+
+  /** The thread's side chats, each with as much of its conversation as fits. */
+  const sideChatsOf = Effect.fn("ThreadHandoff.sideChatsOf")(function* (threadId: ThreadId) {
+    const { contextTransfers } = yield* threads.getThreadRecords(threadId, ["contextTransfers"]);
+    const forks = new Set(
+      contextTransfers.flatMap((transfer) =>
+        transfer.type === "fork" && transfer.sourceThreadId === threadId
+          ? [transfer.targetThreadId]
+          : [],
+      ),
+    );
+    let budget = MAX_SIDE_CHAT_IMPORT_BYTES;
+    const sideChats: Array<{
+      threadId: ThreadId;
+      title: string;
+      messages: ReadonlyArray<OrchestratorMcpImportedMessage>;
+    }> = [];
+    for (const id of [...forks].slice(-MAX_HANDOFF_SIDE_CHATS).toReversed()) {
+      const shell = yield* threads.getThreadShell(id);
+      if (shell?.lineage.sideChat !== true || shell.deletedAt !== null || shell.archivedAt !== null)
+        continue;
+      const { thread, messages, bytes } = yield* importedMessages(id, budget);
+      budget -= bytes;
+      sideChats.push({ threadId: id, title: thread.title, messages });
+    }
+    return { sideChats: sideChats.reverse(), bytes: MAX_SIDE_CHAT_IMPORT_BYTES - budget };
+  });
+
+  const conversation = (threadId: ThreadId, reports: ReadonlyArray<string>, budget: number) =>
+    DateTime.now.pipe(
+      Effect.flatMap((now) => {
+        const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
+          role: "assistant",
+          text,
+          createdAt: DateTime.formatIso(now),
+        }));
+        const reserved = chunks.reduce(
+          (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
+          0,
+        );
+        return importedMessages(threadId, budget - reserved, 2_000 - chunks.length).pipe(
+          Effect.map(({ messages }) => {
+            if (chunks.length === 0) return messages;
+            // Both import budgets favor recent messages. Keep the last exchange after the reports.
+            const newestFirst = messages.toReversed();
+            const user = newestFirst.findIndex((message) => message.role === "user");
+            const assistant = newestFirst.findIndex((message) => message.role === "assistant");
+            newestFirst.splice(Math.max(user, assistant) + 1, 0, ...chunks);
+            return newestFirst.reverse();
+          }),
+        );
+      }),
+      Effect.mapError(unreadConversation),
+    );
 
   /** Uploads the bundle there through its signed upload route. */
   const upload = Effect.fn("ThreadHandoff.upload")(function* (
@@ -729,6 +780,9 @@ const make = Effect.gen(function* () {
         : extras.some((extra) => extra.commit !== null && extra.lfs)
           ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
           : "";
+      const { sideChats, bytes: sideChatBytes } = yield* sideChatsOf(threadId).pipe(
+        Effect.mapError(unreadConversation),
+      );
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -740,23 +794,42 @@ const make = Effect.gen(function* () {
         modelSelection: thread.modelSelection,
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
-        messages: yield* conversation(threadId, subagentReports(subagents, extras)),
+        messages: yield* conversation(
+          threadId,
+          subagentReports(subagents, extras),
+          MAX_IMPORT_BYTES - sideChatBytes,
+        ),
+        ...(sideChats.length === 0 ? {} : { sideChats }),
         continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice,
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
       };
-      const importWith = (args: typeof importArgs & { readonly group?: ThreadGroup }) =>
+      const call = (args: typeof importArgs & { readonly group?: ThreadGroup }) =>
         forwarding.call(scope, ProjectToolkit.tools.t3_thread_import, handoff.environmentId, args);
+      // An older peer refuses every argument it does not know at once. The thread then moves
+      // without its group or side chats, but never without the branches.
+      const importWith = (args: typeof importArgs & { readonly group?: ThreadGroup }) =>
+        call(args).pipe(
+          Effect.catchIf(
+            (error) =>
+              !refusesArgument(error, "subagentBranches") &&
+              (["group", "sideChats"] as const).some(
+                (name) => args[name] !== undefined && refusesArgument(error, name),
+              ),
+            (error) => {
+              const { group, sideChats, ...rest } = args;
+              return call({
+                ...rest,
+                ...(group === undefined || refusesArgument(error, "group") ? {} : { group }),
+                ...(sideChats === undefined || refusesArgument(error, "sideChats")
+                  ? {}
+                  : { sideChats }),
+              });
+            },
+          ),
+        );
       const group = thread.group;
-      const importThere = group
-        ? importWith({ ...importArgs, group }).pipe(
-            Effect.catchIf(
-              (error) =>
-                refusesArgument(error, "group") && !refusesArgument(error, "subagentBranches"),
-              () => importWith(importArgs),
-            ),
-          )
-        : importWith(importArgs);
+      const importThere = importWith(group ? { ...importArgs, group } : importArgs);
       // Persist the fence before sending an import whose reply may be lost.
       if (handoff.confirmingImport !== true) {
         yield* setHandoff(

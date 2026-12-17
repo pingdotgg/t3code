@@ -770,7 +770,11 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             code: "capability_denied",
             message: "Only a linked environment moving a thread here can import one.",
           });
-        if (input.messages.some((message) => Option.isNone(DateTime.make(message.createdAt))))
+        if (
+          [input, ...(input.sideChats ?? [])].some((thread) =>
+            thread.messages.some((message) => Option.isNone(DateTime.make(message.createdAt))),
+          )
+        )
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
             message: "Every message needs a createdAt that is a date.",
