@@ -110,6 +110,7 @@ function drawPowerlineShape(
   width: number,
   height: number,
   seamOverlap: number,
+  cellHeight = height,
 ): void {
   if (shape.kind === "rects" || shape.kind === "box") {
     // Snap outward to whole device pixels so adjacent blocks overlap instead of leaving a seam.
@@ -124,8 +125,9 @@ function drawPowerlineShape(
     context.fillStyle = color;
     if (shape.kind === "box") {
       // A line covers the same whole device pixels around the center in every cell, so it
-      // continues across rows and columns.
-      const light = Math.max(1, Math.round(height / 16));
+      // continues across rows and columns. Its weight comes from the unsnapped cell height,
+      // because snapped row heights differ by a device pixel at fractional ratios.
+      const light = Math.max(1, Math.round(cellHeight / 16));
       const band = (center: number, weight: number, scale: number): [number, number] => {
         const size = Math.max(1, Math.round(light * weight * scale));
         const start = Math.round(center * scale - size / 2);
@@ -508,7 +510,8 @@ export function renderGhosttySnapshot(options: {
           while (index + 1 < runEnd && row.cells[index + 1]?.text === glyph) index += 1;
         const left = padding + start * metrics.width;
         const width = (index + 1 - start) * metrics.width;
-        drawPowerlineShape(context, shape, cssColor(first.foreground), left, top, width, height, 1);
+        const color = cssColor(first.foreground);
+        drawPowerlineShape(context, shape, color, left, top, width, height, 1, metrics.height);
       }
       runStart = runEnd;
     }
@@ -568,6 +571,7 @@ export function renderGhosttySnapshot(options: {
             metrics.width,
             height,
             0,
+            metrics.height,
           );
         } else {
           context.font = fontForCell(cell, fontSize, fontFamily);
