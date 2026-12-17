@@ -157,7 +157,8 @@ export type PendingTask = Atom.Type<ReturnType<typeof pendingTasksAtom>>[number]
 
 /** Gives each unsent new chat back the model, permissions and files it was saved with. */
 export async function restoreUnsentNewChats(): Promise<void> {
-  await Promise.all([startThreadOutbox(), waitForComposerDraftsLoaded()]);
+  const [outboxReady] = await Promise.all([startThreadOutbox(), waitForComposerDraftsLoaded()]);
+  if (!outboxReady || appAtomRegistry.get(unsentNewChatsReadyAtom)) return;
   const drafts = appAtomRegistry.get(composerDraftsAtom);
   for (const [key, { newChat, newChatPicks }] of Object.entries(drafts)) {
     if (!newChat || !newChatPicks || appAtomRegistry.get(creationStartedAtom(newChat))) continue;
@@ -400,6 +401,7 @@ export async function startNewChat(input: {
     chips.restore();
     return { failure: mNow(msg("The task could not be saved to the outbox.")) };
   }
+  if (!appAtomRegistry.get(unsentNewChatsReadyAtom)) void restoreUnsentNewChats();
   armLiveActivityForLocalWork({
     environmentId,
     threadTitle: title,

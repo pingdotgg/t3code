@@ -166,7 +166,8 @@ export function App() {
     void restoreUnsentNewChats();
     // iOS can suspend the app before a debounced draft save runs.
     const stopDraftFlush = onAppStateChange((state) => {
-      if (state !== "active") void flushComposerDrafts();
+      if (state === "active") void restoreUnsentNewChats();
+      else void flushComposerDrafts();
     });
     const stopShortcuts = installAppShortcuts();
     const stopIntents = installAppIntents();

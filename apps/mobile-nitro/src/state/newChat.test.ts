@@ -72,7 +72,7 @@ vi.mock("./server.ts", () => ({ serverEnvironment: { configValueAtom: () => Atom
 vi.mock("./threadOutbox.ts", () => ({
   enqueueNewChat,
   pendingTasksAtom: Atom.make([]),
-  startThreadOutbox: () => outboxReady.promise,
+  startThreadOutbox: vi.fn(async () => true).mockImplementationOnce(() => outboxReady.promise),
   threadPendingMessageAtom: (key: string) => Atom.make(key === "env:queued" ? {} : null),
 }));
 vi.mock("./threads.ts", () => ({
@@ -139,8 +139,11 @@ it("reopens only the unsent draft and keeps its content when switching environme
   const restoring = restoreUnsentNewChats();
   await drafts.waitForComposerDraftsLoaded();
   expect(pending()).toEqual([]);
-  outboxReady.resolve(true);
+  outboxReady.resolve(false);
   await restoring;
+  expect(pending()).toEqual([]);
+  expect(restoreDraftAttachments).not.toHaveBeenCalled();
+  await restoreUnsentNewChats();
   expect(appAtomRegistry.get(unsentSettings)).toEqual({
     modelSelection: { instanceId: "claude", model: "haiku" },
     runtimeMode: "approval-required",
