@@ -3,6 +3,7 @@ import { useGT, useMessages } from "gt-react";
 import { use } from "react";
 
 import { Button } from "../components/ui/button";
+import { useOwnerWindow } from "../lib/ownerWindow";
 import { threadPopoutsSupported } from "../threadPopoutStore";
 import { popOutThread } from "../threadPopoutActions";
 import { screenPointOutsideWindow } from "./splitDrag";
@@ -14,7 +15,9 @@ export function SplitPaneDragHandle() {
   const m = useMessages();
   const pane = use(SplitPaneContext);
   const threadRef = pane?.threadRef ?? null;
-  if (!threadPopoutsSupported || !threadRef) return null;
+  // A pane in a pop-out window is already in a window of its own.
+  const inMainWindow = useOwnerWindow() === window;
+  if (!threadPopoutsSupported || !threadRef || !inMainWindow) return null;
   return (
     <Button
       variant="ghost"

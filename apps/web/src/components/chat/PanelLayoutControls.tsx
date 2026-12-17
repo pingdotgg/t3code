@@ -9,7 +9,7 @@ import { useGT } from "gt-react";
 import { memo, type ReactNode, use, useLayoutEffect, useRef } from "react";
 
 import { cn } from "~/lib/utils";
-import { SplitPaneContext } from "~/splitView/splitPaneContext";
+import { paneCornerButtonCount, SplitPaneContext } from "~/splitView/splitPaneContext";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";
 
@@ -264,10 +264,11 @@ export function WorkspaceTitlebarControls(props: {
       className={cn(
         "pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] z-50 mr-px flex h-[var(--workspace-topbar-height)] items-center gap-1 [-webkit-app-region:no-drag]",
         // Beside the pane's close button (`SplitPaneCloseButton`), which owns the far right corner.
-        splitPane &&
+        paneCornerButtonCount(splitPane) > 0 &&
           cn(
-            "right-3 mr-10 sm:mr-9",
-            splitPane.reserveTitleBarControlInset &&
+            "right-3",
+            paneCornerButtonCount(splitPane) === 2 ? "mr-19 sm:mr-17" : "mr-10 sm:mr-9",
+            splitPane?.reserveTitleBarControlInset &&
               "wco:right-(--workspace-native-controls-inset)",
           ),
         mobileSidebarSheetMounted && "hidden",

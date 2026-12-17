@@ -125,6 +125,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       fresh?: boolean;
       /** With `fresh`: the draft opens with the template's model and modes. */
       template?: SessionTemplate;
+      /** With `fresh`: the route stays where it is, because the draft opens in its own window. */
+      keepRoute?: boolean;
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
     const projects = readProjects();
@@ -435,6 +437,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         runtimeMode: defaultRuntimeMode,
         ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
         ...(group ? { group } : {}),
+        ...(options?.fresh && options.keepRoute ? { unmapped: true } : {}),
       });
       applyStickyState(draftId);
       const modelSelectionOverride = resolveModelSelectionOverride(draftId);
@@ -450,6 +453,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         );
       }
       defaultEnvMode?.applyProjectFile(draftId);
+      if (options?.fresh && options.keepRoute) return { draftId, threadId };
       await router.navigate({
         to: "/draft/$draftId",
         params: { draftId },
