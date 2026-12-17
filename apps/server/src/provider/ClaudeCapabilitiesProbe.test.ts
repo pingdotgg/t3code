@@ -14,6 +14,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
   buildClaudeCapabilitiesProbeQueryOptions,
+  claudeSavedPlan,
   probeClaudeCapabilities,
   probeClaudeWorkspaceSnapshot,
 } from "./ClaudeProvider.ts";
@@ -99,6 +100,24 @@ function makeFakeClaudeCliSource(options: {
     'lines.on("close", () => { clearInterval(keepAlive); process.exit(0); });',
   ].join("\n");
 }
+
+it("takes the saved profile's plan only for the sign-in it describes", () => {
+  const oauth = {
+    email: "Test@example.com",
+    subscriptionType: "Claude Pro",
+    tokenSource: "claude.ai",
+    apiKeySource: undefined,
+  };
+  const max = { emailAddress: "test@example.com", organizationType: "claude_max" };
+
+  assert.strictEqual(claudeSavedPlan(oauth, max), "max");
+  // The SDK's wording stands when the plan is the same, or the profile names no plan.
+  assert.isUndefined(claudeSavedPlan({ ...oauth, subscriptionType: "Claude Max 20x" }, max));
+  assert.isUndefined(claudeSavedPlan(oauth, { ...max, organizationType: "console" }));
+  assert.isUndefined(claudeSavedPlan(oauth, { ...max, emailAddress: "other@example.com" }));
+  assert.isUndefined(claudeSavedPlan({ ...oauth, apiKeySource: "ANTHROPIC_API_KEY" }, max));
+  assert.isUndefined(claudeSavedPlan({ ...oauth, tokenSource: "CLAUDE_CODE_OAUTH_TOKEN" }, max));
+});
 
 it("drops strict MCP mode, and only that, next to an administrator's managed-mcp.json", () => {
   const options = buildClaudeCapabilitiesProbeQueryOptions({

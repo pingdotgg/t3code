@@ -36,6 +36,8 @@ import * as ClaudeResetCredits from "../claudeResetCredits.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
   checkClaudeProviderStatus,
+  claudeSavedPlan,
+  claudeSubscriptionAuthLabel,
   makePendingClaudeProvider,
   probeClaudeCapabilities,
   probeClaudeWorkspaceSnapshot,
@@ -230,12 +232,16 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       modelRoutes.route,
     );
 
-    // The organization ID comes from Claude's sign-in file, which T3 reads only with usage access.
-    const readOrganizationId = usageAccess.pipe(
+    // The organization and plan come from Claude's sign-in file, which T3 reads only with usage access.
+    const readAccount = usageAccess.pipe(
       Effect.flatMap((allowed) =>
-        allowed ? ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath) : Effect.undefined,
+        allowed ? ClaudeResetCredits.readClaudeOauthAccount(accountConfigPath) : Effect.undefined,
       ),
     );
+    const organizationId = (account: Effect.Success<typeof readAccount>) =>
+      account?.organizationUuid?.trim() || undefined;
+    const readOrganizationId = readAccount.pipe(Effect.map(organizationId));
+    const hasEnvironmentToken = Boolean(processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim());
     // Per-instance capabilities cache: keyed on binary + resolved HOME so
     // account-specific probes never share auth metadata across instances.
     // A transient miss may reuse the last account once, but its usage windows keep their age.
@@ -296,7 +302,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       Effect.flatMap((allowed) =>
         Cache.get(capabilitiesProbeCache, `${capabilitiesCacheKey}\0${allowed}`),
       ),
-      Effect.map((result) => result.capabilities),
+      // The plan is read on every check: the profile can change while the probe is still cached.
+      Effect.zipWith(readAccount, ({ capabilities }, account) => {
+        const savedPlan = hasEnvironmentToken ? undefined : claudeSavedPlan(capabilities, account);
+        return savedPlan === undefined ? capabilities : { ...capabilities, savedPlan };
+      }),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
     );
 
     const checkProvider = catalogService.refreshInBackground.pipe(
@@ -358,13 +369,26 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       const usesSavedOAuth =
         Boolean(capabilities.subscriptionType) &&
         !capabilities.apiKeySource &&
-        !processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
-      const workspaceId = usesSavedOAuth ? yield* readOrganizationId : undefined;
+        !hasEnvironmentToken;
+      const account = usesSavedOAuth ? yield* readAccount : undefined;
+      const workspaceId = organizationId(account);
+      // The full check sets the SDK's plan as the type only for a subscription sign-in; a custom
+      // endpoint or API key keeps its own label. An unreadable profile leaves the label alone.
+      const label =
+        account &&
+        capabilities.subscriptionType &&
+        current?.auth.type === capabilities.subscriptionType
+          ? claudeSubscriptionAuthLabel(
+              capabilities.subscriptionType,
+              claudeSavedPlan(capabilities, account),
+            )
+          : undefined;
       const auth =
-        capabilities.email || workspaceId
+        capabilities.email || workspaceId || label
           ? {
               ...(capabilities.email ? { email: capabilities.email } : {}),
               ...(workspaceId ? { workspaceId } : {}),
+              ...(label ? { label } : {}),
             }
           : undefined;
       const switchedAccount =

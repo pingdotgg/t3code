@@ -182,8 +182,50 @@ function hasApiKey(apiKeySource: string | undefined): boolean {
   return Boolean(apiKeySource) && apiKeySource !== "none";
 }
 
+const CLAUDE_PLAN = /enterprise|team|max|pro|free/;
+const CLAUDE_SAVED_PLAN = new RegExp(`^claude_(${CLAUDE_PLAN.source})$`);
+
+/**
+ * Initialization and get_usage keep reporting the plan the sign-in token was issued with. Claude
+ * Code's saved profile follows a plan change, so it names the plan when the two disagree.
+ */
+export function claudeSavedPlan(
+  capabilities: Pick<
+    ClaudeCapabilitiesProbe,
+    "email" | "subscriptionType" | "tokenSource" | "apiKeySource"
+  >,
+  account: { readonly emailAddress?: unknown; readonly organizationType?: unknown } | undefined,
+): string | undefined {
+  const { email, subscriptionType, tokenSource, apiKeySource } = capabilities;
+  if (!subscriptionType || hasApiKey(apiKeySource)) return undefined;
+  // A token from the environment or settings is not the sign-in the profile describes.
+  if (tokenSource?.startsWith("CLAUDE_CODE_OAUTH_TOKEN")) return undefined;
+  if (
+    email &&
+    typeof account?.emailAddress === "string" &&
+    account.emailAddress.trim().toLowerCase() !== email.trim().toLowerCase()
+  ) {
+    return undefined;
+  }
+  const saved =
+    typeof account?.organizationType === "string"
+      ? CLAUDE_SAVED_PLAN.exec(account.organizationType)?.[1]
+      : undefined;
+  const reported = CLAUDE_PLAN.exec(subscriptionType.toLowerCase())?.[0];
+  // The same plan keeps the SDK's wording, which may name a tier the profile's type does not.
+  return saved && reported && saved !== reported ? saved : undefined;
+}
+
+export function claudeSubscriptionAuthLabel(
+  subscriptionType: string,
+  savedPlan: string | undefined,
+): string {
+  return formatClaudeSubscriptionAuthLabel(savedPlan ?? subscriptionType);
+}
+
 function claudeAuthMetadata(input: {
   readonly subscriptionType: string | undefined;
+  readonly savedPlan: string | undefined;
   readonly authMethod: string | undefined;
   readonly apiKeySource: string | undefined;
 }): { readonly type: string; readonly label: string } | undefined {
@@ -197,7 +239,7 @@ function claudeAuthMetadata(input: {
   if (input.subscriptionType) {
     return {
       type: input.subscriptionType,
-      label: formatClaudeSubscriptionAuthLabel(input.subscriptionType),
+      label: claudeSubscriptionAuthLabel(input.subscriptionType, input.savedPlan),
     };
   }
 
@@ -313,6 +355,8 @@ export type ClaudeCapabilitiesProbe = {
   readonly email: string | undefined;
   readonly workspaceId?: string | undefined;
   readonly subscriptionType: string | undefined;
+  /** The plan in Claude Code's saved profile, set only when it replaces `subscriptionType`'s. */
+  readonly savedPlan?: string | undefined;
   readonly tokenSource: string | undefined;
   readonly apiKeySource: string | undefined;
   /** OAuth applies only to firstParty; Bedrock uses external AWS credentials and omits subscription/token fields. */
@@ -965,6 +1009,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       : undefined) ??
     claudeAuthMetadata({
       subscriptionType: capabilities.subscriptionType,
+      savedPlan: capabilities.savedPlan,
       authMethod: capabilities.tokenSource,
       apiKeySource: capabilities.apiKeySource,
     });

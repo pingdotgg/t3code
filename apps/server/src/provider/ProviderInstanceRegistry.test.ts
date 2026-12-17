@@ -712,7 +712,14 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         drivers: [ClaudeDriver],
         configMap: { [instanceId]: entry },
       }).pipe(Effect.provideService(HttpClient.HttpClient, client));
-      return { registry, mutator, instanceId, entry, usageReads: () => usageReads };
+      return {
+        registry,
+        mutator,
+        instanceId,
+        entry,
+        usageReads: () => usageReads,
+        claudeHomePath: fixtures.claudeHomePath,
+      };
     });
 
   it.live.skipIf(windowsHost)(
@@ -761,6 +768,60 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provide(layerTest),
     ),
+  );
+
+  it.live.skipIf(windowsHost)(
+    "labels Claude with the saved profile's plan when the sign-in token still reports the old one",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { registry, mutator, instanceId, entry, claudeHomePath } =
+          yield* makeClaudeResetRegistry("allowed");
+        const instance = yield* registry.getInstance(instanceId);
+        const profilePath = path.join(claudeHomePath, ".claude.json");
+        const saveProfile = (organizationType: string) =>
+          fs.writeFileString(
+            profilePath,
+            JSON.stringify({
+              oauthAccount: {
+                organizationUuid: "fake-org",
+                emailAddress: "test@example.com",
+                organizationType,
+              },
+            }),
+          );
+        const refreshLimits = instance!.snapshot.refreshUsage!().pipe(
+          Effect.andThen(instance!.snapshot.getSnapshot),
+        );
+
+        // The fake CLI reports "pro" from both initialization and get_usage throughout.
+        yield* saveProfile("claude_max");
+        expect((yield* instance!.snapshot.refresh).auth).toMatchObject({
+          type: "pro",
+          label: "Claude Max Subscription",
+          workspaceId: "fake-org",
+        });
+
+        yield* saveProfile("claude_team");
+        expect((yield* refreshLimits).auth.label).toBe("Claude Team Subscription");
+
+        // An unreadable profile is not a plan change, and must not drop the organization either.
+        yield* fs.writeFileString(profilePath, "{");
+        expect((yield* refreshLimits).auth).toMatchObject({
+          label: "Claude Team Subscription",
+          workspaceId: "fake-org",
+        });
+
+        yield* saveProfile("claude_pro");
+        expect((yield* refreshLimits).auth.label).toBe("Claude Pro Subscription");
+
+        // Without usage access the profile is not read, so the SDK's plan stands.
+        yield* saveProfile("claude_max");
+        expect((yield* refreshLimits).auth.label).toBe("Claude Max Subscription");
+        yield* mutator.reconcile({ [instanceId]: { ...entry, usageAccess: "denied" } });
+        expect((yield* instance!.snapshot.refresh).auth.label).toBe("Claude Pro Subscription");
+      }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.provide(layerTest)),
   );
 
   const makeClaudeCacheFixture = Effect.fnUntraced(function* (
