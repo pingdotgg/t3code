@@ -2666,57 +2666,24 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // An empty index and checkpoint have nothing for git restore's pathspec to match.
       if (tracked.stdout.length > 0) {
         const restore = [...longPaths, "restore", "--source", commitOid, "--worktree", "--staged"];
+        // Convert line endings with the checkpoint's .gitattributes, not ones a turn left on disk.
+        // Git before 2.41 ignores this and reads them from the index and worktree.
+        const attributeSource = { GIT_ATTR_SOURCE: commitOid };
         // restore leaves skip-worktree paths alone. Outside a sparse checkout every such bit was
         // set by hand and capture recorded the file, so override them all.
-        const restorePaths = (pathspecs: ReadonlyArray<string>) =>
-          execute({
-            operation,
-            cwd: input.cwd,
-            args: [
-              ...restore,
-              ...(sparseCheckout ? [] : ["--ignore-skip-worktree-bits"]),
-              "--",
-              ...pathspecs,
-            ],
-            onSpawn,
-          });
-        const restoreAll = restorePaths(scope);
-        // Checkout also reads .gitattributes from the worktree, so a turn's new eol rule would
-        // convert the files restored below. Settle the checkpoint's attributes first.
-        const attributes = [":(glob)**/.gitattributes", ...excludedPathspecs(input.excludePaths)];
-        // A sparse restore cannot match excluded attributes; the full restore still settles those.
-        const knownAttributes = sparseCheckout
-          ? false
-          : (yield* execute({
-              operation,
-              cwd: input.cwd,
-              args: ["ls-files", "--cached", `--with-tree=${commitOid}`, "-z", "--", ...attributes],
-              maxOutputBytes: 1,
-              outputMode: "truncate",
-            })).stdout.length > 0;
-        if (knownAttributes) {
-          yield* restorePaths(attributes);
-          yield* recreateWorkspace;
-        }
-        // One Git cannot remove fails the full clean below, which resets the index.
-        yield* execute({
+        const restoreAll = execute({
           operation,
           cwd: input.cwd,
-          args: [...longPaths, "clean", "-f", "--", ...attributes],
-          allowNonZeroExit: true,
+          args: [
+            ...restore,
+            ...(sparseCheckout ? [] : ["--ignore-skip-worktree-bits"]),
+            "--",
+            ...scope,
+          ],
+          env: attributeSource,
           onSpawn,
         });
-        // That restore can drop the only path Git knew, and restore fails on an unmatched pathspec.
-        const remaining = knownAttributes
-          ? yield* execute({
-              operation,
-              cwd: input.cwd,
-              args: ["ls-files", "--cached", `--with-tree=${commitOid}`, "-z", "--", ...scope],
-              maxOutputBytes: 1,
-              outputMode: "truncate",
-            })
-          : tracked;
-        if (remaining.stdout.length > 0) yield* restoreAll;
+        yield* restoreAll;
         yield* recreateWorkspace;
         // restore writes and removes in one pass in index order, so on a case-insensitive volume
         // removing `components/a` deletes the `Components/a` it just wrote. The index now matches
@@ -2797,6 +2764,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 "--pathspec-file-nul",
               ],
               stdin: manual.map((entry) => `:(top,literal)${entry}\0`).join(""),
+              env: attributeSource,
             });
           }
         }
