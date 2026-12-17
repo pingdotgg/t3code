@@ -11,7 +11,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
-import { SettingsRow, SettingsSection } from "./settingsLayout";
+import { SettingsRow, SettingsSection, useSettingsControlLock } from "./settingsLayout";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 
 export function PrTrackingSettings() {
@@ -79,6 +79,7 @@ function PrTrackingEditor({
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const project = settings.projectSettingsOverrides[member.id];
   const managedPaths = [`prTracking.${repository}`];
+  const lock = useSettingsControlLock({ managedPaths });
   const local = project?.prTracking?.[repository];
   const saved = local ?? settings.prTracking[repository];
   const [failed, setFailed] = useState(false);
@@ -123,11 +124,11 @@ function PrTrackingEditor({
       description={
         <>
           <span>{repository}</span>
-          <p>
+          <span className="block">
             <T>
               Shared rules shown here come from this checkout. Tracking uses the PR’s base branch.
             </T>
-          </p>
+          </span>
         </>
       }
     >
@@ -227,6 +228,9 @@ function PrTrackingEditor({
             <Input
               maxLength={200}
               aria-label={gt`Label status text`}
+              disabled={!lock.writable}
+              aria-description={lock.reason}
+              title={lock.reason}
               placeholder={gt`Inherit status text`}
               value={rule?.text ?? ""}
               onChange={(event) => {
