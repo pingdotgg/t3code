@@ -424,6 +424,29 @@ describe("DesktopApplicationMenu", () => {
     }),
   );
 
+  it.effect("offers the zoom role only on macOS, where Electron implements it", () =>
+    Effect.gen(function* () {
+      for (const platform of ["darwin", "linux", "win32"] as const) {
+        const applicationMenuTemplate =
+          yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
+        yield* configureMenu(yield* Deferred.make<string>(), applicationMenuTemplate, {
+          platform,
+        });
+        const windowMenu = (yield* Deferred.await(applicationMenuTemplate)).find(
+          (item) => item.role === "windowMenu",
+        );
+        if (!Array.isArray(windowMenu?.submenu)) {
+          throw new Error("Expected Window menu submenu to be an array.");
+        }
+        assert.equal(
+          windowMenu.submenu.some((item) => item.role === "zoom"),
+          platform === "darwin",
+          platform,
+        );
+      }
+    }),
+  );
+
   it.effect("tells the user which update the menu check found", () =>
     Effect.gen(function* () {
       const dialog = yield* checkForUpdatesFromMacMenu({
