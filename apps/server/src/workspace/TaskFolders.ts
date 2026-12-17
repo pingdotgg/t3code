@@ -798,7 +798,7 @@ const make = Effect.gen(function* () {
       repositories = yield* withCommits([...selected.values()]);
       if (input.discoveredOptional === true)
         optionalRepositories = repositories
-          .filter((folder) => folder.discovered === true)
+          .filter((folder) => folder.discovered)
           .map((folder) => folder.path);
     }
     return {
