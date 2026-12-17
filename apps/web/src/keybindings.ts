@@ -392,6 +392,40 @@ export function formatShortcutLabel(
   return isMacPlatform(platform) ? parts.join("") : parts.join("+");
 }
 
+const PLATFORM_WHEN_IDENTIFIERS = new Set(["isMac", "isDesktop", "isWeb"]);
+
+/**
+ * The focus or panel state the latest rule for a command that can apply here requires, so a
+ * label can name a binding that only applies there. Platform identifiers keep their real values.
+ */
+export function shortcutContextForCommand(
+  keybindings: ResolvedKeybindingsConfig,
+  command: KeybindingCommand,
+  options?: ShortcutMatchOptions,
+): Partial<ShortcutMatchContext> {
+  for (let index = keybindings.length - 1; index >= 0; index -= 1) {
+    const rule = keybindings[index];
+    if (rule?.command !== command) continue;
+    const context: Partial<ShortcutMatchContext> = { ...options?.context };
+    const collect = (node: KeybindingWhenNode | undefined): void => {
+      if (node?.type === "and") {
+        collect(node.left);
+        collect(node.right);
+      } else if (node?.type === "or") {
+        collect(node.left);
+      } else if (node?.type === "identifier" && !PLATFORM_WHEN_IDENTIFIERS.has(node.name)) {
+        context[node.name] ??= true;
+      }
+    };
+    collect(rule.whenAst);
+    // Skips rules disabled with `false`, written for another platform, or shadowed there.
+    if (effectiveShortcutsForCommand(keybindings, command, { ...options, context }).length > 0) {
+      return context;
+    }
+  }
+  return options?.context ?? {};
+}
+
 export function shortcutLabelForCommand(
   keybindings: ResolvedKeybindingsConfig,
   command: KeybindingCommand | null,
@@ -621,6 +655,20 @@ export function isTerminalFindShortcut(
   return isMacPlatform(platform)
     ? event.metaKey && !event.ctrlKey && !event.shiftKey
     : event.ctrlKey && event.shiftKey && !event.metaKey;
+}
+
+export function isUseSelectionForFindShortcut(
+  event: ShortcutEventLike,
+  platform = navigator.platform,
+): boolean {
+  return (
+    event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    isMacPlatform(platform) &&
+    resolveEventKeys(event).has("e")
+  );
 }
 
 /** Mod+G steps an open find bar to the next match and Mod+Shift+G to the previous one. */

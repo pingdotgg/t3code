@@ -290,6 +290,25 @@ function ghosttyCellText(codepointView: DataView, graphemeLength: number, byteOf
   return text;
 }
 
+// While a synchronized frame is open, observe Ghostty before any escape
+// that could reopen it. Plain SGR, CUP, EL and CHA only change color or
+// cursor/cell state. An incomplete or unfamiliar escape keeps the old check.
+function nextSynchronizedBoundary(bytes: Uint8Array, start: number): number {
+  let escape = bytes.indexOf(0x1b, start);
+  while (escape !== -1 && bytes[escape + 1] === 0x5b) {
+    let index = escape + 2;
+    while (index < bytes.length) {
+      const byte = bytes[index]!;
+      if ((byte < 0x30 || byte > 0x39) && byte !== 0x3b) break;
+      index += 1;
+    }
+    const final = bytes[index];
+    if (final !== 0x6d && final !== 0x48 && final !== 0x4b && final !== 0x47) break;
+    escape = bytes.indexOf(0x1b, index + 1);
+  }
+  return escape;
+}
+
 export class GhosttyTerminalCore {
   private readonly runtime: GhosttyRuntime;
   private terminalSlot = 0;
@@ -455,7 +474,7 @@ export class GhosttyTerminalCore {
     let synchronized = onSynchronizedOutputEnd !== undefined && this.isSynchronizedOutput();
     try {
       for (let start = 0; start < bytes.length;) {
-        const nextEscape = synchronized ? bytes.indexOf(0x1b, start + 1) : -1;
+        const nextEscape = synchronized ? nextSynchronizedBoundary(bytes, start + 1) : -1;
         const end = nextEscape === -1 ? bytes.length : nextEscape;
         this.runtime.call("ghostty_terminal_vt_write", this.terminal, pointer + start, end - start);
         start = end;
@@ -682,7 +701,7 @@ export class GhosttyTerminalCore {
       ghosttyUnshiftedCodepoint(event, getKeyboardLayoutMap()),
     );
 
-    const text = event.key.length === 1 ? event.key : "";
+    const text = [...event.key].length === 1 ? event.key : "";
     const textBytes = encoder.encode(text);
     const textPointer = textBytes.length === 0 ? 0 : this.runtime.alloc(textBytes.length);
     if (textPointer !== 0) this.runtime.bytes(textPointer, textBytes.length).set(textBytes);
@@ -716,7 +735,8 @@ export class GhosttyTerminalCore {
 
   encodePaste(data: string): string {
     this.ensureActive();
-    const input = encoder.encode(data);
+    // Windows clipboards hold CRLF; Ghostty maps each \r and \n to Enter, doubling every line break.
+    const input = encoder.encode(data.replace(/\r\n/g, "\n"));
     if (input.length === 0) return "";
     const inputPointer = this.runtime.alloc(input.length);
     this.runtime.bytes(inputPointer, input.length).set(input);
@@ -1094,11 +1114,23 @@ export class GhosttyTerminalCore {
       this.runtime.call("ghostty_formatter_set", formatter, FORMATTER_OPT.selection, selection);
       this.runtime.bytes(this.scratch, 1)[0] = unwrap ? 1 : 0;
       this.runtime.call("ghostty_formatter_set", formatter, FORMATTER_OPT.unwrap, this.scratch);
-      return decoder.decode(
-        this.encodeOutput(written, (output, outputSize) =>
-          this.runtime.call("ghostty_formatter_format_buf", formatter, output, outputSize, written),
-        ),
+      // Let Ghostty grow the output as it formats instead of walking the
+      // entire selection once to size it and a second time to fill it.
+      const result = this.runtime.call(
+        "ghostty_formatter_format_alloc",
+        formatter,
+        0,
+        this.scratch,
+        written,
       );
+      if (result !== GHOSTTY_SUCCESS) return "";
+      const output = this.runtime.readPointer(this.scratch);
+      const length = this.runtime.readPointer(written);
+      try {
+        return decoder.decode(this.runtime.bytes(output, length));
+      } finally {
+        this.runtime.call("ghostty_free", 0, output, length);
+      }
     } finally {
       if (formatter !== 0) this.runtime.call("ghostty_formatter_free", formatter);
       this.runtime.free(written, USIZE_BYTES);
