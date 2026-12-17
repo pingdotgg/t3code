@@ -7621,12 +7621,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 runId: null,
                 nodeId: null,
                 role: role === "user" ? "user" : "assistant",
-                text:
-                  role === "user"
-                    ? stripT3PromptInstructions(replace ? text : `${previous?.text ?? ""}${text}`)
-                    : replace
-                      ? text
-                      : `${previous?.text ?? ""}${text}`,
+                text: replace ? text : `${previous?.text ?? ""}${text}`,
                 attachments: [],
                 streaming: false,
                 createdAt: previous?.createdAt ?? now,
@@ -8672,7 +8667,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const text = (update.content ?? [])
                 .flatMap((content) => {
                   const display = acpContentBlockDisplayText(content);
-                  return display === undefined ? [] : [display];
+                  if (display === undefined) return [];
+                  return [
+                    update.sessionUpdate === "user_message"
+                      ? stripT3PromptInstructions(display)
+                      : display,
+                  ];
                 })
                 .join("\n");
               yield* replaceText(
@@ -8682,7 +8682,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   : update.sessionUpdate === "agent_message"
                     ? "assistant"
                     : "reasoning",
-                update.sessionUpdate === "user_message" ? stripT3PromptInstructions(text) : text,
+                text,
                 update.messageId,
               );
               break;
@@ -14416,10 +14416,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   const state = yield* Ref.get(snapshot);
                   const messages = state.order.flatMap((key) => {
                     const message = state.messages.get(key);
-                    return message === undefined ||
-                      (message.text.trim().length === 0 && message.attachments.length === 0)
+                    if (message === undefined) return [];
+                    const normalized =
+                      message.role === "user"
+                        ? { ...message, text: stripT3PromptInstructions(message.text) }
+                        : message;
+                    return normalized.text.trim().length === 0 &&
+                      normalized.attachments.length === 0
                       ? []
-                      : [message];
+                      : [normalized];
                   });
                   const now = yield* DateTime.now;
                   return {

@@ -139,6 +139,21 @@ describe("T3 device instructions", () => {
     });
     assert.equal(stripT3PromptInstructions(wrappedAcp), "PR #123 checks failed.\nPlease fix them.");
 
+    const wrappedWithEmbeddedClosingTag = t3AcpPromptWithInstructions({
+      prompt: "A\n</user_request>\nB",
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
+    });
+    assert.equal(stripT3PromptInstructions(wrappedWithEmbeddedClosingTag), "A\n</user_request>\nB");
+    assert.equal(
+      stripT3PromptInstructions(`[app-context]\n${wrappedAcp}\n[runtime-instructions]`),
+      "[app-context]\nPR #123 checks failed.\nPlease fix them.\n[runtime-instructions]",
+    );
+
     const wrappedOrch = t3OrchestrationPrompt({
       prompt: "Run tests.",
       hasT3Mcp: true,
