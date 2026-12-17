@@ -414,12 +414,22 @@ export const make = Effect.gen(function* () {
         transitions,
       };
     });
+  const viewerCache = yield* Cache.makeWith(
+    (cwd: string) =>
+      Effect.gen(function* () {
+        const config = yield* run(cwd, ["config"]);
+        const viewer = mepAccountFromConfig(config);
+        if (!viewer)
+          return yield* new RequirementIssueError({ operation: "viewer", reason: "unavailable" });
+        return viewer;
+      }),
+    {
+      capacity: 32,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? METADATA_CACHE_TTL : Duration.zero),
+    },
+  );
   const getViewer = Effect.fn("MepIssueBoard.getViewer")(function* (cwd: string) {
-    const config = yield* run(cwd, ["config"]);
-    const viewer = mepAccountFromConfig(config);
-    if (!viewer)
-      return yield* new RequirementIssueError({ operation: "viewer", reason: "unavailable" });
-    return viewer;
+    return yield* Cache.get(viewerCache, cwd);
   });
   type Board = NonNullable<Provider.SourceControlProvider["Service"]["issueBoard"]>;
   const board = {

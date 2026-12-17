@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { ProjectId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { ChildProcessSpawner } from "effect/process";
+import * as TestClock from "effect/testing/TestClock";
 import * as TestHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as Board from "./MepIssueBoard.ts";
 import * as Tracker from "./MepIssueTracker.ts";
@@ -501,5 +502,56 @@ describe("MEP issue board", () => {
         expect(writeError.reason).toBe("outcome-unknown");
         expect(updateCalls).toBe(1);
       }),
+  );
+  it.effect("caches getViewer per cwd for 5 minutes without caching failures", () =>
+    Effect.gen(function* () {
+      let configCalls = 0;
+      let accountOutput = "";
+      let configFailed = true;
+      const board = yield* Board.make.pipe(
+        Effect.provide(
+          TestHost.layer({
+            process: {
+              run: (input) => {
+                if (input.args[0] === "config") {
+                  configCalls++;
+                  if (configFailed) {
+                    return Effect.succeed({
+                      ...TestHost.processOutput(""),
+                      exitCode: ChildProcessSpawner.ExitCode(1),
+                      stderr: "请先运行 ones2 sso login",
+                    });
+                  }
+                  return Effect.succeed(TestHost.processOutput(accountOutput));
+                }
+                return Effect.succeed(TestHost.processOutput(JSON.stringify([row])));
+              },
+            },
+          }),
+        ),
+      );
+
+      const firstError = yield* board.getViewer("/repo").pipe(Effect.flip);
+      expect(firstError.reason).toBe("unavailable");
+      expect(configCalls).toBe(1);
+
+      configFailed = false;
+      accountOutput = "MIS 账号：alice\n";
+      expect(yield* board.getViewer("/repo")).toBe("alice");
+      expect(configCalls).toBe(2);
+
+      expect(yield* board.getViewer("/repo")).toBe("alice");
+      yield* board.search({ cwd: "/repo", source, assignee: "me", query: "", page: 1 });
+      expect(configCalls).toBe(2);
+
+      accountOutput = "MIS 账号：bob\n";
+      expect(yield* board.getViewer("/other-repo")).toBe("bob");
+      expect(configCalls).toBe(3);
+
+      accountOutput = "MIS 账号：alice-updated\n";
+      yield* TestClock.adjust("6 minutes");
+      expect(yield* board.getViewer("/repo")).toBe("alice-updated");
+      expect(configCalls).toBe(4);
+    }),
   );
 });
