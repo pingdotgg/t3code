@@ -479,6 +479,45 @@ const make = Effect.gen(function* () {
         },
         Effect.orElseSucceed(() => false),
       );
+      // A bare-repository layout committed by the checkout (a test fixture) is its tracked content.
+      // Asked from the parent: Git run inside the folder would open it as the repository.
+      const isTrackedBareFixture = Effect.fn("storageCleanup.isTrackedBareFixture")(
+        function* (directory: string, names: ReadonlyArray<string>) {
+          if (inspectRepositories !== true) return false;
+          if (names.some((name) => name.toLowerCase() === ".git")) return false;
+          const markers = names.filter((name) =>
+            ["head", "objects", "refs"].includes(name.toLowerCase()),
+          );
+          const folder = path.basename(directory);
+          const result = yield* git.execute({
+            operation: "StorageCleanup.trackedBareFixture",
+            cwd: path.dirname(directory),
+            args: [
+              "--literal-pathspecs",
+              "ls-files",
+              "-z",
+              "--",
+              ...markers.map((marker) => `${folder}/${marker}`),
+            ],
+            maxOutputBytes: 64 * 1024,
+          });
+          const tracked = result.stdout.split("\0").filter(Boolean);
+          // Without exclude rules this lists ignored files too: a local ref or object Git status hides.
+          const untracked = yield* git.execute({
+            operation: "StorageCleanup.trackedBareFixture",
+            cwd: path.dirname(directory),
+            args: ["--literal-pathspecs", "ls-files", "-z", "--others", "--", folder],
+            maxOutputBytes: 1024,
+          });
+          if (untracked.stdout.length > 0) return false;
+          return markers.every((marker) =>
+            tracked.some(
+              (file) => file === `${folder}/${marker}` || file.startsWith(`${folder}/${marker}/`),
+            ),
+          );
+        },
+        Effect.orElseSucceed(() => false),
+      );
       const pending = [root];
       let entries = 1;
       let directories = 1;
@@ -530,7 +569,10 @@ const make = Effect.gen(function* () {
                 ? Effect.map(isDanglingGitfile(result.target, name), (dangling) => !dangling)
                 : Effect.succeed(true),
             );
-            if (isNestedRepository(result.target, names)) {
+            if (
+              isNestedRepository(result.target, names) &&
+              !(yield* isTrackedBareFixture(result.target, names))
+            ) {
               yield* Effect.annotateCurrentSpan({
                 "storage_cleanup.keep_cause": "nested_repository",
                 "storage_cleanup.nested_repository": path.relative(root, result.target),
@@ -2521,7 +2563,13 @@ const make = Effect.gen(function* () {
       repositoryScope: number | null;
     }>`
       WITH RECURSIVE retained_checkpoint_threads(thread_id) AS (
-        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
+        -- Only deleted threads are cleaned, so seed from what live run forks show.
+        SELECT CASE WHEN json_valid(payload_json)
+          THEN json_extract(payload_json, '$.forkedFrom.threadId') END
+        FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NULL
+          AND (CASE WHEN json_valid(payload_json)
+            THEN json_extract(payload_json, '$.forkedFrom.type') END) = 'run'
         UNION
         SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
         FROM orchestration_v2_projection_threads t

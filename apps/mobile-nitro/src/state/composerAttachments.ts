@@ -39,6 +39,7 @@ import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
 import { showAlert, showCameraError } from "../ui/uikit.ts";
@@ -388,6 +389,13 @@ export function clearDraftAttachments(key: string, environmentId: EnvironmentId)
   setDraft(key, environmentId, EMPTY);
   discardAttachmentFiles(attachments);
 }
+
+// A removed environment's draft attachments and their files go with it.
+clearWhenEnvironmentRemoved((environmentId) => {
+  for (const [key, draft] of Object.entries(appAtomRegistry.get(draftsAtom))) {
+    if (draft.environmentId === environmentId) clearDraftAttachments(key, environmentId);
+  }
+});
 
 /** Moves `from`'s attachments behind `to`'s, keeping their files and uploads. */
 export function moveDraftAttachments(from: string, to: string, environmentId: EnvironmentId): void {

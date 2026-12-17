@@ -107,12 +107,21 @@ export function rememberComposerImageBytes(file: File, bytes: Uint8Array): void 
 export async function composerFilesHaveSameBytes(left: File, right: File): Promise<boolean> {
   if (left === right) return true;
   if (left.size !== right.size) return false;
-  const [leftBytes, rightBytes] = await Promise.all([left.arrayBuffer(), right.arrayBuffer()]).then(
-    (buffers) => buffers.map((buffer) => new Uint8Array(buffer)),
-    () => [null, null],
-  );
-  if (!leftBytes || !rightBytes) return false;
-  return leftBytes.every((byte, index) => byte === rightBytes[index]);
+  // In chunks, so comparing a large repeat never blocks the page or holds both files in memory.
+  const chunkBytes = 4 * 1024 * 1024;
+  for (let start = 0; start < left.size; start += chunkBytes) {
+    const [leftBytes, rightBytes] = await Promise.all(
+      [left, right].map((file) => file.slice(start, start + chunkBytes).arrayBuffer()),
+    ).then(
+      (buffers) => buffers.map((buffer) => new Uint8Array(buffer)),
+      () => [null, null],
+    );
+    if (!leftBytes || !rightBytes) return false;
+    for (let index = 0; index < leftBytes.length; index++) {
+      if (leftBytes[index] !== rightBytes[index]) return false;
+    }
+  }
+  return true;
 }
 
 export async function readComposerImageBytes(file: File): Promise<void> {
