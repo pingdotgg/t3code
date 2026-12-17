@@ -4,6 +4,7 @@ import { Button } from "../ui/button";
 import type { ProjectSync, SyncState } from "./projectSync";
 
 type Picker = {
+  showDirectoryPicker?: (options: { mode: "readwrite" }) => Promise<FileSystemDirectoryHandle>;
   showOpenFilePicker?: (options: { multiple: true }) => Promise<FileSystemFileHandle[]>;
 };
 
@@ -16,14 +17,25 @@ export function SyncControls({
 }) {
   const gt = useGT();
   const [files, select] = useState<FileSystemFileHandle[]>([]);
+  const [folder, setFolder] = useState<FileSystemDirectoryHandle>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const picker = (window as Window & Picker).showOpenFilePicker;
+  const directory = (window as Window & Picker).showDirectoryPicker;
   if (!picker) return null;
+  async function chooseFolder() {
+    setError(false);
+    try {
+      setFolder(await (window as Window & Picker).showDirectoryPicker?.({ mode: "readwrite" }));
+    } catch (e) {
+      if (!(e instanceof DOMException && e.name === "AbortError")) setError(true);
+    }
+  }
   async function choose() {
     setError(false);
     try {
-      const picked = (await picker?.({ multiple: true })) ?? [];
+      const picked =
+        (await (window as Window & Picker).showOpenFilePicker?.({ multiple: true })) ?? [];
       if (new Set(picked.map((file) => file.name)).size !== picked.length || picked.length > 20) {
         setError(true);
         return;
@@ -37,7 +49,9 @@ export function SyncControls({
     setBusy(true);
     setError(false);
     try {
-      await getSync()?.start(files);
+      if (folder) await getSync()?.startFolder(folder);
+      else await getSync()?.start(files);
+      setFolder(undefined);
       select([]);
     } catch {
       setError(true);
@@ -70,9 +84,16 @@ export function SyncControls({
           size="compact"
           onClick={() => getSync()?.stop()}
         >{gt`Stop sync`}</Button>
-      ) : files.length ? (
+      ) : files.length || folder ? (
         <>
-          <p>{gt`Both people can overwrite these files while connected. Choose identical copies with unique names. Up to 20 files, 32 KB each.`}</p>
+          {folder ? (
+            <>
+              <bdi>{folder.name}</bdi>
+              <p>{gt`Both people can add and overwrite TXT, MD, SRT, VTT and CSV files in this folder and subfolders. Up to 20 files, 32 KB each. Deletions pause sync.`}</p>
+            </>
+          ) : (
+            <p>{gt`Both people can overwrite these files while connected. Choose identical copies with unique names. Up to 20 files, 32 KB each.`}</p>
+          )}
           <div className="flex gap-2">
             <Button
               size="compact"
@@ -85,17 +106,27 @@ export function SyncControls({
               onClick={() => {
                 getSync()?.stop();
                 select([]);
+                setFolder(undefined);
                 setError(false);
               }}
             >{gt`Cancel`}</Button>
           </div>
         </>
       ) : (
-        <Button
-          variant="outline"
-          size="compact"
-          onClick={() => void choose()}
-        >{gt`Choose files to sync`}</Button>
+        <div className="flex flex-wrap gap-2">
+          {directory && (
+            <Button
+              size="compact"
+              variant="outline"
+              onClick={() => void chooseFolder()}
+            >{gt`Sync folder`}</Button>
+          )}
+          <Button
+            variant="outline"
+            size="compact"
+            onClick={() => void choose()}
+          >{gt`Choose files to sync`}</Button>
+        </div>
       )}
       {error && <p role="alert">{gt`Please try again.`}</p>}
     </div>

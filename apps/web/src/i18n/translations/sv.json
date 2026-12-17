@@ -1,4 +1,8 @@
 {
+  "5935c848567bc6a9": "Båda kan lägga till och skriva över TXT-, MD-, SRT-, VTT- och CSV-filer i mappen och undermappar. Högst 20 filer på 32 KB var. Borttagning pausar synkroniseringen.",
+  "4cb69cff4e65c82c": "Synkronisera mapp",
+  "a6066bec4f83097c": "Rummet förblir anslutet när du byter projekt tills du lämnar eller stänger fönstret.",
+  "8ab63ef39cce605c": "Lämna rum i andra projekt",
   "4ce28654dc6b9eed": "Synk pausad",
   "1d095d46a6d14ca4": "Synkroniserar",
   "d3c4fed7360b34b9": "Synk pausad. Jämför kopiorna, åtgärda skillnaderna och välj identiska filer igen.",

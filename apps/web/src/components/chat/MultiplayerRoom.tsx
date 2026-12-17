@@ -1,14 +1,14 @@
-import type { SharedProjectItem } from "@t3tools/contracts";
+import { useProjectRoom } from "./projectRooms";
 import { SyncControls } from "./SyncControls";
-import type { SyncState } from "./projectSync";
+
 import { ProjectShare } from "./ProjectShare";
-import type { ImportProject, ProjectLink } from "./projectLink";
+import type { ImportProject } from "./projectLink";
 import { json, pattern, type Entry } from "@t3tools/shared/roomEntry";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { UsersIcon, FolderIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -18,7 +18,7 @@ import {
   DialogPanel,
   DialogPopup,
 } from "../ui/dialog";
-import { directRoom, type DirectState } from "./directRoom";
+
 import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
@@ -28,6 +28,7 @@ const decode = Schema.decodeUnknownOption(json);
 type Room = FileSystemDirectoryHandle & { values(): AsyncIterable<FileSystemHandle> };
 type Picker = { showDirectoryPicker?: (options: { mode: "readwrite" }) => Promise<Room> };
 type Props = {
+  projectKey?: string;
   importProject?: ImportProject | undefined;
   latestReply: () => string;
   onQuote: ((quote: string) => boolean) | undefined;
@@ -54,44 +55,32 @@ async function readRoom(room: Room, cache: Map<string, Entry>) {
   });
 }
 
-export function MultiplayerRoom({ importProject, latestReply, onQuote }: Props) {
+export function MultiplayerRoom({ projectKey, importProject, latestReply, onQuote }: Props) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const [room, setRoom] = useState<Room>();
-  const [author, setAuthor] = useState("");
+  const [folderAuthor, setFolderAuthor] = useState("");
   const [draft, setDraft] = useState("");
-  const [posts, setPosts] = useState<Awaited<ReturnType<typeof readRoom>>>([]);
+  const [folderPosts, setPosts] = useState<Awaited<ReturnType<typeof readRoom>>>([]);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [offline, setOffline] = useState(false);
 
-  const peer = useRef<ReturnType<typeof directRoom> | null>(null);
-  const [state, setState] = useState<DirectState>();
-  const [outgoing, setOutgoing] = useState("");
+  const fallback = useId();
+  const session = useProjectRoom(projectKey ?? fallback);
+  const { peer, state, outgoing, shared, remote, syncState, setShared } = session;
+  const files = peer?.files;
+  const posts = room ? folderPosts : session.posts;
+  const author = room ? folderAuthor : session.author;
+  const setAuthor = room ? setFolderAuthor : session.setAuthor;
   const [incoming, setIncoming] = useState("");
   const [stun, setStun] = useState(false);
   const [invalid, setInvalid] = useState(false);
-  const [syncState, setSyncState] = useState<SyncState>({ phase: "off", names: [] });
-  const [files, setFiles] = useState<ProjectLink>();
-  const [shared, setShared] = useState<string>();
-  const [remote, setRemote] = useState<SharedProjectItem | null>(null);
   const [copied, setCopied] = useState(false);
   const connected = state === "connected";
   const active = room || connected;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Close the peer when the owning thread unmounts.
-  useEffect(() => () => peer.current?.close(), []);
-  function append(entry: Entry) {
-    const item = { name: SecureRandom.uuidV7Unsafe(), entry };
-    setPosts((old) => [item, ...old.slice(0, 79)]);
-  }
   function leave() {
-    peer.current?.close();
-    peer.current = null;
-    setFiles(undefined);
-    setShared(undefined);
-    setRemote(null);
-    setState(undefined);
-    setOutgoing("");
+    session.leave();
     setIncoming("");
     setInvalid(false);
     setCopied(false);
@@ -105,42 +94,21 @@ export function MultiplayerRoom({ importProject, latestReply, onQuote }: Props) 
     setInvalid(false);
     setFailed(false);
     try {
-      peer.current = directRoom({
-        ...(invite === undefined ? {} : { invite }),
-        stun,
-        status(next, code) {
-          setState(next);
-          setOutgoing(code ?? "");
-          setInvalid(false);
-          setCopied(false);
-          if (next === "ended") {
-            setFiles(undefined);
-            setShared(undefined);
-            setRemote(null);
-            setPosts([]);
-            setDraft("");
-          }
-        },
-        syncState: setSyncState,
-        folder: setRemote,
-        receive: append,
-      });
-      setFiles(peer.current.files);
+      session.start(stun, invite);
       setIncoming("");
-      setState("preparing");
     } catch {
       setInvalid(true);
     }
   }
   async function accept() {
-    const current = peer.current;
+    const current = peer;
     if (!current) return;
     setInvalid(false);
     try {
       await current.accept(incoming);
       setIncoming("");
     } catch {
-      if (current === peer.current) setInvalid(true);
+      setInvalid(true);
     }
   }
   const picker = (window as Window & Picker).showDirectoryPicker;
@@ -187,9 +155,7 @@ export function MultiplayerRoom({ importProject, latestReply, onQuote }: Props) 
     try {
       const entry = { author: author.trim(), prompt: draft.trim(), reply: "" };
       if (!room) {
-        if (!peer.current) throw new Error("Disconnected");
-        peer.current.send(entry);
-        append(entry);
+        session.send(entry);
         setDraft("");
         return;
       }
@@ -238,6 +204,11 @@ export function MultiplayerRoom({ importProject, latestReply, onQuote }: Props) 
           </DialogHeader>
           <DialogPanel>
             <div className="flex min-h-0 flex-col gap-3">
+              {session.otherCount > 0 && (
+                <Button size="compact" variant="outline" onClick={session.leaveOthers}>
+                  {gt`Leave rooms in other projects`} ({session.otherCount})
+                </Button>
+              )}
               {active ? (
                 <>
                   <div className="flex items-center gap-2">
@@ -256,15 +227,16 @@ export function MultiplayerRoom({ importProject, latestReply, onQuote }: Props) 
                     >{gt`Leave room`}</Button>
                   </div>
                   {connected && (
-                    <SyncControls state={syncState} getSync={() => peer.current?.sync} />
+                    <p className="text-xs text-muted-foreground">{gt`This room stays connected across projects until you leave or close this window.`}</p>
                   )}
+                  {connected && <SyncControls state={syncState} getSync={() => peer?.sync} />}
                   {connected && files && (
                     <ProjectShare
                       importProject={importProject}
                       link={files}
                       shared={shared}
                       onShare={(name) => {
-                        if (!name) peer.current?.sync.stop();
+                        if (!name) peer?.sync.stop();
                         setShared(name);
                       }}
                       remote={remote}

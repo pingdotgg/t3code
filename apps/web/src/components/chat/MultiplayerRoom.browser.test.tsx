@@ -44,6 +44,12 @@ it("publishes only reviewed text and never forwards a room message automatically
   }
 });
 
+async function edit(handle: FileSystemFileHandle, text: string) {
+  const stream = await handle.createWritable();
+  await stream.write(text);
+  await stream.close();
+}
+const read = async (handle: FileSystemFileHandle) => (await handle.getFile()).text();
 it("keeps agent drafts private and allows revocable, read-only project access", async ({
   onTestFinished,
 }) => {
@@ -51,12 +57,23 @@ it("keeps agent drafts private and allows revocable, read-only project access", 
   const pick = vi.fn<() => Promise<FileSystemFileHandle[]>>();
   vi.stubGlobal("showOpenFilePicker", pick);
   const add = vi.fn(async () => "/projects/Project");
-  await using screen = await render(
+  const view = (key: string, projectKey = "host") => (
     <>
-      <MultiplayerRoom latestReply={() => "Private answer"} onQuote={quote} />
-      <MultiplayerRoom importProject={add} latestReply={() => ""} onQuote={quote} />
-    </>,
+      <MultiplayerRoom
+        key={key}
+        projectKey={projectKey}
+        latestReply={() => "Private answer"}
+        onQuote={quote}
+      />
+      <MultiplayerRoom
+        projectKey="guest"
+        importProject={add}
+        latestReply={() => ""}
+        onQuote={quote}
+      />
+    </>
   );
+  await using screen = await render(view("one"));
   const open = (i: number) => screen.getByRole("button", { name: "Multiplayer" }).nth(i).click();
   const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
   const field = (name: string) => page.getByRole("textbox", { name });
@@ -148,12 +165,6 @@ it("keeps agent drafts private and allows revocable, read-only project access", 
   await open(0);
   const left = await project.getFileHandle("sync.txt", { create: true });
   const right = await nested.getFileHandle("sync.txt", { create: true });
-  async function edit(handle: FileSystemFileHandle, text: string) {
-    const stream = await handle.createWritable();
-    await stream.write(text);
-    await stream.close();
-  }
-  const read = async (handle: FileSystemFileHandle) => (await handle.getFile()).text();
   pick.mockResolvedValueOnce([left]).mockResolvedValueOnce([right]);
   await click("Choose files to sync");
   await click("Start two-way sync");
@@ -186,6 +197,117 @@ it("keeps agent drafts private and allows revocable, read-only project access", 
   await userEvent.keyboard("{Escape}");
   await open(0);
   await expect.element(page.getByRole("button", { name: "Choose files to sync" })).toBeVisible();
+  await click("Leave room");
+  await userEvent.keyboard("{Escape}");
+  await open(1);
+  await expect
+    .element(page.getByText("Connection ended. Start a new invite to reconnect."))
+    .toBeVisible();
+});
+it("isolates project rooms and syncs approved folders across thread changes", async ({
+  onTestFinished,
+}) => {
+  const view = (key: string, projectKey = "folderHost") => (
+    <>
+      <MultiplayerRoom
+        key={key}
+        projectKey={projectKey}
+        latestReply={() => ""}
+        onQuote={undefined}
+      />
+      <MultiplayerRoom projectKey="folderGuest" latestReply={() => ""} onQuote={undefined} />
+    </>
+  );
+  await using screen = await render(view("one"));
+  const open = (i: number) => screen.getByRole("button", { name: "Multiplayer" }).nth(i).click();
+  const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  const field = (name: string) => page.getByRole("textbox", { name });
+  async function code() {
+    const box = field("Connection code");
+    await expect.element(box, { timeout: 8000 }).toBeVisible();
+    return (box.element() as HTMLTextAreaElement).value;
+  }
+  await open(0);
+  await click("Create invite");
+  const invite = await code();
+  await userEvent.keyboard("{Escape}");
+  await open(1);
+  await field("Paste invite").fill(invite);
+  await click("Join room");
+  const answer = await code();
+  await userEvent.keyboard("{Escape}");
+  await open(0);
+  await field("Paste reply").fill(answer);
+  await click("Connect");
+  await field("Display name").fill("Alice");
+  await field("Message the room").fill("Review the intro");
+  await click("Post to room");
+  const disk = await navigator.storage.getDirectory();
+  const project = await disk.getDirectoryHandle("FolderTest", { create: true });
+  onTestFinished(async () => {
+    vi.unstubAllGlobals();
+    await disk.removeEntry("FolderTest", { recursive: true });
+  });
+  const source = await project.getDirectoryHandle("source", { create: true });
+  const copy = await project.getDirectoryHandle("copy", { create: true });
+  const captions = await source.getDirectoryHandle("captions", { create: true });
+  const original = await captions.getFileHandle("intro.srt", { create: true });
+  await edit(original, "first");
+  await source.getFileHandle(".env.txt", { create: true });
+  vi.stubGlobal(
+    "showDirectoryPicker",
+    vi.fn().mockResolvedValueOnce(source).mockResolvedValueOnce(copy),
+  );
+  await click("Sync folder");
+  await expect.element(page.getByText("source", { exact: true })).toBeVisible();
+  await click("Start two-way sync");
+  await expect.element(page.getByText("Waiting for matching files")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await open(1);
+  await click("Sync folder");
+  await expect.element(page.getByText("copy", { exact: true })).toBeVisible();
+  await click("Start two-way sync");
+  await expect.element(page.getByRole("dialog").getByText("Syncing")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await screen.rerender(view("two", "other"));
+  await open(0);
+  await expect.element(page.getByRole("button", { name: "Create invite" })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect
+    .poll(
+      async () => {
+        try {
+          return await read(
+            await (await copy.getDirectoryHandle("captions")).getFileHandle("intro.srt"),
+          );
+        } catch {
+          return null;
+        }
+      },
+      { timeout: 8000 },
+    )
+    .toBe("first");
+  await expect(copy.getFileHandle(".env.txt")).rejects.toThrow();
+  const added = await copy.getFileHandle("new.md", { create: true });
+  await edit(added, "second");
+  await expect
+    .poll(
+      async () => {
+        try {
+          return await read(await source.getFileHandle("new.md"));
+        } catch {
+          return null;
+        }
+      },
+      { timeout: 8000 },
+    )
+    .toBe("second");
+  await screen.rerender(view("three"));
+  await open(0);
+  await expect.element(page.getByText("Review the intro", { exact: true })).toBeVisible();
+  await source.removeEntry("new.md");
+  await expect.element(page.getByText(/Sync paused. Check/), { timeout: 8000 }).toBeVisible();
+  expect(await read(added)).toBe("second");
   await click("Leave room");
   await userEvent.keyboard("{Escape}");
   await open(1);

@@ -1,4 +1,8 @@
 {
+  "5935c848567bc6a9": "Ambos podem adicionar e sobrescrever arquivos TXT, MD, SRT, VTT e CSV nesta pasta e subpastas. Até 20 arquivos de 32 KB. Exclusões pausam a sincronização.",
+  "4cb69cff4e65c82c": "Sincronizar pasta",
+  "a6066bec4f83097c": "A sala continua conectada ao trocar de projeto até você sair ou fechar a janela.",
+  "8ab63ef39cce605c": "Sair das salas de outros projetos",
   "4ce28654dc6b9eed": "Sincronização pausada",
   "1d095d46a6d14ca4": "Sincronizando",
   "d3c4fed7360b34b9": "Sincronização pausada. Compare as cópias, resolva as diferenças e selecione arquivos idênticos novamente.",

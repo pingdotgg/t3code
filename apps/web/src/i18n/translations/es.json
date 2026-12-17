@@ -1,4 +1,8 @@
 {
+  "5935c848567bc6a9": "Ambos pueden añadir y sobrescribir archivos TXT, MD, SRT, VTT y CSV en esta carpeta y subcarpetas. Hasta 20 archivos de 32 KB. Al eliminar se pausa la sincronización.",
+  "4cb69cff4e65c82c": "Sincronizar carpeta",
+  "a6066bec4f83097c": "La sala sigue conectada al cambiar de proyecto hasta que salgas o cierres la ventana.",
+  "8ab63ef39cce605c": "Salir de salas de otros proyectos",
   "4ce28654dc6b9eed": "Sincronización pausada",
   "1d095d46a6d14ca4": "Sincronizando",
   "d3c4fed7360b34b9": "Sincronización pausada. Revisa ambas copias, resuelve las diferencias y vuelve a seleccionar archivos idénticos.",

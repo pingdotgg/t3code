@@ -1,4 +1,8 @@
 {
+  "5935c848567bc6a9": "Obie osoby mogą dodawać i nadpisywać pliki TXT, MD, SRT, VTT i CSV w folderze i podfolderach. Do 20 plików po 32 KB. Usunięcie wstrzymuje synchronizację.",
+  "4cb69cff4e65c82c": "Synchronizuj folder",
+  "a6066bec4f83097c": "Połączenie trwa po zmianie projektu aż do opuszczenia pokoju lub zamknięcia okna.",
+  "8ab63ef39cce605c": "Opuść pokoje w innych projektach",
   "4ce28654dc6b9eed": "Synchronizacja wstrzymana",
   "1d095d46a6d14ca4": "Synchronizowanie",
   "d3c4fed7360b34b9": "Wstrzymano synchronizację. Porównaj kopie, usuń różnice i ponownie wybierz identyczne pliki.",

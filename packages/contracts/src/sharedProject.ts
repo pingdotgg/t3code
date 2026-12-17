@@ -28,6 +28,7 @@ export type ProjectPacket = typeof ProjectPacket.Type;
 export const ProjectSyncPacket = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("start"),
+    folder: Schema.optionalKey(Schema.Boolean),
     id,
     files: Schema.Array(Schema.Struct({ name, hash: id })).check(Schema.isMaxLength(20)),
   }),

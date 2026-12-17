@@ -2,6 +2,7 @@ import { ProjectSyncPacket } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Encoding from "effect/encoding/Base64";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import { scanFolder, createMissing, eligible } from "./syncFolder";
 import { importPath } from "./projectLink";
 
 const wire = Schema.fromJsonString(ProjectSyncPacket);
@@ -22,7 +23,9 @@ async function read(handle: FileSystemFileHandle) {
 }
 
 export function createProjectSync(channel: RTCDataChannel, notify: (state: SyncState) => void) {
-  let local: { id: string; files: Map<string, Tracked> } | undefined;
+  let local:
+    | { folder?: FileSystemDirectoryHandle; id: string; files: Map<string, Tracked> }
+    | undefined;
   let peer: Start | undefined;
   let timer: number | undefined;
   let revision = 0;
@@ -74,6 +77,16 @@ export function createProjectSync(channel: RTCDataChannel, notify: (state: SyncS
           const current = local;
           const target = peer;
           if (!current || !target) return;
+          if (current.folder) {
+            const found = await scanFolder(current.folder, () => current === local);
+            if (current !== local) return;
+            for (const name of current.files.keys())
+              if (!found.has(name)) throw new Error("Deleted");
+            for (const [name, handle] of found) {
+              const old = current.files.get(name);
+              current.files.set(name, { handle, hash: old?.hash ?? "new" });
+            }
+          }
           for (const [name, file] of current.files) {
             const next = await read(file.handle);
             if (current !== local || target !== peer) return;
@@ -86,6 +99,7 @@ export function createProjectSync(channel: RTCDataChannel, notify: (state: SyncS
               base: file.hash,
               data: Encoding.encode(next.bytes),
             });
+            if (file.hash === "new") notify({ phase: "live", names: [...current.files.keys()] });
             file.hash = next.hash;
           }
           schedule();
@@ -101,15 +115,52 @@ export function createProjectSync(channel: RTCDataChannel, notify: (state: SyncS
       return;
     }
     const hashes = new Map(peer.files.map((file) => [file.name, file.hash]));
+    const folder = local.folder;
     if (
-      hashes.size !== names.length ||
-      names.some((name) => hashes.get(name) !== local?.files.get(name)?.hash)
+      Boolean(folder) !== Boolean(peer.folder) ||
+      hashes.size !== peer.files.length ||
+      new Set([...names, ...hashes.keys()]).size > 20
     ) {
       stop(true);
       return;
     }
+    for (const [name, hash] of hashes) {
+      const file = local.files.get(name);
+      if ((folder && !eligible(name)) || (file ? file.hash !== hash : !folder)) {
+        stop(true);
+        return;
+      }
+    }
+    for (const [name, file] of local.files) {
+      if (!hashes.has(name)) {
+        if (!folder) {
+          stop(true);
+          return;
+        }
+        file.hash = "new";
+      }
+    }
     notify({ phase: "live", names });
     schedule();
+  }
+  async function startFolder(folder: FileSystemDirectoryHandle) {
+    if (local) throw new Error("Already syncing");
+    const token = ++revision;
+    const files = new Map<string, Tracked>();
+    for (const [name, handle] of await scanFolder(folder, () => token === revision)) {
+      files.set(name, { handle, hash: (await read(handle)).hash });
+      if (token !== revision) return;
+    }
+    if (token !== revision) return;
+    const id = SecureRandom.uuidV4Unsafe();
+    send({
+      kind: "start",
+      folder: true,
+      id,
+      files: [...files].map(([name, file]) => ({ name, hash: file.hash })),
+    });
+    local = { id, folder, files };
+    match();
   }
   async function start(handles: FileSystemFileHandle[]) {
     if (local || !handles.length || handles.length > 20) throw new Error("Invalid selection");
@@ -156,27 +207,38 @@ export function createProjectSync(channel: RTCDataChannel, notify: (state: SyncS
     }
     if (msg.target !== local?.id) return;
     enqueue(async () => {
-      const file = local?.files.get(msg.name);
+      const session = local;
+      if (!session) return;
+      let file = session.files.get(msg.name);
       const token = revision;
       const decoded = Encoding.decode(msg.data);
-      if (
-        !file ||
-        file.hash !== msg.base ||
-        decoded._tag === "Failure" ||
-        decoded.success.length > limit
-      )
-        throw new Error("Conflict");
+      if (decoded._tag === "Failure" || decoded.success.length > limit)
+        throw new Error("Invalid data");
       const bytes = new Uint8Array(decoded.success);
       const hash = await digest(bytes);
+      if (token !== revision) return;
+      const added = !file;
+      if (!file) {
+        if (!session.folder || msg.base !== "new" || session.files.size >= 20)
+          throw new Error("Conflict");
+        const handle = await createMissing(session.folder, msg.name, () => token === revision);
+        file = { handle, hash: await digest(new Uint8Array()) };
+      } else if (msg.base !== file.hash || msg.base === "new") throw new Error("Conflict");
+      if (session.folder && (await session.folder.resolve(file.handle))?.join("/") !== msg.name)
+        throw new Error("Moved");
       if (token !== revision) return;
       const writer = await file.handle.createWritable();
       try {
         await writer.write(bytes);
         // External editors can save while the temporary file is being staged.
-        if ((await read(file.handle)).hash !== msg.base || token !== revision)
+        if ((await read(file.handle)).hash !== file.hash || token !== revision)
           throw new Error("Conflict");
         await writer.close();
         file.hash = hash;
+        if (added && session === local) {
+          session.files.set(msg.name, file);
+          notify({ phase: "live", names: [...session.files.keys()] });
+        }
       } catch (error) {
         await writer.abort().catch(() => undefined);
         throw error;
@@ -186,6 +248,7 @@ export function createProjectSync(channel: RTCDataChannel, notify: (state: SyncS
   channel.onclose = () => stop();
   return {
     start,
+    startFolder,
     stop,
     close() {
       stop();

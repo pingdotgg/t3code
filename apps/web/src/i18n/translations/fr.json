@@ -1,4 +1,8 @@
 {
+  "5935c848567bc6a9": "Chacun peut ajouter et écraser les fichiers TXT, MD, SRT, VTT et CSV de ce dossier et de ses sous-dossiers. Maximum 20 fichiers de 32 Ko. Une suppression suspend la synchronisation.",
+  "4cb69cff4e65c82c": "Synchroniser le dossier",
+  "a6066bec4f83097c": "La salle reste connectée entre projets tant que vous ne la quittez pas ou ne fermez pas cette fenêtre.",
+  "8ab63ef39cce605c": "Quitter les salles des autres projets",
   "4ce28654dc6b9eed": "Synchronisation suspendue",
   "1d095d46a6d14ca4": "Synchronisation en cours",
   "d3c4fed7360b34b9": "Synchronisation suspendue. Comparez les copies, corrigez les différences et sélectionnez à nouveau les fichiers identiques.",

@@ -1,4 +1,8 @@
 {
+  "5935c848567bc6a9": "Beide können TXT-, MD-, SRT-, VTT- und CSV-Dateien in diesem Ordner und Unterordnern hinzufügen und überschreiben. Bis zu 20 Dateien je 32 KB. Löschen pausiert den Sync.",
+  "4cb69cff4e65c82c": "Ordner synchronisieren",
+  "a6066bec4f83097c": "Der Raum bleibt beim Projektwechsel verbunden, bis du ihn verlässt oder das Fenster schließt.",
+  "8ab63ef39cce605c": "Räume anderer Projekte verlassen",
   "4ce28654dc6b9eed": "Sync pausiert",
   "1d095d46a6d14ca4": "Synchronisierung läuft",
   "d3c4fed7360b34b9": "Sync pausiert. Prüfe beide Kopien, gleiche Unterschiede aus und wähle die gleichen Dateien erneut.",

@@ -1,4 +1,8 @@
 {
+  "5935c848567bc6a9": "Both people can add and overwrite TXT, MD, SRT, VTT and CSV files in this folder and subfolders. Up to 20 files, 32 KB each. Deletions pause sync.",
+  "4cb69cff4e65c82c": "Sync folder",
+  "a6066bec4f83097c": "This room stays connected across projects until you leave or close this window.",
+  "8ab63ef39cce605c": "Leave rooms in other projects",
   "4ce28654dc6b9eed": "Sync paused",
   "1d095d46a6d14ca4": "Syncing",
   "d3c4fed7360b34b9": "Sync paused. Check both copies, reconcile any differences and select matching files again.",
