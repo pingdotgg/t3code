@@ -601,7 +601,7 @@ const ComposerCitationExtension = Node.create({
             // Tiptap hands a mousedown on the source link to ProseMirror, which would select the
             // chip, so the next keystroke would replace the citation.
             mousedown: (_view, event) =>
-              event.target instanceof Element &&
+              isElementOfAnyWindow(event.target) &&
               event.target.closest("[data-composer-citation-chip] a[href]") !== null,
           },
         },
@@ -736,8 +736,8 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
           event.altKey ||
           event.metaKey ||
           event.ctrlKey ||
-          !(event.target instanceof HTMLElement) ||
-          event.target.dataset.citationCommentTrigger === undefined
+          !isElementOfAnyWindow(event.target) ||
+          !event.target.hasAttribute("data-citation-comment-trigger")
         ) {
           return;
         }
@@ -1815,13 +1815,14 @@ function ComposerPromptEditorTiptapInner(
                 selection.modify(alter, backward ? "backward" : "forward", boundary);
                 // Chromium does not move forward from just before a chip that starts a
                 // line, so step over the chip and retry.
-                const chip = focusNode?.childNodes[focusOffset];
+                const chip = focusNode?.childNodes[focusOffset] ?? null;
                 if (
                   backward ||
                   !focusNode ||
                   selection.focusNode !== focusNode ||
                   selection.focusOffset !== focusOffset ||
-                  !(chip instanceof HTMLElement) ||
+                  !isElementOfAnyWindow(chip) ||
+                  !("isContentEditable" in chip) ||
                   chip.isContentEditable
                 ) {
                   break;
@@ -1909,10 +1910,9 @@ function ComposerPromptEditorTiptapInner(
             const citation = $citationEnd.nodeBefore;
             if (citation?.type.name === "composer-citation") {
               const chip = view.nodeDOM($citationEnd.pos - citation.nodeSize);
-              const commentButton =
-                chip instanceof HTMLElement
-                  ? chip.querySelector<HTMLElement>("[data-citation-comment-trigger]")
-                  : null;
+              const commentButton = isElementOfAnyWindow(chip)
+                ? chip.querySelector<HTMLElement>("[data-citation-comment-trigger]")
+                : null;
               if (commentButton) {
                 event.preventDefault();
                 event.stopPropagation();
