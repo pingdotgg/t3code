@@ -4,6 +4,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -252,6 +253,94 @@ it.effect("keeps the last identity on inspection failure but publishes a confirm
       assert.isNull(removed.enrichment.repositoryIdentity);
     }).pipe(Effect.provide(layer(metadata)));
   }),
+);
+
+it.effect(
+  "silences warnings and caches missing-directory lookups for 1 minute while preserving failure semantics",
+  () =>
+    Effect.gen(function* () {
+      const root = "/missing-workspace";
+      let mode: "ready" | "missing" | "unavailable" = "ready";
+      const resolveCalls = yield* Ref.make(0);
+      const warnings: Array<string> = [];
+      const loggerLayer = Logger.layer(
+        [
+          Logger.make(({ logLevel, message }) => {
+            if (logLevel === "Warn") warnings.push(String(message));
+          }),
+        ],
+        { mergeWithExisting: false },
+      );
+      const metadata = Layer.merge(
+        Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+          resolve: (cwd, options) =>
+            Effect.gen(function* () {
+              yield* Ref.update(resolveCalls, (count) => count + 1);
+              if (mode === "ready") return identity(cwd);
+              return yield* (
+                options?.onUnavailable?.(
+                  null,
+                  mode === "missing" ? "missing-directory" : "unavailable",
+                ) ?? Effect.succeed(null)
+              );
+            }),
+        }),
+        Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+          invalidate: () => Effect.void,
+          resolvePath: () => Effect.succeed(null),
+        }),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* ProjectEnrichment.ProjectEnrichmentService;
+        const changes = yield* service.subscribeChanges;
+
+        assert.deepEqual(yield* service.readRepositoryIdentity(root), identity(root));
+        assert.equal(yield* Ref.get(resolveCalls), 1);
+
+        mode = "missing";
+        yield* TestClock.adjust(Duration.seconds(61));
+
+        yield* service.request(root, { includeFavicon: false });
+        const missingChange = yield* PubSub.take(changes);
+        assert.isFalse(missingChange.repositoryIdentityResolved);
+        assert.deepEqual(missingChange.enrichment.repositoryIdentity, identity(root));
+        assert.deepEqual((yield* service.peek(root)).repositoryIdentity, identity(root));
+        assert.isFalse((yield* service.peek(root)).repositoryIdentityResolved);
+        assert.equal(
+          (yield* service.readRepositoryIdentity(root).pipe(Effect.result))._tag,
+          "Failure",
+        );
+        assert.equal(yield* Ref.get(resolveCalls), 2);
+        assert.deepEqual(warnings, []);
+
+        yield* TestClock.adjust(Duration.seconds(10));
+        assert.equal(
+          (yield* service.readRepositoryIdentity(root).pipe(Effect.result))._tag,
+          "Failure",
+        );
+        yield* service.request(root, { includeFavicon: false });
+        assert.equal(yield* Ref.get(resolveCalls), 2);
+
+        yield* service.invalidate([root]);
+        assert.isNull((yield* service.peek(root)).repositoryIdentity);
+        yield* service.request(root, { includeFavicon: false });
+        yield* PubSub.take(changes);
+        assert.equal(yield* Ref.get(resolveCalls), 3);
+        assert.deepEqual(warnings, []);
+
+        yield* TestClock.adjust(Duration.seconds(61));
+        yield* service.request(root, { includeFavicon: false });
+        yield* PubSub.take(changes);
+        assert.equal(yield* Ref.get(resolveCalls), 4);
+        assert.deepEqual(warnings, []);
+
+        mode = "unavailable";
+        yield* service.request("/unavailable-workspace", { includeFavicon: false });
+        yield* PubSub.take(changes);
+        assert.equal(warnings.length, 1);
+      }).pipe(Effect.provide(layer(metadata).pipe(Layer.provide(loggerLayer))));
+    }),
 );
 
 it.effect("deduplicates requests, bounds pending work, and reloads invalidated roots", () =>

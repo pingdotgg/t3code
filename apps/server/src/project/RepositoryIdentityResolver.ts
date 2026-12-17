@@ -55,6 +55,7 @@ export class RepositoryIdentityResolver extends Context.Service<
         readonly remoteOnly?: boolean;
         readonly onUnavailable?: (
           remote: RepositoryIdentity | null,
+          reason?: "missing-directory" | "unavailable",
         ) => Effect.Effect<RepositoryIdentity | null, E>;
       },
     ) => Effect.Effect<RepositoryIdentity | null, E>;
@@ -306,6 +307,8 @@ const statStamp = (fileSystem: FileSystem.FileSystem, target: string) =>
     Effect.orElseSucceed(() => undefined),
   );
 
+const missingDirectory = Symbol("MissingDirectory");
+
 const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.resolveCacheKey", {
   attributes: routineSpan,
 })(function* (cwd: string) {
@@ -319,7 +322,7 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
     Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
     Effect.orElseSucceed(() => true),
   );
-  if (!isFolder) return undefined;
+  if (!isFolder) return missingDirectory;
 
   // git is always a real executable; cmd shell mode would split spaced paths on re-tokenization.
   const topLevelResult = yield* processRunner
@@ -565,7 +568,9 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
       onSuccess: (value) =>
         value === unconfirmedProvider
           ? Duration.zero
-          : value == null || (value instanceof Unresolved && value.stamp === undefined)
+          : value == null ||
+              value === missingDirectory ||
+              (value instanceof Unresolved && value.stamp === undefined)
             ? DEFAULT_NEGATIVE_CACHE_TTL
             : DEFAULT_POSITIVE_CACHE_TTL,
       onFailure: () => Duration.zero,
@@ -573,7 +578,7 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
 
   const repositoryRootCache = yield* Cache.makeWith<
     string,
-    RepositoryIdentityCacheKey | null | undefined
+    RepositoryIdentityCacheKey | null | typeof missingDirectory | undefined
   >(
     (cwd) =>
       resolveRepositoryIdentityCacheKey(cwd).pipe(
@@ -654,6 +659,9 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
     function* (cwd, options) {
       if (options?.refresh) yield* Cache.invalidate(repositoryRootCache, cwd);
       const cacheKey = yield* Cache.get(repositoryRootCache, cwd);
+      if (cacheKey === missingDirectory) {
+        return yield* options?.onUnavailable?.(null, "missing-directory") ?? Effect.succeed(null);
+      }
       if (cacheKey !== undefined) {
         if (cacheKey === null) return null;
         if (options?.refresh) yield* Cache.invalidate(remoteIdentityCache, cacheKey);
@@ -682,11 +690,13 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
             issue === unconfirmedProvider ||
             (issue === undefined && result === unconfirmedProvider)
           )
-            return yield* options?.onUnavailable?.(resolved) ?? Effect.succeed(resolved);
+            return yield* (
+              options?.onUnavailable?.(resolved, "unavailable") ?? Effect.succeed(resolved)
+            );
           return resolved;
         }
       }
-      return yield* options?.onUnavailable?.(null) ?? Effect.succeed(null);
+      return yield* options?.onUnavailable?.(null, "unavailable") ?? Effect.succeed(null);
     },
   );
 
