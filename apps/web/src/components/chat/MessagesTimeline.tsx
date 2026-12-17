@@ -1419,6 +1419,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const layoutResizedRef = useRef(false);
   const layoutResizeResetFrameRef = useRef<number | null>(null);
   const pendingResizePinRef = useRef(false);
+  const listReadyIdentityRef = useRef<string | null>(null);
   const markLayoutResized = () => {
     layoutResizedRef.current = true;
     if (layoutResizeResetFrameRef.current !== null) {
@@ -1461,8 +1462,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const handleItemSizeChanged = useStableCallback(() => {
     scheduleMinimapRefresh();
-    if (layoutResizedRef.current) pinEndOnResize();
+    if (layoutResizedRef.current) {
+      pinEndOnResize();
+      return;
+    }
     // Fork: a smooth follow goes at once past a viewport; one that far outlasts a second on a slow compositor.
+    if (listReadyIdentityRef.current !== listIdentityKey) return;
     const list = listRef.current;
     const state = list?.getState?.();
     if (
@@ -1737,6 +1742,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       listViewportSizeRef.current = null;
       laneWidthRef.current = null;
       layoutResizedRef.current = false;
+      listReadyIdentityRef.current = null;
       listRef.current = null;
       registerTimeline?.(null);
     };
@@ -1884,6 +1890,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // Fork: a change during the list's first scroll can end it with the end-follow lost, short of the end: follow again.
   const opensAtEnd = !findActive && citationRequest === null && !opensAwayFromEnd;
   const handleListReady = () => {
+    listReadyIdentityRef.current = listIdentityKey;
     const list = listRef.current;
     const state = list?.getState?.();
     if (maintainScrollAtEnd !== false && opensAtEnd && list && state && !state.isFollowingEnd)
