@@ -181,6 +181,15 @@ export function providerSummary(
         resolve(msg("This provider is installed but disabled for new sessions in T3 Code.")),
     };
   }
+  // apps/web's welcomeAgentState "checking": an ACP agent that is not prepared looks the same.
+  if (
+    !provider.installed &&
+    provider.status === "warning" &&
+    provider.authStatus === "unknown" &&
+    provider.driver !== "acpRegistry"
+  ) {
+    return { headline: resolve(msg("Checking provider status")), detail: provider.message };
+  }
   if (!provider.installed) {
     return {
       headline: resolve(msg({ context: "provider status, CLI is missing" })`Not found`),
