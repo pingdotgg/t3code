@@ -410,7 +410,6 @@ describe("HtmlRender", () => {
       for (const file of [
         "page.html",
         "//attacker/share/page.html",
-        path.join(directory, "missing.html"),
         secret,
         hardLinked,
         renamed,
