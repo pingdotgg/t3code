@@ -113,6 +113,12 @@ const CHKTEX_FILE_PATTERN = new RegExp(
   String.raw`(?<=^(?:Warning|Error|Message) \d+ in )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+: )`,
   "u",
 );
+// cpplint names a C or C++ file as given, with the category and confidence at the end, e.g.
+// `bad.cc:1:  Missing space after ,  [whitespace/comma] [3]`.
+const CPPLINT_LOCATION_PATTERN = new RegExp(
+  String.raw`^(?!-:)${BARE_CHAR}+:\d+(?=: .*  \[[a-z]+\/[\w+]+\] \[[1-5]\]$)`,
+  "u",
+);
 // macOS `assert` and Swift runtime errors name the source as compiled, e.g. `..., file main.c, line 12.`.
 const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*`;
 const MACOS_ASSERT_LOCATION = String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+\.)`;
@@ -625,6 +631,7 @@ export function extractTerminalLinks(
   const codespellFile = CODESPELL_LOCATION_PATTERN.exec(separatedLine);
   const roffFile = ROFF_LOCATION_PATTERN.exec(separatedLine);
   const chktexFile = CHKTEX_FILE_PATTERN.exec(separatedLine);
+  const cpplintFile = continues ? null : CPPLINT_LOCATION_PATTERN.exec(separatedLine);
   const bareMatches = collectMatches(
     line,
     "path",
@@ -641,6 +648,7 @@ export function extractTerminalLinks(
       ...(codespellFile ? [codespellFile] : []),
       ...(roffFile ? [roffFile] : []),
       ...(chktexFile ? [chktexFile] : []),
+      ...(cpplintFile ? [cpplintFile] : []),
       ...separatedLine.matchAll(FILE_PATH_PATTERN),
     ],
     [...promptMatches, ...urlMatches, ...folderMatches],
