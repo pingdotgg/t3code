@@ -3,17 +3,26 @@
 // Fails when a committed GT catalog drifts from the source: `gt generate --check` would write a
 // different en.json, or a locale catalog's keys differ from en.json. Needs no GT credentials or network.
 import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 
 const APPS = ["apps/web", "apps/mobile", "apps/desktop"];
 const root = NodePath.resolve(import.meta.dirname, "..");
 let failed = false;
 let drifted = false;
 
+const gtCliExists = (cwd: string) =>
+  Effect.runPromise(
+    FileSystem.FileSystem.use((fs) =>
+      fs.exists(NodePath.join(cwd, "node_modules/gt/bin/main.js")),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
 for (const app of APPS) {
   const cwd = NodePath.join(root, app);
-  if (!NodeFS.existsSync(NodePath.join(cwd, "node_modules/gt/bin/main.js"))) {
+  if (!(await gtCliExists(cwd))) {
     failed = true;
     console.error(
       `${app}: GT CLI is missing. Install this app's dependencies before checking catalogs.`,
