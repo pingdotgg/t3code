@@ -628,10 +628,12 @@ function ChatsContent() {
   );
   const launching = useAtomValueWhileVisible(launchingChatsAtom, focused);
   const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
-  const activeDraftId = useAtomValue(newChatDraftAtom, (draft) =>
-    inSidebar && selectedSplitDetail?.name === "NewChat" ? draft?.threadId : undefined,
+  const activeDraftKey = useAtomValue(newChatDraftAtom, (draft) =>
+    inSidebar && selectedSplitDetail?.name === "NewChat" && draft !== null
+      ? `${draft.environmentId}:${draft.threadId}`
+      : undefined,
   );
-  const allPendingTasks = useAtomValueWhileVisible(pendingTasksAtom(activeDraftId), focused);
+  const allPendingTasks = useAtomValueWhileVisible(pendingTasksAtom(activeDraftKey), focused);
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
   const projects = useAtomValueWhileVisible(environmentProjects.projectsAtom, focused);
   const workspaceState = useAtomValue(workspaceStateAtom);

@@ -278,10 +278,10 @@ export function clearComposerDraft(key: string): void {
 }
 
 /** Moves `from`'s text and records over `to`'s, e.g. an edit whose queued message started. */
-export function moveComposerDraft(from: string, to: string, newChat?: typeof NewChat.Type): void {
+export function moveComposerDraft(from: string, to: string): void {
   const draft = readComposerDraft(from);
-  update(to, () => (newChat ? { ...draft, newChat } : draft));
-  update(from, () => EMPTY_DRAFT);
+  update(to, () => draft);
+  clearComposerDraft(from);
 }
 
 // A removed environment's drafts go with it, its threads' and their queued edits'.

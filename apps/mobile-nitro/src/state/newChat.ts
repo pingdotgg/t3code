@@ -27,7 +27,6 @@ import { randomUUID } from "../platform/native.ts";
 import {
   type DraftAttachment,
   draftAttachmentsAtom,
-  moveDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
 } from "./composerAttachments.ts";
@@ -35,8 +34,6 @@ import {
   type ComposerDraft,
   composerDraftsAtom,
   forgetNewChatTarget,
-  moveComposerDraft,
-  readComposerDraft,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -60,7 +57,6 @@ import { composerSettingsAtom, environmentProjects, environmentThreadShells } fr
 export type NewChatDraft = {
   readonly threadId: ThreadId;
   readonly environmentId: EnvironmentId | null;
-  readonly contentEnvironmentId?: EnvironmentId;
   readonly projectId: ProjectId | null;
   /** null follows the project's default (`defaultThreadEnvMode`). */
   readonly workspaceMode: "local" | "worktree" | null;
@@ -125,10 +121,11 @@ export const newChatReadyAtom = Atom.family((key: string) =>
   ),
 );
 
-export const pendingTasksAtom = Atom.family((activeDraftId: ThreadId | undefined) => {
+/** `activeDraftKey` is the composer key of the draft open beside the list, which it leaves out. */
+export const pendingTasksAtom = Atom.family((activeDraftKey: string | undefined) => {
   const saved = Atom.map(composerDraftsAtom, (drafts) =>
     Object.values(drafts).filter(
-      (draft) => draft.newChat && draft.newChat.threadId !== activeDraftId,
+      ({ newChat }) => newChat && `${newChat.environmentId}:${newChat.threadId}` !== activeDraftKey,
     ),
   ).pipe(
     Atom.withEquality<ReadonlyArray<ComposerDraft>>(
@@ -248,30 +245,16 @@ export function beginNewChatFromPullRequest(input: {
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
-  const { pullRequestReference, contentEnvironmentId = current.environmentId, ...rest } = current;
+  const { pullRequestReference, ...rest } = current;
   // A pull request belongs to the project it was opened on.
   const sameProject =
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
     (patch.projectId === undefined || patch.projectId === current.projectId);
-  const next = {
+  appAtomRegistry.set(newChatDraftAtom, {
     ...rest,
     ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
     ...patch,
-  };
-  const { environmentId, projectId, threadId } = next;
-  if (contentEnvironmentId !== null && contentEnvironmentId !== environmentId) {
-    const from = `${contentEnvironmentId}:${threadId}`;
-    if (readComposerDraft(from).newChat) {
-      if (environmentId === null || projectId === null) {
-        appAtomRegistry.set(newChatDraftAtom, { ...next, contentEnvironmentId });
-        return;
-      }
-      const to = `${environmentId}:${threadId}`;
-      moveComposerDraft(from, to, { ...next, environmentId, projectId });
-      moveDraftAttachments(from, to, environmentId);
-    }
-  }
-  appAtomRegistry.set(newChatDraftAtom, next);
+  });
 }
 
 export function projectSettingsOf(config: ServerConfig | null, project: EnvironmentProject | null) {

@@ -11,16 +11,14 @@ import { expect, it, vi } from "vite-plus/test";
 
 import {
   addPastedTextAttachment,
-  addVoiceRecording,
   clearDraftAttachments,
   draftImportsPending,
-  moveDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
   takeDraftAttachments,
   uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
-import { moveComposerDraft, readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
+import { readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
 
 const { registry, phaseAtoms, configAtoms, runAttachmentUploadCycle, uploadCacheFile } = vi.hoisted(
   () => ({
@@ -32,18 +30,15 @@ const { registry, phaseAtoms, configAtoms, runAttachmentUploadCycle, uploadCache
   }),
 );
 
-let nextId = 0;
-const writeCacheFileBytes = vi.fn(async () => {});
 vi.mock("app-t3uikit", () => ({ T3UIKit: vi.fn() }));
 vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ resizeImageAttachments: true }),
 }));
 vi.mock("../platform/native.ts", () => ({
-  randomUUID: () => String(++nextId),
+  randomUUID: () => "id",
   t3Platform: () => ({
     readCacheFile: async () => undefined,
     writeCacheFile: async () => {},
-    writeCacheFileBytes,
     uploadCacheFile,
     cancelUpload: () => {},
     removeCacheFiles: async () => {},
@@ -134,41 +129,17 @@ it("uploads a picked attachment once, after its environment has reconnected", ()
   expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
 });
 
-it("keeps pastes and recordings with a moved draft and preserves attachment sources", async () => {
-  const config = {
+it("sends a folded paste as pasted text, and a picked file without a source", async () => {
+  const { environmentId } = environment("paste", "reconnecting", {
     environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
-  };
-  const { environmentId } = environment("paste", "reconnecting", config);
-  const source = environment("source", "reconnecting", config);
+  });
   runAttachmentUploadCycle.mockReturnValue(
     Effect.succeed({ status: "uploaded", attachmentId: "uploaded" }),
   );
 
-  const key = "paste:draft";
-  const from = "source:draft";
-  const target = {
-    environmentId: source.environmentId,
-    threadId: ThreadId.make("draft"),
-    projectId: ProjectId.make("project"),
-    workspaceMode: null,
-    baseBranch: null,
-    startFromOrigin: null,
-    repositories: null,
-  };
-  setNewChatTarget(target, { attachments: [] });
-  const paste = addPastedTextAttachment({
-    key: from,
-    environmentId: source.environmentId,
-    text: "a long paste",
-  });
-  moveComposerDraft(from, key, { ...target, environmentId });
-  moveDraftAttachments(from, key, environmentId);
-  expect(draftImportsPending(key)).toBe(true);
-  await paste;
-  expect(draftImportsPending(key)).toBe(false);
-  expect(readComposerDraft(key).newChatPicks?.attachments).toEqual(readDraftAttachments(key));
+  await addPastedTextAttachment({ key: "paste-draft", environmentId, text: "a long paste" });
   const result = await uploadAttachmentsForSend(environmentId, [
-    ...readDraftAttachments(key),
+    ...readDraftAttachments("paste-draft"),
     {
       id: "picked",
       kind: "file",
@@ -186,20 +157,6 @@ it("keeps pastes and recordings with a moved draft and preserves attachment sour
     expect.objectContaining({ type: "file", source: { _tag: "pasted-text" } }),
     expect.not.objectContaining({ source: expect.anything() }),
   ]);
-
-  writeCacheFileBytes.mockImplementationOnce(async () => {
-    moveComposerDraft(key, from, target);
-    moveDraftAttachments(key, from, source.environmentId);
-  });
-  await addVoiceRecording({
-    key,
-    environmentId,
-    pcm: Promise.resolve(new ArrayBuffer(4)),
-    signal: new AbortController().signal,
-    maxBytes: 1_000_000,
-    existingCount: 0,
-  });
-  expect(readComposerDraft(from).newChatPicks?.attachments.at(-1)?.mimeType).toBe("audio/wav");
 
   // Reopening the same queued edit reuses its key while the canceled paste is still writing.
   const canceled = addPastedTextAttachment({ key: "queued-edit", environmentId, text: "old" });
@@ -284,4 +241,29 @@ it("keeps a refused send's finished upload when its attachments go back in the d
 
   expect(await uploadAttachmentsForSend(environmentId, [photo])).toMatchObject({ _tag: "Ready" });
   expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
+});
+
+it("saves a paste that finishes into an unsent new chat with its picks", async () => {
+  const { environmentId } = environment("new-chat", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const target = {
+    environmentId,
+    threadId: ThreadId.make("draft"),
+    projectId: ProjectId.make("project"),
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  setNewChatTarget(target, { runtimeMode: "approval-required", attachments: [] });
+  const key = `${environmentId}:draft`;
+
+  await addPastedTextAttachment({ key, environmentId, text: "a long paste" });
+
+  expect(readComposerDraft(key).newChatPicks).toEqual({
+    runtimeMode: "approval-required",
+    attachments: readDraftAttachments(key),
+  });
+  expect(readDraftAttachments(key)).toHaveLength(1);
 });

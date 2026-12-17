@@ -55,7 +55,6 @@ vi.mock("../platform/native.ts", () => ({
 }));
 vi.mock("./composerAttachments.ts", () => ({
   draftAttachmentsAtom: () => Atom.make([]),
-  moveDraftAttachments: vi.fn(),
   readDraftAttachments: () => [],
   restoreDraftAttachments,
 }));
@@ -90,7 +89,6 @@ vi.mock("./threads.ts", () => ({
   },
 }));
 
-import { moveDraftAttachments } from "./composerAttachments.ts";
 import * as drafts from "./composerDrafts.ts";
 import {
   beginNewChatFromPullRequest,
@@ -135,7 +133,7 @@ const send = (overrides: { readonly isGitRepo?: boolean } = {}) => {
   });
 };
 
-it("reopens only the unsent draft and keeps its content when switching environments", async () => {
+it("reopens only the unsent draft and leaves its content on its environment when switching", async () => {
   const pending = () => appAtomRegistry.get(pendingTasksAtom(undefined));
   const restoring = restoreUnsentNewChats();
   await drafts.waitForComposerDraftsLoaded();
@@ -157,7 +155,7 @@ it("reopens only the unsent draft and keeps its content when switching environme
   expect(restoreDraftAttachments).toHaveBeenCalledWith("env:unsent", "env", [photo]);
   expect(restoreDraftAttachments).toHaveBeenCalledTimes(1);
   appAtomRegistry.set(queued, null);
-  expect(appAtomRegistry.get(pendingTasksAtom(saved.threadId))).toMatchObject([{ draft: fresh }]);
+  expect(appAtomRegistry.get(pendingTasksAtom("env:unsent"))).toMatchObject([{ draft: fresh }]);
   expect(drafts.readComposerDraft("env:sent")).toEqual({ text: "Sent", records: [] });
   drafts.forgetNewChatTarget("env:fresh");
   expect(saved.baseBranch).toBe("release");
@@ -168,11 +166,11 @@ it("reopens only the unsent draft and keeps its content when switching environme
   updateNewChat({ environmentId: other, projectId: null });
   expect(drafts.readComposerDraft("env:unsent").text).toBe("Check the build");
   selectNewChatProject(other, ProjectId.make("next"));
+  expect(drafts.readComposerDraft("other:unsent")).toEqual({ text: "", records: [] });
   expect(pending()).toMatchObject([
-    { title: "Check the build", draftKey: "other:unsent", projectId: "next" },
+    { title: "Check the build", draftKey: "env:unsent", draft: saved },
   ]);
-  expect(moveDraftAttachments).toHaveBeenCalledWith("env:unsent", "other:unsent", other);
-  drafts.setComposerDraftText("other:unsent", " ");
+  drafts.setComposerDraftText("env:unsent", " ");
   expect(pending()).toEqual([]);
 });
 
