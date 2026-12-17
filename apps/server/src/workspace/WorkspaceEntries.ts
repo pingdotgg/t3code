@@ -259,9 +259,15 @@ export const make = Effect.gen(function* () {
   const browse: WorkspaceEntries["Service"]["browse"] = Effect.fn("WorkspaceEntries.browse")(
     function* (input) {
       const resolvedInputPath = yield* resolveBrowseTarget(input, path);
-      const endsWithSeparator = /[\\/]$/.test(input.partialPath) || input.partialPath === "~";
-      const parentPath = endsWithSeparator ? resolvedInputPath : path.dirname(resolvedInputPath);
-      const prefix = endsWithSeparator ? "" : path.basename(resolvedInputPath);
+      // `.` and `..` name complete directories, even without a final separator.
+      const finalSegment = input.partialPath.split(path.sep === "\\" ? /[\\/]/ : "/").at(-1);
+      const isDirectoryQuery =
+        /[\\/]$/.test(input.partialPath) ||
+        finalSegment === "." ||
+        finalSegment === ".." ||
+        input.partialPath === "~";
+      const parentPath = isDirectoryQuery ? resolvedInputPath : path.dirname(resolvedInputPath);
+      const prefix = isDirectoryQuery ? "" : path.basename(resolvedInputPath);
 
       const dirents = yield* Effect.tryPromise({
         try: () => NodeFSP.readdir(parentPath, { withFileTypes: true }),
@@ -282,7 +288,7 @@ export const make = Effect.gen(function* () {
         ),
       );
 
-      const showHidden = endsWithSeparator || prefix.startsWith(".");
+      const showHidden = isDirectoryQuery || prefix.startsWith(".");
       const lowerPrefix = prefix.toLowerCase();
       const entries: Array<{ readonly name: string; readonly fullPath: string }> = [];
       const symlinkCandidates: Array<{ readonly name: string; readonly fullPath: string }> = [];

@@ -825,6 +825,29 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
+    it.effect("opens directory mode for dot segments without a trailing separator", () =>
+      Effect.gen(function* () {
+        const workspace = yield* WorkspaceEntries.WorkspaceEntries;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir();
+        yield* writeTextFile(cwd, "project/.config/file");
+        yield* writeTextFile(cwd, "project/src/file");
+        yield* writeTextFile(cwd, "sibling/file");
+        const project = path.join(cwd, "project");
+
+        for (const partialPath of [".", "./", "./src/..", path.join(project, "src") + "/.."]) {
+          const browse = yield* workspace.browse({ cwd: project, partialPath });
+          expect(browse.parentPath).toBe(project);
+          expect(browse.entries.map((entry) => entry.name)).toEqual([".config", "src"]);
+        }
+        const up = yield* workspace.browse({ cwd: project, partialPath: ".." });
+        expect(up.parentPath).toBe(cwd);
+        expect(up.entries.map((entry) => entry.name)).toEqual(["project", "sibling"]);
+        const prefix = yield* workspace.browse({ cwd: project, partialPath: "./.c" });
+        expect(prefix.entries.map((entry) => entry.name)).toEqual([".config"]);
+      }),
+    );
+
     it.effect("orders directories with numeric-aware names", () =>
       Effect.gen(function* () {
         const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
