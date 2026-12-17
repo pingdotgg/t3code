@@ -25,11 +25,13 @@ interface PendingSignIn {
 function callbackTarget(authorizationUrl: string) {
   if (!URL.canParse(authorizationUrl)) return undefined;
   const page = new URL(authorizationUrl);
-  const redirectUri = page.searchParams.get("redirect_uri");
+  // A server could add its own address beside Copilot's, so neither may repeat.
+  const [redirectUri, ...otherRedirects] = page.searchParams.getAll("redirect_uri");
   const [state, ...otherStates] = page.searchParams.getAll("state");
   if (
     (page.protocol !== "https:" && page.protocol !== "http:") ||
-    redirectUri === null ||
+    !redirectUri ||
+    otherRedirects.length > 0 ||
     !URL.canParse(redirectUri) ||
     !state ||
     otherStates.length > 0
@@ -64,22 +66,31 @@ export function makeCopilotMcpSignIn(
     const controls = yield* copilotSdkMcpServerControls(runtime).pipe(
       Effect.mapError(() => fail("Send a message in this thread, then sign in again.")),
     );
-    const status = Effect.suspend(() =>
-      sessionId != null && controls.sessionId() === sessionId
-        ? controls
-            .status(server)
-            .pipe(Effect.mapError(() => fail(`Copilot didn't say whether ${server} is connected.`)))
+    const sameSession = Effect.suspend(() =>
+      sessionId != null && currentRuntime() === runtime && controls.sessionId() === sessionId
+        ? Effect.void
         : Effect.fail(
             fail("This thread's Copilot session has changed. Send a message, then sign in again."),
           ),
     );
-    return { fail, runtime, controls, status };
+    const status = sameSession.pipe(
+      Effect.andThen(
+        controls
+          .status(server)
+          .pipe(Effect.mapError(() => fail(`Copilot didn't say whether ${server} is connected.`))),
+      ),
+      Effect.tap(() => sameSession),
+    );
+    return { fail, runtime, controls, sameSession, status };
   });
 
   return {
     start: Effect.fn("CopilotMcpSignIn.start")(function* ({ providerThread, server }) {
       const sessionId = providerThread.nativeThreadRef?.nativeId;
-      const { fail, runtime, controls, status } = yield* controlsFor(server, sessionId);
+      const { fail, runtime, controls, sameSession, status } = yield* controlsFor(
+        server,
+        sessionId,
+      );
       pending.delete(server);
       const before = yield* status;
       // A notice can outlive its problem, as when the user signed in from a terminal.
@@ -94,6 +105,7 @@ export function makeCopilotMcpSignIn(
         if ((yield* status) === "connected") return { authorizationUrl: null };
         return yield* fail(`Copilot couldn't connect ${server}.`);
       }
+      yield* sameSession;
       const target = callbackTarget(authorizationUrl);
       if (target === undefined || sessionId == null) {
         return yield* fail(
@@ -132,34 +144,35 @@ export function makeCopilotMcpSignIn(
             "That address isn't from this sign-in. Paste the address your browser went to after you approved.",
           ),
       });
-      const forget = Effect.sync(() => {
-        if (pending.get(server) === signIn) pending.delete(server);
+      // The address works once, so a second submit must not send it again.
+      if (pending.get(server) !== signIn) {
+        return yield* fail(`Start the sign-in to ${server} again.`);
+      }
+      pending.delete(server);
+      const denied = callback.searchParams.has("error");
+      // A browser on this machine has already opened Copilot's callback page.
+      if ((yield* status) === "connected" && !denied) return;
+      const delivered = yield* HttpClient.get(callback).pipe(
+        Effect.provide(FetchHttpClient.layer),
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+        // The address carries the sign-in code, which must not reach a trace.
+        Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+        Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+        Effect.timeout("10 seconds"),
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+      if (denied) return yield* fail(`${server} didn't accept the sign-in. Start again.`);
+      const connected = Effect.gen(function* () {
+        while ((yield* status) !== "connected") yield* Effect.sleep("500 millis");
       });
-      yield* Effect.gen(function* () {
-        // A browser on this machine has already opened Copilot's callback page.
-        if ((yield* status) === "connected") return;
-        const delivered = yield* HttpClient.get(callback).pipe(
-          Effect.provide(FetchHttpClient.layer),
-          Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-          Effect.provideService(HttpClient.TracerPropagationEnabled, false),
-          Effect.timeout("10 seconds"),
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        );
-        if (callback.searchParams.has("error")) {
-          return yield* fail(`${server} didn't accept the sign-in. Start again.`);
-        }
-        const connected = Effect.gen(function* () {
-          while ((yield* status) !== "connected") yield* Effect.sleep("500 millis");
-        });
-        yield* connected.pipe(
-          Effect.timeoutOrElse({
-            duration: delivered ? "30 seconds" : "2 seconds",
-            orElse: () =>
-              Effect.fail(fail(`Copilot didn't finish the sign-in to ${server}. Start again.`)),
-          }),
-        );
-      }).pipe(Effect.ensuring(forget));
+      yield* connected.pipe(
+        Effect.timeoutOrElse({
+          duration: delivered ? "30 seconds" : "2 seconds",
+          orElse: () =>
+            Effect.fail(fail(`Copilot didn't finish the sign-in to ${server}. Start again.`)),
+        }),
+      );
     }),
   };
 }

@@ -64,6 +64,7 @@ import {
   mcpSignInNotice,
   copilotContextTiers,
   currentAutoTier,
+  makeCopilotAutopilotSummary,
   makeCopilotSdkEventTranslator,
   makeInitializeResult,
   stringField,
@@ -379,6 +380,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
   >();
 
   let translate = makeCopilotSdkEventTranslator();
+  let autopilotSummary = makeCopilotAutopilotSummary();
   const requestSequence = { next: 0 };
   const nextRequestContext = (method: string) => ({
     requestId: `copilot-sdk:${requestSequence.next++}`,
@@ -458,6 +460,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
 
   /** The last change wins: one read covers those that queued up behind it. */
   let latestTodosChange: SessionEvent | undefined;
+  /** Unknown after a resume or rewind: the thread can show an older list, so even none is news. */
   let shownTodos: AcpSchema.SessionUpdate | undefined;
   const publishTodos = Effect.fnUntraced(function* (source: CopilotSdkSession) {
     const todos = yield* sdk("plan/readSqlTodos", () => source.todos()).pipe(
@@ -513,6 +516,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       );
     }
     if (session !== source) return;
+    autopilotSummary.observe(event);
     for (const update of translate(event)) {
       if (
         (event.type === "abort" || event.type === "assistant.idle") &&
@@ -653,6 +657,14 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
         event.type === "session.autopilot_stopped" && event.data.reason === "cap_reached";
       const usage = promptUsage;
       promptUsage = undefined;
+      const summary = autopilotSummary.take();
+      if (
+        event.type === "session.autopilot_stopped" &&
+        event.data.reason === "task_complete" &&
+        !cancelled
+      ) {
+        for (const update of summary) yield* emit(sessionId, update);
+      }
       yield* settlePrompt(
         Effect.succeed({
           stopReason: cancelled ? "cancelled" : capped ? "max_turn_requests" : "end_turn",
@@ -707,8 +719,9 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       event.type === "elicitation.completed" ||
       event.type === "user_input.completed"
     ) {
+      const { requestId } = event.data;
       for (const request of openRequests) {
-        if (request.copilotRequestId === event.data.requestId) {
+        if (requestId !== undefined && request.copilotRequestId === requestId) {
           Deferred.doneUnsafe(request.withdrawn, Exit.void);
         }
       }
@@ -1082,6 +1095,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       mainAgentBusy = false;
       promptUsage = undefined;
       translate = makeCopilotSdkEventTranslator();
+      autopilotSummary = makeCopilotAutopilotSummary();
       signInNotices.clear();
       unannouncedSignIns = [];
       shownTodos = undefined;
@@ -1171,11 +1185,22 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     if (permissionMode === "manual") yield* resetApprovals(next);
     const result = yield* adopt(next);
     const replay = makeCopilotSdkEventTranslator({ replay: true });
+    const replayedSummary = makeCopilotAutopilotSummary();
     for (const event of yield* boundedRpc("session/load", () => next.history())) {
+      // History leaves out Autopilot's stop, so its turn ends where the next message begins.
+      if (
+        event.type === "user.message" &&
+        event.agentId === undefined &&
+        event.data.source !== "autopilot"
+      ) {
+        for (const update of replayedSummary.take()) yield* emit(sessionId, update);
+      }
+      replayedSummary.observe(event);
       const message = copilotSdkHistoryMessage(event);
       if (message !== undefined) yield* emit(sessionId, message);
       for (const update of replay(event)) yield* emit(sessionId, update);
     }
+    for (const update of replayedSummary.take()) yield* emit(sessionId, update);
     return result;
   });
 
@@ -1445,6 +1470,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       // No later user message means the session already ends at this turn.
       if (boundary !== undefined) {
         yield* sdk("copilot/rollback", () => active.truncate(boundary));
+        shownTodos = undefined;
       }
     }),
     stopTask: Effect.fnUntraced(function* (taskId) {

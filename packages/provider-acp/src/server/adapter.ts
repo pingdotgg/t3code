@@ -4466,7 +4466,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       nativeItemRef,
                       parentItemId: null,
                       ordinal,
-                      status: completed ? "completed" : "running",
+                      // Text the agent took back: clients leave out an empty cancelled reply.
+                      status: completed ? (text === "" ? "cancelled" : "completed") : "running",
                       title: null,
                       startedAt: segment.startedAt,
                       completedAt: completed ? now : null,
@@ -4545,7 +4546,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               (closed) => closed.nativeItemId === segment.nativeItemId,
             );
             if (reopened !== -1) closing.splice(reopened, 1);
-            closing.push(segment);
+            if (segment.text !== "") closing.push(segment);
           }
           stream.current = null;
         });
@@ -8903,6 +8904,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         const closePendingRuntimeRequest = Effect.fnUntraced(function* (
           request: PendingRuntimeRequest,
+          now: DateTime.Utc,
           withdrawn = false,
         ) {
           const closed = yield* request.type === "approval"
@@ -8910,7 +8912,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             : Deferred.succeed(request.answers, null);
           if (!closed) return;
 
-          const now = yield* DateTime.now;
           yield* emitProviderEvent({
             type: "runtime_request.updated",
             driver,
@@ -8943,17 +8944,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         ) =>
           withdrawn === undefined
             ? Deferred.await(answer)
-            : Effect.raceFirst(Effect.asVoid(Deferred.await(answer)), withdrawn).pipe(
-                Effect.andThen(
-                  runRuntimeCallbackAtGeneration(
-                    generation,
-                    Effect.gen(function* () {
-                      const pending = (yield* Ref.get(pendingRuntimeRequests)).get(
-                        String(requestId),
-                      );
-                      if (pending !== undefined) yield* closePendingRuntimeRequest(pending, true);
-                    }),
-                  ),
+            : Effect.raceFirst(
+                Effect.as(Deferred.await(answer), false),
+                Effect.as(withdrawn, true),
+              ).pipe(
+                Effect.flatMap((wasWithdrawn) =>
+                  wasWithdrawn
+                    ? runRuntimeCallbackAtGeneration(
+                        generation,
+                        Effect.gen(function* () {
+                          const pending = (yield* Ref.get(pendingRuntimeRequests)).get(
+                            String(requestId),
+                          );
+                          if (pending === undefined) return;
+                          yield* closePendingRuntimeRequest(pending, yield* DateTime.now, true);
+                        }),
+                      )
+                    : Effect.void,
                 ),
                 Effect.andThen(Deferred.await(answer)),
               );
@@ -9030,7 +9037,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             [...current.values()],
             new Map<string, PendingRuntimeRequest>(),
           ]);
-          yield* Effect.forEach(requests, (request) => closePendingRuntimeRequest(request), {
+          const now = yield* DateTime.now;
+          yield* Effect.forEach(requests, (request) => closePendingRuntimeRequest(request, now), {
             discard: true,
           });
         });
@@ -14186,6 +14194,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     );
                     if (rewound) {
                       yield* resetConversationCaches;
+                      plansBySessionId.delete(targetSession);
                       yield* Ref.set(snapshotReloadRequired, true);
                       return {
                         providerThread: {

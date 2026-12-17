@@ -629,6 +629,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
     if (item.type === "checkpoint") continue;
     if (turnItemIsWithdrawnReply(item)) continue;
+    if (item.type === "todo_list" && item.steps.length === 0) continue;
     if (
       item.type === "user_message" &&
       item.inputIntent === "queued_turn" &&

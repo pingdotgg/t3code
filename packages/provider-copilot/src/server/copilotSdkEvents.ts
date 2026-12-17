@@ -320,20 +320,39 @@ export function makeCopilotSdkEventTranslator(options: { readonly replay?: boole
   /** The main agent's running tools, each with the end of its live output. */
   const openMainTools = new Map<string, string>();
   const toolIdentities = new Map<string, ToolIdentity>();
-  /** The main agent's streaming reply. A retry gives the same reply a new Copilot id. */
-  let reply:
-    | { readonly id: string; readonly text: string; readonly restarted: boolean }
-    | undefined;
+  /** Where the message the main agent is streaming shows its text; a thought splits it. */
+  let shownReplies: Array<string> = [];
+  let replyOpen = false;
   let replies = 0;
-  let lastMessageHadText = false;
-  /** What Autopilot says it did, while no reply says so. */
-  let summary: string | undefined;
-  const takeSummary = (): ReadonlyArray<AcpSchema.SessionUpdate> => {
-    const text = summary;
-    summary = undefined;
-    return text === undefined
-      ? []
-      : [{ sessionUpdate: "agent_message_chunk", content: textBlock(text) }];
+  /** A retried message starts over: what it showed so far goes once its new output arrives. */
+  let retried = false;
+  let restarting = false;
+  const endMessage = () => {
+    shownReplies = [];
+    replyOpen = false;
+    retried = false;
+    restarting = false;
+  };
+  const withdrawRetried = (): ReadonlyArray<AcpSchema.SessionUpdate> => {
+    if (!restarting) return [];
+    const withdrawn = shownReplies;
+    shownReplies = [];
+    replyOpen = false;
+    restarting = false;
+    return withdrawn.map((messageId) => ({
+      sessionUpdate: "agent_message",
+      messageId,
+      content: [],
+    }));
+  };
+  const replyText = (text: string): AcpSchema.SessionUpdate => {
+    if (!replyOpen) shownReplies.push(`copilot-reply-${replies++}`);
+    replyOpen = true;
+    return {
+      sessionUpdate: "agent_message_chunk",
+      messageId: shownReplies.at(-1)!,
+      content: textBlock(text),
+    };
   };
 
   return (event: SessionEvent): ReadonlyArray<AcpSchema.SessionUpdate> => {
@@ -342,25 +361,21 @@ export function makeCopilotSdkEventTranslator(options: { readonly replay?: boole
         const content = textBlock(event.data.deltaContent);
         if (!isMainAgent(event)) return [{ sessionUpdate: "agent_message_chunk", content }];
         if (content.text === "") return [];
-        const { id, text, restarted } = reply ?? {
-          id: `copilot-reply-${replies++}`,
-          text: "",
-          restarted: false,
-        };
-        reply = { id, text: text + content.text, restarted };
-        return restarted && text === ""
-          ? [{ sessionUpdate: "agent_message", messageId: id, content: [content] }]
-          : [{ sessionUpdate: "agent_message_chunk", messageId: id, content }];
+        return [...withdrawRetried(), replyText(content.text)];
       }
-      case "assistant.reasoning_delta":
+      case "assistant.reasoning_delta": {
+        const main = isMainAgent(event);
+        const withdrawn = main ? withdrawRetried() : [];
         // Text after this thought is shown below it, not added to the text above.
-        if (isMainAgent(event) && reply?.text) reply = undefined;
+        if (main) replyOpen = false;
         return [
+          ...withdrawn,
           {
             sessionUpdate: "agent_thought_chunk",
             content: { type: "text", text: event.data.deltaContent },
           },
         ];
+      }
       case "tool.execution_start": {
         const input = unknownRecord(event.data.arguments) ?? {};
         toolInputs.set(event.data.toolCallId, input);
@@ -486,9 +501,8 @@ export function makeCopilotSdkEventTranslator(options: { readonly replay?: boole
       case "abort": {
         // One subagent stopping leaves the main agent's tools running.
         if (event.agentId !== undefined) return [];
-        reply = undefined;
+        endMessage();
         if (event.type === "assistant.idle" && event.data.aborted !== true) return [];
-        summary = undefined;
         // Copilot kills the main agent's running tools here and never reports them again.
         const interrupted = [...openMainTools.keys()];
         openMainTools.clear();
@@ -520,46 +534,25 @@ export function makeCopilotSdkEventTranslator(options: { readonly replay?: boole
       case "assistant.message": {
         if (!isMainAgent(event)) return [];
         const { content } = event.data;
-        const streamed = reply;
-        reply = undefined;
-        lastMessageHadText = content.trim() !== "";
-        if (lastMessageHadText) summary = undefined;
+        const withdrawn = withdrawRetried();
+        // A retry can answer without streaming its text.
+        const unstreamed = retried && shownReplies.length === 0 && content.trim() !== "";
+        const reply = unstreamed ? [replyText(content)] : [];
+        endMessage();
         return [
-          ...(streamed?.restarted === true && lastMessageHadText && streamed.text !== content
-            ? [
-                {
-                  sessionUpdate: "agent_message",
-                  messageId: streamed.id,
-                  content: [textBlock(content)],
-                } as const,
-              ]
-            : []),
+          ...withdrawn,
+          ...reply,
           {
             sessionUpdate: "session_info_update",
             _meta: { [COPILOT_META_KEY]: { assistantMessageComplete: true } },
           },
         ];
       }
-      case "session.task_complete": {
-        if (event.agentId !== undefined) return [];
-        const text = event.data.summary?.trim();
-        summary = event.data.success === true && !lastMessageHadText && text ? text : undefined;
-        // History does not keep the event below.
-        return options.replay === true ? takeSummary() : [];
-      }
-      case "session.autopilot_stopped":
-        if (event.agentId !== undefined) return [];
-        if (event.data.reason !== "task_complete") summary = undefined;
-        return takeSummary();
       case "assistant.turn_start":
-        if (event.agentId === undefined) reply = undefined;
+        if (event.agentId === undefined) endMessage();
         return [];
       case "user.message":
-        if (event.agentId === undefined) {
-          reply = undefined;
-          summary = undefined;
-          lastMessageHadText = false;
-        }
+        if (event.agentId === undefined) endMessage();
         return event.data.messageId === undefined
           ? []
           : [
@@ -575,12 +568,14 @@ export function makeCopilotSdkEventTranslator(options: { readonly replay?: boole
         const raw = unknownRecord(event);
         // The SDK's types leave this event out. Copilot streams the reply again from its start.
         if (raw?.type === "assistant.turn_retry") {
+          // Replayed messages are shown whole as they are.
           if (
-            reply !== undefined &&
+            options.replay !== true &&
             isMainAgent(event) &&
             stringField(unknownRecord(raw.data), "reason") === "streaming_error"
           ) {
-            reply = { id: reply.id, text: "", restarted: true };
+            retried = true;
+            restarting = true;
           }
           return [];
         }
@@ -602,6 +597,48 @@ export function makeCopilotSdkEventTranslator(options: { readonly replay?: boole
         return [];
       }
     }
+  };
+}
+
+/** Autopilot reports what it did in a summary, which is shown only when no reply says so. */
+export function makeCopilotAutopilotSummary() {
+  let answered = false;
+  let summary: string | undefined;
+  return {
+    observe: (event: SessionEvent) => {
+      if (!isMainAgent(event)) return;
+      switch (event.type) {
+        case "assistant.message":
+          if (event.data.content.trim() === "") return;
+          answered = true;
+          summary = undefined;
+          return;
+        case "tool.execution_start":
+          // Text ahead of more work is progress, not the answer.
+          if (event.data.toolName !== "task_complete") answered = false;
+          return;
+        case "user.message":
+          summary = undefined;
+          // Autopilot's own nudge to finish leaves the answer standing.
+          if (event.data.source !== "autopilot") answered = false;
+          return;
+        case "session.task_complete":
+          summary =
+            event.data.success === true && !answered
+              ? event.data.summary?.trim() || undefined
+              : undefined;
+          return;
+        case "abort":
+          summary = undefined;
+      }
+    },
+    take: (): ReadonlyArray<AcpSchema.SessionUpdate> => {
+      const text = summary;
+      summary = undefined;
+      return text === undefined
+        ? []
+        : [{ sessionUpdate: "agent_message_chunk", content: textBlock(text) }];
+    },
   };
 }
 
@@ -725,7 +762,6 @@ const TODO_PLAN_ID = "copilot-todos";
 
 /** The model's todo table as a task list. Its columns are only a convention, so any may be absent. */
 export function copilotSdkTodoPlan(todos: ReadonlyArray<CopilotSdkTodo>): AcpSchema.SessionUpdate {
-  if (todos.length === 0) return { sessionUpdate: "plan_removed", planId: TODO_PLAN_ID };
   return {
     sessionUpdate: "plan_update",
     plan: {

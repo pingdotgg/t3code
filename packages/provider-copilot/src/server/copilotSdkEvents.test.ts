@@ -23,6 +23,7 @@ import {
   copilotSkillCommandNames,
   copilotSkillCommandText,
   copilotSlashCommand,
+  makeCopilotAutopilotSummary,
   makeCopilotSdkEventTranslator,
 } from "./copilotSdkEvents.ts";
 
@@ -417,81 +418,84 @@ it("forks a turn at the next user message, or at the head after the last turn", 
   );
 });
 
-it("replaces a reply only when Copilot starts that reply over", () => {
+it("takes a retried message back once its new output arrives", () => {
   const translate = makeCopilotSdkEventTranslator();
+  // Each step is a message's text as [id, added text], or [id] when the text is taken back.
   const shown = (...events: ReadonlyArray<SessionEvent>) =>
     events.flatMap(translate).flatMap((update): ReadonlyArray<ReadonlyArray<unknown>> => {
-      if (update.sessionUpdate === "agent_message") return [[update.messageId, update.content]];
+      if (update.sessionUpdate === "agent_message") {
+        assert.deepEqual(update.content, []);
+        return [[update.messageId]];
+      }
+      if (update.sessionUpdate === "agent_thought_chunk") return [["thought"]];
       return update.sessionUpdate === "agent_message_chunk" && update.content.type === "text"
         ? [[update.messageId, update.content.text]]
         : [];
     });
   const delta = (deltaContent: string, agentId?: string) =>
     event("assistant.message_delta", { deltaContent }, agentId);
-  const retry = (reason: string, agentId?: string) =>
+  const thought = event("assistant.reasoning_delta", { deltaContent: "Hm" });
+  const retry = (reason = "streaming_error", agentId?: string) =>
     event("assistant.turn_retry", { reason }, agentId);
   const message = (content: string) => event("assistant.message", { content });
-  const whole = (text: string) => [{ type: "text", text }];
 
   assert.deepEqual(
-    shown(delta("Wr"), delta("ong"), retry("streaming_error", "child"), retry("other"), delta("!")),
-    [
-      ["copilot-reply-0", "Wr"],
-      ["copilot-reply-0", "ong"],
-      ["copilot-reply-0", "!"],
-    ],
+    shown(delta("Wr"), thought, delta("ong"), retry("streaming_error", "child"), retry("other")),
+    [["copilot-reply-0", "Wr"], ["thought"], ["copilot-reply-1", "ong"]],
   );
+  // A child's output is not the new output, and a thought can come first.
   assert.deepEqual(
-    shown(
-      retry("streaming_error"),
-      delta("Child", "child"),
-      event("assistant.reasoning_delta", { deltaContent: "Hm" }),
-      delta("Ri"),
-      delta("ght"),
-      message("Right"),
-    ),
+    shown(retry(), delta("Child", "child"), thought, delta("Ri"), delta("ght"), message("Right")),
     [
       [undefined, "Child"],
-      ["copilot-reply-0", whole("Ri")],
-      ["copilot-reply-0", "ght"],
+      ["copilot-reply-0"],
+      ["copilot-reply-1"],
+      ["thought"],
+      ["copilot-reply-2", "Ri"],
+      ["copilot-reply-2", "ght"],
     ],
   );
-  // A retry can answer without streaming, and a later reply is its own.
-  assert.deepEqual(shown(delta("Cut"), retry("streaming_error"), message("Full")), [
-    ["copilot-reply-1", "Cut"],
-    ["copilot-reply-1", whole("Full")],
+  // A retry can answer without streaming, with a tool call only, or not at all.
+  assert.deepEqual(shown(delta("Cut"), retry(), thought, message("Full")), [
+    ["copilot-reply-3", "Cut"],
+    ["copilot-reply-3"],
+    ["thought"],
+    ["copilot-reply-4", "Full"],
   ]);
-  assert.deepEqual(
-    shown(delta("Cut"), retry("streaming_error"), event("user.message"), delta("Next")),
-    [
-      ["copilot-reply-2", "Cut"],
-      ["copilot-reply-3", "Next"],
-    ],
-  );
+  assert.deepEqual(shown(delta("Cut"), retry(), message("")), [
+    ["copilot-reply-5", "Cut"],
+    ["copilot-reply-5"],
+  ]);
+  assert.deepEqual(shown(delta("Cut"), retry(), event("abort"), delta("Next")), [
+    ["copilot-reply-6", "Cut"],
+    ["copilot-reply-7", "Next"],
+  ]);
 });
 
-it("shows Autopilot's summary only when no reply says what it did", () => {
-  const finish = (content: string, success = true, reason = "task_complete") => [
-    event("user.message"),
-    event("assistant.message", { content: "Working on it." }),
-    event("assistant.message", { content }),
-    event("session.task_complete", { success, summary: "Did it." }, "child"),
-    event("session.task_complete", { success, summary: "Did it." }),
-    event("session.autopilot_stopped", { reason }),
-    event("session.autopilot_stopped", { reason: "task_complete" }),
-  ];
-  const shown = (events: ReadonlyArray<SessionEvent>, replay = false) =>
-    events
-      .flatMap(makeCopilotSdkEventTranslator({ replay }))
-      .filter(({ sessionUpdate }) => sessionUpdate === "agent_message_chunk").length;
-  assert.strictEqual(shown(finish("")), 1);
-  assert.strictEqual(shown(finish("").slice(0, 5), true), 1);
-  assert.strictEqual(shown(finish("All done.")), 0);
-  assert.strictEqual(shown(finish("", false)), 0);
-  assert.strictEqual(shown(finish("", true, "aborted")), 0);
+it("keeps Autopilot's summary only when no reply says what it did", () => {
+  const text = event("assistant.message", { content: "Text." });
+  const silent = event("assistant.message", { content: "" });
+  const work = event("tool.execution_start", { toolName: "bash" });
+  const finish = event("tool.execution_start", { toolName: "task_complete" });
+  const nudge = event("user.message", { source: "autopilot" });
+  const done = (success = true) => event("session.task_complete", { success, summary: "Did it." });
+  const summary = (...events: ReadonlyArray<SessionEvent>) => {
+    const autopilot = makeCopilotAutopilotSummary();
+    for (const next of [event("user.message"), ...events]) autopilot.observe(next);
+    return autopilot.take().length === 1;
+  };
+  assert.isTrue(summary(silent, finish, done()));
+  assert.isTrue(summary(text, work, silent, finish, done()));
+  assert.isTrue(summary(text, nudge, work, silent, finish, done()));
+  assert.isFalse(summary(text, finish, done()));
+  assert.isFalse(summary(text, nudge, silent, finish, done()));
+  assert.isFalse(summary(silent, finish, done(), text));
+  assert.isFalse(summary(silent, finish, done(false)));
+  assert.isFalse(summary(silent, finish, done(), event("abort")));
+  assert.isFalse(summary(silent, { ...done(), agentId: "child" } as SessionEvent));
 });
 
-it("lists Copilot's todos as tasks and drops the list once it is empty", () => {
+it("lists Copilot's todos as tasks", () => {
   assert.deepEqual(
     copilotSdkTodoPlan([
       { id: "a", title: "Read", status: "done" },
@@ -513,10 +517,6 @@ it("lists Copilot's todos as tasks and drops the list once it is empty", () => {
       },
     },
   );
-  assert.deepEqual(copilotSdkTodoPlan([]), {
-    sessionUpdate: "plan_removed",
-    planId: "copilot-todos",
-  });
 });
 
 it.effect("reports a stopped subagent as cancelled, not completed", () =>

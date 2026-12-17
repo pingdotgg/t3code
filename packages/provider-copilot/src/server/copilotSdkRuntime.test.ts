@@ -10,6 +10,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
+import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 import { FetchHttpClient } from "effect/http";
 import type * as AcpSchema from "effect-acp/compat";
@@ -68,6 +69,7 @@ function makeFakes() {
   let currentSessionId = "session-1";
   let mcpStatus: string | undefined = "needs-auth";
   let signInPage: string | undefined;
+  let todos: Awaited<ReturnType<CopilotSdkSession["todos"]>> = [];
   let savedSandbox: Awaited<ReturnType<CopilotSdkClient["savedSandbox"]>>;
   let sandbox = { enabled: false, sessionChoice: false };
   const makeSession = (sessionId: string): CopilotSdkSession => ({
@@ -176,7 +178,7 @@ function makeFakes() {
     },
     mcpServerStatus: async () => mcpStatus,
     signInToMcpServer: async () => signInPage,
-    todos: async () => [],
+    todos: async () => todos,
     mcpAppTools: async () => [],
     callMcpAppTool: async () => ({ content: [] }),
     readMcpAppResource: async () => ({ contents: [] }),
@@ -251,6 +253,9 @@ function makeFakes() {
     setMcpServer: (status: string | undefined, page?: string) => {
       mcpStatus = status;
       signInPage = page;
+    },
+    setTodos: (next: typeof todos) => {
+      todos = next;
     },
     setSessionId: (id: string) => {
       currentSessionId = id;
@@ -744,13 +749,15 @@ it.effect("signs an MCP server in through Copilot's own listener and nowhere els
     const fakes = makeFakes();
     const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
     yield* runtime.start();
-    const signIn = makeCopilotMcpSignIn(() => runtime);
+    let current = runtime;
+    const signIn = makeCopilotMcpSignIn(() => current);
     const thread = (nativeId: string) =>
       ({ nativeThreadRef: { nativeId } }) as OrchestrationV2ProviderThread;
     const target = { providerThread: thread("session-1"), server: "tracker" };
     const page = (redirect: string) =>
       `https://auth.test/authorize?state=s1&redirect_uri=${encodeURIComponent(redirect)}`;
     const requests: Array<string> = [];
+    const traced: Array<string> = [];
     const complete = (callbackUrl: string, input = target) =>
       signIn.complete({ ...input, callbackUrl }).pipe(
         Effect.provideService(FetchHttpClient.Fetch, async (url) => {
@@ -758,12 +765,25 @@ it.effect("signs an MCP server in through Copilot's own listener and nowhere els
           fakes.setMcpServer("connected");
           return new Response();
         }),
+        Effect.withTracer(
+          Tracer.make({
+            span: (options) => {
+              traced.push(options.name);
+              return new Tracer.NativeSpan(options);
+            },
+          }),
+        ),
         Effect.match({ onSuccess: () => "signed in", onFailure: ({ message }) => message }),
       );
     const callback = "http://127.0.0.1:4100/?code=c1&state=s1";
 
-    fakes.setMcpServer("needs-auth", page("https://elsewhere.test/callback"));
-    assert.include((yield* Effect.flip(signIn.start(target))).message, "can't finish");
+    for (const unusable of [
+      page("https://elsewhere.test/callback"),
+      `${page("http://127.0.0.1:4100/")}&redirect_uri=${encodeURIComponent("http://127.0.0.1:1/")}`,
+    ]) {
+      fakes.setMcpServer("needs-auth", unusable);
+      assert.include((yield* Effect.flip(signIn.start(target))).message, "can't finish");
+    }
     assert.include(yield* complete(callback), "again");
 
     fakes.setMcpServer("needs-auth", page("http://127.0.0.1:4100/"));
@@ -785,10 +805,29 @@ it.effect("signs an MCP server in through Copilot's own listener and nowhere els
     assert.deepEqual(requests, []);
 
     yield* signIn.start(target);
-    assert.strictEqual(yield* complete(callback), "signed in");
-    assert.deepEqual(requests, [callback]);
+    current = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* current.start();
     assert.include(yield* complete(callback), "again");
+    assert.deepEqual(requests, []);
+
+    yield* signIn.start(target);
+    const [first, second] = yield* Effect.all([complete(callback), complete(callback)], {
+      concurrency: "unbounded",
+    });
+    assert.strictEqual(first, "signed in");
+    assert.include(second, "again");
+    assert.deepEqual(requests, [callback]);
+    assert.deepEqual(
+      traced.filter((name) => !name.startsWith("CopilotMcpSignIn.")),
+      [],
+    );
     assert.deepEqual(yield* signIn.start(target), { authorizationUrl: null });
+
+    fakes.setMcpServer("needs-auth", page("http://127.0.0.1:4100/"));
+    yield* signIn.start(target);
+    fakes.setMcpServer("connected");
+    const denied = "http://127.0.0.1:4100/?error=access_denied&state=s1";
+    assert.include(yield* complete(denied), "didn't accept");
     fakes.setMcpServer(undefined);
     assert.include((yield* Effect.flip(signIn.start(target))).message, "does not load");
   }).pipe(Effect.scoped),
@@ -1076,6 +1115,79 @@ it.effect("settles an Autopilot turn on session.autopilot_stopped", () =>
       event("session.autopilot_stopped", { reason: "task_complete", requestId: "message:go" }),
     );
     assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "end_turn");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("shows Autopilot's summary in the turn it belongs to, and not after Stop", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const shown: Array<string> = [];
+    yield* runtime.handleSessionUpdate(({ update }) =>
+      Effect.sync(() => {
+        if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
+          shown.push(update.content.text);
+        }
+      }),
+    );
+    const done = (summary: string) => event("session.task_complete", { success: true, summary });
+    const stopped = (requestId: string) =>
+      event("session.autopilot_stopped", { reason: "task_complete", requestId });
+
+    const finished = yield* startPrompt(runtime);
+    fakes.emit(done("Live."));
+    fakes.emit(stopped("previous"));
+    fakes.emit(stopped("message:go"));
+    yield* Fiber.join(finished);
+    assert.deepEqual(shown, ["Live."]);
+
+    const cancelled = yield* startPrompt(runtime);
+    fakes.emit(done("Stopped."));
+    yield* runtime.cancel;
+    fakes.emit(stopped("message:go"));
+    assert.strictEqual((yield* Fiber.join(cancelled)).stopReason, "cancelled");
+    assert.deepEqual(shown, ["Live."]);
+
+    const asked = event("user.message", { content: "Next" });
+    fakes.setHistory([asked, done("First."), asked, done("Second.")]);
+    yield* runtime.loadSession("session-2");
+    assert.deepEqual(shown, ["Live.", "First.", "Second."]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("clears a task list from before a resume or rewind once Copilot has none", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({
+      cwd: "/repo",
+      client: fakes.client,
+      resumeSessionId: "session-1",
+    });
+    const lists: Array<number> = [];
+    yield* runtime.handleSessionUpdate(({ update }) =>
+      Effect.sync(() => {
+        if (update.sessionUpdate !== "plan_update" || !("entries" in update.plan)) return;
+        if (Array.isArray(update.plan.entries)) lists.push(update.plan.entries.length);
+      }),
+    );
+    const change = Effect.fnUntraced(function* (count: number) {
+      const prompt = yield* startPrompt(runtime);
+      fakes.setTodos(Array.from({ length: count }, (_, id) => ({ id: String(id) })));
+      fakes.emit(event("session.todos_changed"));
+      fakes.emit(event("session.idle"));
+      yield* Fiber.join(prompt);
+    });
+    yield* change(0);
+    yield* change(0);
+    assert.deepEqual(lists, [0]);
+    yield* change(2);
+    fakes.setHistory([
+      { ...event("user.message"), id: "u1" },
+      { ...event("user.message"), id: "u2" },
+    ] as ReadonlyArray<SessionEvent>);
+    yield* runtime.copilotSdk.rollback("u1");
+    yield* change(2);
+    assert.deepEqual(lists, [0, 2, 2]);
   }).pipe(Effect.scoped),
 );
 

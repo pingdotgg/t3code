@@ -87,7 +87,8 @@ When a server needs you to sign in, the thread says so once and works without it
 **Sign in** on that message and follow the dialog; the thread gets the tools right away, and Copilot
 stays signed in for later threads. If T3 Code cannot finish a sign-in, run `copilot` in a terminal on
 the computer T3 Code runs on, send `/mcp auth <server>`, then send `/mcp reload` in the thread.
-**Turn off** keeps a server out of T3 Code without changing Copilot's own configuration.
+**Turn off** keeps a server out of T3 Code without changing Copilot's own configuration. Turning it
+off or back on takes effect the next time T3 Code opens the thread's Copilot session.
 
 If a thread stops with "static system messages and tool definitions exceed this model's context
 budget", your instructions and tools no longer fit the window: turn the setting on, choose the

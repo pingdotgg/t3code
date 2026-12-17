@@ -72,6 +72,17 @@ export function McpSignInAction({
   });
   if (!allowed) return null;
 
+  const setServerOff = (off: boolean) => {
+    if (settings == null) return;
+    void writeAgentMcpServerOff(
+      environmentId,
+      settings.disabledAgentMcpServers,
+      { server, off },
+      (disabledAgentMcpServers) =>
+        updateSettings({ environmentId, input: { patch: { disabledAgentMcpServers } } }),
+    );
+  };
+
   return (
     <>
       {signedIn ? (
@@ -79,9 +90,23 @@ export function McpSignInAction({
           <T>Signed in</T>
         </span>
       ) : turnedOff ? (
-        <span className="shrink-0 text-sm text-muted-foreground">
-          <T context="an MCP server agents no longer load">Turned off</T>
-        </span>
+        <>
+          <span className="shrink-0 text-sm text-muted-foreground">
+            <T context="an MCP server agents no longer load">Turned off</T>
+          </span>
+          {canDismiss ? (
+            <InlineButton
+              aria-label={gt`Turn on ${{ server }} for agents in T3 Code`}
+              onClick={(event) => {
+                event.stopPropagation();
+                setServerOff(false);
+              }}
+              onKeyDown={stopRowToggle}
+            >
+              <T context="lets agents load an MCP server again">Turn on</T>
+            </InlineButton>
+          ) : null}
+        </>
       ) : (
         <>
           <InlineButton
@@ -99,16 +124,7 @@ export function McpSignInAction({
               aria-label={gt`Turn off ${{ server }} for agents in T3 Code`}
               onClick={(event) => {
                 event.stopPropagation();
-                void writeAgentMcpServerOff(
-                  environmentId,
-                  settings.disabledAgentMcpServers,
-                  { server, off: true },
-                  (disabledAgentMcpServers) =>
-                    updateSettings({
-                      environmentId,
-                      input: { patch: { disabledAgentMcpServers } },
-                    }),
-                );
+                setServerOff(true);
               }}
               onKeyDown={stopRowToggle}
             >

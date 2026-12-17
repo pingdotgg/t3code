@@ -679,7 +679,7 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
           fake.emit(event("assistant.turn_retry", { reason: "streaming_error" }));
           fake.setTodos([{ id: "t", title: "Read files", status: "in_progress" }]);
           fake.emit(event("session.todos_changed"));
-          fake.emit(event("assistant.message_delta", { messageId: "b", deltaContent: "Right" }));
+          fake.emit(event("assistant.message_delta", { messageId: "b", deltaContent: "Right." }));
           fake.emit(event("assistant.message", { messageId: "b", content: "Right." }));
           fake.emit(
             event("session.mcp_servers_loaded", {
@@ -689,7 +689,7 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
           const sent = fake.calls.findLast((call) => call.startsWith("send:"))!;
           fake.emit(event("user.message", { messageId: sent.replace("send:", "msg:") }));
           fake.emit(event("session.idle"));
-          const replies = new Map<string, string>();
+          const replies = new Map<string, ReadonlyArray<string>>();
           const tasks: Array<unknown> = [];
           const signIns: Array<unknown> = [];
           while (true) {
@@ -700,11 +700,17 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
             }
             if (next.type !== "turn_item.updated") continue;
             if (next.turnItem.type === "assistant_message") {
-              replies.set(next.turnItem.id, next.turnItem.text);
+              replies.set(next.turnItem.id, [next.turnItem.text, next.turnItem.status]);
             }
             if (next.turnItem.type === "system_notice") signIns.push(next.turnItem.mcpSignIn);
           }
-          assert.deepEqual([...replies.values()], ["Right."]);
+          assert.deepEqual(
+            [...replies.values()],
+            [
+              ["", "cancelled"],
+              ["Right.", "completed"],
+            ],
+          );
           assert.deepEqual(tasks, [[["Read files", "running"]]]);
           assert.deepEqual(signIns, [{ server: "tracker" }]);
 
