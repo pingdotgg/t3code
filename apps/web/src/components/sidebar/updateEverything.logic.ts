@@ -6,9 +6,10 @@ import {
   type ProviderDriverKind,
   type ServerConfig,
 } from "@t3tools/contracts";
+import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import { getActiveLocale, m, type MessageResolver } from "~/i18n/messages";
 import {
   resolveServerSelfUpdateCapability,
   resolveVersionMismatch,
@@ -440,6 +441,7 @@ export function getUpdateEverythingToastView(
     },
     m,
   );
+  const machines = formatConjunctionList(result.restarting, getActiveLocale(), m);
   const restarting =
     result.restarting.length === 0
       ? []
@@ -447,7 +449,7 @@ export function getUpdateEverythingToastView(
           m(
             msg(
               "{count, plural, one {{machines} is still restarting.} other {{machines} are still restarting.}}",
-              { count: result.restarting.length, machines: joinList(result.restarting, m) },
+              { count: result.restarting.length, machines },
             ),
           ),
         ];
@@ -604,16 +606,6 @@ function updateTargetsSentence(
         );
   }
   return null;
-}
-
-function joinList(parts: ReadonlyArray<string>, resolve: MessageResolver): string {
-  if (parts.length <= 1) return parts.join("");
-  if (parts.length === 2) {
-    return resolve(msg("{first} and {second}", { first: parts[0], second: parts[1] }));
-  }
-  return resolve(
-    msg("{items}, and {last}", { items: parts.slice(0, -1).join(", "), last: parts.at(-1) }),
-  );
 }
 
 /** One row per machine: this app's machines first, then servers, provider-only, and skipped. */

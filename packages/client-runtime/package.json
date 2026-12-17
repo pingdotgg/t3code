@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./list-format": {
+      "types": "./src/listFormat.ts",
+      "default": "./src/listFormat.ts"
+    },
     "./release-notifications": {
       "types": "./src/releaseNotifications.ts",
       "default": "./src/releaseNotifications.ts"
