@@ -296,12 +296,11 @@ export function ComposerControlsBar(props: {
           size={controlSize}
         />
       ) : null}
-      {props.toolChipsThread ? (
+      {props.toolChipsThread && props.projectSkills.length > 0 ? (
         <ComposerToolChips
           environmentId={environmentId}
           thread={props.toolChipsThread}
           projectSkills={props.projectSkills}
-          claude={selectedProvider === "claudeAgent"}
           size={controlSize}
         />
       ) : null}

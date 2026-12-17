@@ -45,7 +45,7 @@ export function ComposerContextChip({
                   data-composer-context-chip
                   aria-label={gt`Context: ${{ used: percent }}% used, open breakdown`}
                   className={cn(
-                    "inline-flex shrink-0 cursor-pointer items-center px-1 tabular-nums",
+                    "ms-1.5 inline-flex shrink-0 cursor-pointer items-center px-1 tabular-nums",
                     size === "xs" ? "text-xs" : "text-sm",
                     percent >= 80 ? "text-warning-foreground" : "text-muted-foreground",
                   )}

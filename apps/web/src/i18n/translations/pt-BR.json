@@ -11468,7 +11468,7 @@
     ["name"],
     ": as habilidades podem ser alternadas quando este turno terminar"
   ],
-  "31eb14de6e9bc869": "aplica-se no próximo turno",
+  "6e5b4dde717d2be7": [["count"], " skills a mais"],
   "e72703927086da32": "Copiar o snapshot exige uma conexão segura no navegador.",
   "e23a337ce7f03a2c": "Abrir no navegador do sistema",
   "65f3b974446a77d7": "Copiar link",
@@ -18050,6 +18050,7 @@
   "bc177db793dc1854": "sem alternância por thread",
   "29449f4dced32324": ["agora ", ["version"], "; reinicie o agente para aplicar"],
   "9b8492f94319aa78": ["agora ", ["version"]],
+  "7629d8cb3b53664e": "Atualizar recarrega todos os marketplaces do Codex, não só este plugin.",
   "7ab09f8262fbc547": ["Atualizar ", ["plugin"], " em todos os agentes"],
   "fc527355e3722629": "Plugins que seus agentes instalaram. Desative um para uma única thread pelos chips abaixo do editor.",
   "964707f7b7f44433": "Lendo os plugins dos seus agentes…",

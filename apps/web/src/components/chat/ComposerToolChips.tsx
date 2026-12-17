@@ -1,122 +1,169 @@
-import type { EnvironmentId, PluginRecord, ThreadToolOverrides } from "@t3tools/contracts";
-import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import type { EnvironmentId, ThreadToolOverrides } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
-import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
+import { formatEnvironmentQueryError } from "../../state/query";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import type { Thread } from "../../types";
+import { MenuCheckboxItem, Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
+import { ComposerControl } from "./ComposerControl";
+import { useComposerMenuProps } from "./composerEventScope";
+import { chipsThatFit, threadHasUnfinishedWork } from "./composerToolChips.logic";
 
-type Kind = "skills" | "plugins";
-
-/** Claude plugins that ship hooks change how the agent behaves; a thread switches them as modes. */
-function modePlugins(records: ReadonlyArray<PluginRecord> | null): ReadonlyArray<PluginRecord> {
-  return (records ?? []).filter(
-    (record) => record.provider === "claude" && record.enabled && record.hasHooks,
-  );
-}
+const CHIP_GAP_PX = 4;
 
 /**
- * Per-thread switches under the composer: the project's own skills, and for Claude its mode
- * plugins. A plugin switch lands when the next turn opens its session, so it never stops a turn.
+ * The project's own skills as per-thread switches under the composer. Chips that don't fit the
+ * width go behind a "+N" menu rather than being clipped. Mount it only when there are skills.
  */
 export function ComposerToolChips({
   environmentId,
   thread,
   projectSkills,
-  claude,
   size,
 }: {
   environmentId: EnvironmentId;
   thread: Thread;
   projectSkills: ReadonlyArray<string>;
-  claude: boolean;
   size: "sm" | "xs";
 }) {
   const gt = useGT();
   const m = useMessages();
-  const plugins = useEnvironmentQuery(
-    claude ? serverEnvironment.pluginsList({ environmentId, input: {} }) : null,
-    m,
-  );
   const setToolOverrides = useOrchestrationCommand(threadEnvironment.setToolOverrides, {
     reportFailure: false,
   });
-  // Plugin id to the run it was switched during: the note shows only while that run lasts.
-  const [pending, setPending] = useState<ReadonlyMap<string, string | undefined>>(new Map());
-  const working = isThreadWorking(thread);
-  const modes = modePlugins(plugins.data);
-  if (projectSkills.length === 0 && modes.length === 0) return null;
+  const composerFloatingLayerProps = useComposerMenuProps();
+  const [shown, setShown] = useState(Number.POSITIVE_INFINITY);
+  const containerRef = useRef<HTMLDivElement>(null);
+  // The server rejects a skill change while any run or request is open, not only while working.
+  const blocked = threadHasUnfinishedWork(thread);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the container, its chips and their text to measure how many fit
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (container === null) return;
+    const measure = () => {
+      const widths = [...container.querySelectorAll<HTMLElement>("[data-tool-chip]")].map(
+        (chip) => chip.getBoundingClientRect().width,
+      );
+      const moreWidth =
+        container.querySelector<HTMLElement>("[data-tool-chips-more]")?.getBoundingClientRect()
+          .width ?? 0;
+      const next = chipsThatFit({
+        widths,
+        moreWidth,
+        available: container.clientWidth,
+        gap: CHIP_GAP_PX,
+      });
+      setShown((current) => (current === next ? current : next));
+    };
+    let stopObserving = () => {};
+    const observe = () => {
+      stopObserving();
+      stopObserving = observeResize(
+        [container, ...container.querySelectorAll<HTMLElement>("[data-tool-chip]")],
+        measure,
+      );
+      measure();
+    };
+    observe();
+    const mutations = new MutationObserver(observe);
+    mutations.observe(container, { childList: true, subtree: true, characterData: true });
+    return () => {
+      stopObserving();
+      mutations.disconnect();
+    };
+  }, []);
 
   const overrides: ThreadToolOverrides = thread.source.toolOverrides ?? {};
-  const isOn = (kind: Kind, id: string) => overrides[kind]?.[id] !== false;
-  const toggle = async (kind: Kind, id: string) => {
+  const isOn = (name: string) => overrides.skills?.[name] !== false;
+  const toggle = async (name: string) => {
     const result = await setToolOverrides({
       environmentId,
       input: {
         threadId: thread.id,
-        toolOverrides: { ...overrides, [kind]: { ...overrides[kind], [id]: !isOn(kind, id) } },
+        toolOverrides: { ...overrides, skills: { ...overrides.skills, [name]: !isOn(name) } },
       },
     });
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: gt`Couldn't switch ${{ name: id }}`,
+        title: gt`Couldn't switch ${{ name }}`,
         description: formatEnvironmentQueryError(result.cause, m),
       });
-      return;
-    }
-    if (kind === "plugins" && working) {
-      setPending((current) => new Map(current).set(id, thread.latestRun?.runId));
     }
   };
 
-  const chip = (kind: Kind, id: string, label: string) => {
-    const on = isOn(kind, id);
-    // A skill switch replaces the session, so it waits for the turn; a plugin one never does.
-    const blocked = kind === "skills" && working;
-    const later =
-      kind === "plugins" &&
-      working &&
-      pending.has(id) &&
-      pending.get(id) === thread.latestRun?.runId;
-    return (
-      <button
-        key={`${kind}:${id}`}
-        type="button"
-        aria-pressed={on}
-        disabled={blocked}
-        aria-label={
-          blocked ? gt`${{ name: label }}: skills can switch once this turn finishes` : undefined
-        }
-        onClick={() => void toggle(kind, id)}
-        className={cn(
-          "shrink-0 rounded-md border px-1.5 py-0.5 disabled:opacity-50",
-          on
-            ? "border-border text-foreground"
-            : "border-dashed border-border/60 text-muted-foreground line-through",
-          size === "xs" ? "text-xs" : "text-sm",
-        )}
-      >
-        {label}
-        {later ? (
-          <span className="ms-1 text-muted-foreground no-underline">{gt`applies next turn`}</span>
-        ) : null}
-      </button>
-    );
-  };
-
+  const hidden = projectSkills.slice(Math.min(shown, projectSkills.length));
   return (
     <div
+      ref={containerRef}
       data-composer-tool-chips
-      className="flex min-w-0 shrink items-center gap-1 overflow-hidden"
+      className="relative flex min-w-0 flex-1 items-center gap-1 overflow-hidden"
     >
-      {projectSkills.map((name) => chip("skills", name, name))}
-      {modes.map((record) => chip("plugins", record.id, record.name))}
+      {projectSkills.map((name, index) => {
+        const on = isOn(name);
+        const out = index >= shown;
+        return (
+          <button
+            key={name}
+            type="button"
+            data-tool-chip
+            aria-pressed={on}
+            disabled={blocked}
+            aria-label={
+              blocked ? gt`${{ name }}: skills can switch once this turn finishes` : undefined
+            }
+            // Out of the flow but still laid out, so its width stays measurable for when it fits again.
+            {...(out ? { inert: true, tabIndex: -1, "aria-hidden": true } : {})}
+            onClick={() => void toggle(name)}
+            className={cn(
+              "shrink-0 rounded-md border px-1.5 py-0.5 disabled:opacity-50",
+              on
+                ? "border-border text-foreground"
+                : "border-dashed border-border/60 text-muted-foreground line-through",
+              size === "xs" ? "text-xs" : "text-sm",
+              out && "pointer-events-none invisible absolute",
+            )}
+          >
+            {name}
+          </button>
+        );
+      })}
+      <Menu>
+        <MenuTrigger
+          render={
+            <ComposerControl
+              size={size}
+              data-tool-chips-more
+              aria-label={gt`${{ count: Math.max(hidden.length, 1) }} more skills`}
+              {...(hidden.length === 0 ? { inert: true, tabIndex: -1, "aria-hidden": true } : {})}
+              className={cn(
+                "shrink-0 tabular-nums",
+                hidden.length === 0 && "pointer-events-none invisible absolute",
+              )}
+            />
+          }
+        >
+          {`+${Math.max(hidden.length, 1)}`}
+        </MenuTrigger>
+        <MenuPopup align="end" side="top" {...composerFloatingLayerProps}>
+          {hidden.map((name) => (
+            <MenuCheckboxItem
+              key={name}
+              checked={isOn(name)}
+              disabled={blocked}
+              onCheckedChange={() => void toggle(name)}
+            >
+              {name}
+            </MenuCheckboxItem>
+          ))}
+        </MenuPopup>
+      </Menu>
     </div>
   );
 }

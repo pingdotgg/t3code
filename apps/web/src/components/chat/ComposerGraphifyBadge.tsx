@@ -130,7 +130,7 @@ export function ComposerGraphifyBadge({
         }
       >
         <SonderMark state={MARK_STATES[state]} size={size === "xs" ? 12 : 14} />
-        {word}
+        <span className="@max-[520px]/composer-surface:sr-only">{word}</span>
       </TooltipTrigger>
       <TooltipPopup>
         <div className="flex flex-col">

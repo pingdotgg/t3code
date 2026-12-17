@@ -128,6 +128,9 @@ export function PluginsSettingsSection({
                       </span>
                     );
                   })}
+                  {copies.some((copy) => copy.provider === "codex") ? (
+                    <span>{gt`Updating refreshes every Codex marketplace, not only this plugin's.`}</span>
+                  ) : null}
                 </span>
               }
               control={
