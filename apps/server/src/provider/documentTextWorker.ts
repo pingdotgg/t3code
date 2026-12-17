@@ -40,7 +40,18 @@ const OFFICE_MATH_NAMESPACES = new Set([
   "http://schemas.openxmlformats.org/officeDocument/2006/math",
   "http://purl.oclc.org/ooxml/officeDocument/math",
 ]);
-const OFFICE_MATH_FRACTION_ELEMENTS = new Set(["f", "num", "den", "fPr", "type"]);
+const OFFICE_MATH_ELEMENTS = new Set([
+  "f",
+  "num",
+  "den",
+  "fPr",
+  "type",
+  "rad",
+  "deg",
+  "e",
+  "radPr",
+  "degHide",
+]);
 const WORD_DRAWING_NAMESPACES = new Set([
   "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
   "http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing",
@@ -164,7 +175,7 @@ interface XmlNode {
   hasText?: boolean;
   hasTextChoice?: boolean;
   markupCompatibility?: boolean;
-  officeMath?: "element" | "noBar";
+  officeMath?: "element" | "noBar" | "hideDegree";
   mathExpression?: boolean;
   xlsxNamespace?: string | null;
   xlsxColumnAlternateContent?: { branch?: XmlNode };
@@ -303,6 +314,24 @@ function formatOfficeMathFraction(node: XmlNode) {
       ...groupOfficeMathOperand(denominator),
     ];
   }
+}
+
+function formatOfficeMathRadical(node: XmlNode) {
+  const parts = children(node).filter((child) => child.officeMath === "element");
+  const base = parts.find((child) => child.name === "e");
+  const degree = parts.find((child) => child.name === "deg");
+  if (!base || !hasVisibleText(base)) return;
+  for (const child of node.children) {
+    if (child === base || child === degree) continue;
+    if (typeof child === "string" || child.hasText) return;
+  }
+  const properties = parts.find((child) => child.name === "radPr");
+  const hidden = children(properties).some((child) => child.officeMath === "hideDegree");
+  node.mathExpression = true;
+  node.children =
+    degree && !hidden && hasVisibleText(degree)
+      ? ["root[", degree, "](", base, ")"]
+      : ["sqrt(", base, ")"];
 }
 
 function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
@@ -995,21 +1024,22 @@ function xml(
       namespaceOf(tag.name, [...stack, node]) === MATHML_NS
     )
       formatMathmlExpression(node, tag.attributes.linethickness);
-    if (office && OFFICE_MATH_FRACTION_ELEMENTS.has(node.name)) {
+    if (office && OFFICE_MATH_ELEMENTS.has(node.name)) {
       const scope = [...stack, node];
       if (OFFICE_MATH_NAMESPACES.has(namespaceOf(tag.name, scope) ?? "")) {
         if (node.name === "f") formatOfficeMathFraction(node);
-        else if (node.name !== "type") node.officeMath = "element";
-        else if (
-          Object.entries(tag.attributes).some(
-            ([name, value]) =>
-              name.endsWith(":val") &&
-              value === "noBar" &&
-              OFFICE_MATH_NAMESPACES.has(namespaceOf(name, scope) ?? ""),
-          )
-        ) {
-          node.officeMath = "noBar";
-        }
+        else if (node.name === "rad") formatOfficeMathRadical(node);
+        else if (node.name === "type" || node.name === "degHide") {
+          const value = Object.entries(tag.attributes).find(
+            ([name]) =>
+              name.endsWith(":val") && OFFICE_MATH_NAMESPACES.has(namespaceOf(name, scope) ?? ""),
+          )?.[1];
+          if (node.name === "type") {
+            if (value === "noBar") node.officeMath = "noBar";
+          } else if (["1", "true", "on"].includes(value?.trim() ?? "1")) {
+            node.officeMath = "hideDegree";
+          }
+        } else node.officeMath = "element";
       }
     }
     if (node.name === "Fallback" && !retainCompatibilityFallback(parent, node)) return;
