@@ -306,19 +306,26 @@ it("deferred worktree layout approval restores draft and attachments on cancel, 
   expect(launchCalls[3]?.checkWorktreeLayoutApproval).toBeUndefined();
   expect(launchCalls[3]?.initialMessage?.attachments).toHaveLength(1);
 
-  // If the user types a new draft while the initial launch is in flight, it stays intact and the send stops.
+  // A screenshot sent alone comes back beside a draft typed while the launch was in flight.
+  await act(() => useComposerDraftStore.getState().setPrompt(draftId, ""));
+  await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
   const gate = Promise.withResolvers<void>();
   holdFirstApprovalLaunch = gate.promise;
   await userEvent.click(editor);
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(launchCalls).toHaveLength(5));
+  expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.images ?? []).toHaveLength(0);
   await userEvent.keyboard("next draft while waiting");
-  await expect.element(editor).toHaveTextContent("next draft while waiting");
   gate.resolve();
   holdFirstApprovalLaunch = null;
-  await expect.element(page.getByText("Message not sent")).toBeVisible();
+  await vi.waitFor(() =>
+    expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.images).toHaveLength(1),
+  );
+  await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
   await expect.element(editor).toHaveTextContent("next draft while waiting");
+  expect(page.getByText("Message not sent").query()).toBeNull();
   expect(page.getByText("./scripts/setup-worktree.sh").query()).toBeNull();
+  expect(launchCalls).toHaveLength(5);
 });
 
 it("switching drafts during deferred worktree layout approval cancels the retry", async () => {

@@ -1848,7 +1848,7 @@ export function useComposerSend(input: ComposerSendInput) {
       }
     }
 
-    let keptNewDraft = false;
+    let draftTypedInFlight = false;
     if (failure !== null) {
       if (isLocalDraftThread && draftId && draftThread) {
         const failureError = squashAtomCommandFailure(failure);
@@ -1868,10 +1868,11 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       // A restored draft clones its images, so the sent copies are no longer used.
       optimisticBlobPreviews.release(optimisticMessage);
-      keptNewDraft = composerDraftHasUserContent(
+      draftTypedInFlight = composerDraftHasUserContent(
         useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
       );
-      if (keptNewDraft) {
+      // An approval refusal is routine, so its message goes back beside the new draft.
+      if (draftTypedInFlight && !needsWorktreeLayoutApproval) {
         // A draft typed meanwhile keeps the composer, so the failed text stays reachable here.
         const hasText = sendSnapshot.draftText.trim().length > 0;
         // Its attachments copy as context records, so pasting the message brings them back.
@@ -1978,16 +1979,21 @@ export function useComposerSend(input: ComposerSendInput) {
       } else {
         const retryComposerImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
         if (currentRouteThreadKeyRef.current === routeThreadKey) {
-          promptRef.current = sendSnapshot.draftText;
-          composerImagesRef.current = retryComposerImages;
-          composerFilesRef.current = composerFilesSnapshot;
-          composerTerminalContextsRef.current = composerTerminalContextsSnapshot;
+          const restored = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+          const restoredPrompt = restored?.prompt ?? sendSnapshot.draftText;
+          promptRef.current = restoredPrompt;
+          composerImagesRef.current = draftTypedInFlight
+            ? [...(restored?.images ?? [])]
+            : retryComposerImages;
+          composerFilesRef.current = draftTypedInFlight
+            ? [...(restored?.files ?? [])]
+            : composerFilesSnapshot;
+          composerTerminalContextsRef.current = draftTypedInFlight
+            ? [...(restored?.terminalContexts ?? [])]
+            : composerTerminalContextsSnapshot;
           composerRef.current?.resetCursorState({
-            cursor: collapseExpandedComposerCursor(
-              sendSnapshot.draftText,
-              sendSnapshot.draftText.length,
-            ),
-            prompt: sendSnapshot.draftText,
+            cursor: collapseExpandedComposerCursor(restoredPrompt, restoredPrompt.length),
+            prompt: restoredPrompt,
             detectTrigger: true,
           });
         }
@@ -2034,7 +2040,7 @@ export function useComposerSend(input: ComposerSendInput) {
     }
     if (needsWorktreeLayoutApproval) {
       if (!isSameDraftTarget()) return;
-      if (keptNewDraft) {
+      if (draftTypedInFlight) {
         setThreadError(
           threadIdForSend,
           m(msg("Draft changed while preparing this message. Review it and send again.")),
