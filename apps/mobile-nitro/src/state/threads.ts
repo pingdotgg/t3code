@@ -345,7 +345,7 @@ export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, seque
   reconcile();
 }
 
-/** The permissions the next message runs with; the server records them on the turn. */
+/** The permissions the next message runs with; `sendMessage` saves them on the thread first. */
 export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode) {
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
 }

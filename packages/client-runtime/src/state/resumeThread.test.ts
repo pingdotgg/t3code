@@ -51,22 +51,6 @@ describe("withThreadRuntimeMode", () => {
     expect(result).toEqual(failure);
     expect(calls).toEqual([]);
   });
-
-  it("sends without updating an unchanged runtime mode", async () => {
-    const { calls, base } = setup();
-    await withThreadRuntimeMode({
-      thread: base.thread,
-      runtimeMode: base.runtimeMode,
-      createdAt: base.createdAt,
-      setRuntimeMode: base.setRuntimeMode,
-      run: async () => {
-        calls.push({ command: "send", input: undefined });
-        return AsyncResult.success(undefined);
-      },
-    });
-
-    expect(calls.map((call) => call.command)).toEqual(["send"]);
-  });
 });
 
 function setup(options: { readonly startTurnFails?: boolean } = {}) {

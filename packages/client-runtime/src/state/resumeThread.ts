@@ -21,7 +21,7 @@ type Command<Input, E> = (request: {
   readonly input: Input;
 }) => Promise<AtomCommandResult<unknown, E>>;
 
-/** Existing threads use their saved runtime mode for each turn. */
+/** Saves `runtimeMode` on the thread before `run`: a turn on an existing thread runs with the saved mode. */
 export async function withThreadRuntimeMode<A, E>(input: {
   readonly thread: {
     readonly environmentId: EnvironmentId;
