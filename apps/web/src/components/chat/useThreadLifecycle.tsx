@@ -796,7 +796,16 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       const { title } = activeThreadShell;
       const threadRef = activeThreadRef;
       // archiveThread reads the store shell, which can omit idle subagents; it would no-op silently.
-      if (readThreadShell(threadRef) === null) return false;
+      if (readThreadShell(threadRef) === null) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: messages(msg("Failed to archive thread")),
+            description: messages(msg("This thread can't be archived from here.")),
+          }),
+        );
+        return;
+      }
       void (async () => {
         const localApi = readLocalApi();
         if (getClientSettings().confirmThreadArchive && localApi) {
