@@ -634,6 +634,23 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData).toHaveBeenCalledWith(expect.stringContaining("\x1b[B"));
   });
 
+  it("reports browser Back and Forward as side buttons rather than scrolls", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("\x1b[?1000h\x1b[?1006h");
+    harness.flushFrame();
+    harness.pointer("pointerdown", 5, 8, {}, 3);
+    harness.pointer("pointerup", 5, 0, {}, 3);
+    harness.pointer("pointerdown", 5, 16, {}, 4);
+    harness.pointer("pointerup", 5, 0, {}, 4);
+    expect(harness.onData.mock.calls).toEqual([
+      ["\x1b[<128;1;1M"],
+      ["\x1b[<128;1;1m"],
+      ["\x1b[<129;1;1M"],
+      ["\x1b[<129;1;1m"],
+    ]);
+  });
+
   it.each([
     { scenario: "missing", exists: false },
     { scenario: "file", exists: true },
