@@ -1813,6 +1813,7 @@ describe("ChatMarkdown copy of a triple-clicked paragraph", () => {
 });
 
 it("follows a link to a heading in a separate reply in the same pop-out", async () => {
+  setup();
   const frame = document.body.appendChild(document.createElement("iframe"));
   onTestFinished(() => frame.remove());
   const doc = frame.contentDocument!;
