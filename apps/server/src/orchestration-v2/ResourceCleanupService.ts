@@ -99,7 +99,9 @@ export const layer = Layer.effect(
         const manager = instance?.acpSessionManagement;
         if (instance === undefined || manager === undefined) return;
         const snapshot = yield* instance.snapshot.getSnapshot;
-        if (snapshot.nativeSessions?.canDelete !== true) return;
+        // Capabilities stay unknown until the first probe (e.g. a delete replayed at startup); the
+        // management runtime then checks the agent's advertised session/delete itself.
+        if (!snapshot.enabled || snapshot.nativeSessions?.canDelete === false) return;
         // Same permit as Native sessions import and delete, so an import cannot claim the session
         // between the ownership check and session/delete.
         yield* coordinator.withSessionMutation(
