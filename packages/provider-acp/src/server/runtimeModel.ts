@@ -1051,8 +1051,8 @@ export interface AcpMcpToolCallIdentity {
   readonly input?: Record<string, unknown>;
 }
 
-const ACP_MCP_FALLBACK_CALL = /(?:^|[\s"'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)/gu;
-const SHELL_HEREDOC_START = /(?<![<'"])<<-?\s*['"]?([^\s'"<>;&|()]+)/u;
+const ACP_MCP_FALLBACK_CALL = /(?:^|[\s"'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)(?!\S)/gu;
+const SHELL_HEREDOC_START = /(?<![<'"])<<-?\s*['"\\]?([^\s'"\\<>;&|()]+)/u;
 
 function acpMcpFallbackInput(value: string | undefined): Record<string, unknown> | undefined {
   if (value === undefined) return undefined;
@@ -1291,7 +1291,10 @@ function acpMcpFallbackCall(command: string): AcpMcpToolCallIdentity | undefined
       // Arguments may span lines (multi-line JSON), end at the line (a following command), or come
       // from a heredoc on stdin (`acp-mcp-call <tool> - <<'EOF'`).
       const args = command.slice(offset + match.index + match[0].length);
-      const stdin = heredocEnd === undefined ? [] : command.slice(lineStart).split("\n");
+      const stdin =
+        heredocEnd === undefined || !/^\s+-(?!\S)/.test(args)
+          ? []
+          : command.slice(lineStart).split("\n");
       const stdinEnd = stdin.findIndex((stdinLine) => stdinLine.trim() === heredocEnd);
       const input =
         acpMcpFallbackInput(args) ??

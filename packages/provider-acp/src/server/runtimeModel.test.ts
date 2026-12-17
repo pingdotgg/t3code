@@ -1431,6 +1431,11 @@ describe("extractMcpToolCallIdentity", () => {
         { ...render, input: page },
       ],
       ['grep -c "acp-mcp-call" notes.txt', undefined],
+      ['grep -n "acp-mcp-call html_render" README.md', undefined],
+      [
+        `cat <<\\EOF\ndata\nEOF\n${call} html_render '{"path":"/tmp/p.html"}'`,
+        { ...render, input: page },
+      ],
       ["cat <<'EOF' > run.sh\nacp-mcp-call html_render\nEOF", undefined],
       ["# acp-mcp-call html_render later\nls", undefined],
       [`${call} memory_retain '{}'`, undefined],
