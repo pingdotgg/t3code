@@ -3,6 +3,7 @@ import type {
   ChatAttachment,
   ModelSelection,
   ProjectId,
+  ProviderRequestKind,
   PullRequestReviewGuide,
   TextGenerationError,
 } from "@t3tools/contracts";
@@ -121,6 +122,24 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface ApprovalReasonGenerationInput {
+  cwd: string;
+  requestKind: ProviderRequestKind;
+  prompt?: string | undefined;
+  appName?: string | undefined;
+  projectTitle?: string | undefined;
+  threadTitle?: string | undefined;
+  recentContext?: string | undefined;
+  modelSelection: ModelSelection;
+  projectId?: ProjectId | null | undefined;
+  /** How long to wait for the model's answer once the provider is ready, not for it to start. */
+  responseTimeout?: `${number} ${Duration.Unit}` | undefined;
+}
+
+export interface ApprovalReasonGenerationResult {
+  reason: string;
+}
+
 export interface ProviderTextGeneration {
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
@@ -145,4 +164,8 @@ export interface ProviderTextGeneration {
   readonly generateReviewGuide: (
     input: ReviewGuideGenerationInput,
   ) => Effect.Effect<ReviewGuideGenerationResult, TextGenerationError>;
+
+  readonly generateApprovalReason: (
+    input: ApprovalReasonGenerationInput,
+  ) => Effect.Effect<ApprovalReasonGenerationResult, TextGenerationError>;
 }

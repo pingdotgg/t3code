@@ -10,6 +10,7 @@ import { memo, use } from "react";
 import { type PendingApproval } from "../../session-logic";
 import { InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Spinner } from "../ui/spinner";
 import { ApprovalText } from "./ApprovalText";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
@@ -97,6 +98,13 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
       </div>
       {approval.reason ? (
         <p className="text-muted-foreground select-text wrap-anywhere">{approval.reason}</p>
+      ) : approval.reasonGenerating ? (
+        <p className="flex items-center gap-1.5 text-muted-foreground">
+          <Spinner aria-hidden size="xs" tone="muted" className="shrink-0" />
+          <span>
+            <T>Generating reason…</T>
+          </span>
+        </p>
       ) : null}
       {canRespond ? (
         onRespondToApproval ? (

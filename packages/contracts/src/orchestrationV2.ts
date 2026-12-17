@@ -2292,6 +2292,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       requestKind: ProviderRequestKind,
       prompt: Schema.optional(Schema.String),
       reason: Schema.optional(Schema.String),
+      reasonGenerating: Schema.optional(Schema.Boolean),
       fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
       appName: Schema.optional(Schema.String),
       pushHooks: Schema.optional(ProviderApprovalPushHooks),

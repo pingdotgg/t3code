@@ -9,6 +9,7 @@ import type { MuseSettings } from "../settings.ts";
 import { sanitizeBranchFragment, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -24,12 +25,14 @@ import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalo
 import { isMuseUsageLimitFailure } from "./usageLimits.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import {
+  generatedApprovalReason,
   generatedThreadTitle,
   investigationUnsupported,
   timeoutResponse,
   TranscriptionPostProcessingOutput,
 } from "@t3tools/provider-core/server/textGenerationOperations";
 import {
+  buildApprovalReasonPrompt,
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
   buildPrContentPrompt,
@@ -84,6 +87,7 @@ const decodeCompleted = Schema.decodeUnknownSync(TurnCompleted);
 const decodeApproval = Schema.decodeUnknownSync(ApprovalRequested);
 const decodeUserInput = Schema.decodeUnknownSync(UserInputRequested);
 const isMuseSdkError = Schema.is(MuseSdkError);
+const isTextGenerationError = Schema.is(TextGenerationError);
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -252,6 +256,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     prompt: string;
     outputSchema: S;
     modelSelection: ModelSelection;
+    responseTimeout?: `${number} ${Duration.Unit}` | undefined;
   }): Effect.fn.Return<S["Type"], TextGenerationError, S["DecodingServices"]> {
     const { operation } = input;
     if (!settings.enabled) {
@@ -304,16 +309,22 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
             signal,
           ),
         catch: (cause) => new MuseSdkError({ operation: "generate text", cause }),
-      });
+      }).pipe(
+        timeoutResponse({
+          operation,
+          responseTimeout: input.responseTimeout,
+        }),
+      );
     }).pipe(
       Effect.scoped,
-      Effect.mapError(
-        (cause) =>
-          new TextGenerationError({
-            operation,
-            detail: museFailureDetail(cause),
-            cause,
-          }),
+      Effect.mapError((cause) =>
+        isTextGenerationError(cause)
+          ? cause
+          : new TextGenerationError({
+              operation,
+              detail: museFailureDetail(cause),
+              cause,
+            }),
       ),
       Effect.timeoutOption(180_000),
       Effect.flatMap(
@@ -397,6 +408,17 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
+  const generateApprovalReason: ProviderTextGeneration["generateApprovalReason"] = Effect.fn(
+    "MuseTextGeneration.generateApprovalReason",
+  )(function* (input) {
+    const generated = yield* runMuseJson({
+      operation: "generateApprovalReason",
+      ...buildApprovalReasonPrompt(input),
+      modelSelection: input.modelSelection,
+      responseTimeout: input.responseTimeout,
+    });
+    return { reason: yield* generatedApprovalReason(generated.reason) };
+  });
   return {
     generateCommitMessage,
     generatePrContent,
@@ -404,5 +426,6 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
+    generateApprovalReason,
   } satisfies ProviderTextGeneration;
 });
