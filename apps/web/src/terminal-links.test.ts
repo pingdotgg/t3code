@@ -358,10 +358,74 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it("opens the file of a codespell typo at its line", () => {
+    expect(extractTerminalLinks("README.md:1: teh ==> the")).toEqual([
+      { kind: "path", text: "README.md:1", start: 0, end: 11 },
+    ]);
+  });
+
   it("links nothing for hadolint's standard input", () => {
     expect(extractTerminalLinks("-:2 DL3008 warning: Pin versions in apt get install.")).toEqual(
       [],
     );
+  });
+
+  it("links nothing for a codespell typo on standard input", () => {
+    expect(extractTerminalLinks("-:1: teh ==> the")).toEqual([]);
+  });
+
+  it.each([
+    ["troff:ls.1:3: warning: macro 'foo' not defined", "ls.1:3"],
+    ["troff: ls.1:4: warning: can't find font 'Q'", "ls.1:4"],
+    ["tbl:table.ms:4: error: premature end of file", "table.ms:4"],
+    ["mandoc: ls.1:3:2: ERROR: skipping unknown macro: .foo bar", "ls.1:3:2"],
+  ])("opens the document of the roff diagnostic %j at its line", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it("links nothing for a troff warning on standard input", () => {
+    expect(
+      extractTerminalLinks("troff:<standard input>:3: warning: macro 'foo' not defined"),
+    ).toEqual([]);
+  });
+
+  it.each([
+    [
+      "Warning 26 in doc.tex line 3: You ought to remove spaces in front of punctuation.",
+      "doc.tex",
+    ],
+    ["Error 26 in doc.tex line 3: You ought to remove spaces in front of punctuation.", "doc.tex"],
+    ["Message 46 in doc.tex line 3: Use \\( ... \\) instead of $ ... $.", "doc.tex"],
+  ])("opens the LaTeX file of the ChkTeX message %j at its line", (line, path) => {
+    const row = /line (\d+)/u.exec(line)?.[1];
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text: `${path}:${row}`,
+        start: line.indexOf(path),
+        end: line.indexOf(path) + path.length,
+      },
+    ]);
+  });
+
+  it.each([
+    ["bad.cc:1:  Missing space after ,  [whitespace/comma] [3]", "bad.cc:1"],
+    ["bad.cc:1: warning: Missing space after ,  [whitespace/comma] [3]", "bad.cc:1"],
+  ])("opens the file of the cpplint error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toContainEqual({
+      kind: "path",
+      text,
+      start: 0,
+      end: text.length,
+    });
+  });
+
+  it("links no file for a cpplint error on standard input", () => {
+    const line = "-:1:  Missing space after ,  [whitespace/comma] [3]";
+    expect(extractTerminalLinks(line).filter((match) => match.start === 0)).toEqual([]);
   });
 
   it("leaves a bare name before other text after a line number unlinked", () => {
@@ -708,6 +772,31 @@ describe("extractTerminalLinks", () => {
       expect(
         extractTerminalLinks(`${text} - error TS2322: Type 'number' is not assignable`),
       ).toEqual([{ kind: "path", text, start: 0, end: text.length }]);
+    },
+  );
+
+  it.each([
+    ["src/my file.ts:3:7 - error TS2322: x", "src/my file.ts:3:7", ["src/my", "file.ts:3:7"]],
+    ["src/my file.ts(3,7): error TS2322: x", "src/my file.ts:3:7", ["src/my", "file.ts:3:7"]],
+    [
+      "[@t3tools/web#typecheck] src/a.ts(3,7): error TS2322: x",
+      "[@t3tools/web#typecheck] src/a.ts:3:7",
+      ["@t3tools/web", "src/a.ts:3:7"],
+    ],
+    [
+      "web typecheck src/a.ts(3,7): error TS2322: x",
+      "web typecheck src/a.ts:3:7",
+      ["src/a.ts:3:7"],
+    ],
+  ])(
+    "links the spaced tsc path in %j whole and keeps the paths inside it as fallbacks",
+    (line, text, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          (link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual([[text, inner]]);
     },
   );
 

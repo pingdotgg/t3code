@@ -634,6 +634,44 @@ describe("Regressions: Steering & Stop Safety", () => {
     );
   });
 
+  it.effect("[#58176] agent auto sends stop overtaking a turn queued for too long", () => {
+    const target = Thread.ref("queued-turn-fairness");
+    const agent = { createdBy: "agent", creationSource: "mcp", deliveryIntent: "auto" } as const;
+    const from = (sender: string) => ({ ...agent, senderThreadId: Thread.ref(sender) });
+    return story(
+      Story.runningTurn(target, "first"),
+      Story.when(
+        Thread.queue(target, "next task", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("lead"),
+          explicitQueue: true,
+        }),
+      ),
+      Story.when(Thread.send(target, "lead fix", from("lead"))),
+      Story.call(Provider.steerTurn, { threadId: target }),
+      Story.succeed(Provider.steerTurn),
+      Story.when(Thread.send(target, "worker ping", from("worker"))),
+      Story.call(Provider.steerTurn, { threadId: target }),
+      Story.succeed(Provider.steerTurn),
+      Story.runs(target, ["running", "queued"]),
+
+      Story.advance("5 minutes"),
+      Story.when(Thread.send(target, "late ping", from("worker"))),
+      Story.when(
+        Thread.steer(target, "explicit steer", { ...from("worker"), deliveryIntent: "steer" }),
+      ),
+      Story.call(Provider.steerTurn, { threadId: target }),
+      Story.succeed(Provider.steerTurn),
+      Story.runs(target, ["running", "queued", "queued"]),
+
+      Story.emit(Provider.turnCompleted(target)),
+      Story.turnStarts(target, /next task/),
+      Story.emit(Provider.turnCompleted(target)),
+      Story.turnStarts(target, /late ping/),
+    );
+  });
+
   it.effect("[PR #16926] refuses a steer after Stop so a stopped run is never resurrected", () => {
     const t1 = Thread.ref("no-steer-after-stop");
     return story(

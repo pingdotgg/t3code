@@ -96,6 +96,7 @@ import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryServic
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { resolveAutoSettlementAt } from "./ThreadSettlementService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
@@ -3514,12 +3515,34 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.instanceOf(overriddenAutoSettle, Orchestrator.OrchestratorDispatchError);
 
       yield* orchestrator.dispatch({
-        type: "thread.settle",
+        type: "thread.snooze",
+        commandId: CommandId.make("snooze-reopened-group-member"),
+        threadId,
+        snoozedUntil: "2099-07-25T09:00:00.000Z",
+      });
+      const [thread] = yield* (yield* ProjectionStore.ProjectionStoreV2).getSettlementCandidates(
+        threadId,
+      );
+      assert.isDefined(thread);
+      const mergedAt = yield* DateTime.now;
+      const settledAt = resolveAutoSettlementAt({
+        thread,
+        pullRequest: { state: "merged", mergedAt: DateTime.formatIso(mergedAt) },
+        nowMs: DateTime.toEpochMillis(mergedAt),
+        autoSettleOnMerge: true,
+        autoSettleAfterDays: null,
+      });
+      assert.isNotNull(settledAt);
+      yield* orchestrator.dispatch({
+        type: "thread.auto-settle",
         commandId: CommandId.make("runtime-layer-lifecycle-settle"),
         threadId,
+        snapshotAt: thread.updatedAt,
+        settledAt,
       });
       const settledProjection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(settledProjection.thread.settledOverride, "settled");
+      assert.isNull(settledProjection.thread.snoozedUntil);
       assert.isNotNull(settledProjection.thread.settledAt);
 
       yield* orchestrator.dispatch({
@@ -5275,6 +5298,54 @@ it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))("PR link events", (it
         (yield* orchestrator.getThreadShell(threadId))?.pullRequests,
         after?.pullRequests,
       );
+    }),
+  );
+
+  it.effect("links a dismissed stack layer anew when the user restores it", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("restore-pr-link");
+      const key = { host: "github.com", repository: "pingdotgg/t3code", number: 7 };
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("restore-pr-create"),
+        threadId,
+        projectId: ProjectId.make("restore-pr-project"),
+        title: "Restore PR link",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const link = (commandId: string, source: "stack" | "manual") =>
+        orchestrator.dispatch({
+          type: "thread.pull-request.link",
+          commandId: CommandId.make(commandId),
+          threadId,
+          ...key,
+          url: "https://github.com/pingdotgg/t3code/pull/7",
+          source,
+        });
+      const linkOf = Effect.map(orchestrator.getThreadShell(threadId), (shell) =>
+        shell?.pullRequests?.find((entry) => entry.number === key.number),
+      );
+      yield* link("restore-pr-stack", "stack");
+      const stacked = yield* linkOf;
+      yield* TestClock.adjust("1 hour");
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.unlink",
+        commandId: CommandId.make("restore-pr-unlink"),
+        threadId,
+        ...key,
+      });
+      assert.equal((yield* linkOf)?.source, "stack-dismissed");
+      yield* link("restore-pr-manual", "manual");
+      const restored = yield* linkOf;
+      assert.equal(restored?.source, "manual");
+      assert.isAbove(Date.parse(restored!.linkedAt), Date.parse(stacked!.linkedAt));
     }),
   );
 
