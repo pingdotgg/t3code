@@ -30,6 +30,7 @@ import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRe
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import {
+  CODEX_PROVIDER,
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerRpc,
@@ -551,11 +552,18 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
   );
 });
 
-it("Escape in the empty composer shows Stop as Stopping, like a click", async () => {
+it("Escape in the empty composer closes usage limits, then shows Stop as Stopping like a click", async () => {
   const history = threadWithHistory("stopping", 1);
   const runningRun = { ...history.runs[0]!, status: "running" as const, completedAt: null };
   const thread = { ...history, runs: [runningRun] };
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  const usageLimits = {
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 40 }],
+  };
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    providers: [{ ...CODEX_PROVIDER, usageLimits }],
+  });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -570,7 +578,18 @@ it("Escape in the empty composer shows Stop as Stopping, like a click", async ()
   });
   await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
 
+  // Escape closes the usage-limits panel first and leaves the turn running.
   await userEvent.click(page.getByTestId("composer-editor"));
+  await insertText("/usage-limits");
+  await userEvent.keyboard("{Enter}");
+  const dismissUsage = page.getByRole("button", { name: "Dismiss usage limits" });
+  await expect.element(dismissUsage).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dismissUsage).not.toBeInTheDocument();
+  expect(dispatchedCommands()).not.toContainEqual(
+    expect.objectContaining({ type: expect.stringMatching(/^(thread\.stop|run\.interrupt)$/) }),
+  );
+
   await userEvent.keyboard("{Escape}");
 
   await vi.waitFor(() =>
