@@ -41,6 +41,7 @@ import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
+import * as ImportedHistory from "../../orchestration-v2/importedHistory.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
@@ -300,6 +301,8 @@ const makeLaptop = (
   taskFolder?: TaskFolder,
   // Runs after each settle reads a thread's turns, before it acts on them.
   afterSettleReadsTurns?: Effect.Effect<void>,
+  // Import arguments the box refuses as unknown, as a box on an older version does.
+  refusedImportArgs: ReadonlyArray<string> = [],
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -315,7 +318,7 @@ const makeLaptop = (
       Layer.build,
     );
     const forwarding =
-      lostImportReplies === undefined
+      lostImportReplies === undefined && refusedImportArgs.length === 0
         ? PeerForwarding.layer
         : Layer.effect(
             PeerForwarding.PeerForwarding,
@@ -323,10 +326,22 @@ const makeLaptop = (
               const peer = yield* PeerForwarding.PeerForwarding;
               return PeerForwarding.PeerForwarding.of({
                 ...peer,
-                call: (scope, tool, environmentId, input) =>
-                  peer.call(scope, tool, environmentId, input).pipe(
+                call: (scope, tool, environmentId, input) => {
+                  const refused =
+                    tool.name === "t3_thread_import"
+                      ? refusedImportArgs.filter((name) => name in (input as object))
+                      : [];
+                  if (refused.length > 0) {
+                    return Effect.fail(
+                      new OrchestratorMcpFailure({
+                        code: "invalid_request",
+                        message: `Invalid parameters for tool 't3_thread_import': Unknown argument${refused.length > 1 ? "s" : ""} ${refused.map((name) => `"${name}"`).join(", ")}. Accepted arguments: "source", "projectId", "title", "messages".`,
+                      }),
+                    );
+                  }
+                  return peer.call(scope, tool, environmentId, input).pipe(
                     Effect.tap(() =>
-                      tool.name === "t3_thread_import"
+                      lostImportReplies !== undefined && tool.name === "t3_thread_import"
                         ? Ref.getAndUpdate(lostImportReplies, (count) =>
                             Math.max(0, count - 1),
                           ).pipe(
@@ -343,7 +358,8 @@ const makeLaptop = (
                           )
                         : Effect.void,
                     ),
-                  ),
+                  );
+                },
               });
             }),
           ).pipe(Layer.provide(PeerForwarding.layer));
@@ -645,6 +661,57 @@ it.live.each([
     ).pipe(Effect.provide(layerTestHost)),
 );
 
+/** Opens a side chat on the laptop's thread and asks it something. */
+const openSideChat = (laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>) =>
+  Effect.gen(function* () {
+    const [run] = (yield* laptopEnv.orchestrator.getThreadProjection(threadId)).runs;
+    const sideChatId = ThreadId.make("thread:laptop-login:side");
+    yield* laptopEnv.orchestrator.dispatch({
+      type: "thread.fork",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make("command:side-chat"),
+      sourceThreadId: threadId,
+      targetThreadId: sideChatId,
+      sourcePoint: { type: "run", runId: run!.id },
+      title: "Why the login test flakes",
+      sideChat: true,
+    });
+    yield* laptopEnv.orchestrator.dispatch({
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make("command:send:side-chat"),
+      threadId: sideChatId,
+      messageId: MessageId.make("message:side-chat:1"),
+      text: "SIDE_QUESTION: what else could cause the flake?",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+    yield* idle(laptopEnv.orchestrator, sideChatId);
+    return sideChatId;
+  });
+
+/** The box's side chats under `parent`, each with its conversation. */
+const sideChatsThere = (boxEnv: Effect.Success<ReturnType<typeof serveBox>>, parent: ThreadId) =>
+  boxEnv.orchestrator.getShellSnapshot().pipe(
+    Effect.flatMap(({ threads }) =>
+      Effect.forEach(
+        threads.filter(
+          (shell) => shell.lineage.parentThreadId === parent && shell.lineage.sideChat === true,
+        ),
+        (shell) =>
+          boxEnv.orchestrator.getThreadRecords(shell.id, ["messages"]).pipe(
+            Effect.map(({ messages }) => ({
+              title: shell.title,
+              messages: messages.map((message) => [message.role, message.text]),
+            })),
+          ),
+      ),
+    ),
+    Effect.orDie,
+  );
+
 it.live("a thread moves with its side chats", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -655,19 +722,7 @@ it.live("a thread moves with its side chats", () =>
       const a = yield* makeLaptop(laptopRepo, turns);
       yield* linkTo(a.links, b, "full-access");
       yield* seedThread(a, laptopRepo);
-      const [run] = (yield* a.orchestrator.getThreadProjection(threadId)).runs;
-      const sideChatId = ThreadId.make("thread:laptop-login:side");
-      yield* a.orchestrator.dispatch({
-        type: "thread.fork",
-        createdBy: "user",
-        creationSource: "web",
-        commandId: CommandId.make("command:side-chat"),
-        sourceThreadId: threadId,
-        targetThreadId: sideChatId,
-        sourcePoint: { type: "run", runId: run!.id },
-        title: "Why the login test flakes",
-        sideChat: true,
-      });
+      const sideChatId = yield* openSideChat(a);
       expect((yield* a.orchestrator.getThreadProjection(sideChatId)).thread.lineage).toMatchObject({
         parentThreadId: threadId,
         sideChat: true,
@@ -677,11 +732,116 @@ it.live("a thread moves with its side chats", () =>
       expect(moved.state).toBe("departed");
       if (moved.state !== "departed") return;
 
-      // On the box, the side chat is still under the thread it was started from.
-      const sideChats = (yield* b.orchestrator.getShellSnapshot()).threads.filter(
-        (shell) => shell.lineage.parentThreadId === moved.threadId && shell.lineage.sideChat,
+      // On the box, the side chat is still under the thread it was started from, with its history.
+      expect(yield* sideChatsThere(b, moved.threadId)).toEqual([
+        {
+          title: "Why the login test flakes",
+          messages: [["user", "SIDE_QUESTION: what else could cause the flake?"]],
+        },
+      ]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a side chat that arrived with a move moves on with its thread", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      // What an import writes for a side chat: lineage under its thread, imported history, and
+      // no fork transfer from the parent, which has no run of its own to fork from.
+      const { thread: parent } = yield* a.orchestrator.getThreadProjection(threadId);
+      const sideChatId = ThreadId.make("thread:import:side");
+      yield* a.sink.write({
+        events: [
+          {
+            id: EventId.make("test:imported-side-chat:created"),
+            type: "thread.created",
+            threadId: sideChatId,
+            providerInstanceId: parent.providerInstanceId,
+            occurredAt: parent.createdAt,
+            payload: {
+              ...parent,
+              id: sideChatId,
+              title: "Why the login test flakes",
+              historyOrigin: "v1_import",
+              forkedFrom: null,
+              lineage: {
+                parentThreadId: threadId,
+                relationshipToParent: "fork",
+                rootThreadId: parent.lineage.rootThreadId,
+                sideChat: true,
+              },
+            },
+          },
+          ...ImportedHistory.importedMessageEvents({
+            prefix: "test-import",
+            threadId: sideChatId,
+            index: 0,
+            message: {
+              role: "user",
+              text: "SIDE_QUESTION: what else could cause the flake?",
+              createdAt: "2026-10-01T00:00:00.000Z",
+            },
+          }),
+        ],
+      });
+
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      expect(moved.state).toBe("departed");
+      if (moved.state !== "departed") return;
+      expect(yield* sideChatsThere(b, moved.threadId)).toEqual([
+        {
+          title: "Why the login test flakes",
+          messages: [["user", "SIDE_QUESTION: what else could cause the flake?"]],
+        },
+      ]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a thread with side chats does not move to a box that would drop them", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        ["sideChats"],
       );
-      expect(sideChats.map((shell) => shell.title)).toEqual(["Why the login test flakes"]);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      yield* openSideChat(a);
+
+      const failed = yield* a.handoff
+        .start({ threadId, environmentId: box.environmentId })
+        .pipe(Effect.flip);
+      expect(failed.message).toBe(
+        "Update T3 Code on the other machine before moving a thread with side chats.",
+      );
+      // The thread stays here and can still move once the box is updated.
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toMatchObject({
+        state: "failed",
+      });
+      expect(
+        (yield* b.orchestrator.getShellSnapshot()).threads.filter((shell) =>
+          shell.title.includes("Flaky"),
+        ),
+      ).toEqual([]);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

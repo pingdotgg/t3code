@@ -149,7 +149,7 @@ const movedBranch = (handoffId: string, index: number, from: string | null) => {
   return `${HandoffGit.MOVED_BRANCH_PREFIX}${handoffId.slice(0, 8)}/${index + 1}-${slug || "subagent"}`;
 };
 
-// An older peer can omit the group, but must not silently lose the branches.
+// An older peer can omit the group, but must not silently lose the branches or side chats.
 const refusesArgument = (failure: OrchestratorMcpFailure, name: string) =>
   failure.code === "invalid_request" &&
   /^Invalid parameters for tool 't3_thread_import': Unknown arguments? (.+?)\. Accepted arguments: /
@@ -162,7 +162,9 @@ const fromRemote = (cause: OrchestratorMcpFailure) =>
     reason: "failed",
     message: refusesArgument(cause, "subagentBranches")
       ? "Update T3 Code on the other machine before moving a thread with subagent branches."
-      : cause.message,
+      : refusesArgument(cause, "sideChats")
+        ? "Update T3 Code on the other machine before moving a thread with side chats."
+        : cause.message,
     cause,
   });
 
@@ -535,27 +537,31 @@ const make = Effect.gen(function* () {
 
   /** The thread's side chats, each with as much of its conversation as fits. */
   const sideChatsOf = Effect.fn("ThreadHandoff.sideChatsOf")(function* (threadId: ThreadId) {
-    const { contextTransfers } = yield* threads.getThreadRecords(threadId, ["contextTransfers"]);
-    const forks = new Set(
-      contextTransfers.flatMap((transfer) =>
-        transfer.type === "fork" && transfer.sourceThreadId === threadId
-          ? [transfer.targetThreadId]
-          : [],
-      ),
+    // By lineage: a side chat that arrived with a move has no fork transfer from its parent.
+    const nested = yield* projections.listLiveNestedThreads(threadId);
+    const shells = yield* Effect.forEach(
+      nested.filter((child) => child.parentThreadId === threadId),
+      (child) => threads.getThreadShell(child.threadId),
+      { concurrency: 8 },
     );
+    const live = shells
+      .filter(
+        (shell): shell is NonNullable<typeof shell> =>
+          shell?.lineage.sideChat === true && shell.deletedAt === null && shell.archivedAt === null,
+      )
+      .toSorted((a, b) => DateTime.Order(a.createdAt, b.createdAt))
+      .slice(-MAX_HANDOFF_SIDE_CHATS);
     let budget = MAX_SIDE_CHAT_IMPORT_BYTES;
     const sideChats: Array<{
       threadId: ThreadId;
       title: string;
       messages: ReadonlyArray<OrchestratorMcpImportedMessage>;
     }> = [];
-    for (const id of [...forks].slice(-MAX_HANDOFF_SIDE_CHATS).toReversed()) {
-      const shell = yield* threads.getThreadShell(id);
-      if (shell?.lineage.sideChat !== true || shell.deletedAt !== null || shell.archivedAt !== null)
-        continue;
-      const { thread, messages, bytes } = yield* importedMessages(id, budget);
+    // Newest first, so the budget favors the side chats most likely to be continued.
+    for (const shell of live.toReversed()) {
+      const { messages, bytes } = yield* importedMessages(shell.id, budget);
       budget -= bytes;
-      sideChats.push({ threadId: id, title: thread.title, messages });
+      sideChats.push({ threadId: shell.id, title: shell.title, messages });
     }
     return { sideChats: sideChats.reverse(), bytes: MAX_SIDE_CHAT_IMPORT_BYTES - budget };
   });
@@ -804,32 +810,20 @@ const make = Effect.gen(function* () {
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
       };
-      const call = (args: typeof importArgs & { readonly group?: ThreadGroup }) =>
-        forwarding.call(scope, ProjectToolkit.tools.t3_thread_import, handoff.environmentId, args);
-      // An older peer refuses every argument it does not know at once. The thread then moves
-      // without its group or side chats, but never without the branches.
       const importWith = (args: typeof importArgs & { readonly group?: ThreadGroup }) =>
-        call(args).pipe(
-          Effect.catchIf(
-            (error) =>
-              !refusesArgument(error, "subagentBranches") &&
-              (["group", "sideChats"] as const).some(
-                (name) => args[name] !== undefined && refusesArgument(error, name),
-              ),
-            (error) => {
-              const { group, sideChats, ...rest } = args;
-              return call({
-                ...rest,
-                ...(group === undefined || refusesArgument(error, "group") ? {} : { group }),
-                ...(sideChats === undefined || refusesArgument(error, "sideChats")
-                  ? {}
-                  : { sideChats }),
-              });
-            },
-          ),
-        );
+        forwarding.call(scope, ProjectToolkit.tools.t3_thread_import, handoff.environmentId, args);
       const group = thread.group;
-      const importThere = importWith(group ? { ...importArgs, group } : importArgs);
+      const importThere = group
+        ? importWith({ ...importArgs, group }).pipe(
+            Effect.catchIf(
+              (error) =>
+                refusesArgument(error, "group") &&
+                !refusesArgument(error, "subagentBranches") &&
+                !refusesArgument(error, "sideChats"),
+              () => importWith(importArgs),
+            ),
+          )
+        : importWith(importArgs);
       // Persist the fence before sending an import whose reply may be lost.
       if (handoff.confirmingImport !== true) {
         yield* setHandoff(
