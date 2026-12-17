@@ -1,10 +1,9 @@
-import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { ArrowLeftIcon, BookMarkedIcon, PanelRightIcon, SettingsIcon } from "lucide-react";
+import { ArrowLeftIcon, BookMarkedIcon } from "lucide-react";
+import type { RefObject } from "react";
 
 import { cn } from "../../lib/utils";
 import { useNavigateToMainApp } from "../sidebar/mainAppLocation";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { BotPetIcon } from "./BotPetIcon";
@@ -45,6 +44,7 @@ function StatusPill({
       type="button"
       size="xs-pill"
       variant="secondary"
+      data-bot-details-trigger
       className="shrink-0 [-webkit-app-region:no-drag]"
       aria-label={label}
       onClick={() => onOpenMissionPanel(needsAttention ? "queue" : "fleet")}
@@ -88,25 +88,21 @@ export function BotRouterHeaderAddon({
 }
 
 export function BotRouterHeaderTrailing({
-  botName,
-  pendingCount,
+  memoryActive = false,
   onOpenMemory,
-  onOpenMissionPanel,
 }: {
-  readonly botName: string;
-  readonly pendingCount: number;
+  readonly memoryActive?: boolean | undefined;
   readonly onOpenMemory: () => void;
-  readonly onOpenMissionPanel: () => void;
 }) {
   const gt = useGT();
-  const navigate = useNavigate();
-  const settingsLabel = gt`${{ name: botName }} settings`;
   return (
     <span className="flex min-w-0 shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
       <Button
         type="button"
-        variant="ghost"
+        variant={memoryActive ? "secondary" : "ghost"}
         size="xs"
+        aria-pressed={memoryActive}
+        data-bot-details-trigger
         className="shrink-0 [-webkit-app-region:no-drag]"
         aria-label={gt`Memory & instructions`}
         onClick={onOpenMemory}
@@ -114,38 +110,6 @@ export function BotRouterHeaderTrailing({
         <BookMarkedIcon className="size-4" aria-hidden strokeWidth={1.5} />
         <span className="max-sm:sr-only">{gt`Memory & instructions`}</span>
       </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="xs"
-        className="shrink-0 [-webkit-app-region:no-drag] lg:hidden"
-        aria-label={gt`Mission panel`}
-        onClick={onOpenMissionPanel}
-      >
-        <PanelRightIcon className="size-4" aria-hidden strokeWidth={1.5} />
-        <span className="max-sm:sr-only">{gt`Mission panel`}</span>
-        {pendingCount > 0 ? (
-          <Badge variant="warning" size="sm">
-            {pendingCount}
-          </Badge>
-        ) : null}
-      </Button>
-      <SharedTooltipTrigger
-        label={settingsLabel}
-        side="bottom"
-        render={<span className="flex shrink-0" />}
-      >
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          className="shrink-0 [-webkit-app-region:no-drag]"
-          aria-label={settingsLabel}
-          onClick={() => void navigate({ to: "/settings/bot" })}
-        >
-          <SettingsIcon className="size-4" aria-hidden strokeWidth={1.5} />
-        </Button>
-      </SharedTooltipTrigger>
     </span>
   );
 }
@@ -156,16 +120,19 @@ export function BotRouterFallbackHeader({
   botIcon,
   addon,
   trailing,
+  headerRef,
 }: {
   readonly botName: string;
   readonly botIcon: Parameters<typeof BotPetIcon>[0]["icon"];
   readonly addon: React.ReactNode;
   readonly trailing: React.ReactNode;
+  readonly headerRef?: RefObject<HTMLElement | null> | undefined;
 }) {
   const gt = useGT();
   const navigateToMainApp = useNavigateToMainApp();
   return (
     <header
+      ref={headerRef}
       data-chat-header
       className={cn(BOT_TOPBAR_ROW_CLASS, "relative @container/chat-header")}
     >

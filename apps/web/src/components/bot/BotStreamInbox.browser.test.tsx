@@ -338,12 +338,7 @@ function Harness({
           state.onOpenMissionPanel(tab === "queue" && decisionCount === 0 ? "fleet" : tab)
         }
       />
-      <BotRouterHeaderTrailing
-        botName="Bot"
-        pendingCount={decisionCount}
-        onOpenMemory={() => state.onOpenMemory()}
-        onOpenMissionPanel={() => state.onOpenMissionPanel("fleet")}
-      />
+      <BotRouterHeaderTrailing onOpenMemory={() => state.onOpenMemory()} />
     </>
   );
 }
@@ -818,8 +813,7 @@ it("shows a calm status pill and mission controls without redundant topbar count
 
   expect(page.getByRole("button", { name: "Watchdog" }).query()).toBeNull();
   expect(page.getByRole("button", { name: "More Bot actions" }).query()).toBeNull();
-  await userEvent.click(page.getByRole("button", { name: "Bot settings" }));
-  expect(state.navigate).toHaveBeenCalledWith({ to: "/settings/bot" });
+  expect(page.getByRole("button", { name: "Bot settings" }).query()).toBeNull();
 });
 
 it("shows loading and error states in the inbox instead of a false empty state", async () => {
