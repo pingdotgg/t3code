@@ -28,8 +28,8 @@ only while their command does; keep its terminal open while you need it, includi
 
 ## The Sanu Code app
 
-`sn build` makes Sanu Code a regular Mac app with its own name, data, and port, so it sits beside
-T3 Code in `/Applications`. The build needs Rust and the Xcode Command Line Tools, names anything
+`sn build` makes Sanu Code a regular Mac app with its own name, data, and port, and `sn update`
+installs it beside T3 Code in `/Applications`. The build needs Rust and the Xcode Command Line Tools, names anything
 missing, and takes several minutes. Sanu Code can stay open while it builds, but `sn` and `sn app`
 cannot, because the build replaces the dependencies they run on. Keep the Clerk keys from
 `.env.example` out of your `.env`: with them, Sanu Code shows a T3 Connect sign-in that cannot
