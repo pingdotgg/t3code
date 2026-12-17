@@ -846,7 +846,7 @@ describe("thread group chips", () => {
     expect(serializeEditorDoc(split.doc).value).toBe(value);
   });
 
-  it("keeps formatting: a bold run merges bold, a run with mixed marks stays apart", () => {
+  it("keeps formatting: a bold run merges bold, mixed marks or code stay apart", () => {
     const group = () => ({ id: "g1", name: "Agent demo" });
     const bold = `**${ref("a")} ${ref("b")}**`;
     const state = stateOf(bold);
@@ -857,5 +857,27 @@ describe("thread group chips", () => {
     expect(chipsOf(merged.doc)).toEqual([["thread-group", "Agent demo"]]);
     expect(serializeEditorDoc(merged.doc).value).toBe(bold);
     expect(reconcileThreadGroups(stateOf(`**${ref("a")}** ${ref("b")}`), group)).toBeNull();
+
+    const code = [schema.marks.code!.create()];
+    const chip = (id: string) =>
+      schema.nodes["composer-context-reference"]!.create(
+        { kind: "thread", contextId: id, label: `Ticket ${id}`, source: ref(id) },
+        null,
+        code,
+      );
+    const coded = EditorState.create({
+      schema,
+      doc: schema.node("doc", null, [
+        schema.node("paragraph", null, [chip("a"), schema.text(" ", code), chip("b")]),
+      ]),
+    });
+    expect(reconcileThreadGroups(coded, group)).toBeNull();
+    const codedGroup = merged.apply(
+      merged.tr.addMark(1, merged.doc.content.size - 1, schema.marks.code!.create()),
+    );
+    expect(chipsOf(codedGroup.apply(reconcileThreadGroups(codedGroup, group)!).doc)).toEqual([
+      ["thread", "Ticket a"],
+      ["thread", "Ticket b"],
+    ]);
   });
 });

@@ -38,6 +38,9 @@ function groupAtom(type: NodeType, group: ThreadGroup, source: string, marks: re
   );
 }
 
+// Code shows a reference as its literal source, so a code-marked chip never joins a group.
+const inCode = (marks: readonly Mark[]) => marks.some((mark) => mark.type.spec.code === true);
+
 /** The group a chip's source still forms as a whole, or null once it no longer holds together. */
 function wholeRunGroup(source: string, groupOf: GroupOf) {
   const [run, ...rest] = threadGroupReferenceRuns(source, groupOf);
@@ -82,7 +85,7 @@ export function reconcileThreadGroups(state: EditorState, groupOf: GroupOf): Tra
   const tr = state.tr;
   state.doc.descendants((node, pos) => {
     if (node.type !== type || node.attrs.kind !== THREAD_GROUP_CONTEXT_KIND) return;
-    const group = wholeRunGroup(String(node.attrs.source), groupOf);
+    const group = inCode(node.marks) ? null : wholeRunGroup(String(node.attrs.source), groupOf);
     const label = group && sanitizeComposerContextLabel(group.name, "thread");
     if (!group) {
       tr.replaceWith(
@@ -130,6 +133,7 @@ export function reconcileThreadGroups(state: EditorState, groupOf: GroupOf): Tra
       if (!first || !last || first === last || first.start !== run.start || last.end !== run.end) {
         continue;
       }
+      if (inCode(first.node.marks)) continue;
       if (!inRun.every((span) => Mark.sameSet(span.node.marks, first.node.marks))) continue;
       replacements.push({
         from: first.pos,

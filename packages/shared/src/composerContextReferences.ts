@@ -290,7 +290,8 @@ export function threadGroupReferenceRuns<Group extends { readonly id: string }>(
   // A link in inline code renders as its literal source, so it never joins a group chip.
   const inlineCode = text.includes("`") ? codeRanges(text, true, true) : [];
   for (const { kind, image, contextId, start, end } of collectComposerContextReferences(text)) {
-    const inCode = inlineCode.some((range) => range.start < end && start < range.end);
+    // Code inside a label (a title with backticks) still lets its link join.
+    const inCode = inlineCode.some((range) => range.start <= start && end <= range.end);
     const group = kind === "thread" && !image && !inCode ? groupOf(contextId) : null;
     const last = runs.at(-1);
     if (

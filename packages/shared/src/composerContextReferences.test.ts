@@ -76,6 +76,10 @@ describe("labels and reference links", () => {
     expect(runs(`${ref("a")}\n${ref("b")} ${ref("x")} ${ref("free")} ${ref("c")}`)).toEqual([]);
     expect(runs(`${ref("a")} ![b](t3-context://v1/thread/b) ${ref("c")}`)).toEqual([]);
     expect(runs(`\`${ref("a")} ${ref("b")}\``)).toEqual([]);
+    const coded = (id: string) => `[Fix \`${id}\`](t3-context://v1/thread/${id})`;
+    expect(runs(`${coded("a")} ${coded("b")}`)).toEqual([
+      [`${coded("a")} ${coded("b")}`, ["a", "b"]],
+    ]);
   });
 
   it("recognizes a prompt made only of image references", () => {
