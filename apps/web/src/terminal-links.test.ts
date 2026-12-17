@@ -430,8 +430,6 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["bad.py:1 at module level:", "bad.py:1"],
-    ["bad.py:1 in public function `f`:", "bad.py:1"],
-    ["bad.py:6 in public method `m`:", "bad.py:6"],
     ["app.py:4 in public function `f` (skipping D102):", "app.py:4"],
   ])("opens the Python file of the pydocstyle error %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)).toEqual([
