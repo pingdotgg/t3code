@@ -5,7 +5,6 @@ import {
   GUEST_MESSAGE_MAX_ATTACHMENTS,
   GUEST_SHARE_PARAM,
   GuestStreamEvent,
-  isProviderSendTurnSupportedImageMimeType,
   type GuestMessageId,
   type GuestShareView,
   type OrchestrationV2ProjectedTurnItem,
@@ -14,9 +13,10 @@ import {
   type OrchestrationV2TurnItem,
   type ThreadGuestMessage,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { imageMimeType } from "@t3tools/shared/image";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import {
   applyThreadHistoryPage,
   applyThreadStreamItem,
@@ -183,7 +183,7 @@ export function unplacedGuestMessages(
 export function formatGuestExpiry(
   expiresAt: string,
   nowMs: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const remainingMs = Date.parse(expiresAt) - nowMs;
   if (remainingMs <= 0) return resolve(msg("Expired"));
@@ -216,7 +216,7 @@ export const guestMediaUrl = (shareId: string, path: string) =>
  */
 export function guestFilesProblem(
   files: ReadonlyArray<Pick<File, "type" | "size">>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (files.length > GUEST_MESSAGE_MAX_ATTACHMENTS) {
     return resolve(
@@ -230,7 +230,7 @@ export function guestFilesProblem(
     (file) =>
       file.size === 0 ||
       (file.type.toLowerCase().startsWith("image/") &&
-        !isProviderSendTurnSupportedImageMimeType(file.type)),
+        imageMimeType({ name: "", mimeType: file.type }) === null),
   );
   return unsupported
     ? resolve(msg("This file cannot be attached. Images must be PNG, JPEG, GIF, or WebP."))

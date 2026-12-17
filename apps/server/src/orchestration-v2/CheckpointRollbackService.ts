@@ -152,12 +152,13 @@ export const layer: Layer.Layer<
       function* (from: string, to: string) {
         const pending = [{ from, to }];
         for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-          for (const name of yield* fileSystem.readDirectory(next.from)) {
+          for (const { name, type } of yield* fileSystem.readDirectoryEntries(next.from)) {
             const source = path.join(next.from, name);
             const target = path.join(next.to, name);
             if (!(yield* fileSystem.exists(target))) {
               yield* fileSystem.rename(source, target);
             } else if (
+              (type === "Directory" || type === "Unknown") &&
               (yield* fileSystem.lstat(source)).type === "Directory" &&
               (yield* fileSystem.lstat(target)).type === "Directory"
             ) {
@@ -252,7 +253,7 @@ export const layer: Layer.Layer<
         return yield* invalidTarget();
       }
       const targetOrdinal = checkpoint.appRunOrdinal ?? checkpoint.ordinalWithinScope;
-      let rollbackTarget: ProviderAdapter.ProviderAdapterV2RollbackTarget;
+      let rollbackTarget: ProviderAdapter.ProviderAdapterRollbackTarget;
       if (targetOrdinal === 0 || intermediateBaseline) {
         rollbackTarget = {
           type: "thread_start",
@@ -419,6 +420,7 @@ export const layer: Layer.Layer<
             (candidate) =>
               candidate.scopeId === repository.id &&
               candidate.ordinalWithinScope > targetOrdinal &&
+              candidate.status !== "stale" &&
               (candidate.status === "ready" || candidate.runId !== null),
           ),
       );
@@ -496,6 +498,7 @@ export const layer: Layer.Layer<
       if (restoreFiles) {
         yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
       }
+      const rootNodesById = new Map(context.rootNodes.map((node) => [node.id, node]));
       // Lock against full-row thread writes that could restore the old native session after rollback.
       yield* threadCommands.withLock(
         input.threadId,
@@ -603,7 +606,8 @@ export const layer: Layer.Layer<
             );
           }
           for (const run of runsToRollback) {
-            const rootNode = context.rootNodes.find((candidate) => candidate.id === run.rootNodeId);
+            const rootNode =
+              run.rootNodeId === null ? undefined : rootNodesById.get(run.rootNodeId);
             events.push(
               yield* makeEvent({
                 type: "run.updated",
@@ -636,7 +640,9 @@ export const layer: Layer.Layer<
       // After the rewind commits: these wait on the folder's lock, which a turn-end capture can
       // hold until its Git timeout. Still before this effect ends, so the next turn's baseline
       // is taken after them.
-      const staleScopeCheckpoints = staleCheckpoints.filter((stale) => stale.scopeId === scope.id);
+      const staleScopeCheckpoints = staleCheckpoints.filter(
+        (stale) => stale.scopeId === scope.id && stale.status !== "missing",
+      );
       if (staleScopeCheckpoints.length > 0) {
         yield* checkpoints.deleteStaleRefs({ scope, checkpoints: staleScopeCheckpoints }).pipe(
           Effect.catch((cause) =>
