@@ -88,6 +88,7 @@ import {
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
+import { withLowEnergyNote } from "./lowEnergy.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { restartSteerPrompt } from "./restartSteerPrompt.ts";
@@ -1767,7 +1768,13 @@ export const layer: Layer.Layer<
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
-          ? promptText
+          ? yield* withLowEnergyNote({
+              settings: serverSettings,
+              thread: projection.thread,
+              message: providerMessage,
+              text: promptText,
+              hasOutputSchema: run.outputSchema !== undefined,
+            })
           : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
       // A scheduled side session can leave the last visible answer outside the conversation we resume.
       const followUp = resumeSource ?? run;

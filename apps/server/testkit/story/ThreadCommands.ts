@@ -772,6 +772,19 @@ export const Thread = {
     }),
   }),
 
+  setLowEnergy: (threadId: ThreadId, lowEnergy: boolean | null): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `thread.low-energy.set (${String(lowEnergy)})`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.low-energy.set",
+        commandId: ctx.nextCommandId("low-energy"),
+        threadId: tid,
+        lowEnergy,
+      }),
+  }),
+
   updateMetadata: (
     threadId: ThreadId,
     fields: {

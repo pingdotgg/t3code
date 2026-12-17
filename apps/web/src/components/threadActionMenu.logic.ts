@@ -21,6 +21,10 @@ export type ThreadActionMenuId =
   | "auto-settle"
   | "auto-settle:enabled"
   | "auto-settle:disabled"
+  | "low-energy"
+  | "low-energy:follow"
+  | "low-energy:on"
+  | "low-energy:off"
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
@@ -122,6 +126,11 @@ export interface ThreadActionMenuState {
   readonly isPinned: boolean;
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
+  /**
+   * The thread's own low-energy choice (undefined follows settings) and what following settings
+   * gives it. Absent where the server has no low-energy replies.
+   */
+  readonly lowEnergy?: { readonly own: boolean | undefined; readonly followed: boolean };
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
@@ -160,7 +169,7 @@ export interface ThreadActionMenuState {
  */
 export type SidebarThreadMenuState = Omit<
   ThreadActionMenuState,
-  "canFind" | "autoSettleEnabled" | "groups" | "supports"
+  "canFind" | "autoSettleEnabled" | "lowEnergy" | "groups" | "supports"
 > & {
   readonly supports: Omit<ThreadActionMenuState["supports"], "autoSettleOptOut">;
   /** Delete asks first only while the confirm setting is on, so only then does it read Delete…. */
@@ -740,6 +749,34 @@ export function buildThreadActionMenuItems(
                 id: "auto-settle:disabled" as const,
                 label: resolve(msg({ context: "auto-settle never" })`Never`),
                 checked: !state.autoSettleEnabled,
+              },
+            ],
+          },
+        ]
+      : []),
+    ...(state.lowEnergy
+      ? [
+          {
+            id: "low-energy" as const,
+            label: resolve(msg("Low-energy replies")),
+            icon: "battery-low",
+            children: [
+              {
+                id: "low-energy:follow" as const,
+                label: state.lowEnergy.followed
+                  ? resolve(msg("Follow settings: on"))
+                  : resolve(msg("Follow settings: off")),
+                checked: state.lowEnergy.own === undefined,
+              },
+              {
+                id: "low-energy:on" as const,
+                label: resolve(msg({ context: "low-energy replies on" })`On`),
+                checked: state.lowEnergy.own === true,
+              },
+              {
+                id: "low-energy:off" as const,
+                label: resolve(msg({ context: "low-energy replies off" })`Off`),
+                checked: state.lowEnergy.own === false,
               },
             ],
           },

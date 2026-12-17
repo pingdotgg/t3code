@@ -384,3 +384,33 @@ describe("Regressions: Provider turn startup", () => {
     );
   });
 });
+
+describe("Spec: Low-energy replies", () => {
+  const lowEnergyNote = (request: string) =>
+    new RegExp(
+      `^${request}\\n\\n<t3_code_instructions>\\nLow-energy mode is on[\\s\\S]*</t3_code_instructions>$`,
+    );
+
+  it.effect("follows the setting until the thread picks its own, from the next turn", () => {
+    const thread = Thread.ref("low-energy");
+    return Story.make({ name: "low-energy", lowEnergyMode: true })(
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "First")),
+      Story.turnStarts(thread, lowEnergyNote("First")),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.setLowEnergy(thread, false)),
+      Story.shell(thread, (shell) => assert.isFalse(shell.lowEnergy)),
+      Story.when(Thread.send(thread, "Second")),
+      Story.turnStarts(thread, "Second"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.setLowEnergy(thread, null)),
+      Story.when(Thread.send(thread, "Third")),
+      Story.turnStarts(thread, lowEnergyNote("Third")),
+      // A steer reaches the running turn with the note too, or the agent would drop the style.
+      Story.when(Thread.steer(thread, "Fourth")),
+      Story.call(Provider.steerTurn, { threadId: thread, text: lowEnergyNote("Fourth") }),
+      Story.succeed(Provider.steerTurn),
+      Story.shell(thread, (shell) => assert.isUndefined(shell.lowEnergy)),
+    );
+  });
+});

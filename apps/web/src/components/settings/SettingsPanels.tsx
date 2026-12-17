@@ -1981,6 +1981,48 @@ function PromptSuggestionsRow() {
   );
 }
 
+function LowEnergyRow() {
+  const setting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed(["lowEnergyMode"]);
+  const { connectedEnvironments } = useSettingsScope();
+  const gt = useGT();
+  // Older servers drop the setting, so a mixed selection would apply it only in part.
+  const supported =
+    connectedEnvironments.length > 0 &&
+    connectedEnvironments.every(
+      (target) => target.serverConfig?.environment.capabilities.threadLowEnergy === true,
+    );
+  if (!supported) return null;
+  return (
+    <SettingsRow
+      serverScoped
+      {...setting("low-energy")}
+      settingKeys={["lowEnergyMode"]}
+      description={gt`Agents lead with the answer, keep replies short and show comparisons, flows and trade-offs as tables or diagrams. A thread can turn this on or off for itself from its title menu. Takes effect on the next message.`}
+      resetAction={
+        mixed || settings.lowEnergyMode !== DEFAULT_UNIFIED_SETTINGS.lowEnergyMode ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset low-energy replies to default`}
+            onClick={() =>
+              updateSettings({ lowEnergyMode: DEFAULT_UNIFIED_SETTINGS.lowEnergyMode })
+            }
+          />
+        ) : null
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={["lowEnergyMode"]}
+          checked={settings.lowEnergyMode}
+          onCheckedChange={(checked) => updateSettings({ lowEnergyMode: Boolean(checked) })}
+          aria-label={gt`Low-energy replies`}
+        />
+      }
+    />
+  );
+}
+
 /** The Providers panel can render without a settings scope, as its tests do; this row needs one. */
 export function CompactIdleThreadsRow() {
   return useOptionalSettingsScope() === null ? null : <ScopedCompactIdleThreadsRow />;
@@ -2432,6 +2474,7 @@ export function ThreadsSettingsPanel() {
           }
         />
         <PromptSuggestionsRow />
+        <LowEnergyRow />
         <AdvancedSettings
           targetIds={[setting("thread-title-instructions").id, setting("response-streaming").id]}
         >
