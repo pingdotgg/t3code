@@ -3,13 +3,14 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Encoding from "effect/encoding/Base64";
 import * as Schema from "effect/Schema";
 
+import { createRoomRender } from "./roomRender";
 const json = Schema.fromJsonString(ProjectPacket);
 const encode = Schema.encodeSync(json);
 const decode = Schema.decodeUnknownOption(json);
 const uuid = () => SecureRandom.uuidV4Unsafe();
 const chunk = 32768;
 type Handle = FileSystemFileHandle | FileSystemDirectoryHandle;
-type Response = Exclude<ProjectPacket, { kind: "get" | "share" }>;
+type Response = Extract<ProjectPacket, { kind: "error" | "data" | "list" }>;
 
 function allowed(name: string) {
   return (
@@ -89,7 +90,16 @@ export function createProjectLink(
       throw new Error("Unavailable");
     channel.send(encode(packet));
   }
+  const render = createRoomRender(send, async (id) => {
+    const handle = handles.get(id);
+    const scope = root;
+    if (!scope || handle?.kind !== "file") throw new Error("Unavailable");
+    const path = await scope.resolve(handle);
+    if (!path || !path.every(allowed) || root !== scope) throw new Error("Unavailable");
+    return handle;
+  });
   function reset() {
+    render.reset();
     root = undefined;
     keys.clear();
     handles = new Map();
@@ -204,7 +214,16 @@ export function createProjectLink(
     const packet = decode(data);
     if (packet._tag === "None") return;
     const message = packet.value;
+    if (
+      message.kind === "render" ||
+      message.kind === "renderStatus" ||
+      message.kind === "cancelRender"
+    ) {
+      render.handle(message);
+      return;
+    }
     if (message.kind === "share") {
+      render.cancel();
       cancel();
       changed(message.root);
     } else if (message.kind === "get") {
@@ -216,7 +235,7 @@ export function createProjectLink(
     cancel();
     changed(null);
   };
-  return { share, close, request, cancel };
+  return { share, close, request, cancel, render };
 }
 export type ProjectLink = ReturnType<typeof createProjectLink>;
 

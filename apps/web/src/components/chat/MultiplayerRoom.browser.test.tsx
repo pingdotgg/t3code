@@ -321,7 +321,7 @@ it("revokes file handles between chunks and rejects peer paths", async ({ onTest
   const disk = await navigator.storage.getDirectory();
   const project = await disk.getDirectoryHandle("Revocation", { create: true });
   onTestFinished(() => disk.removeEntry("Revocation", { recursive: true }));
-  const file = await project.getFileHandle("file.txt", { create: true });
+  const file = await project.getFileHandle("file.webm", { create: true });
   const source = await file.createWritable();
   await source.write("x".repeat(90000));
   await source.close();
@@ -383,6 +383,23 @@ it("revokes file handles between chunks and rejects peer paths", async ({ onTest
   if (list.kind !== "list" || !list.items[0]) throw new Error("Missing file");
   const handle = list.items[0].id;
   const target = await project.getFileHandle("copy.txt", { create: true });
+  const metadata = await file.getFile();
+  const options = {
+    id: handle,
+    size: metadata.size,
+    modified: metadata.lastModified,
+    start: 0,
+    end: 1,
+    format: "1:1" as const,
+    mute: true,
+  };
+  guest.files.render.request(file.name, options);
+  await expect.poll(() => host.files.render.snapshot().incoming?.phase).toBe("review");
+  await host.files.render.approve(async () => file);
+  await expect.poll(() => guest.files.render.snapshot().outgoing?.phase).toBe("failed");
+  expect((await file.getFile()).size).toBe(metadata.size);
+  guest.files.render.request(file.name, options);
+  await expect.poll(() => host.files.render.snapshot().incoming?.phase).toBe("review");
   const writer = await target.createWritable();
   const revoke = vi.fn(() => host.files.share());
   try {
@@ -393,6 +410,7 @@ it("revokes file handles between chunks and rejects peer paths", async ({ onTest
   } finally {
     await writer.abort();
   }
+  expect(host.files.render.snapshot().incoming).toBeUndefined();
   expect((await target.getFile()).size).toBe(0);
   expect((await guest.files.request(handle, 0)).kind).toBe("error");
 });

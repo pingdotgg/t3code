@@ -1,4 +1,5 @@
 import { useProjectRoom } from "./projectRooms";
+import { RenderBadge } from "./RenderJobs";
 import { SyncControls } from "./SyncControls";
 
 import { ProjectShare } from "./ProjectShare";
@@ -185,6 +186,7 @@ export function MultiplayerRoom({ projectKey, importProject, latestReply, onQuot
           onClick={() => setOpen(true)}
         >
           {shared || syncState.phase !== "off" ? <FolderIcon /> : <UsersIcon />}
+          {files && <RenderBadge link={files} />}
           {state === "reconnecting" && <span role="status">{gt`Reconnecting…`}</span>}
           {syncState.phase === "conflict" && <span role="alert">{gt`Sync paused`}</span>}
           {syncState.phase === "live" && <span>{gt`Syncing`}</span>}

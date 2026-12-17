@@ -1,4 +1,5 @@
 import type { SharedProjectItem } from "@t3tools/contracts";
+import { RenderJobs } from "./RenderJobs";
 import { SharedVideo } from "./SharedVideo";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { useGT } from "gt-react";
@@ -89,6 +90,7 @@ export function ProjectShare({
         </Button>
       ) : null}
       {error && <p role="alert">{gt`Please try again.`}</p>}
+      <RenderJobs link={link} />
       {remote && (
         <RemoteFiles importProject={importProject} key={remote.id} root={remote} link={link} />
       )}
@@ -282,7 +284,7 @@ function RemoteFiles({
           className="text-destructive"
         >{gt`File unavailable. Refresh and try again.`}</p>
       )}
-      {video && <SharedVideo link={link} video={video} />}
+      {video && <SharedVideo key={video.item.id} link={link} video={video} />}
       {preview && (
         <div className="rounded-md bg-muted p-2 text-xs">
           <p className="truncate">

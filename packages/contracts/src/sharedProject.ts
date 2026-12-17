@@ -5,7 +5,28 @@ const name = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(255))
 const offset = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const item = Schema.Struct({ id, name, directory: Schema.Boolean });
 export type SharedProjectItem = typeof item.Type;
+const timestamp = Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 86400 }));
+const render = Schema.Struct({
+  kind: Schema.Literal("render"),
+  request: id,
+  id,
+  size: offset,
+  modified: Schema.Number,
+  start: timestamp,
+  end: timestamp,
+  format: Schema.Literals(["16:9", "9:16", "1:1"]),
+  mute: Schema.Boolean,
+});
+const status = Schema.Struct({
+  kind: Schema.Literal("renderStatus"),
+  request: id,
+  phase: Schema.Literals(["review", "rendering", "done", "failed", "declined"]),
+  percent: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+});
 export const ProjectPacket = Schema.Union([
+  render,
+  status,
+  Schema.Struct({ kind: Schema.Literal("cancelRender"), request: id }),
   Schema.Struct({ kind: Schema.Literal("share"), root: Schema.NullOr(item) }),
   Schema.Struct({ kind: Schema.Literal("get"), request: id, id, offset }),
   Schema.Struct({

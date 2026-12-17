@@ -1,6 +1,10 @@
 import type { SharedProjectItem } from "@t3tools/contracts";
 import * as Encoding from "effect/encoding/Base64";
-import { useEffect, useRef, useState } from "react";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Checkbox } from "../ui/checkbox";
+import { busyJob, type Clip } from "./roomRender";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useGT } from "gt-react";
 import type { ProjectLink } from "./projectLink";
 
@@ -33,6 +37,37 @@ export function SharedVideo({ link, video }: { link: ProjectLink; video: Video }
   const frame = useRef<HTMLIFrameElement>(null);
   const [error, fail] = useState(false);
   const gt = useGT();
+  const [start, setStart] = useState("0");
+  const [end, setEnd] = useState("");
+  const [duration, setDuration] = useState(0);
+  const [format, setFormat] = useState<Clip["format"]>("16:9");
+  const [mute, setMute] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const { outgoing } = useSyncExternalStore(link.render.subscribe, link.render.snapshot);
+  const from = Number(start),
+    to = Number(end);
+  const valid =
+    start !== "" && from >= 0 && to > from && to <= duration && to <= 86400 && to - from <= 3600;
+  function mark(set: (value: string) => void) {
+    const player = frame.current?.contentDocument?.querySelector("video");
+    if (player) set(player.currentTime.toFixed(3));
+  }
+  function request() {
+    try {
+      link.render.request(video.item.name, {
+        id: video.item.id,
+        size: video.size,
+        modified: video.modified,
+        start: from,
+        end: to,
+        format,
+        mute,
+      });
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    }
+  }
   const type = /\.webm$/i.test(video.item.name) ? "webm" : "mp4";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Bridge range requests from the scoped player to the active peer.
   useEffect(() => {
@@ -79,6 +114,13 @@ export function SharedVideo({ link, video }: { link: ProjectLink; video: Video }
           service.addEventListener("controllerchange", () => resolve(), { once: true }),
         );
       if (closed) return;
+      player.onloadedmetadata = () => {
+        if (closed || !Number.isFinite(player.duration)) return;
+        const seconds = Math.floor(player.duration * 1000) / 1000;
+        setDuration(seconds);
+        setEnd(String(seconds));
+      };
+      player.style.objectFit = "cover";
       player.onerror = () => fail(true);
       player.src = "/room-video/media?size=" + video.size + "&type=" + type;
     }
@@ -100,11 +142,84 @@ export function SharedVideo({ link, video }: { link: ProjectLink; video: Video }
       ) : (
         <iframe
           sandbox="allow-same-origin"
-          className="aspect-video w-full"
+          className={
+            format === "16:9"
+              ? "aspect-video w-full"
+              : format === "1:1"
+                ? "mx-auto block aspect-square w-full max-w-72"
+                : "mx-auto block aspect-9/16 w-44"
+          }
           ref={frame}
           title={video.item.name}
           allowFullScreen
         />
+      )}
+      {!error && duration > 0 && (
+        <div className="space-y-2 pt-2 text-xs">
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <Button
+                size="compact"
+                variant="ghost"
+                onClick={() => mark(setStart)}
+              >{gt`Mark in`}</Button>
+              <Input
+                type="number"
+                min={0}
+                step={0.001}
+                aria-label={gt`Start (seconds)`}
+                value={start}
+                onChange={(e) => setStart(e.target.value)}
+              />
+            </div>
+            <div>
+              <Button
+                size="compact"
+                variant="ghost"
+                onClick={() => mark(setEnd)}
+              >{gt`Mark out`}</Button>
+              <Input
+                type="number"
+                min={0}
+                step={0.001}
+                aria-label={gt`End (seconds)`}
+                value={end}
+                onChange={(e) => setEnd(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1">
+            {(["16:9", "9:16", "1:1"] as const).map((value) => (
+              <Button
+                key={value}
+                size="compact"
+                variant={format === value ? "secondary" : "ghost"}
+                aria-pressed={format === value}
+                onClick={() => setFormat(value)}
+              >
+                {value}
+              </Button>
+            ))}
+            <label className="flex items-center gap-1">
+              <Checkbox
+                checked={mute}
+                onCheckedChange={(value) => {
+                  setMute(value === true);
+                  const player = frame.current?.contentDocument?.querySelector("video");
+                  if (player) player.muted = value === true;
+                }}
+              />
+              {gt`Mute`}
+            </label>
+          </div>
+          <p>{gt`Center crop · WebM · 1 hour max`}</p>
+          <Button
+            size="compact"
+            disabled={!valid || busyJob(outgoing)}
+            onClick={request}
+          >{gt`Request render`}</Button>
+          {failed && <p role="alert">{gt`Please try again.`}</p>}
+        </div>
       )}
     </div>
   );

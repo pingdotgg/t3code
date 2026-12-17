@@ -28,6 +28,14 @@ To work with your own agent, open a thread on your own machine, connect to the r
 
 **Stop sharing** revokes access for future reads. The peer may keep data already received. Hidden entries, dependencies and some common credential filenames are filtered, but ordinary files may contain secrets. Check all subfolders before sharing. Access does not include a remote shell, an agent, a writable mount or automatic project sync.
 
+### Edit and render a shared video
+
+Both computers need the updated fork. Open a shared video in Chrome or Edge, pause at each cut point and choose **Mark in** and **Mark out**, or enter seconds. Select a center crop and optionally mute the clip. **Request render** sends the edit settings to the computer sharing the original. Only the preview needs to stream to the editor.
+
+The host opens **Multiplayer**, reviews the filename, time range, framing and audio choice, then selects **Render and save as…** and chooses a new file. Keep both windows connected. Either person can cancel. To share the finished clip, save it in the shared folder and have the editor refresh the listing.
+
+Each request exports one continuous section up to an hour long. Output is WebM with VP9 video at 1280×720, 720×1280 or 720×720 and Opus audio when present and enabled. The host browser must support decoding the original and encoding the output. The original cannot be selected as the output.
+
 ### Two-way sync
 
 In your connected room, select **Sync folder** on both machines. Choose a dedicated folder on each side, such as the originals and the imported project's `shared/` folder. Review the folder name and confirm **Start two-way sync**. Both people can add and overwrite files. Only choose folders where all existing and future eligible files are safe to share.
