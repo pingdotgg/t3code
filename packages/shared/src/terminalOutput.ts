@@ -46,6 +46,8 @@ export const EMPTY_TERMINAL_OUTPUT: TerminalOutputState = {
 
 /** Default command tail, in UTF-16 code units. */
 export const TERMINAL_OUTPUT_TAIL_CHARS = 64 * 1024;
+// A huge column (ESC[999999999C) would otherwise pad a line past any string limit.
+const MAX_COLUMN = 2 * TERMINAL_OUTPUT_TAIL_CHARS;
 
 const LIVE_LINES = 64;
 
@@ -174,50 +176,76 @@ function sliceLine(
   end: number,
   includeLeadingMarks = start === 0 && end > 0,
 ): Array<Run> {
-  const out: Array<Run> = [];
-  if (start >= end && !includeLeadingMarks) return out;
+  if (start >= end && !includeLeadingMarks) return [];
+  return sliceLineRanges(line, [[start, end]], includeLeadingMarks)[0]!;
+}
+
+/** Cuts ascending, disjoint column ranges in one walk, so many cuts stay linear in the row. */
+function sliceLineRanges(
+  line: Line,
+  ranges: ReadonlyArray<readonly [number, number]>,
+  includeLeadingMarks: boolean,
+): Array<Array<Run>> {
+  const outs = ranges.map((): Array<Run> => []);
+  const last = ranges.at(-1)![1];
+  let first = 0;
   let col = 0;
   let base = 0;
   let baseEnd = 0;
   for (const run of line) {
-    if (col > end) break;
+    if (col > last) break;
+    while (first < ranges.length && ranges[first]![1] <= col) first += 1;
     if (ASCII.test(run.text)) {
       const runEnd = col + run.text.length;
-      if (runEnd > start && col < end) {
-        pushRun(out, {
-          pen: run.pen,
-          text: run.text.slice(Math.max(0, start - col), Math.min(run.text.length, end - col)),
-        });
+      for (let i = first; i < ranges.length && ranges[i]![0] < runEnd; i += 1) {
+        const [start, end] = ranges[i]!;
+        if (col < end) {
+          pushRun(outs[i]!, {
+            pen: run.pen,
+            text: run.text.slice(Math.max(0, start - col), Math.min(run.text.length, end - col)),
+          });
+        }
       }
       base = runEnd - 1;
       baseEnd = runEnd;
       col = runEnd;
       continue;
     }
-    let text = "";
+    const texts = new Map<number, string>();
+    const add = (i: number, text: string) => texts.set(i, (texts.get(i) ?? "") + text);
     for (const character of run.text) {
-      if (col > end) break;
+      if (col > last) break;
       const width = characterWidth(character);
-      if (width > 0) {
-        base = col;
-        baseEnd = col + width;
-      }
       if (width === 0) {
-        const keep =
-          baseEnd === 0 ? includeLeadingMarks : base >= start && base < end && baseEnd <= end;
-        if (keep) text += character;
-      } else if (col < end && col + width > start) {
+        if (baseEnd === 0) {
+          if (includeLeadingMarks) add(0, character);
+          continue;
+        }
+        for (let i = first; i < ranges.length && ranges[i]![0] <= base; i += 1) {
+          if (baseEnd <= ranges[i]![1]) add(i, character);
+        }
+        continue;
+      }
+      base = col;
+      baseEnd = col + width;
+      while (first < ranges.length && ranges[first]![1] <= col) first += 1;
+      for (let i = first; i < ranges.length && ranges[i]![0] < col + width; i += 1) {
+        const [start, end] = ranges[i]!;
         // Overwriting either half of a wide glyph clears that glyph's other cell.
-        text +=
-          col >= start && col + width <= end
-            ? character
-            : " ".repeat(Math.min(end, col + width) - Math.max(start, col));
+        if (start < end) {
+          add(
+            i,
+            col >= start && col + width <= end
+              ? character
+              : " ".repeat(Math.min(end, col + width) - Math.max(start, col)),
+          );
+        }
       }
       col += width;
     }
-    pushRun(out, { pen: run.pen, text });
+    for (const [i, text] of texts) pushRun(outs[i]!, { pen: run.pen, text });
   }
-  return out;
+  return outs;
 }
 
 function pushRun(runs: Array<Run>, run: Run): void {
@@ -283,6 +311,30 @@ function writeLine(
   pushRun(runs, { pen, text });
   for (const run of sliceLine(line, insert ? col : col + width, length, false)) pushRun(runs, run);
   lineWidths.set(runs, insert ? length + width : Math.max(length, col + width));
+  return runs;
+}
+
+/** Writes ascending, disjoint fields over `line` in one pass, keeping the cells between them. */
+function writeFields(line: Line, fields: ReadonlyArray<TabField>, pen: string): Line {
+  const length = lineWidth(line);
+  const ranges: Array<readonly [number, number]> = [];
+  let at = 0;
+  for (const field of fields) {
+    ranges.push([at, field.col]);
+    at = field.col + field.width;
+  }
+  ranges.push([at, length]);
+  const kept = sliceLineRanges(line, ranges, true);
+  const runs: Array<Run> = [];
+  for (const [i, field] of fields.entries()) {
+    for (const run of kept[i]!) pushRun(runs, run);
+    const [start, end] = ranges[i]!;
+    const pad = end - Math.max(start, Math.min(end, length));
+    if (pad > 0) pushRun(runs, { pen: "", text: " ".repeat(pad) });
+    pushRun(runs, { pen, text: field.text });
+  }
+  for (const run of kept.at(-1)!) pushRun(runs, run);
+  lineWidths.set(runs, Math.max(length, at));
   return runs;
 }
 
@@ -559,19 +611,47 @@ class Terminal {
   }
 
   write(text: string, insert = false): void {
+    if (text.includes("\t")) return this.writeTabbed(text);
     let line = this.lines[this.row]!;
     const length = lineWidth(line);
     const width = textWidth(text);
-    if (this.col === length && this.owned.has(line)) {
+    if (this.col >= length && this.owned.has(line)) {
       const units = lineLength(line);
+      const pad = this.col - length;
+      if (pad > 0) pushRun(line as Array<Run>, { pen: "", text: " ".repeat(pad) });
       pushRun(line as Array<Run>, { pen: this.pen, text });
-      lineWidths.set(line, length + width);
-      lineLengths.set(line, units + text.length);
+      lineWidths.set(line, this.col + width);
+      lineLengths.set(line, units + pad + text.length);
     } else {
       line = writeLine(line, this.col, text, this.pen, width, insert);
       this.owned.add(line);
     }
     if (!insert) this.col += width;
+    this.store(line);
+  }
+
+  /** Tabs move over cells without erasing them; a redraw rewrites the row once for all fields. */
+  private writeTabbed(text: string): void {
+    const { fields, end } = placeTabFields(text, this.col);
+    const line = this.lines[this.row]!;
+    if (fields.length > 0 && this.col < lineWidth(line)) {
+      const next = writeFields(line, fields, this.pen);
+      this.owned.add(next);
+      this.col = end;
+      this.store(next);
+      return;
+    }
+    // Relative moves stay right when a write trims the line start.
+    let at = this.col;
+    for (const field of fields) {
+      this.col += field.col - at;
+      this.write(field.text);
+      at = field.col + field.width;
+    }
+    this.col += end - at;
+  }
+
+  private store(line: Line): void {
     if (line.length > MAX_LINE_RUNS) {
       // Flatten old runs so later trimming stays cheap.
       const keep = line.length - MAX_LINE_RUNS / 8;
@@ -627,8 +707,7 @@ class Terminal {
 
   moveTo(row: number, col: number): void {
     this.row = Math.max(0, Math.min(this.lines.length - 1, row));
-    // A huge column (ESC[999999999C) would otherwise pad a line past any string limit.
-    this.col = Math.max(0, Math.min(2 * TERMINAL_OUTPUT_TAIL_CHARS, col));
+    this.col = Math.max(0, Math.min(MAX_COLUMN, col));
   }
 
   csi(params: string, final: string): void {
@@ -827,7 +906,7 @@ class Terminal {
     };
     for (let index = 0; index < input.length; index += 1) {
       const code = input.charCodeAt(index);
-      if (code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f)) {
+      if (code === 0x09 || (code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f))) {
         continue;
       }
       flush(index);
@@ -1346,6 +1425,24 @@ const SAVED_TAB_WIDTH = 8;
 
 function nextTabStop(col: number) {
   return col + SAVED_TAB_WIDTH - (col % SAVED_TAB_WIDTH);
+}
+
+interface TabField {
+  readonly col: number;
+  readonly text: string;
+  readonly width: number;
+}
+
+function placeTabFields(text: string, col: number): { fields: Array<TabField>; end: number } {
+  const fields: Array<TabField> = [];
+  for (const [i, part] of text.split("\t").entries()) {
+    if (i > 0) col = Math.max(col, Math.min(MAX_COLUMN, nextTabStop(col)));
+    if (part === "") continue;
+    const width = textWidth(part);
+    fields.push({ col, text: part, width });
+    col += width;
+  }
+  return { fields, end: col };
 }
 
 /** Replays saved horizontal edits in original columns, without a terminal scrollback limit.
