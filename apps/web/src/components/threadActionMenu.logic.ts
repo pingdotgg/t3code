@@ -336,12 +336,12 @@ function mirrorLinearItems(
   const label = resolve(msg("Mirror to Linear"));
   const [only, ...more] = targets;
   if (only === undefined) return [];
-  if (more.length === 0) return [{ id: "mirror-linear", label, detail: only }];
+  if (more.length === 0) return [{ id: "mirror-linear", label, icon: "link-2", detail: only }];
   return [
     {
       id: "mirror-linear",
       label,
-
+      icon: "link-2",
       children: targets.map((target) => ({
         id: `mirror-linear:${target}` as const,
         label: target,

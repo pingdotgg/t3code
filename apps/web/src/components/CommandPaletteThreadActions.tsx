@@ -9,6 +9,7 @@ import {
   FolderPlusIcon,
   GitBranchIcon,
   HashIcon,
+  Link2Icon,
   type LucideIcon,
   ListTreeIcon,
   UngroupIcon,
@@ -36,6 +37,7 @@ import {
 import { THREAD_ACTION_SHORTCUTS, type ThreadActionMenuId } from "./threadActionMenu.logic";
 
 const ICONS: Record<string, LucideIcon> = {
+  "link-2": Link2Icon,
   "list-tree": ListTreeIcon,
   ungroup: UngroupIcon,
   archive: ArchiveIcon,
