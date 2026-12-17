@@ -17,10 +17,11 @@ import * as DesktopClientSettings from "../../settings/DesktopClientSettings.ts"
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
-import { setWslBackendEnabled, setWslDistro, setWslOnly } from "./wsl.ts";
+import { getWslState, setWslBackendEnabled, setWslDistro, setWslOnly } from "./wsl.ts";
 
 const decodeWslState = Schema.decodeUnknownEffect(DesktopWslStateSchema);
 
+const invokeGetWslState = getWslState.handler(undefined).pipe(Effect.flatMap(decodeWslState));
 const invokeSetWslBackendEnabled = (enabled: boolean) =>
   setWslBackendEnabled.handler(enabled).pipe(Effect.flatMap(decodeWslState));
 const invokeSetWslDistro = (distro: string | null) =>
@@ -157,5 +158,45 @@ describe("WSL IPC", () => {
       assert.equal(reconcileCount, 0);
       assert.deepEqual(relaunchReasons, ["wslBackendEnabled=false"]);
     }).pipe(Effect.provide(layer));
+  });
+  it.effect("does not run wsl.exe to list distros while the WSL backend is off", () => {
+    const layer = Layer.mergeAll(
+      DesktopAppSettings.layerTest({
+        ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+        wslBackendEnabled: false,
+      }),
+      // WSL was available at startup and was uninstalled since, so listing fails like wsl.exe does.
+      DesktopWslEnvironment.layerTest({
+        isAvailable: true,
+        distroListError: new DesktopWslEnvironment.DesktopWslDistroListError({
+          reason: "wsl.exe --list --verbose exited with code 1",
+        }),
+      }),
+      layerWslBackend(),
+      layerLifecycle([]),
+      layerUnusedLifecycleRuntime,
+    );
+    let listings = 0;
+    const countingLayer = Layer.effect(
+      DesktopWslEnvironment.DesktopWslEnvironment,
+      Effect.gen(function* () {
+        const env = yield* DesktopWslEnvironment.DesktopWslEnvironment;
+        const count = Effect.sync(() => {
+          listings += 1;
+        });
+        return DesktopWslEnvironment.DesktopWslEnvironment.of({
+          ...env,
+          listDistros: Effect.andThen(count, env.listDistros),
+          probeDistros: Effect.andThen(count, env.probeDistros),
+        });
+      }),
+    ).pipe(Layer.provideMerge(layer));
+
+    return Effect.gen(function* () {
+      const state = yield* invokeGetWslState;
+      assert.equal(state.enabled, false);
+      assert.deepEqual(state.distros, []);
+      assert.equal(listings, 0);
+    }).pipe(Effect.provide(countingLayer));
   });
 });
