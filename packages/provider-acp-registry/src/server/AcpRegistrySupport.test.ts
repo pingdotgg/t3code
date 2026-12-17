@@ -492,7 +492,7 @@ describe("AcpRegistrySupport", () => {
     );
   });
 
-  it.effect("prunes superseded npm installs on the next start, not during an upgrade", () => {
+  it.effect("prunes superseded npm installs on a start no other server shares", () => {
     let current = makeAgent({ npx: { package: "@example/acp@1.0.0" } });
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -501,11 +501,13 @@ describe("AcpRegistrySupport", () => {
       });
       const toolchain = yield* makeFakeNpmToolchain(cacheDir);
       yield* fileSystem.remove(`${cacheDir}/tools/example-agent`, { recursive: true });
-      const makeCatalog = AcpRegistrySupport.makeAcpRegistryCatalog({
-        cacheDir,
-        toolsDir: `${cacheDir}/tools`,
-        registryUrl,
-      }).pipe(Effect.provideService(HostProcess.Environment, toolchain.environment));
+      const makeCatalog = (isToolsDirShared = false) =>
+        AcpRegistrySupport.makeAcpRegistryCatalog({
+          cacheDir,
+          toolsDir: `${cacheDir}/tools`,
+          registryUrl,
+          isToolsDirShared: Effect.succeed(isToolsDirShared),
+        }).pipe(Effect.provideService(HostProcess.Environment, toolchain.environment));
       const installedVersions = fileSystem
         .readDirectory(`${cacheDir}/tools/example-agent`)
         .pipe(Effect.map((entries) => entries.toSorted()));
@@ -527,12 +529,15 @@ describe("AcpRegistrySupport", () => {
           .pipe(Effect.scoped);
       });
 
-      const running = yield* makeCatalog;
+      const running = yield* makeCatalog();
       yield* resolveVersion(running, "1.0.0");
       yield* resolveVersion(running, "2.0.0");
       expect(yield* installedVersions).toEqual(["1.0.0", "2.0.0"]);
 
-      yield* resolveVersion(yield* makeCatalog, "2.0.0");
+      yield* resolveVersion(yield* makeCatalog(true), "2.0.0");
+      expect(yield* installedVersions).toEqual(["1.0.0", "2.0.0"]);
+
+      yield* resolveVersion(yield* makeCatalog(), "2.0.0");
       expect(yield* installedVersions).toEqual(["2.0.0"]);
     }).pipe(
       Effect.scoped,

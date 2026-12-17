@@ -569,11 +569,13 @@ const layer = (options: AcpRegistryCatalogOptions) =>
 export const layerFromHost = Layer.merge(
   Layer.unwrap(
     Effect.gen(function* () {
-      const { paths } = yield* ProviderHost.ProviderHost;
+      const { paths, isBaseDirShared } = yield* ProviderHost.ProviderHost;
       const path = yield* Path.Path;
       return layer({
         cacheDir: paths.providerStatusCacheDir,
         toolsDir: path.join(paths.baseDir, "tools"),
+        // A host that cannot tell may share the tools with a running server.
+        isToolsDirShared: isBaseDirShared ?? Effect.succeed(true),
         // Beside the built-in driver's runtime temp, short for Windows' 260-character path limit.
         runtimeTempDir: path.join(paths.stateDir, "antigravity-tmp", "acp-registry"),
       });
@@ -587,6 +589,8 @@ export interface AcpRegistryCatalogOptions {
   readonly toolsDir: string;
   /** Owns the temp files of agents whose unpacker cannot clean up after a kill. */
   readonly runtimeTempDir?: string;
+  /** Whether another process may be running installs from `toolsDir`; old npm installs stay while it does. */
+  readonly isToolsDirShared?: Effect.Effect<boolean>;
   readonly registryUrl?: string;
 }
 
@@ -1535,7 +1539,9 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   );
 
   // Every registry version installs into its own directory, so upgrades leave the old ones behind.
-  // They are pruned only at startup: an open terminal keeps its old bin directory on PATH.
+  // They are pruned only at startup, and only while no other server shares the tools: an open
+  // terminal keeps its old bin directory on PATH, and a session keeps running its version.
+  const isToolsDirShared = input.isToolsDirShared ?? Effect.succeed(false);
   const pruneNpmInstalls = Effect.fn("AcpRegistryCatalog.pruneNpmInstalls")(function* (
     agentId: string,
     keptVersions: ReadonlySet<string>,
@@ -1582,7 +1588,10 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     Effect.forEach(
       npmReceiptVersions,
       ([agentId, keptVersions]) =>
-        pruneNpmInstalls(agentId, keptVersions).pipe(
+        isToolsDirShared.pipe(
+          Effect.flatMap((shared) =>
+            shared ? Effect.void : pruneNpmInstalls(agentId, keptVersions),
+          ),
           Effect.ensuring(installPermit(agentId).release(1)),
         ),
       { discard: true },
