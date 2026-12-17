@@ -1929,19 +1929,26 @@ export function searchSettings(
   if (normalizedQuery.length === 0) return [];
   const queryTokens = normalizedQuery.split(" ");
 
+  // Section and navigation labels repeat for every setting on a page.
+  const sectionFields = new Map<SettingsPath, string[]>();
   return settingsForThisPlatform(items)
     .flatMap((item, index) => {
       const title = normalizeSearchText(mSource(item.title));
       // The title as displayed, so search also works in the active language.
       const displayedTitle = normalizeSearchText(translate(item.title));
-      const navLabel = SETTINGS_NAV_LABELS[item.to];
-      const displayedNavLabel = translate(navLabel);
+      let section = sectionFields.get(item.to);
+      if (!section) {
+        section = [
+          normalizeSearchText(SETTINGS_SECTION_LABELS[item.to]),
+          normalizeSearchText(translate(SETTINGS_SECTION_LABELS[item.to])),
+          normalizeSearchText(translate(SETTINGS_NAV_LABELS[item.to])),
+        ];
+        sectionFields.set(item.to, section);
+      }
       const fields = [
         title,
-        normalizeSearchText(SETTINGS_SECTION_LABELS[item.to]),
         displayedTitle,
-        normalizeSearchText(translate(SETTINGS_SECTION_LABELS[item.to])),
-        normalizeSearchText(displayedNavLabel),
+        ...section,
         ...(item.searchTerms ?? []).map((term) => normalizeSearchText(mSource(term))),
         ...(item.searchTerms ?? []).map((term) => normalizeSearchText(translate(term))),
       ];
