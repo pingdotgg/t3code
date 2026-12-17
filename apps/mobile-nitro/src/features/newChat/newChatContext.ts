@@ -42,6 +42,27 @@ export const newChatTargetsAtom = Atom.make((get) =>
   ),
 ).pipe(Atom.withLabel("nitro:new-chat-targets"));
 
+type NewChatTarget = Atom.Type<typeof newChatTargetsAtom>[number];
+
+/** The draft's environment, else the first connected one in catalog order, else the first. */
+export function selectNewChatTarget(
+  environmentId: EnvironmentId | null,
+  targets: ReadonlyArray<NewChatTarget>,
+  catalogIds: Iterable<EnvironmentId>,
+): NewChatTarget | null {
+  const targetById = new Map(targets.map((entry) => [entry.environmentId, entry]));
+  const defaultTargets = [...catalogIds].flatMap((id) => {
+    const entry = targetById.get(id);
+    return entry !== undefined ? [entry] : [];
+  });
+  return (
+    (environmentId !== null ? targetById.get(environmentId) : undefined) ??
+    defaultTargets.find((entry) => entry.connected) ??
+    defaultTargets[0] ??
+    null
+  );
+}
+
 /** The project a draft opens on: the one with the latest thread, else the first listed. */
 function useDefaultProject(
   environmentId: EnvironmentId | null,
@@ -102,16 +123,7 @@ export function useNewChatContext(draft: NewChatDraft) {
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const targets = useAtomValue(newChatTargetsAtom);
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
-  const targetById = new Map(targets.map((entry) => [entry.environmentId, entry]));
-  const defaultTargets = [...catalog.entries.keys()].flatMap((id) => {
-    const entry = targetById.get(id);
-    return entry !== undefined ? [entry] : [];
-  });
-  const target =
-    (draft.environmentId !== null ? targetById.get(draft.environmentId) : undefined) ??
-    defaultTargets.find((entry) => entry.connected) ??
-    defaultTargets[0] ??
-    null;
+  const target = selectNewChatTarget(draft.environmentId, targets, catalog.entries.keys());
   const environmentId = target?.environmentId ?? null;
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const environmentAllProjects = allProjects.filter(
