@@ -254,6 +254,52 @@ describe("pull request body segmentation", () => {
     }
   });
 
+  it("hides media in a comment that opens after prose, and only there", () => {
+    const old = "https://example.org/old.mp4";
+    const live = { id: "attachment:1", kind: "attachment", url: old, media: "video" };
+    for (const hidden of [old, `TODO\n${old}`, `<video src="${old}"></video>`]) {
+      const comment = `Release preview <!--\n${hidden}\n-->`;
+      expect(split(`${comment}\n\nhttps://example.org/new.mp4`)).toEqual([
+        { id: "markdown:0", kind: "markdown", text: comment, sourceOffset: 0 },
+        { ...live, url: "https://example.org/new.mp4" },
+      ]);
+    }
+    // A code span, an escape, a closed comment or a heading that ends the paragraph: no comment.
+    for (const [prose, after] of [
+      ["Preview `<!--`", "-->"],
+      [String.raw`Preview \<!--`, "-->"],
+      ["Preview <!-- note -->", "-->"],
+      ["Preview <!--", "# Heading -->"],
+    ] as const) {
+      expect(split(`${prose}\n${old}\n${after}`)).toEqual([
+        { id: "markdown:0", kind: "markdown", text: prose, sourceOffset: 0 },
+        live,
+        { id: "markdown:2", kind: "markdown", text: after, sourceOffset: prose.length + 29 },
+      ]);
+    }
+  });
+
+  it("asks for no parse of a body whose unclosed openers would make it slow", () => {
+    const old = "https://example.org/old.mp4";
+    const run = `Preview ${"<!-- ".repeat(3000)}`;
+    const heading = "# Heading -->";
+    const comment = `Note <!--\n${old}\n-->`;
+    // Only a parse can hide the second video, so lifting it shows that none ran.
+    const body = `${run}\n${old}\n${heading}\n\n${comment}`;
+    expect(split(body)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: run.trimEnd(), sourceOffset: 0 },
+      { id: "attachment:1", kind: "attachment", url: old, media: "video" },
+      {
+        id: "markdown:2",
+        kind: "markdown",
+        text: `${heading}\n\nNote <!--`,
+        sourceOffset: run.length + old.length + 2,
+      },
+      { id: "attachment:3", kind: "attachment", url: old, media: "video" },
+      { id: "markdown:4", kind: "markdown", text: "-->", sourceOffset: body.length - 3 },
+    ]);
+  });
+
   it.each([["a whitespace run inside a line", `a${" ".repeat(1_000_000)}b`]])(
     "splits %s in one pass",
     (_case, body) => {
