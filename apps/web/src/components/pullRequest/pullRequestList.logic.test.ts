@@ -1,4 +1,8 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  mergePullRequestLists,
+  type EnvironmentPullRequestEntry,
+} from "@t3tools/client-runtime/pull-request-list-merge";
 import type {
   EnvironmentId,
   ProjectId,
@@ -14,7 +18,6 @@ import {
   findProjectForRepository,
   matchesPullRequestFilters,
   matchesPullRequestQuery,
-  mergePullRequestLists,
   samePullRequestListCursors,
   pullRequestEntryKey,
   groupPullRequestsByInvolvement,
@@ -25,7 +28,6 @@ import {
   pullRequestAuthorChoices,
   rankPullRequestMatches,
   rankPullRequestsByMergeReadiness,
-  type EnvironmentPullRequestEntry,
   applyPullRequestOverrides,
   settlePullRequestOverrides,
 } from "./pullRequestList.logic";

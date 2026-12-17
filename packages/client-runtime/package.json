@@ -68,6 +68,10 @@
       "types": "./src/composerThreadItems.ts",
       "default": "./src/composerThreadItems.ts"
     },
+    "./composer-shortcut-context": {
+      "types": "./src/composerShortcutContext.ts",
+      "default": "./src/composerShortcutContext.ts"
+    },
     "./composer-model-mentions": {
       "types": "./src/composerModelMentions.ts",
       "default": "./src/composerModelMentions.ts"
@@ -640,6 +644,10 @@
       "types": "./src/work-log/threadFeed.ts",
       "default": "./src/work-log/threadFeed.ts"
     },
+    "./work-log/entry-icon": {
+      "types": "./src/work-log/entryIcon.ts",
+      "default": "./src/work-log/entryIcon.ts"
+    },
     "./work-log/presentation": {
       "types": "./src/work-log/presentation.ts",
       "default": "./src/work-log/presentation.ts"
@@ -671,6 +679,10 @@
     "./change-request-links": {
       "types": "./src/changeRequestLinks.ts",
       "default": "./src/changeRequestLinks.ts"
+    },
+    "./thread-link-picker": {
+      "types": "./src/threadLinkPicker.ts",
+      "default": "./src/threadLinkPicker.ts"
     },
     "./thread-pull-requests": {
       "types": "./src/threadPullRequests.ts",
@@ -783,6 +795,10 @@
     "./pull-request-reply": {
       "types": "./src/pullRequestReply.ts",
       "default": "./src/pullRequestReply.ts"
+    },
+    "./pull-request-list-merge": {
+      "types": "./src/pullRequestListMerge.ts",
+      "default": "./src/pullRequestListMerge.ts"
     },
     "./issue-presentation": {
       "types": "./src/issuePresentation.ts",
