@@ -1562,6 +1562,25 @@ export function isQueuedProviderThreadPlaceholder(
   );
 }
 
+/** Whether a provider thread update makes its provider thread the app thread's active one. */
+export function providerThreadUpdateSelectsThread(
+  event: {
+    readonly keepsActiveProviderThread?: true | undefined;
+    readonly payload: Pick<
+      OrchestrationV2ProviderThread,
+      "id" | "status" | "firstRunOrdinal" | "nativeThreadRef" | "providerSessionId"
+    >;
+  },
+  activeProviderThreadId: ProviderThreadId | null,
+): boolean {
+  if (isQueuedProviderThreadPlaceholder(event.payload)) return false;
+  return (
+    event.keepsActiveProviderThread !== true ||
+    activeProviderThreadId === null ||
+    activeProviderThreadId === event.payload.id
+  );
+}
+
 export const OrchestrationV2RuntimeRequest = Schema.Struct({
   id: RuntimeRequestId,
   nodeId: NodeId,
@@ -2575,6 +2594,9 @@ export const OrchestrationV2DomainEvent = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
     type: Schema.Literal("provider-thread.updated"),
+    // Written outside a run's live turn (a late roster, release or restart cleanup): it reports on
+    // its own provider thread and must not take the app thread back from one that took over.
+    keepsActiveProviderThread: Schema.optional(Schema.Literal(true)),
     payload: OrchestrationV2ProviderThread,
   }),
   Schema.Struct({
@@ -3456,6 +3478,7 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,
     type: Schema.Literal("provider-thread.updated"),
+    keepsActiveProviderThread: Schema.optional(Schema.Literal(true)),
     payload: OrchestrationV2ProviderThreadJson,
   }),
   Schema.Struct({

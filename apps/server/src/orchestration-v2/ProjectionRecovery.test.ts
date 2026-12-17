@@ -799,6 +799,69 @@ it.effect("includes shared sessions and provider-owned background rosters in rec
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("startup clears a former provider's roster without undoing a handoff", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+    const eventStore = yield* EventStore.EventStoreV2;
+    const now = yield* DateTime.now;
+    const threadId = yield* createThread("handoff-roster");
+    const providerThread = (name: string) => ({
+      id: ProviderThreadId.make(`provider-thread:${threadId}:${name}`),
+      appThreadId: threadId,
+      ownerNodeId: null,
+      driver,
+      providerInstanceId,
+      providerSessionId: null,
+      nativeThreadRef: null,
+      nativeConversationHeadRef: null,
+      status: "idle" as const,
+      firstRunOrdinal: null,
+      lastRunOrdinal: null,
+      handoffIds: [],
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const previous = {
+      ...providerThread("previous"),
+      pendingBackgroundTasks: [{ taskId: "background", kind: "command" as const, awaited: true }],
+    };
+    const target = providerThread("target");
+    for (const payload of [previous, target]) {
+      yield* projections.apply({
+        id: EventId.make(`event:${payload.id}`),
+        type: "provider-thread.updated",
+        threadId,
+        driver,
+        providerInstanceId,
+        occurredAt: now,
+        payload,
+      });
+    }
+    const before = yield* projections.getThreadProjection(threadId);
+    assert.equal(before.thread.activeProviderThreadId, target.id);
+
+    yield* recovery.reconcile("startup");
+
+    const stored = yield* projections.getThreadProjection(threadId);
+    assert.equal(stored.thread.activeProviderThreadId, target.id);
+    assert.deepEqual(
+      stored.providerThreads.find((candidate) => candidate.id === previous.id)
+        ?.pendingBackgroundTasks,
+      [],
+    );
+    // Clients replay stored events, so the event must still say it selects nothing.
+    const replayed = Array.from(
+      yield* eventStore.read({ threadId }).pipe(Stream.runCollect),
+    ).reduce(
+      (projection, { event }) => ProjectionStore.applyToProjection(projection, event),
+      before,
+    );
+    assert.equal(replayed.thread.activeProviderThreadId, target.id);
+  }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
 it.effect("bounds streaming recovery reads by candidate runs and preserves message ordering", () =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;

@@ -205,6 +205,7 @@ export interface ProviderEventIngestInput {
   readonly rawEventId?: RawEventId;
   readonly event: ProviderAdapter.ProviderAdapterEvent;
   readonly analyticsContext?: ProviderTurnAnalyticsContext;
+  readonly keepsActiveProviderThread?: true;
 }
 
 export interface ProviderEventIngestorV2Shape {
@@ -294,6 +295,7 @@ export const layer: Layer.Layer<
           readonly runId?: RunId | null;
           readonly nodeId?: NodeId | null;
           readonly occurredAt?: DateTime.Utc;
+          readonly keepsActiveProviderThread?: true | undefined;
         },
       ) {
         const threadId = payloadInput.threadId ?? input.threadId;
@@ -314,6 +316,7 @@ export const layer: Layer.Layer<
             rawEventId: input.rawEventId,
             occurredAt,
             payload: payloadInput.payload,
+            keepsActiveProviderThread: payloadInput.keepsActiveProviderThread,
           }),
         );
       });
@@ -668,6 +671,12 @@ export const layer: Layer.Layer<
                 type: "provider-thread.updated",
                 threadId,
                 payload: input.event.providerThread,
+                // No live root turn stands behind a session-scoped snapshot or one from a run
+                // whose turn ended, so another provider may own the app thread by now.
+                keepsActiveProviderThread:
+                  input.event.sessionScoped === true || input.keepsActiveProviderThread === true
+                    ? true
+                    : undefined,
               });
               return input.event.retainedNativeTurnIds === undefined
                 ? [updated]

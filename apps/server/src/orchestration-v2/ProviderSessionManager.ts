@@ -1409,6 +1409,7 @@ export const layerWithOptions = (
                 driver: providerThread.driver,
                 providerInstanceId: providerThread.providerInstanceId,
                 occurredAt: now,
+                keepsActiveProviderThread: true,
                 payload: {
                   ...providerThread,
                   pendingBackgroundTasks: remaining,

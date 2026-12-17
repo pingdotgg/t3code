@@ -139,6 +139,77 @@ describe("ProviderContinuationService", () => {
   );
 
   it.effect(
+    "after a handoff, sends the notice as text through the adapter's guard, then retires its wake",
+    () =>
+      Effect.gen(function* () {
+        yield* createThread(threadId);
+        const now = yield* DateTime.now;
+        const handoffTarget = ProviderThreadId.make("provider-thread:handoff-target");
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            {
+              id: EventId.make("evt:handoff-target"),
+              type: "provider-thread.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: handoffTarget,
+                appThreadId: threadId,
+                ownerNodeId: null,
+                driver,
+                providerInstanceId: instanceId,
+                providerSessionId: null,
+                nativeThreadRef: null,
+                nativeConversationHeadRef: null,
+                status: "idle",
+                firstRunOrdinal: null,
+                lastRunOrdinal: null,
+                handoffIds: [],
+                forkedFrom: null,
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+        // As adapters do: the guard and the clear share one permit and one piece of wake state.
+        const permit = yield* Semaphore.make(1);
+        const wake = yield* Ref.make({ current: true, retired: 0 });
+        const retired = yield* Deferred.make<void>();
+        yield* (yield* ProviderContinuationRequests.ProviderContinuationRequests).offer({
+          threadId,
+          providerThreadId,
+          driver,
+          detail: null,
+          dispatchIfCurrent: (dispatch) =>
+            permit.withPermit(
+              Effect.gen(function* () {
+                if (!(yield* Ref.get(wake)).current) return Option.none();
+                return Option.some(yield* dispatch);
+              }),
+            ),
+          clearIfCurrent: () =>
+            permit.withPermit(
+              Ref.update(wake, (state) => ({ current: false, retired: state.retired + 1 })).pipe(
+                Effect.andThen(Deferred.succeed(retired, undefined)),
+              ),
+            ),
+        });
+        yield* Deferred.await(retired);
+
+        const projection = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(
+          threadId,
+        );
+        assert.deepEqual(
+          projection.messages.map((message) => message.creationSource),
+          ["server"],
+        );
+        assert.equal((yield* Ref.get(wake)).retired, 1);
+        assert.equal(projection.thread.activeProviderThreadId, handoffTarget);
+      }).pipe(Effect.provide(harnessLayer("continuation-after-handoff")), Effect.scoped),
+  );
+
+  it.effect(
     "a project-disabled instance refuses a delegated-completion wake exactly once, disposes it, and never retries",
     () =>
       Effect.gen(function* () {

@@ -1,7 +1,7 @@
 import { applyThreadPullRequestLinkUpdate } from "../threadPullRequests.ts";
 import {
   applyOrchestrationV2ThreadVisit,
-  isQueuedProviderThreadPlaceholder,
+  providerThreadUpdateSelectsThread,
 } from "@t3tools/contracts";
 import type {
   MessageId,
@@ -460,7 +460,7 @@ export function applyOrchestrationV2ProjectionEvent(
         ...base,
         thread:
           event.payload.appThreadId === base.thread.id &&
-          !isQueuedProviderThreadPlaceholder(event.payload)
+          providerThreadUpdateSelectsThread(event, base.thread.activeProviderThreadId)
             ? { ...base.thread, activeProviderThreadId: event.payload.id }
             : base.thread,
         providerThreads: upsertEntity(base.providerThreads, event.payload),

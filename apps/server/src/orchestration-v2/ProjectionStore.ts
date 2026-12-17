@@ -70,6 +70,7 @@ import {
   idleCompactionOf,
   isProviderNativeSubagentThread,
   isQueuedProviderThreadPlaceholder,
+  providerThreadUpdateSelectsThread,
   OrchestrationV2AppThreadJson as OrchestrationV2AppThreadJsonSchema,
   OrchestrationV2CheckpointJson as OrchestrationV2CheckpointJsonSchema,
   OrchestrationV2CheckpointScopeJson as OrchestrationV2CheckpointScopeJsonSchema,
@@ -1495,7 +1496,7 @@ export function applyToProjection(
         ...base,
         thread:
           event.payload.appThreadId === base.thread.id &&
-          !isQueuedProviderThreadPlaceholder(event.payload)
+          providerThreadUpdateSelectsThread(event, base.thread.activeProviderThreadId)
             ? {
                 ...base.thread,
                 activeProviderThreadId: event.payload.id,
@@ -3521,8 +3522,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               `,
                 );
                 const threadRow = threadRows[0];
-                if (threadRow !== undefined) {
-                  const thread = yield* decodeThreadPayload(threadRow.payload_json);
+                const thread =
+                  threadRow === undefined
+                    ? undefined
+                    : yield* decodeThreadPayload(threadRow.payload_json);
+                if (
+                  thread !== undefined &&
+                  providerThreadUpdateSelectsThread(event, thread.activeProviderThreadId)
+                ) {
                   const updatedThread = {
                     ...thread,
                     activeProviderThreadId: event.payload.id,

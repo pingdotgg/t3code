@@ -2010,6 +2010,7 @@ export const layer: Layer.Layer<
             ...(isRootProviderThreadUpdate
               ? rootTerminalAlreadySeen
                 ? {
+                    keepsActiveProviderThread: true as const,
                     writeIfProviderThreadOwner: {
                       providerThreadId: input.providerThread.id,
                       runId: input.run.id,

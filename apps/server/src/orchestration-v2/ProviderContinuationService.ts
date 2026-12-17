@@ -237,6 +237,11 @@ export const layer = Layer.effectDiscard(
           yield* clearRetryAttempt(retryKey);
           return;
         }
+        // Another provider owns the thread now. It cannot ingest what the requester buffered, so it
+        // gets the notice as text and the requester's wake is retired once the notice is committed.
+        const handedOff =
+          projection.thread.activeProviderThreadId !== null &&
+          projection.thread.activeProviderThreadId !== request.providerThreadId;
         const messageId =
           request.messageId ??
           (yield* ids.allocate.message({
@@ -260,9 +265,20 @@ export const layer = Layer.effectDiscard(
             dispatchMode: { type: "queue_after_active" },
             createdBy: "agent",
             // Only buffered wakes use creationSource "provider"; Claude would drain an empty buffer instead of prompting message_text.
-            creationSource: request.delivery === "message_text" ? "server" : "provider",
+            creationSource:
+              request.delivery === "message_text" || handedOff ? "server" : "provider",
           })
-          .pipe(Effect.tap((dispatched) => releaseIfNeverStarted(request, messageId, dispatched)));
+          .pipe(
+            Effect.tap((dispatched) =>
+              handedOff ? Effect.void : releaseIfNeverStarted(request, messageId, dispatched),
+            ),
+          );
+        // After the adapter's guard returns: its guard reads the state the clear resets, and both
+        // can take the same permit.
+        const retireHandedOffWake =
+          handedOff && request.clearIfCurrent !== undefined
+            ? request.clearIfCurrent()
+            : Effect.void;
         // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.
         const logInstanceDisabled = (
           error: ThreadManagementService.ThreadManagementProviderInstanceDisabledError,
@@ -279,6 +295,7 @@ export const layer = Layer.effectDiscard(
           );
         if (request.dispatchIfCurrent === undefined) {
           yield* dispatch.pipe(
+            Effect.andThen(retireHandedOffWake),
             Effect.catchTags({
               ThreadManagementProviderInstanceDisabledError: logInstanceDisabled,
             }),
@@ -286,6 +303,9 @@ export const layer = Layer.effectDiscard(
           return;
         }
         yield* request.dispatchIfCurrent(dispatch).pipe(
+          Effect.tap((dispatched) =>
+            Option.isSome(dispatched) ? retireHandedOffWake : Effect.void,
+          ),
           Effect.catchTags({
             ThreadManagementProviderInstanceDisabledError: logInstanceDisabled,
           }),
