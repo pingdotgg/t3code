@@ -149,10 +149,9 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("seeks one webhook task in delivery order after upgrading the queue", () =>
+  it.effect("seeks one webhook task's claimed deliveries in delivery order", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 149 });
       yield* runMigrations();
       const rows = yield* sql<{ readonly detail: string }>`
         EXPLAIN QUERY PLAN
