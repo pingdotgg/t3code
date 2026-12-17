@@ -14,12 +14,12 @@ import { searchThreadList } from "./threadList.ts";
 
 import {
   createThreadSearchResultsAtomFamily,
+  makeThreadOpenLedger,
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
   makeThreadSearchKey,
   nextShownOrder,
   threadSearchMatchKey,
-  threadSearchSubject,
   threadTitleMatchesQuery,
 } from "./threadSearch.ts";
 
@@ -324,17 +324,18 @@ it("marks untouched automated threads and settled/pinned flags in subjects", () 
     settledOverride: "settled" as const,
     pinnedAt: "2026-10-02T00:00:00.000Z",
   };
-  const subject = threadSearchSubject(base, "App", "Laptop");
+  const subject = makeThreadOpenLedger().subject(base, "App", "Laptop");
   expect(subject.untouchedAutomated).toBe(true);
   expect(subject.settled).toBe(true);
   expect(subject.pinned).toBe(true);
 
   // An empty brand-new thread or a human-authored thread is not marked untouched automated.
   expect(
-    threadSearchSubject({ ...base, latestUserMessageAt: null }, "App", "Laptop").untouchedAutomated,
+    makeThreadOpenLedger().subject({ ...base, latestUserMessageAt: null }, "App", "Laptop")
+      .untouchedAutomated,
   ).toBeUndefined();
   expect(
-    threadSearchSubject(
+    makeThreadOpenLedger().subject(
       { ...base, latestUserAuthoredMessageAt: "2026-10-01T00:05:00.000Z" },
       "App",
       "Laptop",

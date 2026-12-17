@@ -104,12 +104,12 @@ export function resolveMessageMedia(
     return { kind: "unavailable", alt };
   }
 
-  // Non-media workspace files embedded with `![](...)` (e.g. `.pdf`, `.ts`) stay file links like RN.
+  // Non-media workspace files embedded with `![](...)` (e.g. `.pdf`, `Makefile`) stay file links like RN.
   if (classified._tag === "WorkspaceFile") {
     const basename = fileBasename(classified.path);
     const dot = basename.lastIndexOf(".");
     const ext = dot >= 0 ? basename.slice(dot).toLowerCase() : "";
-    if (ext.length > 0 && mediaMimeTypeFromExtension(ext) === null) {
+    if (mediaMimeTypeFromExtension(ext) === null) {
       return { kind: "file-link", href: normalized, label: alt || basename };
     }
   }

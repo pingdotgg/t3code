@@ -124,6 +124,9 @@ const IGNORED_FILES_LIMIT = 200;
 /** Paths sent to one `git check-ignore` call when labelling a folder's children. */
 const IGNORE_CHECK_CHUNK_SIZE = 1000;
 
+/** Below this many files, another Git process can cost more than the index lookups it saves. */
+const MIN_FILES_FOR_TRACKED_LOOKUP = 100;
+
 /** Children classified at once when listing a folder; each symlink costs a realpath and a stat. */
 const SYMLINK_RESOLVE_BATCH_SIZE = 64;
 
@@ -160,6 +163,9 @@ const SYMLINK_TARGET_STAT_TIMEOUT = Duration.seconds(1);
 // A timed-out stat cannot be cancelled and keeps a libuv worker (4 by default) busy,
 // so cap target stats in flight to leave most of the pool to other fs work.
 const MAX_PENDING_SYMLINK_TARGET_STATS = 2;
+// Passive post-turn refreshes rescan live indexes; retire variants not searched recently
+// instead of rebuilding them after every turn for the full idle TTL.
+const PASSIVE_REFRESH_ACTIVE_WINDOW = Duration.minutes(2);
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -193,6 +199,7 @@ export const make = Effect.gen(function* () {
   // from the last search, not the last refresh.
   const lastSearchedAt = new Map<string, number>();
   const indexIdleMillis = Duration.toMillis(WorkspaceSearchIndex.WORKSPACE_INDEX_IDLE_TTL);
+  const passiveRefreshActiveMillis = Duration.toMillis(PASSIVE_REFRESH_ACTIVE_WINDOW);
   const markSearched = (indexKey: string, now: number) => {
     // A record older than the timeout counts the same as none, so it can go.
     for (const [key, searchedAt] of lastSearchedAt) {
@@ -211,8 +218,12 @@ export const make = Effect.gen(function* () {
         if (!(yield* RcMap.has(workspaceSearchIndexes.rcMap, indexKey))) {
           continue;
         }
-        const searchedAt = lastSearchedAt.get(indexKey) ?? 0;
-        if ((yield* Clock.currentTimeMillis) - searchedAt >= indexIdleMillis) {
+        const searchedAt = lastSearchedAt.get(indexKey);
+        const idleLimitMillis = mode === "passive" ? passiveRefreshActiveMillis : indexIdleMillis;
+        if (
+          searchedAt === undefined ||
+          (yield* Clock.currentTimeMillis) - searchedAt >= idleLimitMillis
+        ) {
           lastSearchedAt.delete(indexKey);
           yield* workspaceSearchIndexes.invalidate(indexKey);
           continue;
@@ -306,11 +317,10 @@ export const make = Effect.gen(function* () {
         }
       }
 
+      const compare = new Intl.Collator(undefined, { numeric: true }).compare;
       return {
         parentPath,
-        entries: entries.toSorted((left, right) =>
-          left.name.localeCompare(right.name, undefined, { numeric: true }),
-        ),
+        entries: entries.toSorted((left, right) => compare(left.name, right.name)),
       };
     },
   );
@@ -403,14 +413,22 @@ export const make = Effect.gen(function* () {
         ? []
         : [relativeRoot.split(path.sep).join("/")];
     });
+    const isFile = (candidate: string) =>
+      Effect.promise(async () => {
+        const stat = await NodeFSP.stat(path.join(realCwd, candidate)).catch(() => null);
+        return stat?.isFile() ? candidate : null;
+      });
+    // A pasted workspace-relative path may already name the worktree. A checkout can also
+    // hold a directory of its own name, so a miss still searches inside each worktree.
+    if (
+      worktreeRoots.some((root) => relativePath.startsWith(`${root}/`)) &&
+      (yield* isFile(relativePath)) !== null
+    ) {
+      return [{ path: relativePath, kind: "file" } satisfies ProjectEntry];
+    }
     const matches = yield* Effect.forEach(
       worktreeRoots,
-      (relativeRoot) =>
-        Effect.promise(async () => {
-          const candidate = `${relativeRoot}/${relativePath}`;
-          const stat = await NodeFSP.stat(path.join(realCwd, candidate)).catch(() => null);
-          return stat?.isFile() ? candidate : null;
-        }),
+      (root) => isFile(`${root}/${relativePath}`),
       { concurrency: "unbounded" },
     );
     return matches
@@ -587,7 +605,34 @@ export const make = Effect.gen(function* () {
         // `[id]/page.tsx` counts as tracked when `i/page.tsx` is. status takes literal pathspecs.
         const isGlobPath = (entryPath: string) => /[*?[\\]/.test(entryPath);
         const ignored = new Set<string>();
-        const plainPaths = entries.map((entry) => entry.path).filter((p) => !isGlobPath(p));
+        let plainPaths: string[] = [];
+        let plainFileCount = 0;
+        for (const entry of entries) {
+          if (isGlobPath(entry.path)) continue;
+          plainPaths.push(entry.path);
+          if (entry.kind === "file") plainFileCount++;
+        }
+        // check-ignore scans the index per path. A single glob lists only direct tracked files,
+        // even at the root. Keep the index for the rest: it can hold skip-worktree .gitignore files.
+        if (!throughSymlink && plainFileCount >= MIN_FILES_FOR_TRACKED_LOOKUP) {
+          const pathspec = directoryGitPath ? `:(glob)${directoryGitPath}/*` : ":(glob)*";
+          const tracked = yield* vcsProcess
+            .run({
+              operation: "WorkspaceEntries.list",
+              command: "git",
+              args: ["-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--", pathspec],
+              cwd: path.join(normalizedCwd, gitRoot),
+              allowNonZeroExit: true,
+              timeoutMs: 10_000,
+              maxOutputBytes: 1024 * 1024,
+              outputMode: "error",
+            })
+            .pipe(Effect.orElseSucceed(() => undefined));
+          if (tracked?.exitCode === 0 && !tracked.stdoutInvalidUtf8) {
+            const trackedPaths = new Set(tracked.stdout.split("\0"));
+            plainPaths = plainPaths.filter((p) => !trackedPaths.has(p.slice(gitPrefix.length)));
+          }
+        }
         for (let offset = 0; offset < plainPaths.length; offset += IGNORE_CHECK_CHUNK_SIZE) {
           const result = yield* checkIgnore(
             plainPaths.slice(offset, offset + IGNORE_CHECK_CHUNK_SIZE),

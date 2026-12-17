@@ -5,7 +5,8 @@ import {
 } from "@t3tools/client-runtime/image-attachment-size";
 import { msg } from "gt-react";
 
-import { m } from "../i18n/messages";
+import { translatableError } from "@t3tools/client-runtime/errors";
+import { base64Bytes } from "./base64";
 import { loadHeicDecoder } from "./heicDecoder";
 import {
   createCanvas,
@@ -180,10 +181,10 @@ export function readFileAsDataUrl(file: Blob): Promise<string> {
         resolve(reader.result);
         return;
       }
-      reject(new Error(m(msg("Could not read image data."))));
+      reject(translatableError(msg("Could not read image data.")));
     });
     reader.addEventListener("error", () => {
-      reject(reader.error ?? new Error(m(msg("Failed to read image."))));
+      reject(reader.error ?? translatableError(msg("Failed to read image.")));
     });
     reader.readAsDataURL(file);
   });
@@ -197,12 +198,7 @@ function dataUrlLength(blob: Blob): number {
 
 export function dataUrlToFile(dataUrl: string, name: string, mimeType: string): File {
   const payload = dataUrl.slice(dataUrl.indexOf(",") + 1);
-  const binary = atob(payload);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return new File([bytes], name, { type: mimeType });
+  return new File([base64Bytes(payload)], name, { type: mimeType });
 }
 
 function fileNameForMimeType(name: string, mimeType: string): string {
