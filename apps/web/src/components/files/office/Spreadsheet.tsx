@@ -663,8 +663,8 @@ function SpreadsheetGrid(props: {
     const followLink = (selected: CellAddr) => {
       const merge = layout.merges.find((item) => contains(item, selected));
       const cell = merge ? { row: merge.top, col: merge.left } : selected;
-      // The selected cell can be offscreen or awaiting a new frame. Keep the painted
-      // link when present, even if the sheet metadata export was truncated.
+      // A keyboard selection can be off the painted frame or ahead of its repaint,
+      // so fall back to the sheet's metadata.
       const link =
         painted?.frame.hyperlinks.find((item) => contains(item, cell)) ??
         layout.hyperlinks.find((item) => contains(item, cell));
