@@ -704,8 +704,8 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
           event.altKey ||
           event.metaKey ||
           event.ctrlKey ||
-          !(event.target instanceof HTMLElement) ||
-          event.target.dataset.citationCommentTrigger === undefined
+          !isElementOfAnyWindow(event.target) ||
+          !event.target.hasAttribute("data-citation-comment-trigger")
         ) {
           return;
         }
@@ -1882,10 +1882,9 @@ function ComposerPromptEditorTiptapInner(
             const citation = $citationEnd.nodeBefore;
             if (citation?.type.name === "composer-citation") {
               const chip = view.nodeDOM($citationEnd.pos - citation.nodeSize);
-              const commentButton =
-                chip instanceof HTMLElement
-                  ? chip.querySelector<HTMLElement>("[data-citation-comment-trigger]")
-                  : null;
+              const commentButton = isElementOfAnyWindow(chip)
+                ? chip.querySelector<HTMLElement>("[data-citation-comment-trigger]")
+                : null;
               if (commentButton) {
                 event.preventDefault();
                 event.stopPropagation();
