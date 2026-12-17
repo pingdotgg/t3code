@@ -1,5 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, TurnItemId } from "@t3tools/contracts";
+import {
+  ChatAttachmentId,
+  ChatImageAttachment,
+  ComposerContextId,
+  type OrchestrationMessageContext,
+  type OrchestrationV2ThreadProjection,
+  ProviderInstanceId,
+  TurnItemId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -203,6 +211,141 @@ describe("Spec: Selection Restart & Account Switches", () => {
                 assert.equal(returned?.id, originalProviderThreadId);
                 assert.equal(returned?.providerInstanceId, primaryId);
                 assert.isEmpty(p.contextHandoffs);
+              }),
+            ]),
+      );
+    },
+  );
+
+  it.effect.each(["text", "image", "terminal"] as const)(
+    "a mid-run account switch requeues a held steer only when the handoff omits content (%s)",
+    (kind) => {
+      const capabilities = {
+        sessions: {
+          supportsMultipleProviderThreadsPerSession: false,
+          supportsModelSwitchInSession: false,
+        },
+      };
+      const primarySelection = { instanceId: primaryId, model: "gpt-5.4" };
+      const shadowSelection = { instanceId: shadowId, model: "gpt-5.4" };
+      const story = Story.make({
+        name: `held-steer-${kind}`,
+        defaultModel: primarySelection,
+        providers: {
+          codex_primary: {
+            driver: "codex",
+            capabilities,
+            continuationKey: "codex:home:/primary",
+          },
+          codex_shadow: {
+            driver: "codex",
+            capabilities,
+            continuationKey: "codex:home:/shadow",
+          },
+        },
+      });
+      const { codex_primary: primary, codex_shadow: shadow } = story.providers;
+      const t1 = Thread.ref(`held-steer-${kind}`);
+      const image = ChatImageAttachment.make({
+        type: "image",
+        id: ChatAttachmentId.make("held-image-12345678-1234-1234-1234-123456789abc"),
+        name: "held.png",
+        mimeType: "image/png",
+        sizeBytes: 4,
+      });
+      const steer = Thread.steer(
+        t1,
+        kind === "terminal"
+          ? "held steer [Terminal 1 lines 1-1](t3-context://v1/terminal/ctx_held)"
+          : "held steer",
+        { attachments: kind === "image" ? [image] : [] },
+      );
+      const terminalContext: OrchestrationMessageContext = {
+        version: 1,
+        records: [
+          {
+            version: 1,
+            contextId: ComposerContextId.make("ctx_held"),
+            kind: "terminal",
+            label: "Terminal 1 lines 1-1",
+            terminalId: "term-1",
+            terminalLabel: "Terminal 1",
+            lineStart: 1,
+            lineEnd: 1,
+            text: "held terminal output",
+          },
+        ],
+      };
+      const heldSteer =
+        kind !== "terminal" || steer.peerId !== undefined
+          ? steer
+          : {
+              ...steer,
+              build: (...args: Parameters<typeof steer.build>) =>
+                steer
+                  .build(...args)
+                  .pipe(
+                    Effect.map((command) =>
+                      command.type === "message.dispatch"
+                        ? { ...command, context: terminalContext }
+                        : command,
+                    ),
+                  ),
+            };
+      const heldRuns = (p: OrchestrationV2ThreadProjection) => {
+        const held = p.turnItems.find(
+          (item) => item.type === "user_message" && item.inputIntent === "steer",
+        );
+        return p.runs.filter(
+          (run) => held?.type === "user_message" && run.userMessageId === held.messageId,
+        );
+      };
+
+      return story(
+        Story.when(Thread.create(t1)),
+        Story.when(Thread.send(t1, "first")),
+        Story.turnStarts(t1, "first", { provider: primary }),
+        // The provider still holds this steer when the account switch hands the context away.
+        Story.when(heldSteer),
+        Story.call(primary.steerTurn, {
+          threadId: t1,
+          text: kind === "terminal" ? /held steer[\s\S]*held terminal output/ : "held steer",
+        }),
+        Story.succeed(primary.steerTurn),
+        Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+
+        Story.when(Thread.restart(t1, "second", { modelSelection: shadowSelection })),
+        Story.turnInterrupts(t1, { provider: primary }),
+        Story.turnStarts(t1, /first[\s\S]*held steer[\s\S]*second/, { provider: shadow }),
+        Story.when(Thread.queue(t1, "after", { modelSelection: shadowSelection })),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        ...(kind !== "text"
+          ? [
+              // The handoff carried only the steer's raw text, so the steer still requeues with its
+              // image or terminal output.
+              Story.turnStarts(
+                t1,
+                kind === "terminal" ? /held steer[\s\S]*held terminal output/ : /held steer/,
+                { provider: primary },
+              ),
+              Story.emit(Provider.turnCompleted(t1)),
+              Story.turnStarts(t1, /after/, { provider: shadow }),
+              Story.emit(Provider.turnCompleted(t1)),
+              Story.projection(t1, (p) => assert.lengthOf(heldRuns(p), 1)),
+            ]
+          : [
+              // The handoff carried the held steer, so the run's end must not send it again.
+              Story.turnStarts(t1, /after/, { provider: shadow }),
+              Story.emit(Provider.turnCompleted(t1)),
+              Story.projection(t1, (p) => {
+                assert.isEmpty(heldRuns(p));
+                assert.equal(
+                  p.turnItems.find(
+                    (item) => item.type === "user_message" && item.inputIntent === "steer",
+                  )?.status,
+                  "completed",
+                );
               }),
             ]),
       );
