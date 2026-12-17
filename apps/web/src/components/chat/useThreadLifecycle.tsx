@@ -795,6 +795,8 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       if (event.repeat || !activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
       const { title } = activeThreadShell;
       const threadRef = activeThreadRef;
+      // archiveThread reads the store shell, which can omit idle subagents; it would no-op silently.
+      if (readThreadShell(threadRef) === null) return false;
       void (async () => {
         const localApi = readLocalApi();
         if (getClientSettings().confirmThreadArchive && localApi) {

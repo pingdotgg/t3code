@@ -3305,6 +3305,8 @@ export default function ChatView(props: ChatViewProps) {
     // A provider that lists its own options may not offer this decision.
     if (
       !answerableApproval ||
+      event.isComposing ||
+      event.keyCode === 229 ||
       answerableApproval.options?.some((option) => option.decision === decision) === false
     )
       return false;
