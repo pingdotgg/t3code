@@ -6698,6 +6698,7 @@
       }
     ]
   ],
+  "a7f46a9411d5b492": "Impossible de changer le niveau de ponytail.",
   "e45dcf348dd8213e": "Cette connexion ne peut pas modifier les fils.",
   "4cf9f622f256004d": "Dossier de travail introuvable",
   "4a57287a5c4bd4c6": "Préparation de la machine",
@@ -9547,6 +9548,26 @@
   "27462e1470f4846e": "Préparation de la saisie vocale",
   "3711f35d0ee40449": "Ajout du contexte joint à ce message en cours.",
   "1d6c2422201ab3f4": "Renvoyez quand sa puce est résolue.",
+  "72098eda1b60a0b2": "Ouvrir la bande ponytail",
+  "0629817fab80abdd": ["dernier ", ["cost"]],
+  "7fbf580adcdfcb9e": [["reuse"], " réutilisation"],
+  "c8fad5135df89f95": "coût",
+  "c7b3d403ee0da61f": ["dernier ", ["cost"], " · ⌀ ", ["average"]],
+  "4e10c3529d9e6b8a": "jetons",
+  "cafa73502ce09dbd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tour"],
+        "other": [["count"], " tours"]
+      }
+    ]
+  ],
+  "4359663da39882db": "temps de l’agent",
+  "385d50910d7bca4f": "réutilisation",
+  "a863aef8dd01641e": [["used"], " utilisés, ", ["created"], " nouveaux"],
+  "972334b269bdd611": "Compact",
   "62a79f2a27bb1017": ["Réponse à ", ["titles"]],
   "4735b9b3b4d00deb": "En réponse à",
   "10f20fe7ed18a8e2": "Annuler la réponse",
@@ -16039,6 +16060,9 @@
   "b39959839820cb3f": "Composer les formules LaTeX, comme $x^2$ ou \\[x^2\\], dans les messages et les aperçus Markdown. La zone de saisie garde la source TeX modifiable.",
   "fbf55f7b88a7ed01": "Réinitialiser le rendu des mathématiques à la valeur par défaut",
   "742e09370bcf1022": "Afficher les formules",
+  "6a003fb6b17b0742": "Affiche Ricey, le grain de riz qui sautille en haut du compositeur.",
+  "f7cc701005d893ac": "Réinitialiser Ricey",
+  "89ec91e08dd1dab9": "Afficher Ricey",
   "d63c0bde4186681f": "Définissez la vitesse d’ouverture et de fermeture des panneaux.",
   "a7bf434e6b31c8fd": "Durée d’animation des panneaux",
   "2d88cd7fbd517a40": "Réinitialiser les animations des panneaux à la valeur par défaut",
@@ -21494,6 +21518,7 @@
   "b5c67211f1634ede": "personnaliser disposition barre latérale fil ligne carte branche worktree environnement machine projet pull request tickets terminaux agents masquer déplacer",
   "a9c3ac6e1ee4a822": "effort de raisonnement réflexion barres graphique mot libellé niveau zone de saisie",
   "d588ba32a73e7116": "latex tex katex équations formules markdown",
+  "9f3154f8150722b6": "grain de riz mascotte animal animation compositeur sautiller",
   "083607c9731cf2e5": "dev nightly dernière canal illustration pastille libellé masquer aucun",
   "d63f5cf5fed19b5b": "typographie famille taille système sans",
   "12133f2f0cd67b83": "typographie famille taille zone de saisie saisie",

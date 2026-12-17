@@ -6650,6 +6650,7 @@
       }
     ]
   ],
+  "a7f46a9411d5b492": "No se pudo cambiar el nivel de ponytail.",
   "e45dcf348dd8213e": "Esta conexión no puede cambiar hilos.",
   "4cf9f622f256004d": "Falta la carpeta de trabajo",
   "4a57287a5c4bd4c6": "Preparando la máquina",
@@ -9485,6 +9486,26 @@
   "27462e1470f4846e": "Preparando la entrada de voz",
   "3711f35d0ee40449": "Aún se está incorporando el contexto adjunto a este mensaje.",
   "1d6c2422201ab3f4": "Vuelve a enviar cuando se resuelva su chip.",
+  "72098eda1b60a0b2": "Abrir la banda de ponytail",
+  "0629817fab80abdd": ["último ", ["cost"]],
+  "7fbf580adcdfcb9e": [["reuse"], " reutilización"],
+  "c8fad5135df89f95": "coste",
+  "c7b3d403ee0da61f": ["último ", ["cost"], " · ⌀ ", ["average"]],
+  "4e10c3529d9e6b8a": "tokens",
+  "cafa73502ce09dbd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turno"],
+        "other": [["count"], " turnos"]
+      }
+    ]
+  ],
+  "4359663da39882db": "tiempo del agente",
+  "385d50910d7bca4f": "reutilización",
+  "a863aef8dd01641e": [["used"], " usados, ", ["created"], " nuevos"],
+  "972334b269bdd611": "Compacto",
   "62a79f2a27bb1017": ["Respondiendo a ", ["titles"]],
   "4735b9b3b4d00deb": "Respondiendo a",
   "10f20fe7ed18a8e2": "Cancelar respuesta",
@@ -15962,6 +15983,9 @@
   "b39959839820cb3f": "Compone matemáticas LaTeX, como $x^2$ o \\[x^2\\], en los mensajes y las vistas previas de Markdown. El cuadro de mensaje mantiene editable el código TeX.",
   "fbf55f7b88a7ed01": "Restablecer el renderizado matemático al valor predeterminado",
   "742e09370bcf1022": "Renderizar matemáticas",
+  "6a003fb6b17b0742": "Muestra a Ricey, el grano de arroz que salta por encima del compositor.",
+  "f7cc701005d893ac": "Restablecer Ricey",
+  "89ec91e08dd1dab9": "Mostrar a Ricey",
   "d63c0bde4186681f": "Define la rapidez con la que se abren y cierran los paneles.",
   "a7bf434e6b31c8fd": "Duración de la animación de los paneles",
   "2d88cd7fbd517a40": "Restablecer las animaciones de paneles al valor predeterminado",
@@ -21363,6 +21387,7 @@
   "b5c67211f1634ede": "personalizar diseño barra lateral hilo fila tarjeta línea rama worktree entorno máquina proyecto pull request incidencias terminales agentes ocultar mover",
   "a9c3ac6e1ee4a822": "esfuerzo de razonamiento pensamiento barras gráfico palabra etiqueta nivel cuadro mensaje compositor",
   "d588ba32a73e7116": "latex tex katex ecuaciones fórmulas markdown",
+  "9f3154f8150722b6": "grano de arroz mascota animación compositor saltar",
   "083607c9731cf2e5": "dev nightly latest canal ilustración píldora etiqueta ocultar ninguno",
   "d63f5cf5fed19b5b": "tipografía familia tamaño sistema sans",
   "12133f2f0cd67b83": "tipografía familia tamaño cuadro mensaje compositor entrada",

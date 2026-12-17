@@ -6521,6 +6521,7 @@
       }
     ]
   ],
+  "a7f46a9411d5b492": "Failed to switch the ponytail level.",
   "e45dcf348dd8213e": "This connection cannot change threads.",
   "4cf9f622f256004d": "Workspace folder missing",
   "4a57287a5c4bd4c6": "Preparing machine",
@@ -9342,6 +9343,26 @@
   "27462e1470f4846e": "Preparing voice input",
   "3711f35d0ee40449": "Still bringing attached context into this message.",
   "1d6c2422201ab3f4": "Send again once its chip resolves.",
+  "72098eda1b60a0b2": "Open the ponytail band",
+  "0629817fab80abdd": ["last ", ["cost"]],
+  "7fbf580adcdfcb9e": [["reuse"], " reuse"],
+  "c8fad5135df89f95": "cost",
+  "c7b3d403ee0da61f": ["last ", ["cost"], " · ⌀ ", ["average"]],
+  "4e10c3529d9e6b8a": "tokens",
+  "cafa73502ce09dbd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turn"],
+        "other": [["count"], " turns"]
+      }
+    ]
+  ],
+  "4359663da39882db": "agent time",
+  "385d50910d7bca4f": "reuse",
+  "a863aef8dd01641e": [["used"], " used, ", ["created"], " new"],
+  "972334b269bdd611": "Compact",
   "62a79f2a27bb1017": ["Replying to ", ["titles"]],
   "4735b9b3b4d00deb": "Replying to",
   "10f20fe7ed18a8e2": "Cancel reply",
@@ -15770,6 +15791,9 @@
   "b39959839820cb3f": "Typeset LaTeX math, such as $x^2$ or \\[x^2\\], in messages and Markdown previews. The composer keeps TeX source editable.",
   "fbf55f7b88a7ed01": "Reset math rendering to default",
   "742e09370bcf1022": "Render math",
+  "6a003fb6b17b0742": "Show Ricey, the rice grain that hops along the top of the composer.",
+  "f7cc701005d893ac": "Reset Ricey to default",
+  "89ec91e08dd1dab9": "Show Ricey",
   "d63c0bde4186681f": "Set how fast panels open and close.",
   "a7bf434e6b31c8fd": "Panel animation duration",
   "2d88cd7fbd517a40": "Reset panel animations to default",
@@ -21118,6 +21142,7 @@
   "b5c67211f1634ede": "customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move",
   "a9c3ac6e1ee4a822": "reasoning effort thinking bars graph word label level composer",
   "d588ba32a73e7116": "latex tex katex equations formulas markdown",
+  "9f3154f8150722b6": "rice grain mascot pet animation composer hop",
   "083607c9731cf2e5": "dev nightly latest channel artwork pill label hide none",
   "d63f5cf5fed19b5b": "typography family size system sans",
   "12133f2f0cd67b83": "typography family size composer input",

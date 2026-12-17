@@ -453,6 +453,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("latex tex katex equations formulas markdown")],
   },
   {
+    id: "ricey",
+    title: msg("Show Ricey"),
+    to: "/settings/appearance",
+    searchTerms: [msg("rice grain mascot pet animation composer hop")],
+  },
+  {
     id: "panel-animations",
     title: msg("Panel animations"),
     to: "/settings/appearance",

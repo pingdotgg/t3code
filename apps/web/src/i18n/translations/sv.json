@@ -6594,6 +6594,7 @@
       }
     ]
   ],
+  "a7f46a9411d5b492": "Det gick inte att byta ponytail-nivå.",
   "e45dcf348dd8213e": "Den här anslutningen kan inte ändra trådar.",
   "4cf9f622f256004d": "Arbetsmappen saknas",
   "4a57287a5c4bd4c6": "Förbereder dator",
@@ -9441,6 +9442,26 @@
   "27462e1470f4846e": "Förbereder röstinmatning",
   "3711f35d0ee40449": "Hämtar fortfarande bifogad kontext till det här meddelandet.",
   "1d6c2422201ab3f4": "Skicka igen när dess etikett har lästs in.",
+  "72098eda1b60a0b2": "Öppna ponytail-bandet",
+  "0629817fab80abdd": ["senast ", ["cost"]],
+  "7fbf580adcdfcb9e": [["reuse"], " återanvändning"],
+  "c8fad5135df89f95": "kostnad",
+  "c7b3d403ee0da61f": ["senast ", ["cost"], " · ⌀ ", ["average"]],
+  "4e10c3529d9e6b8a": "tokens",
+  "cafa73502ce09dbd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tur"],
+        "other": [["count"], " turer"]
+      }
+    ]
+  ],
+  "4359663da39882db": "agenttid",
+  "385d50910d7bca4f": "återanvändning",
+  "a863aef8dd01641e": [["used"], " använda, ", ["created"], " nya"],
+  "972334b269bdd611": "Kompakt",
   "62a79f2a27bb1017": ["Svarar på ", ["titles"]],
   "4735b9b3b4d00deb": "Svarar på",
   "10f20fe7ed18a8e2": "Avbryt svar",
@@ -15887,6 +15908,9 @@
   "b39959839820cb3f": "Typsätt LaTeX-matematik, till exempel $x^2$ eller \\[x^2\\], i meddelanden och Markdown-förhandsvisningar. Inmatningsfältet behåller TeX-källan redigerbar.",
   "fbf55f7b88a7ed01": "Återställ matematikrendering till standard",
   "742e09370bcf1022": "Rendera matematik",
+  "6a003fb6b17b0742": "Visa Ricey, riskornet som hoppar längs kompositörens överkant.",
+  "f7cc701005d893ac": "Återställ Ricey till standard",
+  "89ec91e08dd1dab9": "Visa Ricey",
   "d63c0bde4186681f": "Ange hur snabbt paneler öppnas och stängs.",
   "a7bf434e6b31c8fd": "Animationstid för paneler",
   "2d88cd7fbd517a40": "Återställ panelanimationer till standard",
@@ -21268,6 +21292,7 @@
   "b5c67211f1634ede": "anpassa layout sidofält tråd rad kort gren worktree miljö dator projekt pull request ärenden terminaler agenter dölj flytta",
   "a9c3ac6e1ee4a822": "resonemang ansträngning tänkande staplar diagram ord etikett nivå inmatningsfält",
   "d588ba32a73e7116": "latex tex katex ekvationer formler markdown",
+  "9f3154f8150722b6": "riskorn maskot husdjur animation kompositör hoppa",
   "083607c9731cf2e5": "dev nightly latest kanal grafik pill etikett dölj ingen",
   "d63f5cf5fed19b5b": "typografi typsnitt familj storlek system sans",
   "12133f2f0cd67b83": "typografi typsnitt familj storlek inmatningsfält inmatning",

@@ -7385,6 +7385,7 @@
       }
     ]
   ],
+  "a7f46a9411d5b492": "Nie udało się zmienić poziomu ponytail.",
   "e45dcf348dd8213e": "To połączenie nie może zmieniać wątków.",
   "4cf9f622f256004d": "Brak folderu roboczego",
   "4a57287a5c4bd4c6": "Przygotowywanie komputera",
@@ -10471,6 +10472,28 @@
   "27462e1470f4846e": "Przygotowywanie wprowadzania głosowego",
   "3711f35d0ee40449": "Nadal trwa dołączanie załączonego kontekstu do tej wiadomości.",
   "1d6c2422201ab3f4": "Wyślij ponownie, gdy jego kafelek będzie gotowy.",
+  "72098eda1b60a0b2": "Otwórz pasek ponytail",
+  "0629817fab80abdd": ["ostatnio ", ["cost"]],
+  "7fbf580adcdfcb9e": [["reuse"], " ponowne użycie"],
+  "c8fad5135df89f95": "koszt",
+  "c7b3d403ee0da61f": ["ostatnio ", ["cost"], " · ⌀ ", ["average"]],
+  "4e10c3529d9e6b8a": "tokeny",
+  "cafa73502ce09dbd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tura"],
+        "few": [["count"], " tury"],
+        "many": [["count"], " tur"],
+        "other": [["count"], " tury"]
+      }
+    ]
+  ],
+  "4359663da39882db": "czas agenta",
+  "385d50910d7bca4f": "ponowne użycie",
+  "a863aef8dd01641e": [["used"], " użytych, ", ["created"], " nowych"],
+  "972334b269bdd611": "Kompaktowo",
   "62a79f2a27bb1017": ["Odpowiadanie na ", ["titles"]],
   "4735b9b3b4d00deb": "Odpowiadanie na",
   "10f20fe7ed18a8e2": "Anuluj odpowiedź",
@@ -17342,6 +17365,9 @@
   "b39959839820cb3f": "Składaj matematykę LaTeX, taką jak $x^2$ albo \\[x^2\\], w wiadomościach i podglądach Markdown. Edytor zachowuje edytowalne źródło TeX.",
   "fbf55f7b88a7ed01": "Przywróć domyślne renderowanie matematyki",
   "742e09370bcf1022": "Renderowanie matematyki",
+  "6a003fb6b17b0742": "Pokazuje Ricey, ziarenko ryżu skaczące nad polem wiadomości.",
+  "f7cc701005d893ac": "Przywróć domyślne ustawienie Ricey",
+  "89ec91e08dd1dab9": "Pokaż Ricey",
   "d63c0bde4186681f": "Ustaw, jak szybko panele się otwierają i zamykają.",
   "a7bf434e6b31c8fd": "Czas trwania animacji paneli",
   "2d88cd7fbd517a40": "Przywróć domyślne animacje paneli",
@@ -22920,6 +22946,7 @@
   "b5c67211f1634ede": "dostosuj układ pasek boczny wątek wiersz karta linia gałąź worktree środowisko maszyna projekt pull request zgłoszenia terminale agenci ukryj przenieś",
   "a9c3ac6e1ee4a822": "wnioskowanie wysiłek myślenie słupki wykres słowo etykieta poziom composer",
   "d588ba32a73e7116": "latex tex katex równania wzory markdown",
+  "9f3154f8150722b6": "ziarno ryżu maskotka zwierzak animacja pole wiadomości skok",
   "083607c9731cf2e5": "dev nightly najnowszy kanał grafika znaczek etykieta ukryj brak",
   "d63f5cf5fed19b5b": "typografia rodzina rozmiar systemowy sans bezszeryfowa",
   "12133f2f0cd67b83": "typografia rodzina rozmiar composer pole wprowadzania",

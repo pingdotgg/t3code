@@ -6,4 +6,6 @@ export const SplitPaneContext = createContext<{
   active: boolean;
   onClose: () => void;
   threadRef: ScopedThreadRef | null;
+  /** The pane sits under the desktop window's own min/max/close buttons. */
+  reserveTitleBarControlInset?: boolean;
 } | null>(null);

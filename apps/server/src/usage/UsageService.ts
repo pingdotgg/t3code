@@ -61,6 +61,8 @@ import {
   createOverrideRateTable,
   isUnlistedModel,
   parseRateTable,
+  priceUsage,
+  type PricedRecord,
   type RateTable,
 } from "./usagePricing.ts";
 import { piLaunchSessionDir } from "@t3tools/provider-pi/server/usage";
@@ -322,6 +324,10 @@ export class UsageService extends Context.Service<
   {
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
+    /** Each record's cost in USD at the current rates and the user's overrides; null when unpriced. */
+    readonly priceRecords: (
+      records: ReadonlyArray<PricedRecord>,
+    ) => Effect.Effect<ReadonlyArray<number | null>>;
   }
 >()("t3/usage/UsageService") {}
 
@@ -2542,7 +2548,21 @@ export const make = Effect.gen(function* () {
     return summary;
   });
 
-  return { readSummary, refreshRates, awaitPersisted } as const;
+  const priceRecords = Effect.fn("UsageService.priceRecords")(function* (
+    records: ReadonlyArray<PricedRecord>,
+  ) {
+    yield* ensureRates(false);
+    const overrides = yield* settingsService.getSettings.pipe(
+      Effect.map((settings) => createOverrideRateTable(settings.usagePriceOverrides)),
+      Effect.orElseSucceed(() => undefined),
+    );
+    return records.map((record) => {
+      const priced = priceUsage(rates, record, overrides);
+      return priced.costSource === "unpriced" ? null : priced.costUsd;
+    });
+  });
+
+  return { readSummary, refreshRates, priceRecords, awaitPersisted } as const;
 });
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));

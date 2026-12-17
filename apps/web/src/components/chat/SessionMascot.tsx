@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { useClientSettings } from "~/hooks/useSettings";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import type { MascotMood } from "./sessionMascot.logic";
 
@@ -74,6 +75,11 @@ function Sprite({ frame, flip }: { frame: Frame; flip: boolean }) {
 
 /** Ricey, the rice grain that hops along the top of every session's composer. */
 export function SessionMascot({ mood }: { mood: MascotMood }) {
+  const enabled = useClientSettings((settings) => settings.riceyEnabled);
+  return enabled ? <Ricey mood={mood} /> : null;
+}
+
+function Ricey({ mood }: { mood: MascotMood }) {
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const rootRef = useRef<HTMLDivElement>(null);
   const previousMood = useRef(mood);

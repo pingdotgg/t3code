@@ -1643,6 +1643,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:process-diagnostics",
       tag: WS_METHODS.serverGetProcessDiagnostics,
     }),
+    ponytailBand: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:ponytail-band",
+      tag: WS_METHODS.serverGetPonytailBand,
+    }),
     hostResources: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:server:host-resources",
       idleTtlMs: 0,

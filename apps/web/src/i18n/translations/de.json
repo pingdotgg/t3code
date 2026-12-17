@@ -6724,6 +6724,7 @@
       }
     ]
   ],
+  "a7f46a9411d5b492": "Ponytail-Stufe konnte nicht gewechselt werden.",
   "e45dcf348dd8213e": "Diese Verbindung kann keine Threads ändern.",
   "4cf9f622f256004d": "Arbeitsordner fehlt",
   "4a57287a5c4bd4c6": "Rechner wird vorbereitet",
@@ -9571,6 +9572,26 @@
   "27462e1470f4846e": "Spracheingabe wird vorbereitet",
   "3711f35d0ee40449": "Angehängter Kontext wird noch in diese Nachricht übernommen.",
   "1d6c2422201ab3f4": "Sende erneut, sobald der Chip aufgelöst ist.",
+  "72098eda1b60a0b2": "Ponytail-Leiste öffnen",
+  "0629817fab80abdd": ["zuletzt ", ["cost"]],
+  "7fbf580adcdfcb9e": [["reuse"], " Wiederverwendung"],
+  "c8fad5135df89f95": "Kosten",
+  "c7b3d403ee0da61f": ["zuletzt ", ["cost"], " · ⌀ ", ["average"]],
+  "4e10c3529d9e6b8a": "Tokens",
+  "cafa73502ce09dbd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Turn"],
+        "other": [["count"], " Turns"]
+      }
+    ]
+  ],
+  "4359663da39882db": "Agentenzeit",
+  "385d50910d7bca4f": "Wiederverwendung",
+  "a863aef8dd01641e": [["used"], " verwendet, ", ["created"], " neu"],
+  "972334b269bdd611": "Kompakt",
   "62a79f2a27bb1017": ["Antwort auf ", ["titles"]],
   "4735b9b3b4d00deb": "Antwort auf",
   "10f20fe7ed18a8e2": "Antwort abbrechen",
@@ -16024,6 +16045,9 @@
   "b39959839820cb3f": "LaTeX-Formeln wie $x^2$ oder \\[x^2\\] in Nachrichten und Markdown-Vorschauen setzen. Im Eingabefeld bleibt der TeX-Quelltext bearbeitbar.",
   "fbf55f7b88a7ed01": "Mathe-Darstellung auf Standard zurücksetzen",
   "742e09370bcf1022": "Formeln darstellen",
+  "6a003fb6b17b0742": "Ricey anzeigen, das Reiskorn, das oben über den Composer hüpft.",
+  "f7cc701005d893ac": "Ricey auf Standard zurücksetzen",
+  "89ec91e08dd1dab9": "Ricey anzeigen",
   "d63c0bde4186681f": "Lege fest, wie schnell Panels sich öffnen und schließen.",
   "a7bf434e6b31c8fd": "Dauer der Panel-Animation",
   "2d88cd7fbd517a40": "Panel-Animationen auf Standard zurücksetzen",
@@ -21448,6 +21472,7 @@
   "b5c67211f1634ede": "anpassen layout seitenleiste thread zeile karte branch worktree umgebung rechner projekt pull request issues terminals agenten ausblenden verschieben",
   "a9c3ac6e1ee4a822": "reasoning aufwand denken balken grafik wort bezeichnung stufe eingabefeld",
   "d588ba32a73e7116": "latex tex katex gleichungen formeln markdown",
+  "9f3154f8150722b6": "Reiskorn Maskottchen Haustier Animation Composer hüpfen",
   "083607c9731cf2e5": "dev nightly latest kanal artwork badge bezeichnung ausblenden keine",
   "d63f5cf5fed19b5b": "typografie schriftart größe system sans",
   "12133f2f0cd67b83": "typografie schriftart größe eingabefeld eingabe",

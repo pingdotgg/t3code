@@ -6657,6 +6657,7 @@
       }
     ]
   ],
+  "a7f46a9411d5b492": "Não foi possível mudar o nível do ponytail.",
   "e45dcf348dd8213e": "Esta conexão não pode alterar threads.",
   "4cf9f622f256004d": "Pasta de trabalho ausente",
   "4a57287a5c4bd4c6": "Preparando a máquina",
@@ -9525,6 +9526,26 @@
   "27462e1470f4846e": "Preparando a entrada de voz",
   "3711f35d0ee40449": "Ainda trazendo o contexto anexado para esta mensagem.",
   "1d6c2422201ab3f4": "Envie novamente quando o chip carregar.",
+  "72098eda1b60a0b2": "Abrir a faixa do ponytail",
+  "0629817fab80abdd": ["último ", ["cost"]],
+  "7fbf580adcdfcb9e": [["reuse"], " reuso"],
+  "c8fad5135df89f95": "custo",
+  "c7b3d403ee0da61f": ["último ", ["cost"], " · ⌀ ", ["average"]],
+  "4e10c3529d9e6b8a": "tokens",
+  "cafa73502ce09dbd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turno"],
+        "other": [["count"], " turnos"]
+      }
+    ]
+  ],
+  "4359663da39882db": "tempo do agente",
+  "385d50910d7bca4f": "reuso",
+  "a863aef8dd01641e": [["used"], " usados, ", ["created"], " novos"],
+  "972334b269bdd611": "Compacto",
   "62a79f2a27bb1017": ["Respondendo a ", ["titles"]],
   "4735b9b3b4d00deb": "Respondendo a",
   "10f20fe7ed18a8e2": "Cancelar resposta",
@@ -16005,6 +16026,9 @@
   "b39959839820cb3f": "Formata matemática em LaTeX, como $x^2$ ou \\[x^2\\], nas mensagens e nas pré-visualizações de Markdown. O editor de mensagens mantém o código TeX editável.",
   "fbf55f7b88a7ed01": "Redefinir a renderização de matemática para o padrão",
   "742e09370bcf1022": "Renderizar matemática",
+  "6a003fb6b17b0742": "Mostra o Ricey, o grão de arroz que pula no topo do compositor.",
+  "f7cc701005d893ac": "Redefinir Ricey para o padrão",
+  "89ec91e08dd1dab9": "Mostrar Ricey",
   "d63c0bde4186681f": "Define a velocidade de abertura e fechamento dos painéis.",
   "a7bf434e6b31c8fd": "Duração da animação dos painéis",
   "2d88cd7fbd517a40": "Redefinir as animações do painel para o padrão",
@@ -21405,6 +21429,7 @@
   "b5c67211f1634ede": "personalizar layout barra lateral thread linha cartão branch worktree ambiente máquina projeto pull request issues terminais agentes ocultar mover",
   "a9c3ac6e1ee4a822": "esforço de raciocínio pensamento barras gráfico palavra rótulo nível editor de mensagens",
   "d588ba32a73e7116": "latex tex katex equações fórmulas markdown",
+  "9f3154f8150722b6": "grão de arroz mascote bichinho animação compositor pular",
   "083607c9731cf2e5": "dev nightly latest canal arte pílula rótulo ocultar nenhum",
   "d63f5cf5fed19b5b": "tipografia família tamanho sistema sans",
   "12133f2f0cd67b83": "tipografia família tamanho editor de mensagens entrada",
