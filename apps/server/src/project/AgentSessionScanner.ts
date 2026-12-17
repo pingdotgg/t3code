@@ -584,7 +584,7 @@ function deriveTitle(source: AgentSessionSource, text: string): string | undefin
         ? text.replace(CLAUDE_TITLE_PREAMBLE, "")
         : piRequestText(text)
   ).replace(WAKE_ENVELOPE, "$1");
-  const line = request.trim().split("\n")[0] ?? "";
+  const line = request.trim().split("\n", 1)[0] ?? "";
   if (line.length <= 100) return line.trim() || undefined;
   // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
   let title = "";

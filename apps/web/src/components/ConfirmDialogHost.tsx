@@ -23,8 +23,13 @@ type ConfirmationCopy = {
 
 // LocalApi.confirm takes one string; translated questions may end in a full-width mark.
 const QUESTION_MARK = /[?？]/;
+// Avoid splitting on ASCII `?` inside URLs (e.g. `https://example.com?foo=bar`).
+const SENTENCE_QUESTION_MARK = /？|\?(?=\s|$)/;
 
-function resolveConfirmDialogCopy(message: string, resolve: MessageResolver): ConfirmationCopy {
+export function resolveConfirmDialogCopy(
+  message: string,
+  resolve: MessageResolver,
+): ConfirmationCopy {
   const normalizedMessage = message.trim();
   const lines = normalizedMessage.split("\n");
   const questionLineIndex = lines.findIndex((line) => QUESTION_MARK.test(line.trim().slice(-1)));
@@ -38,7 +43,7 @@ function resolveConfirmDialogCopy(message: string, resolve: MessageResolver): Co
     return { title, description: description || null };
   }
 
-  const questionMarkIndex = normalizedMessage.search(QUESTION_MARK);
+  const questionMarkIndex = normalizedMessage.search(SENTENCE_QUESTION_MARK);
   if (questionMarkIndex >= 0) {
     return {
       title: normalizedMessage.slice(0, questionMarkIndex + 1).trim(),
